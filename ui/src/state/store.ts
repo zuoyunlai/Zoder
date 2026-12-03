@@ -110,6 +110,11 @@ function createState(
           set((state) => ({ items: applyUpdate(state.items, notification) }));
         });
         conn.onClosed(() => {
+          if (connection === conn) {
+            connection = null;
+            connecting = null;
+            closedSignal = null;
+          }
           const wasStreaming = get().status === "streaming";
           resolveAllPermissions({ outcome: { outcome: "cancelled" } });
           set({ status: "error", error: "连接已断开，请重连" });
@@ -180,6 +185,7 @@ function createState(
           items: [],
           modes: created.modes ?? null,
           configOptions: created.configOptions ?? null,
+          usage: null,
           error: null,
         });
       } catch (error) {
@@ -188,7 +194,7 @@ function createState(
     },
 
     async openSession(id: string) {
-      set({ currentId: id, items: [], error: null });
+      set({ currentId: id, items: [], usage: null, error: null });
       try {
         const conn = await ensureConnection();
         await conn.loadSession(id, bootstrap?.cwd ?? "");
@@ -268,6 +274,12 @@ function createState(
       const sessionId = get().currentId;
       if (sessionId && connection) {
         await connection.setMode(sessionId, modeId);
+        const modes = get().modes as {
+          currentModeId?: string;
+        } | null;
+        if (modes) {
+          set({ modes: { ...modes, currentModeId: modeId } });
+        }
       }
     },
 
@@ -275,6 +287,18 @@ function createState(
       const sessionId = get().currentId;
       if (sessionId && connection) {
         await connection.setConfigOption(sessionId, "model", modelId);
+        const options = get().configOptions;
+        if (Array.isArray(options)) {
+          set({
+            configOptions: options.map((option) =>
+              typeof option === "object" &&
+              option !== null &&
+              (option as { id?: string }).id === "model"
+                ? { ...option, currentValue: modelId }
+                : option,
+            ),
+          });
+        }
       }
     },
   };

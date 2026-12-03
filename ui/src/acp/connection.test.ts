@@ -17,13 +17,15 @@ class FakeWebSocket {
   readyState = 0;
   private listeners = new Map<string, Set<(event: any) => void>>();
 
-  constructor(url: string) {
+  constructor(url: string, autoOpen = true) {
     this.url = url;
     FakeWebSocket.instances.push(this);
-    queueMicrotask(() => {
-      this.readyState = 1;
-      this.emit("open", {});
-    });
+    if (autoOpen) {
+      queueMicrotask(() => {
+        this.readyState = 1;
+        this.emit("open", {});
+      });
+    }
   }
 
   send(data: string) {
@@ -158,5 +160,36 @@ describe("connectAcp", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(closes).toBe(1);
+  });
+
+  it("retries the initial connection while the sidecar starts", async () => {
+    class FlakyWebSocket extends FakeWebSocket {
+      static attempts = 0;
+
+      constructor(url: string) {
+        super(url, false);
+        FlakyWebSocket.attempts += 1;
+        const attempt = FlakyWebSocket.attempts;
+        queueMicrotask(() => {
+          if (attempt < 3) {
+            this.emit("error", {});
+          } else {
+            this.readyState = 1;
+            this.emit("open", {});
+          }
+        });
+      }
+    }
+
+    FakeWebSocket.instances = [];
+    const connection = await connectAcp({
+      acpUrl: "ws://127.0.0.1:3284/acp",
+      token: "s3cret",
+      WebSocketImpl: FlakyWebSocket as unknown as typeof WebSocket,
+      retryDelayMs: 1,
+    });
+
+    expect(FlakyWebSocket.attempts).toBe(3);
+    expect(connection).toBeDefined();
   });
 });

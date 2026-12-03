@@ -120,4 +120,27 @@ describe("streaming chat", () => {
       kind: "error",
     });
   });
+
+  it("creates a fresh connection when init runs after a disconnect", async () => {
+    const first = new StreamingConnection();
+    first.disconnect = true;
+    const second = new StreamingConnection();
+    let calls = 0;
+    const store = createAppStore(
+      async () => {
+        calls += 1;
+        return calls === 1 ? first : second;
+      },
+      { acpUrl: "ws://127.0.0.1:1/acp", token: "token", cwd: "C:\\" },
+    );
+
+    await store.getState().init();
+    await store.getState().send("问题");
+    expect(store.getState().status).toBe("error");
+
+    await store.getState().init();
+
+    expect(calls).toBe(2);
+    expect(store.getState().status).toBe("ready");
+  });
 });

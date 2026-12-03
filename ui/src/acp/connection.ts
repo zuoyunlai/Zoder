@@ -11,6 +11,7 @@ export interface ConnectOptions {
   acpUrl: string;
   token: string;
   WebSocketImpl?: typeof WebSocket;
+  retryDelayMs?: number;
 }
 
 export interface AcpConnection {
@@ -28,24 +29,47 @@ export interface AcpConnection {
   close(): void;
 }
 
+async function openSocket(
+  WebSocketCtor: typeof WebSocket,
+  url: string,
+  retryDelayMs: number,
+): Promise<AcpSocket> {
+  const attempts = 20;
+  let lastError: unknown = new Error("websocket error");
+
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    let socket: AcpSocket | null = null;
+    try {
+      socket = new WebSocketCtor(url) as unknown as AcpSocket;
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        socket?.addEventListener("open", () => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        });
+        socket?.addEventListener("error", () => {
+          if (settled) return;
+          settled = true;
+          reject(new Error("websocket error"));
+        });
+      });
+      return socket;
+    } catch (error) {
+      lastError = error;
+      socket?.close();
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error("websocket error");
+}
+
 export async function connectAcp(options: ConnectOptions): Promise<AcpConnection> {
   const url = `${options.acpUrl}?token=${encodeURIComponent(options.token)}`;
   const WebSocketCtor = options.WebSocketImpl ?? WebSocket;
-  const socket = new WebSocketCtor(url) as unknown as AcpSocket;
-
-  await new Promise<void>((resolve, reject) => {
-    let settled = false;
-    socket.addEventListener("open", () => {
-      if (settled) return;
-      settled = true;
-      resolve();
-    });
-    socket.addEventListener("error", () => {
-      if (settled) return;
-      settled = true;
-      reject(new Error("websocket error"));
-    });
-  });
+  const retryDelay = options.retryDelayMs ?? 300;
+  const socket = await openSocket(WebSocketCtor, url, retryDelay);
 
   const stream = createWebSocketStream(socket);
 
