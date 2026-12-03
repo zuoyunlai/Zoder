@@ -96,4 +96,30 @@ describe("applyUpdate", () => {
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ kind: "tool", status: "in_progress" });
   });
+
+  it("collects structured diffs from tool updates", () => {
+    const items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "tool_call",
+        toolCallId: "tool-1",
+        title: "edit",
+        status: "completed",
+        content: [
+          {
+            type: "diff",
+            path: "src/a.ts",
+            oldText: "a",
+            newText: "b",
+          },
+        ],
+      }),
+    );
+
+    expect(items[0]).toMatchObject({
+      kind: "tool",
+      diffs: [{ path: "src/a.ts", oldText: "a", newText: "b" }],
+    });
+    expect((items[0] as { output?: string }).output).toBeUndefined();
+  });
 });

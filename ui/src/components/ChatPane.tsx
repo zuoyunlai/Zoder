@@ -26,6 +26,7 @@ export function ChatPane({
               title={item.title}
               status={item.status}
               output={item.output}
+              diffs={item.diffs}
             />
           ) : (
             <MessageBubble key={item.id} item={item} />

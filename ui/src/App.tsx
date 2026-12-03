@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import { ChatPane } from "./components/ChatPane";
+import { FilePreview } from "./components/FilePreview";
 import { PermissionDialog } from "./components/PermissionDialog";
 import { SessionList } from "./components/SessionList";
 import { SettingsDialog } from "./components/SettingsDialog";
@@ -72,6 +73,8 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<"sessions" | "files">("sessions");
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [fileContent, setFileContent] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
 
   const listDir = useCallback(
     async (relative: string) =>
@@ -91,6 +94,34 @@ export default function App() {
   useEffect(() => {
     void init();
   }, [init]);
+
+  useEffect(() => {
+    if (!selectedFile || !isTauri()) {
+      setFileContent(null);
+      setFileError(null);
+      return;
+    }
+    let cancelled = false;
+    setFileContent(null);
+    setFileError(null);
+    void invoke<string>("read_workspace_file", {
+      workspace,
+      relative: selectedFile,
+    })
+      .then((text) => {
+        if (!cancelled) setFileContent(text);
+      })
+      .catch((readError) => {
+        if (!cancelled) {
+          setFileError(
+            readError instanceof Error ? readError.message : String(readError),
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedFile, workspace]);
 
   async function pickWorkspace() {
     try {
@@ -236,21 +267,17 @@ export default function App() {
             </div>
             {selectedFile ? (
               <aside className="flex w-96 shrink-0 flex-col border-l border-border">
-                <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2 text-sm">
-                  <span className="truncate" title={selectedFile}>
-                    {selectedFile}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedFile(null)}
-                    className="rounded-md border border-border px-2 py-0.5"
-                  >
-                    关闭
-                  </button>
-                </div>
-                <p className="p-3 text-xs text-muted-foreground">
-                  文件内容将在下一步接入
-                </p>
+                {fileError ? (
+                  <p className="p-3 text-sm text-destructive">{fileError}</p>
+                ) : fileContent !== null ? (
+                  <FilePreview
+                    path={selectedFile}
+                    content={fileContent}
+                    onClose={() => setSelectedFile(null)}
+                  />
+                ) : (
+                  <p className="p-3 text-xs text-muted-foreground">加载中…</p>
+                )}
               </aside>
             ) : null}
           </div>

@@ -3,6 +3,12 @@ import type {
   SessionUpdate,
 } from "@agentclientprotocol/sdk";
 
+export interface DiffFile {
+  path: string;
+  oldText?: string;
+  newText: string;
+}
+
 export type TranscriptItem =
   | { kind: "user"; id: string; text: string }
   | { kind: "assistant"; id: string; text: string }
@@ -14,6 +20,7 @@ export type TranscriptItem =
       title: string;
       status: string;
       output?: string;
+      diffs?: DiffFile[];
     }
   | { kind: "error"; id: string; text: string };
 
@@ -37,11 +44,29 @@ function textFromContent(content: unknown): string {
     if (block.type === "content") {
       return textFromContent(block.content);
     }
-    if (block.type === "diff") {
-      return typeof block.path === "string" ? `diff: ${block.path}` : "diff";
-    }
   }
   return "";
+}
+
+function diffsFromContent(content: unknown): DiffFile[] {
+  if (!Array.isArray(content)) return [];
+  const diffs: DiffFile[] = [];
+  for (const item of content) {
+    if (!item || typeof item !== "object") continue;
+    const block = item as Record<string, unknown>;
+    if (
+      block.type === "diff" &&
+      typeof block.path === "string" &&
+      typeof block.newText === "string"
+    ) {
+      diffs.push({
+        path: block.path,
+        oldText: typeof block.oldText === "string" ? block.oldText : undefined,
+        newText: block.newText,
+      });
+    }
+  }
+  return diffs;
 }
 
 function appendText(
@@ -74,6 +99,7 @@ function upsertTool(
     (item) => item.kind === "tool" && item.toolCallId === update.toolCallId,
   );
   const output = textFromContent(update.content);
+  const diffs = diffsFromContent(update.content);
 
   if (existing && existing.kind === "tool") {
     return items.map((item) =>
@@ -83,6 +109,7 @@ function upsertTool(
             title: update.title ?? item.title,
             status: update.status ?? item.status,
             output: output || item.output,
+            diffs: diffs.length > 0 ? diffs : item.diffs,
           }
         : item,
     );
@@ -97,6 +124,7 @@ function upsertTool(
       title: update.title ?? "工具调用",
       status: update.status ?? "pending",
       output: output || undefined,
+      diffs: diffs.length > 0 ? diffs : undefined,
     },
   ];
 }
