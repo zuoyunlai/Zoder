@@ -1,0 +1,23 @@
+import { expect, test } from "@playwright/test";
+
+const bootstrap =
+  "/?acp=ws://127.0.0.1:4399/acp&token=test-token&cwd=C%3A%5Cproj";
+
+test.beforeEach(async ({ page }) => {
+  await page.goto(bootstrap);
+});
+
+test("shows the workspace name from bootstrap", async ({ page }) => {
+  await expect(page.getByText("proj", { exact: true })).toBeVisible();
+});
+
+test("renders a tool diff", async ({ page }) => {
+  await page.getByRole("button", { name: "新建会话" }).click();
+  await page.getByPlaceholder("输入消息，Enter 发送").fill("你好");
+  await page.keyboard.press("Enter");
+
+  await page.getByText("shell").click();
+
+  await expect(page.getByText("src/a.ts")).toBeVisible();
+  await expect(page.getByText("+b")).toBeVisible();
+});

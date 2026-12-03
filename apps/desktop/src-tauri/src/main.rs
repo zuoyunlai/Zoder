@@ -22,10 +22,13 @@ fn main() {
             let home = prepare_goose_home(&root)?;
             let port = allocate_port()?;
             let token = generate_token();
-            let cwd = dirs::home_dir()
-                .ok_or_else(|| std::io::Error::other("home directory is unavailable"))?
-                .to_string_lossy()
-                .into_owned();
+            let cwd = match std::env::var("RUSTCODE_WORKSPACE") {
+                Ok(path) => path,
+                Err(_) => dirs::home_dir()
+                    .ok_or_else(|| std::io::Error::other("home directory is unavailable"))?
+                    .to_string_lossy()
+                    .into_owned(),
+            };
 
             let child = spawn_goose(
                 &home,

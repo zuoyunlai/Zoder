@@ -149,6 +149,12 @@ wss.on("connection", (socket, request) => {
           status: "completed",
           content: [
             { type: "content", content: { type: "text", text: "ok" } },
+            {
+              type: "diff",
+              path: "src/a.ts",
+              oldText: "a",
+              newText: "b",
+            },
           ],
         });
 

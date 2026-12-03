@@ -1,11 +1,13 @@
 # RustCode
 
-RustCode 是一个以 goose 为后端、通过 ACP 接入的桌面智能体。M0 提供：
+RustCode 是一个以 goose 为后端、通过 ACP 接入的桌面智能体。当前提供（M0 + M1）：
 
 - Tauri 2 桌面壳，启动并托管 goose sidecar
 - 自研 React 界面，通过 ACP WebSocket 流式聊天
 - 会话列表与 `session/load` 恢复
-- 工具调用卡片、权限审批、模式与模型切换
+- 工具调用卡片、权限审批（含工具参数）、模式与模型切换
+- 工作区选择、懒加载项目树、只读文件预览
+- 工具产生的结构化 diff 渲染
 - Ztheme `cssVars` 主题导入
 - 浏览器端连接同一个 ACP 端点
 
@@ -37,6 +39,13 @@ npm --prefix ui run dev
 另开终端启动桌面端：
 
 ```powershell
+cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml
+```
+
+开发时可设置 `RUSTCODE_WORKSPACE` 指定默认工作区（否则为主目录）：
+
+```powershell
+$env:RUSTCODE_WORKSPACE='G:\rustcode'
 cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml
 ```
 
@@ -85,18 +94,22 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 ## 真实 goose 验收清单
 
 - 多轮中文聊天，流式渲染正常；
+- 选择工作区后，左侧“文件”标签能展开项目树并预览文本文件；
 - 让 goose 列目录或读文件，出现工具卡片；
-- 切到 `approve` 模式，工具调用弹出审批；
+- 切到 `approve` 模式，工具调用弹出审批并显示参数；
 - 关闭应用后端口释放，`goose.exe` 子进程退出；
 - 浏览器打开配对链接，能看到同一会话。
 
-## 已知限制（M0）
+## 已知限制（M1）
 
-- 不做 diff 预览、工作区选择器、品牌化与打包签名；
+- diff 仅在 goose 通过 ACP 返回 `diff` 内容时渲染，纯文本工具输出按文本显示；
+- 项目树与文件预览只读，编辑仍由 goose 完成；
+- 项目树仅桌面端可用；浏览器模式只能聊天与看会话；
+- 生成中不能切换工作区；
 - 不读取 `CLAUDE.md`，不执行 Claude hooks；
 - API Key 保存后需要重启应用；
 - 浏览器配对仅支持开发/预览模式，生产配对在 M4；
-- 界面暂不渲染思考内容之外的高级富文本。
+- 打包签名、自动更新、品牌化尚未完成。
 
 ## 目录
 
