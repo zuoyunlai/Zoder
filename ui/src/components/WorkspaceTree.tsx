@@ -1,0 +1,151 @@
+import { useEffect, useRef, useState } from "react";
+import type { DirEntry } from "../workspace";
+import { workspaceName } from "../workspace";
+
+interface NodeState {
+  entries?: DirEntry[];
+  loading?: boolean;
+  error?: string;
+}
+
+export interface WorkspaceTreeProps {
+  root: string;
+  listDir: (relative: string) => Promise<DirEntry[]>;
+  onOpenFile: (relative: string) => void;
+}
+
+export function WorkspaceTree({
+  root,
+  listDir,
+  onOpenFile,
+}: WorkspaceTreeProps) {
+  const listDirRef = useRef(listDir);
+  listDirRef.current = listDir;
+
+  const [nodes, setNodes] = useState<Record<string, NodeState>>({});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+
+  async function load(relative: string, force = false) {
+    const existing = nodes[relative];
+    if (!force && (existing?.entries || existing?.loading)) return;
+
+    setNodes((previous) => ({
+      ...previous,
+      [relative]: { ...previous[relative], loading: true, error: undefined },
+    }));
+    try {
+      const entries = await listDirRef.current(relative);
+      setNodes((previous) => ({
+        ...previous,
+        [relative]: { entries, loading: false },
+      }));
+    } catch (error) {
+      setNodes((previous) => ({
+        ...previous,
+        [relative]: {
+          loading: false,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      }));
+    }
+  }
+
+  useEffect(() => {
+    setNodes({});
+    setExpanded({});
+    const timer = setTimeout(() => {
+      void load("", true);
+    }, 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root]);
+
+  function toggle(relative: string) {
+    const open = !(expanded[relative] ?? false);
+    setExpanded((previous) => ({ ...previous, [relative]: open }));
+    if (open) void load(relative);
+  }
+
+  function renderFile(entry: DirEntry, depth: number) {
+    return (
+      <button
+        key={entry.path}
+        type="button"
+        onClick={() => onOpenFile(entry.path)}
+        className="block w-full truncate rounded px-2 py-1 text-left hover:bg-muted"
+        style={{ paddingLeft: depth * 12 + 8 }}
+      >
+        {entry.name}
+      </button>
+    );
+  }
+
+  function renderDirectory(entry: DirEntry, depth: number) {
+    const node = nodes[entry.path] ?? {};
+    const open = expanded[entry.path] ?? false;
+
+    return (
+      <div key={entry.path}>
+        <button
+          type="button"
+          onClick={() => toggle(entry.path)}
+          className="flex w-full items-center gap-1 rounded px-2 py-1 text-left hover:bg-muted"
+          style={{ paddingLeft: depth * 12 }}
+        >
+          <span className="w-3 shrink-0 text-muted-foreground">
+            {open ? "▾" : "▸"}
+          </span>
+          <span className="truncate">{entry.name}</span>
+        </button>
+        {open && node.loading ? (
+          <div
+            className="text-xs text-muted-foreground"
+            style={{ paddingLeft: (depth + 1) * 12 + 8 }}
+          >
+            加载中…
+          </div>
+        ) : null}
+        {open && node.error ? (
+          <button
+            type="button"
+            onClick={() => void load(entry.path, true)}
+            className="block text-left text-xs text-destructive"
+            style={{ paddingLeft: (depth + 1) * 12 + 8 }}
+          >
+            加载失败，重试
+          </button>
+        ) : null}
+        {open
+          ? node.entries?.map((child) =>
+              child.isDir
+                ? renderDirectory(child, depth + 1)
+                : renderFile(child, depth + 1),
+            )
+          : null}
+      </div>
+    );
+  }
+
+  const rootNode = nodes[""] ?? {};
+
+  return (
+    <div className="min-h-0 flex-1 overflow-auto p-2 text-sm">
+      <div className="mb-2 truncate px-2 font-medium">{workspaceName(root)}</div>
+      {rootNode.loading ? (
+        <p className="px-2 text-xs text-muted-foreground">加载中…</p>
+      ) : null}
+      {rootNode.error ? (
+        <button
+          type="button"
+          onClick={() => void load("", true)}
+          className="px-2 text-left text-xs text-destructive"
+        >
+          加载失败，重试
+        </button>
+      ) : null}
+      {rootNode.entries?.map((entry) =>
+        entry.isDir ? renderDirectory(entry, 1) : renderFile(entry, 1),
+      )}
+    </div>
+  );
+}

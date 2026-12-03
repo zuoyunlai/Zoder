@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import { ChatPane } from "./components/ChatPane";
 import { PermissionDialog } from "./components/PermissionDialog";
@@ -7,7 +7,9 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { StatusBar } from "./components/StatusBar";
 import { ThemeImportDialog } from "./components/ThemeImportDialog";
 import { WorkspaceBar } from "./components/WorkspaceBar";
+import { WorkspaceTree } from "./components/WorkspaceTree";
 import { restoreTheme } from "./theme/restore";
+import type { DirEntry } from "./workspace";
 import { useAppStore } from "./state/store";
 
 interface ModeState {
@@ -68,6 +70,14 @@ export default function App() {
 
   const [themeOpen, setThemeOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sidebarTab, setSidebarTab] = useState<"sessions" | "files">("sessions");
+  const [selectedFile, setSelectedFile] = useState<string | null>(null);
+
+  const listDir = useCallback(
+    async (relative: string) =>
+      invoke<DirEntry[]>("list_workspace_dir", { workspace, relative }),
+    [workspace],
+  );
 
   const modeState = parseModes(modes);
   const modelState = parseModels(configOptions);
@@ -97,12 +107,50 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
       <div className="flex min-h-0 flex-1">
-        <SessionList
-          sessions={sessions}
-          currentId={currentId}
-          onOpen={(id) => void openSession(id)}
-          onNew={() => void newSession()}
-        />
+        <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-card">
+          <div className="flex border-b border-border text-sm">
+            <button
+              type="button"
+              onClick={() => setSidebarTab("sessions")}
+              className={`flex-1 px-3 py-2 ${
+                sidebarTab === "sessions"
+                  ? "bg-accent text-accent-foreground"
+                  : "text-muted-foreground"
+              }`}
+            >
+              会话
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarTab("files")}
+              className={`flex-1 px-3 py-2 ${
+                sidebarTab === "files"
+                  ? "bg-accent text-accent-foreground"
+                  : "text-muted-foreground"
+              }`}
+            >
+              文件
+            </button>
+          </div>
+          {sidebarTab === "sessions" ? (
+            <SessionList
+              sessions={sessions}
+              currentId={currentId}
+              onOpen={(id) => void openSession(id)}
+              onNew={() => void newSession()}
+            />
+          ) : isTauri() ? (
+            <WorkspaceTree
+              root={workspace}
+              listDir={listDir}
+              onOpenFile={setSelectedFile}
+            />
+          ) : (
+            <p className="p-3 text-xs text-muted-foreground">
+              项目树仅桌面端可用
+            </p>
+          )}
+        </aside>
         <main className="flex min-h-0 flex-1 flex-col">
           <header className="flex items-center gap-2 border-b border-border px-3 py-2">
             <WorkspaceBar
@@ -171,19 +219,40 @@ export default function App() {
             </div>
           ) : null}
 
-          <div className="flex flex-1 flex-col overflow-hidden">
-            {currentId ? (
-              <ChatPane
-                items={items}
-                streaming={status === "streaming"}
-                onSend={(text) => void send(text)}
-                onCancel={() => void cancel()}
-              />
-            ) : (
-              <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-                选择或新建会话开始
-              </div>
-            )}
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            <div className="flex min-w-0 flex-1 flex-col">
+              {currentId ? (
+                <ChatPane
+                  items={items}
+                  streaming={status === "streaming"}
+                  onSend={(text) => void send(text)}
+                  onCancel={() => void cancel()}
+                />
+              ) : (
+                <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
+                  选择或新建会话开始
+                </div>
+              )}
+            </div>
+            {selectedFile ? (
+              <aside className="flex w-96 shrink-0 flex-col border-l border-border">
+                <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2 text-sm">
+                  <span className="truncate" title={selectedFile}>
+                    {selectedFile}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedFile(null)}
+                    className="rounded-md border border-border px-2 py-0.5"
+                  >
+                    关闭
+                  </button>
+                </div>
+                <p className="p-3 text-xs text-muted-foreground">
+                  文件内容将在下一步接入
+                </p>
+              </aside>
+            ) : null}
           </div>
         </main>
       </div>
