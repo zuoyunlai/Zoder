@@ -8,6 +8,9 @@ eval/
 node_modules/
 ui/node_modules/
 ui/dist/
+ui/test-results/
+ui/playwright-report/
+ui/blob-report/
 *.tsbuildinfo
 
 # rust / tauri
