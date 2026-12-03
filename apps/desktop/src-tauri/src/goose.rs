@@ -83,7 +83,9 @@ pub fn spawn_goose(
         .stderr(Stdio::null());
 
     #[cfg(windows)]
-    command.env("GOOSE_SHELL", "powershell");
+    if std::env::var_os("GOOSE_SHELL").is_none() {
+        command.env("GOOSE_SHELL", "powershell");
+    }
 
     if let Some(key) = api_key {
         command.env("DEEPSEEK_API_KEY", key);

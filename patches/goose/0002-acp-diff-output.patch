@@ -161,10 +161,10 @@ index 658b599..c8ac687 100644
          fn includes_ordinary_error_content() {
              let response =
 diff --git a/crates/goose/src/agents/platform_extensions/developer/edit.rs b/crates/goose/src/agents/platform_extensions/developer/edit.rs
-index eabbc40..cd25ed5 100644
+index eabbc40..34469ab 100644
 --- a/crates/goose/src/agents/platform_extensions/developer/edit.rs
 +++ b/crates/goose/src/agents/platform_extensions/developer/edit.rs
-@@ -58,15 +58,26 @@ impl EditTools {
+@@ -58,15 +58,27 @@ impl EditTools {
          }
  
          let is_new = !path.exists();
@@ -173,6 +173,7 @@ index eabbc40..cd25ed5 100644
 +        } else {
 +            fs::read_to_string(&path).ok()
 +        };
++        let display_path = path.to_string_lossy().into_owned();
  
          match fs::write(path, &params.content) {
              Ok(()) => {
@@ -185,7 +186,7 @@ index eabbc40..cd25ed5 100644
 -                ))])
 +                ))]);
 +                result.structured_content = Some(serde_json::json!({
-+                    "path": params.path,
++                    "path": display_path,
 +                    "oldText": old_content,
 +                    "newText": params.content,
 +                }));
@@ -193,7 +194,12 @@ index eabbc40..cd25ed5 100644
              }
              Err(error) => CallToolResult::error(vec![visible_text(format!(
                  "Failed to write {}: {}",
-@@ -107,10 +118,16 @@ impl EditTools {
+@@ -103,14 +115,21 @@ impl EditTools {
+                 return CallToolResult::error(vec![visible_text(msg)]);
+             }
+         };
++        let display_path = path.to_string_lossy().into_owned();
+         match fs::write(&path, &new_content) {
              Ok(()) => {
                  let old_lines = params.before.lines().count();
                  let new_lines = params.after.lines().count();
@@ -204,7 +210,7 @@ index eabbc40..cd25ed5 100644
 -                ))])
 +                ))]);
 +                result.structured_content = Some(serde_json::json!({
-+                    "path": params.path,
++                    "path": display_path,
 +                    "oldText": content,
 +                    "newText": new_content,
 +                }));
@@ -212,7 +218,7 @@ index eabbc40..cd25ed5 100644
              }
              Err(error) => CallToolResult::error(vec![visible_text(format!(
                  "Failed to write {}: {}",
-@@ -273,6 +290,9 @@ mod tests {
+@@ -273,6 +292,9 @@ mod tests {
          assert!(!result.is_error.unwrap_or(false));
          assert!(path.exists());
          assert_eq!(fs::read_to_string(&path).unwrap(), "Hello, world!\nLine 2");
@@ -222,7 +228,7 @@ index eabbc40..cd25ed5 100644
      }
  
      #[test]
-@@ -289,6 +309,9 @@ mod tests {
+@@ -289,6 +311,9 @@ mod tests {
  
          assert!(!result.is_error.unwrap_or(false));
          assert_eq!(fs::read_to_string(&path).unwrap(), "new content");
@@ -232,7 +238,7 @@ index eabbc40..cd25ed5 100644
      }
  
      #[test]
-@@ -323,6 +346,9 @@ mod tests {
+@@ -323,6 +348,9 @@ mod tests {
          let content = fs::read_to_string(&path).unwrap();
          assert!(content.contains("println!(\"world\");"));
          assert!(!content.contains("println!(\"hello\");"));
