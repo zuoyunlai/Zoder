@@ -127,7 +127,10 @@ export default function App() {
   async function pickWorkspace() {
     try {
       const path = await invoke<string | null>("pick_workspace");
-      if (path) await setWorkspace(path);
+      if (path) {
+        await setWorkspace(path);
+        setSelectedFile(null);
+      }
     } catch (pickError) {
       useAppStore.setState({
         error:

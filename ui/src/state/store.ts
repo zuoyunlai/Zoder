@@ -242,9 +242,7 @@ function createState(
       });
 
       try {
-        const conn = await ensureConnection();
-        const result = (await conn.listSessions(path)) as ListSessionsResponse;
-        set({ sessions: result.sessions ?? [] });
+        await get().init();
       } catch (error) {
         set({ status: "error", error: errorMessage(error) });
       }

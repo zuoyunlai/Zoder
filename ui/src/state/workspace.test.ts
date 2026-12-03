@@ -99,4 +99,29 @@ describe("workspace state", () => {
     expect(store.getState().workspace).not.toBe("E:\\blocked");
     expect(store.getState().status).toBe("streaming");
   });
+
+  it("initializes the connection before listing when switching first", async () => {
+    const events: string[] = [];
+    class OrderedConnection extends WorkspaceConnection {
+      async initialize() {
+        events.push("initialize");
+        return { protocolVersion: 1 };
+      }
+      async listSessions(cwd: string) {
+        events.push(`list:${cwd}`);
+        return { sessions: [] } as never;
+      }
+    }
+
+    const store = createAppStore(async () => new OrderedConnection(), {
+      acpUrl: "ws://127.0.0.1:1/acp",
+      token: "token",
+      cwd: "C:\\fallback",
+    });
+
+    await store.getState().setWorkspace("D:\\fresh");
+
+    expect(events[0]).toBe("initialize");
+    expect(events[1]).toBe("list:D:\\fresh");
+  });
 });
