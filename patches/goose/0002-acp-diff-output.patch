@@ -1,0 +1,244 @@
+diff --git a/crates/goose/src/acp/server/tool_calls/conversion.rs b/crates/goose/src/acp/server/tool_calls/conversion.rs
+index 658b599..c8ac687 100644
+--- a/crates/goose/src/acp/server/tool_calls/conversion.rs
++++ b/crates/goose/src/acp/server/tool_calls/conversion.rs
+@@ -2,7 +2,7 @@ use crate::agents::extension_manager::TRUSTED_TOOL_UPDATE_META_KEY;
+ use crate::conversation::message::{Message, ToolNameParts, ToolRequest, ToolResponse};
+ use crate::mcp_utils::ToolResult;
+ use agent_client_protocol::schema::v1::{
+-    BlobResourceContents, Content, ContentBlock, EmbeddedResource, EmbeddedResourceResource,
++    BlobResourceContents, Content, ContentBlock, Diff, EmbeddedResource, EmbeddedResourceResource,
+     ImageContent, Meta, TextContent, TextResourceContents, ToolCall, ToolCallContent, ToolCallId,
+     ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
+ };
+@@ -240,52 +240,72 @@ pub(crate) fn tool_response_meta(tool_response: &ToolResponse) -> Option<Meta> {
+ 
+ fn build_tool_call_content(tool_result: &ToolResult<CallToolResult>) -> Vec<ToolCallContent> {
+     match tool_result {
+-        Ok(result) => result
+-            .content
+-            .iter()
+-            .filter_map(|content| match content {
+-                RmcpContentBlock::Text(val) => Some(ToolCallContent::Content(Content::new(
+-                    ContentBlock::Text(TextContent::new(val.text.clone())),
+-                ))),
+-                RmcpContentBlock::Image(val) => Some(ToolCallContent::Content(Content::new(
+-                    ContentBlock::Image(ImageContent::new(val.data.clone(), val.mime_type.clone())),
+-                ))),
+-                RmcpContentBlock::Resource(val) => {
+-                    let resource = match &val.resource {
+-                        ResourceContents::TextResourceContents {
+-                            mime_type,
+-                            text,
+-                            uri,
+-                            ..
+-                        } => EmbeddedResourceResource::TextResourceContents(
+-                            TextResourceContents::new(text.clone(), uri.clone())
+-                                .mime_type(mime_type.clone()),
+-                        ),
+-                        ResourceContents::BlobResourceContents {
+-                            mime_type,
+-                            blob,
+-                            uri,
+-                            ..
+-                        } => EmbeddedResourceResource::BlobResourceContents(
+-                            BlobResourceContents::new(blob.clone(), uri.clone())
+-                                .mime_type(mime_type.clone()),
+-                        ),
+-                        _ => return None,
+-                    };
+-                    Some(ToolCallContent::Content(Content::new(
+-                        ContentBlock::Resource(EmbeddedResource::new(resource)),
+-                    )))
+-                }
+-                RmcpContentBlock::Audio(_) | RmcpContentBlock::ResourceLink(_) => None,
+-                _ => None,
+-            })
+-            .collect(),
++        Ok(result) => {
++            let mut contents: Vec<ToolCallContent> = result
++                .content
++                .iter()
++                .filter_map(|content| match content {
++                    RmcpContentBlock::Text(val) => Some(ToolCallContent::Content(Content::new(
++                        ContentBlock::Text(TextContent::new(val.text.clone())),
++                    ))),
++                    RmcpContentBlock::Image(val) => Some(ToolCallContent::Content(Content::new(
++                        ContentBlock::Image(ImageContent::new(val.data.clone(), val.mime_type.clone())),
++                    ))),
++                    RmcpContentBlock::Resource(val) => {
++                        let resource = match &val.resource {
++                            ResourceContents::TextResourceContents {
++                                mime_type,
++                                text,
++                                uri,
++                                ..
++                            } => EmbeddedResourceResource::TextResourceContents(
++                                TextResourceContents::new(text.clone(), uri.clone())
++                                    .mime_type(mime_type.clone()),
++                            ),
++                            ResourceContents::BlobResourceContents {
++                                mime_type,
++                                blob,
++                                uri,
++                                ..
++                            } => EmbeddedResourceResource::BlobResourceContents(
++                                BlobResourceContents::new(blob.clone(), uri.clone())
++                                    .mime_type(mime_type.clone()),
++                            ),
++                            _ => return None,
++                        };
++                        Some(ToolCallContent::Content(Content::new(
++                            ContentBlock::Resource(EmbeddedResource::new(resource)),
++                        )))
++                    }
++                    RmcpContentBlock::Audio(_) | RmcpContentBlock::ResourceLink(_) => None,
++                    _ => None,
++                })
++                .collect();
++
++            if let Some(diff) = diff_from_structured_content(result.structured_content.as_ref()) {
++                contents.push(diff);
++            }
++            contents
++        }
+         Err(error) => vec![ToolCallContent::Content(Content::new(ContentBlock::Text(
+             TextContent::new(error.message.to_string()),
+         )))],
+     }
+ }
+ 
++fn diff_from_structured_content(value: Option<&serde_json::Value>) -> Option<ToolCallContent> {
++    let value = value?;
++    let path = value.get("path")?.as_str()?;
++    let new_text = value.get("newText")?.as_str()?;
++    let old_text = value.get("oldText").and_then(|old| old.as_str());
++
++    let mut diff = Diff::new(std::path::PathBuf::from(path), new_text.to_string());
++    if let Some(old_text) = old_text {
++        diff = diff.old_text(old_text.to_string());
++    }
++    Some(ToolCallContent::Diff(diff))
++}
++
+ fn extract_tool_raw_output(tool_result: &ToolResult<CallToolResult>) -> Option<serde_json::Value> {
+     tool_result
+         .as_ref()
+@@ -840,6 +860,35 @@ mod tests {
+             assert_eq!(locations[0].line, Some(1));
+         }
+ 
++        #[test]
++        fn includes_diff_content_from_structured_output() {
++            let mut result =
++                CallToolResult::success(vec![RmcpContent::text("Wrote /tmp/request.txt")]);
++            result.structured_content = Some(serde_json::json!({
++                "path": "/tmp/request.txt",
++                "oldText": "old\n",
++                "newText": "new\n",
++            }));
++            let response = response_from_tool_result(Ok(result));
++            let request = write_request("/tmp/request.txt");
++
++            let fields = tool_call_update_fields_from_response(&response, Some(&request));
++            let diff = fields
++                .content
++                .as_ref()
++                .expect("expected content")
++                .iter()
++                .find_map(|content| match content {
++                    ToolCallContent::Diff(diff) => Some(diff),
++                    _ => None,
++                })
++                .expect("expected diff content");
++
++            assert_eq!(diff.path, PathBuf::from("/tmp/request.txt"));
++            assert_eq!(diff.old_text.as_deref(), Some("old\n"));
++            assert_eq!(diff.new_text, "new\n");
++        }
++
+         #[test]
+         fn includes_ordinary_error_content() {
+             let response =
+diff --git a/crates/goose/src/agents/platform_extensions/developer/edit.rs b/crates/goose/src/agents/platform_extensions/developer/edit.rs
+index eabbc40..cd25ed5 100644
+--- a/crates/goose/src/agents/platform_extensions/developer/edit.rs
++++ b/crates/goose/src/agents/platform_extensions/developer/edit.rs
+@@ -58,15 +58,26 @@ impl EditTools {
+         }
+ 
+         let is_new = !path.exists();
++        let old_content = if is_new {
++            None
++        } else {
++            fs::read_to_string(&path).ok()
++        };
+ 
+         match fs::write(path, &params.content) {
+             Ok(()) => {
+                 let line_count = params.content.lines().count();
+                 let action = if is_new { "Created" } else { "Wrote" };
+-                CallToolResult::success(vec![visible_text(format!(
++                let mut result = CallToolResult::success(vec![visible_text(format!(
+                     "{} {} ({} lines)",
+                     action, params.path, line_count
+-                ))])
++                ))]);
++                result.structured_content = Some(serde_json::json!({
++                    "path": params.path,
++                    "oldText": old_content,
++                    "newText": params.content,
++                }));
++                result
+             }
+             Err(error) => CallToolResult::error(vec![visible_text(format!(
+                 "Failed to write {}: {}",
+@@ -107,10 +118,16 @@ impl EditTools {
+             Ok(()) => {
+                 let old_lines = params.before.lines().count();
+                 let new_lines = params.after.lines().count();
+-                CallToolResult::success(vec![visible_text(format!(
++                let mut result = CallToolResult::success(vec![visible_text(format!(
+                     "Edited {} ({} lines -> {} lines)",
+                     params.path, old_lines, new_lines
+-                ))])
++                ))]);
++                result.structured_content = Some(serde_json::json!({
++                    "path": params.path,
++                    "oldText": content,
++                    "newText": new_content,
++                }));
++                result
+             }
+             Err(error) => CallToolResult::error(vec![visible_text(format!(
+                 "Failed to write {}: {}",
+@@ -273,6 +290,9 @@ mod tests {
+         assert!(!result.is_error.unwrap_or(false));
+         assert!(path.exists());
+         assert_eq!(fs::read_to_string(&path).unwrap(), "Hello, world!\nLine 2");
++        let structured = result.structured_content.unwrap();
++        assert!(structured["oldText"].is_null());
++        assert_eq!(structured["newText"], "Hello, world!\nLine 2");
+     }
+ 
+     #[test]
+@@ -289,6 +309,9 @@ mod tests {
+ 
+         assert!(!result.is_error.unwrap_or(false));
+         assert_eq!(fs::read_to_string(&path).unwrap(), "new content");
++        let structured = result.structured_content.unwrap();
++        assert_eq!(structured["oldText"], "old content");
++        assert_eq!(structured["newText"], "new content");
+     }
+ 
+     #[test]
+@@ -323,6 +346,9 @@ mod tests {
+         let content = fs::read_to_string(&path).unwrap();
+         assert!(content.contains("println!(\"world\");"));
+         assert!(!content.contains("println!(\"hello\");"));
++        let structured = result.structured_content.unwrap();
++        assert!(structured["oldText"].as_str().unwrap().contains("hello"));
++        assert!(structured["newText"].as_str().unwrap().contains("world"));
+     }
+ 
+     #[test]
