@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { isTauri } from "@tauri-apps/api/core";
+import { isTauri, invoke } from "@tauri-apps/api/core";
 import { ChatPane } from "./components/ChatPane";
 import { PermissionDialog } from "./components/PermissionDialog";
 import { SessionList } from "./components/SessionList";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { StatusBar } from "./components/StatusBar";
 import { ThemeImportDialog } from "./components/ThemeImportDialog";
+import { WorkspaceBar } from "./components/WorkspaceBar";
 import { restoreTheme } from "./theme/restore";
 import { useAppStore } from "./state/store";
 
@@ -46,6 +47,7 @@ function parseModels(value: unknown): ModelState | null {
 export default function App() {
   const status = useAppStore((state) => state.status);
   const sessions = useAppStore((state) => state.sessions);
+  const workspace = useAppStore((state) => state.workspace);
   const currentId = useAppStore((state) => state.currentId);
   const usage = useAppStore((state) => state.usage);
   const modes = useAppStore((state) => state.modes);
@@ -56,6 +58,7 @@ export default function App() {
   const init = useAppStore((state) => state.init);
   const newSession = useAppStore((state) => state.newSession);
   const openSession = useAppStore((state) => state.openSession);
+  const setWorkspace = useAppStore((state) => state.setWorkspace);
   const send = useAppStore((state) => state.send);
   const cancel = useAppStore((state) => state.cancel);
   const answerPermission = useAppStore((state) => state.answerPermission);
@@ -79,6 +82,18 @@ export default function App() {
     void init();
   }, [init]);
 
+  async function pickWorkspace() {
+    try {
+      const path = await invoke<string | null>("pick_workspace");
+      if (path) await setWorkspace(path);
+    } catch (pickError) {
+      useAppStore.setState({
+        error:
+          pickError instanceof Error ? pickError.message : String(pickError),
+      });
+    }
+  }
+
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
       <div className="flex min-h-0 flex-1">
@@ -89,7 +104,13 @@ export default function App() {
           onNew={() => void newSession()}
         />
         <main className="flex min-h-0 flex-1 flex-col">
-          <header className="flex items-center justify-end gap-2 border-b border-border px-3 py-2">
+          <header className="flex items-center gap-2 border-b border-border px-3 py-2">
+            <WorkspaceBar
+              workspace={workspace}
+              disabled={!isTauri() || status === "streaming"}
+              onPick={() => void pickWorkspace()}
+            />
+            <div className="ml-auto flex items-center gap-2">
             {modeState?.currentModeId ? (
               <select
                 aria-label="模式"
@@ -134,6 +155,7 @@ export default function App() {
                 设置
               </button>
             ) : null}
+            </div>
           </header>
 
           {error ? (

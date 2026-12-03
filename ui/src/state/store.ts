@@ -11,6 +11,7 @@ import type { AcpConnection } from "../acp/connection";
 import { connectAcp } from "../acp/connection";
 import { applyUpdate, type TranscriptItem } from "../acp/transcript";
 import { resolveBootstrap, type Bootstrap } from "../bootstrap";
+import { loadWorkspace, saveWorkspace } from "../workspace";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
@@ -22,6 +23,7 @@ export interface Usage {
 export interface AppState {
   status: ConnectionStatus;
   sessions: SessionInfo[];
+  workspace: string;
   currentId: string | null;
   items: TranscriptItem[];
   usage: Usage | null;
@@ -32,6 +34,7 @@ export interface AppState {
   init(): Promise<void>;
   newSession(): Promise<void>;
   openSession(id: string): Promise<void>;
+  setWorkspace(path: string): Promise<void>;
   send(text: string): Promise<void>;
   cancel(): Promise<void>;
   answerPermission(optionId: string): void;
@@ -89,6 +92,9 @@ function createState(
     if (!connecting) {
       connecting = (async () => {
         bootstrap = await bootstrapProvider();
+        if (!get().workspace) {
+          set({ workspace: loadWorkspace(bootstrap.cwd) });
+        }
         const conn = await connectionFactory();
         let rejectClosed: ((error: Error) => void) | null = null;
         const closed = new Promise<never>((_, reject) => {
@@ -154,6 +160,7 @@ function createState(
   return {
     status: "connecting",
     sessions: [],
+    workspace: "",
     currentId: null,
     items: [],
     usage: null,
@@ -168,7 +175,7 @@ function createState(
         const conn = await ensureConnection();
         await conn.initialize();
         const result = (await conn.listSessions(
-          bootstrap?.cwd ?? "",
+          get().workspace,
         )) as ListSessionsResponse;
         set({ status: "ready", sessions: result.sessions ?? [] });
       } catch (error) {
@@ -179,7 +186,7 @@ function createState(
     async newSession() {
       try {
         const conn = await ensureConnection();
-        const created = await conn.newSession(bootstrap?.cwd ?? "");
+        const created = await conn.newSession(get().workspace);
         set({
           currentId: created.sessionId,
           items: [],
@@ -197,13 +204,40 @@ function createState(
       set({ currentId: id, items: [], usage: null, error: null });
       try {
         const conn = await ensureConnection();
-        await conn.loadSession(id, bootstrap?.cwd ?? "");
+        await conn.loadSession(id, get().workspace);
+      } catch (error) {
+        set({ status: "error", error: errorMessage(error) });
+      }
+    },
+
+    async setWorkspace(path: string) {
+      if (get().status === "streaming") return;
+
+      saveWorkspace(path);
+      resolveAllPermissions({ outcome: { outcome: "cancelled" } });
+      set({
+        workspace: path,
+        currentId: null,
+        items: [],
+        usage: null,
+        permission: null,
+        error: null,
+      });
+
+      try {
+        const conn = await ensureConnection();
+        const result = (await conn.listSessions(path)) as ListSessionsResponse;
+        set({ sessions: result.sessions ?? [] });
       } catch (error) {
         set({ status: "error", error: errorMessage(error) });
       }
     },
 
     async send(text: string) {
+      if (!get().workspace) {
+        set({ status: "error", error: "请先选择项目" });
+        return;
+      }
       try {
         const conn = await ensureConnection();
         let sessionId = get().currentId;
