@@ -3,6 +3,7 @@
 mod bootstrap;
 mod goose;
 mod secrets;
+mod workspace;
 
 use goose::{
     allocate_port, generate_token, prepare_goose_home, spawn_goose, GooseState,
@@ -46,7 +47,11 @@ fn main() {
             bootstrap::bootstrap,
             bootstrap::pairing_link,
             bootstrap::set_deepseek_key,
-            bootstrap::has_deepseek_key
+            bootstrap::has_deepseek_key,
+            workspace::validate_workspace,
+            workspace::list_workspace_dir,
+            workspace::read_workspace_file,
+            workspace::pick_workspace
         ])
         .build(tauri::generate_context!())
         .expect("error while building RustCode")

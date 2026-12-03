@@ -1,0 +1,236 @@
+use serde::Serialize;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+
+const MAX_ENTRIES: usize = 500;
+const MAX_FILE_BYTES: u64 = 200 * 1024;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+}
+
+pub fn resolve_within(root: &Path, relative: &str) -> io::Result<PathBuf> {
+    let root = root.canonicalize()?;
+    if !root.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "工作区不是目录",
+        ));
+    }
+    if relative.is_empty() {
+        return Ok(root);
+    }
+    if relative.starts_with('/') || relative.starts_with('\\') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "路径必须位于工作区内",
+        ));
+    }
+
+    let relative_path = Path::new(relative);
+    if relative_path.is_absolute()
+        || relative_path
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "路径必须位于工作区内",
+        ));
+    }
+
+    let resolved = root.join(relative_path).canonicalize()?;
+    if !resolved.starts_with(&root) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "路径必须位于工作区内",
+        ));
+    }
+    Ok(resolved)
+}
+
+pub fn list_dir(root: &Path, relative: &str) -> io::Result<Vec<DirEntry>> {
+    let target = resolve_within(root, relative)?;
+    let prefix = relative.trim_end_matches('/');
+    let mut entries = Vec::new();
+
+    for entry in std::fs::read_dir(&target)? {
+        if entries.len() >= MAX_ENTRIES {
+            break;
+        }
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        entries.push(DirEntry {
+            name,
+            path,
+            is_dir: file_type.is_dir(),
+        });
+    }
+
+    entries.sort_by(|left, right| {
+        right
+            .is_dir
+            .cmp(&left.is_dir)
+            .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+    });
+    Ok(entries)
+}
+
+pub fn read_text_file(root: &Path, relative: &str) -> io::Result<String> {
+    let path = resolve_within(root, relative)?;
+    let metadata = std::fs::metadata(&path)?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "目标不是文件",
+        ));
+    }
+    if metadata.len() > MAX_FILE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "文件超过 200 KB",
+        ));
+    }
+    std::fs::read_to_string(&path).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("不是 UTF-8 文本: {error}"),
+        )
+    })
+}
+
+#[tauri::command]
+pub fn validate_workspace(path: String) -> Result<String, String> {
+    let canonical = PathBuf::from(&path)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if !canonical.is_dir() {
+        return Err("工作区不是目录".into());
+    }
+    Ok(canonical.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn list_workspace_dir(
+    workspace: String,
+    relative: String,
+) -> Result<Vec<DirEntry>, String> {
+    list_dir(Path::new(&workspace), &relative).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn read_workspace_file(workspace: String, relative: String) -> Result<String, String> {
+    read_text_file(Path::new(&workspace), &relative).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn pick_workspace() -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    {
+        let script = r#"Add-Type -AssemblyName System.Windows.Forms; $dialog = New-Object System.Windows.Forms.FolderBrowserDialog; if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dialog.SelectedPath }"#;
+        let output = Command::new("powershell")
+            .args(["-NoProfile", "-STA", "-Command", script])
+            .output()
+            .map_err(|error| error.to_string())?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        }
+        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Ok(if path.is_empty() { None } else { Some(path) })
+    }
+    #[cfg(not(windows))]
+    {
+        Err("目录选择仅支持 Windows".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn temp_workspace() -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "rustcode-m1-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("README.md"), "hello").unwrap();
+        fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
+        fs::write(root.join("src/lib.rs"), "").unwrap();
+        root
+    }
+
+    #[test]
+    fn lists_directories_before_files() {
+        let root = temp_workspace();
+        let entries = list_dir(&root, "").unwrap();
+        let names: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
+
+        assert_eq!(names, vec!["src", "README.md"]);
+        assert!(entries[0].is_dir);
+        assert_eq!(entries[0].path, "src");
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn lists_a_nested_directory() {
+        let root = temp_workspace();
+        let entries = list_dir(&root, "src").unwrap();
+        let names: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
+
+        assert_eq!(names, vec!["lib.rs", "main.rs"]);
+        assert_eq!(entries[0].path, "src/lib.rs");
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn reads_a_utf8_file() {
+        let root = temp_workspace();
+        assert_eq!(read_text_file(&root, "README.md").unwrap(), "hello");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rejects_escape_attempts() {
+        let root = temp_workspace();
+
+        assert!(resolve_within(&root, "../outside").is_err());
+        assert!(resolve_within(&root, "C:\\Windows").is_err());
+        assert!(resolve_within(&root, "/etc").is_err());
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn reads_files_under_the_limit_and_rejects_larger_ones() {
+        let root = temp_workspace();
+        fs::write(root.join("fits.txt"), "x".repeat(50 * 1024)).unwrap();
+        fs::write(root.join("big.txt"), "x".repeat(300 * 1024)).unwrap();
+
+        assert_eq!(read_text_file(&root, "fits.txt").unwrap().len(), 50 * 1024);
+        assert!(read_text_file(&root, "big.txt").is_err());
+
+        fs::remove_dir_all(root).ok();
+    }
+}
