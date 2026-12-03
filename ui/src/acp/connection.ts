@@ -1,0 +1,111 @@
+import { ClientSideConnection } from "@agentclientprotocol/sdk";
+import type {
+  LoadSessionResponse,
+  NewSessionResponse,
+  PromptResponse,
+  SessionNotification,
+} from "@agentclientprotocol/sdk";
+import { createWebSocketStream, type AcpSocket } from "./stream";
+
+export interface ConnectOptions {
+  acpUrl: string;
+  token: string;
+  WebSocketImpl?: typeof WebSocket;
+}
+
+export interface AcpConnection {
+  initialize(): Promise<unknown>;
+  listSessions(cwd: string): Promise<unknown>;
+  newSession(cwd: string): Promise<NewSessionResponse>;
+  loadSession(sessionId: string, cwd: string): Promise<LoadSessionResponse>;
+  prompt(sessionId: string, text: string): Promise<PromptResponse>;
+  cancel(sessionId: string): Promise<void>;
+  setMode(sessionId: string, modeId: string): Promise<unknown>;
+  setConfigOption(sessionId: string, configId: string, value: string): Promise<unknown>;
+  onSessionUpdate(handler: (notification: SessionNotification) => void): void;
+  onPermissionRequest(handler: (request: unknown) => Promise<unknown>): void;
+  onClosed(handler: () => void): void;
+  close(): void;
+}
+
+export async function connectAcp(options: ConnectOptions): Promise<AcpConnection> {
+  const url = `${options.acpUrl}?token=${encodeURIComponent(options.token)}`;
+  const WebSocketCtor = options.WebSocketImpl ?? WebSocket;
+  const socket = new WebSocketCtor(url) as unknown as AcpSocket;
+
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    socket.addEventListener("open", () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    });
+    socket.addEventListener("error", () => {
+      if (settled) return;
+      settled = true;
+      reject(new Error("websocket error"));
+    });
+  });
+
+  const stream = createWebSocketStream(socket);
+
+  let updateHandler = (_notification: SessionNotification) => {};
+  let permissionHandler: (request: unknown) => Promise<unknown> = async () => ({
+    outcome: { outcome: "cancelled" },
+  });
+  let closedHandler = () => {};
+  let notified = false;
+
+  const notifyClosed = () => {
+    if (notified) return;
+    notified = true;
+    closedHandler();
+  };
+
+  const clientHandler = {
+    requestPermission: (params: unknown) => permissionHandler(params),
+    sessionUpdate: async (params: SessionNotification) => {
+      updateHandler(params);
+    },
+  };
+
+  const conn = new ClientSideConnection(() => clientHandler as never, stream);
+
+  socket.addEventListener("close", notifyClosed);
+  void conn.closed.then(notifyClosed).catch(() => {});
+
+  return {
+    initialize: () =>
+      conn.initialize({
+        protocolVersion: 1,
+        clientCapabilities: {
+          fs: { readTextFile: false, writeTextFile: false },
+          terminal: false,
+        },
+        clientInfo: { name: "RustCode", version: "0.1.0" },
+      }),
+    listSessions: (cwd) => conn.listSessions({ cwd }),
+    newSession: (cwd) => conn.newSession({ cwd, mcpServers: [] }),
+    loadSession: (sessionId, cwd) =>
+      conn.loadSession({ sessionId, cwd, mcpServers: [] }),
+    prompt: (sessionId, text) =>
+      conn.prompt({ sessionId, prompt: [{ type: "text", text }] }),
+    cancel: async (sessionId) => {
+      await conn.cancel({ sessionId });
+    },
+    setMode: (sessionId, modeId) =>
+      conn.setSessionMode({ sessionId, modeId }),
+    setConfigOption: (sessionId, configId, value) =>
+      conn.setSessionConfigOption({ sessionId, configId, value }),
+    onSessionUpdate: (handler) => {
+      updateHandler = handler;
+    },
+    onPermissionRequest: (handler) => {
+      permissionHandler = handler;
+    },
+    onClosed: (handler) => {
+      closedHandler = handler;
+    },
+    close: () => socket.close(),
+  };
+}

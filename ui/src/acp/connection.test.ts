@@ -1,0 +1,162 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { connectAcp } from "./connection";
+
+type Frame = {
+  jsonrpc: "2.0";
+  id?: number | string;
+  method?: string;
+  params?: any;
+  result?: any;
+};
+
+class FakeWebSocket {
+  static instances: FakeWebSocket[] = [];
+
+  url: string;
+  sent: string[] = [];
+  readyState = 0;
+  private listeners = new Map<string, Set<(event: any) => void>>();
+
+  constructor(url: string) {
+    this.url = url;
+    FakeWebSocket.instances.push(this);
+    queueMicrotask(() => {
+      this.readyState = 1;
+      this.emit("open", {});
+    });
+  }
+
+  send(data: string) {
+    this.sent.push(data);
+  }
+
+  close() {
+    if (this.readyState === 3) return;
+    this.readyState = 3;
+    this.emit("close", {});
+  }
+
+  addEventListener(type: string, listener: (event: any) => void) {
+    const set = this.listeners.get(type) ?? new Set();
+    set.add(listener);
+    this.listeners.set(type, set);
+  }
+
+  emit(type: string, event: any) {
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener(event);
+    }
+  }
+
+  lastFrame(): Frame {
+    return JSON.parse(this.sent[this.sent.length - 1]);
+  }
+
+  respond(frame: Frame, result: any) {
+    this.emit("message", {
+      data: JSON.stringify({ jsonrpc: "2.0", id: frame.id, result }),
+    });
+  }
+
+  request(id: number, method: string, params: any) {
+    this.emit("message", {
+      data: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+    });
+  }
+}
+
+async function connect() {
+  const connection = await connectAcp({
+    acpUrl: "ws://127.0.0.1:3284/acp",
+    token: "s3cret",
+    WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket,
+  });
+  const socket = FakeWebSocket.instances[0];
+  return { connection, socket };
+}
+
+describe("connectAcp", () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+  });
+
+  it("connects with the token in the query string", async () => {
+    const { socket } = await connect();
+
+    expect(socket.url).toBe("ws://127.0.0.1:3284/acp?token=s3cret");
+  });
+
+  it("sends initialize with protocol version 1", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.initialize();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe("initialize");
+    expect(frame.params.protocolVersion).toBe(1);
+    expect(frame.params.clientCapabilities).toEqual({
+      fs: { readTextFile: false, writeTextFile: false },
+      terminal: false,
+    });
+
+    socket.respond(frame, {
+      protocolVersion: 1,
+      agentCapabilities: {},
+      agentInfo: { name: "goose", version: "1.61.1" },
+      authMethods: [],
+    });
+
+    await expect(pending).resolves.toMatchObject({ protocolVersion: 1 });
+  });
+
+  it("sends session/prompt with a text content block", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.prompt("session-1", "你好");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe("session/prompt");
+    expect(frame.params).toEqual({
+      sessionId: "session-1",
+      prompt: [{ type: "text", text: "你好" }],
+    });
+
+    socket.respond(frame, { stopReason: "end_turn" });
+    await pending;
+  });
+
+  it("answers permission requests with cancelled when no handler is registered", async () => {
+    const { socket } = await connect();
+
+    socket.request(99, "session/request_permission", {
+      sessionId: "session-1",
+      toolCall: { toolCallId: "tool-1", title: "rm -rf temp" },
+      options: [
+        { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+        { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+      ],
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const response = socket.lastFrame();
+
+    expect(response.id).toBe(99);
+    expect(response.result).toEqual({ outcome: { outcome: "cancelled" } });
+  });
+
+  it("calls onClosed once when the socket closes twice", async () => {
+    const { connection, socket } = await connect();
+    let closes = 0;
+    connection.onClosed(() => {
+      closes += 1;
+    });
+
+    socket.close();
+    socket.close();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(closes).toBe(1);
+  });
+});
