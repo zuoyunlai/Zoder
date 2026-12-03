@@ -1,0 +1,205 @@
+import { create } from "zustand";
+import type {
+  ListSessionsResponse,
+  SessionInfo,
+  SessionNotification,
+} from "@agentclientprotocol/sdk";
+import type { AcpConnection } from "../acp/connection";
+import { connectAcp } from "../acp/connection";
+import { applyUpdate, type TranscriptItem } from "../acp/transcript";
+import { resolveBootstrap, type Bootstrap } from "../bootstrap";
+
+export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
+
+export interface Usage {
+  used: number;
+  size: number;
+}
+
+export interface AppState {
+  status: ConnectionStatus;
+  sessions: SessionInfo[];
+  currentId: string | null;
+  items: TranscriptItem[];
+  usage: Usage | null;
+  modes: unknown;
+  configOptions: unknown;
+  error: string | null;
+  init(): Promise<void>;
+  newSession(): Promise<void>;
+  openSession(id: string): Promise<void>;
+  send(text: string): Promise<void>;
+  cancel(): Promise<void>;
+  setMode(modeId: string): Promise<void>;
+  setModel(modelId: string): Promise<void>;
+}
+
+type SetState = (
+  partial: Partial<AppState> | ((state: AppState) => Partial<AppState>),
+) => void;
+type GetState = () => AppState;
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function createState(
+  set: SetState,
+  get: GetState,
+  connectionFactory: () => Promise<AcpConnection>,
+  bootstrapProvider: () => Promise<Bootstrap>,
+): AppState {
+  let connection: AcpConnection | null = null;
+  let bootstrap: Bootstrap | null = null;
+  let connecting: Promise<AcpConnection> | null = null;
+
+  async function ensureConnection(): Promise<AcpConnection> {
+    if (connection) return connection;
+    if (!connecting) {
+      connecting = (async () => {
+        bootstrap = await bootstrapProvider();
+        const conn = await connectionFactory();
+        conn.onSessionUpdate((notification: SessionNotification) => {
+          if (notification.update.sessionUpdate === "usage_update") {
+            set({
+              usage: {
+                used: notification.update.used,
+                size: notification.update.size,
+              },
+            });
+            return;
+          }
+          set((state) => ({ items: applyUpdate(state.items, notification) }));
+        });
+        conn.onClosed(() => {
+          set({ status: "error", error: "连接已断开，请重连" });
+        });
+        connection = conn;
+        return conn;
+      })().catch((error) => {
+        connecting = null;
+        throw error;
+      });
+    }
+    return connecting;
+  }
+
+  return {
+    status: "connecting",
+    sessions: [],
+    currentId: null,
+    items: [],
+    usage: null,
+    modes: null,
+    configOptions: null,
+    error: null,
+
+    async init() {
+      set({ status: "connecting", error: null });
+      try {
+        const conn = await ensureConnection();
+        await conn.initialize();
+        const result = (await conn.listSessions(
+          bootstrap?.cwd ?? "",
+        )) as ListSessionsResponse;
+        set({ status: "ready", sessions: result.sessions ?? [] });
+      } catch (error) {
+        set({ status: "error", error: errorMessage(error) });
+      }
+    },
+
+    async newSession() {
+      try {
+        const conn = await ensureConnection();
+        const created = await conn.newSession(bootstrap?.cwd ?? "");
+        set({
+          currentId: created.sessionId,
+          items: [],
+          modes: created.modes ?? null,
+          configOptions: created.configOptions ?? null,
+          error: null,
+        });
+      } catch (error) {
+        set({ status: "error", error: errorMessage(error) });
+      }
+    },
+
+    async openSession(id: string) {
+      set({ currentId: id, items: [], error: null });
+      try {
+        const conn = await ensureConnection();
+        await conn.loadSession(id, bootstrap?.cwd ?? "");
+      } catch (error) {
+        set({ status: "error", error: errorMessage(error) });
+      }
+    },
+
+    async send(text: string) {
+      try {
+        const conn = await ensureConnection();
+        let sessionId = get().currentId;
+        if (!sessionId) {
+          await get().newSession();
+          sessionId = get().currentId;
+        }
+        if (!sessionId) throw new Error("没有可用的会话");
+
+        set((state) => ({
+          status: "streaming",
+          items: [
+            ...state.items,
+            { kind: "user", id: `user-${Date.now()}`, text },
+          ],
+        }));
+
+        await conn.prompt(sessionId, text);
+        set({ status: "ready" });
+      } catch (error) {
+        set({ status: "error", error: errorMessage(error) });
+      }
+    },
+
+    async cancel() {
+      const sessionId = get().currentId;
+      if (sessionId && connection) {
+        await connection.cancel(sessionId);
+      }
+      set({ status: "ready" });
+    },
+
+    async setMode(modeId: string) {
+      const sessionId = get().currentId;
+      if (sessionId && connection) {
+        await connection.setMode(sessionId, modeId);
+      }
+    },
+
+    async setModel(modelId: string) {
+      const sessionId = get().currentId;
+      if (sessionId && connection) {
+        await connection.setConfigOption(sessionId, "model", modelId);
+      }
+    },
+  };
+}
+
+export function createAppStore(
+  connectionFactory: () => Promise<AcpConnection>,
+  bootstrap: Bootstrap,
+) {
+  return create<AppState>()((set, get) =>
+    createState(set, get, connectionFactory, async () => bootstrap),
+  );
+}
+
+export const useAppStore = create<AppState>()((set, get) =>
+  createState(
+    set,
+    get,
+    async () => {
+      const boot = await resolveBootstrap();
+      return connectAcp({ acpUrl: boot.acpUrl, token: boot.token });
+    },
+    resolveBootstrap,
+  ),
+);

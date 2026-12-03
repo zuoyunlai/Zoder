@@ -1,0 +1,121 @@
+import { describe, expect, it } from "vitest";
+import type {
+  PromptResponse,
+  SessionNotification,
+  SessionUpdate,
+} from "@agentclientprotocol/sdk";
+import type { AcpConnection } from "../acp/connection";
+import { createAppStore } from "./store";
+
+class FakeConnection implements AcpConnection {
+  private updateHandler = (_notification: SessionNotification) => {};
+  private replay: SessionUpdate[] = [
+    {
+      sessionUpdate: "user_message_chunk",
+      content: { type: "text", text: "历史问题" },
+    },
+    {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "历史回答" },
+    },
+  ];
+
+  async initialize() {
+    return { protocolVersion: 1 };
+  }
+
+  async listSessions() {
+    return {
+      sessions: [
+        { sessionId: "s1", cwd: "C:\\", title: "One", updatedAt: "2026-12-03" },
+        { sessionId: "s2", cwd: "C:\\", title: "Two", updatedAt: "2026-12-02" },
+      ],
+    } as never;
+  }
+
+  async newSession() {
+    return {
+      sessionId: "s3",
+      modes: {
+        currentModeId: "auto",
+        availableModes: [{ id: "auto", name: "auto" }],
+      },
+      configOptions: [],
+    } as never;
+  }
+
+  async loadSession() {
+    for (const update of this.replay) {
+      this.updateHandler({ sessionId: "s2", update });
+    }
+    return {} as never;
+  }
+
+  async prompt(): Promise<PromptResponse> {
+    return { stopReason: "end_turn" } as never;
+  }
+
+  async cancel() {}
+  async setMode() {
+    return {};
+  }
+  async setConfigOption() {
+    return {};
+  }
+
+  onSessionUpdate(handler: (notification: SessionNotification) => void) {
+    this.updateHandler = handler;
+  }
+  onPermissionRequest() {}
+  onClosed() {}
+  close() {}
+}
+
+function makeStore() {
+  return createAppStore(async () => new FakeConnection(), {
+    acpUrl: "ws://127.0.0.1:1/acp",
+    token: "token",
+    cwd: "C:\\",
+  });
+}
+
+describe("app store sessions", () => {
+  it("loads the session list on init", async () => {
+    const store = makeStore();
+
+    await store.getState().init();
+
+    expect(store.getState().status).toBe("ready");
+    expect(store.getState().sessions).toHaveLength(2);
+  });
+
+  it("replays history when opening a session without duplicating it", async () => {
+    const store = makeStore();
+    await store.getState().init();
+
+    await store.getState().openSession("s2");
+    expect(store.getState().currentId).toBe("s2");
+    expect(store.getState().items).toHaveLength(2);
+    expect(store.getState().items[0]).toMatchObject({
+      kind: "user",
+      text: "历史问题",
+    });
+    expect(store.getState().items[1]).toMatchObject({
+      kind: "assistant",
+      text: "历史回答",
+    });
+
+    await store.getState().openSession("s2");
+    expect(store.getState().items).toHaveLength(2);
+  });
+
+  it("creates a new session and makes it current", async () => {
+    const store = makeStore();
+    await store.getState().init();
+
+    await store.getState().newSession();
+
+    expect(store.getState().currentId).toBe("s3");
+    expect(store.getState().items).toHaveLength(0);
+  });
+});

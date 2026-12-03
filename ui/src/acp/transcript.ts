@@ -1,0 +1,129 @@
+import type {
+  SessionNotification,
+  SessionUpdate,
+} from "@agentclientprotocol/sdk";
+
+export type TranscriptItem =
+  | { kind: "user"; id: string; text: string }
+  | { kind: "assistant"; id: string; text: string }
+  | { kind: "thought"; id: string; text: string }
+  | {
+      kind: "tool";
+      id: string;
+      toolCallId: string;
+      title: string;
+      status: string;
+      output?: string;
+    }
+  | { kind: "error"; id: string; text: string };
+
+let counter = 0;
+
+function nextId(): string {
+  counter += 1;
+  return `item-${counter}`;
+}
+
+function textFromContent(content: unknown): string {
+  if (!content) return "";
+  if (Array.isArray(content)) {
+    return content.map(textFromContent).join("");
+  }
+  if (typeof content === "object") {
+    const block = content as Record<string, unknown>;
+    if (block.type === "text" && typeof block.text === "string") {
+      return block.text;
+    }
+    if (block.type === "content") {
+      return textFromContent(block.content);
+    }
+    if (block.type === "diff") {
+      return typeof block.path === "string" ? `diff: ${block.path}` : "diff";
+    }
+  }
+  return "";
+}
+
+function appendText(
+  items: TranscriptItem[],
+  kind: "assistant" | "thought",
+  text: string,
+): TranscriptItem[] {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    if (item.kind === "user") break;
+    if (item.kind === kind) {
+      return [
+        ...items.slice(0, index),
+        { ...item, text: item.text + text },
+        ...items.slice(index + 1),
+      ];
+    }
+  }
+  return [...items, { kind, id: nextId(), text }];
+}
+
+function upsertTool(
+  items: TranscriptItem[],
+  update: Extract<
+    SessionUpdate,
+    { sessionUpdate: "tool_call" | "tool_call_update" }
+  >,
+): TranscriptItem[] {
+  const existing = items.find(
+    (item) => item.kind === "tool" && item.toolCallId === update.toolCallId,
+  );
+  const output = textFromContent(update.content);
+
+  if (existing && existing.kind === "tool") {
+    return items.map((item) =>
+      item === existing
+        ? {
+            ...item,
+            title: update.title ?? item.title,
+            status: update.status ?? item.status,
+            output: output || item.output,
+          }
+        : item,
+    );
+  }
+
+  return [
+    ...items,
+    {
+      kind: "tool",
+      id: nextId(),
+      toolCallId: update.toolCallId,
+      title: update.title ?? "工具调用",
+      status: update.status ?? "pending",
+      output: output || undefined,
+    },
+  ];
+}
+
+export function applyUpdate(
+  items: TranscriptItem[],
+  notification: SessionNotification,
+): TranscriptItem[] {
+  const update = notification.update;
+
+  switch (update.sessionUpdate) {
+    case "user_message_chunk": {
+      const text = textFromContent(update.content);
+      const last = items[items.length - 1];
+      if (last?.kind === "user") {
+        return [...items.slice(0, -1), { ...last, text: last.text + text }];
+      }
+      return [...items, { kind: "user", id: nextId(), text }];
+    }
+    case "agent_message_chunk":
+      return appendText(items, "assistant", textFromContent(update.content));
+    case "agent_thought_chunk":
+      return appendText(items, "thought", textFromContent(update.content));
+    case "tool_call":
+    case "tool_call_update":
+      return upsertTool(items, update);
+    default:
+      return items;
+  }
+}
