@@ -10,6 +10,7 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
   const [key, setKey] = useState("");
   const [configured, setConfigured] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [pairingLink, setPairingLink] = useState("");
 
   useEffect(() => {
     if (!open || !isTauri()) return;
@@ -63,6 +64,30 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
             />
             {message ? (
               <p className="mt-2 text-sm text-muted-foreground">{message}</p>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={() => {
+                void invoke<string>("pairing_link")
+                  .then(setPairingLink)
+                  .catch((error) =>
+                    setMessage(
+                      error instanceof Error ? error.message : String(error),
+                    ),
+                  );
+              }}
+              className="mt-4 rounded-md border border-border px-3 py-1.5 text-sm"
+            >
+              获取浏览器配对链接
+            </button>
+            {pairingLink ? (
+              <input
+                readOnly
+                value={pairingLink}
+                aria-label="浏览器配对链接"
+                className="mt-2 w-full rounded-md border border-input bg-background p-2 font-mono text-xs"
+              />
             ) : null}
           </>
         ) : (

@@ -22,8 +22,10 @@ pub fn bootstrap(state: State<'_, GooseState>) -> Bootstrap {
 
 #[tauri::command]
 pub fn pairing_link(state: State<'_, GooseState>) -> String {
+    let ui_url = std::env::var("RUSTCODE_UI_URL")
+        .unwrap_or_else(|_| "http://localhost:5199".to_string());
     format!(
-        "http://localhost:5173/?acp=ws://127.0.0.1:{}/acp&token={}&cwd={}",
+        "{ui_url}/?acp=ws://127.0.0.1:{}/acp&token={}&cwd={}",
         state.port,
         encode(&state.token),
         encode(&state.cwd)

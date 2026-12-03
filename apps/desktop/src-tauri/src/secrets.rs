@@ -24,3 +24,18 @@ pub fn clear_deepseek_key() -> Result<(), String> {
         Err(error) => Err(error.to_string()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn stores_key_from_env() {
+        let Ok(key) = std::env::var("DEEPSEEK_API_KEY") else {
+            return;
+        };
+        set_deepseek_key(&key).unwrap();
+        assert!(get_deepseek_key().is_some());
+    }
+}

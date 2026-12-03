@@ -1,0 +1,183 @@
+import { WebSocketServer } from "ws";
+
+const PORT = 4399;
+const wss = new WebSocketServer({ port: PORT, path: "/acp" });
+
+let serverRequestId = 1000;
+
+function modeState() {
+  return {
+    currentModeId: "auto",
+    availableModes: [
+      { id: "auto", name: "auto" },
+      { id: "approve", name: "approve" },
+    ],
+  };
+}
+
+function configOptions() {
+  return [
+    {
+      id: "model",
+      name: "Model",
+      type: "select",
+      currentValue: "fake-1",
+      options: [{ value: "fake-1", name: "fake-1" }],
+    },
+  ];
+}
+
+wss.on("connection", (socket, request) => {
+  const url = new URL(request.url ?? "", `http://127.0.0.1:${PORT}`);
+  if (url.searchParams.get("token") !== "test-token") {
+    socket.close();
+    return;
+  }
+
+  let sessionId = null;
+  const pendingResponses = new Map();
+
+  const send = (message) => socket.send(JSON.stringify(message));
+  const respond = (id, result) =>
+    send({ jsonrpc: "2.0", id, result });
+  const notify = (update) =>
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: { sessionId, update },
+    });
+  const requestPermission = () =>
+    new Promise((resolve) => {
+      const id = serverRequestId++;
+      pendingResponses.set(id, resolve);
+      send({
+        jsonrpc: "2.0",
+        id,
+        method: "session/request_permission",
+        params: {
+          sessionId,
+          toolCall: { toolCallId: "tool-1", title: "rm -rf temp" },
+          options: [
+            {
+              optionId: "allow_once",
+              name: "允许一次",
+              kind: "allow_once",
+            },
+            { optionId: "reject_once", name: "拒绝", kind: "reject_once" },
+          ],
+        },
+      });
+    });
+
+  socket.on("message", async (raw) => {
+    const message = JSON.parse(raw.toString());
+
+    if (message.id !== undefined && !message.method) {
+      pendingResponses.get(message.id)?.(message.result);
+      pendingResponses.delete(message.id);
+      return;
+    }
+
+    switch (message.method) {
+      case "initialize":
+        respond(message.id, {
+          protocolVersion: 1,
+          agentCapabilities: {
+            loadSession: true,
+            promptCapabilities: {
+              image: false,
+              audio: false,
+              embeddedContext: false,
+            },
+            sessionCapabilities: { list: {} },
+          },
+          agentInfo: { name: "fake-agent", version: "1.0.0" },
+          authMethods: [],
+        });
+        break;
+
+      case "session/new":
+        sessionId = `fake-${Date.now()}`;
+        respond(message.id, {
+          sessionId,
+          modes: modeState(),
+          configOptions: configOptions(),
+        });
+        break;
+
+      case "session/list":
+        respond(message.id, {
+          sessions: [
+            {
+              sessionId: "fake-session-1",
+              cwd: "C:\\",
+              title: "Fake 会话",
+              updatedAt: new Date().toISOString(),
+            },
+          ],
+        });
+        break;
+
+      case "session/load":
+        sessionId = message.params.sessionId;
+        notify({
+          sessionUpdate: "user_message_chunk",
+          content: { type: "text", text: "历史问题" },
+        });
+        notify({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "历史回答" },
+        });
+        respond(message.id, {});
+        break;
+
+      case "session/prompt": {
+        const text = message.params.prompt?.[0]?.text ?? "";
+        notify({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "你好" },
+        });
+        notify({
+          sessionUpdate: "tool_call",
+          toolCallId: "tool-1",
+          title: "shell",
+          status: "pending",
+        });
+        notify({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "tool-1",
+          status: "completed",
+          content: [
+            { type: "content", content: { type: "text", text: "ok" } },
+          ],
+        });
+
+        if (text.includes("danger")) {
+          await requestPermission();
+        }
+
+        notify({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "完成" },
+        });
+        respond(message.id, {
+          stopReason: "end_turn",
+          usage: { totalTokens: 10, inputTokens: 8, outputTokens: 2 },
+        });
+        break;
+      }
+
+      case "session/cancel":
+        respond(message.id, {});
+        break;
+
+      case "session/set_mode":
+      case "session/set_config_option":
+        respond(message.id, {});
+        break;
+
+      default:
+        respond(message.id, {});
+    }
+  });
+});
