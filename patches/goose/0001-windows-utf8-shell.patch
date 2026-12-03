@@ -1,0 +1,64 @@
+diff --git a/crates/goose/src/agents/platform_extensions/developer/shell.rs b/crates/goose/src/agents/platform_extensions/developer/shell.rs
+index be9bf99..1b41aba 100644
+--- a/crates/goose/src/agents/platform_extensions/developer/shell.rs
++++ b/crates/goose/src/agents/platform_extensions/developer/shell.rs
+@@ -532,6 +532,18 @@ async fn sleep_until_deadline(deadline: Option<tokio::time::Instant>) {
+     }
+ }
+ 
++#[cfg(windows)]
++const POWERSHELL_UTF8_PRELUDE: &str = "$PSDefaultParameterValues['Get-Content:Encoding']='utf8'; $PSDefaultParameterValues['Set-Content:Encoding']='utf8'; $PSDefaultParameterValues['Out-File:Encoding']='utf8'; [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new(); $OutputEncoding=[Console]::OutputEncoding; ";
++
++#[cfg(windows)]
++fn windows_command_line(shell_stem: &str, command_line: &str) -> String {
++    match shell_stem {
++        "pwsh" | "powershell" => format!("{POWERSHELL_UTF8_PRELUDE}{command_line}"),
++        "cmd" => format!("chcp 65001 >NUL & {command_line}"),
++        _ => command_line.to_string(),
++    }
++}
++
+ /// Build the `Command` that executes a single command line via the configured shell.
+ ///
+ /// The invocation flags are selected automatically from the shell executable
+@@ -556,10 +568,15 @@ async fn build_shell_command(
+         let mut command = tokio::process::Command::new(&shell);
+         match shell_stem.as_str() {
+             "pwsh" | "powershell" => {
+-                command.args(["-NoProfile", "-NonInteractive", "-Command", command_line]);
++                command.args([
++                    "-NoProfile",
++                    "-NonInteractive",
++                    "-Command",
++                    &windows_command_line("powershell", command_line),
++                ]);
+             }
+             "cmd" => {
+-                command.arg("/C").raw_arg(command_line);
++                command.arg("/C").raw_arg(windows_command_line("cmd", command_line));
+             }
+             // POSIX-like shells (bash, zsh, etc.) on Windows (e.g. Cygwin/MSYS2)
+             _ => {
+@@ -837,6 +854,22 @@ mod tests {
+         serde_json::from_value(value).expect("expected shell output structured content")
+     }
+ 
++    #[cfg(windows)]
++    #[test]
++    fn powershell_command_line_forces_utf8_defaults() {
++        let line = windows_command_line("powershell", "Get-Content x.txt");
++        assert!(line.contains("Get-Content:Encoding"));
++        assert!(line.ends_with("Get-Content x.txt"));
++    }
++
++    #[cfg(windows)]
++    #[test]
++    fn cmd_command_line_sets_code_page() {
++        let line = windows_command_line("cmd", "dir");
++        assert!(line.starts_with("chcp 65001 >NUL & "));
++        assert!(line.ends_with("dir"));
++    }
++
+     #[tokio::test]
+     async fn shell_executes_command() {
+         let tool = ShellTool::new().unwrap();
