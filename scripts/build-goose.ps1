@@ -1,6 +1,7 @@
 param(
     [switch]$SkipBuild,
-    [switch]$SkipCopy
+    [switch]$SkipCopy,
+    [string]$Features = 'acp-http,rustls-tls,system-keyring,bundled-mcp'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,7 +44,7 @@ if (-not $SkipBuild) {
     $env:CARGO_HTTP_PROXY = ''
     $env:CARGO_NET_GIT_FETCH_WITH_CLI = 'true'
 
-    & $Cargo build --release -p goose-cli --bin goose --manifest-path (Join-Path $Clone 'Cargo.toml')
+    & $Cargo build --release -p goose-cli --bin goose --no-default-features --features $Features --manifest-path (Join-Path $Clone 'Cargo.toml')
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 }
 

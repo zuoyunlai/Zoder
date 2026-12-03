@@ -1,0 +1,33 @@
+$ErrorActionPreference = 'Stop'
+
+$Root = Split-Path -Parent $PSScriptRoot
+$Clone = Join-Path $Root '.build\goose'
+
+if (-not (Test-Path (Join-Path $Clone 'Cargo.toml'))) {
+    throw "goose clone missing at $Clone; run scripts/build-goose.ps1 first"
+}
+
+$env:RUSTUP_TOOLCHAIN = 'stable'
+$env:CARGO_HTTP_PROXY = ''
+$env:CARGO_NET_GIT_FETCH_WITH_CLI = 'true'
+$env:GOOSE_DISABLE_KEYRING = '1'
+
+Push-Location $Clone
+try {
+    $Cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
+    if (-not (Test-Path $Cargo)) { $Cargo = 'cargo' }
+
+    & $Cargo test -p goose --lib -- developer::shell::tests
+    if ($LASTEXITCODE -ne 0) { throw "shell patch tests failed" }
+
+    & $Cargo test -p goose --lib -- developer::edit::tests
+    if ($LASTEXITCODE -ne 0) { throw "edit patch tests failed" }
+
+    & $Cargo test -p goose --lib -- acp::server::tool_calls::conversion::tests
+    if ($LASTEXITCODE -ne 0) { throw "conversion patch tests failed" }
+}
+finally {
+    Pop-Location
+}
+
+Write-Host "goose patch tests passed"
