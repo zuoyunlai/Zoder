@@ -1,0 +1,11 @@
+{
+  "name": "rustcode",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev:ui": "npm --prefix ui run dev",
+    "build:ui": "npm --prefix ui run build",
+    "test:ui": "npm --prefix ui test -- --run",
+    "tauri:dev": "cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml"
+  }
+}
