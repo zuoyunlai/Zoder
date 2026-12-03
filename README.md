@@ -1,13 +1,15 @@
 # RustCode
 
-RustCode 是一个以 goose 为后端、通过 ACP 接入的桌面智能体。当前提供（M0 + M1）：
+RustCode 是一个以 goose 为后端、通过 ACP 接入的桌面智能体。当前提供（M0 + M1 + M2 Phase A）：
 
 - Tauri 2 桌面壳，启动并托管 goose sidecar
 - 自研 React 界面，通过 ACP WebSocket 流式聊天
 - 会话列表与 `session/load` 恢复
 - 工具调用卡片、权限审批（含工具参数）、模式与模型切换
 - 工作区选择、懒加载项目树、只读文件预览
-- 工具产生的结构化 diff 渲染
+- 工具产生的结构化 diff 渲染（patched goose 会为 write/edit 回传 diff）
+- Windows 中文编码修复（patched goose 的 PowerShell UTF-8 预置）
+- 五家国产 provider 预置（DeepSeek / 通义 / GLM / Kimi / 豆包）
 - Ztheme `cssVars` 主题导入
 - 浏览器端连接同一个 ACP 端点
 
@@ -24,8 +26,31 @@ RustCode 是一个以 goose 为后端、通过 ACP 接入的桌面智能体。�
 
 Tauri 构建要求 `apps/desktop/src-tauri/binaries/goose-x86_64-pc-windows-msvc.exe` 存在（已 gitignore）。任选一种：
 
+- 用 `powershell -File scripts/build-goose.ps1` 构建 patched goose（推荐，M2 起）；
 - 把 goose 1.61.1 的 `goose.exe` 复制到该路径；
 - 或开发时设置环境变量 `RUSTCODE_GOOSE_BIN` 指向 goose 可执行文件。
+
+### 构建 patched goose
+
+```powershell
+powershell -File scripts/build-goose.ps1
+```
+
+脚本会把 `.build/goose` 重置到 tag `v1.61.1`、应用 `patches/goose/*.patch`、用精简 features（`acp-http,rustls-tls,system-keyring,bundled-mcp`）构建，并原子替换 sidecar。不要提交 `.build/`。
+
+## 国产 provider 预置
+
+首次启动会写入五个 provider 配置，Key 通过环境变量提供：
+
+| provider | 环境变量 |
+|----------|----------|
+| DeepSeek | `DEEPSEEK_API_KEY` |
+| 通义千问 | `DASHSCOPE_API_KEY` |
+| 智谱 GLM | `ZHIPU_API_KEY` |
+| Kimi | `MOONSHOT_API_KEY` |
+| 豆包（火山方舟） | `ARK_API_KEY` |
+
+豆包的模型名必须是方舟接入点 ID（`ep-...`）；预置里是占位值，使用前需改成自己的接入点。
 
 ## 开发
 
@@ -100,12 +125,14 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 - 关闭应用后端口释放，`goose.exe` 子进程退出；
 - 浏览器打开配对链接，能看到同一会话。
 
-## 已知限制（M1）
+## 已知限制（M2 Phase A）
 
-- diff 仅在 goose 通过 ACP 返回 `diff` 内容时渲染，纯文本工具输出按文本显示；
+- diff 由 patched goose 的 write/edit 工具回传；shell 内改文件不会产生 diff 卡片；
 - 项目树与文件预览只读，编辑仍由 goose 完成；
 - 项目树仅桌面端可用；浏览器模式只能聊天与看会话；
 - 生成中不能切换工作区；
+- 精简 sidecar 不含本地推理、语音、AWS/云厂商、code-mode、tree-sitter；需要时恢复默认 features 并安装 libclang；
+- 工具参数修复、能力画像与多模型评测属于 Phase B，尚未完成；
 - 不读取 `CLAUDE.md`，不执行 Claude hooks；
 - API Key 保存后需要重启应用；
 - 浏览器配对仅支持开发/预览模式，生产配对在 M4；
