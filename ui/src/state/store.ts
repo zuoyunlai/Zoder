@@ -1,6 +1,9 @@
 import { create } from "zustand";
 import type {
   ListSessionsResponse,
+  PermissionOption,
+  RequestPermissionRequest,
+  RequestPermissionResponse,
   SessionInfo,
   SessionNotification,
 } from "@agentclientprotocol/sdk";
@@ -25,11 +28,14 @@ export interface AppState {
   modes: unknown;
   configOptions: unknown;
   error: string | null;
+  permission: { title: string; options: PermissionOption[] } | null;
   init(): Promise<void>;
   newSession(): Promise<void>;
   openSession(id: string): Promise<void>;
   send(text: string): Promise<void>;
   cancel(): Promise<void>;
+  answerPermission(optionId: string): void;
+  rejectPermission(): void;
   setMode(modeId: string): Promise<void>;
   setModel(modelId: string): Promise<void>;
 }
@@ -53,6 +59,30 @@ function createState(
   let bootstrap: Bootstrap | null = null;
   let connecting: Promise<AcpConnection> | null = null;
   let closedSignal: Promise<never> | null = null;
+  let pendingPermissions: Array<{
+    request: RequestPermissionRequest;
+    resolve: (response: RequestPermissionResponse) => void;
+  }> = [];
+
+  function syncPermissionState() {
+    const first = pendingPermissions[0];
+    set({
+      permission: first
+        ? {
+            title: first.request.toolCall?.title ?? "工具调用",
+            options: first.request.options,
+          }
+        : null,
+    });
+  }
+
+  function resolveAllPermissions(response: RequestPermissionResponse) {
+    for (const pending of pendingPermissions) {
+      pending.resolve(response);
+    }
+    pendingPermissions = [];
+    syncPermissionState();
+  }
 
   async function ensureConnection(): Promise<AcpConnection> {
     if (connection) return connection;
@@ -81,6 +111,7 @@ function createState(
         });
         conn.onClosed(() => {
           const wasStreaming = get().status === "streaming";
+          resolveAllPermissions({ outcome: { outcome: "cancelled" } });
           set({ status: "error", error: "连接已断开，请重连" });
           if (wasStreaming) {
             set((state) => ({
@@ -95,6 +126,15 @@ function createState(
             }));
           }
           rejectClosed?.(new Error("连接已断开，请重连"));
+        });
+        conn.onPermissionRequest((request) => {
+          return new Promise<RequestPermissionResponse>((resolve) => {
+            pendingPermissions.push({
+              request: request as RequestPermissionRequest,
+              resolve,
+            });
+            syncPermissionState();
+          });
         });
         connection = conn;
         return conn;
@@ -115,6 +155,7 @@ function createState(
     modes: null,
     configOptions: null,
     error: null,
+    permission: null,
 
     async init() {
       set({ status: "connecting", error: null });
@@ -188,10 +229,39 @@ function createState(
 
     async cancel() {
       const sessionId = get().currentId;
+      resolveAllPermissions({ outcome: { outcome: "cancelled" } });
       set({ status: "ready" });
       if (sessionId && connection) {
         await connection.cancel(sessionId);
       }
+    },
+
+    answerPermission(optionId: string) {
+      const first = pendingPermissions.shift();
+      first?.resolve({
+        outcome: { outcome: "selected", optionId },
+      });
+      syncPermissionState();
+    },
+
+    rejectPermission() {
+      const first = pendingPermissions.shift();
+      if (!first) return;
+      const rejectOption = first.request.options.find(
+        (option) =>
+          option.kind === "reject_once" || option.kind === "reject_always",
+      );
+      first.resolve(
+        rejectOption
+          ? {
+              outcome: {
+                outcome: "selected",
+                optionId: rejectOption.optionId,
+              },
+            }
+          : { outcome: { outcome: "cancelled" } },
+      );
+      syncPermissionState();
     },
 
     async setMode(modeId: string) {

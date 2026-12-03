@@ -1,18 +1,45 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 import { ChatPane } from "./components/ChatPane";
+import { PermissionDialog } from "./components/PermissionDialog";
 import { SessionList } from "./components/SessionList";
+import { SettingsDialog } from "./components/SettingsDialog";
 import { StatusBar } from "./components/StatusBar";
+import { ThemeImportDialog } from "./components/ThemeImportDialog";
 import { useAppStore } from "./state/store";
 
-function currentModel(configOptions: unknown): string | undefined {
-  if (!Array.isArray(configOptions)) return undefined;
-  const model = configOptions.find(
-    (option) =>
-      typeof option === "object" &&
-      option !== null &&
-      (option as { id?: string }).id === "model",
-  );
-  return (model as { currentValue?: string } | undefined)?.currentValue;
+interface ModeState {
+  currentModeId?: string;
+  availableModes?: Array<{ id: string; name: string }>;
+}
+
+interface ModelState {
+  current?: string;
+  options: Array<{ value: string; name: string }>;
+}
+
+function parseModes(value: unknown): ModeState | null {
+  if (!value || typeof value !== "object") return null;
+  const modes = value as ModeState;
+  return Array.isArray(modes.availableModes) ? modes : null;
+}
+
+function parseModels(value: unknown): ModelState | null {
+  if (!Array.isArray(value)) return null;
+  const option = value.find(
+    (item) =>
+      typeof item === "object" &&
+      item !== null &&
+      (item as { id?: string }).id === "model",
+  ) as { currentValue?: string; options?: Array<{ value: string; name?: string }> } | undefined;
+  if (!option?.options) return null;
+  return {
+    current: option.currentValue,
+    options: option.options.map((item) => ({
+      value: item.value,
+      name: item.name ?? item.value,
+    })),
+  };
 }
 
 export default function App() {
@@ -20,14 +47,26 @@ export default function App() {
   const sessions = useAppStore((state) => state.sessions);
   const currentId = useAppStore((state) => state.currentId);
   const usage = useAppStore((state) => state.usage);
+  const modes = useAppStore((state) => state.modes);
   const configOptions = useAppStore((state) => state.configOptions);
   const error = useAppStore((state) => state.error);
   const items = useAppStore((state) => state.items);
+  const permission = useAppStore((state) => state.permission);
   const init = useAppStore((state) => state.init);
   const newSession = useAppStore((state) => state.newSession);
   const openSession = useAppStore((state) => state.openSession);
   const send = useAppStore((state) => state.send);
   const cancel = useAppStore((state) => state.cancel);
+  const answerPermission = useAppStore((state) => state.answerPermission);
+  const rejectPermission = useAppStore((state) => state.rejectPermission);
+  const setMode = useAppStore((state) => state.setMode);
+  const setModel = useAppStore((state) => state.setModel);
+
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const modeState = parseModes(modes);
+  const modelState = parseModels(configOptions);
 
   useEffect(() => {
     void init();
@@ -43,11 +82,59 @@ export default function App() {
           onNew={() => void newSession()}
         />
         <main className="flex min-h-0 flex-1 flex-col">
+          <header className="flex items-center justify-end gap-2 border-b border-border px-3 py-2">
+            {modeState?.currentModeId ? (
+              <select
+                aria-label="模式"
+                value={modeState.currentModeId}
+                onChange={(event) => void setMode(event.target.value)}
+                className="rounded-md border border-input bg-background px-2 py-1 text-sm"
+              >
+                {modeState.availableModes?.map((mode) => (
+                  <option key={mode.id} value={mode.id}>
+                    {mode.name}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+            {modelState ? (
+              <select
+                aria-label="模型"
+                value={modelState.current ?? ""}
+                onChange={(event) => void setModel(event.target.value)}
+                className="rounded-md border border-input bg-background px-2 py-1 text-sm"
+              >
+                {modelState.options.map((model) => (
+                  <option key={model.value} value={model.value}>
+                    {model.name}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setThemeOpen(true)}
+              className="rounded-md border border-border px-3 py-1 text-sm"
+            >
+              主题
+            </button>
+            {isTauri() ? (
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="rounded-md border border-border px-3 py-1 text-sm"
+              >
+                设置
+              </button>
+            ) : null}
+          </header>
+
           {error ? (
             <div className="border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
               {error}
             </div>
           ) : null}
+
           <div className="flex flex-1 flex-col overflow-hidden">
             {currentId ? (
               <ChatPane
@@ -64,11 +151,28 @@ export default function App() {
           </div>
         </main>
       </div>
+
       <StatusBar
         status={status}
-        model={currentModel(configOptions)}
+        model={modelState?.current}
         usage={usage}
       />
+
+      <ThemeImportDialog
+        open={themeOpen}
+        onClose={() => setThemeOpen(false)}
+      />
+      <SettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+      />
+      {permission ? (
+        <PermissionDialog
+          permission={permission}
+          onAllow={answerPermission}
+          onReject={rejectPermission}
+        />
+      ) : null}
     </div>
   );
 }
