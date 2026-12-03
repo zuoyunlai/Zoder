@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import { ChatPane } from "./components/ChatPane";
+import { ConnectionBanner } from "./components/ConnectionBanner";
 import { FilePreview } from "./components/FilePreview";
 import { PermissionDialog } from "./components/PermissionDialog";
 import { SessionList } from "./components/SessionList";
@@ -237,18 +238,11 @@ export default function App() {
             </div>
           </header>
 
-          {error ? (
-            <div className="flex items-center gap-3 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
-              <span className="flex-1">{error}</span>
-              <button
-                type="button"
-                onClick={() => void init()}
-                className="rounded-md border border-destructive/40 px-2 py-1"
-              >
-                重连
-              </button>
-            </div>
-          ) : null}
+          <ConnectionBanner
+            status={status}
+            error={error}
+            onReconnect={() => void init()}
+          />
 
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <div className="flex min-w-0 flex-1 flex-col">

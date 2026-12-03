@@ -32,7 +32,12 @@ class PermissionConnection implements AcpConnection {
     }
     this.lastResponse = await this.permissionHandler({
       sessionId: "s1",
-      toolCall: { toolCallId: "t1", title: "rm -rf temp" },
+      toolCall: {
+        toolCallId: "t1",
+        title: "rm -rf temp",
+        kind: "execute",
+        rawInput: { command: "rm -rf temp" },
+      },
       options: [
         { optionId: "allow_once", name: "允许一次", kind: "allow_once" },
         { optionId: "reject_once", name: "拒绝", kind: "reject_once" },
@@ -79,6 +84,8 @@ describe("permission flow", () => {
 
     expect(store.getState().permission).toMatchObject({
       title: "rm -rf temp",
+      kind: "execute",
+      details: expect.stringContaining("rm -rf temp"),
       options: [
         { optionId: "allow_once", kind: "allow_once" },
         { optionId: "reject_once", kind: "reject_once" },

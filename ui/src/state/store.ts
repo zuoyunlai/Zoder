@@ -30,7 +30,12 @@ export interface AppState {
   modes: unknown;
   configOptions: unknown;
   error: string | null;
-  permission: { title: string; options: PermissionOption[] } | null;
+  permission: {
+    title: string;
+    options: PermissionOption[];
+    kind?: string;
+    details?: string;
+  } | null;
   init(): Promise<void>;
   newSession(): Promise<void>;
   openSession(id: string): Promise<void>;
@@ -50,6 +55,16 @@ type GetState = () => AppState;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function formatDetails(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  try {
+    const text = JSON.stringify(value, null, 2);
+    return text.length > 2000 ? `${text.slice(0, 2000)}…` : text;
+  } catch {
+    return String(value).slice(0, 2000);
+  }
 }
 
 function createState(
@@ -74,6 +89,8 @@ function createState(
         ? {
             title: first.request.toolCall?.title ?? "工具调用",
             options: first.request.options,
+            kind: first.request.toolCall?.kind ?? undefined,
+            details: formatDetails(first.request.toolCall?.rawInput),
           }
         : null,
     });
