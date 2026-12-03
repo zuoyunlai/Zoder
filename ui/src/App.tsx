@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { ChatPane } from "./components/ChatPane";
 import { SessionList } from "./components/SessionList";
 import { StatusBar } from "./components/StatusBar";
 import { useAppStore } from "./state/store";
@@ -21,9 +22,12 @@ export default function App() {
   const usage = useAppStore((state) => state.usage);
   const configOptions = useAppStore((state) => state.configOptions);
   const error = useAppStore((state) => state.error);
+  const items = useAppStore((state) => state.items);
   const init = useAppStore((state) => state.init);
   const newSession = useAppStore((state) => state.newSession);
   const openSession = useAppStore((state) => state.openSession);
+  const send = useAppStore((state) => state.send);
+  const cancel = useAppStore((state) => state.cancel);
 
   useEffect(() => {
     void init();
@@ -44,8 +48,19 @@ export default function App() {
               {error}
             </div>
           ) : null}
-          <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-            {currentId ? "当前会话已就绪" : "选择或新建会话开始"}
+          <div className="flex flex-1 flex-col overflow-hidden">
+            {currentId ? (
+              <ChatPane
+                items={items}
+                streaming={status === "streaming"}
+                onSend={(text) => void send(text)}
+                onCancel={() => void cancel()}
+              />
+            ) : (
+              <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
+                选择或新建会话开始
+              </div>
+            )}
           </div>
         </main>
       </div>

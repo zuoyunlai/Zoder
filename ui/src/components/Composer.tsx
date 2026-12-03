@@ -1,0 +1,56 @@
+import { useState } from "react";
+
+export interface ComposerProps {
+  streaming: boolean;
+  onSend: (text: string) => void;
+  onCancel: () => void;
+}
+
+export function Composer({ streaming, onSend, onCancel }: ComposerProps) {
+  const [value, setValue] = useState("");
+
+  function submit() {
+    const text = value.trim();
+    if (!text || streaming) return;
+    onSend(text);
+    setValue("");
+  }
+
+  return (
+    <div className="border-t border-border p-3">
+      <textarea
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            submit();
+          }
+        }}
+        rows={3}
+        placeholder="输入消息，Enter 发送"
+        className="w-full resize-none rounded-md border border-input bg-background p-3 text-sm"
+      />
+      <div className="mt-2 flex justify-end">
+        {streaming ? (
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-md border border-border px-3 py-1.5 text-sm"
+          >
+            停止
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={submit}
+            disabled={!value.trim()}
+            className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
+          >
+            发送
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

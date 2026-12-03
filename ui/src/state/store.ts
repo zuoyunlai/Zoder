@@ -52,6 +52,7 @@ function createState(
   let connection: AcpConnection | null = null;
   let bootstrap: Bootstrap | null = null;
   let connecting: Promise<AcpConnection> | null = null;
+  let closedSignal: Promise<never> | null = null;
 
   async function ensureConnection(): Promise<AcpConnection> {
     if (connection) return connection;
@@ -59,6 +60,13 @@ function createState(
       connecting = (async () => {
         bootstrap = await bootstrapProvider();
         const conn = await connectionFactory();
+        let rejectClosed: ((error: Error) => void) | null = null;
+        const closed = new Promise<never>((_, reject) => {
+          rejectClosed = reject;
+        });
+        closed.catch(() => {});
+        closedSignal = closed;
+
         conn.onSessionUpdate((notification: SessionNotification) => {
           if (notification.update.sessionUpdate === "usage_update") {
             set({
@@ -72,7 +80,21 @@ function createState(
           set((state) => ({ items: applyUpdate(state.items, notification) }));
         });
         conn.onClosed(() => {
+          const wasStreaming = get().status === "streaming";
           set({ status: "error", error: "连接已断开，请重连" });
+          if (wasStreaming) {
+            set((state) => ({
+              items: [
+                ...state.items,
+                {
+                  kind: "error",
+                  id: `error-${Date.now()}`,
+                  text: "连接已断开，请重连",
+                },
+              ],
+            }));
+          }
+          rejectClosed?.(new Error("连接已断开，请重连"));
         });
         connection = conn;
         return conn;
@@ -152,8 +174,13 @@ function createState(
           ],
         }));
 
-        await conn.prompt(sessionId, text);
-        set({ status: "ready" });
+        await Promise.race([
+          conn.prompt(sessionId, text),
+          closedSignal ?? Promise.resolve(),
+        ]);
+        if (get().status !== "error") {
+          set({ status: "ready" });
+        }
       } catch (error) {
         set({ status: "error", error: errorMessage(error) });
       }
@@ -161,10 +188,10 @@ function createState(
 
     async cancel() {
       const sessionId = get().currentId;
+      set({ status: "ready" });
       if (sessionId && connection) {
         await connection.cancel(sessionId);
       }
-      set({ status: "ready" });
     },
 
     async setMode(modeId: string) {
