@@ -1,0 +1,15 @@
+# scratch / evaluation artifacts
+.remember/
+eval/
+.superpowers/
+.worktrees/
+
+# node
+node_modules/
+ui/node_modules/
+ui/dist/
+
+# rust / tauri
+target/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/binaries/goose-*
