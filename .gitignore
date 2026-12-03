@@ -11,6 +11,8 @@ ui/dist/
 ui/test-results/
 ui/playwright-report/
 ui/blob-report/
+test-results/
+playwright-report/
 *.tsbuildinfo
 
 # rust / tauri
