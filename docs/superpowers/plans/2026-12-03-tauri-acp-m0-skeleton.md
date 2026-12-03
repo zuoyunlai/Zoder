@@ -113,7 +113,7 @@ Expected: FAIL，`ui/package.json` 不存在。
 
 - [ ] **Step 3: 创建前端脚手架**
 
-`ui/package.json` 脚本：`dev`、`build`（`tsc -b && vite build`）、`preview`、`test`（`vitest`）。依赖 `react@19`、`react-dom@19`、`zustand`、`@agentclientprotocol/sdk@1.5.0`；开发依赖 `vite@8`、`@vitejs/plugin-react`、`typescript`、`tailwindcss@4`、`@tailwindcss/vite`、`vitest`、`jsdom`、`@testing-library/react`、`@testing-library/jest-dom`。
+`ui/package.json` 脚本：`dev`、`build`（`tsc -b && vite build`）、`preview`、`test`（`vitest`）。依赖 `react@19`、`react-dom@19`、`zustand`、`@agentclientprotocol/sdk@1.5.0`、`@tauri-apps/api@2`；开发依赖 `vite@8`、`@vitejs/plugin-react`、`typescript`、`tailwindcss@4`、`@tailwindcss/vite`、`vitest`、`jsdom`、`@testing-library/react`、`@testing-library/jest-dom`。
 
 `vite.config.ts` 使用 `react()` 与 `tailwindcss()` 插件，`server.port = 5173`、`strictPort: true`。`styles.css` 用 `@import "tailwindcss";`，定义 `:root`/`.dark` 的 shadcn 变量并用 `@theme inline` 映射。`App.tsx` 渲染占位标题“RustCode”。`.gitignore` 忽略 `ui/node_modules`、`ui/dist`、`apps/desktop/src-tauri/target`、`apps/desktop/src-tauri/binaries/goose-*`。
 
@@ -203,7 +203,7 @@ git commit -m "feat: add ACP WebSocket transport and session wrapper"
 
 - [ ] **Step 1: 写失败的校验测试**
 
-合法样例：`{ cssVars: { light: { "--primary": "oklch(0.62 0.19 260)", "--radius": "0.5rem" } } }` 应通过。非法样例逐个断言抛错：含 `css` 块、含 `html` 字段、未知键 `--evil`、颜色 `red; background:url(x)`、radius `10em`。
+合法样例：`{ cssVars: { light: { "--primary": "oklch(0.62 0.19 260)", "--radius": "0.5rem", "--radius-sm": "0.3rem" } } }` 应通过。非法样例逐个断言抛错：含 `css` 块、含 `html` 字段、未知键 `--evil`、颜色 `red; background:url(x)`、radius `10em`、shadow 含 `url(`。
 
 - [ ] **Step 2: 运行测试确认失败**
 
@@ -212,7 +212,7 @@ Expected: FAIL。
 
 - [ ] **Step 3: 实现校验**
 
-白名单：`--background`、`--foreground`、`--card`、`--card-foreground`、`--popover`、`--popover-foreground`、`--primary`、`--primary-foreground`、`--secondary`、`--secondary-foreground`、`--muted`、`--muted-foreground`、`--accent`、`--accent-foreground`、`--destructive`、`--destructive-foreground`、`--border`、`--input`、`--ring`、`--radius`、`--font-sans`、`--font-mono`。颜色必须以 `oklch(` 开头并只含数字、`.`、`%`、`,`、空格、`/`、`deg`、`-`、`)`；`--radius` 匹配 `^[0-9]+(\.[0-9]+)?(rem|px)$`；字体最多 200 字符且只含字母、数字、空格、逗号、连字符、引号和中文字符。递归检查输入里任何层级的 `css` 或 `html` 键，命中即拒绝。
+按前缀白名单校验：颜色变量 `--background`、`--foreground`、`--card`、`--card-foreground`、`--popover`、`--popover-foreground`、`--primary`、`--primary-foreground`、`--secondary`、`--secondary-foreground`、`--muted`、`--muted-foreground`、`--accent`、`--accent-foreground`、`--destructive`、`--destructive-foreground`、`--border`、`--input`、`--ring`，值必须以 `oklch(` 开头并只含数字、`.`、`%`、`,`、空格、`/`、`deg`、`-`、`)`；`--radius`、`--radius-*`、`--spacing`、`--spacing-*` 匹配 `^[0-9]+(\.[0-9]+)?(rem|px)$`；`--tracking-*` 匹配 `^[0-9.]+(em|rem)$`；`--font`、`--font-*` 最多 200 字符且只含字母、数字、空格、逗号、连字符、引号和中文字符；`--shadow`、`--shadow-*` 只允许字母、数字、`.`、`%`、`,`、空格、`/`、`-`、`(`、`)`，且不得含 `url(`、`expression`、`;`、`{`、`}`、`<`、`>`。其它键一律拒绝。递归检查输入里任何层级的 `css` 或 `html` 键，命中即拒绝。
 
 - [ ] **Step 4: 写失败的应用测试**
 
@@ -380,11 +380,12 @@ git commit -m "feat: add streaming chat, tool cards and cancellation"
 
 **Files:**
 - Create: `ui/src/components/PermissionDialog.tsx`
+- Create: `ui/src/components/SettingsDialog.tsx`
 - Modify: `ui/src/state/store.ts`、`ui/src/acp/connection.ts`、`ui/src/App.tsx`
 - Test: `ui/src/state/permission.test.ts`、`ui/src/components/PermissionDialog.test.tsx`
 
 **Interfaces:**
-- store 增加 `permission: { title: string; options: PermissionOption[] } | null`、`answerPermission(optionId)`、`rejectPermission()`。ACP 的权限请求没有独立 id，store 只保留一个未决 resolver；`answerPermission`/`rejectPermission` 解析它并清空 `permission`。
+- store 增加 `permission: { title: string; options: PermissionOption[] } | null`、`answerPermission(optionId)`、`rejectPermission()`。`PermissionOption` 从 `@agentclientprotocol/sdk` 导入。ACP 的权限请求没有独立 id，store 只保留一个未决 resolver；`answerPermission`/`rejectPermission` 解析它并清空 `permission`。
 - `setMode(modeId)` 调 `session/set_mode`；`setModel(modelId)` 调 `session/set_config_option`，`configId` 固定 `"model"`。
 
 - [ ] **Step 1: 写失败的审批测试**
@@ -404,9 +405,11 @@ Expected: FAIL。
 
 `connection.onPermissionRequest` 在 store 中保存 `requestId` 与 resolver；只允许一个未决审批，后续请求排队。`answerPermission` 解析 Promise；`cancel` 与连接关闭时以 `cancelled` 解析所有未决请求。
 
-- [ ] **Step 5: 实现弹窗与模式选择**
+- [ ] **Step 5: 实现弹窗、设置与工具栏挂载**
 
 弹窗显示工具标题、选项按钮（允许一次 / 始终允许 / 拒绝），Escape 等同拒绝；模式下拉来自 `NewSessionResponse.modes.availableModes`，模型下拉来自 `configOptions` 中 `id === "model"` 的选项；切换后调用 store 动作。
+
+`App.tsx` 顶部工具栏增加“主题”和“设置”按钮：前者挂载 Task 3 的 `ThemeImportDialog`，后者挂载 `SettingsDialog`。`SettingsDialog` 提供 DeepSeek Key 密码框，打开时调用 `invoke("has_deepseek_key")` 显示“已配置/未配置”，保存时 `invoke("set_deepseek_key", { key })` 并清空输入框；非 Tauri 环境隐藏设置按钮。
 
 - [ ] **Step 6: 运行测试并提交**
 
@@ -414,7 +417,7 @@ Run: `npm --prefix ui test -- --run`
 Expected: PASS。
 
 ```bash
-git add ui/src/components/PermissionDialog.tsx ui/src/state ui/src/acp ui/src/App.tsx
+git add ui/src/components/PermissionDialog.tsx ui/src/components/SettingsDialog.tsx ui/src/state ui/src/acp ui/src/App.tsx
 git commit -m "feat: add permission dialog and mode/model switching"
 ```
 
