@@ -35,9 +35,11 @@ pub fn prepare_goose_home(root: &Path) -> io::Result<PathBuf> {
         std::fs::write(&config_path, CONFIG_YAML)?;
     }
 
-    let provider_path = providers_dir.join("deepseek.json");
-    if !provider_path.exists() {
-        std::fs::write(&provider_path, DEEPSEEK_PROVIDER_JSON)?;
+    for (file, contents) in PROVIDER_PRESETS {
+        let path = providers_dir.join(file);
+        if !path.exists() {
+            std::fs::write(&path, contents)?;
+        }
     }
 
     Ok(home)
@@ -111,6 +113,77 @@ const DEEPSEEK_PROVIDER_JSON: &str = r#"{
 }
 "#;
 
+const QWEN_PROVIDER_JSON: &str = r#"{
+  "name": "rustcode-qwen",
+  "engine": "openai",
+  "display_name": "通义千问",
+  "description": "DashScope OpenAI-compatible endpoint",
+  "api_key_env": "DASHSCOPE_API_KEY",
+  "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+  "models": [
+    { "name": "qwen-max", "context_limit": 32768 },
+    { "name": "qwen-plus", "context_limit": 131072 }
+  ],
+  "supports_streaming": true,
+  "requires_auth": true
+}
+"#;
+
+const GLM_PROVIDER_JSON: &str = r#"{
+  "name": "rustcode-glm",
+  "engine": "openai",
+  "display_name": "智谱 GLM",
+  "description": "Zhipu OpenAI-compatible endpoint",
+  "api_key_env": "ZHIPU_API_KEY",
+  "base_url": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+  "models": [
+    { "name": "glm-4.5", "context_limit": 131072 },
+    { "name": "glm-4-plus", "context_limit": 131072 }
+  ],
+  "supports_streaming": true,
+  "requires_auth": true
+}
+"#;
+
+const KIMI_PROVIDER_JSON: &str = r#"{
+  "name": "rustcode-kimi",
+  "engine": "openai",
+  "display_name": "Kimi",
+  "description": "Moonshot OpenAI-compatible endpoint",
+  "api_key_env": "MOONSHOT_API_KEY",
+  "base_url": "https://api.moonshot.cn/v1/chat/completions",
+  "models": [
+    { "name": "kimi-k2-0711-preview", "context_limit": 131072 },
+    { "name": "moonshot-v1-128k", "context_limit": 131072 }
+  ],
+  "supports_streaming": true,
+  "requires_auth": true
+}
+"#;
+
+const DOUBAO_PROVIDER_JSON: &str = r#"{
+  "name": "rustcode-doubao",
+  "engine": "openai",
+  "display_name": "豆包（火山方舟）",
+  "description": "Volcengine Ark endpoint; model must be an inference endpoint id",
+  "api_key_env": "ARK_API_KEY",
+  "base_url": "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+  "models": [
+    { "name": "ep-xxxxxxxx", "context_limit": 131072 }
+  ],
+  "supports_streaming": true,
+  "requires_auth": true
+}
+"#;
+
+const PROVIDER_PRESETS: &[(&str, &str)] = &[
+    ("deepseek.json", DEEPSEEK_PROVIDER_JSON),
+    ("qwen.json", QWEN_PROVIDER_JSON),
+    ("glm.json", GLM_PROVIDER_JSON),
+    ("kimi.json", KIMI_PROVIDER_JSON),
+    ("doubao.json", DOUBAO_PROVIDER_JSON),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,11 +217,36 @@ mod tests {
             "https://api.deepseek.com/v1/chat/completions"
         );
 
+        for (file, name, env_var) in [
+            ("qwen.json", "rustcode-qwen", "DASHSCOPE_API_KEY"),
+            ("glm.json", "rustcode-glm", "ZHIPU_API_KEY"),
+            ("kimi.json", "rustcode-kimi", "MOONSHOT_API_KEY"),
+            ("doubao.json", "rustcode-doubao", "ARK_API_KEY"),
+        ] {
+            let value: serde_json::Value = serde_json::from_str(
+                &fs::read_to_string(config_dir.join("custom_providers").join(file)).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(value["name"], name);
+            assert_eq!(value["api_key_env"], env_var);
+            assert!(value["base_url"].as_str().unwrap().starts_with("https://"));
+        }
+
+        fs::write(
+            config_dir.join("custom_providers/qwen.json"),
+            "{\"custom\":true}\n",
+        )
+        .unwrap();
+
         fs::write(config_dir.join("config.yaml"), "CUSTOM: yes\n").unwrap();
         prepare_goose_home(&root).unwrap();
         assert_eq!(
             fs::read_to_string(config_dir.join("config.yaml")).unwrap(),
             "CUSTOM: yes\n"
+        );
+        assert_eq!(
+            fs::read_to_string(config_dir.join("custom_providers/qwen.json")).unwrap(),
+            "{\"custom\":true}\n"
         );
 
         fs::remove_dir_all(root).ok();
