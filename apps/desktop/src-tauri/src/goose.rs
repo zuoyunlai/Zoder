@@ -82,6 +82,9 @@ pub fn spawn_goose(
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
+    #[cfg(windows)]
+    command.env("GOOSE_SHELL", "powershell");
+
     if let Some(key) = api_key {
         command.env("DEEPSEEK_API_KEY", key);
     }
