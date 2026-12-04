@@ -1,7 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState, type ComponentProps } from "react";
 import { ChatPane } from "./ChatPane";
 import type { TranscriptItem } from "../acp/transcript";
+
+function StatefulChatPane(
+  props: Omit<ComponentProps<typeof ChatPane>, "draft" | "onDraftChange">,
+) {
+  const [draft, setDraft] = useState("");
+  return (
+    <ChatPane {...props} draft={draft} onDraftChange={setDraft} />
+  );
+}
 
 const items: TranscriptItem[] = [
   { kind: "user", id: "1", text: "问题" },
@@ -38,7 +48,7 @@ describe("ChatPane", () => {
   it("sends on Enter and clears the composer", () => {
     const onSend = vi.fn();
     render(
-      <ChatPane
+      <StatefulChatPane
         items={items}
         streaming={false}
         onSend={onSend}
@@ -52,6 +62,26 @@ describe("ChatPane", () => {
 
     expect(onSend).toHaveBeenCalledWith("继续");
     expect(composer).toHaveValue("");
+  });
+
+  it("shows the draft it is given and reports edits", () => {
+    const onDraftChange = vi.fn();
+    render(
+      <ChatPane
+        items={items}
+        draft="未发送的草稿"
+        onDraftChange={onDraftChange}
+        streaming={false}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    expect(composer).toHaveValue("未发送的草稿");
+
+    fireEvent.change(composer, { target: { value: "继续编辑" } });
+    expect(onDraftChange).toHaveBeenCalledWith("继续编辑");
   });
 
   it("offers a stop button while streaming", () => {

@@ -132,6 +132,7 @@ export default function App() {
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<SessionInfo | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (isDesktop) {
@@ -494,6 +495,13 @@ export default function App() {
                 items={items}
                 notice={notice}
                 streaming={status === "streaming"}
+                draft={drafts[currentId] ?? ""}
+                onDraftChange={(text) =>
+                  setDrafts((previous) => ({
+                    ...previous,
+                    [currentId]: text,
+                  }))
+                }
                 onSend={(text) => void send(text)}
                 onCancel={() => void cancel()}
                 onSwitchToApprove={

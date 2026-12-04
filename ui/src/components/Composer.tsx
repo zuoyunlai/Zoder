@@ -1,14 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Send, Square } from "lucide-react";
 
 export interface ComposerProps {
   streaming: boolean;
+  value: string;
+  onChange: (text: string) => void;
   onSend: (text: string) => void;
   onCancel: () => void;
 }
 
-export function Composer({ streaming, onSend, onCancel }: ComposerProps) {
-  const [value, setValue] = useState("");
+export function Composer({
+  streaming,
+  value,
+  onChange,
+  onSend,
+  onCancel,
+}: ComposerProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -22,7 +29,7 @@ export function Composer({ streaming, onSend, onCancel }: ComposerProps) {
     const text = value.trim();
     if (!text || streaming) return;
     onSend(text);
-    setValue("");
+    onChange("");
   }
 
   return (
@@ -30,7 +37,7 @@ export function Composer({ streaming, onSend, onCancel }: ComposerProps) {
       <textarea
         ref={inputRef}
         value={value}
-        onChange={(event) => setValue(event.target.value)}
+        onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Enter" && !event.shiftKey) {

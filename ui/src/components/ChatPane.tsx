@@ -10,6 +10,8 @@ export interface ChatPaneProps {
   items: TranscriptItem[];
   notice?: string | null;
   streaming: boolean;
+  draft?: string;
+  onDraftChange?: (text: string) => void;
   onSend: (text: string) => void;
   onCancel: () => void;
   onSwitchToApprove?: () => void;
@@ -36,6 +38,8 @@ export function ChatPane({
   items,
   notice,
   streaming,
+  draft,
+  onDraftChange,
   onSend,
   onCancel,
   onSwitchToApprove,
@@ -132,7 +136,13 @@ export function ChatPane({
           </div>
         </details>
       ) : null}
-      <Composer streaming={streaming} onSend={send} onCancel={onCancel} />
+      <Composer
+        streaming={streaming}
+        value={draft ?? ""}
+        onChange={onDraftChange ?? (() => {})}
+        onSend={send}
+        onCancel={onCancel}
+      />
     </div>
   );
 }
