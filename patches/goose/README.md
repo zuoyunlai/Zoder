@@ -20,6 +20,7 @@
 | 0012 | 扩展列表同时返回未配置的官方可用扩展 |
 | 0013 | `mcp_tool` hooks 通过会话服务调用 MCP 工具，覆盖生命周期事件 |
 | 0014 | `prompt` hooks 使用会话 provider 执行模型判定 |
+| 0015 | `agent` hooks 通过子代理执行判定 |
 
 ## 使用
 
@@ -68,6 +69,16 @@ powershell -File scripts/test-goose-patches.ps1
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
 
+## 0015 Agent hooks
+
+`0015-agent-hooks.patch` 支持 `type: "agent"` 的 hook：通过 summon 的 `delegate`
+工具创建无工具子会话，再由 `ForegroundSubagentRunner::run_to_output` 等待最终输出；
+子代理输出中的 `{"summary": "..."}` 会展开，随后按 command stdout 规则解析决策。
+默认超时 60s，支持可选的 `agent` 名称（指定来源）与 `if` 条件。
+
+已验证：项目配置 PreToolUse 的 agent hook，真实模型请求执行 shell 时，子代理返回
+`agent policy`，命令被拒绝且未执行。子代理内部不会再执行 agent hook（防递归）。
+
 ## 0014 Prompt hooks
 
 `0014-prompt-hooks.patch` 支持 `type: "prompt"` 的 hook：把 hook 的 prompt 与事件
@@ -76,7 +87,7 @@ JSON 交给会话当前 provider/模型判定，模型输出按 command stdout �
 持有的服务弱引用执行，生命周期事件直接使用服务执行器。
 
 已验证：项目配置 PreToolUse 的 prompt hook，真实模型请求执行 shell 时，策略模型返回
-`prompt policy`，命令被拒绝且未执行。`agent` 类型仍未支持。
+`prompt policy`，命令被拒绝且未执行。`agent` 类型由 0015 实现。
 
 ## 0013 MCP 工具 hooks 的生命周期支持
 
@@ -124,7 +135,7 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
   MCP 工具，结果文本按 command stdout 规则解析；工具事件使用快照执行器，生命周期事件
   由 0013 的服务执行器调用；
 - `prompt` 使用会话 provider 执行模型判定，响应按 command stdout 规则解析，默认超时
-  30s；`agent` 类型暂不支持，会被忽略；
+  30s；`agent` 通过子代理执行判定（0015），默认超时 60s；
 - 事件名与 goose 相同的（`PreToolUse`、`PostToolUse`、`UserPromptSubmit`、
   `SessionStart`、`SessionEnd`、`Stop` 等）生效，其余事件忽略；
 - 简单 matcher（字母数字、`_`、`-`、`|`、`,`）按 Claude 语义锚定为精确匹配，
