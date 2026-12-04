@@ -75,8 +75,10 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
 - 来源：`~/.claude/settings.json`、`<workspace>/.claude/settings.json`、
   `<workspace>/.claude/settings.local.json`；项目级设置按会话工作目录加载，
   不同工作区的会话互不影响；
-- 只支持 `type: "command"`；`http`/`mcp_tool`/`prompt`/`agent`、`if`、`async`
-  等字段暂不支持，会被忽略；
+- 支持 `type: "command"` 与 `type: "http"`：http hook 以 JSON POST 事件负载，
+  响应体按 command 的 stdout 规则解析（`{"decision":"block","reason":...}` 可拒绝）；
+  headers 支持 `${ENV}` 与 `${CLAUDE_PROJECT_DIR}` 展开；
+- `mcp_tool`/`prompt`/`agent` 类型、`if`、`async` 等字段暂不支持，会被忽略；
 - 事件名与 goose 相同的（`PreToolUse`、`PostToolUse`、`UserPromptSubmit`、
   `SessionStart`、`SessionEnd`、`Stop` 等）生效，其余事件忽略；
 - 简单 matcher（字母数字、`_`、`-`、`|`、`,`）按 Claude 语义锚定为精确匹配，

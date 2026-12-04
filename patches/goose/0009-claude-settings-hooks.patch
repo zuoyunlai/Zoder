@@ -118,10 +118,100 @@ index a61e368..79205cf 100644
          return;
      }
 diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
-index 08ac9bf..393843d 100644
+index 08ac9bf..63c6888 100644
 --- a/crates/goose/src/hooks/mod.rs
 +++ b/crates/goose/src/hooks/mod.rs
-@@ -194,6 +194,7 @@ enum OnFailure {
+@@ -133,9 +133,19 @@ struct RawCommandAction {
+     on_failure: Option<Value>,
+ }
+ 
++#[derive(Debug, Deserialize)]
++struct RawHttpAction {
++    url: String,
++    #[serde(default)]
++    headers: HashMap<String, String>,
++    #[serde(default)]
++    timeout: Option<u64>,
++}
++
+ #[derive(Debug, PartialEq, Eq)]
+ enum ActionSelection {
+-    Selected,
++    Command,
++    Http,
+     Ignored,
+ }
+ 
+@@ -144,33 +154,48 @@ fn select_action(action: &Value, plugin_name: &str, path: &Path) -> Result<Actio
+         anyhow::bail!("hook action in {} must be an object", path.display());
+     };
+ 
+-    match obj.get("type") {
+-        None | Some(Value::Null) => {}
+-        Some(Value::String(action_type)) if action_type == "command" => {}
+-        Some(Value::String(action_type)) => {
+-            debug!(
+-                plugin = plugin_name,
+-                action_type = %action_type,
+-                "Ignoring unsupported hook action type",
+-            );
+-            return Ok(ActionSelection::Ignored);
+-        }
++    let action_type = match obj.get("type") {
++        None | Some(Value::Null) => "command",
++        Some(Value::String(action_type)) => action_type.as_str(),
+         Some(_) => anyhow::bail!("hook action `type` in {} must be a string", path.display()),
+-    }
++    };
+ 
+-    match obj.get("command") {
+-        None | Some(Value::Null) => {
++    match action_type {
++        "command" => match obj.get("command") {
++            None | Some(Value::Null) => {
++                debug!(
++                    plugin = plugin_name,
++                    "Ignoring command hook action with no command",
++                );
++                Ok(ActionSelection::Ignored)
++            }
++            Some(Value::String(_)) => Ok(ActionSelection::Command),
++            Some(_) => anyhow::bail!(
++                "hook action `command` in {} must be a string",
++                path.display()
++            ),
++        },
++        "http" => match obj.get("url") {
++            None | Some(Value::Null) => {
++                debug!(
++                    plugin = plugin_name,
++                    "Ignoring http hook action with no url"
++                );
++                Ok(ActionSelection::Ignored)
++            }
++            Some(Value::String(_)) => Ok(ActionSelection::Http),
++            Some(_) => {
++                anyhow::bail!("hook action `url` in {} must be a string", path.display())
++            }
++        },
++        other => {
+             debug!(
+                 plugin = plugin_name,
+-                "Ignoring command hook action with no command",
++                action_type = %other,
++                "Ignoring unsupported hook action type",
+             );
+             Ok(ActionSelection::Ignored)
+         }
+-        Some(Value::String(_)) => Ok(ActionSelection::Selected),
+-        Some(_) => anyhow::bail!(
+-            "hook action `command` in {} must be a string",
+-            path.display()
+-        ),
+     }
+ }
+ 
+@@ -194,6 +219,7 @@ enum OnFailure {
  struct LoadedRule {
      plugin_name: String,
      plugin_root: PathBuf,
@@ -129,7 +219,36 @@ index 08ac9bf..393843d 100644
      matcher: Option<Regex>,
      actions: Vec<LoadedAction>,
  }
-@@ -420,10 +421,44 @@ pub struct HookManager {
+@@ -205,12 +231,26 @@ enum LoadedAction {
+         timeout: Duration,
+         on_failure: OnFailure,
+     },
++    Http {
++        url: String,
++        headers: Vec<(String, String)>,
++        timeout: Duration,
++    },
+ }
+ 
+ impl LoadedAction {
+     fn on_failure(&self) -> OnFailure {
+-        let LoadedAction::Command { on_failure, .. } = self;
+-        *on_failure
++        match self {
++            LoadedAction::Command { on_failure, .. } => *on_failure,
++            LoadedAction::Http { .. } => OnFailure::Allow,
++        }
++    }
++
++    fn label(&self) -> &str {
++        match self {
++            LoadedAction::Command { command, .. } => command,
++            LoadedAction::Http { url, .. } => url,
++        }
+     }
+ }
+ 
+@@ -420,10 +460,44 @@ pub struct HookManager {
  }
  
  impl HookManager {
@@ -176,43 +295,252 @@ index 08ac9bf..393843d 100644
      }
  
      #[cfg(test)]
-@@ -492,9 +527,15 @@ impl HookManager {
+@@ -479,9 +553,8 @@ impl HookManager {
+         event: HookEvent,
+         session_id: &str,
+         rule: &LoadedRule,
+-        command: &str,
++        action: &LoadedAction,
+         payload: &str,
+-        timeout: Duration,
+     ) -> Result<HookRun> {
+         let span = tracing::info_span!(
+             target: "goose::hooks",
+@@ -492,11 +565,26 @@ impl HookManager {
              "error.type" = tracing::field::Empty,
              session.id = %session_id,
          );
 -        let result = run_command_hook(command, &rule.plugin_root, payload, timeout)
 -            .instrument(span.clone())
 -            .await;
-+        let result = run_command_hook(
-+            command,
-+            &rule.plugin_root,
-+            rule.project_dir.as_deref(),
-+            payload,
-+            timeout,
-+        )
-+        .instrument(span.clone())
-+        .await;
-         match &result {
-             Ok(run) if !run.output.status.success() => {
-                 span.record("error.type", "hook_exit");
-@@ -648,7 +689,15 @@ impl HookManager {
-                     command = %command,
-                     "Running plugin hook (banner-collecting)",
-                 );
--                match run_command_hook(command, &rule.plugin_root, &payload, *timeout).await {
-+                match run_command_hook(
++        let future: std::pin::Pin<Box<dyn std::future::Future<Output = Result<HookRun>> + Send>> =
++            match action {
++                LoadedAction::Command {
++                    command, timeout, ..
++                } => Box::pin(run_command_hook(
 +                    command,
 +                    &rule.plugin_root,
 +                    rule.project_dir.as_deref(),
-+                    &payload,
++                    payload,
 +                    *timeout,
-+                )
-+                .await
++                )),
++                LoadedAction::Http {
++                    url,
++                    headers,
++                    timeout,
++                } => Box::pin(run_http_hook(url, headers, payload, *timeout)),
++            };
++        let result = future.instrument(span.clone()).await;
+         match &result {
+-            Ok(run) if !run.output.status.success() => {
++            Ok(run) if !run.success => {
+                 span.record("error.type", "hook_exit");
+             }
+             Err(_) => {
+@@ -571,26 +659,24 @@ impl HookManager {
+             }
+ 
+             for action in &rule.actions {
+-                let LoadedAction::Command {
+-                    command, timeout, ..
+-                } = action;
++                let label = action.label();
+                 debug!(
+                     plugin = %rule.plugin_name,
+                     event = %event,
+-                    command = %command,
++                    action = %label,
+                     "Running plugin hook",
+                 );
+                 let res = self
+-                    .run_action(event, session_id, rule, command, payload, *timeout)
++                    .run_action(event, session_id, rule, action, payload)
+                     .await
+                     .and_then(|run| {
+-                        if run.output.status.success() {
++                        if run.success {
+                             Ok(())
+                         } else {
+                             anyhow::bail!(
+-                                "hook `{command}` exited with {:?}: {}",
+-                                run.output.status.code(),
+-                                String::from_utf8_lossy(&run.output.stderr).trim()
++                                "hook `{label}` exited with {:?}: {}",
++                                run.exit_code,
++                                String::from_utf8_lossy(&run.stderr).trim()
+                             )
+                         }
+                     });
+@@ -598,7 +684,7 @@ impl HookManager {
+                     warn!(
+                         plugin = %rule.plugin_name,
+                         event = %event,
+-                        command = %command,
++                        action = %label,
+                         error = %err,
+                         "Plugin hook failed",
+                     );
+@@ -639,18 +725,19 @@ impl HookManager {
+             }
+ 
+             for action in &rule.actions {
+-                let LoadedAction::Command {
+-                    command, timeout, ..
+-                } = action;
++                let label = action.label();
+                 debug!(
+                     plugin = %rule.plugin_name,
+                     event = %event,
+-                    command = %command,
++                    action = %label,
+                     "Running plugin hook (banner-collecting)",
+                 );
+-                match run_command_hook(command, &rule.plugin_root, &payload, *timeout).await {
+-                    Ok(run) if run.output.status.success() => {
+-                        let stdout = String::from_utf8_lossy(&run.output.stdout);
++                match self
++                    .run_action(event, &ctx.session_id, rule, action, &payload)
++                    .await
 +                {
-                     Ok(run) if run.output.status.success() => {
-                         let stdout = String::from_utf8_lossy(&run.output.stdout);
++                    Ok(run) if run.success => {
++                        let stdout = String::from_utf8_lossy(&run.stdout);
                          if let Some(banner) = extract_banner(stdout.trim()) {
-@@ -953,6 +1002,156 @@ fn load_hooks_file(
+                             banners.push(banner);
+                         }
+@@ -659,17 +746,17 @@ impl HookManager {
+                         warn!(
+                             plugin = %rule.plugin_name,
+                             event = %event,
+-                            command = %command,
++                            action = %label,
+                             "hook exited with {:?}: {}",
+-                            run.output.status.code(),
+-                            String::from_utf8_lossy(&run.output.stderr).trim(),
++                            run.exit_code,
++                            String::from_utf8_lossy(&run.stderr).trim(),
+                         );
+                     }
+                     Err(err) => {
+                         warn!(
+                             plugin = %rule.plugin_name,
+                             event = %event,
+-                            command = %command,
++                            action = %label,
+                             error = %err,
+                             "Plugin hook failed",
+                         );
+@@ -710,26 +797,23 @@ impl HookManager {
+         let mut failed = false;
+ 
+         for (rule, action) in matched {
+-            let LoadedAction::Command {
+-                command,
+-                timeout,
+-                on_failure,
+-            } = action;
++            let label = action.label();
++            let on_failure = action.on_failure();
+             let (verdict, evaluated, already_logged) = match self
+-                .run_action(event, &ctx.session_id, rule, command, &payload, *timeout)
++                .run_action(event, &ctx.session_id, rule, action, &payload)
+                 .await
+             {
+                 Ok(run) => {
+                     let verdict = classify_run(&run);
+-                    let evaluated = run.output.status.success()
+-                        || matches!(verdict, HookVerdict::PolicyDeny { .. });
++                    let evaluated =
++                        run.success || matches!(verdict, HookVerdict::PolicyDeny { .. });
+                     (verdict, evaluated, false)
+                 }
+                 Err(err) => {
+                     warn!(
+                         plugin = %rule.plugin_name,
+                         event = %event,
+-                        command = %command,
++                        action = %label,
+                         error = %format!("{err:#}"),
+                         "Plugin hook could not be executed",
+                     );
+@@ -744,14 +828,14 @@ impl HookManager {
+             };
+             policy_evaluated |= evaluated;
+ 
+-            match apply_verdict(verdict, *on_failure, event) {
++            match apply_verdict(verdict, on_failure, event) {
+                 ChainStep::Allowed => {}
+                 ChainStep::FailedOpen { reason } => {
+                     if !already_logged {
+                         warn!(
+                             plugin = %rule.plugin_name,
+                             event = %event,
+-                            command = %command,
++                            action = %label,
+                             reason = %reason,
+                             "Plugin hook failed; continuing without it",
+                         );
+@@ -762,7 +846,7 @@ impl HookManager {
+                     info!(
+                         plugin = %rule.plugin_name,
+                         event = %event,
+-                        command = %command,
++                        action = %label,
+                         cause = cause.as_str(),
+                         reason = %reason,
+                         "Plugin hook denied tool call",
+@@ -830,7 +914,10 @@ fn serialization_failure_outcome(
+ 
+ #[derive(Debug)]
+ struct HookRun {
+-    output: std::process::Output,
++    stdout: Vec<u8>,
++    stderr: Vec<u8>,
++    success: bool,
++    exit_code: Option<i32>,
+     stdin_delivered: bool,
+ }
+ 
+@@ -888,7 +975,7 @@ fn extract_banner(stdout: &str) -> Option<String> {
+ }
+ 
+ fn classify_run(run: &HookRun) -> HookVerdict {
+-    let verdict = classify_output(&run.output);
++    let verdict = classify_output(run);
+     if run.stdin_delivered || matches!(verdict, HookVerdict::PolicyDeny { .. }) {
+         return verdict;
+     }
+@@ -897,11 +984,11 @@ fn classify_run(run: &HookRun) -> HookVerdict {
+     }
+ }
+ 
+-fn classify_output(output: &std::process::Output) -> HookVerdict {
++fn classify_output(output: &HookRun) -> HookVerdict {
+     const DEFAULT_DENY: &str = "denied by plugin hook";
+     let non_empty = |s: String| if s.is_empty() { DEFAULT_DENY.into() } else { s };
+ 
+-    if output.status.code() == Some(2) {
++    if output.exit_code == Some(2) {
+         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+         return HookVerdict::PolicyDeny {
+             reason: non_empty(stderr),
+@@ -934,14 +1021,12 @@ fn classify_output(output: &std::process::Output) -> HookVerdict {
+             reason: non_empty(reason.unwrap_or_default()),
+         };
+     }
+-    if output.status.code() == Some(0)
+-        && (trimmed.is_empty() || decision.as_deref() == Some("allow"))
+-    {
++    if output.exit_code == Some(0) && (trimmed.is_empty() || decision.as_deref() == Some("allow")) {
+         return HookVerdict::Allow;
+     }
+ 
+     HookVerdict::HookFailure {
+-        reason: match output.status.code() {
++        reason: match output.exit_code {
+             Some(0) => "the hook exited 0 without an allow or block decision on stdout".to_string(),
+             Some(code) => format!("the hook exited with status {code} and no usable decision"),
+             None => "the hook was terminated by a signal".to_string(),
+@@ -953,6 +1038,176 @@ fn load_hooks_file(
      path: &Path,
      plugin_name: &str,
      plugin_root: &Path,
@@ -281,6 +609,26 @@ index 08ac9bf..393843d 100644
 +    command
 +        .replace("${CLAUDE_PROJECT_DIR}", &dir)
 +        .replace("$CLAUDE_PROJECT_DIR", &dir)
++}
++
++fn expand_env_vars(value: &str) -> String {
++    let mut out = String::with_capacity(value.len());
++    let mut rest = value;
++    while let Some(start) = rest.find("${") {
++        let Some(offset) = rest[start + 2..].find('}') else {
++            break;
++        };
++        let end = start + 2 + offset;
++        let name = &rest[start + 2..end];
++        out.push_str(&rest[..start]);
++        match std::env::var(name) {
++            Ok(value) => out.push_str(&value),
++            Err(_) => out.push_str(&rest[start..=end]),
++        }
++        rest = &rest[end + 1..];
++    }
++    out.push_str(rest);
++    out
 +}
 +
 +/// Shells and scripts handle verbatim Windows paths poorly.
@@ -369,7 +717,7 @@ index 08ac9bf..393843d 100644
  ) -> Result<HashMap<HookEvent, Vec<LoadedRule>>> {
      let text =
          std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-@@ -962,7 +1161,7 @@ fn load_hooks_file(
+@@ -962,7 +1217,7 @@ fn load_hooks_file(
      let mut out: HashMap<HookEvent, Vec<LoadedRule>> = HashMap::new();
      for (event_name, raw_payload) in parsed.hooks {
          let Some(event) = HookEvent::from_name(&event_name) else {
@@ -378,17 +726,21 @@ index 08ac9bf..393843d 100644
              continue;
          };
          let raw_rules: Vec<RawHookRule> = serde_json::from_value(raw_payload)
-@@ -971,7 +1170,7 @@ fn load_hooks_file(
+@@ -971,20 +1226,26 @@ fn load_hooks_file(
          for raw in raw_rules {
              let mut selected = Vec::new();
              for raw_action in raw.hooks {
 -                if select_action(&raw_action, plugin_name, path)? == ActionSelection::Ignored {
-+                if select_action(&raw_action, source_name, path)? == ActionSelection::Ignored {
-                     continue;
+-                    continue;
++                match select_action(&raw_action, source_name, path)? {
++                    ActionSelection::Command | ActionSelection::Http => {
++                        selected.push(raw_action);
++                    }
++                    ActionSelection::Ignored => {}
                  }
-                 let action: RawCommandAction = serde_json::from_value(raw_action)
-@@ -979,12 +1178,18 @@ fn load_hooks_file(
-                 selected.push(action);
+-                let action: RawCommandAction = serde_json::from_value(raw_action)
+-                    .with_context(|| format!("reading hook action in {}", path.display()))?;
+-                selected.push(action);
              }
  
 -            let matcher = match raw.matcher.as_deref().filter(|s| !s.is_empty()) {
@@ -409,17 +761,55 @@ index 08ac9bf..393843d 100644
                              pattern,
                              error = %err,
                              "Invalid hook matcher regex; skipping rule",
-@@ -997,8 +1202,7 @@ fn load_hooks_file(
+@@ -996,9 +1257,44 @@ fn load_hooks_file(
+             };
  
              let mut actions = Vec::new();
-             for action in selected {
+-            for action in selected {
 -                let timeout =
 -                    Duration::from_secs(action.timeout.unwrap_or(DEFAULT_HOOK_TIMEOUT_SECS));
++            for raw_action in selected {
++                let is_http = raw_action
++                    .get("type")
++                    .and_then(Value::as_str)
++                    .is_some_and(|kind| kind == "http");
++                if is_http {
++                    let action: RawHttpAction = serde_json::from_value(raw_action)
++                        .with_context(|| format!("reading hook action in {}", path.display()))?;
++                    let timeout =
++                        Duration::from_secs(action.timeout.unwrap_or(default_timeout_secs));
++                    let headers = action
++                        .headers
++                        .into_iter()
++                        .map(|(name, value)| {
++                            let value = if claude_matcher_semantics {
++                                expand_claude_project_dir(&value, root)
++                            } else {
++                                value
++                            };
++                            (name, expand_env_vars(&value))
++                        })
++                        .collect();
++                    let url = if claude_matcher_semantics {
++                        expand_claude_project_dir(&action.url, root)
++                    } else {
++                        action.url
++                    };
++                    actions.push(LoadedAction::Http {
++                        url: expand_env_vars(&url),
++                        headers,
++                        timeout,
++                    });
++                    continue;
++                }
++
++                let action: RawCommandAction = serde_json::from_value(raw_action)
++                    .with_context(|| format!("reading hook action in {}", path.display()))?;
 +                let timeout = Duration::from_secs(action.timeout.unwrap_or(default_timeout_secs));
                  let on_failure = if event == HookEvent::PreToolUse {
                      match action.on_failure {
                          None => OnFailure::Allow,
-@@ -1008,8 +1212,13 @@ fn load_hooks_file(
+@@ -1008,8 +1304,13 @@ fn load_hooks_file(
                  } else {
                      OnFailure::Allow
                  };
@@ -434,7 +824,7 @@ index 08ac9bf..393843d 100644
                      timeout,
                      on_failure,
                  });
-@@ -1020,8 +1229,9 @@ fn load_hooks_file(
+@@ -1020,8 +1321,9 @@ fn load_hooks_file(
              }
  
              out.entry(event).or_default().push(LoadedRule {
@@ -446,7 +836,7 @@ index 08ac9bf..393843d 100644
                  matcher,
                  actions,
              });
-@@ -1034,12 +1244,13 @@ fn load_hooks_file(
+@@ -1034,12 +1336,13 @@ fn load_hooks_file(
  async fn run_command_hook(
      raw_command: &str,
      plugin_root: &Path,
@@ -461,7 +851,7 @@ index 08ac9bf..393843d 100644
      )
      .await
      {
-@@ -1051,10 +1262,11 @@ async fn run_command_hook(
+@@ -1051,10 +1354,11 @@ async fn run_command_hook(
  async fn run_command_hook_inner(
      raw_command: &str,
      plugin_root: &Path,
@@ -474,11 +864,70 @@ index 08ac9bf..393843d 100644
      process
          .stdin(Stdio::piped())
          .stdout(Stdio::piped())
-@@ -1085,11 +1297,32 @@ async fn run_command_hook_inner(
+@@ -1080,16 +1384,90 @@ async fn run_command_hook_inner(
+         .await
+         .with_context(|| format!("waiting on hook `{command}`"))?;
+     Ok(HookRun {
+-        output,
++        stdout: output.stdout,
++        stderr: output.stderr,
++        success: output.status.success(),
++        exit_code: output.status.code(),
+         stdin_delivered,
      })
  }
  
 -async fn hook_command(command: &str, plugin_root: &Path) -> Command {
++async fn run_http_hook(
++    url: &str,
++    headers: &[(String, String)],
++    payload: &str,
++    timeout: Duration,
++) -> Result<HookRun> {
++    use reqwest::header::{HeaderName, HeaderValue};
++
++    let client = reqwest::Client::builder()
++        .timeout(timeout)
++        .build()
++        .with_context(|| format!("building http hook client for `{url}`"))?;
++    let mut request = client
++        .post(url)
++        .header(reqwest::header::CONTENT_TYPE, "application/json")
++        .body(payload.to_string());
++    for (name, value) in headers {
++        let (Ok(name), Ok(value)) = (
++            HeaderName::from_bytes(name.as_bytes()),
++            HeaderValue::from_str(value),
++        ) else {
++            warn!(header = %name, "Ignoring invalid http hook header");
++            continue;
++        };
++        request = request.header(name, value);
++    }
++
++    let response = request
++        .send()
++        .await
++        .with_context(|| format!("sending http hook `{url}`"))?;
++    let status = response.status();
++    let body = response
++        .bytes()
++        .await
++        .with_context(|| format!("reading http hook response from `{url}`"))?;
++
++    Ok(HookRun {
++        stdout: body.to_vec(),
++        stderr: if status.is_success() {
++            Vec::new()
++        } else {
++            format!("http hook returned status {status}").into_bytes()
++        },
++        success: status.is_success(),
++        exit_code: Some(status.as_u16() as i32),
++        stdin_delivered: true,
++    })
++}
++
 +async fn hook_command(command: &str, plugin_root: &Path, project_dir: Option<&Path>) -> Command {
      #[cfg(not(windows))]
      {
@@ -509,7 +958,7 @@ index 08ac9bf..393843d 100644
          }
      }
  
-@@ -1098,14 +1331,46 @@ async fn hook_command(command: &str, plugin_root: &Path) -> Command {
+@@ -1098,14 +1476,46 @@ async fn hook_command(command: &str, plugin_root: &Path) -> Command {
          .arg("-c")
          .arg(command)
          .env("PLUGIN_ROOT", plugin_root);
@@ -557,7 +1006,18 @@ index 08ac9bf..393843d 100644
      process.arg("sh").arg("-c").arg(command);
      process
  }
-@@ -2034,6 +2299,7 @@ mod tests {
+@@ -1671,7 +2081,9 @@ mod tests {
+         let rules = &loaded[&HookEvent::PreToolUse];
+         assert_eq!(rules.len(), 1);
+         assert_eq!(rules[0].actions.len(), 1);
+-        let LoadedAction::Command { command, .. } = &rules[0].actions[0];
++        let LoadedAction::Command { command, .. } = &rules[0].actions[0] else {
++            panic!("expected command action");
++        };
+         command.clone()
+     }
+ 
+@@ -2034,6 +2446,7 @@ mod tests {
          assert!(!mgr.has_hooks(HookEvent::PostToolUse));
      }
  
@@ -565,13 +1025,17 @@ index 08ac9bf..393843d 100644
      #[tokio::test]
      async fn emit_runs_command_with_plugin_root_substitution() {
          let tmp = tempfile::tempdir().unwrap();
-@@ -2104,9 +2370,15 @@ mod tests {
+@@ -2104,13 +2517,16 @@ mod tests {
          );
          let _guard = env_lock::lock_env([("PATH", Some(sentinel.as_str()))]);
  
 -        let hook = run_command_hook("path-probe", tmp.path(), "{}", Duration::from_secs(10))
 -            .await
 -            .unwrap();
+-        assert_eq!(
+-            String::from_utf8_lossy(&hook.output.stdout).trim(),
+-            sentinel
+-        );
 +        let hook = run_command_hook(
 +            "path-probe",
 +            tmp.path(),
@@ -581,10 +1045,11 @@ index 08ac9bf..393843d 100644
 +        )
 +        .await
 +        .unwrap();
-         assert_eq!(
-             String::from_utf8_lossy(&hook.output.stdout).trim(),
-             sentinel
-@@ -2132,8 +2404,8 @@ mod tests {
++        assert_eq!(String::from_utf8_lossy(&hook.stdout).trim(), sentinel);
+ 
+         let shell = ShellTool::new()
+             .unwrap()
+@@ -2132,8 +2548,8 @@ mod tests {
          let tmp = tempfile::tempdir().unwrap();
          let marker = tmp.path().join("ran.txt");
          let hooks = format!(
@@ -595,7 +1060,7 @@ index 08ac9bf..393843d 100644
          );
          let root = write_plugin(tmp.path(), "p", &hooks);
          let mgr = make_manager(vec![DiscoveredPlugin {
-@@ -2224,4 +2496,147 @@ mod tests {
+@@ -2224,4 +2640,248 @@ mod tests {
  
          assert!(banners.is_empty());
      }
@@ -604,6 +1069,104 @@ index 08ac9bf..393843d 100644
 +        let dir = root.join(".claude");
 +        std::fs::create_dir_all(&dir).unwrap();
 +        std::fs::write(dir.join(file), hooks).unwrap();
++    }
++
++    fn serve_once(response_body: &'static str) -> (u16, std::thread::JoinHandle<String>) {
++        use std::io::{Read, Write};
++
++        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
++        let port = listener.local_addr().unwrap().port();
++        let handle = std::thread::spawn(move || {
++            let (mut stream, _) = listener.accept().unwrap();
++            let mut received = Vec::new();
++            let mut buffer = [0u8; 8192];
++            loop {
++                let read = stream.read(&mut buffer).unwrap();
++                if read == 0 {
++                    break;
++                }
++                received.extend_from_slice(&buffer[..read]);
++                if let Some(end) = received.windows(4).position(|w| w == b"\r\n\r\n") {
++                    let headers = String::from_utf8_lossy(&received[..end]).to_lowercase();
++                    let length = headers
++                        .lines()
++                        .find_map(|line| line.strip_prefix("content-length:"))
++                        .and_then(|value| value.trim().parse::<usize>().ok())
++                        .unwrap_or(0);
++                    if received.len() >= end + 4 + length {
++                        break;
++                    }
++                }
++            }
++            let body = response_body.as_bytes();
++            let response = format!(
++                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
++                body.len(),
++                response_body
++            );
++            stream.write_all(response.as_bytes()).unwrap();
++            String::from_utf8_lossy(&received).into_owned()
++        });
++        (port, handle)
++    }
++
++    #[test]
++    fn loads_http_hook_actions_with_header_expansion() {
++        let tmp = tempfile::tempdir().unwrap();
++        let project = tmp.path().canonicalize().unwrap();
++        write_claude_settings(
++            &project,
++            "settings.json",
++            r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"http","url":"http://127.0.0.1:9/hook","headers":{"X-Project":"${CLAUDE_PROJECT_DIR}"},"timeout":12}]}]}}"#,
++        );
++
++        let manager = HookManager::load(Some(&project));
++        let rules = manager
++            .rules
++            .get(&HookEvent::PreToolUse)
++            .expect("pre-tool rule");
++
++        let LoadedAction::Http {
++            url,
++            headers,
++            timeout,
++        } = &rules[0].actions[0]
++        else {
++            panic!("expected http action");
++        };
++        assert_eq!(url, "http://127.0.0.1:9/hook");
++        assert_eq!(headers[0].0, "X-Project");
++        assert_eq!(headers[0].1, hook_path(&project));
++        assert_eq!(*timeout, Duration::from_secs(12));
++    }
++
++    #[tokio::test]
++    async fn http_hook_can_deny_tool_call() {
++        let (port, server) = serve_once(r#"{"decision":"block","reason":"blocked by http"}"#);
++        let tmp = tempfile::tempdir().unwrap();
++        let project = tmp.path().canonicalize().unwrap();
++        write_claude_settings(
++            &project,
++            "settings.json",
++            &format!(
++                r#"{{"hooks":{{"PreToolUse":[{{"matcher":"Bash","hooks":[{{"type":"http","url":"http://127.0.0.1:{port}/hook"}}]}}]}}}}"#
++            ),
++        );
++
++        let manager = HookManager::load(Some(&project));
++        let outcome = manager
++            .emit_blocking_with_outcome(
++                HookEvent::PreToolUse,
++                HookContext::new(HookEvent::PreToolUse, "s").with_tool("shell", None),
++            )
++            .await;
++        let request = server.join().unwrap();
++
++        assert!(request.contains("\"event\":\"PreToolUse\""));
++        match outcome.decision {
++            HookDecision::Deny { reason, .. } => assert_eq!(reason, "blocked by http"),
++            other => panic!("expected deny, got {other:?}"),
++        }
 +    }
 +
 +    #[test]
@@ -631,7 +1194,10 @@ index 08ac9bf..393843d 100644
 +
 +        let LoadedAction::Command {
 +            command, timeout, ..
-+        } = &rules[0].actions[0];
++        } = &rules[0].actions[0]
++        else {
++            panic!("expected command action");
++        };
 +        assert!(command.contains(&hook_path(&project)));
 +        assert_eq!(*timeout, Duration::from_secs(CLAUDE_HOOK_TIMEOUT_SECS));
 +    }
@@ -701,8 +1267,8 @@ index 08ac9bf..393843d 100644
 +        assert!(
 +            marker.exists(),
 +            "status={:?} stderr={}",
-+            run.output.status,
-+            String::from_utf8_lossy(&run.output.stderr)
++            run.exit_code,
++            String::from_utf8_lossy(&run.stderr)
 +        );
 +    }
 +
