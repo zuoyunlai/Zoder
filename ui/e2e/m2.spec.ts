@@ -13,11 +13,11 @@ test("switches provider and refreshes the model options", async ({ page }) => {
   const provider = page.getByLabel("厂商");
   const model = page.getByLabel("模型");
 
-  await expect(provider).toHaveValue("rustcode-deepseek");
+  await expect(provider).toHaveValue("zoder-deepseek");
   await expect(model).toHaveValue("fake-1");
 
-  await provider.selectOption("rustcode-glm");
+  await provider.selectOption("zoder-glm");
 
-  await expect(provider).toHaveValue("rustcode-glm");
+  await expect(provider).toHaveValue("zoder-glm");
   await expect(model).toHaveValue("glm-4.5");
 });

@@ -38,7 +38,7 @@ export const DEGRADATION_LADDER = [
 
 export const PROVIDERS: ProviderProfile[] = [
   {
-    id: "rustcode-deepseek",
+    id: "zoder-deepseek",
     shortName: "deepseek",
     displayName: "DeepSeek",
     keyEnv: "DEEPSEEK_API_KEY",
@@ -52,7 +52,7 @@ export const PROVIDERS: ProviderProfile[] = [
     note: "推理模型的工具调用需单独验证",
   },
   {
-    id: "rustcode-qwen",
+    id: "zoder-qwen",
     shortName: "qwen",
     displayName: "通义千问",
     keyEnv: "DASHSCOPE_API_KEY",
@@ -66,7 +66,7 @@ export const PROVIDERS: ProviderProfile[] = [
     note: "工具调用稳定性待评测",
   },
   {
-    id: "rustcode-glm",
+    id: "zoder-glm",
     shortName: "glm",
     displayName: "智谱 GLM",
     keyEnv: "ZHIPU_API_KEY",
@@ -80,7 +80,7 @@ export const PROVIDERS: ProviderProfile[] = [
     note: "工具调用稳定性待评测",
   },
   {
-    id: "rustcode-kimi",
+    id: "zoder-kimi",
     shortName: "kimi",
     displayName: "Kimi",
     keyEnv: "MOONSHOT_API_KEY",
@@ -94,7 +94,7 @@ export const PROVIDERS: ProviderProfile[] = [
     note: "长上下文与工具调用待评测",
   },
   {
-    id: "rustcode-doubao",
+    id: "zoder-doubao",
     shortName: "doubao",
     displayName: "豆包（火山方舟）",
     keyEnv: "ARK_API_KEY",
@@ -108,7 +108,7 @@ export const PROVIDERS: ProviderProfile[] = [
     note: "模型名需填写方舟接入点 ID",
   },
   {
-    id: "rustcode-minimax",
+    id: "zoder-minimax",
     shortName: "minimax",
     displayName: "MiniMax（编程套餐）",
     keyEnv: "MINIMAX_API_KEY",
@@ -133,8 +133,8 @@ export function providerByShortName(
   return PROVIDERS.find((provider) => provider.shortName === shortName);
 }
 
-const PROVIDER_STORAGE_KEY = "rustcode.provider";
-const MODEL_STORAGE_PREFIX = "rustcode.model.";
+const PROVIDER_STORAGE_KEY = "zoder.provider";
+const MODEL_STORAGE_PREFIX = "zoder.model.";
 
 export function loadLastModel(providerId: string): string | null {
   if (!providerId) return null;

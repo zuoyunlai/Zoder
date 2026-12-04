@@ -8,12 +8,12 @@ import { saveLastModel, saveLastProvider } from "../providers";
 import { createAppStore } from "./store";
 
 const PROVIDER_OPTIONS = [
-  { value: "rustcode-deepseek", name: "DeepSeek" },
-  { value: "rustcode-glm", name: "GLM" },
+  { value: "zoder-deepseek", name: "DeepSeek" },
+  { value: "zoder-glm", name: "GLM" },
 ];
 
 function optionsFor(provider: string, model?: string) {
-  const isGlm = provider === "rustcode-glm";
+  const isGlm = provider === "zoder-glm";
   const models = isGlm
     ? ["glm-4.5", "glm-4-plus"]
     : ["deepseek-chat", "deepseek-reasoner"];
@@ -38,7 +38,7 @@ function optionsFor(provider: string, model?: string) {
 class ProviderConnection implements AcpConnection {
   calls: Array<[string, string, string]> = [];
   private updateHandler = (_notification: SessionNotification) => {};
-  private provider = "rustcode-deepseek";
+  private provider = "zoder-deepseek";
   private model?: string;
 
   async initialize() {
@@ -51,7 +51,7 @@ class ProviderConnection implements AcpConnection {
           sessionId: "s2",
           cwd: "C:\\",
           title: "Two",
-          _meta: { providerId: "rustcode-glm", modelId: "glm-4-plus" },
+          _meta: { providerId: "zoder-glm", modelId: "glm-4-plus" },
         },
       ],
     } as never;
@@ -59,7 +59,7 @@ class ProviderConnection implements AcpConnection {
   async newSession() {
     return {
       sessionId: "s1",
-      configOptions: optionsFor("rustcode-deepseek"),
+      configOptions: optionsFor("zoder-deepseek"),
     } as never;
   }
   async loadSession() {
@@ -114,12 +114,12 @@ describe("provider switching", () => {
     await store.getState().init();
     await store.getState().newSession();
 
-    await store.getState().setProvider("rustcode-glm");
+    await store.getState().setProvider("zoder-glm");
 
     expect(connection.calls).toContainEqual([
       "s1",
       "provider",
-      "rustcode-glm",
+      "zoder-glm",
     ]);
     const options = store.getState().configOptions as Array<{
       id: string;
@@ -128,7 +128,7 @@ describe("provider switching", () => {
     }>;
     expect(
       options.find((option) => option.id === "provider")?.currentValue,
-    ).toBe("rustcode-glm");
+    ).toBe("zoder-glm");
     expect(options.find((option) => option.id === "model")?.currentValue).toBe(
       "glm-4.5",
     );
@@ -142,7 +142,7 @@ describe("provider switching", () => {
 
     connection.emit({
       sessionUpdate: "config_option_update",
-      configOptions: optionsFor("rustcode-glm"),
+      configOptions: optionsFor("zoder-glm"),
     });
 
     const options = store.getState().configOptions as Array<{
@@ -151,7 +151,7 @@ describe("provider switching", () => {
     }>;
     expect(
       options.find((option) => option.id === "provider")?.currentValue,
-    ).toBe("rustcode-glm");
+    ).toBe("zoder-glm");
     expect(options.find((option) => option.id === "model")?.currentValue).toBe(
       "glm-4.5",
     );
@@ -161,14 +161,14 @@ describe("provider switching", () => {
     const connection = new ProviderConnection();
     const store = makeStore(connection);
     await store.getState().init();
-    saveLastProvider("rustcode-glm");
+    saveLastProvider("zoder-glm");
 
     await store.getState().newSession();
 
     expect(connection.calls).toContainEqual([
       "s1",
       "provider",
-      "rustcode-glm",
+      "zoder-glm",
     ]);
     const options = store.getState().configOptions as Array<{
       id: string;
@@ -176,7 +176,7 @@ describe("provider switching", () => {
     }>;
     expect(
       options.find((option) => option.id === "provider")?.currentValue,
-    ).toBe("rustcode-glm");
+    ).toBe("zoder-glm");
   });
 
   it("restores the saved model when switching providers", async () => {
@@ -184,9 +184,9 @@ describe("provider switching", () => {
     const store = makeStore(connection);
     await store.getState().init();
     await store.getState().newSession();
-    saveLastModel("rustcode-glm", "glm-4-plus");
+    saveLastModel("zoder-glm", "glm-4-plus");
 
-    await store.getState().setProvider("rustcode-glm");
+    await store.getState().setProvider("zoder-glm");
 
     expect(connection.calls).toContainEqual(["s1", "model", "glm-4-plus"]);
     const options = store.getState().configOptions as Array<{
@@ -202,7 +202,7 @@ describe("provider switching", () => {
     const connection = new ProviderConnection();
     const store = makeStore(connection);
     await store.getState().init();
-    saveLastModel("rustcode-deepseek", "deepseek-reasoner");
+    saveLastModel("zoder-deepseek", "deepseek-reasoner");
 
     await store.getState().newSession();
 
@@ -223,7 +223,7 @@ describe("provider switching", () => {
     expect(connection.calls).toContainEqual([
       "s2",
       "provider",
-      "rustcode-glm",
+      "zoder-glm",
     ]);
     expect(connection.calls).toContainEqual(["s2", "model", "glm-4-plus"]);
 
@@ -233,7 +233,7 @@ describe("provider switching", () => {
     }>;
     expect(
       options.find((option) => option.id === "provider")?.currentValue,
-    ).toBe("rustcode-glm");
+    ).toBe("zoder-glm");
     expect(options.find((option) => option.id === "model")?.currentValue).toBe(
       "glm-4-plus",
     );

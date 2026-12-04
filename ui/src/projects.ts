@@ -6,7 +6,7 @@ export interface Project {
   path: string;
 }
 
-const STORAGE_KEY = "rustcode.projects";
+const STORAGE_KEY = "zoder.projects";
 
 function newId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {

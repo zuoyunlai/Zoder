@@ -1,7 +1,7 @@
 [package]
-name = "rustcode-desktop"
+name = "zoder-desktop"
 version = "0.1.0"
-description = "RustCode desktop shell"
+description = "Zoder desktop shell"
 edition = "2021"
 
 [features]

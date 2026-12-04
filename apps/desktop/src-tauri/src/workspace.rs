@@ -321,7 +321,7 @@ mod tests {
 
     fn temp_workspace() -> PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "rustcode-m1-{}-{}",
+            "zoder-m1-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -481,7 +481,7 @@ mod tests {
     #[test]
     fn creates_a_missing_workspace_directory() {
         let root = std::env::temp_dir().join(format!(
-            "rustcode-workspace-create-{}-{}",
+            "zoder-workspace-create-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

@@ -4,7 +4,7 @@ export interface DirEntry {
   isDir: boolean;
 }
 
-const STORAGE_KEY = "rustcode.workspace";
+const STORAGE_KEY = "zoder.workspace";
 
 export function normalizeWorkspacePath(path: string): string {
   if (path.startsWith("\\\\?\\UNC\\")) {

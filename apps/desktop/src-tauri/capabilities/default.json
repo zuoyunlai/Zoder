@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for the RustCode main window",
+  "description": "Default capability for the Zoder main window",
   "windows": ["main"],
   "permissions": ["core:default"]
 }

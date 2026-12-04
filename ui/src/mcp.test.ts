@@ -38,7 +38,7 @@ describe("mcp settings", () => {
     ]);
 
     localStorage.setItem(
-      "rustcode.mcpServers",
+      "zoder.mcpServers",
       JSON.stringify([
         { name: "" },
         { name: "ok", command: "cmd", extra: true },

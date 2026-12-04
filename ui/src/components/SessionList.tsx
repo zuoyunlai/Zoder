@@ -15,6 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { createProject, type Project } from "../projects";
+import { useT } from "../i18n";
 import { normalizeWorkspacePath, workspaceName } from "../workspace";
 
 export interface SessionListProps {
@@ -74,6 +75,7 @@ export function SessionList({
   onNewProject,
   canCreateProject = true,
 }: SessionListProps) {
+  const t = useT();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -159,7 +161,7 @@ export function SessionList({
           className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
         >
           <MessageSquarePlus className="h-4 w-4" />
-          新建会话
+          {t("新建会话")}
         </button>
         {canCreateProject ? (
           <button
@@ -168,7 +170,7 @@ export function SessionList({
             className="flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-sm"
           >
             <FolderPlus className="h-4 w-4 text-muted-foreground" />
-            新建项目
+            {t("新建项目")}
           </button>
         ) : null}
       </div>
@@ -179,8 +181,8 @@ export function SessionList({
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="搜索会话"
-            aria-label="搜索会话"
+            placeholder={t("搜索会话")}
+            aria-label={t("搜索会话")}
             className="w-full rounded-md border border-input bg-background py-1.5 pl-7 pr-2 text-sm"
           />
         </div>
@@ -189,7 +191,7 @@ export function SessionList({
       <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {allGroups.length === 0 ? (
           <li className="px-3 py-6 text-center text-xs text-muted-foreground">
-            {query ? "未找到匹配的会话" : "还没有项目，点击“新建项目”开始"}
+            {query ? t("未找到匹配的会话") : t("还没有项目，点击“新建项目”开始")}
           </li>
         ) : null}
         {allGroups.map((group) => {
@@ -221,8 +223,8 @@ export function SessionList({
                 </button>
                 <button
                   type="button"
-                  aria-label={`在 ${group.name} 新建会话`}
-                  title="在此项目新建会话"
+                  aria-label={t("在 {name} 新建会话", { name: group.name })}
+                  title={t("在此项目新建会话")}
                   onClick={() =>
                     onNewSession(group.project ?? createProject(group.path))
                   }
@@ -235,7 +237,7 @@ export function SessionList({
               {isOpen ? (
                 group.sessions.length === 0 ? (
                   <p className="px-5 py-1 text-xs text-muted-foreground">
-                    尚无会话
+                    {t("尚无会话")}
                   </p>
                 ) : (
                   <ul className="mt-1">
@@ -269,8 +271,8 @@ export function SessionList({
                             <span className="flex shrink-0 items-center gap-1 pr-2">
                               <button
                                 type="button"
-                                aria-label={`导出 ${title}`}
-                                title="导出为 Markdown"
+                                aria-label={t("导出 {title}", { title })}
+                                title={t("导出为 Markdown")}
                                 onClick={() => onExport(session)}
                                 className="rounded p-1 text-muted-foreground hover:text-foreground"
                               >
@@ -278,8 +280,8 @@ export function SessionList({
                               </button>
                               <button
                                 type="button"
-                                aria-label={`重命名 ${title}`}
-                                title="重命名"
+                                aria-label={t("重命名 {title}", { title })}
+                                title={t("重命名")}
                                 onClick={() => onRename(session)}
                                 className="rounded p-1 text-muted-foreground hover:text-foreground"
                               >
@@ -287,8 +289,8 @@ export function SessionList({
                               </button>
                               <button
                                 type="button"
-                                aria-label={`归档 ${title}`}
-                                title="归档"
+                                aria-label={t("归档 {title}", { title })}
+                                title={t("归档")}
                                 onClick={() => onArchive(session)}
                                 className="rounded p-1 text-muted-foreground hover:text-foreground"
                               >
@@ -296,8 +298,8 @@ export function SessionList({
                               </button>
                               <button
                                 type="button"
-                                aria-label={`删除 ${title}`}
-                                title="删除"
+                                aria-label={t("删除 {title}", { title })}
+                                title={t("删除")}
                                 onClick={() => onDelete(session)}
                                 className="rounded p-1 text-muted-foreground hover:text-destructive"
                               >
@@ -328,7 +330,7 @@ export function SessionList({
                 }`}
               />
               <Archive className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <span className="truncate">已归档</span>
+              <span className="truncate">{t("已归档")}</span>
               <span className="shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground">
                 {archivedSessions.length}
               </span>
@@ -359,8 +361,8 @@ export function SessionList({
                         <span className="flex shrink-0 items-center gap-1 pr-2">
                           <button
                             type="button"
-                            aria-label={`恢复 ${title}`}
-                            title="恢复"
+                            aria-label={t("恢复 {title}", { title })}
+                            title={t("恢复")}
                             onClick={() => onUnarchive(session)}
                             className="rounded p-1 text-muted-foreground hover:text-foreground"
                           >
@@ -368,8 +370,8 @@ export function SessionList({
                           </button>
                           <button
                             type="button"
-                            aria-label={`删除 ${title}`}
-                            title="删除"
+                            aria-label={t("删除 {title}", { title })}
+                            title={t("删除")}
                             onClick={() => onDelete(session)}
                             className="rounded p-1 text-muted-foreground hover:text-destructive"
                           >

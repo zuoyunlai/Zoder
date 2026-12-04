@@ -14,16 +14,29 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::Manager;
 
-fn initialize_backend(app: &tauri::App) -> Result<(), String> {
-    let root = dirs::data_local_dir()
-        .ok_or_else(|| "无法获取本地数据目录".to_string())?
-        .join("RustCode");
+pub fn data_root() -> Result<std::path::PathBuf, String> {
+    let local = dirs::data_local_dir().ok_or_else(|| "无法获取本地数据目录".to_string())?;
+    let root = local.join("Zoder");
+    let legacy = local.join("RustCode");
+    if !root.exists() && legacy.is_dir() {
+        match std::fs::rename(&legacy, &root) {
+            Ok(()) => {}
+            // An older build may still hold files in the legacy directory; keep using it.
+            Err(_) if legacy.is_dir() => return Ok(legacy),
+            Err(error) => return Err(error.to_string()),
+        }
+    }
     std::fs::create_dir_all(&root).map_err(|error| error.to_string())?;
+    Ok(root)
+}
+
+fn initialize_backend(app: &tauri::App) -> Result<(), String> {
+    let root = data_root()?;
 
     let goose_bin = goose::resolve_goose_binary();
     let pid_file = root.join("goose-sidecar.pid");
     platform::kill_stale_sidecar(&pid_file)
-        .map_err(|error| format!("无法清理旧的 RustCode 后端进程：{error}"))?;
+        .map_err(|error| format!("无法清理旧的 Zoder 后端进程：{error}"))?;
 
     let home = prepare_goose_home(&root).map_err(|error| error.to_string())?;
 
@@ -48,7 +61,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     }
 
     let token = generate_token();
-    let cwd = match std::env::var("RUSTCODE_WORKSPACE") {
+    let cwd = match std::env::var("ZODER_WORKSPACE") {
         Ok(path) => path,
         Err(_) => dirs::home_dir()
             .ok_or_else(|| "无法获取用户主目录".to_string())?
@@ -72,7 +85,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
                 if let Err(error) = platform::record_sidecar_pid(&pid_file, &child, &goose_bin) {
                     let _ = child.kill();
                     let _ = child.wait();
-                    last_error = format!("无法记录 RustCode 后端进程：{error}");
+                    last_error = format!("无法记录 Zoder 后端进程：{error}");
                     continue;
                 }
                 if goose::wait_for_ready_sidecar(&mut child, port, Duration::from_secs(6)) {
@@ -87,10 +100,10 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
                     .unwrap_or_default();
                 let _ = child.kill();
                 let _ = child.wait();
-                last_error = format!("RustCode 后端未在端口 {port} 上就绪{status}");
+                last_error = format!("Zoder 后端未在端口 {port} 上就绪{status}");
             }
             Err(error) => {
-                last_error = format!("无法启动 RustCode 后端：{error}");
+                last_error = format!("无法启动 Zoder 后端：{error}");
             }
         }
     }
@@ -123,7 +136,7 @@ fn main() {
         .manage(pairing::PairingState::new())
         .setup(|app| {
             if let Err(message) = initialize_backend(app) {
-                platform::show_error_dialog("RustCode 启动失败", &message);
+                platform::show_error_dialog("Zoder 启动失败", &message);
                 return Err(std::io::Error::other(message).into());
             }
             Ok(())
@@ -151,7 +164,7 @@ fn main() {
             workspace::write_workspace_file
         ])
         .build(tauri::generate_context!())
-        .expect("error while building RustCode")
+        .expect("error while building Zoder")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = app.try_state::<GooseState>() {
@@ -162,7 +175,7 @@ fn main() {
                         let _ = child.wait();
                     }
                 }
-                if let Some(root) = dirs::data_local_dir().map(|path| path.join("RustCode")) {
+                if let Ok(root) = data_root() {
                     platform::clear_sidecar_pid(&root.join("goose-sidecar.pid"));
                 }
             }

@@ -3,7 +3,7 @@ import { loadTheme } from "./storage";
 
 export type ThemeMode = "light" | "dark" | "system";
 
-export const THEME_MODE_KEY = "rustcode.theme-mode";
+export const THEME_MODE_KEY = "zoder.theme-mode";
 
 export function resolveThemeMode(mode: ThemeMode): "light" | "dark" {
   if (mode === "system") {

@@ -1,7 +1,7 @@
 import type { ThemeRegistry } from "./types";
 import { validateTheme } from "./validate";
 
-export const THEME_STORAGE_KEY = "rustcode.ztheme";
+export const THEME_STORAGE_KEY = "zoder.ztheme";
 
 export function saveTheme(theme: ThemeRegistry): void {
   try {

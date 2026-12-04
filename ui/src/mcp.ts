@@ -12,7 +12,7 @@ export interface McpServerConfig {
   env: Record<string, string>;
 }
 
-const STORAGE_KEY = "rustcode.mcpServers";
+const STORAGE_KEY = "zoder.mcpServers";
 
 function record(value: unknown): Record<string, string> {
   if (!value || typeof value !== "object") return {};

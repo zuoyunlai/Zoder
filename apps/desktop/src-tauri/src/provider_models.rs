@@ -39,24 +39,20 @@ pub struct ProviderInput {
 }
 
 const PRESETS: &[(&str, &str, &str)] = &[
-    ("deepseek", "deepseek.json", "rustcode-deepseek"),
-    ("qwen", "qwen.json", "rustcode-qwen"),
-    ("glm", "glm.json", "rustcode-glm"),
-    ("kimi", "kimi.json", "rustcode-kimi"),
-    ("doubao", "doubao.json", "rustcode-doubao"),
-    ("minimax", "minimax.json", "rustcode-minimax"),
+    ("deepseek", "deepseek.json", "zoder-deepseek"),
+    ("qwen", "qwen.json", "zoder-qwen"),
+    ("glm", "glm.json", "zoder-glm"),
+    ("kimi", "kimi.json", "zoder-kimi"),
+    ("doubao", "doubao.json", "zoder-doubao"),
+    ("minimax", "minimax.json", "zoder-minimax"),
 ];
 
 fn config_dir() -> Result<PathBuf, String> {
-    dirs::data_local_dir()
-        .map(|root| {
-            root.join("RustCode")
-                .join("goose-home")
-                .join("Block")
-                .join("goose")
-                .join("config")
-        })
-        .ok_or_else(|| "无法获取本地数据目录".to_string())
+    Ok(crate::data_root()?
+        .join("goose-home")
+        .join("Block")
+        .join("goose")
+        .join("config"))
 }
 
 fn providers_dir() -> Result<PathBuf, String> {
@@ -77,37 +73,16 @@ fn preset_for_name(name: &str) -> Option<(&'static str, &'static str)> {
         .map(|(short, file, _)| (*short, *file))
 }
 
-fn key_entry(account: &str) -> Result<keyring::Entry, String> {
-    keyring::Entry::new("rustcode", account).map_err(|error| error.to_string())
+fn key_for(account: &str) -> Option<String> {
+    crate::secrets::get_service_key(account)
 }
 
-fn key_for(account: &str, builtin: bool) -> Option<String> {
-    if builtin {
-        crate::secrets::get_provider_key(account)
-    } else {
-        key_entry(account).ok()?.get_password().ok()
-    }
+fn set_key(account: &str, key: &str) -> Result<(), String> {
+    crate::secrets::set_service_key(account, key)
 }
 
-fn set_key(account: &str, builtin: bool, key: &str) -> Result<(), String> {
-    if builtin {
-        crate::secrets::set_provider_key(account, key)
-    } else {
-        key_entry(account)?
-            .set_password(key)
-            .map_err(|error| error.to_string())
-    }
-}
-
-fn clear_key(account: &str, builtin: bool) -> Result<(), String> {
-    if builtin {
-        crate::secrets::clear_provider_key(account)
-    } else {
-        match key_entry(account)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(error) => Err(error.to_string()),
-        }
-    }
+fn clear_key(account: &str) -> Result<(), String> {
+    crate::secrets::clear_service_key(account)
 }
 
 fn parse_models(value: &Value) -> Option<Vec<ModelEntry>> {
@@ -181,7 +156,7 @@ pub fn list_providers() -> Result<Vec<ProviderSummary>, String> {
         let Some(mut summary) = summary_from_value(&value, short) else {
             continue;
         };
-        summary.has_key = key_for(&summary.key_account, summary.builtin).is_some();
+        summary.has_key = key_for(&summary.key_account).is_some();
         providers.push(summary);
     }
 
@@ -302,7 +277,7 @@ pub fn save_model_provider(provider: ProviderInput) -> Result<(), String> {
 pub fn delete_model_provider(id: String) -> Result<(), String> {
     let directory = providers_dir()?;
     delete_from_dir(&directory, &id)?;
-    clear_key(&id, false)
+    clear_key(&id)
 }
 
 #[tauri::command]
@@ -311,7 +286,7 @@ pub fn set_model_provider_key(id: String, key: String) -> Result<(), String> {
         .into_iter()
         .find(|provider| provider.id == id)
         .ok_or_else(|| format!("未知的供应商：{id}"))?;
-    set_key(&provider.key_account, provider.builtin, &key)
+    set_key(&provider.key_account, &key)
 }
 
 #[tauri::command]
@@ -320,7 +295,7 @@ pub fn clear_model_provider_key(id: String) -> Result<(), String> {
         .into_iter()
         .find(|provider| provider.id == id)
         .ok_or_else(|| format!("未知的供应商：{id}"))?;
-    clear_key(&provider.key_account, provider.builtin)
+    clear_key(&provider.key_account)
 }
 
 pub fn all_env_keys() -> Vec<(String, String)> {
@@ -333,7 +308,7 @@ pub fn all_env_keys() -> Vec<(String, String)> {
         if provider.api_key_env.is_empty() || !provider.has_key {
             continue;
         }
-        let Some(key) = key_for(&provider.key_account, provider.builtin) else {
+        let Some(key) = key_for(&provider.key_account) else {
             continue;
         };
         if seen.insert(provider.api_key_env.clone()) {
@@ -349,7 +324,7 @@ mod tests {
 
     fn temp_dir() -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "rustcode-providers-{}-{}",
+            "zoder-providers-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -430,6 +405,6 @@ mod tests {
     #[test]
     fn refuses_to_delete_builtin_providers() {
         let dir = temp_dir();
-        assert!(delete_from_dir(&dir, "rustcode-deepseek").is_err());
+        assert!(delete_from_dir(&dir, "zoder-deepseek").is_err());
     }
 }

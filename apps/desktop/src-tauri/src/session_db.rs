@@ -217,7 +217,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("rustcode-session-db-{name}-{stamp}"));
+        let dir = std::env::temp_dir().join(format!("zoder-session-db-{name}-{stamp}"));
         fs::create_dir_all(&dir).unwrap();
         dir
     }

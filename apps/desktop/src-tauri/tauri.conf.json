@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "RustCode",
+  "productName": "Zoder",
   "version": "0.1.0",
-  "identifier": "com.rustcode.desktop",
+  "identifier": "com.zoder.desktop",
   "build": {
     "devUrl": "http://localhost:5199",
     "frontendDist": "../../../ui/dist"
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "RustCode",
+        "title": "Zoder",
         "width": 1280,
         "height": 800
       }
@@ -24,12 +24,12 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/icon.ico", "icons/icon.png"],
-    "externalBin": ["binaries/rustcode-engine"],
-    "publisher": "RustCode",
-    "copyright": "Copyright © 2026 RustCode",
+    "externalBin": ["binaries/zoder-engine"],
+    "publisher": "Zoder",
+    "copyright": "Copyright © 2026 Zoder",
     "category": "DeveloperTool",
     "shortDescription": "中文优先的桌面编码智能体",
-    "longDescription": "RustCode 是一个通过 ACP 接入内置智能体后端的桌面编码应用。",
+    "longDescription": "Zoder 是一个通过 ACP 接入内置智能体后端的桌面编码应用。",
     "windows": {
       "nsis": {
         "languages": ["SimpChinese"],

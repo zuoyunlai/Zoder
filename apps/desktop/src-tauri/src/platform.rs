@@ -43,7 +43,7 @@ mod windows {
     }
 
     pub fn ensure_single_instance() -> bool {
-        let name = wide("Local\\RustCode.SingleInstance");
+        let name = wide("Local\\Zoder.SingleInstance");
         let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
         if handle.is_null() {
             return true;
@@ -57,7 +57,7 @@ mod windows {
     }
 
     fn focus_existing_window() {
-        let title = wide("RustCode");
+        let title = wide("Zoder");
         let window = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
         if !window.is_null() {
             unsafe {
@@ -273,7 +273,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("rustcode-platform-{name}-{stamp}"));
+        let dir = std::env::temp_dir().join(format!("zoder-platform-{name}-{stamp}"));
         fs::create_dir_all(&dir).unwrap();
         dir
     }

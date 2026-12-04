@@ -16,7 +16,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 import { ModelSettings } from "./ModelSettings";
 
 const deepseek = {
-  id: "rustcode-deepseek",
+  id: "zoder-deepseek",
   displayName: "DeepSeek",
   baseUrl: "https://api.deepseek.com/v1/chat/completions",
   apiKeyEnv: "DEEPSEEK_API_KEY",
@@ -158,7 +158,7 @@ describe("ModelSettings", () => {
 
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("clear_model_provider_key", {
-        id: "rustcode-deepseek",
+        id: "zoder-deepseek",
       }),
     );
     confirm.mockRestore();

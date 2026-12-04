@@ -15,8 +15,8 @@ function modeState() {
   };
 }
 
-function configOptions(provider = "rustcode-deepseek") {
-  const isGlm = provider === "rustcode-glm";
+function configOptions(provider = "zoder-deepseek") {
+  const isGlm = provider === "zoder-glm";
   return [
     {
       id: "provider",
@@ -24,8 +24,8 @@ function configOptions(provider = "rustcode-deepseek") {
       type: "select",
       currentValue: provider,
       options: [
-        { value: "rustcode-deepseek", name: "DeepSeek" },
-        { value: "rustcode-glm", name: "GLM" },
+        { value: "zoder-deepseek", name: "DeepSeek" },
+        { value: "zoder-glm", name: "GLM" },
       ],
     },
     {
@@ -48,7 +48,7 @@ wss.on("connection", (socket, request) => {
   }
 
   let sessionId = null;
-  let sessionProvider = "rustcode-deepseek";
+  let sessionProvider = "zoder-deepseek";
   const pendingResponses = new Map();
 
   const send = (message) => socket.send(JSON.stringify(message));
@@ -112,7 +112,7 @@ wss.on("connection", (socket, request) => {
 
       case "session/new":
         sessionId = `fake-${Date.now()}`;
-        sessionProvider = "rustcode-deepseek";
+        sessionProvider = "zoder-deepseek";
         respond(message.id, {
           sessionId,
           modes: modeState(),

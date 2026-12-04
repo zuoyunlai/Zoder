@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $PSScriptRoot
 $AppDir = Join-Path $Root 'apps\desktop\src-tauri'
-$Sidecar = Join-Path $AppDir 'binaries\rustcode-engine-x86_64-pc-windows-msvc.exe'
+$Sidecar = Join-Path $AppDir 'binaries\zoder-engine-x86_64-pc-windows-msvc.exe'
 
 if (-not (Test-Path $Sidecar)) {
     throw "goose sidecar missing; run scripts/build-goose.ps1 first"

@@ -1,6 +1,7 @@
 use keyring::Entry;
 
-const SERVICE: &str = "rustcode";
+pub const SERVICE: &str = "zoder";
+const LEGACY_SERVICE: &str = "rustcode";
 
 pub const PROVIDERS: [(&str, &str); 6] = [
     ("deepseek", "DEEPSEEK_API_KEY"),
@@ -18,36 +19,68 @@ pub fn provider_env_var(provider: &str) -> Option<&'static str> {
         .map(|(_, env_var)| *env_var)
 }
 
-fn entry(provider: &str) -> Result<Entry, String> {
-    if provider_env_var(provider).is_none() {
-        return Err(format!("unsupported provider: {provider}"));
-    }
-    Entry::new(SERVICE, provider).map_err(|error| error.to_string())
+fn raw_entry(service: &str, account: &str) -> Result<Entry, String> {
+    Entry::new(service, account).map_err(|error| error.to_string())
 }
 
-pub fn set_provider_key(provider: &str, key: &str) -> Result<(), String> {
-    entry(provider)?
+pub fn get_service_key(account: &str) -> Option<String> {
+    let entry = raw_entry(SERVICE, account).ok()?;
+    if let Ok(password) = entry.get_password() {
+        return Some(password);
+    }
+
+    let legacy = raw_entry(LEGACY_SERVICE, account).ok()?;
+    let password = legacy.get_password().ok()?;
+    let _ = entry.set_password(&password);
+    Some(password)
+}
+
+pub fn set_service_key(account: &str, key: &str) -> Result<(), String> {
+    raw_entry(SERVICE, account)?
         .set_password(key)
         .map_err(|error| error.to_string())
 }
 
+pub fn clear_service_key(account: &str) -> Result<(), String> {
+    let mut failure = None;
+    for service in [SERVICE, LEGACY_SERVICE] {
+        match raw_entry(service, account)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => {}
+            Err(error) => failure = Some(error.to_string()),
+        }
+    }
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+fn entry(provider: &str) -> Result<Entry, String> {
+    if provider_env_var(provider).is_none() {
+        return Err(format!("unsupported provider: {provider}"));
+    }
+    raw_entry(SERVICE, provider)
+}
+
+pub fn set_provider_key(provider: &str, key: &str) -> Result<(), String> {
+    entry(provider)?;
+    set_service_key(provider, key)
+}
+
 pub fn get_provider_key(provider: &str) -> Option<String> {
-    entry(provider).ok()?.get_password().ok()
+    entry(provider).ok()?;
+    get_service_key(provider)
 }
 
 pub fn clear_provider_key(provider: &str) -> Result<(), String> {
-    match entry(provider)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(error) => Err(error.to_string()),
-    }
+    entry(provider)?;
+    clear_service_key(provider)
 }
 
 pub fn all_provider_env_keys() -> Vec<(&'static str, String)> {
     PROVIDERS
         .iter()
-        .filter_map(|(provider, env_var)| {
-            get_provider_key(provider).map(|key| (*env_var, key))
-        })
+        .filter_map(|(provider, env_var)| get_provider_key(provider).map(|key| (*env_var, key)))
         .collect()
 }
 

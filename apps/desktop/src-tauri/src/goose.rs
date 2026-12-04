@@ -6,7 +6,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub const GOOSE_PROVIDER: &str = "rustcode-deepseek";
+pub const GOOSE_PROVIDER: &str = "zoder-deepseek";
 pub const GOOSE_MODEL: &str = "deepseek-chat";
 
 pub struct GooseState {
@@ -40,6 +40,7 @@ pub fn prepare_goose_home(root: &Path) -> io::Result<PathBuf> {
         std::fs::write(&config_path, CONFIG_YAML)?;
     }
     ensure_context_files(&config_path)?;
+    migrate_config_provider(&config_path)?;
 
     let capabilities_path = config_dir.join("capabilities.json");
     write_capabilities(&capabilities_path)?;
@@ -78,6 +79,19 @@ fn write_provider_preset(path: &Path, defaults: &str) -> io::Result<()> {
     };
 
     let mut changed = false;
+    if let Some(legacy) = existing
+        .get("name")
+        .and_then(|name| name.as_str())
+        .and_then(|name| name.strip_prefix("rustcode-"))
+        .map(str::to_string)
+    {
+        existing.insert(
+            "name".to_string(),
+            serde_json::json!(format!("zoder-{legacy}")),
+        );
+        changed = true;
+    }
+
     for key in RELIABILITY_KEYS {
         if !existing.contains_key(*key) {
             if let Some(value) = default_json.get(*key) {
@@ -95,15 +109,15 @@ fn write_provider_preset(path: &Path, defaults: &str) -> io::Result<()> {
 }
 
 pub fn resolve_goose_binary() -> PathBuf {
-    if let Ok(path) = std::env::var("RUSTCODE_GOOSE_BIN") {
+    if let Ok(path) = std::env::var("ZODER_GOOSE_BIN") {
         return PathBuf::from(path);
     }
 
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             for name in [
-                "rustcode-engine-x86_64-pc-windows-msvc.exe",
-                "rustcode-engine.exe",
+                "zoder-engine-x86_64-pc-windows-msvc.exe",
+                "zoder-engine.exe",
                 "goose-x86_64-pc-windows-msvc.exe",
                 "goose.exe",
             ] {
@@ -200,6 +214,19 @@ pub fn spawn_goose(
 
 const CONTEXT_FILE_NAMES_LINE: &str =
     "CONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\", \"CLAUDE.md\"]\n";
+
+fn migrate_config_provider(path: &Path) -> io::Result<()> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Ok(());
+    };
+    if !text.contains("GOOSE_PROVIDER: rustcode-") {
+        return Ok(());
+    }
+    std::fs::write(
+        path,
+        text.replace("GOOSE_PROVIDER: rustcode-", "GOOSE_PROVIDER: zoder-"),
+    )
+}
 
 fn yaml_list_names(content: &str) -> Vec<String> {
     let content = content.trim();
@@ -303,10 +330,10 @@ fn ensure_context_files(path: &Path) -> io::Result<()> {
 }
 
 const CONFIG_YAML: &str =
-    "GOOSE_PROVIDER: rustcode-deepseek\nGOOSE_MODEL: deepseek-chat\nGOOSE_MODE: auto\nCONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\", \"CLAUDE.md\"]\n";
+    "GOOSE_PROVIDER: zoder-deepseek\nGOOSE_MODEL: deepseek-chat\nGOOSE_MODE: auto\nCONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\", \"CLAUDE.md\"]\n";
 
 const DEEPSEEK_PROVIDER_JSON: &str = r#"{
-  "name": "rustcode-deepseek",
+  "name": "zoder-deepseek",
   "engine": "openai",
   "display_name": "DeepSeek",
   "description": "DeepSeek OpenAI-compatible endpoint",
@@ -325,7 +352,7 @@ const DEEPSEEK_PROVIDER_JSON: &str = r#"{
 "#;
 
 const QWEN_PROVIDER_JSON: &str = r#"{
-  "name": "rustcode-qwen",
+  "name": "zoder-qwen",
   "engine": "openai",
   "display_name": "通义千问",
   "description": "DashScope OpenAI-compatible endpoint",
@@ -345,7 +372,7 @@ const QWEN_PROVIDER_JSON: &str = r#"{
 "#;
 
 const GLM_PROVIDER_JSON: &str = r#"{
-  "name": "rustcode-glm",
+  "name": "zoder-glm",
   "engine": "openai",
   "display_name": "智谱 GLM",
   "description": "Zhipu OpenAI-compatible endpoint",
@@ -365,7 +392,7 @@ const GLM_PROVIDER_JSON: &str = r#"{
 "#;
 
 const KIMI_PROVIDER_JSON: &str = r#"{
-  "name": "rustcode-kimi",
+  "name": "zoder-kimi",
   "engine": "openai",
   "display_name": "Kimi",
   "description": "Moonshot OpenAI-compatible endpoint",
@@ -385,7 +412,7 @@ const KIMI_PROVIDER_JSON: &str = r#"{
 "#;
 
 const DOUBAO_PROVIDER_JSON: &str = r#"{
-  "name": "rustcode-doubao",
+  "name": "zoder-doubao",
   "engine": "openai",
   "display_name": "豆包（火山方舟）",
   "description": "Volcengine Ark endpoint; model must be an inference endpoint id",
@@ -404,7 +431,7 @@ const DOUBAO_PROVIDER_JSON: &str = r#"{
 "#;
 
 const MINIMAX_PROVIDER_JSON: &str = r#"{
-  "name": "rustcode-minimax",
+  "name": "zoder-minimax",
   "engine": "openai",
   "display_name": "MiniMax（编程套餐）",
   "description": "MiniMax M Plan subscription endpoint; use an sk-cp- key",
@@ -495,7 +522,7 @@ mod tests {
     use std::fs;
 
     fn temp_root() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rustcode-goose-test-{}", generate_token()));
+        let dir = std::env::temp_dir().join(format!("zoder-goose-test-{}", generate_token()));
         fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -507,7 +534,7 @@ mod tests {
         let config_dir = home.join("Block").join("goose").join("config");
 
         let config = fs::read_to_string(config_dir.join("config.yaml")).unwrap();
-        assert!(config.contains("GOOSE_PROVIDER: rustcode-deepseek"));
+        assert!(config.contains("GOOSE_PROVIDER: zoder-deepseek"));
         assert!(config.contains("GOOSE_MODEL: deepseek-chat"));
         assert!(config.contains("GOOSE_MODE: auto"));
         assert!(config.contains("CONTEXT_FILE_NAMES"));
@@ -537,7 +564,7 @@ mod tests {
             &fs::read_to_string(config_dir.join("custom_providers/deepseek.json")).unwrap(),
         )
         .unwrap();
-        assert_eq!(provider["name"], "rustcode-deepseek");
+        assert_eq!(provider["name"], "zoder-deepseek");
         assert_eq!(provider["api_key_env"], "DEEPSEEK_API_KEY");
         assert_eq!(
             provider["base_url"],
@@ -549,11 +576,11 @@ mod tests {
         assert_eq!(provider["max_retry_interval_ms"], 30000);
 
         for (file, name, env_var) in [
-            ("qwen.json", "rustcode-qwen", "DASHSCOPE_API_KEY"),
-            ("glm.json", "rustcode-glm", "ZHIPU_API_KEY"),
-            ("kimi.json", "rustcode-kimi", "MOONSHOT_API_KEY"),
-            ("doubao.json", "rustcode-doubao", "ARK_API_KEY"),
-            ("minimax.json", "rustcode-minimax", "MINIMAX_API_KEY"),
+            ("qwen.json", "zoder-qwen", "DASHSCOPE_API_KEY"),
+            ("glm.json", "zoder-glm", "ZHIPU_API_KEY"),
+            ("kimi.json", "zoder-kimi", "MOONSHOT_API_KEY"),
+            ("doubao.json", "zoder-doubao", "ARK_API_KEY"),
+            ("minimax.json", "zoder-minimax", "MINIMAX_API_KEY"),
         ] {
             let value: serde_json::Value = serde_json::from_str(
                 &fs::read_to_string(config_dir.join("custom_providers").join(file)).unwrap(),

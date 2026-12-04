@@ -12,12 +12,12 @@ import {
 describe("provider catalog", () => {
   it("lists the six supported providers", () => {
     expect(PROVIDERS.map((provider) => provider.id)).toEqual([
-      "rustcode-deepseek",
-      "rustcode-qwen",
-      "rustcode-glm",
-      "rustcode-kimi",
-      "rustcode-doubao",
-      "rustcode-minimax",
+      "zoder-deepseek",
+      "zoder-qwen",
+      "zoder-glm",
+      "zoder-kimi",
+      "zoder-doubao",
+      "zoder-minimax",
     ]);
     expect(PROVIDERS.map((provider) => provider.keyEnv)).toEqual([
       "DEEPSEEK_API_KEY",
@@ -38,7 +38,7 @@ describe("provider catalog", () => {
   });
 
   it("looks up by id and short name", () => {
-    expect(providerById("rustcode-glm")?.shortName).toBe("glm");
+    expect(providerById("zoder-glm")?.shortName).toBe("glm");
     expect(providerByShortName("kimi")?.displayName).toBe("Kimi");
     expect(providerByShortName("minimax")?.displayName).toBe("MiniMax（编程套餐）");
     expect(providerById("missing")).toBeUndefined();
@@ -51,11 +51,11 @@ describe("provider preferences", () => {
   });
 
   it("persists the last model per provider", () => {
-    saveLastModel("rustcode-glm", "glm-4-plus");
-    saveLastProvider("rustcode-glm");
+    saveLastModel("zoder-glm", "glm-4-plus");
+    saveLastProvider("zoder-glm");
 
-    expect(loadLastModel("rustcode-glm")).toBe("glm-4-plus");
-    expect(loadLastModel("rustcode-deepseek")).toBeNull();
-    expect(loadLastProvider()).toBe("rustcode-glm");
+    expect(loadLastModel("zoder-glm")).toBe("glm-4-plus");
+    expect(loadLastModel("zoder-deepseek")).toBeNull();
+    expect(loadLastProvider()).toBe("zoder-glm");
   });
 });
