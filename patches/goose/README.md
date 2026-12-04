@@ -19,6 +19,7 @@
 | 0011 | 允许定时任务使用中文等非 ASCII 名称 |
 | 0012 | 扩展列表同时返回未配置的官方可用扩展 |
 | 0013 | `mcp_tool` hooks 通过会话服务调用 MCP 工具，覆盖生命周期事件 |
+| 0014 | `prompt` hooks 使用会话 provider 执行模型判定 |
 
 ## 使用
 
@@ -67,6 +68,16 @@ powershell -File scripts/test-goose-patches.ps1
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
 
+## 0014 Prompt hooks
+
+`0014-prompt-hooks.patch` 支持 `type: "prompt"` 的 hook：把 hook 的 prompt 与事件
+JSON 交给会话当前 provider/模型判定，模型输出按 command stdout 规则解析，可返回
+`{"decision":"block","reason":"..."}`；默认超时 30s。工具事件通过 `ToolSnapshot`
+持有的服务弱引用执行，生命周期事件直接使用服务执行器。
+
+已验证：项目配置 PreToolUse 的 prompt hook，真实模型请求执行 shell 时，策略模型返回
+`prompt policy`，命令被拒绝且未执行。`agent` 类型仍未支持。
+
 ## 0013 MCP 工具 hooks 的生命周期支持
 
 `0013-mcp-tool-lifecycle.patch` 让 `SessionStart`、`UserPromptSubmit`、`Stop` 等
@@ -112,7 +123,8 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
 - `mcp_tool` 在工具事件（PreToolUse/PostToolUse/Before* /After*）中调用会话已配置的
   MCP 工具，结果文本按 command stdout 规则解析；工具事件使用快照执行器，生命周期事件
   由 0013 的服务执行器调用；
-- `prompt`/`agent` 类型暂不支持，会被忽略；
+- `prompt` 使用会话 provider 执行模型判定，响应按 command stdout 规则解析，默认超时
+  30s；`agent` 类型暂不支持，会被忽略；
 - 事件名与 goose 相同的（`PreToolUse`、`PostToolUse`、`UserPromptSubmit`、
   `SessionStart`、`SessionEnd`、`Stop` 等）生效，其余事件忽略；
 - 简单 matcher（字母数字、`_`、`-`、`|`、`,`）按 Claude 语义锚定为精确匹配，
