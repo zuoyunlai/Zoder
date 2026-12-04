@@ -120,14 +120,19 @@ cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml
 
 ```powershell
 npm --prefix ui run build
-cargo run --release --manifest-path apps/desktop/src-tauri/Cargo.toml
+cargo run --release --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
 ```
 
-应用会：
+`custom-protocol` 是 release 的必需特性；不启用时窗口会去连 `http://localhost:5199` 而不是加载内嵌前端。
 
-1. 在 `%LOCALAPPDATA%\RustCode\goose-home` 写入隔离的 goose 配置与 DeepSeek provider；
-2. 分配一个空闲端口并生成一次性令牌，启动 `goose serve`；
-3. 打开 1280×800 窗口加载 `ui/dist`。
+应用启动行为：
+
+1. 单实例：重复启动会激活已打开的 RustCode 窗口并退出；
+2. 在 `%LOCALAPPDATA%\RustCode\goose-home` 写入隔离的 goose 配置与 DeepSeek provider；
+3. 分配一个空闲端口并生成一次性令牌，启动 `goose serve`；
+4. sidecar 加入 Windows Job Object，应用被强制结束（包括正常关闭以外的退出）时 sidecar 也会结束；
+5. sidecar 启动失败会弹出错误对话框并显示原因；
+6. 打开 1280×800 窗口加载 `ui/dist`。
 
 首次使用：打开“设置”，保存 DeepSeek API Key（写入 Windows 凭据管理器），重启应用后生效。
 
