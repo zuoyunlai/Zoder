@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 export interface WorkspaceDialogProps {
   open: boolean;
   initialPath: string;
+  mode?: "select" | "create";
   onClose: () => void;
   onSubmit: (path: string, create: boolean) => Promise<void>;
 }
@@ -10,19 +11,19 @@ export interface WorkspaceDialogProps {
 export function WorkspaceDialog({
   open,
   initialPath,
+  mode = "select",
   onClose,
   onSubmit,
 }: WorkspaceDialogProps) {
   const [path, setPath] = useState(initialPath);
-  const [create, setCreate] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const create = mode === "create";
 
   useEffect(() => {
     if (!open) return;
     setPath(initialPath);
-    setCreate(false);
     setError(null);
     setBusy(false);
     inputRef.current?.focus();
@@ -62,10 +63,12 @@ export function WorkspaceDialog({
         className="w-full max-w-md rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xl"
       >
         <h2 id="workspace-dialog-title" className="text-lg font-semibold">
-          选择项目
+          {create ? "新建项目" : "选择项目"}
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          输入工作区目录的完整路径。
+          {create
+            ? "输入要创建的项目目录路径，不存在时会自动创建。"
+            : "输入工作区目录的完整路径。"}
         </p>
         <label
           htmlFor="workspace-path"
@@ -84,14 +87,6 @@ export function WorkspaceDialog({
           placeholder="例如 G:\rustcode"
           className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
         />
-        <label className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
-          <input
-            type="checkbox"
-            checked={create}
-            onChange={(event) => setCreate(event.target.checked)}
-          />
-          目录不存在时创建（新建项目）
-        </label>
         {error ? (
           <p role="alert" className="mt-2 text-sm text-destructive">
             {error}
@@ -112,7 +107,7 @@ export function WorkspaceDialog({
             disabled={busy}
             className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
           >
-            {busy ? "检查中…" : "确定"}
+            {busy ? (create ? "创建中…" : "检查中…") : create ? "创建" : "确定"}
           </button>
         </div>
       </section>

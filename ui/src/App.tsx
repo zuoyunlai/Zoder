@@ -109,6 +109,9 @@ export default function App() {
   const [themeOpen, setThemeOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [workspaceDialogOpen, setWorkspaceDialogOpen] = useState(false);
+  const [workspaceDialogMode, setWorkspaceDialogMode] = useState<
+    "select" | "create"
+  >("select");
   const [sidebarTab, setSidebarTab] = useState<"sessions" | "files">("sessions");
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
@@ -243,8 +246,23 @@ export default function App() {
             <WorkspaceBar
               workspace={workspace}
               disabled={!isTauri() || status === "streaming"}
-              onPick={() => setWorkspaceDialogOpen(true)}
+              onPick={() => {
+                setWorkspaceDialogMode("select");
+                setWorkspaceDialogOpen(true);
+              }}
             />
+            <button
+              type="button"
+              onClick={() => {
+                setWorkspaceDialogMode("create");
+                setWorkspaceDialogOpen(true);
+              }}
+              disabled={!isTauri() || status === "streaming"}
+              className="rounded-md border border-border px-2 py-1 text-xs disabled:opacity-50"
+              title="新建项目"
+            >
+              新建项目
+            </button>
             <div className="ml-auto flex items-center gap-2">
             {providerState?.currentValue ? (
               <select
@@ -370,7 +388,8 @@ export default function App() {
       />
       <WorkspaceDialog
         open={workspaceDialogOpen}
-        initialPath={workspace}
+        initialPath={workspaceDialogMode === "create" ? "" : workspace}
+        mode={workspaceDialogMode}
         onClose={() => setWorkspaceDialogOpen(false)}
         onSubmit={applyWorkspace}
       />

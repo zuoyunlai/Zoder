@@ -28,22 +28,23 @@ describe("WorkspaceDialog", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("asks to create the directory when requested", async () => {
+  it("creates a project in create mode", async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     render(
       <WorkspaceDialog
         open
+        mode="create"
         initialPath=""
         onClose={() => {}}
         onSubmit={onSubmit}
       />,
     );
 
+    expect(screen.getByText("新建项目")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("工作区路径"), {
       target: { value: "G:\\new-project" },
     });
-    fireEvent.click(screen.getByLabelText(/目录不存在时创建/));
-    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    fireEvent.click(screen.getByRole("button", { name: "创建" }));
 
     await waitFor(() =>
       expect(onSubmit).toHaveBeenCalledWith("G:\\new-project", true),
