@@ -34,6 +34,9 @@ try {
 
     & $Cargo test -p goose --lib -- ops_toolcalling::tests
     if ($LASTEXITCODE -ne 0) { throw "tool parse error escalation tests failed" }
+
+    & $Cargo test -p goose --lib --features acp-http -- acp::transport::tests
+    if ($LASTEXITCODE -ne 0) { throw "ACP origin policy tests failed" }
 }
 finally {
     Pop-Location

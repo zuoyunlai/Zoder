@@ -1,0 +1,48 @@
+diff --git a/crates/goose/src/acp/transport/mod.rs b/crates/goose/src/acp/transport/mod.rs
+index 545df3d..64e9eaf 100644
+--- a/crates/goose/src/acp/transport/mod.rs
++++ b/crates/goose/src/acp/transport/mod.rs
+@@ -53,7 +53,11 @@ impl AcpOriginPolicy {
+     }
+ 
+     fn local_default() -> Self {
+-        Self::loopback_and(Self::file_origins(Vec::new()))
++        Self::loopback_and(Self::file_origins(vec![
++            HeaderValue::from_static("http://tauri.localhost"),
++            HeaderValue::from_static("https://tauri.localhost"),
++            HeaderValue::from_static("tauri://localhost"),
++        ]))
+     }
+ 
+     fn file_origins(mut origins: Vec<HeaderValue>) -> Vec<HeaderValue> {
+@@ -246,3 +250,30 @@ pub fn create_router(
+ 
+     acp_routes.merge(aux_routes)
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn local_default_allows_tauri_webview_origins() {
++        let policy = AcpOriginPolicy::local_default();
++
++        for origin in [
++            "http://tauri.localhost",
++            "https://tauri.localhost",
++            "tauri://localhost",
++            "http://localhost:5199",
++            "http://127.0.0.1:3486",
++            "null",
++            "file://",
++        ] {
++            assert!(
++                policy.origin_allowed(&HeaderValue::from_static(origin)),
++                "{origin} should be allowed"
++            );
++        }
++
++        assert!(!policy.origin_allowed(&HeaderValue::from_static("https://evil.example")));
++    }
++}
