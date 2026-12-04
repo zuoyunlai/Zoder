@@ -13,10 +13,20 @@ const STATUS_LABEL: Record<ConnectionStatus, string> = {
   error: "连接异常",
 };
 
+const STATUS_DOT: Record<ConnectionStatus, string> = {
+  connecting: "bg-amber-500 animate-pulse",
+  ready: "bg-emerald-500",
+  streaming: "bg-sky-500 animate-pulse",
+  error: "bg-destructive",
+};
+
 export function StatusBar({ status, model, usage }: StatusBarProps) {
   return (
     <footer className="flex items-center justify-between border-t border-border px-4 py-1.5 text-xs text-muted-foreground">
-      <span>{STATUS_LABEL[status]}</span>
+      <span className="flex items-center gap-2">
+        <span className={`h-2 w-2 rounded-full ${STATUS_DOT[status]}`} />
+        {STATUS_LABEL[status]}
+      </span>
       <span className="flex items-center gap-4">
         {model ? <span>{model}</span> : null}
         {usage ? (

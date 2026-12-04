@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Send, Square } from "lucide-react";
 
 export interface ComposerProps {
   streaming: boolean;
@@ -36,8 +37,9 @@ export function Composer({ streaming, onSend, onCancel }: ComposerProps) {
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-md border border-border px-3 py-1.5 text-sm"
+            className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm"
           >
+            <Square className="h-3.5 w-3.5" />
             停止
           </button>
         ) : (
@@ -45,8 +47,9 @@ export function Composer({ streaming, onSend, onCancel }: ComposerProps) {
             type="button"
             onClick={submit}
             disabled={!value.trim()}
-            className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
           >
+            <Send className="h-3.5 w-3.5" />
             发送
           </button>
         )}

@@ -1,5 +1,15 @@
 import { useState } from "react";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
+import {
+  ChevronRight,
+  Folder,
+  FolderPlus,
+  MessageSquare,
+  MessageSquarePlus,
+  Pencil,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import { createProject, type Project } from "../projects";
 import { normalizeWorkspacePath, workspaceName } from "../workspace";
 
@@ -13,6 +23,7 @@ export interface SessionListProps {
   onRename: (session: SessionInfo) => void;
   onDelete: (session: SessionInfo) => void;
   onNewProject: () => void;
+  canCreateProject?: boolean;
 }
 
 interface SessionGroup {
@@ -35,47 +46,6 @@ function formatTime(value?: string | null): string {
   });
 }
 
-function EditIcon() {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-      className="h-3.5 w-3.5"
-      fill="currentColor"
-    >
-      <path d="M11.3 1.7a1 1 0 0 1 1.4 0l1.6 1.6a1 1 0 0 1 0 1.4L6.1 12.9 2 14l1.1-4.1 8.2-8.2zM3.6 11.2l-.4 1.6 1.6-.4 7.5-7.5-1.2-1.2-7.5 7.5z" />
-    </svg>
-  );
-}
-
-function TrashIcon() {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-      className="h-3.5 w-3.5"
-      fill="currentColor"
-    >
-      <path d="M6 1h4l.5 1H14v1.5H2V2h3.5L6 1zm-2.5 3.5h9L12 15H4L3.5 4.5zM6 6v6.5h1.3V6H6zm2.7 0v6.5H10V6H8.7z" />
-    </svg>
-  );
-}
-
-function Chevron({ open }: { open: boolean }) {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-      className={`h-3 w-3 shrink-0 text-muted-foreground transition-transform ${
-        open ? "rotate-90" : ""
-      }`}
-      fill="currentColor"
-    >
-      <path d="M5 3l7 5-7 5V3z" />
-    </svg>
-  );
-}
-
 export function SessionList({
   projects,
   sessions,
@@ -86,6 +56,7 @@ export function SessionList({
   onRename,
   onDelete,
   onNewProject,
+  canCreateProject = true,
 }: SessionListProps) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const normalizedActive = normalizeWorkspacePath(activePath);
@@ -144,17 +115,21 @@ export function SessionList({
             }
           }}
           disabled={!activeGroup}
-          className="flex-1 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
+          className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
         >
+          <MessageSquarePlus className="h-4 w-4" />
           新建会话
         </button>
-        <button
-          type="button"
-          onClick={onNewProject}
-          className="rounded-md border border-border px-3 py-2 text-sm"
-        >
-          新建项目
-        </button>
+        {canCreateProject ? (
+          <button
+            type="button"
+            onClick={onNewProject}
+            className="flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-sm"
+          >
+            <FolderPlus className="h-4 w-4 text-muted-foreground" />
+            新建项目
+          </button>
+        ) : null}
       </div>
 
       <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
@@ -179,9 +154,14 @@ export function SessionList({
                   aria-expanded={isOpen}
                   className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1.5 text-left text-sm font-medium"
                 >
-                  <Chevron open={isOpen} />
+                  <ChevronRight
+                    className={`h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform ${
+                      isOpen ? "rotate-90" : ""
+                    }`}
+                  />
+                  <Folder className="h-4 w-4 shrink-0 text-amber-500" />
                   <span className="truncate">{group.name}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
+                  <span className="shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground">
                     {group.sessions.length}
                   </span>
                 </button>
@@ -192,9 +172,9 @@ export function SessionList({
                   onClick={() =>
                     onNewSession(group.project ?? createProject(group.path))
                   }
-                  className="shrink-0 rounded px-2 py-1 text-muted-foreground hover:text-foreground"
+                  className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
                 >
-                  +
+                  <Plus className="h-4 w-4" />
                 </button>
               </div>
 
@@ -220,14 +200,17 @@ export function SessionList({
                             <button
                               type="button"
                               onClick={() => onOpen(session)}
-                              className="min-w-0 flex-1 px-3 py-1.5 text-left text-sm"
+                              className="flex min-w-0 flex-1 items-center gap-1.5 px-3 py-1.5 text-left text-sm"
                             >
-                              <span className="block truncate">{title}</span>
-                              {time ? (
-                                <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                                  {time}
-                                </span>
-                              ) : null}
+                              <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                              <span className="min-w-0">
+                                <span className="block truncate">{title}</span>
+                                {time ? (
+                                  <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                                    {time}
+                                  </span>
+                                ) : null}
+                              </span>
                             </button>
                             <span className="flex shrink-0 items-center gap-1 pr-2">
                               <button
@@ -237,7 +220,7 @@ export function SessionList({
                                 onClick={() => onRename(session)}
                                 className="rounded p-1 text-muted-foreground hover:text-foreground"
                               >
-                                <EditIcon />
+                                <Pencil className="h-3.5 w-3.5" />
                               </button>
                               <button
                                 type="button"
@@ -246,7 +229,7 @@ export function SessionList({
                                 onClick={() => onDelete(session)}
                                 className="rounded p-1 text-muted-foreground hover:text-destructive"
                               >
-                                <TrashIcon />
+                                <Trash2 className="h-3.5 w-3.5" />
                               </button>
                             </span>
                           </div>

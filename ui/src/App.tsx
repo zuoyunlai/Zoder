@@ -1,17 +1,26 @@
 import { useCallback, useEffect, useState } from "react";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
+import {
+  FolderKanban,
+  MessageSquare,
+  Palette,
+  PanelLeft,
+  PanelLeftClose,
+  PanelRight,
+  Settings,
+} from "lucide-react";
 import { ChatPane } from "./components/ChatPane";
 import { ConnectionBanner } from "./components/ConnectionBanner";
-import { FilePreview } from "./components/FilePreview";
 import { NewProjectDialog } from "./components/NewProjectDialog";
 import { PermissionDialog } from "./components/PermissionDialog";
+import { RightPanel } from "./components/RightPanel";
 import { SessionList } from "./components/SessionList";
 import { SessionRenameDialog } from "./components/SessionRenameDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { StatusBar } from "./components/StatusBar";
 import { ThemeImportDialog } from "./components/ThemeImportDialog";
-import { WorkspaceTree } from "./components/WorkspaceTree";
+import { useMediaQuery } from "./hooks/useMediaQuery";
 import { PROVIDERS } from "./providers";
 import {
   createProject,
@@ -117,11 +126,33 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [projects, setProjects] = useState<Project[]>(() => loadProjects());
-  const [sidebarTab, setSidebarTab] = useState<"sessions" | "files">("sessions");
+  const isDesktop = useMediaQuery("(min-width: 800px)");
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(true);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<SessionInfo | null>(null);
+
+  useEffect(() => {
+    if (isDesktop) {
+      setLeftOpen(true);
+      setRightOpen(true);
+    } else {
+      setLeftOpen(false);
+      setRightOpen(false);
+    }
+  }, [isDesktop]);
+
+  function toggleLeft() {
+    setLeftOpen((open) => !open);
+    if (!isDesktop) setRightOpen(false);
+  }
+
+  function toggleRight() {
+    setRightOpen((open) => !open);
+    if (!isDesktop) setLeftOpen(false);
+  }
 
   useEffect(() => {
     if (!workspace) return;
@@ -199,11 +230,13 @@ export default function App() {
       updateProjects([...projects, createProject(path)]);
     }
     await openSession(session.sessionId);
+    if (!isDesktop) setLeftOpen(false);
   }
 
   async function startSessionInProject(project: Project) {
     await setWorkspace(project.path);
     await newSession();
+    if (!isDesktop) setLeftOpen(false);
   }
 
   async function submitNewProject(name: string, path: string) {
@@ -234,126 +267,165 @@ export default function App() {
     await deleteSession(session.sessionId);
   }
 
+  const leftPanel = (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center justify-between border-b border-border px-3 py-2">
+        <span className="flex items-center gap-2 text-sm font-semibold">
+          <MessageSquare className="h-4 w-4 text-primary" />
+          会话
+        </span>
+        <button
+          type="button"
+          onClick={() => setLeftOpen(false)}
+          aria-label="收起左侧栏"
+          title="收起左侧栏"
+          className="rounded p-1 text-muted-foreground hover:text-foreground"
+        >
+          <PanelLeftClose className="h-4 w-4" />
+        </button>
+      </div>
+      <SessionList
+        projects={projects}
+        sessions={sessions}
+        currentId={currentId}
+        activePath={workspace}
+        onOpen={(session) => void openSessionInProject(session)}
+        onNewSession={(project) => void startSessionInProject(project)}
+        onRename={(session) => setRenameTarget(session)}
+        onDelete={(session) => void confirmDelete(session)}
+        onNewProject={() => setNewProjectOpen(true)}
+        canCreateProject={isTauri()}
+      />
+    </div>
+  );
+
+  const rightPanel = (
+    <RightPanel
+      workspace={workspace}
+      listDir={listDir}
+      selectedFile={selectedFile}
+      fileContent={fileContent}
+      fileError={fileError}
+      onOpenFile={setSelectedFile}
+      onCloseFile={() => setSelectedFile(null)}
+      onClosePanel={() => setRightOpen(false)}
+      desktop={isDesktop}
+    />
+  );
+
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
-      <div className="flex min-h-0 flex-1">
-        <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-card">
-          <div className="flex border-b border-border text-sm">
+      <div className="relative flex min-h-0 flex-1">
+        {isDesktop && leftOpen ? (
+          <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-card">
+            {leftPanel}
+          </aside>
+        ) : null}
+        {!isDesktop && leftOpen ? (
+          <>
+            <div
+              className="fixed inset-0 z-30 bg-black/40"
+              onClick={() => setLeftOpen(false)}
+            />
+            <aside className="fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col border-r border-border bg-card shadow-xl">
+              {leftPanel}
+            </aside>
+          </>
+        ) : null}
+
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
             <button
               type="button"
-              onClick={() => setSidebarTab("sessions")}
-              className={`flex-1 px-3 py-2 ${
-                sidebarTab === "sessions"
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground"
-              }`}
+              onClick={toggleLeft}
+              aria-label={leftOpen ? "收起左侧栏" : "打开左侧栏"}
+              title={leftOpen ? "收起左侧栏" : "打开左侧栏"}
+              className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
             >
-              会话
+              <PanelLeft className="h-4 w-4" />
             </button>
-            <button
-              type="button"
-              onClick={() => setSidebarTab("files")}
-              className={`flex-1 px-3 py-2 ${
-                sidebarTab === "files"
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground"
-              }`}
-            >
-              文件
-            </button>
-          </div>
-          {sidebarTab === "sessions" ? (
-            <SessionList
-              projects={projects}
-              sessions={sessions}
-              currentId={currentId}
-              activePath={workspace}
-              onOpen={(session) => void openSessionInProject(session)}
-              onNewSession={(project) => void startSessionInProject(project)}
-              onRename={(session) => setRenameTarget(session)}
-              onDelete={(session) => void confirmDelete(session)}
-              onNewProject={() => setNewProjectOpen(true)}
-            />
-          ) : isTauri() ? (
-            <WorkspaceTree
-              root={workspace}
-              listDir={listDir}
-              onOpenFile={setSelectedFile}
-            />
-          ) : (
-            <p className="p-3 text-xs text-muted-foreground">
-              项目树仅桌面端可用
-            </p>
-          )}
-        </aside>
-        <main className="flex min-h-0 flex-1 flex-col">
-          <header className="flex items-center gap-2 border-b border-border px-3 py-2">
             <span
-              className="max-w-48 truncate text-sm font-medium"
+              className="flex min-w-0 items-center gap-1.5"
               title={workspace}
             >
-              {activeProject?.name ??
-                (workspaceName(workspace) || "未选择项目")}
+              <FolderKanban className="h-4 w-4 shrink-0 text-primary" />
+              <span className="max-w-40 truncate text-sm font-medium">
+                {activeProject?.name ??
+                  (workspaceName(workspace) || "未选择项目")}
+              </span>
             </span>
-            <div className="ml-auto flex items-center gap-2">
-            {providerState?.currentValue ? (
-              <select
-                aria-label="厂商"
-                value={providerState.currentValue}
-                onChange={(event) => void setProvider(event.target.value)}
-                className="rounded-md border border-input bg-background px-2 py-1 text-sm"
-              >
-                {providerOptions.map((provider) => (
-                  <option key={provider.value} value={provider.value}>
-                    {provider.name}
-                  </option>
-                ))}
-              </select>
-            ) : null}
-            {modeState?.currentModeId ? (
-              <select
-                aria-label="模式"
-                value={modeState.currentModeId}
-                onChange={(event) => void setMode(event.target.value)}
-                className="rounded-md border border-input bg-background px-2 py-1 text-sm"
-              >
-                {modeState.availableModes?.map((mode) => (
-                  <option key={mode.id} value={mode.id}>
-                    {MODE_LABELS[mode.id] ?? mode.name}
-                  </option>
-                ))}
-              </select>
-            ) : null}
-            {modelState ? (
-              <select
-                aria-label="模型"
-                value={modelState.current ?? ""}
-                onChange={(event) => void setModel(event.target.value)}
-                className="rounded-md border border-input bg-background px-2 py-1 text-sm"
-              >
-                {modelState.options.map((model) => (
-                  <option key={model.value} value={model.value}>
-                    {model.name}
-                  </option>
-                ))}
-              </select>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => setThemeOpen(true)}
-              className="rounded-md border border-border px-3 py-1 text-sm"
-            >
-              主题
-            </button>
-            {isTauri() ? (
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {providerState?.currentValue ? (
+                <select
+                  aria-label="厂商"
+                  value={providerState.currentValue}
+                  onChange={(event) => void setProvider(event.target.value)}
+                  className="max-w-36 rounded-md border border-input bg-background px-2 py-1 text-sm"
+                >
+                  {providerOptions.map((provider) => (
+                    <option key={provider.value} value={provider.value}>
+                      {provider.name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              {modeState?.currentModeId ? (
+                <select
+                  aria-label="模式"
+                  value={modeState.currentModeId}
+                  onChange={(event) => void setMode(event.target.value)}
+                  className="rounded-md border border-input bg-background px-2 py-1 text-sm"
+                >
+                  {modeState.availableModes?.map((mode) => (
+                    <option key={mode.id} value={mode.id}>
+                      {MODE_LABELS[mode.id] ?? mode.name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              {modelState ? (
+                <select
+                  aria-label="模型"
+                  value={modelState.current ?? ""}
+                  onChange={(event) => void setModel(event.target.value)}
+                  className="max-w-40 rounded-md border border-input bg-background px-2 py-1 text-sm"
+                >
+                  {modelState.options.map((model) => (
+                    <option key={model.value} value={model.value}>
+                      {model.name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
               <button
                 type="button"
-                onClick={() => setSettingsOpen(true)}
-                className="rounded-md border border-border px-3 py-1 text-sm"
+                onClick={() => setThemeOpen(true)}
+                aria-label="主题"
+                title="主题"
+                className="rounded-md border border-border p-1.5 text-muted-foreground hover:text-foreground"
               >
-                设置
+                <Palette className="h-4 w-4" />
               </button>
-            ) : null}
+              {isTauri() ? (
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  aria-label="设置"
+                  title="设置"
+                  className="rounded-md border border-border p-1.5 text-muted-foreground hover:text-foreground"
+                >
+                  <Settings className="h-4 w-4" />
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={toggleRight}
+                aria-label={rightOpen ? "收起右侧栏" : "打开右侧栏"}
+                title={rightOpen ? "收起右侧栏" : "打开右侧栏"}
+                className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <PanelRight className="h-4 w-4" />
+              </button>
             </div>
           </header>
 
@@ -364,44 +436,46 @@ export default function App() {
           />
 
           <div className="flex min-h-0 flex-1 overflow-hidden">
-            <div className="flex min-w-0 flex-1 flex-col">
-              {currentId ? (
-                <ChatPane
-                  items={items}
-                  streaming={status === "streaming"}
-                  onSend={(text) => void send(text)}
-                  onCancel={() => void cancel()}
-                  onSwitchToApprove={
-                    modeState?.availableModes?.some(
-                      (mode) => mode.id === "approve",
-                    )
-                      ? () => void setMode("approve")
-                      : undefined
-                  }
-                />
-              ) : (
-                <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-                  选择或新建会话开始
-                </div>
-              )}
-            </div>
-            {selectedFile ? (
-              <aside className="flex w-96 shrink-0 flex-col border-l border-border">
-                {fileError ? (
-                  <p className="p-3 text-sm text-destructive">{fileError}</p>
-                ) : fileContent !== null ? (
-                  <FilePreview
-                    path={selectedFile}
-                    content={fileContent}
-                    onClose={() => setSelectedFile(null)}
-                  />
-                ) : (
-                  <p className="p-3 text-xs text-muted-foreground">加载中…</p>
-                )}
-              </aside>
-            ) : null}
+            {currentId ? (
+              <ChatPane
+                items={items}
+                streaming={status === "streaming"}
+                onSend={(text) => void send(text)}
+                onCancel={() => void cancel()}
+                onSwitchToApprove={
+                  modeState?.availableModes?.some(
+                    (mode) => mode.id === "approve",
+                  )
+                    ? () => void setMode("approve")
+                    : undefined
+                }
+              />
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
+                <MessageSquare className="h-10 w-10 text-muted-foreground/40" />
+                <span>选择或新建会话开始</span>
+                <span className="text-xs">在左侧选择项目并新建会话</span>
+              </div>
+            )}
           </div>
         </main>
+
+        {isDesktop && rightOpen ? (
+          <aside className="flex w-72 shrink-0 flex-col border-l border-border bg-card">
+            {rightPanel}
+          </aside>
+        ) : null}
+        {!isDesktop && rightOpen ? (
+          <>
+            <div
+              className="fixed inset-0 z-30 bg-black/40"
+              onClick={() => setRightOpen(false)}
+            />
+            <aside className="fixed inset-y-0 right-0 z-40 flex w-80 max-w-[85vw] flex-col border-l border-border bg-card shadow-xl">
+              {rightPanel}
+            </aside>
+          </>
+        ) : null}
       </div>
 
       <StatusBar

@@ -1,4 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  Folder,
+  FolderOpen,
+} from "lucide-react";
 import type { DirEntry } from "../workspace";
 import { workspaceName } from "../workspace";
 
@@ -72,10 +79,11 @@ export function WorkspaceTree({
         key={entry.path}
         type="button"
         onClick={() => onOpenFile(entry.path)}
-        className="block w-full truncate rounded px-2 py-1 text-left hover:bg-muted"
+        className="flex w-full items-center gap-1.5 truncate rounded px-2 py-1 text-left text-muted-foreground hover:bg-muted hover:text-foreground"
         style={{ paddingLeft: depth * 12 + 8 }}
       >
-        {entry.name}
+        <FileText className="h-3.5 w-3.5 shrink-0" />
+        <span className="truncate">{entry.name}</span>
       </button>
     );
   }
@@ -92,9 +100,18 @@ export function WorkspaceTree({
           className="flex w-full items-center gap-1 rounded px-2 py-1 text-left hover:bg-muted"
           style={{ paddingLeft: depth * 12 }}
         >
-          <span className="w-3 shrink-0 text-muted-foreground">
-            {open ? "▾" : "▸"}
+          <span className="flex w-3.5 shrink-0 items-center text-muted-foreground">
+            {open ? (
+              <ChevronDown className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5" />
+            )}
           </span>
+          {open ? (
+            <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+          ) : (
+            <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+          )}
           <span className="truncate">{entry.name}</span>
         </button>
         {open && node.loading ? (
@@ -130,7 +147,10 @@ export function WorkspaceTree({
 
   return (
     <div className="min-h-0 flex-1 overflow-auto p-2 text-sm">
-      <div className="mb-2 truncate px-2 font-medium">{workspaceName(root)}</div>
+      <div className="mb-2 flex items-center gap-1.5 truncate px-2 font-medium">
+        <FolderOpen className="h-4 w-4 text-amber-500" />
+        {workspaceName(root)}
+      </div>
       {rootNode.loading ? (
         <p className="px-2 text-xs text-muted-foreground">加载中…</p>
       ) : null}

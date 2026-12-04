@@ -1,0 +1,62 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ComponentProps } from "react";
+import { cleanup, render, screen } from "@testing-library/react";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => true,
+}));
+
+import { RightPanel } from "./RightPanel";
+
+const entries = [
+  { name: "src", path: "src", isDir: true },
+  { name: "README.md", path: "README.md", isDir: false },
+];
+
+function renderPanel(overrides: Partial<ComponentProps<typeof RightPanel>> = {}) {
+  const props = {
+    workspace: "G:\\work",
+    listDir: async () => entries,
+    selectedFile: null,
+    fileContent: null,
+    fileError: null,
+    onOpenFile: () => {},
+    onCloseFile: () => {},
+    onClosePanel: () => {},
+    desktop: true,
+    ...overrides,
+  };
+  return render(<RightPanel {...props} />);
+}
+
+describe("RightPanel", () => {
+  afterEach(cleanup);
+
+  it("lists files and previews a selected file", async () => {
+    const view = renderPanel();
+
+    expect(await screen.findByText("README.md")).toBeInTheDocument();
+    expect(screen.getByText("work")).toBeInTheDocument();
+
+    view.rerender(
+      <RightPanel
+        workspace="G:\\work"
+        listDir={async () => entries}
+        selectedFile="README.md"
+        fileContent="hello world"
+        fileError={null}
+        onOpenFile={() => {}}
+        onCloseFile={() => {}}
+        onClosePanel={() => {}}
+        desktop
+      />,
+    );
+
+    expect(screen.getByText(/hello world/)).toBeInTheDocument();
+  });
+
+  it("shows a read error", () => {
+    renderPanel({ selectedFile: "README.md", fileError: "无法读取" });
+    expect(screen.getByText("无法读取")).toBeInTheDocument();
+  });
+});

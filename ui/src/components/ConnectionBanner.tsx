@@ -1,3 +1,4 @@
+import { AlertTriangle } from "lucide-react";
 import type { ConnectionStatus } from "../state/store";
 
 export interface ConnectionBannerProps {
@@ -25,6 +26,7 @@ export function ConnectionBanner({
         role="alert"
         className="flex items-center gap-3 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive"
       >
+        <AlertTriangle className="h-4 w-4 shrink-0" />
         <span className="flex-1">{error}</span>
         {status === "error" ? (
           <button
