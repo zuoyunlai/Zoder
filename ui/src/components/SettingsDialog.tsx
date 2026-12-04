@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { BookOpen, CalendarClock, Cpu, Info, Palette, Puzzle, Server, Smartphone, X } from "lucide-react";
+import { BookOpen, CalendarClock, Cpu, GraduationCap, Info, Palette, Puzzle, Server, Smartphone, X } from "lucide-react";
 import { ExtensionSettings } from "./settings/ExtensionSettings";
 import { McpSettings } from "./settings/McpSettings";
 import { ModelSettings } from "./settings/ModelSettings";
 import { PairingSettings } from "./settings/PairingSettings";
 import { RecipeSettings } from "./settings/RecipeSettings";
 import { ScheduleSettings } from "./settings/ScheduleSettings";
+import { SkillSettings } from "./settings/SkillSettings";
 import { ThemeSettings } from "./settings/ThemeSettings";
 
 export interface SettingsDialogProps {
@@ -14,12 +15,13 @@ export interface SettingsDialogProps {
   onStartRecipe?: (recipeId: string) => void;
 }
 
-type Section = "models" | "schedules" | "recipes" | "extensions" | "mcp" | "theme" | "pairing" | "about";
+type Section = "models" | "schedules" | "recipes" | "skills" | "extensions" | "mcp" | "theme" | "pairing" | "about";
 
 const SECTIONS = [
   { id: "models", label: "模型", icon: Cpu },
   { id: "schedules", label: "定时计划", icon: CalendarClock },
   { id: "recipes", label: "配方", icon: BookOpen },
+  { id: "skills", label: "技能", icon: GraduationCap },
   { id: "extensions", label: "扩展", icon: Puzzle },
   { id: "mcp", label: "MCP 服务器", icon: Server },
   { id: "theme", label: "主题", icon: Palette },
@@ -98,6 +100,7 @@ export function SettingsDialog({
             {section === "recipes" ? (
               <RecipeSettings onStart={onStartRecipe} />
             ) : null}
+            {section === "skills" ? <SkillSettings /> : null}
             {section === "extensions" ? <ExtensionSettings /> : null}
             {section === "mcp" ? <McpSettings /> : null}
             {section === "theme" ? <ThemeSettings /> : null}

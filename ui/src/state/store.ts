@@ -26,6 +26,7 @@ import type {
 } from "../schedules";
 import type { RecipeEntry, RecipeInput } from "../recipes";
 import type { ExtensionList } from "../extensions";
+import type { SkillEntry, SkillInput } from "../skills";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
@@ -73,6 +74,13 @@ export interface AppState {
   listExtensions(): Promise<ExtensionList>;
   setExtensionEnabled(configKey: string, enabled: boolean): Promise<void>;
   removeExtension(configKey: string): Promise<void>;
+  listSkills(): Promise<SkillEntry[]>;
+  createSkill(input: SkillInput): Promise<void>;
+  updateSkill(
+    entry: SkillEntry,
+    input: Omit<SkillInput, "global">,
+  ): Promise<void>;
+  deleteSkill(entry: SkillEntry): Promise<void>;
   setWorkspace(path: string): Promise<void>;
   send(text: string): Promise<void>;
   cancel(): Promise<void>;
@@ -576,6 +584,38 @@ function createState(
         throw new Error("当前后端不支持扩展管理");
       }
       await conn.removeExtension(configKey);
+    },
+
+    async listSkills() {
+      const conn = await ensureConnection();
+      if (!conn.listSkills) {
+        throw new Error("当前后端不支持技能");
+      }
+      return conn.listSkills(get().workspace);
+    },
+
+    async createSkill(input) {
+      const conn = await ensureConnection();
+      if (!conn.createSkill) {
+        throw new Error("当前后端不支持技能");
+      }
+      await conn.createSkill(input, get().workspace);
+    },
+
+    async updateSkill(entry, input) {
+      const conn = await ensureConnection();
+      if (!conn.updateSkill) {
+        throw new Error("当前后端不支持技能");
+      }
+      await conn.updateSkill(entry, input);
+    },
+
+    async deleteSkill(entry) {
+      const conn = await ensureConnection();
+      if (!conn.deleteSkill) {
+        throw new Error("当前后端不支持技能");
+      }
+      await conn.deleteSkill(entry);
     },
 
     async openSession(id: string) {

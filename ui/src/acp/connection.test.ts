@@ -239,6 +239,42 @@ describe("connectAcp", () => {
     await pending;
   });
 
+  it("creates a project skill source", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.createSkill?.(
+      {
+        name: "审查",
+        description: "说明",
+        content: "步骤",
+        global: false,
+      },
+      "G:\\work",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe("_goose/unstable/sources/create");
+    expect(frame.params).toEqual({
+      type: "skill",
+      name: "审查",
+      description: "说明",
+      content: "步骤",
+      target: { scope: "projectDir", projectDir: "G:\\work" },
+    });
+
+    socket.respond(frame, {
+      source: {
+        type: "skill",
+        name: "审查",
+        path: "G:\\work\\.agents\\skills\\review",
+        global: false,
+        writable: true,
+      },
+    });
+    await expect(pending).resolves.toMatchObject({ writable: true });
+  });
+
   it("starts a session from a recipe id", async () => {
     const { connection, socket } = await connect();
 

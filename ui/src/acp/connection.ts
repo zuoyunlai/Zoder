@@ -20,6 +20,7 @@ import {
   type RecipeInput,
 } from "../recipes";
 import type { ExtensionList } from "../extensions";
+import type { SkillEntry, SkillInput } from "../skills";
 
 export interface ConnectOptions {
   acpUrl: string;
@@ -74,6 +75,13 @@ export interface AcpConnection {
     enabled: boolean,
   ) => Promise<unknown>;
   removeExtension?: (configKey: string) => Promise<unknown>;
+  listSkills?: (projectDir: string) => Promise<SkillEntry[]>;
+  createSkill?: (input: SkillInput, projectDir: string) => Promise<SkillEntry>;
+  updateSkill?: (
+    entry: SkillEntry,
+    input: Omit<SkillInput, "global">,
+  ) => Promise<SkillEntry>;
+  deleteSkill?: (entry: SkillEntry) => Promise<unknown>;
   onSessionUpdate(handler: (notification: SessionNotification) => void): void;
   onCustomNotification?(handler: (params: unknown) => void): void;
   onPermissionRequest(handler: (request: unknown) => Promise<unknown>): void;
@@ -274,6 +282,50 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       }),
     removeExtension: (configKey) =>
       conn.request("_goose/unstable/config/extensions/remove", { configKey }),
+    listSkills: async (projectDir) => {
+      const response = await conn.request<
+        { sources: SkillEntry[] },
+        Record<string, unknown>
+      >("_goose/unstable/sources/list", {
+        type: "skill",
+        projectDir,
+        includeProjectSources: false,
+      });
+      return response.sources;
+    },
+    createSkill: async (input, projectDir) => {
+      const response = await conn.request<
+        { source: SkillEntry },
+        Record<string, unknown>
+      >("_goose/unstable/sources/create", {
+        type: "skill",
+        name: input.name,
+        description: input.description,
+        content: input.content,
+        target: input.global
+          ? { scope: "global" }
+          : { scope: "projectDir", projectDir },
+      });
+      return response.source;
+    },
+    updateSkill: async (entry, input) => {
+      const response = await conn.request<
+        { source: SkillEntry },
+        Record<string, unknown>
+      >("_goose/unstable/sources/update", {
+        type: "skill",
+        path: entry.path,
+        name: input.name,
+        description: input.description,
+        content: input.content,
+      });
+      return response.source;
+    },
+    deleteSkill: (entry) =>
+      conn.request("_goose/unstable/sources/delete", {
+        type: "skill",
+        path: entry.path,
+      }),
     onSessionUpdate: (handler) => {
       updateHandler = handler;
     },

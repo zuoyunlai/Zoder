@@ -1,0 +1,306 @@
+import { useEffect, useState } from "react";
+import { GraduationCap, Pencil, Plus, Trash2 } from "lucide-react";
+import { useAppStore } from "../../state/store";
+import type { SkillEntry } from "../../skills";
+
+interface Draft {
+  entry: SkillEntry | null;
+  name: string;
+  description: string;
+  content: string;
+  global: boolean;
+}
+
+function emptyDraft(): Draft {
+  return {
+    entry: null,
+    name: "",
+    description: "",
+    content: "",
+    global: false,
+  };
+}
+
+function draftFrom(entry: SkillEntry): Draft {
+  return {
+    entry,
+    name: entry.name,
+    description: entry.description,
+    content: entry.content,
+    global: entry.global,
+  };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function SkillSettings() {
+  const listSkills = useAppStore((state) => state.listSkills);
+  const createSkill = useAppStore((state) => state.createSkill);
+  const updateSkill = useAppStore((state) => state.updateSkill);
+  const deleteSkill = useAppStore((state) => state.deleteSkill);
+
+  const [skills, setSkills] = useState<SkillEntry[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  async function refresh() {
+    setLoading(true);
+    try {
+      setSkills(await listSkills());
+      setError(null);
+    } catch (loadError) {
+      setError(errorMessage(loadError));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  async function save() {
+    if (!draft) return;
+    const name = draft.name.trim();
+    const content = draft.content.trim();
+    if (!name || !content) {
+      setError("技能名称和内容不能为空");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      if (draft.entry) {
+        await updateSkill(draft.entry, {
+          name,
+          description: draft.description.trim(),
+          content,
+        });
+      } else {
+        await createSkill({
+          name,
+          description: draft.description.trim(),
+          content,
+          global: draft.global,
+        });
+      }
+      setDraft(null);
+      setMessage("技能已保存");
+      await refresh();
+    } catch (saveError) {
+      setError(errorMessage(saveError));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function remove(entry: SkillEntry) {
+    if (!window.confirm(`删除技能“${entry.name}”？`)) return;
+    setError(null);
+    try {
+      await deleteSkill(entry);
+      setMessage(`已删除技能“${entry.name}”`);
+      await refresh();
+    } catch (deleteError) {
+      setError(errorMessage(deleteError));
+    }
+  }
+
+  if (draft) {
+    return (
+      <div className="space-y-4">
+        <h3 className="flex items-center gap-2 text-sm font-medium">
+          <GraduationCap className="h-4 w-4 text-muted-foreground" />
+          {draft.entry ? "编辑技能" : "新建技能"}
+        </h3>
+
+        <label className="block text-sm">
+          <span>名称</span>
+          <input
+            aria-label="技能名称"
+            value={draft.name}
+            onChange={(event) =>
+              setDraft({ ...draft, name: event.target.value })
+            }
+            placeholder="例如 代码审查"
+            className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
+          />
+        </label>
+        <label className="block text-sm">
+          <span>描述</span>
+          <input
+            aria-label="技能描述"
+            value={draft.description}
+            onChange={(event) =>
+              setDraft({ ...draft, description: event.target.value })
+            }
+            placeholder="这个技能何时使用"
+            className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
+          />
+        </label>
+        <label className="block text-sm">
+          <span>内容</span>
+          <textarea
+            aria-label="技能内容"
+            value={draft.content}
+            onChange={(event) =>
+              setDraft({ ...draft, content: event.target.value })
+            }
+            rows={8}
+            placeholder="技能说明与步骤（Markdown）"
+            className="mt-1 w-full resize-y rounded-md border border-input bg-background p-2 text-sm"
+          />
+        </label>
+        {draft.entry === null ? (
+          <label className="block text-sm">
+            <span>保存位置</span>
+            <select
+              aria-label="保存位置"
+              value={draft.global ? "global" : "project"}
+              onChange={(event) =>
+                setDraft({ ...draft, global: event.target.value === "global" })
+              }
+              className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
+            >
+              <option value="project">当前项目</option>
+              <option value="global">全局</option>
+            </select>
+          </label>
+        ) : null}
+
+        {error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        ) : null}
+
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setDraft(null);
+              setError(null);
+            }}
+            className="rounded-md border border-border px-4 py-1.5 text-sm"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            onClick={() => void save()}
+            disabled={saving}
+            className="rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
+          >
+            保存技能
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h3 className="flex items-center gap-2 text-sm font-medium">
+            <GraduationCap className="h-4 w-4 text-muted-foreground" />
+            技能
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            技能会在相关任务中作为提示词加载，可保存到当前项目或全局。
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setDraft(emptyDraft());
+            setError(null);
+            setMessage(null);
+          }}
+          className="flex shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground"
+        >
+          <Plus className="h-4 w-4" />
+          新建技能
+        </button>
+      </div>
+
+      {loading ? (
+        <p className="text-xs text-muted-foreground">加载中…</p>
+      ) : skills.length === 0 ? (
+        <p className="text-sm text-muted-foreground">还没有技能。</p>
+      ) : (
+        <ul className="space-y-2">
+          {skills.map((skill) => (
+            <li
+              key={skill.path}
+              className="rounded-lg border border-border px-3 py-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="truncate text-sm font-medium">
+                    {skill.name}
+                  </span>
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                    {skill.global ? "全局" : "项目"}
+                  </span>
+                  {!skill.writable ? (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      只读
+                    </span>
+                  ) : null}
+                </span>
+                {skill.writable ? (
+                  <span className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label={`编辑 ${skill.name}`}
+                      title="编辑"
+                      onClick={() => {
+                        setDraft(draftFrom(skill));
+                        setError(null);
+                        setMessage(null);
+                      }}
+                      className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      编辑
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`删除 ${skill.name}`}
+                      title="删除"
+                      onClick={() => void remove(skill)}
+                      className="rounded-md border border-border px-2 py-1 text-xs text-destructive"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </span>
+                ) : null}
+              </div>
+              {skill.description ? (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {skill.description}
+                </p>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
+      {message ? (
+        <p className="text-sm text-muted-foreground">{message}</p>
+      ) : null}
+    </div>
+  );
+}
