@@ -36,9 +36,7 @@ pub fn prepare_goose_home(root: &Path) -> io::Result<PathBuf> {
     }
 
     let capabilities_path = config_dir.join("capabilities.json");
-    if !capabilities_path.exists() {
-        std::fs::write(&capabilities_path, CAPABILITIES_JSON)?;
-    }
+    write_capabilities(&capabilities_path)?;
 
     for (file, contents) in PROVIDER_PRESETS {
         let path = providers_dir.join(file);
@@ -186,12 +184,30 @@ const DOUBAO_PROVIDER_JSON: &str = r#"{
 }
 "#;
 
+const MINIMAX_PROVIDER_JSON: &str = r#"{
+  "name": "rustcode-minimax",
+  "engine": "openai",
+  "display_name": "MiniMax（编程套餐）",
+  "description": "MiniMax M Plan subscription endpoint; use an sk-cp- key",
+  "api_key_env": "MINIMAX_API_KEY",
+  "base_url": "https://api.minimax.cn/v1/chat/completions",
+  "models": [
+    { "name": "MiniMax-M4", "context_limit": 1048576 },
+    { "name": "MiniMax-M3.1-Flash", "context_limit": 1048576 },
+    { "name": "MiniMax-M3", "context_limit": 1048576 }
+  ],
+  "supports_streaming": true,
+  "requires_auth": true
+}
+"#;
+
 const PROVIDER_PRESETS: &[(&str, &str)] = &[
     ("deepseek.json", DEEPSEEK_PROVIDER_JSON),
     ("qwen.json", QWEN_PROVIDER_JSON),
     ("glm.json", GLM_PROVIDER_JSON),
     ("kimi.json", KIMI_PROVIDER_JSON),
     ("doubao.json", DOUBAO_PROVIDER_JSON),
+    ("minimax.json", MINIMAX_PROVIDER_JSON),
 ];
 
 const CAPABILITIES_JSON: &str = r#"{
@@ -204,10 +220,49 @@ const CAPABILITIES_JSON: &str = r#"{
     "glm-4-plus": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
     "kimi-k2-0711-preview": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
     "moonshot-v1-128k": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
-    "ep-xxxxxxxx": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true }
+    "ep-xxxxxxxx": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
+    "MiniMax-M4": { "strict_arguments": true, "one_tool_per_turn": false, "plain_text_fallback": true },
+    "MiniMax-M3.1-Flash": { "strict_arguments": true, "one_tool_per_turn": false, "plain_text_fallback": true },
+    "MiniMax-M3": { "strict_arguments": true, "one_tool_per_turn": false, "plain_text_fallback": true }
   }
 }
 "#;
+
+fn write_capabilities(path: &Path) -> io::Result<()> {
+    if !path.exists() {
+        return std::fs::write(path, CAPABILITIES_JSON);
+    }
+
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Ok(());
+    };
+    let Ok(mut existing) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Ok(());
+    };
+    let defaults: serde_json::Value =
+        serde_json::from_str(CAPABILITIES_JSON).expect("capability defaults are valid JSON");
+    let Some(existing_models) = existing.get_mut("models").and_then(|value| value.as_object_mut())
+    else {
+        return Ok(());
+    };
+    let default_models = defaults["models"]
+        .as_object()
+        .expect("capability defaults have models");
+
+    let mut changed = false;
+    for (model, profile) in default_models {
+        if !existing_models.contains_key(model) {
+            existing_models.insert(model.clone(), profile.clone());
+            changed = true;
+        }
+    }
+
+    if changed {
+        let merged = serde_json::to_string_pretty(&existing)?;
+        std::fs::write(path, format!("{merged}\n"))?;
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
@@ -243,6 +298,10 @@ mod tests {
         );
         assert!(capabilities["models"]["glm-4.5"].is_object());
         assert!(capabilities["models"]["kimi-k2-0711-preview"].is_object());
+        assert_eq!(
+            capabilities["models"]["MiniMax-M4"]["strict_arguments"],
+            true
+        );
 
         let provider: serde_json::Value = serde_json::from_str(
             &fs::read_to_string(config_dir.join("custom_providers/deepseek.json")).unwrap(),
@@ -260,6 +319,7 @@ mod tests {
             ("glm.json", "rustcode-glm", "ZHIPU_API_KEY"),
             ("kimi.json", "rustcode-kimi", "MOONSHOT_API_KEY"),
             ("doubao.json", "rustcode-doubao", "ARK_API_KEY"),
+            ("minimax.json", "rustcode-minimax", "MINIMAX_API_KEY"),
         ] {
             let value: serde_json::Value = serde_json::from_str(
                 &fs::read_to_string(config_dir.join("custom_providers").join(file)).unwrap(),
@@ -285,6 +345,36 @@ mod tests {
         assert_eq!(
             fs::read_to_string(config_dir.join("custom_providers/qwen.json")).unwrap(),
             "{\"custom\":true}\n"
+        );
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn merges_missing_capabilities_without_overwriting_custom_entries() {
+        let root = temp_root();
+        let home = prepare_goose_home(&root).unwrap();
+        let config_dir = home.join("Block").join("goose").join("config");
+        let path = config_dir.join("capabilities.json");
+
+        let mut value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        value["models"]["MiniMax-M4"] = serde_json::json!({ "strict_arguments": false });
+        value["models"]
+            .as_object_mut()
+            .unwrap()
+            .remove("MiniMax-M3");
+        fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+
+        prepare_goose_home(&root).unwrap();
+
+        let merged: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(merged["models"]["MiniMax-M4"]["strict_arguments"], false);
+        assert_eq!(merged["models"]["MiniMax-M3"]["strict_arguments"], true);
+        assert_eq!(
+            merged["models"]["deepseek-chat"]["strict_arguments"],
+            true
         );
 
         fs::remove_dir_all(root).ok();

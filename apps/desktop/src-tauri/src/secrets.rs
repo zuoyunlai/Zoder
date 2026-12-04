@@ -2,12 +2,13 @@ use keyring::Entry;
 
 const SERVICE: &str = "rustcode";
 
-pub const PROVIDERS: [(&str, &str); 5] = [
+pub const PROVIDERS: [(&str, &str); 6] = [
     ("deepseek", "DEEPSEEK_API_KEY"),
     ("qwen", "DASHSCOPE_API_KEY"),
     ("glm", "ZHIPU_API_KEY"),
     ("kimi", "MOONSHOT_API_KEY"),
     ("doubao", "ARK_API_KEY"),
+    ("minimax", "MINIMAX_API_KEY"),
 ];
 
 pub fn provider_env_var(provider: &str) -> Option<&'static str> {
@@ -62,6 +63,7 @@ mod tests {
         assert_eq!(provider_env_var("glm"), Some("ZHIPU_API_KEY"));
         assert_eq!(provider_env_var("kimi"), Some("MOONSHOT_API_KEY"));
         assert_eq!(provider_env_var("doubao"), Some("ARK_API_KEY"));
+        assert_eq!(provider_env_var("minimax"), Some("MINIMAX_API_KEY"));
         assert_eq!(provider_env_var("unknown"), None);
     }
 
