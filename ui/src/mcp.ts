@@ -1,13 +1,27 @@
 import type { McpServer } from "@agentclientprotocol/sdk";
 
+export type McpTransport = "stdio" | "http";
+
 export interface McpServerConfig {
   name: string;
+  transport: McpTransport;
   command: string;
   args: string[];
+  url: string;
+  headers: Record<string, string>;
   env: Record<string, string>;
 }
 
 const STORAGE_KEY = "rustcode.mcpServers";
+
+function record(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object") return {};
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string",
+    ),
+  );
+}
 
 export function loadMcpServers(): McpServerConfig[] {
   try {
@@ -18,25 +32,24 @@ export function loadMcpServers(): McpServerConfig[] {
     return value.flatMap((item) => {
       if (!item || typeof item !== "object") return [];
       const server = item as Partial<McpServerConfig>;
-      if (typeof server.name !== "string" || typeof server.command !== "string") {
+      const transport = server.transport === "http" ? "http" : "stdio";
+      if (typeof server.name !== "string") return [];
+      if (transport === "http") {
+        if (typeof server.url !== "string" || !server.url) return [];
+      } else if (typeof server.command !== "string" || !server.command) {
         return [];
       }
       return [
         {
           name: server.name,
-          command: server.command,
+          transport,
+          command: typeof server.command === "string" ? server.command : "",
           args: Array.isArray(server.args)
             ? server.args.filter((arg): arg is string => typeof arg === "string")
             : [],
-          env:
-            server.env && typeof server.env === "object"
-              ? Object.fromEntries(
-                  Object.entries(server.env).filter(
-                    (entry): entry is [string, string] =>
-                      typeof entry[1] === "string",
-                  ),
-                )
-              : {},
+          url: typeof server.url === "string" ? server.url : "",
+          headers: record(server.headers),
+          env: record(server.env),
         },
       ];
     });
@@ -54,12 +67,25 @@ export function saveMcpServers(servers: McpServerConfig[]): void {
 }
 
 export function toAcpMcpServers(servers: McpServerConfig[]): McpServer[] {
-  return servers.map((server) => ({
-    name: server.name,
-    command: server.command,
-    args: server.args,
-    env: Object.entries(server.env).map(([name, value]) => ({ name, value })),
-  })) as McpServer[];
+  return servers.map((server) => {
+    if (server.transport === "http") {
+      return {
+        type: "http",
+        name: server.name,
+        url: server.url,
+        headers: Object.entries(server.headers).map(([name, value]) => ({
+          name,
+          value,
+        })),
+      } as McpServer;
+    }
+    return {
+      name: server.name,
+      command: server.command,
+      args: server.args,
+      env: Object.entries(server.env).map(([name, value]) => ({ name, value })),
+    } as McpServer;
+  });
 }
 
 export function parseArgs(value: string): string[] {

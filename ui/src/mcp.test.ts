@@ -16,8 +16,11 @@ describe("mcp settings", () => {
     saveMcpServers([
       {
         name: "filesystem",
+        transport: "stdio",
         command: "npx",
         args: ["-y", "@modelcontextprotocol/server-filesystem", "C:\\work"],
+        url: "",
+        headers: {},
         env: { DEBUG: "1" },
       },
     ]);
@@ -25,18 +28,33 @@ describe("mcp settings", () => {
     expect(loadMcpServers()).toEqual([
       {
         name: "filesystem",
+        transport: "stdio",
         command: "npx",
         args: ["-y", "@modelcontextprotocol/server-filesystem", "C:\\work"],
+        url: "",
+        headers: {},
         env: { DEBUG: "1" },
       },
     ]);
 
     localStorage.setItem(
       "rustcode.mcpServers",
-      JSON.stringify([{ name: "" }, { name: "ok", command: "cmd", extra: true }]),
+      JSON.stringify([
+        { name: "" },
+        { name: "ok", command: "cmd", extra: true },
+        { name: "bad-http", transport: "http" },
+      ]),
     );
     expect(loadMcpServers()).toEqual([
-      { name: "ok", command: "cmd", args: [], env: {} },
+      {
+        name: "ok",
+        transport: "stdio",
+        command: "cmd",
+        args: [],
+        url: "",
+        headers: {},
+        env: {},
+      },
     ]);
   });
 
@@ -45,8 +63,11 @@ describe("mcp settings", () => {
       toAcpMcpServers([
         {
           name: "fs",
+          transport: "stdio",
           command: "npx",
           args: ["-y", "server"],
+          url: "",
+          headers: {},
           env: { A: "1", B: "2" },
         },
       ]),
@@ -59,6 +80,29 @@ describe("mcp settings", () => {
           { name: "A", value: "1" },
           { name: "B", value: "2" },
         ],
+      },
+    ]);
+  });
+
+  it("converts to ACP http servers", () => {
+    expect(
+      toAcpMcpServers([
+        {
+          name: "remote",
+          transport: "http",
+          command: "",
+          args: [],
+          url: "https://example.com/mcp",
+          headers: { Authorization: "Bearer token" },
+          env: {},
+        },
+      ]),
+    ).toEqual([
+      {
+        type: "http",
+        name: "remote",
+        url: "https://example.com/mcp",
+        headers: [{ name: "Authorization", value: "Bearer token" }],
       },
     ]);
   });

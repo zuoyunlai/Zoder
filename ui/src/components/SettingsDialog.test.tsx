@@ -111,13 +111,39 @@ describe("SettingsDialog provider keys", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "添加" }));
 
-    expect(await screen.findByText("fs")).toBeInTheDocument();
+    expect(await screen.findByText(/^fs/)).toBeInTheDocument();
     expect(screen.getByText("npx -y server C:\\work")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "移除 fs" }));
-    expect(screen.queryByText("fs")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^fs/)).not.toBeInTheDocument();
     expect(
       screen.getByText("还没有配置 MCP 服务器。"),
     ).toBeInTheDocument();
+  });
+
+  it("adds an http MCP server", async () => {
+    render(<SettingsDialog open onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 服务器" }));
+
+    fireEvent.change(screen.getByPlaceholderText("filesystem"), {
+      target: { value: "remote" },
+    });
+    fireEvent.change(screen.getByLabelText("传输方式"), {
+      target: { value: "http" },
+    });
+    fireEvent.change(
+      screen.getByPlaceholderText("https://example.com/mcp"),
+      { target: { value: "https://example.com/mcp" } },
+    );
+    fireEvent.change(
+      screen.getByLabelText("请求头（每行 KEY=VALUE）"),
+      { target: { value: "Authorization=Bearer token" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+
+    expect(
+      await screen.findByText("https://example.com/mcp"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/headers: Authorization/)).toBeInTheDocument();
   });
 });
