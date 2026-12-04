@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import type { TranscriptItem } from "../acp/transcript";
 import { turnDiffs } from "../acp/turnDiff";
 import { Composer } from "./Composer";
@@ -41,6 +42,34 @@ export function ChatPane({
 }: ChatPaneProps) {
   const degraded = degradationReason(items);
   const turn = turnDiffs(items);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [pinned, setPinned] = useState(true);
+
+  useEffect(() => {
+    if (!pinned) return;
+    const element = listRef.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  }, [items, pinned, streaming]);
+
+  function scrollToBottom() {
+    setPinned(true);
+    const element = listRef.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  }
+
+  function handleScroll() {
+    const element = listRef.current;
+    if (!element) return;
+    const distance =
+      element.scrollHeight - element.scrollTop - element.clientHeight;
+    setPinned(distance < 48);
+  }
+
+  function send(text: string) {
+    setPinned(true);
+    onSend(text);
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {notice ? (
@@ -59,21 +88,37 @@ export function ChatPane({
           {degraded}
         </div>
       ) : null}
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
-        {items.map((item) =>
-          item.kind === "tool" ? (
-            <ToolCallCard
-              key={item.id}
-              title={item.title}
-              status={item.status}
-              output={item.output}
-              diffs={item.diffs}
-              onSwitchToApprove={onSwitchToApprove}
-            />
-          ) : (
-            <MessageBubble key={item.id} item={item} />
-          ),
-        )}
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={listRef}
+          data-testid="message-list"
+          onScroll={handleScroll}
+          className="flex h-full flex-col gap-3 overflow-y-auto p-4"
+        >
+          {items.map((item) =>
+            item.kind === "tool" ? (
+              <ToolCallCard
+                key={item.id}
+                title={item.title}
+                status={item.status}
+                output={item.output}
+                diffs={item.diffs}
+                onSwitchToApprove={onSwitchToApprove}
+              />
+            ) : (
+              <MessageBubble key={item.id} item={item} />
+            ),
+          )}
+        </div>
+        {!pinned ? (
+          <button
+            type="button"
+            onClick={scrollToBottom}
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-card px-3 py-1 text-xs text-muted-foreground shadow-md hover:text-foreground"
+          >
+            回到底部
+          </button>
+        ) : null}
       </div>
       {turn.length ? (
         <details className="mx-4 mb-2 rounded-md border border-border bg-card text-xs">
@@ -87,7 +132,7 @@ export function ChatPane({
           </div>
         </details>
       ) : null}
-      <Composer streaming={streaming} onSend={onSend} onCancel={onCancel} />
+      <Composer streaming={streaming} onSend={send} onCancel={onCancel} />
     </div>
   );
 }

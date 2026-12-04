@@ -69,6 +69,84 @@ describe("ChatPane", () => {
     expect(onCancel).toHaveBeenCalled();
   });
 
+  it("keeps the message list scrolled to the bottom as replies arrive", () => {
+    const { rerender } = render(
+      <ChatPane
+        items={[{ kind: "user", id: "1", text: "问题" }]}
+        streaming
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    const list = screen.getByTestId("message-list");
+    let scrollTop = 0;
+    Object.defineProperty(list, "scrollTop", {
+      get: () => scrollTop,
+      set: (value) => {
+        scrollTop = Number(value);
+      },
+      configurable: true,
+    });
+    Object.defineProperty(list, "scrollHeight", {
+      get: () => 600,
+      configurable: true,
+    });
+    Object.defineProperty(list, "clientHeight", {
+      get: () => 300,
+      configurable: true,
+    });
+
+    rerender(
+      <ChatPane
+        items={[
+          { kind: "user", id: "1", text: "问题" },
+          { kind: "assistant", id: "2", text: "回答" },
+        ]}
+        streaming
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    expect(scrollTop).toBe(600);
+  });
+
+  it("offers a back-to-bottom button after scrolling up", () => {
+    render(
+      <ChatPane
+        items={[{ kind: "user", id: "1", text: "问题" }]}
+        streaming={false}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    const list = screen.getByTestId("message-list");
+    Object.defineProperty(list, "scrollTop", {
+      get: () => 0,
+      set: () => {},
+      configurable: true,
+    });
+    Object.defineProperty(list, "scrollHeight", {
+      get: () => 900,
+      configurable: true,
+    });
+    Object.defineProperty(list, "clientHeight", {
+      get: () => 300,
+      configurable: true,
+    });
+
+    fireEvent.scroll(list);
+
+    const button = screen.getByRole("button", { name: "回到底部" });
+    fireEvent.click(button);
+
+    expect(
+      screen.queryByRole("button", { name: "回到底部" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("renders goose status notices", () => {
     render(
       <ChatPane
