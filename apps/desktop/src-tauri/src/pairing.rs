@@ -74,6 +74,7 @@ pub fn start_pairing(
     let accept_stop = stop.clone();
     let accept_clients = clients.clone();
     let accept_pair = pair_token.clone();
+    let accept_ip = ip.clone();
     thread::spawn(move || {
         while !accept_stop.load(Ordering::SeqCst) {
             match listener.accept() {
@@ -87,6 +88,7 @@ pub fn start_pairing(
                     let connection_app = handle.clone();
                     let connection_pair = accept_pair.clone();
                     let connection_goose = goose_token.clone();
+                    let connection_ip = accept_ip.clone();
                     thread::spawn(move || {
                         let _ = handle_connection(
                             stream,
@@ -95,6 +97,7 @@ pub fn start_pairing(
                             port,
                             &connection_pair,
                             &connection_goose,
+                            &connection_ip,
                         );
                     });
                 }
@@ -149,6 +152,7 @@ fn handle_connection(
     pair_port: u16,
     pair_token: &str,
     goose_token: &str,
+    lan_ip: &str,
 ) -> std::io::Result<()> {
     let head = read_head(&mut client)?;
     if head.is_empty() {
@@ -166,6 +170,9 @@ fn handle_connection(
 
     let is_websocket = head.to_ascii_lowercase().contains("upgrade: websocket");
     if target.starts_with("/acp") && is_websocket {
+        if !origin_allowed(&head, lan_ip, pair_port) {
+            return write_response(&mut client, 403, "text/plain", b"Forbidden");
+        }
         let Some(upstream_target) =
             authorize_ws_target(target, pair_token, goose_token)
         else {
@@ -245,6 +252,32 @@ fn query_param<'a>(target: &'a str, name: &str) -> Option<&'a str> {
         }
     }
     None
+}
+
+fn header_value<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.trim()
+            .eq_ignore_ascii_case(name)
+            .then(|| value.trim())
+    })
+}
+
+/// Rejects cross-site WebSocket hijacking: a browser page on another origin
+/// must not be able to open the paired ACP socket, even with a leaked token.
+fn origin_allowed(head: &str, lan_ip: &str, pair_port: u16) -> bool {
+    let Some(origin) = header_value(head, "origin") else {
+        return true;
+    };
+    let origin = origin.trim_end_matches('/');
+    let allowed = [
+        format!("http://{lan_ip}:{pair_port}"),
+        format!("http://127.0.0.1:{pair_port}"),
+        format!("http://localhost:{pair_port}"),
+    ];
+    allowed
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(origin))
 }
 
 /// Browsers only ever see the pairing token; the goose token is injected
@@ -364,6 +397,39 @@ mod tests {
             authorize_ws_target("/acp?token=pair&token=goose", "pair", "goose"),
             Some("/acp?token=goose".to_string())
         );
+    }
+
+    #[test]
+    fn origin_validation_rejects_foreign_sites() {
+        let request = |origin: &str| {
+            format!("GET /acp?token=pair HTTP/1.1\r\nOrigin: {origin}\r\n")
+        };
+
+        assert!(origin_allowed(
+            &request("http://192.168.0.5:51789"),
+            "192.168.0.5",
+            51789
+        ));
+        assert!(origin_allowed(
+            &request("http://localhost:51789"),
+            "192.168.0.5",
+            51789
+        ));
+        assert!(!origin_allowed(
+            &request("http://evil.example:51789"),
+            "192.168.0.5",
+            51789
+        ));
+        assert!(!origin_allowed(
+            &request("http://192.168.0.5:4444"),
+            "192.168.0.5",
+            51789
+        ));
+        assert!(origin_allowed(
+            "GET /acp?token=pair HTTP/1.1\r\n",
+            "192.168.0.5",
+            51789
+        ));
     }
 
     #[test]
