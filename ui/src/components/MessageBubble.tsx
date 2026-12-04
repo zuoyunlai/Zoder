@@ -1,4 +1,5 @@
 import type { TranscriptItem } from "../acp/transcript";
+import { MarkdownMessage } from "./MarkdownMessage";
 
 type BubbleItem = Extract<
   TranscriptItem,
@@ -27,15 +28,17 @@ export function MessageBubble({ item }: { item: BubbleItem }) {
 
   const isUser = item.kind === "user";
 
+  if (isUser) {
+    return (
+      <div className="max-w-[80%] whitespace-pre-wrap self-end rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground">
+        {item.text}
+      </div>
+    );
+  }
+
   return (
-    <div
-      className={`max-w-[80%] whitespace-pre-wrap rounded-lg px-3 py-2 text-sm ${
-        isUser
-          ? "self-end bg-primary text-primary-foreground"
-          : "self-start bg-muted text-foreground"
-      }`}
-    >
-      {item.text}
+    <div className="max-w-[85%] self-start rounded-lg bg-muted px-3 py-2 text-sm text-foreground">
+      <MarkdownMessage text={item.text} />
     </div>
   );
 }

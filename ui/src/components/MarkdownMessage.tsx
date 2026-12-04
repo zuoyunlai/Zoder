@@ -1,0 +1,154 @@
+import { isValidElement, useState, type ReactNode } from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { Check, Copy } from "lucide-react";
+
+function CodeBlock({ code, language }: { code: string; language?: string }) {
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard access can be unavailable in some webviews.
+    }
+  }
+
+  return (
+    <div className="my-2 overflow-hidden rounded-md border border-border">
+      <div className="flex items-center justify-between border-b border-border bg-muted/50 px-3 py-1 text-[11px] text-muted-foreground">
+        <span>{language ?? "代码"}</span>
+        <button
+          type="button"
+          aria-label={copied ? "已复制" : "复制代码"}
+          onClick={() => void copy()}
+          className="flex items-center gap-1 rounded px-1 py-0.5 hover:text-foreground"
+        >
+          {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+          {copied ? "已复制" : "复制"}
+        </button>
+      </div>
+      <pre className="overflow-x-auto bg-background p-3 text-xs leading-relaxed">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
+type CodeElementProps = { className?: string; children?: ReactNode };
+
+const components: Components = {
+  pre({ children }) {
+    if (!isValidElement<CodeElementProps>(children)) {
+      return <pre className="overflow-x-auto text-xs">{children}</pre>;
+    }
+    const code = String(children.props.children ?? "").replace(/\n$/, "");
+    const language = /language-([\w-]+)/.exec(
+      children.props.className ?? "",
+    )?.[1];
+    return <CodeBlock code={code} language={language} />;
+  },
+  code({ children, className }) {
+    return (
+      <code
+        className={`rounded bg-muted px-1 py-0.5 font-mono text-[0.85em] ${
+          className ?? ""
+        }`}
+      >
+        {children}
+      </code>
+    );
+  },
+  p({ children }) {
+    return (
+      <p className="my-1.5 leading-relaxed first:mt-0 last:mb-0">{children}</p>
+    );
+  },
+  a({ href, children }) {
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noreferrer"
+        className="text-sky-600 underline underline-offset-2 dark:text-sky-400"
+      >
+        {children}
+      </a>
+    );
+  },
+  ul({ children }) {
+    return (
+      <ul className="my-1.5 list-disc space-y-0.5 pl-5">{children}</ul>
+    );
+  },
+  ol({ children }) {
+    return (
+      <ol className="my-1.5 list-decimal space-y-0.5 pl-5">{children}</ol>
+    );
+  },
+  li({ children }) {
+    return <li className="leading-relaxed">{children}</li>;
+  },
+  h1({ children }) {
+    return (
+      <h1 className="mb-1 mt-3 text-base font-semibold first:mt-0">
+        {children}
+      </h1>
+    );
+  },
+  h2({ children }) {
+    return (
+      <h2 className="mb-1 mt-3 text-sm font-semibold first:mt-0">
+        {children}
+      </h2>
+    );
+  },
+  h3({ children }) {
+    return (
+      <h3 className="mb-1 mt-2 text-sm font-semibold first:mt-0">
+        {children}
+      </h3>
+    );
+  },
+  blockquote({ children }) {
+    return (
+      <blockquote className="my-2 border-l-2 border-border pl-3 text-muted-foreground">
+        {children}
+      </blockquote>
+    );
+  },
+  hr() {
+    return <hr className="my-3 border-border" />;
+  },
+  table({ children }) {
+    return (
+      <div className="my-2 overflow-x-auto">
+        <table className="w-full border-collapse text-xs">{children}</table>
+      </div>
+    );
+  },
+  th({ children }) {
+    return (
+      <th className="border border-border bg-muted/50 px-2 py-1 text-left font-medium">
+        {children}
+      </th>
+    );
+  },
+  td({ children }) {
+    return (
+      <td className="border border-border px-2 py-1 align-top">{children}</td>
+    );
+  },
+};
+
+export function MarkdownMessage({ text }: { text: string }) {
+  return (
+    <div className="text-sm">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+        {text}
+      </ReactMarkdown>
+    </div>
+  );
+}

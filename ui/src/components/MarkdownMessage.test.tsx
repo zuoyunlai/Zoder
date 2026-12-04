@@ -1,0 +1,68 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { MarkdownMessage } from "./MarkdownMessage";
+import { MessageBubble } from "./MessageBubble";
+
+describe("MarkdownMessage", () => {
+  afterEach(cleanup);
+
+  it("renders emphasis, lists, and inline code", () => {
+    render(<MarkdownMessage text={"**加粗** 和 `code`\n\n- 一\n- 二"} />);
+
+    expect(screen.getByText("加粗").tagName).toBe("STRONG");
+    expect(screen.getByText("code").tagName).toBe("CODE");
+    expect(screen.getByText("一").closest("li")).not.toBeNull();
+  });
+
+  it("renders fenced code blocks with a copy button", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    render(<MarkdownMessage text={"```ts\nconst a = 1;\n```"} />);
+    expect(screen.getByText("ts")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "复制代码" }));
+
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("const a = 1;"),
+    );
+    expect(screen.getByText("已复制")).toBeInTheDocument();
+  });
+
+  it("does not render raw html", () => {
+    render(<MarkdownMessage text={"<img src=x onerror=alert(1)>"} />);
+
+    expect(document.querySelector("img")).toBeNull();
+  });
+});
+
+describe("MessageBubble", () => {
+  afterEach(cleanup);
+
+  it("renders assistant replies as markdown", () => {
+    render(
+      <MessageBubble
+        item={{ kind: "assistant", id: "1", text: "**好**" }}
+      />,
+    );
+
+    expect(screen.getByText("好").tagName).toBe("STRONG");
+  });
+
+  it("keeps user messages literal", () => {
+    render(
+      <MessageBubble item={{ kind: "user", id: "2", text: "**好**" }} />,
+    );
+
+    expect(screen.getByText("**好**")).toBeInTheDocument();
+  });
+});

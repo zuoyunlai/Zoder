@@ -4,9 +4,11 @@ RustCode 是一个通过 ACP 接入内置智能体后端的桌面智能体。当
 
 - Tauri 2 桌面壳，启动并托管内置智能体后端进程
 - 自研 React 界面，通过 ACP WebSocket 流式聊天
-- 会话列表与 `session/load` 恢复
+- 会话列表与 `session/load` 恢复，支持重命名、删除与导出 Markdown
 - 工具调用卡片、权限审批（含工具参数）、模式与模型切换
-- 工作区选择、懒加载项目树、只读文件预览
+- 工作区选择、懒加载项目树、文件搜索、文件预览与编辑
+- 助手回复按 Markdown 渲染，代码块一键复制
+- 亮色 / 暗色 / 跟随系统三种主题
 - 工具产生的结构化 diff 渲染（打过补丁的内置智能体后端会为 write/edit 回传 diff）
 - Windows 中文编码修复（内置智能体后端的 PowerShell UTF-8 预置）
 - 按模型能力画像注入工具可靠性约束，连续解析失败后降级为纯文本
@@ -58,10 +60,11 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 
 ### 应用内切换与 Key 管理
 
-- 顶部“厂商”下拉在会话内切换 provider，模型下拉随服务端 `configOptions` 自动刷新；
-- “设置” → Provider 选择厂商并保存 Key，Key 按厂商写入 Windows 凭据管理器（account 为 `deepseek`/`qwen`/`glm`/`kimi`/`doubao`/`minimax`）；
-- Key 保存后需重启应用，sidecar 才会注入对应环境变量；
-- 设置页同时显示能力画像（原生工具、并行工具、思考内容、严格 JSON）。
+- 顶部“厂商”下拉在会话内切换 provider，模型下拉随服务端 `configOptions` 自动刷新，并按 provider 记住上次选择的模型；
+- “设置” → “模型” 展示模型供应商列表，点“编辑”可在同一表单里配置该供应商的 API 密钥、API 地址、环境变量名、超时、重试次数和模型目录；
+- 内置供应商的 Key 按厂商写入 Windows 凭据管理器（account 为 `deepseek`/`qwen`/`glm`/`kimi`/`doubao`/`minimax`）；自定义供应商使用其 ID 作为 account；
+- 可“添加模型供应商”创建任意 OpenAI 兼容服务（写入内置智能体后端配置目录的 `custom_providers/`），自定义供应商可删除并同时清除其 Key；内置供应商不可删除；
+- Key 与供应商配置保存后需重启应用，sidecar 才会注入对应环境变量。
 
 ### 能力画像与降级
 
