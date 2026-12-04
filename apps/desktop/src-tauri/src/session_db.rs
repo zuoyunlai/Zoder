@@ -34,23 +34,48 @@ where
         return Ok(SessionDbOutcome::Untouched);
     }
 
-    match verify() {
-        Ok(()) => Ok(match backup {
+    let outcome = match verify() {
+        Ok(()) => match backup {
             Some(backup) => SessionDbOutcome::Repaired { backup },
             None => SessionDbOutcome::Untouched,
-        }),
+        },
         Err(message) if is_malformed(&message) => {
             let backup = match backup {
                 Some(backup) => backup,
                 None => backup_files(db_path)?,
             };
             quarantine(db_path)?;
-            Ok(SessionDbOutcome::Quarantined { backup })
+            SessionDbOutcome::Quarantined { backup }
         }
-        Err(_) => Ok(match backup {
+        Err(_) => match backup {
             Some(backup) => SessionDbOutcome::Repaired { backup },
             None => SessionDbOutcome::Untouched,
-        }),
+        },
+    };
+    log_outcome(db_path, &outcome);
+    Ok(outcome)
+}
+
+fn log_outcome(db_path: &Path, outcome: &SessionDbOutcome) {
+    let (label, backup) = match outcome {
+        SessionDbOutcome::Untouched => return,
+        SessionDbOutcome::Repaired { backup } => ("repaired", backup),
+        SessionDbOutcome::Quarantined { backup } => ("quarantined", backup),
+    };
+    let Some(parent) = db_path.parent() else {
+        return;
+    };
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let line = format!("{stamp}\t{label}\t{}\n", backup.display());
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(parent.join("session-db.log"))
+    {
+        let _ = file.write_all(line.as_bytes());
     }
 }
 
@@ -297,6 +322,34 @@ mod tests {
 
         assert!(matches!(outcome, SessionDbOutcome::Quarantined { .. }));
         assert!(!db.exists());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn logs_repair_outcome() {
+        let dir = temp_dir("log-repair");
+        let db = dir.join("sessions.db");
+        fs::write(&db, fake_db(145, 25)).unwrap();
+
+        let outcome = ensure_readable_with(&db, || Ok(())).unwrap();
+
+        assert!(matches!(outcome, SessionDbOutcome::Repaired { .. }));
+        let log = fs::read_to_string(dir.join("session-db.log")).unwrap();
+        assert!(log.contains("repaired"));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn logs_quarantine_outcome() {
+        let dir = temp_dir("log-quarantine");
+        let db = dir.join("sessions.db");
+        fs::write(&db, fake_db(145, 25)).unwrap();
+
+        let outcome = ensure_readable_with(&db, || Err("malformed".to_string())).unwrap();
+
+        assert!(matches!(outcome, SessionDbOutcome::Quarantined { .. }));
+        let log = fs::read_to_string(dir.join("session-db.log")).unwrap();
+        assert!(log.contains("quarantined"));
         fs::remove_dir_all(dir).ok();
     }
 }
