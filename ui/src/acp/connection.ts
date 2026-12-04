@@ -18,6 +18,7 @@ export interface ConnectOptions {
 export interface AcpConnection {
   initialize(): Promise<unknown>;
   listSessions(cwd: string): Promise<unknown>;
+  listAllSessions?: () => Promise<unknown>;
   newSession(cwd: string): Promise<NewSessionResponse>;
   loadSession(sessionId: string, cwd: string): Promise<LoadSessionResponse>;
   prompt(sessionId: string, text: string): Promise<PromptResponse>;
@@ -116,6 +117,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         clientInfo: { name: "RustCode", version: "0.1.0" },
       }),
     listSessions: (cwd) => conn.listSessions({ cwd }),
+    listAllSessions: () => conn.listSessions({}),
     newSession: (cwd) => conn.newSession({ cwd, mcpServers: [] }),
     loadSession: (sessionId, cwd) =>
       conn.loadSession({ sessionId, cwd, mcpServers: [] }),

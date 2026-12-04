@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { loadWorkspace, saveWorkspace } from "./workspace";
+import { loadWorkspace, normalizeWorkspacePath, saveWorkspace } from "./workspace";
 
 describe("workspace storage", () => {
   beforeEach(() => {
@@ -13,5 +13,13 @@ describe("workspace storage", () => {
   it("round-trips a workspace path", () => {
     saveWorkspace("D:\\projects\\demo");
     expect(loadWorkspace("C:\\fallback")).toBe("D:\\projects\\demo");
+  });
+
+  it("normalizes Windows verbatim prefixes", () => {
+    saveWorkspace("\\\\?\\C:\\work");
+    expect(loadWorkspace("C:\\fallback")).toBe("C:\\work");
+    expect(normalizeWorkspacePath("\\\\?\\UNC\\server\\share")).toBe(
+      "\\\\server\\share",
+    );
   });
 });

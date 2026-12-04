@@ -93,10 +93,7 @@ pub fn read_text_file(root: &Path, relative: &str) -> io::Result<String> {
     let path = resolve_within(root, relative)?;
     let metadata = std::fs::metadata(&path)?;
     if !metadata.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "目标不是文件",
-        ));
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "目标不是文件"));
     }
     if metadata.len() > MAX_FILE_BYTES {
         return Err(io::Error::new(
@@ -112,6 +109,16 @@ pub fn read_text_file(root: &Path, relative: &str) -> io::Result<String> {
     })
 }
 
+fn normalize_workspace_path(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        path.to_string()
+    }
+}
+
 #[tauri::command]
 pub fn validate_workspace(path: String) -> Result<String, String> {
     let canonical = PathBuf::from(&path)
@@ -120,14 +127,21 @@ pub fn validate_workspace(path: String) -> Result<String, String> {
     if !canonical.is_dir() {
         return Err("工作区不是目录".into());
     }
-    Ok(canonical.to_string_lossy().into_owned())
+    Ok(normalize_workspace_path(&canonical.to_string_lossy()))
 }
 
 #[tauri::command]
-pub fn list_workspace_dir(
-    workspace: String,
-    relative: String,
-) -> Result<Vec<DirEntry>, String> {
+pub fn create_workspace(path: String) -> Result<String, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("工作区路径为空".into());
+    }
+    std::fs::create_dir_all(trimmed).map_err(|error| error.to_string())?;
+    validate_workspace(trimmed.to_string())
+}
+
+#[tauri::command]
+pub fn list_workspace_dir(workspace: String, relative: String) -> Result<Vec<DirEntry>, String> {
     list_dir(Path::new(&workspace), &relative).map_err(|error| error.to_string())
 }
 
@@ -208,6 +222,35 @@ mod tests {
 
         assert_eq!(read_text_file(&root, "fits.txt").unwrap().len(), 50 * 1024);
         assert!(read_text_file(&root, "big.txt").is_err());
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn normalizes_verbatim_workspace_paths() {
+        assert_eq!(normalize_workspace_path(r"\\?\C:\work"), r"C:\work");
+        assert_eq!(
+            normalize_workspace_path(r"\\?\UNC\server\share"),
+            r"\\server\share"
+        );
+        assert_eq!(normalize_workspace_path(r"C:\work"), r"C:\work");
+    }
+
+    #[test]
+    fn creates_a_missing_workspace_directory() {
+        let root = std::env::temp_dir().join(format!(
+            "rustcode-workspace-create-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let target = root.join("nested");
+        let created = create_workspace(target.to_string_lossy().into_owned()).unwrap();
+
+        assert!(Path::new(&created).is_dir());
+        assert!(!created.starts_with(r"\\?\"));
 
         fs::remove_dir_all(root).ok();
     }

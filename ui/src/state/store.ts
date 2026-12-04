@@ -12,7 +12,7 @@ import { connectAcp } from "../acp/connection";
 import { applyUpdate, type TranscriptItem } from "../acp/transcript";
 import { resolveBootstrap, type Bootstrap } from "../bootstrap";
 import { loadLastProvider, saveLastProvider } from "../providers";
-import { loadWorkspace, saveWorkspace } from "../workspace";
+import { loadWorkspace, normalizeWorkspacePath, saveWorkspace } from "../workspace";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
@@ -230,6 +230,27 @@ function createState(
     return connecting;
   }
 
+  async function loadSessions(conn: AcpConnection) {
+    try {
+      if (conn.listAllSessions) {
+        const result = (await conn.listAllSessions()) as ListSessionsResponse;
+        const workspace = normalizeWorkspacePath(get().workspace);
+        set({
+          sessions: (result.sessions ?? []).filter(
+            (session) => normalizeWorkspacePath(session.cwd) === workspace,
+          ),
+        });
+      } else {
+        const result = (await conn.listSessions(
+          get().workspace,
+        )) as ListSessionsResponse;
+        set({ sessions: result.sessions ?? [] });
+      }
+    } catch (error) {
+      set({ error: errorMessage(error) });
+    }
+  }
+
   return {
     status: "connecting",
     sessions: [],
@@ -247,10 +268,8 @@ function createState(
       try {
         const conn = await ensureConnection();
         await conn.initialize();
-        const result = (await conn.listSessions(
-          get().workspace,
-        )) as ListSessionsResponse;
-        set({ status: "ready", sessions: result.sessions ?? [] });
+        await loadSessions(conn);
+        set({ status: "ready" });
       } catch (error) {
         set({ status: "error", error: errorMessage(error) });
       }
@@ -291,10 +310,7 @@ function createState(
           throw new Error("当前后端不支持重命名会话");
         }
         await conn.renameSession(id, title);
-        const result = (await conn.listSessions(
-          get().workspace,
-        )) as ListSessionsResponse;
-        set({ sessions: result.sessions ?? [] });
+        await loadSessions(conn);
       } catch (error) {
         set({ error: errorMessage(error) });
         throw error;
@@ -308,16 +324,11 @@ function createState(
           throw new Error("当前后端不支持删除会话");
         }
         await conn.deleteSession(id);
-        const result = (await conn.listSessions(
-          get().workspace,
-        )) as ListSessionsResponse;
         const removingCurrent = get().currentId === id;
-        set({
-          sessions: result.sessions ?? [],
-          ...(removingCurrent
-            ? { currentId: null, items: [], usage: null }
-            : {}),
-        });
+        await loadSessions(conn);
+        if (removingCurrent) {
+          set({ currentId: null, items: [], usage: null });
+        }
       } catch (error) {
         set({ error: errorMessage(error) });
       }
@@ -381,6 +392,7 @@ function createState(
           closedSignal ?? Promise.resolve(),
         ]);
         if (get().status !== "error") {
+          await loadSessions(conn);
           set({ status: "ready" });
         }
       } catch (error) {

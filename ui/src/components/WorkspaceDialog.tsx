@@ -4,7 +4,7 @@ export interface WorkspaceDialogProps {
   open: boolean;
   initialPath: string;
   onClose: () => void;
-  onSubmit: (path: string) => Promise<void>;
+  onSubmit: (path: string, create: boolean) => Promise<void>;
 }
 
 export function WorkspaceDialog({
@@ -14,6 +14,7 @@ export function WorkspaceDialog({
   onSubmit,
 }: WorkspaceDialogProps) {
   const [path, setPath] = useState(initialPath);
+  const [create, setCreate] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -21,6 +22,7 @@ export function WorkspaceDialog({
   useEffect(() => {
     if (!open) return;
     setPath(initialPath);
+    setCreate(false);
     setError(null);
     setBusy(false);
     inputRef.current?.focus();
@@ -37,7 +39,7 @@ export function WorkspaceDialog({
     setBusy(true);
     setError(null);
     try {
-      await onSubmit(value);
+      await onSubmit(value, create);
       onClose();
     } catch (submitError) {
       setError(
@@ -82,6 +84,14 @@ export function WorkspaceDialog({
           placeholder="例如 G:\rustcode"
           className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
         />
+        <label className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
+          <input
+            type="checkbox"
+            checked={create}
+            onChange={(event) => setCreate(event.target.checked)}
+          />
+          目录不存在时创建（新建项目）
+        </label>
         {error ? (
           <p role="alert" className="mt-2 text-sm text-destructive">
             {error}

@@ -23,9 +23,31 @@ describe("WorkspaceDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "确定" }));
 
     await waitFor(() =>
-      expect(onSubmit).toHaveBeenCalledWith("G:\\rustcode"),
+      expect(onSubmit).toHaveBeenCalledWith("G:\\rustcode", false),
     );
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("asks to create the directory when requested", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <WorkspaceDialog
+        open
+        initialPath=""
+        onClose={() => {}}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("工作区路径"), {
+      target: { value: "G:\\new-project" },
+    });
+    fireEvent.click(screen.getByLabelText(/目录不存在时创建/));
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith("G:\\new-project", true),
+    );
   });
 
   it("shows the validation error and stays open", async () => {

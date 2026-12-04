@@ -136,6 +136,7 @@ fn main() {
             pairing::stop_pairing,
             pairing::pairing_status,
             workspace::validate_workspace,
+            workspace::create_workspace,
             workspace::list_workspace_dir,
             workspace::read_workspace_file
         ])

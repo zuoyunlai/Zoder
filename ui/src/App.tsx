@@ -170,8 +170,10 @@ export default function App() {
     };
   }, [selectedFile, workspace]);
 
-  async function applyWorkspace(path: string) {
-    const canonical = await invoke<string>("validate_workspace", { path });
+  async function applyWorkspace(path: string, create: boolean) {
+    const canonical = create
+      ? await invoke<string>("create_workspace", { path })
+      : await invoke<string>("validate_workspace", { path });
     await setWorkspace(canonical);
     setSelectedFile(null);
   }
