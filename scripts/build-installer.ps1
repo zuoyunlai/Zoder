@@ -1,0 +1,33 @@
+$ErrorActionPreference = 'Stop'
+
+$Root = Split-Path -Parent $PSScriptRoot
+$AppDir = Join-Path $Root 'apps\desktop\src-tauri'
+$Sidecar = Join-Path $AppDir 'binaries\goose-x86_64-pc-windows-msvc.exe'
+
+if (-not (Test-Path $Sidecar)) {
+    throw "goose sidecar missing; run scripts/build-goose.ps1 first"
+}
+
+$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+$env:RUSTUP_TOOLCHAIN = 'stable'
+$env:CARGO_HTTP_PROXY = ''
+$env:CARGO_NET_GIT_FETCH_WITH_CLI = 'true'
+
+$Temp = Join-Path $Root '.build\tmp'
+New-Item -ItemType Directory -Force $Temp | Out-Null
+$env:TEMP = $Temp
+$env:TMP = $Temp
+
+npm --prefix (Join-Path $Root 'ui') run build
+if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
+
+Push-Location $AppDir
+try {
+    npx --yes @tauri-apps/cli@2.13.0 build --config tauri.conf.json
+    if ($LASTEXITCODE -ne 0) { throw "tauri build failed" }
+}
+finally {
+    Pop-Location
+}
+
+Write-Host "installer: $(Join-Path $AppDir 'target\release\bundle\nsis')"

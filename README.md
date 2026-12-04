@@ -136,6 +136,18 @@ cargo run --release --features custom-protocol --manifest-path apps/desktop/src-
 
 首次使用：打开“设置”，保存 DeepSeek API Key（写入 Windows 凭据管理器），重启应用后生效。
 
+## 打包（NSIS）
+
+```powershell
+powershell -File scripts/build-installer.ps1
+```
+
+脚本会构建前端，并用锁定版本的 Tauri CLI 生成 NSIS 安装包；`goose` sidecar 需先由 `scripts/build-goose.ps1` 准备好。输出：
+
+`apps/desktop/src-tauri/target/release/bundle/nsis/RustCode_<version>_x64-setup.exe`
+
+如果仓库不在 C 盘，脚本会把 `TEMP`/`TMP` 指向 `.build/tmp`，避免 Tauri 跨盘移动 NSIS 工具失败。安装包目前未签名，Windows SmartScreen 可能提示。
+
 ## 浏览器模式
 
 先生成前端并启动预览服务：
@@ -186,7 +198,7 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 - 不读取 `CLAUDE.md`，不执行 Claude hooks；
 - API Key 保存后需要重启应用；
 - 浏览器配对仅支持开发/预览模式，生产配对在 M4；
-- 打包签名、自动更新、品牌化尚未完成。
+- 安装包可生成（NSIS），但未签名、无自动更新；品牌化未完成。
 
 ## 目录
 
