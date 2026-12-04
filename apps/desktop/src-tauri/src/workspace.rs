@@ -5,6 +5,23 @@ use std::path::{Component, Path, PathBuf};
 const MAX_ENTRIES: usize = 500;
 const MAX_FILE_BYTES: u64 = 200 * 1024;
 
+const IGNORED_DIRS: &[&str] = &[
+    ".git",
+    ".idea",
+    ".next",
+    ".turbo",
+    ".venv",
+    ".vscode",
+    "__pycache__",
+    "build",
+    "dist",
+    "node_modules",
+    "target",
+    "venv",
+];
+
+const IGNORED_FILES: &[&str] = &[".DS_Store", "Thumbs.db"];
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirEntry {
@@ -68,6 +85,12 @@ pub fn list_dir(root: &Path, relative: &str) -> io::Result<Vec<DirEntry>> {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
+        if file_type.is_dir() && IGNORED_DIRS.contains(&name.as_str()) {
+            continue;
+        }
+        if file_type.is_file() && IGNORED_FILES.contains(&name.as_str()) {
+            continue;
+        }
         let path = if prefix.is_empty() {
             name.clone()
         } else {
@@ -222,6 +245,30 @@ mod tests {
 
         assert_eq!(read_text_file(&root, "fits.txt").unwrap().len(), 50 * 1024);
         assert!(read_text_file(&root, "big.txt").is_err());
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn skips_heavy_and_system_entries() {
+        let root = temp_workspace();
+        fs::create_dir_all(root.join("node_modules")).unwrap();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::write(root.join("Thumbs.db"), "x").unwrap();
+        fs::write(root.join("main.rs"), "fn main() {}").unwrap();
+
+        let names: Vec<String> = list_dir(&root, "")
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+
+        assert!(names.contains(&"src".to_string()));
+        assert!(names.contains(&"main.rs".to_string()));
+        assert!(!names.contains(&"node_modules".to_string()));
+        assert!(!names.contains(&".git".to_string()));
+        assert!(!names.contains(&"Thumbs.db".to_string()));
 
         fs::remove_dir_all(root).ok();
     }

@@ -5,6 +5,7 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  RefreshCw,
 } from "lucide-react";
 import type { DirEntry } from "../workspace";
 import { workspaceName } from "../workspace";
@@ -31,6 +32,8 @@ export function WorkspaceTree({
 
   const [nodes, setNodes] = useState<Record<string, NodeState>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
 
   async function load(relative: string, force = false) {
     const existing = nodes[relative];
@@ -57,6 +60,21 @@ export function WorkspaceTree({
     }
   }
 
+  const loadRef = useRef(load);
+  loadRef.current = load;
+
+  function refresh() {
+    const paths = [
+      "",
+      ...Object.keys(expandedRef.current).filter(
+        (path) => expandedRef.current[path],
+      ),
+    ];
+    for (const path of paths) {
+      void loadRef.current(path, true);
+    }
+  }
+
   useEffect(() => {
     setNodes({});
     setExpanded({});
@@ -64,6 +82,20 @@ export function WorkspaceTree({
       void load("", true);
     }, 0);
     return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root]);
+
+  useEffect(() => {
+    const onFocus = () => refresh();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [root]);
 
@@ -149,7 +181,16 @@ export function WorkspaceTree({
     <div className="min-h-0 flex-1 overflow-auto p-2 text-sm">
       <div className="mb-2 flex items-center gap-1.5 truncate px-2 font-medium">
         <FolderOpen className="h-4 w-4 text-amber-500" />
-        {workspaceName(root)}
+        <span className="flex-1 truncate">{workspaceName(root)}</span>
+        <button
+          type="button"
+          onClick={refresh}
+          aria-label="刷新文件树"
+          title="刷新文件树"
+          className="rounded p-1 text-muted-foreground hover:text-foreground"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+        </button>
       </div>
       {rootNode.loading ? (
         <p className="px-2 text-xs text-muted-foreground">加载中…</p>

@@ -65,12 +65,15 @@ pub fn start_pairing(
         .port();
     let ip = lan_ip().unwrap_or_else(|| "127.0.0.1".to_string());
     let acp_port = goose.port;
+    let pair_token = crate::goose::generate_token();
+    let goose_token = goose.token.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let clients = Arc::new(Mutex::new(Vec::new()));
 
     let handle = app.clone();
     let accept_stop = stop.clone();
     let accept_clients = clients.clone();
+    let accept_pair = pair_token.clone();
     thread::spawn(move || {
         while !accept_stop.load(Ordering::SeqCst) {
             match listener.accept() {
@@ -82,8 +85,17 @@ pub fn start_pairing(
                         }
                     }
                     let connection_app = handle.clone();
+                    let connection_pair = accept_pair.clone();
+                    let connection_goose = goose_token.clone();
                     thread::spawn(move || {
-                        let _ = handle_connection(stream, &connection_app, acp_port, port);
+                        let _ = handle_connection(
+                            stream,
+                            &connection_app,
+                            acp_port,
+                            port,
+                            &connection_pair,
+                            &connection_goose,
+                        );
                     });
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -94,7 +106,7 @@ pub fn start_pairing(
         }
     });
 
-    let link = build_link(&ip, port, &goose.token, &goose.cwd);
+    let link = build_link(&ip, port, &pair_token, &goose.cwd);
     *pairing
         .server
         .lock()
@@ -135,6 +147,8 @@ fn handle_connection(
     app: &AppHandle,
     acp_port: u16,
     pair_port: u16,
+    pair_token: &str,
+    goose_token: &str,
 ) -> std::io::Result<()> {
     let head = read_head(&mut client)?;
     if head.is_empty() {
@@ -150,11 +164,14 @@ fn handle_connection(
         return write_response(&mut client, 405, "text/plain", b"Method Not Allowed");
     }
 
-    let is_websocket = head
-        .to_ascii_lowercase()
-        .contains("upgrade: websocket");
+    let is_websocket = head.to_ascii_lowercase().contains("upgrade: websocket");
     if target.starts_with("/acp") && is_websocket {
-        return proxy_websocket(client, &head, acp_port, pair_port);
+        let Some(upstream_target) =
+            authorize_ws_target(target, pair_token, goose_token)
+        else {
+            return write_response(&mut client, 403, "text/plain", b"Forbidden");
+        };
+        return proxy_websocket(client, &head, &upstream_target, acp_port, pair_port);
     }
 
     let path = target.split('?').next().unwrap_or("/");
@@ -204,6 +221,7 @@ fn write_response(
 ) -> std::io::Result<()> {
     let reason = match status {
         200 => "OK",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         _ => "Error",
@@ -217,9 +235,31 @@ fn write_response(
     stream.flush()
 }
 
+fn query_param<'a>(target: &'a str, name: &str) -> Option<&'a str> {
+    let (_, query) = target.split_once('?')?;
+    for pair in query.split('&') {
+        if let Some((key, value)) = pair.split_once('=') {
+            if key == name {
+                return Some(value);
+            }
+        }
+    }
+    None
+}
+
+/// Browsers only ever see the pairing token; the goose token is injected
+/// here so a leaked pairing link cannot be replayed against the ACP port.
+fn authorize_ws_target(target: &str, pair_token: &str, goose_token: &str) -> Option<String> {
+    if query_param(target, "token") != Some(pair_token) {
+        return None;
+    }
+    Some(format!("/acp?token={goose_token}"))
+}
+
 fn proxy_websocket(
     mut client: TcpStream,
     head: &str,
+    upstream_target: &str,
     acp_port: u16,
     pair_port: u16,
 ) -> std::io::Result<()> {
@@ -228,8 +268,9 @@ fn proxy_websocket(
     let mut rewritten = String::new();
     for (index, line) in head.lines().enumerate() {
         if index == 0 {
-            rewritten.push_str(line);
-            rewritten.push_str("\r\n");
+            rewritten.push_str("GET ");
+            rewritten.push_str(upstream_target);
+            rewritten.push_str(" HTTP/1.1\r\n");
             continue;
         }
         if line.is_empty() {
@@ -304,6 +345,24 @@ mod tests {
         assert_eq!(
             link,
             "http://192.168.0.5:51789/?acp=ws://192.168.0.5:51789/acp&token=abc123&cwd=G%3A%5Cwork"
+        );
+    }
+
+    #[test]
+    fn ws_target_requires_pair_token_and_injects_goose_token() {
+        assert_eq!(
+            authorize_ws_target("/acp?token=pair", "pair", "goose"),
+            Some("/acp?token=goose".to_string())
+        );
+        assert_eq!(
+            authorize_ws_target("/acp?foo=1&token=pair", "pair", "goose"),
+            Some("/acp?token=goose".to_string())
+        );
+        assert_eq!(authorize_ws_target("/acp?token=goose", "pair", "goose"), None);
+        assert_eq!(authorize_ws_target("/acp", "pair", "goose"), None);
+        assert_eq!(
+            authorize_ws_target("/acp?token=pair&token=goose", "pair", "goose"),
+            Some("/acp?token=goose".to_string())
         );
     }
 

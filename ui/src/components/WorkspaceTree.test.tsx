@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { DirEntry } from "../workspace";
 import { WorkspaceTree } from "./WorkspaceTree";
 
@@ -37,6 +37,21 @@ describe("WorkspaceTree", () => {
     fireEvent.click(screen.getByText("src"));
     expect(await screen.findByText("main.rs")).toBeInTheDocument();
     expect(listDir).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshes the root and expanded directories on demand", async () => {
+    const listDir = makeLoader();
+    render(
+      <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
+    );
+
+    fireEvent.click(await screen.findByText("src"));
+    await screen.findByText("main.rs");
+    expect(listDir).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "刷新文件树" }));
+
+    await waitFor(() => expect(listDir).toHaveBeenCalledTimes(4));
   });
 
   it("opens a file through the callback", async () => {
