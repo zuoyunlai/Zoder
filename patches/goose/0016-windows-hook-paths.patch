@@ -1,0 +1,40 @@
+diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
+index 07359f2..66b14ed 100644
+--- a/crates/goose/src/hooks/mod.rs
++++ b/crates/goose/src/hooks/mod.rs
+@@ -1596,15 +1596,24 @@ fn expand_env_vars(value: &str) -> String {
+         .into_owned()
+ }
+ 
+-/// Shells and scripts handle verbatim Windows paths poorly.
++/// Shells and scripts handle verbatim Windows paths poorly. Use forward
++/// slashes so `sh` does not consume unquoted backslashes as escapes.
+ fn hook_path(path: &Path) -> String {
+     let text = path.to_string_lossy();
+-    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
++    let stripped = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+         format!(r"\\{rest}")
+     } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+         rest.to_string()
+     } else {
+         text.into_owned()
++    };
++    #[cfg(windows)]
++    {
++        stripped.replace('\\', "/")
++    }
++    #[cfg(not(windows))]
++    {
++        stripped
+     }
+ }
+ 
+@@ -2180,7 +2189,7 @@ pub(crate) async fn flatpak_hook_command(
+ }
+ 
+ fn expand_plugin_root(command: &str, plugin_root: &Path) -> String {
+-    command.replace("${PLUGIN_ROOT}", &plugin_root.to_string_lossy())
++    command.replace("${PLUGIN_ROOT}", &hook_path(plugin_root))
+ }
+ 
+ #[cfg(test)]

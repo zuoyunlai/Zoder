@@ -21,6 +21,7 @@
 | 0013 | `mcp_tool` hooks 通过会话服务调用 MCP 工具，覆盖生命周期事件 |
 | 0014 | `prompt` hooks 使用会话 provider 执行模型判定 |
 | 0015 | `agent` hooks 通过子代理执行判定 |
+| 0016 | hook 命令在 Windows 上使用正斜杠路径 |
 
 ## 使用
 
@@ -68,6 +69,13 @@ powershell -File scripts/test-goose-patches.ps1
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0016 Windows hook 路径
+
+`0016-windows-hook-paths.patch` 在 Windows 上把 `PLUGIN_ROOT` / `CLAUDE_PROJECT_DIR`
+展开为带正斜杠的路径。此前 `${PLUGIN_ROOT}/hook.sh` 展开成 `C:\...\hook.sh`，在
+`sh -c` 中反斜杠被当作转义符吞掉，hook 以 127 退出且根本不执行。修复后
+hooks_lifecycle、stop hook 等依赖 shell 的测试在 Windows 上恢复通过。
 
 ## 0015 Agent hooks
 
