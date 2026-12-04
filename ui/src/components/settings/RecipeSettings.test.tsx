@@ -56,6 +56,17 @@ describe("RecipeSettings", () => {
     expect(screen.getByText("/review")).toBeInTheDocument();
   });
 
+  it("starts a chat from a recipe", async () => {
+    const onStart = vi.fn();
+    render(<RecipeSettings onStart={onStart} />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "开始对话 代码审查" }),
+    );
+
+    expect(onStart).toHaveBeenCalledWith("code-review");
+  });
+
   it("creates a recipe from title, description, and prompt", async () => {
     render(<RecipeSettings />);
     await screen.findByText("代码审查");

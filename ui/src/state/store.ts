@@ -52,7 +52,7 @@ export interface AppState {
     description?: string;
   } | null;
   init(): Promise<void>;
-  newSession(): Promise<void>;
+  newSession(recipeId?: string): Promise<void>;
   openSession(id: string): Promise<void>;
   renameSession(id: string, title: string): Promise<void>;
   deleteSession(id: string): Promise<void>;
@@ -352,12 +352,13 @@ function createState(
       }
     },
 
-    async newSession() {
+    async newSession(recipeId) {
       try {
         const conn = await ensureConnection();
         const created = await conn.newSession(
           get().workspace,
           toAcpMcpServers(loadMcpServers()),
+          recipeId,
         );
         set({
           currentId: created.sessionId,

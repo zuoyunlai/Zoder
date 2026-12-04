@@ -220,6 +220,24 @@ describe("connectAcp", () => {
     await expect(pending).resolves.toEqual({ id: "code-review" });
   });
 
+  it("starts a session from a recipe id", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.newSession("C:\\work", [], "code-review");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe("session/new");
+    expect(frame.params).toEqual({
+      cwd: "C:\\work",
+      mcpServers: [],
+      _meta: { recipeId: "code-review" },
+    });
+
+    socket.respond(frame, { sessionId: "s1" });
+    await expect(pending).resolves.toMatchObject({ sessionId: "s1" });
+  });
+
   it("answers permission requests with cancelled when no handler is registered", async () => {
     const { socket } = await connect();
 

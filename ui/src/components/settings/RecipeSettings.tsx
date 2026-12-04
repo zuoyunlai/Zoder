@@ -1,7 +1,11 @@
 import { useEffect, useState } from "react";
-import { BookOpen, Pencil, Plus, Trash2 } from "lucide-react";
+import { BookOpen, MessageSquarePlus, Pencil, Plus, Trash2 } from "lucide-react";
 import { useAppStore } from "../../state/store";
 import type { RecipeEntry } from "../../recipes";
+
+export interface RecipeSettingsProps {
+  onStart?: (recipeId: string) => void;
+}
 
 interface Draft {
   id: string | null;
@@ -27,7 +31,7 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function RecipeSettings() {
+export function RecipeSettings({ onStart }: RecipeSettingsProps) {
   const listRecipes = useAppStore((state) => state.listRecipes);
   const saveRecipe = useAppStore((state) => state.saveRecipe);
   const deleteRecipe = useAppStore((state) => state.deleteRecipe);
@@ -227,6 +231,18 @@ export function RecipeSettings() {
                   ) : null}
                 </span>
                 <span className="flex shrink-0 items-center gap-1">
+                  {onStart ? (
+                    <button
+                      type="button"
+                      aria-label={`开始对话 ${entry.recipe.title}`}
+                      title="用该配方开始新对话"
+                      onClick={() => onStart(entry.id)}
+                      className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs"
+                    >
+                      <MessageSquarePlus className="h-3 w-3" />
+                      开始对话
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     aria-label={`编辑 ${entry.recipe.title}`}

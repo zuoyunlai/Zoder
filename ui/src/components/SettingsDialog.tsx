@@ -10,6 +10,7 @@ import { ThemeSettings } from "./settings/ThemeSettings";
 export interface SettingsDialogProps {
   open: boolean;
   onClose: () => void;
+  onStartRecipe?: (recipeId: string) => void;
 }
 
 type Section = "models" | "schedules" | "recipes" | "mcp" | "theme" | "pairing" | "about";
@@ -24,7 +25,11 @@ const SECTIONS = [
   { id: "about", label: "关于", icon: Info },
 ] as const;
 
-export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
+export function SettingsDialog({
+  open,
+  onClose,
+  onStartRecipe,
+}: SettingsDialogProps) {
   const [section, setSection] = useState<Section>("models");
 
   useEffect(() => {
@@ -88,7 +93,9 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
           <div className="min-h-0 flex-1 overflow-y-auto p-5">
             {section === "models" ? <ModelSettings /> : null}
             {section === "schedules" ? <ScheduleSettings /> : null}
-            {section === "recipes" ? <RecipeSettings /> : null}
+            {section === "recipes" ? (
+              <RecipeSettings onStart={onStartRecipe} />
+            ) : null}
             {section === "mcp" ? <McpSettings /> : null}
             {section === "theme" ? <ThemeSettings /> : null}
             {section === "pairing" ? <PairingSettings /> : null}

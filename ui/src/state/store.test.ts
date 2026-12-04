@@ -10,6 +10,7 @@ import { createAppStore } from "./store";
 class FakeConnection implements AcpConnection {
   loads = 0;
   archived: string[] = [];
+  recipeId: string | null = null;
   createdServers: unknown[] = [];
   private updateHandler = (_notification: SessionNotification) => {};
   private customHandler = (_params: unknown) => {};
@@ -37,8 +38,9 @@ class FakeConnection implements AcpConnection {
     } as never;
   }
 
-  async newSession(_cwd?: string, mcpServers?: unknown[]) {
+  async newSession(_cwd?: string, mcpServers?: unknown[], recipeId?: string) {
     this.createdServers = mcpServers ?? [];
+    this.recipeId = recipeId ?? null;
     return {
       sessionId: "s3",
       modes: {
@@ -153,9 +155,19 @@ describe("app store sessions", () => {
     expect(store.getState().status).toBe("ready");
   });
 
+  it("starts a new session from a recipe id", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    await store.getState().newSession("code-review");
+
+    expect(connection.recipeId).toBe("code-review");
+  });
+
   it("passes configured MCP servers to new sessions", async () => {
     localStorage.setItem(
-      "rustcode.mcpServers",
+      "zoder.mcpServers",
       JSON.stringify([
         { name: "fs", command: "npx", args: ["-y", "server"], env: { A: "1" } },
       ]),

@@ -553,6 +553,10 @@ export default function App() {
       <SettingsDialog
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+        onStartRecipe={(recipeId) => {
+          setSettingsOpen(false);
+          void newSession(recipeId);
+        }}
       />
       <NewProjectDialog
         open={newProjectOpen}
