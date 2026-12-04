@@ -90,9 +90,9 @@ rules:
     justification: "使用文件工具或 git 回滚替代"
 ```
 
-决策强度为 `forbidden > prompt > allow`。内置规则只覆盖破坏性命令（如 `rm`、`format`、`git reset --hard`），是用户 `allow` 不能覆盖的硬底线。`auto` 模式不弹审批，遇到 `prompt` 规则会直接拒绝；需要执行时切到 `approve` 或添加 `allow` 规则。
+决策强度为 `forbidden > prompt > allow`。内置规则覆盖破坏性命令（如 `rm`、`format`、`git reset --hard`）以及 shell/解释器（`bash`、`powershell`、`cmd`、`node`、`python` 等），是用户 `allow` 不能覆盖的硬底线。`auto` 模式不弹审批，遇到 `prompt` 规则会直接拒绝；需要执行时切到 `approve` 或添加 `allow` 规则。
 
-审批框里的“始终允许/拒绝”只记住安全前缀（例如 `git status`），不会把整个 shell 工具设为永久放行；shell/解释器前缀（`bash -c`、`powershell -Command`、`node -e` 等）不会被记住。
+审批框里的“始终允许/拒绝”只记住安全前缀（例如 `git status`），不会把整个 shell 工具设为永久放行；shell/解释器前缀（`bash -c`、`powershell -Command`、`node -e` 等）不会被记住。显式 `prompt`/`forbidden` 规则优先于学习到的 `allow`；要让“始终允许”生效，请删除或改写该规则。
 
 ## 开发
 

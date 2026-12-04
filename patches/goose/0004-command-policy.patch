@@ -28,10 +28,10 @@ index 92b9dd8..5f8bac8 100644
  
          // Add repetition inspector (lower priority - basic repetition checking)
 diff --git a/crates/goose/src/agents/state_machine/tool_approval.rs b/crates/goose/src/agents/state_machine/tool_approval.rs
-index 2732d84..350d44c 100644
+index 2732d84..51aa24f 100644
 --- a/crates/goose/src/agents/state_machine/tool_approval.rs
 +++ b/crates/goose/src/agents/state_machine/tool_approval.rs
-@@ -11,13 +11,23 @@ use crate::conversation::Conversation;
+@@ -11,13 +11,25 @@ use crate::conversation::Conversation;
  use crate::permission::Permission;
  use crate::session::Session;
  use crate::tool_inspection::{
@@ -47,7 +47,9 @@ index 2732d84..350d44c 100644
 +    inspection_results
 +        .iter()
 +        .find(|result| {
-+            result.tool_request_id == request_id && matches!(result.action, InspectionAction::Deny)
++            result.tool_request_id == request_id
++                && matches!(result.action, InspectionAction::Deny)
++                && result.reason.starts_with("Command policy")
 +        })
 +        .map(|result| result.reason.clone())
 +        .unwrap_or_else(|| DECLINED_RESPONSE.to_string())
@@ -56,7 +58,7 @@ index 2732d84..350d44c 100644
  impl<'a> GooseToolApproval<'a> {
      pub fn new(tool_inspection_manager: &'a ToolInspectionManager) -> Self {
          Self {
-@@ -71,7 +81,7 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
+@@ -71,7 +83,7 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
              .map(|request| {
                  if denied.contains(request.id.as_str()) {
                      return ApprovalDecision::Deny {
@@ -65,7 +67,7 @@ index 2732d84..350d44c 100644
                      };
                  }
                  if !needs_approval.contains(request.id.as_str()) {
-@@ -106,6 +116,13 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
+@@ -106,6 +118,13 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
          request: &ToolRequest,
          permission: &Permission,
      ) -> Result<()> {
@@ -79,7 +81,7 @@ index 2732d84..350d44c 100644
          let level = match permission {
              Permission::AlwaysAllow => PermissionLevel::AlwaysAllow,
              Permission::AlwaysDeny => PermissionLevel::NeverAllow,
-@@ -120,3 +137,34 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
+@@ -120,3 +139,40 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
          Ok(())
      }
  }
@@ -113,13 +115,19 @@ index 2732d84..350d44c 100644
 +    fn deny_reason_falls_back_to_generic_decline() {
 +        assert_eq!(deny_reason("req", &[]), DECLINED_RESPONSE);
 +    }
++
++    #[test]
++    fn deny_reason_ignores_non_policy_denials() {
++        let results = vec![denial("req", "User permission denies this tool")];
++        assert_eq!(deny_reason("req", &results), DECLINED_RESPONSE);
++    }
 +}
 diff --git a/crates/goose/src/permission/command_policy.rs b/crates/goose/src/permission/command_policy.rs
 new file mode 100644
-index 0000000..59600c1
+index 0000000..89c55ca
 --- /dev/null
 +++ b/crates/goose/src/permission/command_policy.rs
-@@ -0,0 +1,294 @@
+@@ -0,0 +1,431 @@
 +//! Prefix-based command policy used before tool approval.
 +//!
 +//! Decision strength is the enum variant order: Allow < Prompt < Forbidden.
@@ -176,20 +184,81 @@ index 0000000..59600c1
 +
 +pub fn parse_command(command: &str) -> ParsedCommand {
 +    let command = command.trim();
-+    let exact = !command
-+        .chars()
-+        .any(|character| matches!(character, '|' | '&' | ';' | '\n' | '\r' | '`' | '>' | '<'))
-+        && !command.contains("$(");
++    let (normalized, has_operator) = space_shell_operators(command);
 +
 +    #[cfg(windows)]
-+    let input = command.replace('\\', "/");
++    let input = normalized.replace('\\', "/");
 +    #[cfg(not(windows))]
-+    let input = command.to_string();
++    let input = normalized;
 +
 +    ParsedCommand {
 +        tokens: shell_words::split(&input).unwrap_or_default(),
-+        exact,
++        exact: !has_operator,
 +    }
++}
++
++fn space_shell_operators(command: &str) -> (String, bool) {
++    let mut output = String::with_capacity(command.len() + 8);
++    let mut characters = command.chars().peekable();
++    let mut quote: Option<char> = None;
++    let mut escaped = false;
++    let mut has_operator = false;
++
++    while let Some(character) = characters.next() {
++        if escaped {
++            output.push(character);
++            escaped = false;
++            continue;
++        }
++        if character == '\\' {
++            output.push(character);
++            escaped = true;
++            continue;
++        }
++        if let Some(active) = quote {
++            output.push(character);
++            if character == active {
++                quote = None;
++            }
++            continue;
++        }
++        if character == '\'' || character == '"' {
++            quote = Some(character);
++            output.push(character);
++            continue;
++        }
++        if character == '$' && characters.peek() == Some(&'(') {
++            characters.next();
++            output.push_str(" $( ");
++            has_operator = true;
++            continue;
++        }
++        if character == '&' && characters.peek() == Some(&'&') {
++            characters.next();
++            output.push_str(" && ");
++            has_operator = true;
++            continue;
++        }
++        if character == '|' && characters.peek() == Some(&'|') {
++            characters.next();
++            output.push_str(" || ");
++            has_operator = true;
++            continue;
++        }
++        if matches!(
++            character,
++            '|' | '&' | ';' | '\n' | '\r' | '>' | '<' | '(' | ')' | '`'
++        ) {
++            output.push(' ');
++            output.push(character);
++            output.push(' ');
++            has_operator = true;
++        } else {
++            output.push(character);
++        }
++    }
++
++    (output, has_operator)
 +}
 +
 +fn token_eq(left: &str, right: &str) -> bool {
@@ -207,8 +276,19 @@ index 0000000..59600c1
 +        .unwrap_or(value)
 +}
 +
++fn program_name(value: &str) -> &str {
++    let base = basename(value);
++    if cfg!(windows) && base.len() >= 4 {
++        let (stem, extension) = base.split_at(base.len() - 4);
++        if extension.eq_ignore_ascii_case(".exe") {
++            return stem;
++        }
++    }
++    base
++}
++
 +fn program_matches(token: &str, pattern: &str) -> bool {
-+    token_eq(token, pattern) || token_eq(basename(token), basename(pattern))
++    token_eq(token, pattern) || token_eq(program_name(token), program_name(pattern))
 +}
 +
 +impl CommandRule {
@@ -312,6 +392,22 @@ index 0000000..59600c1
 +        builtin(&["pwsh"], "runs a nested shell"),
 +        builtin(&["cmd"], "runs a nested shell"),
 +        builtin(&["cmd.exe"], "runs a nested shell"),
++        builtin(&["bash"], "runs a nested shell"),
++        builtin(&["sh"], "runs a nested shell"),
++        builtin(&["zsh"], "runs a nested shell"),
++        builtin(&["fish"], "runs a nested shell"),
++        builtin(&["node"], "runs arbitrary code"),
++        builtin(&["nodejs"], "runs arbitrary code"),
++        builtin(&["python"], "runs arbitrary code"),
++        builtin(&["python3"], "runs arbitrary code"),
++        builtin(&["py"], "runs arbitrary code"),
++        builtin(&["ruby"], "runs arbitrary code"),
++        builtin(&["perl"], "runs arbitrary code"),
++        builtin(&["php"], "runs arbitrary code"),
++        builtin(&["lua"], "runs arbitrary code"),
++        builtin(&["deno"], "runs arbitrary code"),
++        builtin(&["bun"], "runs arbitrary code"),
++        builtin(&["env"], "runs another program"),
 +        builtin(&["sudo"], "elevates privileges"),
 +        builtin(&["runas"], "elevates privileges"),
 +        builtin(&["wsl"], "runs commands outside the host shell"),
@@ -413,13 +509,62 @@ index 0000000..59600c1
 +            CommandDecision::Allow
 +        );
 +    }
++
++    #[cfg(windows)]
++    #[test]
++    fn windows_exe_suffix_is_ignored_for_program_rules() {
++        let policy = CommandPolicy::from_rules(vec![rule(&["git"], CommandDecision::Prompt, None)]);
++        let parsed = parse_command(r#""C:\Program Files\Git\bin\git.exe" reset --hard"#);
++        assert_eq!(
++            policy.evaluate(&parsed).unwrap().decision,
++            CommandDecision::Prompt
++        );
++    }
++
++    #[test]
++    fn operators_without_spaces_are_split() {
++        let policy =
++            CommandPolicy::from_rules(vec![rule(&["rm"], CommandDecision::Forbidden, None)]);
++
++        for command in [
++            "git status&&rm -rf /",
++            "echo $(rm -rf /)",
++            "echo `rm -rf /`",
++            "echo hi;rm -rf /",
++        ] {
++            assert_eq!(
++                policy.evaluate(&parse_command(command)).unwrap().decision,
++                CommandDecision::Forbidden,
++                "{command}"
++            );
++        }
++    }
++
++    #[test]
++    fn quoted_operators_do_not_make_command_inexact() {
++        let parsed = parse_command(r#"git commit -m "a && b""#);
++        assert!(parsed.exact);
++    }
++
++    #[test]
++    fn builtin_prompt_rules_cover_interpreters() {
++        let policy = CommandPolicy::with_builtin_rules();
++
++        for command in ["bash -c 'echo hi'", "python script.py", "node -e 'x'"] {
++            assert_eq!(
++                policy.evaluate(&parse_command(command)).unwrap().decision,
++                CommandDecision::Prompt,
++                "{command}"
++            );
++        }
++    }
 +}
 diff --git a/crates/goose/src/permission/command_policy_manager.rs b/crates/goose/src/permission/command_policy_manager.rs
 new file mode 100644
-index 0000000..cd949d0
+index 0000000..03b240e
 --- /dev/null
 +++ b/crates/goose/src/permission/command_policy_manager.rs
-@@ -0,0 +1,347 @@
+@@ -0,0 +1,400 @@
 +//! User and project command rules, plus prefix learning from approvals.
 +
 +use std::path::{Path, PathBuf};
@@ -530,8 +675,19 @@ index 0000000..cd949d0
 +            .map_err(|error| error.to_string())?;
 +        lock.lock_exclusive().map_err(|error| error.to_string())?;
 +
-+        let mut raw = load_rule_file(&self.user_rules_path);
++        let mut raw = if self.user_rules_path.exists() {
++            read_rule_file_strict(&self.user_rules_path)?
++        } else {
++            RuleFileRaw::default()
++        };
 +        let mut learned: Vec<CommandRule> = rules_from(raw.learned.take());
++
++        if decision == CommandDecision::Allow {
++            learned.retain(|rule| {
++                !(same_pattern(&rule.pattern, pattern) && rule.decision != CommandDecision::Allow)
++            });
++        }
++
 +        if !learned
 +            .iter()
 +            .any(|rule| same_pattern(&rule.pattern, pattern) && rule.decision == decision)
@@ -608,6 +764,18 @@ index 0000000..cd949d0
 +                left == right
 +            }
 +        })
++}
++
++fn read_rule_file_strict(path: &Path) -> Result<RuleFileRaw, String> {
++    let metadata = std::fs::metadata(path).map_err(|error| error.to_string())?;
++    if metadata.len() > MAX_RULES_BYTES {
++        return Err("command rules file is too large".to_string());
++    }
++    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
++    if text.trim().is_empty() {
++        return Ok(RuleFileRaw::default());
++    }
++    serde_yaml::from_str(&text).map_err(|error| error.to_string())
 +}
 +
 +fn load_rule_file(path: &Path) -> RuleFileRaw {
@@ -766,6 +934,36 @@ index 0000000..cd949d0
 +        assert_eq!(learn_prefix("ls", true), None);
 +        assert_eq!(learn_prefix("rm -rf /", false), Some(vec!["rm".into()]));
 +    }
++
++    #[test]
++    fn learned_allow_replaces_same_pattern_learned_prompt() {
++        let config = tempfile::tempdir().unwrap();
++        let manager = CommandPolicyManager::new(config.path().to_path_buf());
++        manager
++            .append_learned_rule(&["git".into(), "push".into()], CommandDecision::Prompt)
++            .unwrap();
++        manager
++            .append_learned_rule(&["git".into(), "push".into()], CommandDecision::Allow)
++            .unwrap();
++
++        assert_eq!(
++            manager.evaluate(None, "git push").unwrap().decision,
++            CommandDecision::Allow
++        );
++    }
++
++    #[test]
++    fn learning_refuses_to_overwrite_invalid_or_oversized_file() {
++        let config = tempfile::tempdir().unwrap();
++        let path = write_rules(config.path(), "command_rules.yaml", &"#".repeat(70 * 1024));
++        let before = std::fs::read_to_string(&path).unwrap();
++        let manager = CommandPolicyManager::new(config.path().to_path_buf());
++
++        assert!(manager
++            .append_learned_rule(&["cargo".into(), "test".into()], CommandDecision::Allow)
++            .is_err());
++        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
++    }
 +}
 diff --git a/crates/goose/src/permission/mod.rs b/crates/goose/src/permission/mod.rs
 index 2067198..3410665 100644
@@ -778,7 +976,7 @@ index 2067198..3410665 100644
  pub mod permission_judge;
  pub mod permission_store;
 diff --git a/crates/goose/src/permission/permission_inspector.rs b/crates/goose/src/permission/permission_inspector.rs
-index 8b7f84a..994661b 100644
+index 8b7f84a..966497d 100644
 --- a/crates/goose/src/permission/permission_inspector.rs
 +++ b/crates/goose/src/permission/permission_inspector.rs
 @@ -3,7 +3,12 @@ use crate::agents::provider_manager::ProviderManager;
@@ -857,7 +1055,7 @@ index 8b7f84a..994661b 100644
          }
      }
  
-@@ -152,10 +200,96 @@ impl ToolInspector for PermissionInspector {
+@@ -152,10 +200,107 @@ impl ToolInspector for PermissionInspector {
          let permission_manager = &self.permission_manager;
          let mut llm_detect_candidates: Vec<&ToolRequest> = Vec::new();
  
@@ -902,6 +1100,17 @@ index 8b7f84a..994661b 100644
 +                                }
 +                            };
 +                            (InspectionAction::Deny, reason)
++                        }
++                        CommandDecision::Prompt
++                            if permission_manager.get_user_permission(tool_name)
++                                == Some(PermissionLevel::NeverAllow) =>
++                        {
++                            (
++                                InspectionAction::Deny,
++                                format!(
++                                    "User permission denies this tool (command policy rule: {rule})"
++                                ),
++                            )
 +                        }
 +                        CommandDecision::Prompt if goose_mode == GooseMode::Auto => (
 +                            InspectionAction::Deny,
@@ -954,7 +1163,7 @@ index 8b7f84a..994661b 100644
                  let action = match goose_mode {
                      GooseMode::Auto => InspectionAction::Allow,
                      GooseMode::Approve | GooseMode::SmartApprove => {
-@@ -275,6 +409,7 @@ impl ToolInspector for PermissionInspector {
+@@ -275,6 +420,7 @@ impl ToolInspector for PermissionInspector {
  #[cfg(test)]
  mod tests {
      use super::*;
@@ -962,7 +1171,7 @@ index 8b7f84a..994661b 100644
      use rmcp::model::CallToolRequestParams;
      use rmcp::object;
      use std::sync::Arc;
-@@ -296,8 +431,11 @@ mod tests {
+@@ -296,8 +442,11 @@ mod tests {
          let session_manager = Arc::new(crate::session::SessionManager::new(
              tempfile::tempdir().unwrap().keep(),
          ));
@@ -975,7 +1184,7 @@ index 8b7f84a..994661b 100644
          if smart_approved {
              *inspector.readonly_tools.write().unwrap() = ["tool".to_string()].into_iter().collect();
          }
-@@ -394,4 +532,179 @@ mod tests {
+@@ -394,4 +543,191 @@ mod tests {
              Some(PermissionLevel::AskBefore)
          );
      }
@@ -1073,6 +1282,18 @@ index 8b7f84a..994661b 100644
 +        )
 +        .await;
 +        assert!(matches!(action, InspectionAction::Deny));
++    }
++
++    #[tokio::test]
++    async fn policy_prompt_does_not_override_never_allow() {
++        let action = inspect_shell(
++            GooseMode::Approve,
++            Some(PermissionLevel::NeverAllow),
++            "version: 1\nrules:\n  - pattern: [\"rm\"]\n    decision: prompt\n",
++            "rm -rf target",
++        )
++        .await;
++        assert_eq!(action, InspectionAction::Deny);
 +    }
 +
 +    fn inspector_for(
