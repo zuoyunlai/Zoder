@@ -7,6 +7,7 @@ export interface PermissionDialogProps {
     options: PermissionOption[];
     kind?: string;
     details?: string;
+    description?: string;
   };
   onAllow: (optionId: string) => void;
   onReject: () => void;
@@ -52,6 +53,11 @@ export function PermissionDialog({
         <p className="mt-2 break-words text-sm text-muted-foreground">
           {permission.title}
         </p>
+        {permission.description ? (
+          <p className="mt-2 rounded-md bg-muted px-3 py-2 text-sm text-foreground">
+            {permission.description}
+          </p>
+        ) : null}
         {permission.details ? (
           <pre className="mt-3 max-h-40 overflow-auto rounded-md border border-border bg-background p-2 font-mono text-xs whitespace-pre-wrap">
             {permission.details}

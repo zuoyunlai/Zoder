@@ -37,6 +37,15 @@ class PermissionConnection implements AcpConnection {
         title: "rm -rf temp",
         kind: "execute",
         rawInput: { command: "rm -rf temp" },
+        content: [
+          {
+            type: "content",
+            content: {
+              type: "text",
+              text: "Command policy: shared state (rule: git push)",
+            },
+          },
+        ],
       },
       options: [
         { optionId: "allow_once", name: "允许一次", kind: "allow_once" },
@@ -86,6 +95,7 @@ describe("permission flow", () => {
       title: "rm -rf temp",
       kind: "execute",
       details: expect.stringContaining("rm -rf temp"),
+      description: "Command policy: shared state (rule: git push)",
       options: [
         { optionId: "allow_once", kind: "allow_once" },
         { optionId: "reject_once", kind: "reject_once" },

@@ -6,6 +6,7 @@ const permission = {
   title: "shell · rm -rf temp",
   kind: "execute",
   details: '{\n  "command": "rm -rf temp"\n}',
+  description: "Command policy: shared state (rule: git push)",
   options: [
     { optionId: "allow_once", name: "允许一次", kind: "allow_once" as const },
     { optionId: "reject_once", name: "拒绝", kind: "reject_once" as const },
@@ -55,6 +56,9 @@ describe("PermissionDialog", () => {
 
     expect(screen.getByText("execute")).toBeInTheDocument();
     expect(screen.getByText(/"command"/)).toBeInTheDocument();
+    expect(
+      screen.getByText("Command policy: shared state (rule: git push)"),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "允许一次" })).toHaveFocus();
   });
 });

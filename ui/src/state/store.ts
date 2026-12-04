@@ -36,6 +36,7 @@ export interface AppState {
     options: PermissionOption[];
     kind?: string;
     details?: string;
+    description?: string;
   } | null;
   init(): Promise<void>;
   newSession(): Promise<void>;
@@ -67,6 +68,24 @@ function formatDetails(value: unknown): string | undefined {
   } catch {
     return String(value).slice(0, 2000);
   }
+}
+
+function textFromToolCallContent(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return undefined;
+  const text = content
+    .map((block) => {
+      if (!block || typeof block !== "object") return "";
+      const entry = block as { type?: unknown; content?: unknown };
+      if (entry.type !== "content") return "";
+      if (!entry.content || typeof entry.content !== "object") return "";
+      const inner = entry.content as { type?: unknown; text?: unknown };
+      return inner.type === "text" && typeof inner.text === "string"
+        ? inner.text
+        : "";
+    })
+    .join("")
+    .trim();
+  return text || undefined;
 }
 
 function configOptionsFrom(response: unknown): unknown | null {
@@ -119,6 +138,9 @@ function createState(
             options: first.request.options,
             kind: first.request.toolCall?.kind ?? undefined,
             details: formatDetails(first.request.toolCall?.rawInput),
+            description: textFromToolCallContent(
+              first.request.toolCall?.content,
+            ),
           }
         : null,
     });
