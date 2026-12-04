@@ -67,6 +67,8 @@ export interface AcpConnection {
   runScheduleNow?: (scheduleId: string) => Promise<RunScheduleResult>;
   listRecipes?: () => Promise<RecipeEntry[]>;
   saveRecipe?: (recipe: RecipeDefinition, id?: string) => Promise<{ id: string }>;
+  decodeRecipe?: (deeplink: string) => Promise<RecipeDefinition>;
+  parseRecipe?: (content: string) => Promise<RecipeDefinition>;
   deleteRecipe?: (id: string) => Promise<unknown>;
   listExtensions?: () => Promise<ExtensionList>;
   setExtensionEnabled?: (
@@ -265,6 +267,20 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         ...(id ? { id } : {}),
       });
       return { id: response.id };
+    },
+    decodeRecipe: async (deeplink) => {
+      const response = await conn.request<
+        { recipe: RecipeDefinition },
+        Record<string, unknown>
+      >("_goose/unstable/recipes/decode", { deeplink });
+      return response.recipe;
+    },
+    parseRecipe: async (content) => {
+      const response = await conn.request<
+        { recipe: RecipeDefinition },
+        Record<string, unknown>
+      >("_goose/unstable/recipes/parse", { content });
+      return response.recipe;
     },
     deleteRecipe: (id) =>
       conn.request("_goose/unstable/recipes/delete", { id }),

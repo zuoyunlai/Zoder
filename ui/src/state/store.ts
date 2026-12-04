@@ -70,6 +70,8 @@ export interface AppState {
   runScheduleNow(id: string): Promise<RunScheduleResult>;
   listRecipes(): Promise<RecipeEntry[]>;
   saveRecipe(recipe: RecipeDefinition, id?: string): Promise<string>;
+  decodeRecipe(deeplink: string): Promise<RecipeDefinition>;
+  parseRecipe(content: string): Promise<RecipeDefinition>;
   deleteRecipe(id: string): Promise<void>;
   listExtensions(): Promise<ExtensionList>;
   setExtensionEnabled(configKey: string, enabled: boolean): Promise<void>;
@@ -553,6 +555,22 @@ function createState(
       }
       const saved = await conn.saveRecipe(recipe, id);
       return saved.id;
+    },
+
+    async decodeRecipe(deeplink) {
+      const conn = await ensureConnection();
+      if (!conn.decodeRecipe) {
+        throw new Error("当前后端不支持配方");
+      }
+      return conn.decodeRecipe(deeplink);
+    },
+
+    async parseRecipe(content) {
+      const conn = await ensureConnection();
+      if (!conn.parseRecipe) {
+        throw new Error("当前后端不支持配方");
+      }
+      return conn.parseRecipe(content);
     },
 
     async deleteRecipe(id) {

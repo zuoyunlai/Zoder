@@ -12,6 +12,8 @@ const { storeState } = vi.hoisted(() => ({
     listRecipes: vi.fn(),
     saveRecipe: vi.fn(),
     deleteRecipe: vi.fn(),
+    decodeRecipe: vi.fn(),
+    parseRecipe: vi.fn(),
     listExtensions: vi.fn(),
     configOptions: [] as unknown,
   },
@@ -47,6 +49,20 @@ const recipe = {
       temperature: 0.2,
     },
     extensions: [{ type: "platform", name: "developer" }],
+    response: {
+      json_schema: {
+        type: "object",
+        properties: { summary: { type: "string" } },
+      },
+    },
+    sub_recipes: [
+      {
+        name: "security",
+        path: "./security.yaml",
+        description: "安全扫描",
+        sequential_when_repeated: true,
+      },
+    ],
   },
   file_path: "C:\\recipes\\code-review.yaml",
   last_modified: "2026-12-04T00:00:00Z",
@@ -70,6 +86,8 @@ describe("RecipeSettings", () => {
     storeState.listRecipes.mockReset();
     storeState.saveRecipe.mockReset();
     storeState.deleteRecipe.mockReset();
+    storeState.decodeRecipe.mockReset();
+    storeState.parseRecipe.mockReset();
     storeState.listExtensions.mockReset();
     storeState.listRecipes.mockResolvedValue([recipe]);
     storeState.saveRecipe.mockResolvedValue("code-review");
@@ -224,6 +242,87 @@ describe("RecipeSettings", () => {
           ],
         }),
         undefined,
+      ),
+    );
+  });
+
+  it("imports a recipe from pasted content", async () => {
+    const imported = {
+      version: "1.0.0",
+      title: "导入的配方",
+      description: "从文件导入",
+      instructions: "执行导入的指令",
+    };
+    storeState.parseRecipe.mockResolvedValue(imported);
+    render(<RecipeSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "导入配方" }));
+    fireEvent.change(screen.getByLabelText("配方文件内容"), {
+      target: { value: "title: 导入的配方" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "导入" }));
+
+    await waitFor(() =>
+      expect(storeState.parseRecipe).toHaveBeenCalledWith(
+        "title: 导入的配方",
+      ),
+    );
+    expect(storeState.saveRecipe).toHaveBeenCalledWith(imported);
+    expect(await screen.findByText("配方已导入")).toBeInTheDocument();
+  });
+
+  it("saves the response JSON schema", async () => {
+    render(<RecipeSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑 代码审查" }));
+    fireEvent.click(screen.getByRole("button", { name: "打开编辑器" }));
+    const schema = screen.getByLabelText("响应 JSON Schema") as HTMLTextAreaElement;
+    expect(schema.value).toContain("summary");
+
+    fireEvent.change(schema, {
+      target: { value: '{"type":"array"}' },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存配方" }));
+
+    await waitFor(() =>
+      expect(storeState.saveRecipe).toHaveBeenCalledWith(
+        expect.objectContaining({
+          response: { json_schema: { type: "array" } },
+        }),
+        "code-review",
+      ),
+    );
+  });
+
+  it("adds an existing sub-recipe", async () => {
+    render(<RecipeSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑 代码审查" }));
+    fireEvent.click(screen.getByRole("button", { name: "添加已有" }));
+    fireEvent.change(screen.getByLabelText("子配方名称"), {
+      target: { value: "lint" },
+    });
+    fireEvent.change(screen.getByLabelText("子配方路径"), {
+      target: { value: "./lint.yaml" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存配方" }));
+
+    await waitFor(() =>
+      expect(storeState.saveRecipe).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sub_recipes: expect.arrayContaining([
+            expect.objectContaining({
+              name: "lint",
+              path: "./lint.yaml",
+            }),
+            expect.objectContaining({ name: "security" }),
+          ]),
+        }),
+        "code-review",
       ),
     );
   });

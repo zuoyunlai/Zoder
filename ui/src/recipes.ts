@@ -35,6 +35,18 @@ export interface RecipeExtension {
   [key: string]: unknown;
 }
 
+export interface RecipeResponse {
+  json_schema: unknown;
+}
+
+export interface SubRecipe {
+  name: string;
+  path: string;
+  description?: string | null;
+  values?: Record<string, string> | null;
+  sequential_when_repeated?: boolean;
+}
+
 export interface RecipeDefinition {
   version: string;
   title: string;
@@ -46,8 +58,8 @@ export interface RecipeDefinition {
   extensions?: RecipeExtension[] | null;
   settings?: RecipeSettings | null;
   author?: { contact?: string | null; metadata?: string | null } | null;
-  response?: { json_schema: unknown } | null;
-  sub_recipes?: unknown[] | null;
+  response?: RecipeResponse | null;
+  sub_recipes?: SubRecipe[] | null;
   retry?: unknown | null;
 }
 

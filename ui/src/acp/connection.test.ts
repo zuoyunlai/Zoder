@@ -303,6 +303,42 @@ describe("connectAcp", () => {
     await pending;
   });
 
+  it("parses recipe content and decodes deeplinks", async () => {
+    const { connection, socket } = await connect();
+
+    const parsed = connection.parseRecipe?.("title: imported");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const parseFrame = socket.lastFrame();
+
+    expect(parseFrame.method).toBe("_goose/unstable/recipes/parse");
+    expect(parseFrame.params).toEqual({ content: "title: imported" });
+    socket.respond(parseFrame, {
+      recipe: {
+        version: "1.0.0",
+        title: "imported",
+        description: "",
+      },
+    });
+    await expect(parsed).resolves.toMatchObject({ title: "imported" });
+
+    const decoded = connection.decodeRecipe?.("goose://recipe?config=abc");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const decodeFrame = socket.lastFrame();
+
+    expect(decodeFrame.method).toBe("_goose/unstable/recipes/decode");
+    expect(decodeFrame.params).toEqual({
+      deeplink: "goose://recipe?config=abc",
+    });
+    socket.respond(decodeFrame, {
+      recipe: {
+        version: "1.0.0",
+        title: "linked",
+        description: "",
+      },
+    });
+    await expect(decoded).resolves.toMatchObject({ title: "linked" });
+  });
+
   it("starts a session from a recipe id", async () => {
     const { connection, socket } = await connect();
 
