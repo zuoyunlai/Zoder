@@ -12,7 +12,7 @@ import { connectAcp } from "../acp/connection";
 import { applyUpdate, type TranscriptItem } from "../acp/transcript";
 import { resolveBootstrap, type Bootstrap } from "../bootstrap";
 import { loadLastProvider, saveLastProvider } from "../providers";
-import { loadWorkspace, normalizeWorkspacePath, saveWorkspace } from "../workspace";
+import { loadWorkspace, saveWorkspace } from "../workspace";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
@@ -234,12 +234,7 @@ function createState(
     try {
       if (conn.listAllSessions) {
         const result = (await conn.listAllSessions()) as ListSessionsResponse;
-        const workspace = normalizeWorkspacePath(get().workspace);
-        set({
-          sessions: (result.sessions ?? []).filter(
-            (session) => normalizeWorkspacePath(session.cwd) === workspace,
-          ),
-        });
+        set({ sessions: result.sessions ?? [] });
       } else {
         const result = (await conn.listSessions(
           get().workspace,

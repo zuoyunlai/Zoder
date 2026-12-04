@@ -4,18 +4,25 @@ import type { SessionInfo } from "@agentclientprotocol/sdk";
 import { ChatPane } from "./components/ChatPane";
 import { ConnectionBanner } from "./components/ConnectionBanner";
 import { FilePreview } from "./components/FilePreview";
+import { NewProjectDialog } from "./components/NewProjectDialog";
 import { PermissionDialog } from "./components/PermissionDialog";
 import { SessionList } from "./components/SessionList";
 import { SessionRenameDialog } from "./components/SessionRenameDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { StatusBar } from "./components/StatusBar";
 import { ThemeImportDialog } from "./components/ThemeImportDialog";
-import { WorkspaceBar } from "./components/WorkspaceBar";
-import { WorkspaceDialog } from "./components/WorkspaceDialog";
 import { WorkspaceTree } from "./components/WorkspaceTree";
 import { PROVIDERS } from "./providers";
+import {
+  createProject,
+  loadProjects,
+  projectForPath,
+  saveProjects,
+  type Project,
+} from "./projects";
 import { restoreTheme } from "./theme/restore";
 import type { DirEntry } from "./workspace";
+import { normalizeWorkspacePath, workspaceName } from "./workspace";
 import { useAppStore } from "./state/store";
 
 interface ModeState {
@@ -108,15 +115,21 @@ export default function App() {
 
   const [themeOpen, setThemeOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [workspaceDialogOpen, setWorkspaceDialogOpen] = useState(false);
-  const [workspaceDialogMode, setWorkspaceDialogMode] = useState<
-    "select" | "create"
-  >("select");
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [projects, setProjects] = useState<Project[]>(() => loadProjects());
   const [sidebarTab, setSidebarTab] = useState<"sessions" | "files">("sessions");
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<SessionInfo | null>(null);
+
+  useEffect(() => {
+    if (!workspace) return;
+    if (projectForPath(projects, workspace)) return;
+    const next = [...projects, createProject(workspace)];
+    setProjects(next);
+    saveProjects(next);
+  }, [workspace, projects]);
 
   const listDir = useCallback(
     async (relative: string) =>
@@ -134,6 +147,7 @@ export default function App() {
         catalogIds.has(option.value) ||
         option.value === providerState.currentValue,
     ) ?? [];
+  const activeProject = projectForPath(projects, workspace);
 
   useEffect(() => {
     restoreTheme(
@@ -173,11 +187,39 @@ export default function App() {
     };
   }, [selectedFile, workspace]);
 
-  async function applyWorkspace(path: string, create: boolean) {
-    const canonical = create
-      ? await invoke<string>("create_workspace", { path })
-      : await invoke<string>("validate_workspace", { path });
-    await setWorkspace(canonical);
+  function updateProjects(next: Project[]) {
+    setProjects(next);
+    saveProjects(next);
+  }
+
+  async function openSessionInProject(session: SessionInfo) {
+    const path = normalizeWorkspacePath(session.cwd);
+    await setWorkspace(path);
+    if (!projectForPath(projects, path)) {
+      updateProjects([...projects, createProject(path)]);
+    }
+    await openSession(session.sessionId);
+  }
+
+  async function startSessionInProject(project: Project) {
+    await setWorkspace(project.path);
+    await newSession();
+  }
+
+  async function submitNewProject(name: string, path: string) {
+    const canonical = await invoke<string>("create_workspace", { path });
+    const existing = projectForPath(projects, canonical);
+    const project = existing
+      ? { ...existing, name }
+      : createProject(canonical, name);
+    updateProjects(
+      existing
+        ? projects.map((item) =>
+            item.id === existing.id ? project : item,
+          )
+        : [...projects, project],
+    );
+    await setWorkspace(project.path);
     setSelectedFile(null);
   }
 
@@ -222,12 +264,15 @@ export default function App() {
           </div>
           {sidebarTab === "sessions" ? (
             <SessionList
+              projects={projects}
               sessions={sessions}
               currentId={currentId}
-              onOpen={(id) => void openSession(id)}
-              onNew={() => void newSession()}
+              activePath={workspace}
+              onOpen={(session) => void openSessionInProject(session)}
+              onNewSession={(project) => void startSessionInProject(project)}
               onRename={(session) => setRenameTarget(session)}
               onDelete={(session) => void confirmDelete(session)}
+              onNewProject={() => setNewProjectOpen(true)}
             />
           ) : isTauri() ? (
             <WorkspaceTree
@@ -243,26 +288,13 @@ export default function App() {
         </aside>
         <main className="flex min-h-0 flex-1 flex-col">
           <header className="flex items-center gap-2 border-b border-border px-3 py-2">
-            <WorkspaceBar
-              workspace={workspace}
-              disabled={!isTauri() || status === "streaming"}
-              onPick={() => {
-                setWorkspaceDialogMode("select");
-                setWorkspaceDialogOpen(true);
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => {
-                setWorkspaceDialogMode("create");
-                setWorkspaceDialogOpen(true);
-              }}
-              disabled={!isTauri() || status === "streaming"}
-              className="rounded-md border border-border px-2 py-1 text-xs disabled:opacity-50"
-              title="新建项目"
+            <span
+              className="max-w-48 truncate text-sm font-medium"
+              title={workspace}
             >
-              新建项目
-            </button>
+              {activeProject?.name ??
+                (workspaceName(workspace) || "未选择项目")}
+            </span>
             <div className="ml-auto flex items-center gap-2">
             {providerState?.currentValue ? (
               <select
@@ -386,12 +418,10 @@ export default function App() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
       />
-      <WorkspaceDialog
-        open={workspaceDialogOpen}
-        initialPath={workspaceDialogMode === "create" ? "" : workspace}
-        mode={workspaceDialogMode}
-        onClose={() => setWorkspaceDialogOpen(false)}
-        onSubmit={applyWorkspace}
+      <NewProjectDialog
+        open={newProjectOpen}
+        onClose={() => setNewProjectOpen(false)}
+        onSubmit={submitNewProject}
       />
       <SessionRenameDialog
         open={renameTarget !== null}

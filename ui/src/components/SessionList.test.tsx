@@ -1,71 +1,86 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
+import { createProject } from "../projects";
 import { SessionList } from "./SessionList";
 
+const one = createProject("C:\\work\\one", "One");
+const two = createProject("C:\\work\\two", "Two");
 const sessions = [
-  { sessionId: "s1", cwd: "C:\\", title: "One", updatedAt: "2026-12-03" },
-  { sessionId: "s2", cwd: "C:\\", title: "Two", updatedAt: "2026-12-02" },
+  { sessionId: "s1", cwd: "C:\\work\\one", title: "Alpha", updatedAt: "2026-12-03" },
+  { sessionId: "s2", cwd: "C:\\work\\two", title: "Beta", updatedAt: "2026-12-02" },
+  { sessionId: "s3", cwd: "C:\\extra", title: "Extra", updatedAt: "2026-12-01" },
 ] as SessionInfo[];
+
+function renderList(overrides: Partial<ComponentProps<typeof SessionList>> = {}) {
+  const props = {
+    projects: [one, two],
+    sessions,
+    currentId: null,
+    activePath: "C:\\work\\one",
+    onOpen: () => {},
+    onNewSession: () => {},
+    onRename: () => {},
+    onDelete: () => {},
+    onNewProject: () => {},
+    ...overrides,
+  };
+  return render(<SessionList {...props} />);
+}
 
 describe("SessionList", () => {
   afterEach(cleanup);
 
-  it("renders sessions and opens the clicked one", () => {
+  it("groups sessions by project and opens the clicked one", () => {
     const onOpen = vi.fn();
-    render(
-      <SessionList
-        sessions={sessions}
-        currentId="s1"
-        onOpen={onOpen}
-        onNew={() => {}}
-        onRename={() => {}}
-        onDelete={() => {}}
-      />,
-    );
+    renderList({ onOpen });
 
     expect(screen.getByText("One")).toBeInTheDocument();
     expect(screen.getByText("Two")).toBeInTheDocument();
+    expect(screen.getByText("Alpha")).toBeInTheDocument();
+    expect(screen.getByText("Beta")).toBeInTheDocument();
+    expect(screen.getByText("Extra")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Beta"));
+    expect(onOpen).toHaveBeenCalledWith(sessions[1]);
+  });
+
+  it("collapses a project group", () => {
+    renderList();
 
     fireEvent.click(screen.getByText("Two"));
-    expect(onOpen).toHaveBeenCalledWith("s2");
+    expect(screen.queryByText("Beta")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Two"));
+    expect(screen.getByText("Beta")).toBeInTheDocument();
+  });
+
+  it("starts a session in the chosen project or a new project", () => {
+    const onNewSession = vi.fn();
+    const onNewProject = vi.fn();
+    renderList({ onNewSession, onNewProject });
+
+    fireEvent.click(screen.getByRole("button", { name: "在 One 新建会话" }));
+    expect(onNewSession).toHaveBeenCalledWith(one);
+
+    fireEvent.click(screen.getByRole("button", { name: "新建项目" }));
+    expect(onNewProject).toHaveBeenCalled();
   });
 
   it("offers rename and delete actions", () => {
     const onRename = vi.fn();
     const onDelete = vi.fn();
-    render(
-      <SessionList
-        sessions={sessions}
-        currentId={null}
-        onOpen={() => {}}
-        onNew={() => {}}
-        onRename={onRename}
-        onDelete={onDelete}
-      />,
-    );
+    renderList({ onRename, onDelete });
 
-    fireEvent.click(screen.getByRole("button", { name: "重命名 One" }));
+    fireEvent.click(screen.getByRole("button", { name: "重命名 Alpha" }));
     expect(onRename).toHaveBeenCalledWith(sessions[0]);
 
-    fireEvent.click(screen.getByRole("button", { name: "删除 One" }));
+    fireEvent.click(screen.getByRole("button", { name: "删除 Alpha" }));
     expect(onDelete).toHaveBeenCalledWith(sessions[0]);
   });
 
-  it("starts a new session from the toolbar", () => {
-    const onNew = vi.fn();
-    render(
-      <SessionList
-        sessions={sessions}
-        currentId={null}
-        onOpen={() => {}}
-        onNew={onNew}
-        onRename={() => {}}
-        onDelete={() => {}}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "新建会话" }));
-    expect(onNew).toHaveBeenCalled();
+  it("shows an empty state without projects", () => {
+    renderList({ projects: [], sessions: [] });
+    expect(screen.getByText(/还没有项目/)).toBeInTheDocument();
   });
 });

@@ -1,13 +1,26 @@
+import { useState } from "react";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
-import { workspaceName } from "../workspace";
+import { createProject, type Project } from "../projects";
+import { normalizeWorkspacePath, workspaceName } from "../workspace";
 
 export interface SessionListProps {
+  projects: Project[];
   sessions: SessionInfo[];
   currentId: string | null;
-  onOpen: (id: string) => void;
-  onNew: () => void;
+  activePath: string;
+  onOpen: (session: SessionInfo) => void;
+  onNewSession: (project: Project) => void;
   onRename: (session: SessionInfo) => void;
   onDelete: (session: SessionInfo) => void;
+  onNewProject: () => void;
+}
+
+interface SessionGroup {
+  key: string;
+  name: string;
+  path: string;
+  project: Project | null;
+  sessions: SessionInfo[];
 }
 
 function formatTime(value?: string | null): string {
@@ -48,75 +61,201 @@ function TrashIcon() {
   );
 }
 
+function Chevron({ open }: { open: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+      className={`h-3 w-3 shrink-0 text-muted-foreground transition-transform ${
+        open ? "rotate-90" : ""
+      }`}
+      fill="currentColor"
+    >
+      <path d="M5 3l7 5-7 5V3z" />
+    </svg>
+  );
+}
+
 export function SessionList({
+  projects,
   sessions,
   currentId,
+  activePath,
   onOpen,
-  onNew,
+  onNewSession,
   onRename,
   onDelete,
+  onNewProject,
 }: SessionListProps) {
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const normalizedActive = normalizeWorkspacePath(activePath);
+
+  const groups: SessionGroup[] = projects.map((project) => ({
+    key: project.id,
+    name: project.name,
+    path: normalizeWorkspacePath(project.path),
+    project,
+    sessions: [],
+  }));
+  const byPath = new Map<string, SessionGroup>(
+    groups.map((group) => [group.path, group]),
+  );
+  const extra: SessionGroup[] = [];
+  for (const session of sessions) {
+    const path = normalizeWorkspacePath(session.cwd);
+    let group = byPath.get(path);
+    if (!group) {
+      group = {
+        key: `path:${path}`,
+        name: workspaceName(path),
+        path,
+        project: null,
+        sessions: [],
+      };
+      byPath.set(path, group);
+      extra.push(group);
+    }
+    group.sessions.push(session);
+  }
+  const allGroups = [...groups, ...extra];
+  const activeGroup =
+    allGroups.find((group) => group.path === normalizedActive) ?? allGroups[0];
+
+  function toggle(key: string) {
+    setCollapsed((previous) => {
+      const next = new Set(previous);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="p-3">
+      <div className="flex gap-2 p-3">
         <button
           type="button"
-          onClick={onNew}
-          className="w-full rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
+          onClick={() => {
+            if (activeGroup) {
+              onNewSession(activeGroup.project ?? createProject(activeGroup.path));
+            }
+          }}
+          disabled={!activeGroup}
+          className="flex-1 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
         >
           新建会话
         </button>
+        <button
+          type="button"
+          onClick={onNewProject}
+          className="rounded-md border border-border px-3 py-2 text-sm"
+        >
+          新建项目
+        </button>
       </div>
+
       <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {sessions.map((session) => {
-          const title = session.title ?? session.sessionId;
-          const time = formatTime(session.updatedAt);
-          const meta = [workspaceName(session.cwd), time]
-            .filter(Boolean)
-            .join(" · ");
+        {allGroups.length === 0 ? (
+          <li className="px-3 py-6 text-center text-xs text-muted-foreground">
+            还没有项目，点击“新建项目”开始
+          </li>
+        ) : null}
+        {allGroups.map((group) => {
+          const isActive = group.path === normalizedActive;
+          const isOpen = !collapsed.has(group.key);
           return (
-            <li key={session.sessionId} className="mb-1">
+            <li key={group.key} className="mb-2">
               <div
                 className={`flex items-center rounded-md ${
-                  currentId === session.sessionId
-                    ? "bg-accent text-accent-foreground"
-                    : "hover:bg-muted"
+                  isActive ? "bg-accent/60" : ""
                 }`}
               >
                 <button
                   type="button"
-                  onClick={() => onOpen(session.sessionId)}
-                  className="min-w-0 flex-1 px-3 py-2 text-left text-sm"
+                  onClick={() => toggle(group.key)}
+                  aria-expanded={isOpen}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1.5 text-left text-sm font-medium"
                 >
-                  <span className="block truncate">{title}</span>
-                  <span
-                    className="mt-0.5 block truncate text-xs text-muted-foreground"
-                    title={session.cwd}
-                  >
-                    {meta}
+                  <Chevron open={isOpen} />
+                  <span className="truncate">{group.name}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {group.sessions.length}
                   </span>
                 </button>
-                <span className="flex shrink-0 items-center gap-1 pr-2">
-                  <button
-                    type="button"
-                    aria-label={`重命名 ${title}`}
-                    title="重命名"
-                    onClick={() => onRename(session)}
-                    className="rounded p-1 text-muted-foreground hover:text-foreground"
-                  >
-                    <EditIcon />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`删除 ${title}`}
-                    title="删除"
-                    onClick={() => onDelete(session)}
-                    className="rounded p-1 text-muted-foreground hover:text-destructive"
-                  >
-                    <TrashIcon />
-                  </button>
-                </span>
+                <button
+                  type="button"
+                  aria-label={`在 ${group.name} 新建会话`}
+                  title="在此项目新建会话"
+                  onClick={() =>
+                    onNewSession(group.project ?? createProject(group.path))
+                  }
+                  className="shrink-0 rounded px-2 py-1 text-muted-foreground hover:text-foreground"
+                >
+                  +
+                </button>
               </div>
+
+              {isOpen ? (
+                group.sessions.length === 0 ? (
+                  <p className="px-5 py-1 text-xs text-muted-foreground">
+                    尚无会话
+                  </p>
+                ) : (
+                  <ul className="mt-1">
+                    {group.sessions.map((session) => {
+                      const title = session.title ?? session.sessionId;
+                      const time = formatTime(session.updatedAt);
+                      return (
+                        <li key={session.sessionId} className="mb-1">
+                          <div
+                            className={`ml-2 flex items-center rounded-md ${
+                              currentId === session.sessionId
+                                ? "bg-accent text-accent-foreground"
+                                : "hover:bg-muted"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onOpen(session)}
+                              className="min-w-0 flex-1 px-3 py-1.5 text-left text-sm"
+                            >
+                              <span className="block truncate">{title}</span>
+                              {time ? (
+                                <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                                  {time}
+                                </span>
+                              ) : null}
+                            </button>
+                            <span className="flex shrink-0 items-center gap-1 pr-2">
+                              <button
+                                type="button"
+                                aria-label={`重命名 ${title}`}
+                                title="重命名"
+                                onClick={() => onRename(session)}
+                                className="rounded p-1 text-muted-foreground hover:text-foreground"
+                              >
+                                <EditIcon />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`删除 ${title}`}
+                                title="删除"
+                                onClick={() => onDelete(session)}
+                                className="rounded p-1 text-muted-foreground hover:text-destructive"
+                              >
+                                <TrashIcon />
+                              </button>
+                            </span>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )
+              ) : null}
             </li>
           );
         })}

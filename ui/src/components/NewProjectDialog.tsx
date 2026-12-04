@@ -1,46 +1,47 @@
 import { useEffect, useRef, useState } from "react";
+import { workspaceName } from "../workspace";
 
-export interface WorkspaceDialogProps {
+export interface NewProjectDialogProps {
   open: boolean;
-  initialPath: string;
-  mode?: "select" | "create";
   onClose: () => void;
-  onSubmit: (path: string, create: boolean) => Promise<void>;
+  onSubmit: (name: string, path: string) => Promise<void>;
 }
 
-export function WorkspaceDialog({
+export function NewProjectDialog({
   open,
-  initialPath,
-  mode = "select",
   onClose,
   onSubmit,
-}: WorkspaceDialogProps) {
-  const [path, setPath] = useState(initialPath);
+}: NewProjectDialogProps) {
+  const [name, setName] = useState("");
+  const [path, setPath] = useState("");
+  const [nameEdited, setNameEdited] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const create = mode === "create";
+  const nameRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    setPath(initialPath);
+    setName("");
+    setPath("");
+    setNameEdited(false);
     setError(null);
     setBusy(false);
-    inputRef.current?.focus();
-  }, [open, initialPath]);
+    nameRef.current?.focus();
+  }, [open]);
 
   if (!open) return null;
 
   async function submit() {
-    const value = path.trim();
-    if (!value) {
-      setError("请输入工作区路径");
+    const trimmedPath = path.trim();
+    const trimmedName = name.trim() || workspaceName(trimmedPath);
+    if (!trimmedPath) {
+      setError("请输入项目目录");
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      await onSubmit(value, create);
+      await onSubmit(trimmedName, trimmedPath);
       onClose();
     } catch (submitError) {
       setError(
@@ -56,42 +57,66 @@ export function WorkspaceDialog({
       <section
         role="dialog"
         aria-modal="true"
-        aria-labelledby="workspace-dialog-title"
+        aria-labelledby="new-project-title"
         onKeyDown={(event) => {
           if (event.key === "Escape") onClose();
         }}
         className="w-full max-w-md rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xl"
       >
-        <h2 id="workspace-dialog-title" className="text-lg font-semibold">
-          {create ? "新建项目" : "选择项目"}
+        <h2 id="new-project-title" className="text-lg font-semibold">
+          新建项目
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          {create
-            ? "输入要创建的项目目录路径，不存在时会自动创建。"
-            : "输入工作区目录的完整路径。"}
+          为项目起一个名称，并选择或输入项目目录；目录不存在时会自动创建。
         </p>
+
         <label
-          htmlFor="workspace-path"
+          htmlFor="project-name"
           className="mt-4 block text-sm font-medium"
         >
-          工作区路径
+          项目名称
         </label>
         <input
-          id="workspace-path"
-          ref={inputRef}
+          id="project-name"
+          ref={nameRef}
+          value={name}
+          onChange={(event) => {
+            setName(event.target.value);
+            setNameEdited(true);
+          }}
+          placeholder="我的应用"
+          className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
+        />
+
+        <label
+          htmlFor="project-path"
+          className="mt-4 block text-sm font-medium"
+        >
+          项目目录
+        </label>
+        <input
+          id="project-path"
           value={path}
-          onChange={(event) => setPath(event.target.value)}
+          onChange={(event) => {
+            const value = event.target.value;
+            setPath(value);
+            if (!nameEdited && value.trim()) {
+              setName(workspaceName(value.trim()));
+            }
+          }}
           onKeyDown={(event) => {
             if (event.key === "Enter") void submit();
           }}
-          placeholder="例如 G:\rustcode"
+          placeholder="例如 G:\projects\my-app"
           className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
         />
+
         {error ? (
           <p role="alert" className="mt-2 text-sm text-destructive">
             {error}
           </p>
         ) : null}
+
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
@@ -107,7 +132,7 @@ export function WorkspaceDialog({
             disabled={busy}
             className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
           >
-            {busy ? (create ? "创建中…" : "检查中…") : create ? "创建" : "确定"}
+            {busy ? "创建中…" : "创建项目"}
           </button>
         </div>
       </section>
