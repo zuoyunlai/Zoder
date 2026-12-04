@@ -2,6 +2,20 @@
 
 本目录保存针对 `aaif-goose/goose` tag `v1.61.1`（commit `66a0e6c`）的补丁。
 
+## 补丁一览
+
+| 编号 | 内容 |
+|------|------|
+| 0001 | Windows PowerShell/cmd UTF-8 编码预置 |
+| 0002 | write/edit 工具向 ACP 回传结构化 diff |
+| 0003 | 工具参数 JSON 修复（尾逗号、弯引号、外层引号） |
+| 0004 | 按模型能力画像注入可靠性提示，连续解析失败升级为纯文本 |
+| 0005 | 允许 Tauri WebView 的 `http://tauri.localhost` Origin 连接 ACP |
+| 0006 | 命令级审批策略（allow / prompt / forbidden）与审批学习 |
+| 0007 | 声明式 provider 的超时、重试与退避参数 |
+| 0008 | 客户端断线时保留待审批请求，重连后重放 |
+| 0009 | 加载 Claude Code `settings.json` 的 command hooks |
+
 ## 使用
 
 ```powershell
@@ -20,6 +34,18 @@ powershell -File scripts/build-goose.ps1
 ```powershell
 powershell -File scripts/build-goose.ps1 -SkipBuild -SkipCopy
 ```
+
+## 验证补丁集
+
+先用 `-SkipBuild -SkipCopy` 从干净 tag 依次应用全部补丁，再运行定向测试：
+
+```powershell
+powershell -File scripts/build-goose.ps1 -SkipBuild -SkipCopy
+powershell -File scripts/test-goose-patches.ps1
+```
+
+测试脚本覆盖：JSON 修复、PowerShell UTF-8、edit diff、ACP diff 转换、能力画像、
+解析失败升级、Tauri Origin、命令策略、provider 可靠性、审批重放与 Claude hooks。
 
 ## 添加补丁
 

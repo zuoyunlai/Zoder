@@ -46,6 +46,18 @@ try {
 
     & $Cargo test -p goose --lib -- permission::permission_inspector
     if ($LASTEXITCODE -ne 0) { throw "command policy inspector tests failed" }
+
+    & $Cargo test -p oi-kit-providers --lib -- declarative_retry_config_is_applied
+    if ($LASTEXITCODE -ne 0) { throw "provider reliability tests failed" }
+
+    & $Cargo test -p goose --lib -- disconnected_permission_request_is_left_pending
+    if ($LASTEXITCODE -ne 0) { throw "pending approval replay tests failed" }
+
+    & $Cargo test -p goose --lib -- claude_settings_hooks
+    if ($LASTEXITCODE -ne 0) { throw "Claude settings hooks tests failed" }
+
+    & $Cargo test -p goose --lib -- merges_project_and_local_claude_settings
+    if ($LASTEXITCODE -ne 0) { throw "Claude settings merge tests failed" }
 }
 finally {
     Pop-Location

@@ -1,7 +1,7 @@
 # M2 Phase B 评测记录
 
 - 日期：2026-12-04
-- Fork：内置智能体后端 `v1.61.1` + `patches/goose/0001..0005`（0004 含能力画像与命令规则两份）
+- Fork：内置智能体后端 `v1.61.1` + `patches/goose/0001..0009`
 - Sidecar：精简 features `acp-http,rustls-tls,system-keyring,bundled-mcp`
 - 运行方式：`scripts/run-provider-matrix.ps1`，隔离 APPDATA，`GOOSE_SHELL=powershell`
 
@@ -49,4 +49,5 @@ DeepSeek 三项均一次通过：read 正确总结中文 README；edit 将 `a - 
 - 新增单元测试：`oi-kit-provider-types` 的 `json::tests` 20 个通过（含 trailing comma、字符串内逗号保留、弯引号）。
 - `0004-capability-fallback.patch`：能力画像与连续解析失败升级，见 `m2-capability.md`。
 - `0005-acp-tauri-origin.patch`：允许 Tauri WebView 的 `http://tauri.localhost` Origin 连接 ACP WebSocket（standalone release 必需）。
+- 后续补丁：`0006` 命令策略、`0007` provider 可靠性、`0008` 审批重放、`0009` Claude hooks，详见 `patches/goose/README.md`。
 - 能力画像（原生/并行工具、思考字段、严格 JSON）与按模型降级已在 `0004` 实现；真实模型行为对比目前覆盖 DeepSeek 与 MiniMax-M4。
