@@ -13,7 +13,11 @@ interface ModelRow {
   contextLimit: string;
 }
 
-export function ModelSettings() {
+export interface ModelSettingsProps {
+  onOpenAccount?: () => void;
+}
+
+export function ModelSettings({ onOpenAccount }: ModelSettingsProps) {
   const [provider, setProvider] = useState(PROVIDERS[0].shortName);
   const [rows, setRows] = useState<ModelRow[]>([]);
   const [loading, setLoading] = useState(false);
@@ -116,8 +120,17 @@ export function ModelSettings() {
         </h3>
         <p className="mt-1 text-xs text-muted-foreground">
           选择 Provider 后编辑其可用模型；模型名称必须与平台 API
-          一致，保存后重启应用生效。
+          一致，保存后重启应用生效。API Key 请在“账号与密钥”中配置。
         </p>
+        {onOpenAccount ? (
+          <button
+            type="button"
+            onClick={onOpenAccount}
+            className="mt-2 rounded-md border border-border px-3 py-1.5 text-xs"
+          >
+            去配置 API Key
+          </button>
+        ) : null}
       </div>
 
       <label

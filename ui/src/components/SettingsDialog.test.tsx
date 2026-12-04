@@ -16,6 +16,9 @@ describe("SettingsDialog provider keys", () => {
       if (command === "has_provider_key") {
         return Promise.resolve(args?.provider === "deepseek");
       }
+      if (command === "list_provider_models") {
+        return Promise.resolve([]);
+      }
       return Promise.resolve(undefined);
     });
   });
@@ -75,6 +78,11 @@ describe("SettingsDialog provider keys", () => {
 
   it("switches between settings sections", async () => {
     render(<SettingsDialog open onClose={() => {}} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "模型" }));
+    expect(screen.getByText("模型列表")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "去配置 API Key" }));
+    expect(screen.getByLabelText("API Key")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "MCP 服务器" }));
     expect(
