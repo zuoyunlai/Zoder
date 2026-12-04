@@ -9,7 +9,7 @@ $OutputEncoding = [Console]::OutputEncoding
 
 $Root = Split-Path -Parent $PSScriptRoot
 $OutDir = [IO.Path]::GetFullPath((Join-Path $Root $OutDir))
-$Goose = Join-Path $Root 'apps\desktop\src-tauri\binaries\goose-x86_64-pc-windows-msvc.exe'
+$Goose = Join-Path $Root 'apps\desktop\src-tauri\binaries\rustcode-engine-x86_64-pc-windows-msvc.exe'
 $IsolatedAppData = Join-Path $env:LOCALAPPDATA 'RustCode\goose-home'
 $TaskDir = Join-Path $Root '.build\eval-tasks'
 

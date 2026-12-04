@@ -24,7 +24,7 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/icon.ico", "icons/icon.png"],
-    "externalBin": ["binaries/goose"],
+    "externalBin": ["binaries/rustcode-engine"],
     "publisher": "RustCode",
     "copyright": "Copyright © 2026 RustCode",
     "category": "DeveloperTool",

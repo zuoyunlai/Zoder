@@ -1,7 +1,7 @@
 param(
     [switch]$SkipBuild,
     [switch]$SkipCopy,
-    [string]$Features = 'acp-http,rustls-tls,system-keyring,bundled-mcp'
+    [string]$Features = 'acp-http,rustls-tls,system-keyring,bundled-mcp,scheduler'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,7 +10,7 @@ $Root = Split-Path -Parent $PSScriptRoot
 $Tag = 'v1.61.1'
 $Clone = Join-Path $Root '.build\goose'
 $PatchDir = Join-Path $Root 'patches\goose'
-$Target = Join-Path $Root 'apps\desktop\src-tauri\binaries\goose-x86_64-pc-windows-msvc.exe'
+$Target = Join-Path $Root 'apps\desktop\src-tauri\binaries\rustcode-engine-x86_64-pc-windows-msvc.exe'
 
 $Cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
 if (-not (Test-Path $Cargo)) {

@@ -27,10 +27,10 @@ RustCode 是一个通过 ACP 接入内置智能体后端的桌面智能体。当
 
 ## 准备 sidecar
 
-Tauri 构建要求内置智能体后端二进制 `apps/desktop/src-tauri/binaries/goose-x86_64-pc-windows-msvc.exe` 存在（已 gitignore）。任选一种：
+Tauri 构建要求内置智能体后端二进制 `apps/desktop/src-tauri/binaries/rustcode-engine-x86_64-pc-windows-msvc.exe` 存在（已 gitignore）。任选一种：
 
 - 用 `powershell -File scripts/build-goose.ps1` 构建打过补丁的内置智能体后端（推荐，M2 起）；
-- 把 goose 1.61.1 的 `goose.exe` 复制到该路径；
+- 把 goose 1.61.1 的 `goose.exe` 复制并重命名为该路径；
 - 或开发时设置环境变量 `RUSTCODE_GOOSE_BIN` 指向内置智能体后端可执行文件。
 
 ### 构建打过补丁的内置智能体后端
@@ -65,6 +65,15 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 - 内置供应商的 Key 按厂商写入 Windows 凭据管理器（account 为 `deepseek`/`qwen`/`glm`/`kimi`/`doubao`/`minimax`）；自定义供应商使用其 ID 作为 account；
 - 可“添加模型供应商”创建任意 OpenAI 兼容服务（写入内置智能体后端配置目录的 `custom_providers/`），自定义供应商可删除并同时清除其 Key；内置供应商不可删除；
 - Key 与供应商配置保存后需重启应用，sidecar 才会注入对应环境变量。
+
+### 定时计划
+
+“设置” → “定时计划” 可创建按 CRON 执行的提示词任务：
+
+- 任务名称即调度 ID，支持中文；提示词在每次运行时发送给智能体；
+- 提供每小时、每天、每周等 CRON 预设，也可直接填写 5 段表达式；
+- 任务可暂停、恢复、立即运行或删除；调度只在应用运行期间生效；
+- 构建脚本已启用 `scheduler` feature，sidecar 以 `serve --enable-scheduler` 启动。
 
 ### 能力画像与降级
 
@@ -182,7 +191,7 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 - 选择工作区后，左侧“文件”标签能展开项目树并预览文本文件；
 - 让内置智能体后端列目录或读文件，出现工具卡片；
 - 切到 `approve` 模式，工具调用弹出审批并显示参数；
-- 关闭应用后端口释放，后端子进程（`goose.exe`）退出；
+- 关闭应用后端口释放，后端子进程（`rustcode-engine.exe`）退出；
 - 浏览器打开配对链接，能看到同一会话。
 
 ## 已知限制（M2 Phase A）

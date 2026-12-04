@@ -8,6 +8,12 @@ import type {
   SetSessionConfigOptionResponse,
 } from "@agentclientprotocol/sdk";
 import { createWebSocketStream, type AcpSocket } from "./stream";
+import {
+  scheduleRecipe,
+  type CreateScheduleInput,
+  type RunScheduleResult,
+  type ScheduledJob,
+} from "../schedules";
 
 export interface ConnectOptions {
   acpUrl: string;
@@ -42,6 +48,13 @@ export interface AcpConnection {
     sessionId: string,
     format: "markdown" | "json",
   ) => Promise<string>;
+  listSchedules?: () => Promise<ScheduledJob[]>;
+  createSchedule?: (input: CreateScheduleInput) => Promise<ScheduledJob>;
+  updateSchedule?: (scheduleId: string, cron: string) => Promise<ScheduledJob>;
+  deleteSchedule?: (scheduleId: string) => Promise<unknown>;
+  pauseSchedule?: (scheduleId: string) => Promise<unknown>;
+  unpauseSchedule?: (scheduleId: string) => Promise<unknown>;
+  runScheduleNow?: (scheduleId: string) => Promise<RunScheduleResult>;
   onSessionUpdate(handler: (notification: SessionNotification) => void): void;
   onCustomNotification?(handler: (params: unknown) => void): void;
   onPermissionRequest(handler: (request: unknown) => Promise<unknown>): void;
@@ -163,6 +176,44 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         { sessionId, format },
       );
       return response.data;
+    },
+    listSchedules: async () => {
+      const response = await conn.request<
+        { jobs: ScheduledJob[] },
+        Record<string, unknown>
+      >("_goose/unstable/schedules/list", {});
+      return response.jobs;
+    },
+    createSchedule: async (input) => {
+      const response = await conn.request<
+        { job: ScheduledJob },
+        Record<string, unknown>
+      >("_goose/unstable/schedules/create", {
+        id: input.id,
+        cron: input.cron,
+        recipe: scheduleRecipe(input),
+      });
+      return response.job;
+    },
+    updateSchedule: async (scheduleId, cron) => {
+      const response = await conn.request<
+        { job: ScheduledJob },
+        Record<string, unknown>
+      >("_goose/unstable/schedules/update", { scheduleId, cron });
+      return response.job;
+    },
+    deleteSchedule: (scheduleId) =>
+      conn.request("_goose/unstable/schedules/delete", { scheduleId }),
+    pauseSchedule: (scheduleId) =>
+      conn.request("_goose/unstable/schedules/pause", { scheduleId }),
+    unpauseSchedule: (scheduleId) =>
+      conn.request("_goose/unstable/schedules/unpause", { scheduleId }),
+    runScheduleNow: async (scheduleId) => {
+      const response = await conn.request<
+        RunScheduleResult,
+        Record<string, unknown>
+      >("_goose/unstable/schedules/run-now", { scheduleId });
+      return response;
     },
     onSessionUpdate: (handler) => {
       updateHandler = handler;

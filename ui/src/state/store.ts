@@ -19,6 +19,11 @@ import {
   saveLastProvider,
 } from "../providers";
 import { loadWorkspace, saveWorkspace } from "../workspace";
+import type {
+  CreateScheduleInput,
+  RunScheduleResult,
+  ScheduledJob,
+} from "../schedules";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
@@ -53,6 +58,13 @@ export interface AppState {
   archiveSession(id: string): Promise<void>;
   unarchiveSession(id: string): Promise<void>;
   exportSession(id: string, format: "markdown" | "json"): Promise<string>;
+  listSchedules(): Promise<ScheduledJob[]>;
+  createSchedule(input: CreateScheduleInput): Promise<void>;
+  updateSchedule(id: string, cron: string): Promise<void>;
+  deleteSchedule(id: string): Promise<void>;
+  pauseSchedule(id: string): Promise<void>;
+  unpauseSchedule(id: string): Promise<void>;
+  runScheduleNow(id: string): Promise<RunScheduleResult>;
   setWorkspace(path: string): Promise<void>;
   send(text: string): Promise<void>;
   cancel(): Promise<void>;
@@ -450,6 +462,62 @@ function createState(
         set({ error: errorMessage(error) });
         throw error;
       }
+    },
+
+    async listSchedules() {
+      const conn = await ensureConnection();
+      if (!conn.listSchedules) {
+        throw new Error("当前后端不支持定时计划");
+      }
+      return conn.listSchedules();
+    },
+
+    async createSchedule(input) {
+      const conn = await ensureConnection();
+      if (!conn.createSchedule) {
+        throw new Error("当前后端不支持定时计划");
+      }
+      await conn.createSchedule(input);
+    },
+
+    async updateSchedule(id, cron) {
+      const conn = await ensureConnection();
+      if (!conn.updateSchedule) {
+        throw new Error("当前后端不支持定时计划");
+      }
+      await conn.updateSchedule(id, cron);
+    },
+
+    async deleteSchedule(id) {
+      const conn = await ensureConnection();
+      if (!conn.deleteSchedule) {
+        throw new Error("当前后端不支持定时计划");
+      }
+      await conn.deleteSchedule(id);
+    },
+
+    async pauseSchedule(id) {
+      const conn = await ensureConnection();
+      if (!conn.pauseSchedule) {
+        throw new Error("当前后端不支持定时计划");
+      }
+      await conn.pauseSchedule(id);
+    },
+
+    async unpauseSchedule(id) {
+      const conn = await ensureConnection();
+      if (!conn.unpauseSchedule) {
+        throw new Error("当前后端不支持定时计划");
+      }
+      await conn.unpauseSchedule(id);
+    },
+
+    async runScheduleNow(id) {
+      const conn = await ensureConnection();
+      if (!conn.runScheduleNow) {
+        throw new Error("当前后端不支持定时计划");
+      }
+      return conn.runScheduleNow(id);
     },
 
     async openSession(id: string) {

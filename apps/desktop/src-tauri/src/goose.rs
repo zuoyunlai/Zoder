@@ -101,7 +101,12 @@ pub fn resolve_goose_binary() -> PathBuf {
 
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            for name in ["goose-x86_64-pc-windows-msvc.exe", "goose.exe"] {
+            for name in [
+                "rustcode-engine-x86_64-pc-windows-msvc.exe",
+                "rustcode-engine.exe",
+                "goose-x86_64-pc-windows-msvc.exe",
+                "goose.exe",
+            ] {
                 let candidate = dir.join(name);
                 if candidate.exists() {
                     return candidate;
@@ -158,7 +163,14 @@ pub fn spawn_goose(
 
     let mut command = Command::new(resolve_goose_binary());
     command
-        .args(["serve", "--host", "127.0.0.1", "--port", &port.to_string()])
+        .args([
+            "serve",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            &port.to_string(),
+            "--enable-scheduler",
+        ])
         .env("APPDATA", home)
         .env("GOOSE_DISABLE_TELEMETRY", "1")
         .env("GOOSE_SERVER__SECRET_KEY", token)

@@ -16,6 +16,7 @@
 | 0008 | 客户端断线时保留待审批请求，重连后重放 |
 | 0009 | 加载 Claude Code `settings.json` 的 command hooks |
 | 0010 | 配置保存遇到跨设备 rename 失败时回退为复制 |
+| 0011 | 允许定时任务使用中文等非 ASCII 名称 |
 
 ## 使用
 
@@ -56,6 +57,12 @@ powershell -File scripts/test-goose-patches.ps1
 4. 提交补丁文件，不要提交 `.build/goose`。
 
 补丁必须保持上游 Apache-2.0 许可与版权声明；不要引入与发行版品牌相关的内容。
+
+## 0011 定时任务中文名称
+
+`0011-schedule-unicode-names.patch` 把定时任务的名称校验从
+`is_ascii_alphanumeric` 放宽到 Unicode 的 `is_alphanumeric`，允许中文等非 ASCII
+名称。名称会直接用作调度 recipe 的文件名，仍只允许字母、数字、空格、`-` 和 `_`。
 
 ## 0010 配置保存回退
 

@@ -1,0 +1,304 @@
+import { useEffect, useState } from "react";
+import { CalendarClock, Pause, Play, Plus, Trash2 } from "lucide-react";
+import { useAppStore } from "../../state/store";
+import type { ScheduledJob } from "../../schedules";
+
+const CRON_PRESETS = [
+  { label: "每小时", cron: "0 * * * *" },
+  { label: "每天 9:00", cron: "0 9 * * *" },
+  { label: "每周一 9:00", cron: "0 9 * * 1" },
+];
+
+interface Draft {
+  id: string;
+  prompt: string;
+  cron: string;
+}
+
+function emptyDraft(): Draft {
+  return { id: "", prompt: "", cron: "0 9 * * *" };
+}
+
+function formatTime(value?: string | null): string {
+  if (!value) return "从未运行";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function ScheduleSettings() {
+  const listSchedules = useAppStore((state) => state.listSchedules);
+  const createSchedule = useAppStore((state) => state.createSchedule);
+  const deleteSchedule = useAppStore((state) => state.deleteSchedule);
+  const pauseSchedule = useAppStore((state) => state.pauseSchedule);
+  const unpauseSchedule = useAppStore((state) => state.unpauseSchedule);
+  const runScheduleNow = useAppStore((state) => state.runScheduleNow);
+
+  const [jobs, setJobs] = useState<ScheduledJob[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Draft>(emptyDraft);
+  const [saving, setSaving] = useState(false);
+  const [runId, setRunId] = useState<string | null>(null);
+
+  async function refresh() {
+    setLoading(true);
+    try {
+      setJobs(await listSchedules());
+      setError(null);
+    } catch (loadError) {
+      setError(errorMessage(loadError));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  async function create() {
+    const id = draft.id.trim();
+    const prompt = draft.prompt.trim();
+    const cron = draft.cron.trim();
+    if (!id || !prompt || !cron) {
+      setError("任务名称、提示词和执行频率不能为空");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await createSchedule({ id, prompt, cron });
+      setDraft(emptyDraft());
+      setMessage(`已创建定时任务“${id}”`);
+      await refresh();
+    } catch (createError) {
+      setError(errorMessage(createError));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function togglePause(job: ScheduledJob) {
+    setError(null);
+    try {
+      if (job.paused) {
+        await unpauseSchedule(job.id);
+      } else {
+        await pauseSchedule(job.id);
+      }
+      await refresh();
+    } catch (pauseError) {
+      setError(errorMessage(pauseError));
+    }
+  }
+
+  async function remove(job: ScheduledJob) {
+    if (!window.confirm(`删除定时任务“${job.id}”？`)) return;
+    setError(null);
+    try {
+      await deleteSchedule(job.id);
+      setMessage(`已删除定时任务“${job.id}”`);
+      await refresh();
+    } catch (deleteError) {
+      setError(errorMessage(deleteError));
+    }
+  }
+
+  async function runNow(job: ScheduledJob) {
+    setRunId(job.id);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await runScheduleNow(job.id);
+      setMessage(
+        result.status === "cancelled"
+          ? `“${job.id}”本次运行已取消`
+          : `“${job.id}”已运行完成`,
+      );
+      await refresh();
+    } catch (runError) {
+      setError(errorMessage(runError));
+    } finally {
+      setRunId(null);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h3 className="flex items-center gap-2 text-sm font-medium">
+          <CalendarClock className="h-4 w-4 text-muted-foreground" />
+          定时计划
+        </h3>
+        <p className="mt-1 text-xs text-muted-foreground">
+          按 CRON 表达式定时执行提示词；任务在应用启动期间由内置后端调度。
+        </p>
+      </div>
+
+      <div className="space-y-3 rounded-md border border-border p-3">
+        <p className="text-sm font-medium">新建定时任务</p>
+        <label className="block text-sm">
+          <span>任务名称</span>
+          <input
+            aria-label="任务名称"
+            value={draft.id}
+            onChange={(event) =>
+              setDraft((previous) => ({ ...previous, id: event.target.value }))
+            }
+            placeholder="例如 每日代码巡检"
+            className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
+          />
+        </label>
+        <label className="block text-sm">
+          <span>提示词</span>
+          <textarea
+            aria-label="任务提示词"
+            value={draft.prompt}
+            onChange={(event) =>
+              setDraft((previous) => ({
+                ...previous,
+                prompt: event.target.value,
+              }))
+            }
+            rows={3}
+            placeholder="每次运行时发送给智能体的指令"
+            className="mt-1 w-full resize-y rounded-md border border-input bg-background p-2 text-sm"
+          />
+        </label>
+        <div>
+          <label className="block text-sm">
+            <span>执行频率（CRON）</span>
+            <input
+              aria-label="执行频率"
+              value={draft.cron}
+              onChange={(event) =>
+                setDraft((previous) => ({ ...previous, cron: event.target.value }))
+              }
+              placeholder="0 9 * * *"
+              className="mt-1 w-full rounded-md border border-input bg-background p-2 font-mono text-sm"
+            />
+          </label>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {CRON_PRESETS.map((preset) => (
+              <button
+                key={preset.cron}
+                type="button"
+                onClick={() =>
+                  setDraft((previous) => ({ ...previous, cron: preset.cron }))
+                }
+                className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => void create()}
+            disabled={saving}
+            className="flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
+          >
+            <Plus className="h-4 w-4" />
+            创建定时任务
+          </button>
+        </div>
+      </div>
+
+      {loading ? (
+        <p className="text-xs text-muted-foreground">加载中…</p>
+      ) : jobs.length === 0 ? (
+        <p className="text-sm text-muted-foreground">还没有定时任务。</p>
+      ) : (
+        <ul className="space-y-2">
+          {jobs.map((job) => (
+            <li
+              key={job.id}
+              className="rounded-lg border border-border px-3 py-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="truncate text-sm font-medium">{job.id}</span>
+                  <code className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                    {job.cron}
+                  </code>
+                  {job.paused ? (
+                    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
+                      已暂停
+                    </span>
+                  ) : null}
+                  {job.currentlyRunning ? (
+                    <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-700 dark:text-sky-300">
+                      运行中
+                    </span>
+                  ) : null}
+                </span>
+                <span className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label={`立即运行 ${job.id}`}
+                    title="立即运行"
+                    onClick={() => void runNow(job)}
+                    disabled={runId === job.id || job.currentlyRunning}
+                    className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs disabled:opacity-50"
+                  >
+                    <Play className="h-3 w-3" />
+                    {runId === job.id ? "运行中…" : "立即运行"}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`${job.paused ? "恢复" : "暂停"} ${job.id}`}
+                    title={job.paused ? "恢复" : "暂停"}
+                    onClick={() => void togglePause(job)}
+                    className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs"
+                  >
+                    {job.paused ? (
+                      <Play className="h-3 w-3" />
+                    ) : (
+                      <Pause className="h-3 w-3" />
+                    )}
+                    {job.paused ? "恢复" : "暂停"}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`删除 ${job.id}`}
+                    title="删除"
+                    onClick={() => void remove(job)}
+                    className="rounded-md border border-border px-2 py-1 text-xs text-destructive"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                上次运行：{formatTime(job.lastRun)}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
+      {message ? (
+        <p className="text-sm text-muted-foreground">{message}</p>
+      ) : null}
+    </div>
+  );
+}

@@ -156,6 +156,41 @@ describe("connectAcp", () => {
     await pending;
   });
 
+  it("creates a schedule with a recipe and cron", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.createSchedule?.({
+      id: "每日巡检",
+      prompt: "检查构建",
+      cron: "0 9 * * *",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe("_goose/unstable/schedules/create");
+    expect(frame.params).toEqual({
+      id: "每日巡检",
+      cron: "0 9 * * *",
+      recipe: {
+        version: "1.0.0",
+        title: "每日巡检",
+        description: "由 RustCode 创建的定时任务",
+        prompt: "检查构建",
+      },
+    });
+
+    socket.respond(frame, {
+      job: {
+        id: "每日巡检",
+        source: "每日巡检.yaml",
+        cron: "0 9 * * *",
+        currentlyRunning: false,
+        paused: false,
+      },
+    });
+    await expect(pending).resolves.toMatchObject({ id: "每日巡检" });
+  });
+
   it("answers permission requests with cancelled when no handler is registered", async () => {
     const { socket } = await connect();
 
