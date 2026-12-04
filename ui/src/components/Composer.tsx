@@ -1,10 +1,11 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Send, Square } from "lucide-react";
 import { useT } from "../i18n";
 
 export interface ComposerProps {
   streaming: boolean;
   value: string;
+  toolbar?: ReactNode;
   onChange: (text: string) => void;
   onSend: (text: string) => void;
   onCancel: () => void;
@@ -13,6 +14,7 @@ export interface ComposerProps {
 export function Composer({
   streaming,
   value,
+  toolbar,
   onChange,
   onSend,
   onCancel,
@@ -51,7 +53,11 @@ export function Composer({
         placeholder={t("输入消息，Enter 发送")}
         className="max-h-52 w-full resize-none overflow-y-auto rounded-md border border-input bg-background p-3 text-sm"
       />
-      <div className="mt-2 flex justify-end">
+      <div className="mt-2 flex items-end justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {toolbar}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
         {streaming ? (
           <button
             type="button"
@@ -72,6 +78,7 @@ export function Composer({
             {t("发送")}
           </button>
         )}
+        </div>
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { translate, useT } from "../i18n";
 import type { TranscriptItem } from "../acp/transcript";
 import { turnDiffs } from "../acp/turnDiff";
@@ -12,6 +12,7 @@ export interface ChatPaneProps {
   notice?: string | null;
   streaming: boolean;
   draft?: string;
+  toolbar?: ReactNode;
   onDraftChange?: (text: string) => void;
   onSend: (text: string) => void;
   onCancel: () => void;
@@ -40,6 +41,7 @@ export function ChatPane({
   notice,
   streaming,
   draft,
+  toolbar,
   onDraftChange,
   onSend,
   onCancel,
@@ -141,6 +143,7 @@ export function ChatPane({
       <Composer
         streaming={streaming}
         value={draft ?? ""}
+        toolbar={toolbar}
         onChange={onDraftChange ?? (() => {})}
         onSend={send}
         onCancel={onCancel}

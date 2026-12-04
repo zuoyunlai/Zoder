@@ -13,6 +13,7 @@ import { ChatPane } from "./components/ChatPane";
 import { ConnectionBanner } from "./components/ConnectionBanner";
 import { NewProjectDialog } from "./components/NewProjectDialog";
 import { PermissionDialog } from "./components/PermissionDialog";
+import { ResizeHandle } from "./components/ResizeHandle";
 import { RightPanel } from "./components/RightPanel";
 import { SessionList } from "./components/SessionList";
 import { SessionRenameDialog } from "./components/SessionRenameDialog";
@@ -54,6 +55,34 @@ const MODE_LABELS: Record<string, string> = {
   approve: "审批",
   smart_approve: "智能审批",
 };
+
+const LEFT_WIDTH_KEY = "zoder.layout.leftWidth";
+const RIGHT_WIDTH_KEY = "zoder.layout.rightWidth";
+
+function loadWidth(
+  key: string,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  try {
+    const value = Number(window.localStorage.getItem(key));
+    if (Number.isFinite(value) && value > 0) {
+      return Math.min(max, Math.max(min, value));
+    }
+  } catch {
+    // localStorage may be unavailable
+  }
+  return fallback;
+}
+
+function saveWidth(key: string, value: number) {
+  try {
+    window.localStorage.setItem(key, String(Math.round(value)));
+  } catch {
+    // ignore
+  }
+}
 
 function parseModels(value: unknown): ModelState | null {
   if (!Array.isArray(value)) return null;
@@ -132,6 +161,12 @@ export default function App() {
   const isDesktop = useMediaQuery("(min-width: 800px)");
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
+  const [leftWidth, setLeftWidth] = useState(() =>
+    loadWidth(LEFT_WIDTH_KEY, 256, 200, 420),
+  );
+  const [rightWidth, setRightWidth] = useState(() =>
+    loadWidth(RIGHT_WIDTH_KEY, 288, 220, 480),
+  );
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -189,6 +224,11 @@ export default function App() {
         option.value === providerState.currentValue,
     ) ?? [];
   const activeProject = projectForPath(projects, workspace);
+  const currentSession = sessions.find(
+    (session) => session.sessionId === currentId,
+  );
+  const currentTitle =
+    currentSession?.title ?? (currentId ? t("新会话") : t("未选择会话"));
 
   useEffect(() => {
     applyThemeMode(loadThemeMode());
@@ -363,6 +403,19 @@ export default function App() {
         onNewProject={() => setNewProjectOpen(true)}
         canCreateProject={isTauri()}
       />
+      {isTauri() ? (
+        <div className="border-t border-border p-2">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label={t("设置")}
+            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <Settings className="h-4 w-4" />
+            {t("设置")}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 
@@ -382,13 +435,86 @@ export default function App() {
     />
   );
 
+  const composerToolbar = (
+    <>
+      <span
+        className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground"
+        title={workspace}
+      >
+        <FolderKanban className="h-3.5 w-3.5 shrink-0 text-primary" />
+        <span className="max-w-28 truncate">
+          {activeProject?.name ??
+            (workspaceName(workspace) || t("未选择项目"))}
+        </span>
+      </span>
+      {providerState?.currentValue ? (
+        <select
+          aria-label={t("厂商")}
+          value={providerState.currentValue}
+          onChange={(event) => void setProvider(event.target.value)}
+          className="max-w-28 rounded-md border border-input bg-background px-1.5 py-0.5 text-xs"
+        >
+          {providerOptions.map((provider) => (
+            <option key={provider.value} value={provider.value}>
+              {provider.name}
+            </option>
+          ))}
+        </select>
+      ) : null}
+      {modeState?.currentModeId ? (
+        <select
+          aria-label={t("模式")}
+          value={modeState.currentModeId}
+          onChange={(event) => void setMode(event.target.value)}
+          className="rounded-md border border-input bg-background px-1.5 py-0.5 text-xs"
+        >
+          {modeState.availableModes?.map((mode) => (
+            <option key={mode.id} value={mode.id}>
+              {t(MODE_LABELS[mode.id] ?? mode.name)}
+            </option>
+          ))}
+        </select>
+      ) : null}
+      {modelState ? (
+        <select
+          aria-label={t("模型")}
+          value={modelState.current ?? ""}
+          onChange={(event) => void setModel(event.target.value)}
+          className="max-w-32 rounded-md border border-input bg-background px-1.5 py-0.5 text-xs"
+        >
+          {modelState.options.map((model) => (
+            <option key={model.value} value={model.value}>
+              {model.name}
+            </option>
+          ))}
+        </select>
+      ) : null}
+    </>
+  );
+
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
       <div className="relative flex min-h-0 flex-1">
         {isDesktop && leftOpen ? (
-          <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-card">
-            {leftPanel}
-          </aside>
+          <>
+            <aside
+              style={{ width: leftWidth }}
+              className="flex shrink-0 flex-col border-r border-border bg-card"
+            >
+              {leftPanel}
+            </aside>
+            <ResizeHandle
+              side="left"
+              width={leftWidth}
+              min={200}
+              max={420}
+              label={t("调整左侧栏宽度")}
+              onChange={(value) => {
+                setLeftWidth(value);
+                saveWidth(LEFT_WIDTH_KEY, value);
+              }}
+            />
+          </>
         ) : null}
         {!isDesktop && leftOpen ? (
           <>
@@ -403,7 +529,7 @@ export default function App() {
         ) : null}
 
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+          <header className="flex items-center gap-2 border-b border-border px-3 py-2">
             <button
               type="button"
               onClick={toggleLeft}
@@ -413,80 +539,21 @@ export default function App() {
             >
               <PanelLeft className="h-4 w-4" />
             </button>
-            <span
-              className="flex min-w-0 items-center gap-1.5"
-              title={workspace}
+            <h1
+              className="min-w-0 flex-1 truncate text-sm font-medium"
+              title={currentTitle}
             >
-              <FolderKanban className="h-4 w-4 shrink-0 text-primary" />
-              <span className="max-w-40 truncate text-sm font-medium">
-                {activeProject?.name ??
-                  (workspaceName(workspace) || t("未选择项目"))}
-              </span>
-            </span>
-            <div className="ml-auto flex flex-wrap items-center gap-2">
-              {providerState?.currentValue ? (
-                <select
-                  aria-label={t("厂商")}
-                  value={providerState.currentValue}
-                  onChange={(event) => void setProvider(event.target.value)}
-                  className="max-w-36 rounded-md border border-input bg-background px-2 py-1 text-sm"
-                >
-                  {providerOptions.map((provider) => (
-                    <option key={provider.value} value={provider.value}>
-                      {provider.name}
-                    </option>
-                  ))}
-                </select>
-              ) : null}
-              {modeState?.currentModeId ? (
-                <select
-                  aria-label={t("模式")}
-                  value={modeState.currentModeId}
-                  onChange={(event) => void setMode(event.target.value)}
-                  className="rounded-md border border-input bg-background px-2 py-1 text-sm"
-                >
-                  {modeState.availableModes?.map((mode) => (
-                    <option key={mode.id} value={mode.id}>
-                      {t(MODE_LABELS[mode.id] ?? mode.name)}
-                    </option>
-                  ))}
-                </select>
-              ) : null}
-              {modelState ? (
-                <select
-                  aria-label={t("模型")}
-                  value={modelState.current ?? ""}
-                  onChange={(event) => void setModel(event.target.value)}
-                  className="max-w-40 rounded-md border border-input bg-background px-2 py-1 text-sm"
-                >
-                  {modelState.options.map((model) => (
-                    <option key={model.value} value={model.value}>
-                      {model.name}
-                    </option>
-                  ))}
-                </select>
-              ) : null}
-              {isTauri() ? (
-                <button
-                  type="button"
-                  onClick={() => setSettingsOpen(true)}
-                  aria-label={t("设置")}
-                  title={t("设置")}
-                  className="rounded-md border border-border p-1.5 text-muted-foreground hover:text-foreground"
-                >
-                  <Settings className="h-4 w-4" />
-                </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={toggleRight}
-                aria-label={rightOpen ? t("收起右侧栏") : t("打开右侧栏")}
-                title={rightOpen ? t("收起右侧栏") : t("打开右侧栏")}
-                className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <PanelRight className="h-4 w-4" />
-              </button>
-            </div>
+              {currentTitle}
+            </h1>
+            <button
+              type="button"
+              onClick={toggleRight}
+              aria-label={rightOpen ? t("收起右侧栏") : t("打开右侧栏")}
+              title={rightOpen ? t("收起右侧栏") : t("打开右侧栏")}
+              className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <PanelRight className="h-4 w-4" />
+            </button>
           </header>
 
           <ConnectionBanner
@@ -502,6 +569,7 @@ export default function App() {
                 notice={notice}
                 streaming={status === "streaming"}
                 draft={drafts[currentId] ?? ""}
+                toolbar={composerToolbar}
                 onDraftChange={(text) =>
                   setDrafts((previous) => ({
                     ...previous,
@@ -529,9 +597,25 @@ export default function App() {
         </main>
 
         {isDesktop && rightOpen ? (
-          <aside className="flex w-72 shrink-0 flex-col border-l border-border bg-card">
-            {rightPanel}
-          </aside>
+          <>
+            <ResizeHandle
+              side="right"
+              width={rightWidth}
+              min={220}
+              max={480}
+              label={t("调整右侧栏宽度")}
+              onChange={(value) => {
+                setRightWidth(value);
+                saveWidth(RIGHT_WIDTH_KEY, value);
+              }}
+            />
+            <aside
+              style={{ width: rightWidth }}
+              className="flex shrink-0 flex-col border-l border-border bg-card"
+            >
+              {rightPanel}
+            </aside>
+          </>
         ) : null}
         {!isDesktop && rightOpen ? (
           <>
