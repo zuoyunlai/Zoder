@@ -43,6 +43,40 @@ describe("FilePreview", () => {
     expect(screen.getByText("已保存")).toBeInTheDocument();
   });
 
+  it("renders markdown files as a preview", () => {
+    render(
+      <FilePreview
+        path="README.md"
+        content={"# 标题\n\n**加粗**"}
+        onClose={() => {}}
+        onSave={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "预览" }));
+
+    expect(
+      screen.getByRole("heading", { name: "标题" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("加粗").tagName).toBe("STRONG");
+    expect(
+      screen.queryByRole("button", { name: "预览" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "原文" }));
+    expect(screen.getByText(/# 标题/)).toBeInTheDocument();
+  });
+
+  it("offers no markdown preview for plain files", () => {
+    render(
+      <FilePreview path="a.txt" content="plain" onClose={() => {}} />,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: "预览" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("preserves CRLF line endings", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(

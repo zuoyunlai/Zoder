@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { MarkdownMessage } from "./MarkdownMessage";
 
 export interface FilePreviewProps {
   path: string;
@@ -16,11 +17,21 @@ export function FilePreview({
   onSave,
 }: FilePreviewProps) {
   const [editing, setEditing] = useState(false);
+  const [preview, setPreview] = useState(false);
   const [draft, setDraft] = useState(content);
   const [usesCrlf, setUsesCrlf] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+
+  const isMarkdown = /\.(md|markdown)$/i.test(path);
+
+  useEffect(() => {
+    setEditing(false);
+    setPreview(false);
+    setError(null);
+    setSaved(false);
+  }, [path]);
 
   const allLines = content.split("\n");
   const visible = allLines.slice(0, MAX_PREVIEW_LINES).join("\n");
@@ -30,6 +41,7 @@ export function FilePreview({
     setDraft(content);
     setUsesCrlf(content.includes("\r\n"));
     setEditing(true);
+    setPreview(false);
     setError(null);
     setSaved(false);
   }
@@ -94,6 +106,15 @@ export function FilePreview({
                   编辑
                 </button>
               ) : null}
+              {isMarkdown ? (
+                <button
+                  type="button"
+                  onClick={() => setPreview((previous) => !previous)}
+                  className="rounded-md border border-border px-2 py-0.5"
+                >
+                  {preview ? "原文" : "预览"}
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={onClose}
@@ -124,13 +145,17 @@ export function FilePreview({
           onChange={(event) => setDraft(event.target.value)}
           className="min-h-0 flex-1 resize-none p-3 font-mono text-xs"
         />
+      ) : preview && isMarkdown ? (
+        <div className="min-h-0 flex-1 overflow-auto p-4">
+          <MarkdownMessage text={content} />
+        </div>
       ) : (
         <pre className="min-h-0 flex-1 overflow-auto p-3 font-mono text-xs">
           {visible}
         </pre>
       )}
 
-      {!editing && clipped ? (
+      {!editing && !preview && clipped ? (
         <p className="border-t border-border px-3 py-1 text-xs text-muted-foreground">
           仅显示前 500 行
         </p>
