@@ -73,6 +73,10 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 
 文件只在缺失时创建，可直接编辑（支持 `*` 通配项），修改后重启应用生效。sidecar 会把启用的约束追加到系统提示；工具参数连续 3 次解析失败时，错误结果会要求模型停止调用工具、用纯文本说明剩余工作并询问用户。
 
+### 项目上下文
+
+启动时读取工作区及其父目录（直到 git 根）的 `.goosehints`、`AGENTS.md`、`CLAUDE.md`，拼接到系统提示；全局提示可放在 goose 配置目录。文件名列表由 `config.yaml` 的 `CONTEXT_FILE_NAMES` 控制，已有配置在缺失时会自动补上这一行。
+
 ## 命令规则
 
 工具调用前会按命令前缀检查规则。用户级规则放在 goose 配置目录的 `command_rules.yaml`，项目级规则放在 `<workspace>\.rustcode\command_rules.yaml`。项目级规则只能收紧（`prompt`/`forbidden`），不能放行；`allow` 请写在用户级规则。
@@ -195,7 +199,7 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 - 能力画像属于提示级约束，模型仍可能不遵守；真实模型对比评测待更多 Key/余额可用后进行；
 - Key 保存后需要重启应用；
 - 工具参数修复、能力画像、Windows UTF-8 与 ACP diff 由 patched goose 提供，需先运行 `scripts/build-goose.ps1`；
-- 不读取 `CLAUDE.md`，不执行 Claude hooks；
+- 读取 `.goosehints`、`AGENTS.md`、`CLAUDE.md` 作为项目提示；不执行 Claude hooks；
 - API Key 保存后需要重启应用；
 - 浏览器配对仅支持开发/预览模式，生产配对在 M4；
 - 安装包可生成（NSIS），但未签名、无自动更新；品牌化未完成。

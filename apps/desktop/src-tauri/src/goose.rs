@@ -37,6 +37,7 @@ pub fn prepare_goose_home(root: &Path) -> io::Result<PathBuf> {
     if !config_path.exists() {
         std::fs::write(&config_path, CONFIG_YAML)?;
     }
+    ensure_context_files(&config_path)?;
 
     let capabilities_path = config_dir.join("capabilities.json");
     write_capabilities(&capabilities_path)?;
@@ -106,8 +107,23 @@ pub fn spawn_goose(
     command.spawn()
 }
 
+const CONTEXT_FILE_NAMES_LINE: &str =
+    "CONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\", \"CLAUDE.md\"]\n";
+
+fn ensure_context_files(path: &Path) -> io::Result<()> {
+    let mut text = std::fs::read_to_string(path)?;
+    if text.contains("CONTEXT_FILE_NAMES") {
+        return Ok(());
+    }
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(CONTEXT_FILE_NAMES_LINE);
+    std::fs::write(path, text)
+}
+
 const CONFIG_YAML: &str =
-    "GOOSE_PROVIDER: rustcode-deepseek\nGOOSE_MODEL: deepseek-chat\nGOOSE_MODE: auto\n";
+    "GOOSE_PROVIDER: rustcode-deepseek\nGOOSE_MODEL: deepseek-chat\nGOOSE_MODE: auto\nCONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\", \"CLAUDE.md\"]\n";
 
 const DEEPSEEK_PROVIDER_JSON: &str = r#"{
   "name": "rustcode-deepseek",
@@ -288,6 +304,8 @@ mod tests {
         assert!(config.contains("GOOSE_PROVIDER: rustcode-deepseek"));
         assert!(config.contains("GOOSE_MODEL: deepseek-chat"));
         assert!(config.contains("GOOSE_MODE: auto"));
+        assert!(config.contains("CONTEXT_FILE_NAMES"));
+        assert!(config.contains("CLAUDE.md"));
 
         let capabilities: serde_json::Value = serde_json::from_str(
             &fs::read_to_string(config_dir.join("capabilities.json")).unwrap(),
@@ -341,10 +359,10 @@ mod tests {
 
         fs::write(config_dir.join("config.yaml"), "CUSTOM: yes\n").unwrap();
         prepare_goose_home(&root).unwrap();
-        assert_eq!(
-            fs::read_to_string(config_dir.join("config.yaml")).unwrap(),
-            "CUSTOM: yes\n"
-        );
+        let config = fs::read_to_string(config_dir.join("config.yaml")).unwrap();
+        assert!(config.contains("CUSTOM: yes"));
+        assert!(config.contains("CONTEXT_FILE_NAMES"));
+        assert_eq!(config.matches("CONTEXT_FILE_NAMES").count(), 1);
         assert_eq!(
             fs::read_to_string(config_dir.join("custom_providers/qwen.json")).unwrap(),
             "{\"custom\":true}\n"
