@@ -23,7 +23,18 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "icon": ["icons/icon.ico"],
-    "externalBin": ["binaries/goose"]
+    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "externalBin": ["binaries/goose"],
+    "publisher": "RustCode",
+    "copyright": "Copyright © 2026 RustCode",
+    "category": "DeveloperTool",
+    "shortDescription": "中文优先的桌面编码智能体",
+    "longDescription": "RustCode 是一个通过 ACP 接入内置智能体后端的桌面编码应用。",
+    "windows": {
+      "nsis": {
+        "languages": ["SimpChinese"],
+        "displayLanguageSelector": false
+      }
+    }
   }
 }
