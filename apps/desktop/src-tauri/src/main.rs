@@ -10,6 +10,7 @@ mod workspace;
 
 use goose::{allocate_port, generate_token, prepare_goose_home, spawn_goose, GooseState};
 use std::sync::Mutex;
+use std::time::Duration;
 use tauri::Manager;
 
 fn initialize_backend(app: &tauri::App) -> Result<(), String> {
@@ -45,7 +46,6 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         Err(error) => eprintln!("failed to check sessions.db: {error}"),
     }
 
-    let port = allocate_port().map_err(|error| error.to_string())?;
     let token = generate_token();
     let cwd = match std::env::var("RUSTCODE_WORKSPACE") {
         Ok(path) => path,
@@ -56,8 +56,44 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     };
 
     let keys = secrets::all_provider_env_keys();
-    let mut child = spawn_goose(&home, port, &token, &keys)
-        .map_err(|error| format!("无法启动 RustCode 后端：{error}"))?;
+    let mut started: Option<(std::process::Child, u16)> = None;
+    let mut last_error = String::new();
+    for _ in 0..3 {
+        let port = match allocate_port() {
+            Ok(port) => port,
+            Err(error) => {
+                last_error = error.to_string();
+                break;
+            }
+        };
+        match spawn_goose(&home, port, &token, &keys) {
+            Ok(mut child) => {
+                if goose::wait_for_sidecar(port, Duration::from_secs(6)) {
+                    started = Some((child, port));
+                    break;
+                }
+                let status = child
+                    .try_wait()
+                    .ok()
+                    .flatten()
+                    .map(|status| format!("，退出码 {status}"))
+                    .unwrap_or_default();
+                let _ = child.kill();
+                let _ = child.wait();
+                last_error = format!("RustCode 后端未在端口 {port} 上就绪{status}");
+            }
+            Err(error) => {
+                last_error = format!("无法启动 RustCode 后端：{error}");
+            }
+        }
+    }
+    let (mut child, port) = started.ok_or_else(|| {
+        format!(
+            "{last_error}。日志：{}",
+            goose::sidecar_log_path(&home).display()
+        )
+    })?;
+
     if let Err(error) = platform::record_sidecar_pid(&pid_file, &child, &goose_bin) {
         let _ = child.kill();
         return Err(format!("无法记录 RustCode 后端进程：{error}"));

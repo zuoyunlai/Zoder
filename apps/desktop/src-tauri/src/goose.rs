@@ -1,8 +1,10 @@
+use std::fs::File;
 use std::io;
-use std::net::TcpListener;
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 pub const GOOSE_PROVIDER: &str = "rustcode-deepseek";
 pub const GOOSE_MODEL: &str = "deepseek-chat";
@@ -71,12 +73,34 @@ pub fn resolve_goose_binary() -> PathBuf {
     PathBuf::from("goose")
 }
 
+pub fn sidecar_log_path(home: &Path) -> PathBuf {
+    home.join("goose-sidecar.log")
+}
+
+pub fn wait_for_sidecar(port: u16, timeout: Duration) -> bool {
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    let deadline = Instant::now() + timeout;
+    loop {
+        if TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_ok() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 pub fn spawn_goose(
     home: &Path,
     port: u16,
     token: &str,
     keys: &[(&str, String)],
 ) -> io::Result<Child> {
+    let stderr = File::create(sidecar_log_path(home))
+        .map(Stdio::from)
+        .unwrap_or_else(|_| Stdio::null());
+
     let mut command = Command::new(resolve_goose_binary());
     command
         .args(["serve", "--host", "127.0.0.1", "--port", &port.to_string()])
@@ -87,7 +111,7 @@ pub fn spawn_goose(
         .env("GOOSE_MODEL", GOOSE_MODEL)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(stderr);
 
     #[cfg(windows)]
     if std::env::var_os("GOOSE_SHELL").is_none() {
@@ -414,5 +438,20 @@ mod tests {
     #[test]
     fn allocate_port_returns_nonzero() {
         assert_ne!(allocate_port().unwrap(), 0);
+    }
+
+    #[test]
+    fn detects_a_listening_sidecar_port() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(wait_for_sidecar(port, Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn gives_up_on_a_closed_port() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        assert!(!wait_for_sidecar(port, Duration::from_millis(300)));
     }
 }
