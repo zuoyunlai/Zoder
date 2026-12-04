@@ -68,6 +68,12 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         };
         match spawn_goose(&home, port, &token, &keys) {
             Ok(mut child) => {
+                if let Err(error) = platform::record_sidecar_pid(&pid_file, &child, &goose_bin) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    last_error = format!("无法记录 RustCode 后端进程：{error}");
+                    continue;
+                }
                 if goose::wait_for_sidecar(port, Duration::from_secs(6)) {
                     started = Some((child, port));
                     break;
@@ -87,17 +93,13 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
             }
         }
     }
-    let (mut child, port) = started.ok_or_else(|| {
+    let (child, port) = started.ok_or_else(|| {
         format!(
             "{last_error}。日志：{}",
             goose::sidecar_log_path(&home).display()
         )
     })?;
 
-    if let Err(error) = platform::record_sidecar_pid(&pid_file, &child, &goose_bin) {
-        let _ = child.kill();
-        return Err(format!("无法记录 RustCode 后端进程：{error}"));
-    }
     let job = platform::keep_sidecar_alive_with_app(&child);
 
     app.manage(GooseState {
