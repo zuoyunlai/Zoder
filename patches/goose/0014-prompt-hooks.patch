@@ -1,0 +1,436 @@
+diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
+index 4ca3245..7ceeb48 100644
+--- a/crates/goose/src/agents/services.rs
++++ b/crates/goose/src/agents/services.rs
+@@ -397,6 +397,37 @@ impl crate::hooks::HookMcpExecutor for ServicesMcpExecutor {
+             Ok(text)
+         }
+     }
++
++    async fn prompt_model(
++        &self,
++        session_id: &str,
++        prompt: &str,
++        payload: &str,
++    ) -> anyhow::Result<String> {
++        let provider = self.services.provider(session_id).await?;
++        let model_config = self
++            .services
++            .effective_model_config_for_session(session_id)
++            .await?;
++        let system = "You evaluate lifecycle hooks for a coding agent. Reply with a single JSON \
++                      object, for example {\"decision\":\"allow\"} or \
++                      {\"decision\":\"block\",\"reason\":\"...\"}.";
++        let message = Message::user().with_text(format!("{prompt}\n\nHook event:\n{payload}"));
++        let (response, _usage) = crate::session_context::with_session_id(
++            Some(session_id.to_string()),
++            provider.complete(&model_config, system, &[message], &[]),
++        )
++        .await?;
++        Ok(response
++            .content
++            .iter()
++            .filter_map(|content| match content {
++                MessageContent::Text(text) => Some(text.text.as_str()),
++                _ => None,
++            })
++            .collect::<Vec<_>>()
++            .join("\n"))
++    }
+ }
+ 
+ impl StateMachineServices {
+@@ -457,6 +488,7 @@ impl StateMachineServices {
+                 &self.platform_context(),
+             ),
+         )
++        .with_services(self.self_ref.get().cloned())
+     }
+ 
+     pub async fn enable_extension(
+diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
+index 2eaef88..f9820ee 100644
+--- a/crates/goose/src/agents/state_machine/tool_hooks.rs
++++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
+@@ -66,6 +66,23 @@ impl HookMcpExecutor for SnapshotMcpExecutor {
+             Ok(text)
+         }
+     }
++
++    async fn prompt_model(
++        &self,
++        session_id: &str,
++        prompt: &str,
++        payload: &str,
++    ) -> anyhow::Result<String> {
++        let Some(snapshot) = &self.snapshot else {
++            anyhow::bail!("session has no MCP extensions");
++        };
++        let Some(services) = snapshot.services().and_then(|weak| weak.upgrade()) else {
++            anyhow::bail!("model prompt hooks are unavailable for this session");
++        };
++        crate::agents::services::ServicesMcpExecutor::new(&services, session_id)
++            .prompt_model(session_id, prompt, payload)
++            .await
++    }
+ }
+ 
+ pub(crate) async fn fire_pre_tool_hooks(
+diff --git a/crates/goose/src/agents/tool_snapshot.rs b/crates/goose/src/agents/tool_snapshot.rs
+index 1bc40a5..c6b4bf0 100644
+--- a/crates/goose/src/agents/tool_snapshot.rs
++++ b/crates/goose/src/agents/tool_snapshot.rs
+@@ -43,6 +43,7 @@ pub(crate) struct PlatformTools {
+ pub struct ToolSnapshot {
+     pub mcp: crate::agents::extension_manager::McpLease,
+     pub(crate) platform: Arc<PlatformTools>,
++    services: Option<std::sync::Weak<StateMachineServices>>,
+ }
+ 
+ impl ToolSnapshot {
+@@ -64,7 +65,23 @@ impl ToolSnapshot {
+         mcp: crate::agents::extension_manager::McpLease,
+         platform: Arc<PlatformTools>,
+     ) -> Self {
+-        Self { mcp, platform }
++        Self {
++            mcp,
++            platform,
++            services: None,
++        }
++    }
++
++    pub(crate) fn with_services(
++        mut self,
++        services: Option<std::sync::Weak<StateMachineServices>>,
++    ) -> Self {
++        self.services = services;
++        self
++    }
++
++    pub(crate) fn services(&self) -> Option<std::sync::Weak<StateMachineServices>> {
++        self.services.clone()
+     }
+ 
+     pub fn scope_id(&self) -> &str {
+diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
+index 6eb18f1..cd6481a 100644
+--- a/crates/goose/src/hooks/mod.rs
++++ b/crates/goose/src/hooks/mod.rs
+@@ -162,11 +162,21 @@ struct RawMcpAction {
+     condition: Option<String>,
+ }
+ 
++#[derive(Debug, Deserialize)]
++struct RawPromptAction {
++    prompt: String,
++    #[serde(default)]
++    timeout: Option<u64>,
++    #[serde(default, rename = "if")]
++    condition: Option<String>,
++}
++
+ #[derive(Debug, PartialEq, Eq)]
+ enum ActionSelection {
+     Command,
+     Http,
+     Mcp,
++    Prompt,
+     Ignored,
+ }
+ 
+@@ -222,6 +232,16 @@ fn select_action(action: &Value, plugin_name: &str, path: &Path) -> Result<Actio
+             }
+             Ok(ActionSelection::Mcp)
+         }
++        "prompt" => match obj.get("prompt") {
++            Some(Value::String(prompt)) if !prompt.is_empty() => Ok(ActionSelection::Prompt),
++            _ => {
++                debug!(
++                    plugin = plugin_name,
++                    "Ignoring prompt hook action with no prompt"
++                );
++                Ok(ActionSelection::Ignored)
++            }
++        },
+         other => {
+             debug!(
+                 plugin = plugin_name,
+@@ -281,13 +301,20 @@ enum LoadedAction {
+         timeout: Duration,
+         condition: Option<String>,
+     },
++    Prompt {
++        prompt: String,
++        timeout: Duration,
++        condition: Option<String>,
++    },
+ }
+ 
+ impl LoadedAction {
+     fn on_failure(&self) -> OnFailure {
+         match self {
+             LoadedAction::Command { on_failure, .. } => *on_failure,
+-            LoadedAction::Http { .. } | LoadedAction::McpTool { .. } => OnFailure::Allow,
++            LoadedAction::Http { .. }
++            | LoadedAction::McpTool { .. }
++            | LoadedAction::Prompt { .. } => OnFailure::Allow,
+         }
+     }
+ 
+@@ -296,6 +323,7 @@ impl LoadedAction {
+             LoadedAction::Command { command, .. } => command.clone(),
+             LoadedAction::Http { url, .. } => url.clone(),
+             LoadedAction::McpTool { server, tool, .. } => format!("{server}__{tool}"),
++            LoadedAction::Prompt { .. } => "prompt".to_string(),
+         }
+     }
+ 
+@@ -313,11 +341,16 @@ impl LoadedAction {
+         matches!(self, LoadedAction::McpTool { .. })
+     }
+ 
++    fn is_prompt(&self) -> bool {
++        matches!(self, LoadedAction::Prompt { .. })
++    }
++
+     fn condition(&self) -> Option<&str> {
+         match self {
+             LoadedAction::Command { condition, .. } => condition.as_deref(),
+             LoadedAction::Http { condition, .. } => condition.as_deref(),
+             LoadedAction::McpTool { condition, .. } => condition.as_deref(),
++            LoadedAction::Prompt { condition, .. } => condition.as_deref(),
+         }
+     }
+ }
+@@ -516,7 +549,7 @@ impl HookChainOutcome {
+     }
+ }
+ 
+-/// Executes `mcp_tool` hooks against the session's MCP extensions.
++/// Executes `mcp_tool` and `prompt` hooks against session capabilities.
+ #[async_trait::async_trait]
+ pub trait HookMcpExecutor: Send + Sync {
+     async fn call_mcp_tool(
+@@ -525,6 +558,15 @@ pub trait HookMcpExecutor: Send + Sync {
+         tool: &str,
+         arguments: Value,
+     ) -> anyhow::Result<String>;
++
++    async fn prompt_model(
++        &self,
++        _session_id: &str,
++        _prompt: &str,
++        _payload: &str,
++    ) -> anyhow::Result<String> {
++        anyhow::bail!("model prompt hooks are unavailable")
++    }
+ }
+ 
+ pub(crate) struct HookDenial {
+@@ -680,6 +722,16 @@ impl HookManager {
+                     };
+                     Box::pin(run_mcp_hook(executor, server, tool, arguments, *timeout))
+                 }
++                LoadedAction::Prompt {
++                    prompt, timeout, ..
++                } => {
++                    let Some(executor) = executor else {
++                        anyhow::bail!("prompt hook is unavailable for this event");
++                    };
++                    Box::pin(run_prompt_hook(
++                        executor, session_id, prompt, payload, *timeout,
++                    ))
++                }
+             };
+         let result = future.instrument(span.clone()).await;
+         match &result {
+@@ -780,7 +832,7 @@ impl HookManager {
+                 if !action_condition_matches(action, payload) {
+                     continue;
+                 }
+-                if action.is_mcp_tool() && executor.is_none() {
++                if (action.is_mcp_tool() || action.is_prompt()) && executor.is_none() {
+                     debug!(
+                         plugin = %rule.plugin_name,
+                         event = %event,
+@@ -899,7 +951,7 @@ impl HookManager {
+                 if !action_condition_matches(action, &payload) {
+                     continue;
+                 }
+-                if action.is_mcp_tool() && executor.is_none() {
++                if (action.is_mcp_tool() || action.is_prompt()) && executor.is_none() {
+                     continue;
+                 }
+                 if action.is_async() {
+@@ -1011,7 +1063,7 @@ impl HookManager {
+             if !action_condition_matches(action, &payload) {
+                 continue;
+             }
+-            if action.is_mcp_tool() && executor.is_none() {
++            if (action.is_mcp_tool() || action.is_prompt()) && executor.is_none() {
+                 continue;
+             }
+             let label = action.label();
+@@ -1267,6 +1319,7 @@ fn load_hooks_file(
+ 
+ /// Claude Code command hooks default to a 600s timeout.
+ const CLAUDE_HOOK_TIMEOUT_SECS: u64 = 600;
++const PROMPT_HOOK_TIMEOUT_SECS: u64 = 30;
+ 
+ const CLAUDE_TOOL_ALIASES: &[(&str, &str)] = &[
+     ("Bash", "developer__shell|shell"),
+@@ -1575,7 +1628,10 @@ fn load_hooks_file_with(
+             let mut selected = Vec::new();
+             for raw_action in raw.hooks {
+                 match select_action(&raw_action, source_name, path)? {
+-                    ActionSelection::Command | ActionSelection::Http | ActionSelection::Mcp => {
++                    ActionSelection::Command
++                    | ActionSelection::Http
++                    | ActionSelection::Mcp
++                    | ActionSelection::Prompt => {
+                         selected.push(raw_action);
+                     }
+                     ActionSelection::Ignored => {}
+@@ -1607,6 +1663,23 @@ fn load_hooks_file_with(
+             let mut actions = Vec::new();
+             for raw_action in selected {
+                 let kind = raw_action.get("type").and_then(Value::as_str);
++                if kind == Some("prompt") {
++                    let action: RawPromptAction = serde_json::from_value(raw_action)
++                        .with_context(|| format!("reading hook action in {}", path.display()))?;
++                    let timeout =
++                        Duration::from_secs(action.timeout.unwrap_or(PROMPT_HOOK_TIMEOUT_SECS));
++                    let prompt = if claude_matcher_semantics {
++                        expand_claude_project_dir(&action.prompt, root)
++                    } else {
++                        action.prompt
++                    };
++                    actions.push(LoadedAction::Prompt {
++                        prompt,
++                        timeout,
++                        condition: load_condition(action.condition, root, claude_matcher_semantics),
++                    });
++                    continue;
++                }
+                 if kind == Some("mcp_tool") {
+                     let action: RawMcpAction = serde_json::from_value(raw_action)
+                         .with_context(|| format!("reading hook action in {}", path.display()))?;
+@@ -1879,6 +1952,26 @@ async fn run_mcp_hook(
+     }
+ }
+ 
++async fn run_prompt_hook(
++    executor: &dyn HookMcpExecutor,
++    session_id: &str,
++    prompt: &str,
++    payload: &str,
++    timeout: Duration,
++) -> Result<HookRun> {
++    match tokio::time::timeout(timeout, executor.prompt_model(session_id, prompt, payload)).await {
++        Ok(Ok(stdout)) => Ok(HookRun {
++            stdout: stdout.into_bytes(),
++            stderr: Vec::new(),
++            success: true,
++            exit_code: Some(0),
++            stdin_delivered: true,
++        }),
++        Ok(Err(error)) => Err(error),
++        Err(_) => anyhow::bail!("prompt hook timed out after {timeout:?}"),
++    }
++}
++
+ async fn hook_command(command: &str, plugin_root: &Path, project_dir: Option<&Path>) -> Command {
+     #[cfg(not(windows))]
+     {
+@@ -3265,6 +3358,90 @@ mod tests {
+         assert_eq!(outcome.decision, HookDecision::Allow);
+     }
+ 
++    struct FakePromptExecutor;
++
++    #[async_trait::async_trait]
++    impl HookMcpExecutor for FakePromptExecutor {
++        async fn call_mcp_tool(
++            &self,
++            _server: &str,
++            _tool: &str,
++            _arguments: Value,
++        ) -> anyhow::Result<String> {
++            anyhow::bail!("not used")
++        }
++
++        async fn prompt_model(
++            &self,
++            _session_id: &str,
++            _prompt: &str,
++            _payload: &str,
++        ) -> anyhow::Result<String> {
++            Ok(r#"{"decision":"block","reason":"prompt denied"}"#.to_string())
++        }
++    }
++
++    fn prompt_hook_manager(hooks: &str) -> HookManager {
++        let tmp = tempfile::tempdir().unwrap();
++        let root = write_plugin(tmp.path(), "p", hooks);
++        make_manager(vec![DiscoveredPlugin {
++            name: "p".into(),
++            root,
++            scope: PluginScope::User,
++        }])
++    }
++
++    #[test]
++    fn prompt_hook_uses_a_30_second_default_timeout() {
++        let manager = prompt_hook_manager(
++            r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"prompt","prompt":"is this safe?"}]}]}}"#,
++        );
++        let rules = manager
++            .rules
++            .get(&HookEvent::PreToolUse)
++            .expect("pre-tool rule");
++        let LoadedAction::Prompt { timeout, .. } = &rules[0].actions[0] else {
++            panic!("expected prompt action");
++        };
++        assert_eq!(*timeout, Duration::from_secs(PROMPT_HOOK_TIMEOUT_SECS));
++    }
++
++    #[tokio::test]
++    async fn prompt_hook_can_deny_with_an_executor() {
++        let manager = prompt_hook_manager(
++            r#"{"hooks":{"PreToolUse":[{"matcher":"developer__shell","hooks":[{"type":"prompt","prompt":"is this safe?"}]}]}}"#,
++        );
++
++        let outcome = manager
++            .emit_blocking_with_outcome_with_executor(
++                HookEvent::PreToolUse,
++                blocking_context(HookEvent::PreToolUse),
++                Some(&FakePromptExecutor),
++            )
++            .await;
++
++        match outcome.decision {
++            HookDecision::Deny { reason, .. } => assert_eq!(reason, "prompt denied"),
++            other => panic!("expected deny, got {other:?}"),
++        }
++    }
++
++    #[tokio::test]
++    async fn prompt_hook_is_skipped_without_an_executor() {
++        let manager = prompt_hook_manager(
++            r#"{"hooks":{"PreToolUse":[{"matcher":"developer__shell","hooks":[{"type":"prompt","prompt":"is this safe?"}]}]}}"#,
++        );
++
++        let outcome = manager
++            .emit_blocking_with_outcome(
++                HookEvent::PreToolUse,
++                blocking_context(HookEvent::PreToolUse),
++            )
++            .await;
++
++        assert_eq!(outcome.decision, HookDecision::Allow);
++    }
++
+     #[tokio::test]
+     async fn http_hook_rejects_oversized_response() {
+         use std::io::Write;
