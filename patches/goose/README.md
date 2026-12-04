@@ -80,7 +80,10 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
   headers 支持 `${ENV}` 与 `${CLAUDE_PROJECT_DIR}` 展开；
 - command hook 支持 `args`（有 args 时走 exec 形式，不经 shell）与 `async`
   （仅非阻塞事件后台执行；PreToolUse 仍同步执行以保证决策生效）；
-- `mcp_tool`/`prompt`/`agent` 类型与 `if` 字段暂不支持，会被忽略；
+- `if` 支持常用子集：`Bash(前缀:*)`、`Bash(精确命令)`、含 `*` 的命令 glob，
+  以及 `Edit`/`Write` 等文件工具的路径 glob（`*`、`**`，相对路径按任意深度匹配）；
+  无法解析或无法判断的规则按“继续运行”处理，避免漏掉拒绝型 hook；
+- `mcp_tool`/`prompt`/`agent` 类型暂不支持，会被忽略；
 - 事件名与 goose 相同的（`PreToolUse`、`PostToolUse`、`UserPromptSubmit`、
   `SessionStart`、`SessionEnd`、`Stop` 等）生效，其余事件忽略；
 - 简单 matcher（字母数字、`_`、`-`、`|`、`,`）按 Claude 语义锚定为精确匹配，
