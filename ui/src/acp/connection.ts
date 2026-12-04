@@ -28,6 +28,8 @@ export interface AcpConnection {
     configId: string,
     value: string,
   ): Promise<SetSessionConfigOptionResponse>;
+  deleteSession?: (sessionId: string) => Promise<unknown>;
+  renameSession?: (sessionId: string, title: string) => Promise<unknown>;
   onSessionUpdate(handler: (notification: SessionNotification) => void): void;
   onPermissionRequest(handler: (request: unknown) => Promise<unknown>): void;
   onClosed(handler: () => void): void;
@@ -126,6 +128,9 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       conn.setSessionMode({ sessionId, modeId }),
     setConfigOption: (sessionId, configId, value) =>
       conn.setSessionConfigOption({ sessionId, configId, value }),
+    deleteSession: (sessionId) => conn.deleteSession({ sessionId }),
+    renameSession: (sessionId, title) =>
+      conn.request("_goose/unstable/session/rename", { sessionId, title }),
     onSessionUpdate: (handler) => {
       updateHandler = handler;
     },

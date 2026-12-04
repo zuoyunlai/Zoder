@@ -19,6 +19,8 @@ describe("SessionList", () => {
         currentId="s1"
         onOpen={onOpen}
         onNew={() => {}}
+        onRename={() => {}}
+        onDelete={() => {}}
       />,
     );
 
@@ -29,6 +31,27 @@ describe("SessionList", () => {
     expect(onOpen).toHaveBeenCalledWith("s2");
   });
 
+  it("offers rename and delete actions", () => {
+    const onRename = vi.fn();
+    const onDelete = vi.fn();
+    render(
+      <SessionList
+        sessions={sessions}
+        currentId={null}
+        onOpen={() => {}}
+        onNew={() => {}}
+        onRename={onRename}
+        onDelete={onDelete}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "重命名 One" }));
+    expect(onRename).toHaveBeenCalledWith(sessions[0]);
+
+    fireEvent.click(screen.getByRole("button", { name: "删除 One" }));
+    expect(onDelete).toHaveBeenCalledWith(sessions[0]);
+  });
+
   it("starts a new session from the toolbar", () => {
     const onNew = vi.fn();
     render(
@@ -37,6 +60,8 @@ describe("SessionList", () => {
         currentId={null}
         onOpen={() => {}}
         onNew={onNew}
+        onRename={() => {}}
+        onDelete={() => {}}
       />,
     );
 

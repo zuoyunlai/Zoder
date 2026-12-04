@@ -41,6 +41,8 @@ export interface AppState {
   init(): Promise<void>;
   newSession(): Promise<void>;
   openSession(id: string): Promise<void>;
+  renameSession(id: string, title: string): Promise<void>;
+  deleteSession(id: string): Promise<void>;
   setWorkspace(path: string): Promise<void>;
   send(text: string): Promise<void>;
   cancel(): Promise<void>;
@@ -279,6 +281,45 @@ function createState(
         }
       } catch (error) {
         set({ status: "error", error: errorMessage(error) });
+      }
+    },
+
+    async renameSession(id, title) {
+      try {
+        const conn = await ensureConnection();
+        if (!conn.renameSession) {
+          throw new Error("当前后端不支持重命名会话");
+        }
+        await conn.renameSession(id, title);
+        const result = (await conn.listSessions(
+          get().workspace,
+        )) as ListSessionsResponse;
+        set({ sessions: result.sessions ?? [] });
+      } catch (error) {
+        set({ error: errorMessage(error) });
+        throw error;
+      }
+    },
+
+    async deleteSession(id) {
+      try {
+        const conn = await ensureConnection();
+        if (!conn.deleteSession) {
+          throw new Error("当前后端不支持删除会话");
+        }
+        await conn.deleteSession(id);
+        const result = (await conn.listSessions(
+          get().workspace,
+        )) as ListSessionsResponse;
+        const removingCurrent = get().currentId === id;
+        set({
+          sessions: result.sessions ?? [],
+          ...(removingCurrent
+            ? { currentId: null, items: [], usage: null }
+            : {}),
+        });
+      } catch (error) {
+        set({ error: errorMessage(error) });
       }
     },
 

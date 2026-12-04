@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { isTauri, invoke } from "@tauri-apps/api/core";
+import type { SessionInfo } from "@agentclientprotocol/sdk";
 import { ChatPane } from "./components/ChatPane";
 import { ConnectionBanner } from "./components/ConnectionBanner";
 import { FilePreview } from "./components/FilePreview";
 import { PermissionDialog } from "./components/PermissionDialog";
 import { SessionList } from "./components/SessionList";
+import { SessionRenameDialog } from "./components/SessionRenameDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { StatusBar } from "./components/StatusBar";
 import { ThemeImportDialog } from "./components/ThemeImportDialog";
@@ -93,6 +95,8 @@ export default function App() {
   const init = useAppStore((state) => state.init);
   const newSession = useAppStore((state) => state.newSession);
   const openSession = useAppStore((state) => state.openSession);
+  const renameSession = useAppStore((state) => state.renameSession);
+  const deleteSession = useAppStore((state) => state.deleteSession);
   const setWorkspace = useAppStore((state) => state.setWorkspace);
   const send = useAppStore((state) => state.send);
   const cancel = useAppStore((state) => state.cancel);
@@ -109,6 +113,7 @@ export default function App() {
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [renameTarget, setRenameTarget] = useState<SessionInfo | null>(null);
 
   const listDir = useCallback(
     async (relative: string) =>
@@ -171,6 +176,17 @@ export default function App() {
     setSelectedFile(null);
   }
 
+  async function submitRename(title: string) {
+    if (!renameTarget) return;
+    await renameSession(renameTarget.sessionId, title);
+  }
+
+  async function confirmDelete(session: SessionInfo) {
+    const name = session.title ?? session.sessionId;
+    if (!window.confirm(`删除会话“${name}”？此操作不可恢复。`)) return;
+    await deleteSession(session.sessionId);
+  }
+
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
       <div className="flex min-h-0 flex-1">
@@ -205,6 +221,8 @@ export default function App() {
               currentId={currentId}
               onOpen={(id) => void openSession(id)}
               onNew={() => void newSession()}
+              onRename={(session) => setRenameTarget(session)}
+              onDelete={(session) => void confirmDelete(session)}
             />
           ) : isTauri() ? (
             <WorkspaceTree
@@ -353,6 +371,12 @@ export default function App() {
         initialPath={workspace}
         onClose={() => setWorkspaceDialogOpen(false)}
         onSubmit={applyWorkspace}
+      />
+      <SessionRenameDialog
+        open={renameTarget !== null}
+        initialTitle={renameTarget?.title ?? ""}
+        onClose={() => setRenameTarget(null)}
+        onSubmit={submitRename}
       />
       {permission ? (
         <PermissionDialog

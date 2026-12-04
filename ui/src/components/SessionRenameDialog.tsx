@@ -1,0 +1,108 @@
+import { useEffect, useRef, useState } from "react";
+
+export interface SessionRenameDialogProps {
+  open: boolean;
+  initialTitle: string;
+  onClose: () => void;
+  onSubmit: (title: string) => Promise<void>;
+}
+
+export function SessionRenameDialog({
+  open,
+  initialTitle,
+  onClose,
+  onSubmit,
+}: SessionRenameDialogProps) {
+  const [title, setTitle] = useState(initialTitle);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setTitle(initialTitle);
+    setError(null);
+    setBusy(false);
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [open, initialTitle]);
+
+  if (!open) return null;
+
+  async function submit() {
+    const value = title.trim();
+    if (!value) {
+      setError("请输入会话名称");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await onSubmit(value);
+      onClose();
+    } catch (submitError) {
+      setError(
+        submitError instanceof Error ? submitError.message : String(submitError),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6">
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="session-rename-title"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onClose();
+        }}
+        className="w-full max-w-sm rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xl"
+      >
+        <h2 id="session-rename-title" className="text-lg font-semibold">
+          重命名会话
+        </h2>
+        <label
+          htmlFor="session-title"
+          className="mt-4 block text-sm font-medium"
+        >
+          会话名称
+        </label>
+        <input
+          id="session-title"
+          ref={inputRef}
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") void submit();
+          }}
+          className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
+        />
+        {error ? (
+          <p role="alert" className="mt-2 text-sm text-destructive">
+            {error}
+          </p>
+        ) : null}
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            className="rounded-md border border-border px-3 py-1.5 text-sm"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            onClick={() => void submit()}
+            disabled={busy}
+            className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
+          >
+            {busy ? "保存中…" : "保存"}
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}

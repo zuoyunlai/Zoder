@@ -1,0 +1,72 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { SessionRenameDialog } from "./SessionRenameDialog";
+
+describe("SessionRenameDialog", () => {
+  afterEach(cleanup);
+
+  it("submits a trimmed title and closes", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const onClose = vi.fn();
+    render(
+      <SessionRenameDialog
+        open
+        initialTitle="旧名称"
+        onClose={onClose}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("会话名称"), {
+      target: { value: "  新名称  " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("新名称"));
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("shows backend errors and stays open", async () => {
+    const onSubmit = vi.fn().mockRejectedValue(new Error("重命名失败"));
+    const onClose = vi.fn();
+    render(
+      <SessionRenameDialog
+        open
+        initialTitle="旧名称"
+        onClose={onClose}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("重命名失败");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("rejects an empty title", async () => {
+    const onSubmit = vi.fn();
+    render(
+      <SessionRenameDialog
+        open
+        initialTitle="旧名称"
+        onClose={() => {}}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("会话名称"), {
+      target: { value: "   " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("请输入会话名称");
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+});
