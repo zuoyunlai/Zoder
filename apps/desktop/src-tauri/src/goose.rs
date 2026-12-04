@@ -35,6 +35,11 @@ pub fn prepare_goose_home(root: &Path) -> io::Result<PathBuf> {
         std::fs::write(&config_path, CONFIG_YAML)?;
     }
 
+    let capabilities_path = config_dir.join("capabilities.json");
+    if !capabilities_path.exists() {
+        std::fs::write(&capabilities_path, CAPABILITIES_JSON)?;
+    }
+
     for (file, contents) in PROVIDER_PRESETS {
         let path = providers_dir.join(file);
         if !path.exists() {
@@ -189,6 +194,21 @@ const PROVIDER_PRESETS: &[(&str, &str)] = &[
     ("doubao.json", DOUBAO_PROVIDER_JSON),
 ];
 
+const CAPABILITIES_JSON: &str = r#"{
+  "models": {
+    "deepseek-chat": { "strict_arguments": true, "one_tool_per_turn": false, "plain_text_fallback": true },
+    "deepseek-reasoner": { "strict_arguments": true, "one_tool_per_turn": false, "plain_text_fallback": true },
+    "qwen-max": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
+    "qwen-plus": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
+    "glm-4.5": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
+    "glm-4-plus": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
+    "kimi-k2-0711-preview": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
+    "moonshot-v1-128k": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
+    "ep-xxxxxxxx": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true }
+  }
+}
+"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,6 +230,19 @@ mod tests {
         assert!(config.contains("GOOSE_PROVIDER: rustcode-deepseek"));
         assert!(config.contains("GOOSE_MODEL: deepseek-chat"));
         assert!(config.contains("GOOSE_MODE: auto"));
+
+        let capabilities: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(config_dir.join("capabilities.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(capabilities["models"]["qwen-max"]["strict_arguments"], true);
+        assert_eq!(capabilities["models"]["qwen-max"]["one_tool_per_turn"], true);
+        assert_eq!(
+            capabilities["models"]["deepseek-chat"]["strict_arguments"],
+            true
+        );
+        assert!(capabilities["models"]["glm-4.5"].is_object());
+        assert!(capabilities["models"]["kimi-k2-0711-preview"].is_object());
 
         let provider: serde_json::Value = serde_json::from_str(
             &fs::read_to_string(config_dir.join("custom_providers/deepseek.json")).unwrap(),

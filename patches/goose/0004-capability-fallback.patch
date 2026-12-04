@@ -1,0 +1,289 @@
+diff --git a/crates/goose/src/agents/mod.rs b/crates/goose/src/agents/mod.rs
+index 73e3392..222acbc 100644
+--- a/crates/goose/src/agents/mod.rs
++++ b/crates/goose/src/agents/mod.rs
+@@ -26,6 +26,7 @@ pub mod subagent_execution_tool;
+ pub(crate) mod subagent_handler;
+ pub(crate) mod subagent_task_config;
+ mod tool_confirmation_coordinator;
++pub mod tool_capabilities;
+ pub mod tool_execution;
+ pub mod tool_snapshot;
+ pub mod types;
+diff --git a/crates/goose/src/agents/reply_parts.rs b/crates/goose/src/agents/reply_parts.rs
+index 4484eb5..11f5171 100644
+--- a/crates/goose/src/agents/reply_parts.rs
++++ b/crates/goose/src/agents/reply_parts.rs
+@@ -240,8 +240,16 @@ pub(crate) fn prepare_tools_for_provider(
+ ) -> (Vec<Tool>, Vec<Tool>, String) {
+     if model_config.toolshim {
+         let system_prompt = modify_system_prompt_for_tool_json(&system_prompt, &tools);
++        let system_prompt = crate::agents::tool_capabilities::apply_guidance(
++            system_prompt,
++            &model_config.model_name,
++        );
+         (Vec::new(), tools, system_prompt)
+     } else {
++        let system_prompt = crate::agents::tool_capabilities::apply_guidance(
++            system_prompt,
++            &model_config.model_name,
++        );
+         (tools, Vec::new(), system_prompt)
+     }
+ }
+diff --git a/crates/goose/src/agents/state_machine/ops_toolcalling.rs b/crates/goose/src/agents/state_machine/ops_toolcalling.rs
+index c504c99..bad8b2d 100644
+--- a/crates/goose/src/agents/state_machine/ops_toolcalling.rs
++++ b/crates/goose/src/agents/state_machine/ops_toolcalling.rs
+@@ -479,6 +479,7 @@ impl Operation<Session, GooseEffect> for ExpiredToolsOperation {
+     ) -> Result<OperationResult<GooseEffect>> {
+         let messages = messages_since_kickoff(conversation)?;
+         let pending = pending_tool_requests(messages);
++        let prior_parse_errors = consecutive_parse_errors(messages);
+         if pending.is_empty()
+             || self
+                 .tools
+@@ -496,9 +497,9 @@ impl Operation<Session, GooseEffect> for ExpiredToolsOperation {
+                     CallToolResult::error(vec![ContentBlock::text(EXPIRED_APPROVAL_RESPONSE)])
+                 }
+                 ToolDisposition::ParseError(parse_error) => {
+-                    CallToolResult::error(vec![ContentBlock::text(format!(
+-                        "The tool call could not be parsed: {parse_error}. Reply with one strict JSON object for the arguments (no markdown fences, comments, or trailing commas). If no tool is needed, answer in plain text instead."
+-                    ))])
++                    CallToolResult::error(vec![ContentBlock::text(
++                        tool_parse_error_message(&parse_error, prior_parse_errors + 1),
++                    )])
+                 }
+             };
+             response.add_tool_response_with_metadata(
+@@ -512,6 +513,63 @@ impl Operation<Session, GooseEffect> for ExpiredToolsOperation {
+     }
+ }
+ 
++const TOOL_PARSE_ERROR_PREFIX: &str = "The tool call could not be parsed";
++
++pub(super) fn tool_parse_error_message(parse_error: &str, consecutive: usize) -> String {
++    if consecutive >= 3 {
++        format!(
++            "{TOOL_PARSE_ERROR_PREFIX}: {parse_error}. This is the {consecutive}th consecutive malformed tool call. Stop calling tools for this turn and answer in plain text; tell the user what remains and ask how to proceed."
++        )
++    } else {
++        format!(
++            "{TOOL_PARSE_ERROR_PREFIX}: {parse_error}. Reply with one strict JSON object for the arguments (no markdown fences, comments, or trailing commas). If no tool is needed, answer in plain text instead."
++        )
++    }
++}
++
++fn consecutive_parse_errors(messages: &[Message]) -> usize {
++    let mut count = 0;
++    for message in messages.iter().rev() {
++        let mut saw_parse_error = false;
++        let mut boundary = false;
++
++        for content in &message.content {
++            match content {
++                MessageContent::ToolResponse(response) => {
++                    if let Ok(result) = &response.tool_result {
++                        let text = result
++                            .content
++                            .iter()
++                            .filter_map(|block| match block {
++                                ContentBlock::Text(text) => Some(text.text.as_str()),
++                                _ => None,
++                            })
++                            .collect::<Vec<_>>()
++                            .join("\n");
++                        if text.contains(TOOL_PARSE_ERROR_PREFIX) {
++                            saw_parse_error = true;
++                        } else {
++                            boundary = true;
++                        }
++                    }
++                }
++                MessageContent::Text(_) if matches!(message.role, Role::User) => {
++                    boundary = true;
++                }
++                _ => {}
++            }
++        }
++
++        if saw_parse_error {
++            count += 1;
++        }
++        if boundary {
++            break;
++        }
++    }
++    count
++}
++
+ pub(super) fn pending_tool_requests(messages: &[Message]) -> Vec<(ToolRequest, ToolDisposition)> {
+     pending_local_requests(messages)
+         .map(|request| {
+@@ -647,6 +705,39 @@ impl ToolExecution {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn escalates_parse_error_guidance_after_three_failures() {
++        let first = tool_parse_error_message("bad json", 1);
++        assert!(first.contains("strict JSON"));
++        assert!(!first.contains("Stop calling tools"));
++
++        let third = tool_parse_error_message("bad json", 3);
++        assert!(third.contains("Stop calling tools"));
++        assert!(third.contains("plain text"));
++    }
++
++    #[test]
++    fn counts_consecutive_parse_errors() {
++        let error = |id: &str| {
++            Message::user().with_tool_response(
++                id,
++                Ok(CallToolResult::error(vec![ContentBlock::text(
++                    "The tool call could not be parsed: bad",
++                )])),
++            )
++        };
++
++        assert_eq!(consecutive_parse_errors(&[error("1"), error("2")]), 2);
++        assert_eq!(
++            consecutive_parse_errors(&[Message::user().with_text("hello"), error("1")]),
++            1
++        );
++        assert_eq!(
++            consecutive_parse_errors(&[error("1"), Message::user().with_text("hello")]),
++            0
++        );
++    }
++
+     #[test]
+     fn extension_prompt_parts_render_one_block_per_extension() {
+         let extensions = vec![
+diff --git a/crates/goose/src/agents/tool_capabilities.rs b/crates/goose/src/agents/tool_capabilities.rs
+new file mode 100644
+index 0000000..5395129
+--- /dev/null
++++ b/crates/goose/src/agents/tool_capabilities.rs
+@@ -0,0 +1,121 @@
++use std::collections::HashMap;
++use std::path::Path;
++
++use serde::Deserialize;
++
++use crate::config::paths::Paths;
++
++const CAPABILITIES_FILE: &str = "capabilities.json";
++
++#[derive(Debug, Clone, Copy, Default, Deserialize)]
++#[serde(default)]
++pub struct ModelCapability {
++    pub strict_arguments: bool,
++    pub one_tool_per_turn: bool,
++    pub plain_text_fallback: bool,
++}
++
++#[derive(Debug, Default, Deserialize)]
++#[serde(default)]
++struct CapabilityFile {
++    models: HashMap<String, ModelCapability>,
++}
++
++fn load(path: &Path) -> HashMap<String, ModelCapability> {
++    std::fs::read_to_string(path)
++        .ok()
++        .and_then(|text| serde_json::from_str::<CapabilityFile>(&text).ok())
++        .map(|file| file.models)
++        .unwrap_or_default()
++}
++
++pub fn guidance_for_model(model: &str) -> Option<String> {
++    let path = Paths::in_config_dir(CAPABILITIES_FILE);
++    guidance_from_file(&path, model)
++}
++
++fn guidance_from_file(path: &Path, model: &str) -> Option<String> {
++    let models = load(path);
++    guidance_for(&models, model)
++}
++
++fn guidance_for(
++    models: &HashMap<String, ModelCapability>,
++    model: &str,
++) -> Option<String> {
++    let capability = models.get(model).or_else(|| models.get("*"))?;
++    let mut clauses = Vec::new();
++
++    if capability.strict_arguments {
++        clauses.push(
++            "Tool arguments MUST be a single strict JSON object matching the tool schema: no markdown fences, comments, or trailing commas.",
++        );
++    }
++    if capability.one_tool_per_turn {
++        clauses.push("Call at most one tool per turn and wait for its result before calling another.");
++    }
++    if capability.plain_text_fallback {
++        clauses.push(
++            "If a tool call fails twice, stop calling tools and explain the result in plain text.",
++        );
++    }
++
++    if clauses.is_empty() {
++        None
++    } else {
++        Some(format!(
++            "Tool reliability guidance for this model:\n- {}",
++            clauses.join("\n- ")
++        ))
++    }
++}
++
++pub fn apply_guidance(system_prompt: String, model: &str) -> String {
++    match guidance_for_model(model) {
++        Some(guidance) => format!("{system_prompt}\n\n{guidance}"),
++        None => system_prompt,
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::fs;
++
++    fn models(json: &str) -> HashMap<String, ModelCapability> {
++        let dir = tempfile::tempdir().unwrap();
++        let path = dir.path().join(CAPABILITIES_FILE);
++        fs::write(&path, json).unwrap();
++        load(&path)
++    }
++
++    #[test]
++    fn builds_guidance_for_matching_model() {
++        let models = models(
++            r#"{"models":{"glm-4.5":{"strict_arguments":true,"one_tool_per_turn":true,"plain_text_fallback":true}}}"#,
++        );
++
++        let guidance = guidance_for(&models, "glm-4.5").expect("guidance");
++
++        assert!(guidance.contains("strict JSON"));
++        assert!(guidance.contains("at most one tool"));
++        assert!(guidance.contains("plain text"));
++    }
++
++    #[test]
++    fn applies_wildcard_profile() {
++        let models = models(r#"{"models":{"*":{"strict_arguments":true}}}"#);
++
++        let guidance = guidance_for(&models, "unknown-model").expect("guidance");
++
++        assert!(guidance.contains("strict JSON"));
++        assert!(!guidance.contains("plain text"));
++    }
++
++    #[test]
++    fn unknown_model_without_wildcard_has_no_guidance() {
++        let models = models(r#"{"models":{"glm-4.5":{"strict_arguments":true}}}"#);
++
++        assert!(guidance_for(&models, "qwen-max").is_none());
++    }
++}

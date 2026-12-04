@@ -1,6 +1,6 @@
 # RustCode
 
-RustCode 是一个以 goose 为后端、通过 ACP 接入的桌面智能体。当前提供（M0 + M1 + M2 Phase A）：
+RustCode 是一个以 goose 为后端、通过 ACP 接入的桌面智能体。当前提供（M0 + M1 + M2）：
 
 - Tauri 2 桌面壳，启动并托管 goose sidecar
 - 自研 React 界面，通过 ACP WebSocket 流式聊天
@@ -9,6 +9,7 @@ RustCode 是一个以 goose 为后端、通过 ACP 接入的桌面智能体。�
 - 工作区选择、懒加载项目树、只读文件预览
 - 工具产生的结构化 diff 渲染（patched goose 会为 write/edit 回传 diff）
 - Windows 中文编码修复（patched goose 的 PowerShell UTF-8 预置）
+- 按模型能力画像注入工具可靠性约束，连续解析失败后降级为纯文本
 - 五家国产 provider 预置（DeepSeek / 通义 / GLM / Kimi / 豆包）
 - Ztheme `cssVars` 主题导入
 - 浏览器端连接同一个 ACP 端点
@@ -58,6 +59,16 @@ powershell -File scripts/build-goose.ps1
 - “设置” → Provider 选择厂商并保存 Key，Key 按厂商写入 Windows 凭据管理器（account 为 `deepseek`/`qwen`/`glm`/`kimi`/`doubao`）；
 - Key 保存后需重启应用，sidecar 才会注入对应环境变量；
 - 设置页同时显示能力画像（原生工具、并行工具、思考内容、严格 JSON）。
+
+### 能力画像与降级
+
+首次启动会在隔离配置目录写入 `capabilities.json`（与 `config.yaml` 同目录），按模型声明三项开关：
+
+- `strict_arguments`：参数必须是单个严格 JSON 对象，禁止围栏、注释与尾随逗号；
+- `one_tool_per_turn`：每轮最多调用一个工具，等待结果后再继续；
+- `plain_text_fallback`：工具连续失败后停止调用，改用纯文本说明。
+
+文件只在缺失时创建，可直接编辑（支持 `*` 通配项），修改后重启应用生效。sidecar 会把启用的约束追加到系统提示；工具参数连续 3 次解析失败时，错误结果会要求模型停止调用工具、用纯文本说明剩余工作并询问用户。
 
 ## 开发
 
@@ -139,10 +150,10 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 - 项目树仅桌面端可用；浏览器模式只能聊天与看会话；
 - 生成中不能切换工作区；
 - 精简 sidecar 不含本地推理、语音、AWS/云厂商、code-mode、tree-sitter；需要时恢复默认 features 并安装 libclang；
-- 工具参数修复、能力画像与多模型评测属于 Phase B，尚未完成；
-- 能力画像目前只展示，不改变请求行为；按模型降级待更多模型数据后实现；
+- 工具参数修复、能力画像、Windows UTF-8 与 ACP diff 由 patched goose 提供，需先运行 `scripts/build-goose.ps1`；
+- 能力画像属于提示级约束，模型仍可能不遵守；真实模型对比评测待更多 Key/余额可用后进行；
 - Key 保存后需要重启应用；
-- 工具参数修复、Windows UTF-8 与 ACP diff 由 patched goose 提供，需先运行 `scripts/build-goose.ps1`；
+- 工具参数修复、能力画像、Windows UTF-8 与 ACP diff 由 patched goose 提供，需先运行 `scripts/build-goose.ps1`；
 - 不读取 `CLAUDE.md`，不执行 Claude hooks；
 - API Key 保存后需要重启应用；
 - 浏览器配对仅支持开发/预览模式，生产配对在 M4；

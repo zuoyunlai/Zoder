@@ -28,6 +28,12 @@ try {
 
     & $Cargo test -p goose --lib -- acp::server::tool_calls::conversion::tests
     if ($LASTEXITCODE -ne 0) { throw "conversion patch tests failed" }
+
+    & $Cargo test -p goose --lib -- tool_capabilities::tests
+    if ($LASTEXITCODE -ne 0) { throw "tool capabilities tests failed" }
+
+    & $Cargo test -p goose --lib -- ops_toolcalling::tests
+    if ($LASTEXITCODE -ne 0) { throw "tool parse error escalation tests failed" }
 }
 finally {
     Pop-Location
