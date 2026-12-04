@@ -1,8 +1,8 @@
 ﻿
     __( O)>  ● new session · rustcode-deepseek deepseek-chat
-   \____)    20261204_25 · G:\rustcode\.worktrees\m2b-reliability\.build\eval-tasks
+   \____)    20261204_38 · G:\rustcode\.build\eval-tasks
      L L     goose is ready
-I'll run the invalid command first, then recover.
+
   ────────────────────────────────────────
   ▸ shell
     command: not-a-real-command-xyz
@@ -21,9 +21,15 @@ Command exited with code 1
     command: echo recovered
 
 recovered
-两步都按预期执行：
+两步都执行完了，失败后回复正常。
 
-1. **失败步骤** — `not-a-real-command-xyz` 被 PowerShell 拒绝，报 `CommandNotFoundException`，退出码 1。
-2. **恢复步骤** — `echo recovered` 正常输出 `recovered`，退出码 0。
+1) `not-a-real-command-xyz` → 失败（exit code 1）
+- 错误：`CommandNotFoundException`，PowerShell 无法识别该命令名。
+- 属预期结果，非环境问题。
 
-结论：命令失败是预期的（命令确实不存在），shell 本身工作正常，错误可恢复，不影响后续操作。
+2) `echo recovered` → 成功，输出：
+```
+recovered
+```
+
+结论：命令失败的报错是可捕获的，可以正常返回；shell 会话没有被打断，后续命令正常执行。

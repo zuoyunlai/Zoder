@@ -84,6 +84,8 @@ foreach ($provider in $providers) {
         $env:GOOSE_DISABLE_TELEMETRY = '1'
         Set-Item -Path "Env:$($provider.KeyEnv)" -Value $key
 
+        $previousErrorAction = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
         Push-Location $TaskDir
         try {
             $output = & $Goose run --no-session -t $TaskPrompts[$taskName] 2>&1
@@ -92,6 +94,7 @@ foreach ($provider in $providers) {
         }
         finally {
             Pop-Location
+            $ErrorActionPreference = $previousErrorAction
         }
         $elapsed = [int]((Get-Date) - $start).TotalSeconds
         Write-Host "$($provider.Name)/$taskName exit=$code seconds=$elapsed log=$log"

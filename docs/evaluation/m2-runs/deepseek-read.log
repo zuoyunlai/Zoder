@@ -1,6 +1,6 @@
 ﻿
     __( O)>  ● new session · rustcode-deepseek deepseek-chat
-   \____)    20261204_23 · G:\rustcode\.worktrees\m2b-reliability\.build\eval-tasks
+   \____)    20261204_36 · G:\rustcode\.build\eval-tasks
      L L     goose is ready
 
   ────────────────────────────────────────
@@ -17,4 +17,6 @@
 第七行：权限审批应展示命令参数。
 第八行：会话恢复应保留历史。
 第九行：项目树应只读展示。
-README.md 前 10 行表明，这是 M2 评测的样例文档，内容依次列出评测关注点：工具调用稳定性、Windows UTF-8 编码、diff 显示、失败恢复提示、长上下文任务目标保持、权限审批命令展示、会话历史恢复，以及项目树只读展示。
+已读取 README.md 前 10 行（共 10 行文本）：
+
+**一句话总结：** 这是一份用于 M2 评测的中文示例 README，逐条列出了对工具调用稳定性、UTF-8 编码、diff 展示、失败恢复、长上下文、权限审批、会话恢复和只读项目树等方面的评测要求。
