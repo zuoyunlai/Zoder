@@ -19,20 +19,35 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
   const [pairingLink, setPairingLink] = useState("");
 
   const profile = providerByShortName(provider);
-  const isConfigured = configured[provider] ?? false;
 
   useEffect(() => {
     if (!open || !isTauri()) return;
-    void invoke<boolean>("has_provider_key", { provider })
-      .then((value) =>
-        setConfigured((previous) => ({ ...previous, [provider]: value })),
-      )
-      .catch(() =>
-        setConfigured((previous) => ({ ...previous, [provider]: false })),
-      );
-  }, [open, provider]);
+    void Promise.all(
+      PROVIDERS.map(async (item) => {
+        const value = await invoke<boolean>("has_provider_key", {
+          provider: item.shortName,
+        }).catch(() => false);
+        return [item.shortName, value] as const;
+      }),
+    ).then((entries) => setConfigured(Object.fromEntries(entries)));
+    void invoke<string | null>("pairing_status")
+      .then((link) => setPairingLink(link ?? ""))
+      .catch(() => setPairingLink(""));
+  }, [open]);
 
   if (!open) return null;
+
+  async function clearProvider(shortName: string) {
+    try {
+      await invoke("clear_provider_key", { provider: shortName });
+      setConfigured((previous) => ({ ...previous, [shortName]: false }));
+      setMessage(
+        `${providerByShortName(shortName)?.displayName ?? shortName} 的 Key 已清除，重启应用后生效`,
+      );
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    }
+  }
 
   async function save() {
     const value = key.trim();
@@ -85,8 +100,7 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
             </select>
 
             <p className="mt-2 text-sm text-muted-foreground">
-              {profile?.displayName}：
-              {isConfigured ? "已配置" : "未配置"}
+              {profile?.displayName} 的能力画像：
             </p>
 
             {profile ? (
@@ -114,6 +128,41 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
                 {profile.note}
               </p>
             ) : null}
+
+            <div className="mt-4">
+              <p className="text-sm font-medium">Provider 状态</p>
+              <div className="mt-1 space-y-1">
+                {PROVIDERS.map((item) => (
+                  <div
+                    key={item.shortName}
+                    className="flex items-center justify-between gap-2 text-sm"
+                  >
+                    <span>{item.displayName}</span>
+                    <span className="flex items-center gap-2 text-xs">
+                      <span
+                        className={
+                          configured[item.shortName]
+                            ? "text-foreground"
+                            : "text-muted-foreground"
+                        }
+                      >
+                        {configured[item.shortName] ? "已配置" : "未配置"}
+                      </span>
+                      {configured[item.shortName] ? (
+                        <button
+                          type="button"
+                          aria-label={`清除 ${item.displayName} 的 Key`}
+                          onClick={() => void clearProvider(item.shortName)}
+                          className="text-destructive underline"
+                        >
+                          清除
+                        </button>
+                      ) : null}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
 
             <label
               htmlFor="provider-key"

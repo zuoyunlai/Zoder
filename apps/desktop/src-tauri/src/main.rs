@@ -93,8 +93,10 @@ fn main() {
             bootstrap::bootstrap,
             bootstrap::set_provider_key,
             bootstrap::has_provider_key,
+            bootstrap::clear_provider_key,
             pairing::start_pairing,
             pairing::stop_pairing,
+            pairing::pairing_status,
             workspace::validate_workspace,
             workspace::list_workspace_dir,
             workspace::read_workspace_file

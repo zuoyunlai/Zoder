@@ -29,3 +29,8 @@ pub fn set_provider_key(provider: String, key: String) -> Result<(), String> {
 pub fn has_provider_key(provider: String) -> bool {
     secrets::get_provider_key(&provider).is_some()
 }
+
+#[tauri::command]
+pub fn clear_provider_key(provider: String) -> Result<(), String> {
+    secrets::clear_provider_key(&provider)
+}

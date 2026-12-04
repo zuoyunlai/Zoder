@@ -54,4 +54,22 @@ describe("SettingsDialog provider keys", () => {
     );
     expect(screen.getByLabelText("API Key")).toHaveValue("");
   });
+
+  it("clears a configured provider key", async () => {
+    render(<SettingsDialog open onClose={() => {}} />);
+
+    const clear = await screen.findByRole("button", {
+      name: "清除 DeepSeek 的 Key",
+    });
+    fireEvent.click(clear);
+
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("clear_provider_key", {
+        provider: "deepseek",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("已配置")).not.toBeInTheDocument(),
+    );
+  });
 });

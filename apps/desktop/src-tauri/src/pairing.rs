@@ -15,6 +15,7 @@ pub struct PairingState {
 }
 
 struct PairingServer {
+    link: String,
     stop: Arc<AtomicBool>,
     clients: Arc<Mutex<Vec<TcpStream>>>,
 }
@@ -24,6 +25,14 @@ impl PairingState {
         Self {
             server: Mutex::new(None),
         }
+    }
+
+    fn status(&self) -> Option<String> {
+        self.server
+            .lock()
+            .ok()?
+            .as_ref()
+            .map(|server| server.link.clone())
     }
 
     fn stop(&self) {
@@ -89,8 +98,17 @@ pub fn start_pairing(
     *pairing
         .server
         .lock()
-        .map_err(|_| "配对状态不可用".to_string())? = Some(PairingServer { stop, clients });
+        .map_err(|_| "配对状态不可用".to_string())? = Some(PairingServer {
+        link: link.clone(),
+        stop,
+        clients,
+    });
     Ok(link)
+}
+
+#[tauri::command]
+pub fn pairing_status(pairing: tauri::State<'_, PairingState>) -> Option<String> {
+    pairing.status()
 }
 
 #[tauri::command]
@@ -287,5 +305,10 @@ mod tests {
             link,
             "http://192.168.0.5:51789/?acp=ws://192.168.0.5:51789/acp&token=abc123&cwd=G%3A%5Cwork"
         );
+    }
+
+    #[test]
+    fn pairing_state_starts_idle() {
+        assert!(PairingState::new().status().is_none());
     }
 }

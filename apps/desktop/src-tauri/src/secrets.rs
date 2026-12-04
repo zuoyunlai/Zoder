@@ -35,7 +35,6 @@ pub fn get_provider_key(provider: &str) -> Option<String> {
     entry(provider).ok()?.get_password().ok()
 }
 
-#[allow(dead_code)]
 pub fn clear_provider_key(provider: &str) -> Result<(), String> {
     match entry(provider)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
@@ -71,6 +70,7 @@ mod tests {
     fn rejects_unknown_provider_keys() {
         assert!(set_provider_key("unknown", "secret").is_err());
         assert!(get_provider_key("unknown").is_none());
+        assert!(clear_provider_key("unknown").is_err());
     }
 
     #[test]
