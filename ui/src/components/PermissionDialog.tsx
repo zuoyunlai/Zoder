@@ -13,6 +13,38 @@ export interface PermissionDialogProps {
   onReject: () => void;
 }
 
+const OPTION_LABELS: Record<string, string> = {
+  allow_once: "允许一次",
+  allow_always: "始终允许",
+  reject_once: "本次拒绝",
+  reject_always: "始终拒绝",
+};
+
+const KIND_LABELS: Record<string, string> = {
+  read: "读取",
+  edit: "编辑",
+  delete: "删除",
+  move: "移动",
+  search: "搜索",
+  execute: "执行",
+  think: "思考",
+  fetch: "网络请求",
+  switch_mode: "切换模式",
+  other: "其他",
+};
+
+function optionLabel(option: PermissionOption): string {
+  return (
+    OPTION_LABELS[option.kind] ??
+    OPTION_LABELS[option.optionId] ??
+    option.name
+  );
+}
+
+function isReject(option: PermissionOption): boolean {
+  return option.kind === "reject_once" || option.kind === "reject_always";
+}
+
 export function PermissionDialog({
   permission,
   onAllow,
@@ -20,8 +52,7 @@ export function PermissionDialog({
 }: PermissionDialogProps) {
   const firstAllow = useRef<HTMLButtonElement | null>(null);
   const firstAllowIndex = permission.options.findIndex(
-    (option) =>
-      option.kind !== "reject_once" && option.kind !== "reject_always",
+    (option) => !isReject(option),
   );
 
   useEffect(() => {
@@ -46,7 +77,7 @@ export function PermissionDialog({
           </h2>
           {permission.kind ? (
             <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-              {permission.kind}
+              {KIND_LABELS[permission.kind] ?? permission.kind}
             </span>
           ) : null}
         </div>
@@ -70,14 +101,15 @@ export function PermissionDialog({
               ref={index === firstAllowIndex ? firstAllow : undefined}
               type="button"
               onClick={() =>
-                option.kind === "reject_once" ||
-                option.kind === "reject_always"
-                  ? onReject()
-                  : onAllow(option.optionId)
+                isReject(option) ? onReject() : onAllow(option.optionId)
               }
-              className="rounded-md border border-border px-3 py-1.5 text-sm"
+              className={
+                isReject(option)
+                  ? "rounded-md border border-border px-3 py-1.5 text-sm"
+                  : "rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground"
+              }
             >
-              {option.name}
+              {optionLabel(option)}
             </button>
           ))}
         </div>

@@ -31,6 +31,12 @@ function parseModes(value: unknown): ModeState | null {
   return Array.isArray(modes.availableModes) ? modes : null;
 }
 
+const MODE_LABELS: Record<string, string> = {
+  auto: "自动",
+  approve: "审批",
+  smart_approve: "智能审批",
+};
+
 function parseModels(value: unknown): ModelState | null {
   if (!Array.isArray(value)) return null;
   const option = value.find(
@@ -250,7 +256,7 @@ export default function App() {
               >
                 {modeState.availableModes?.map((mode) => (
                   <option key={mode.id} value={mode.id}>
-                    {mode.name}
+                    {MODE_LABELS[mode.id] ?? mode.name}
                   </option>
                 ))}
               </select>
@@ -302,6 +308,13 @@ export default function App() {
                   streaming={status === "streaming"}
                   onSend={(text) => void send(text)}
                   onCancel={() => void cancel()}
+                  onSwitchToApprove={
+                    modeState?.availableModes?.some(
+                      (mode) => mode.id === "approve",
+                    )
+                      ? () => void setMode("approve")
+                      : undefined
+                  }
                 />
               ) : (
                 <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">

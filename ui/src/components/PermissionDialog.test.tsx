@@ -54,11 +54,33 @@ describe("PermissionDialog", () => {
       />,
     );
 
-    expect(screen.getByText("execute")).toBeInTheDocument();
+    expect(screen.getByText("执行")).toBeInTheDocument();
     expect(screen.getByText(/"command"/)).toBeInTheDocument();
     expect(
       screen.getByText("Command policy: shared state (rule: git push)"),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "允许一次" })).toHaveFocus();
+  });
+
+  it("localizes raw option ids sent by the agent", () => {
+    render(
+      <PermissionDialog
+        permission={{
+          ...permission,
+          options: [
+            { optionId: "allow_once", name: "allow_once", kind: "allow_once" },
+            { optionId: "allow_always", name: "allow_always", kind: "allow_always" },
+            { optionId: "reject_once", name: "reject_once", kind: "reject_once" },
+            { optionId: "reject_always", name: "reject_always", kind: "reject_always" },
+          ],
+        }}
+        onAllow={() => {}}
+        onReject={() => {}}
+      />,
+    );
+
+    for (const label of ["允许一次", "始终允许", "本次拒绝", "始终拒绝"]) {
+      expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+    }
   });
 });

@@ -13,22 +13,45 @@ export interface ToolCallCardProps {
   status: string;
   output?: string;
   diffs?: DiffFile[];
+  onSwitchToApprove?: () => void;
 }
+
+const AUTO_DENIED_MARKER = "Command policy requires approval";
 
 export function ToolCallCard({
   title,
   status,
   output,
   diffs,
+  onSwitchToApprove,
 }: ToolCallCardProps) {
+  const autoDenied = output?.includes(AUTO_DENIED_MARKER) ?? false;
+
   return (
-    <details className="rounded-md border border-border bg-card text-sm">
+    <details
+      className="rounded-md border border-border bg-card text-sm"
+      open={autoDenied ? true : undefined}
+    >
       <summary className="flex cursor-pointer items-center gap-2 px-3 py-2">
         <span className="font-medium">{title}</span>
         <span className="text-xs text-muted-foreground">
           {STATUS_LABEL[status] ?? status}
         </span>
       </summary>
+      {autoDenied ? (
+        <div className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2 text-xs text-muted-foreground">
+          当前是 auto 模式，该命令需要审批后才能执行。
+          {onSwitchToApprove ? (
+            <button
+              type="button"
+              onClick={onSwitchToApprove}
+              className="rounded-md border border-border px-2 py-0.5 text-foreground"
+            >
+              切换到审批模式
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {output ? (
         <pre className="max-h-64 overflow-auto border-t border-border px-3 py-2 font-mono text-xs whitespace-pre-wrap">
           {output}

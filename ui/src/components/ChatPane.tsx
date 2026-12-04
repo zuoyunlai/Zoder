@@ -8,6 +8,7 @@ export interface ChatPaneProps {
   streaming: boolean;
   onSend: (text: string) => void;
   onCancel: () => void;
+  onSwitchToApprove?: () => void;
 }
 
 export function ChatPane({
@@ -15,6 +16,7 @@ export function ChatPane({
   streaming,
   onSend,
   onCancel,
+  onSwitchToApprove,
 }: ChatPaneProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -27,6 +29,7 @@ export function ChatPane({
               status={item.status}
               output={item.output}
               diffs={item.diffs}
+              onSwitchToApprove={onSwitchToApprove}
             />
           ) : (
             <MessageBubble key={item.id} item={item} />

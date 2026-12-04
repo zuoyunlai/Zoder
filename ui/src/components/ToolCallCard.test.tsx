@@ -1,0 +1,41 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { ToolCallCard } from "./ToolCallCard";
+
+describe("ToolCallCard", () => {
+  afterEach(cleanup);
+
+  it("offers switching to approve mode when auto denied", () => {
+    const onSwitchToApprove = vi.fn();
+    render(
+      <ToolCallCard
+        title="shell · node calc.test.js"
+        status="failed"
+        output="Command policy requires approval, but auto mode cannot prompt; switch to approve mode or add an allow rule (rule: node)"
+        onSwitchToApprove={onSwitchToApprove}
+      />,
+    );
+
+    const hint = screen.getByText(/当前是 auto 模式/);
+    expect(hint).toBeInTheDocument();
+    expect(hint.closest("details")?.open).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "切换到审批模式" }));
+    expect(onSwitchToApprove).toHaveBeenCalled();
+  });
+
+  it("does not show the hint for other failures", () => {
+    render(
+      <ToolCallCard
+        title="shell · node calc.test.js"
+        status="failed"
+        output="Command exited with code 1"
+      />,
+    );
+
+    expect(screen.queryByText(/当前是 auto 模式/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "切换到审批模式" }),
+    ).not.toBeInTheDocument();
+  });
+});
