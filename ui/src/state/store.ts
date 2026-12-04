@@ -424,11 +424,40 @@ function createState(
       set({ currentId: id, items: [], usage: null, error: null, notice: null });
       try {
         const conn = await ensureConnection();
-        await conn.loadSession(
+        const loaded = await conn.loadSession(
           id,
           get().workspace,
           toAcpMcpServers(loadMcpServers()),
         );
+        let configOptions = loaded.configOptions ?? get().configOptions;
+        if (!configOptions) {
+          const session = get().sessions.find((item) => item.sessionId === id) as
+            | { _meta?: { providerId?: string; modelId?: string } }
+            | undefined;
+          const meta = session?._meta;
+          const providerId = meta?.providerId ?? loadLastProvider();
+          if (providerId) {
+            const response = await conn.setConfigOption(
+              id,
+              "provider",
+              providerId,
+            );
+            configOptions = configOptionsFrom(response) ?? configOptions;
+            if (meta?.modelId) {
+              const modelResponse = await conn.setConfigOption(
+                id,
+                "model",
+                meta.modelId,
+              );
+              configOptions =
+                configOptionsFrom(modelResponse) ?? configOptions;
+            }
+          }
+        }
+        set({
+          modes: loaded.modes ?? get().modes,
+          configOptions,
+        });
       } catch (error) {
         set({ status: "error", error: errorMessage(error) });
       }

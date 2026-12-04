@@ -45,7 +45,16 @@ class ProviderConnection implements AcpConnection {
     return { protocolVersion: 1 };
   }
   async listSessions() {
-    return { sessions: [] } as never;
+    return {
+      sessions: [
+        {
+          sessionId: "s2",
+          cwd: "C:\\",
+          title: "Two",
+          _meta: { providerId: "rustcode-glm", modelId: "glm-4-plus" },
+        },
+      ],
+    } as never;
   }
   async newSession() {
     return {
@@ -202,5 +211,31 @@ describe("provider switching", () => {
       "model",
       "deepseek-reasoner",
     ]);
+  });
+
+  it("applies config options when loading an existing session", async () => {
+    const connection = new ProviderConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    await store.getState().openSession("s2");
+
+    expect(connection.calls).toContainEqual([
+      "s2",
+      "provider",
+      "rustcode-glm",
+    ]);
+    expect(connection.calls).toContainEqual(["s2", "model", "glm-4-plus"]);
+
+    const options = store.getState().configOptions as Array<{
+      id: string;
+      currentValue?: string;
+    }>;
+    expect(
+      options.find((option) => option.id === "provider")?.currentValue,
+    ).toBe("rustcode-glm");
+    expect(options.find((option) => option.id === "model")?.currentValue).toBe(
+      "glm-4-plus",
+    );
   });
 });

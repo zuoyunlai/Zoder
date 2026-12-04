@@ -4,6 +4,7 @@ mod bootstrap;
 mod goose;
 mod pairing;
 mod platform;
+mod provider_models;
 mod secrets;
 mod session_db;
 mod workspace;
@@ -132,6 +133,8 @@ fn main() {
             bootstrap::set_provider_key,
             bootstrap::has_provider_key,
             bootstrap::clear_provider_key,
+            provider_models::list_provider_models,
+            provider_models::save_provider_models,
             pairing::start_pairing,
             pairing::stop_pairing,
             pairing::pairing_status,
