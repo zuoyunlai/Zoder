@@ -167,6 +167,12 @@ export default function App() {
     [workspace],
   );
 
+  const searchFiles = useCallback(
+    async (query: string) =>
+      invoke<string[]>("search_workspace_files", { workspace, query }),
+    [workspace],
+  );
+
   const modeState = parseModes(modes);
   const modelState = parseModels(configOptions);
   const providerState = parseProviders(configOptions);
@@ -364,6 +370,7 @@ export default function App() {
       onCloseFile={() => setSelectedFile(null)}
       onClosePanel={() => setRightOpen(false)}
       onSaveFile={isTauri() ? saveFile : undefined}
+      onSearchFiles={isTauri() ? searchFiles : undefined}
       desktop={isDesktop}
     />
   );

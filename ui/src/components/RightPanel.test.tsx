@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => true,
@@ -58,5 +58,21 @@ describe("RightPanel", () => {
   it("shows a read error", () => {
     renderPanel({ selectedFile: "README.md", fileError: "无法读取" });
     expect(screen.getByText("无法读取")).toBeInTheDocument();
+  });
+
+  it("searches files and opens a result", async () => {
+    const onOpenFile = vi.fn();
+    const onSearchFiles = vi
+      .fn()
+      .mockResolvedValue(["src/main.rs", "src/lib.rs"]);
+    renderPanel({ onSearchFiles, onOpenFile });
+
+    fireEvent.change(screen.getByLabelText("搜索文件"), {
+      target: { value: "main" },
+    });
+
+    expect(await screen.findByText("src/main.rs")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("src/main.rs"));
+    expect(onOpenFile).toHaveBeenCalledWith("src/main.rs");
   });
 });

@@ -1,4 +1,5 @@
-import { ArrowLeft, Folder, PanelRightClose } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowLeft, Folder, PanelRightClose, Search } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import type { DirEntry } from "../workspace";
 import { FilePreview } from "./FilePreview";
@@ -14,6 +15,7 @@ export interface RightPanelProps {
   onCloseFile: () => void;
   onClosePanel: () => void;
   onSaveFile?: (content: string) => Promise<void>;
+  onSearchFiles?: (query: string) => Promise<string[]>;
   desktop: boolean;
 }
 
@@ -27,8 +29,45 @@ export function RightPanel({
   onCloseFile,
   onClosePanel,
   onSaveFile,
+  onSearchFiles,
   desktop,
 }: RightPanelProps) {
+  const [search, setSearch] = useState("");
+  const [results, setResults] = useState<string[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const query = search.trim();
+    if (!onSearchFiles || !query) {
+      setResults([]);
+      setSearching(false);
+      setSearchError(null);
+      return;
+    }
+    let cancelled = false;
+    setSearching(true);
+    setSearchError(null);
+    void onSearchFiles(query)
+      .then((paths) => {
+        if (!cancelled) setResults(paths);
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setSearchError(
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setSearching(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [search, onSearchFiles]);
+
+  const showSearch = Boolean(onSearchFiles) && !selectedFile;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
@@ -60,6 +99,21 @@ export function RightPanel({
         </div>
       </div>
 
+      {showSearch ? (
+        <div className="border-b border-border px-3 py-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="搜索文件"
+              aria-label="搜索文件"
+              className="w-full rounded-md border border-input bg-background py-1.5 pl-7 pr-2 text-sm"
+            />
+          </div>
+        </div>
+      ) : null}
+
       {selectedFile ? (
         fileError ? (
           <p className="p-3 text-sm text-destructive">{fileError}</p>
@@ -73,6 +127,35 @@ export function RightPanel({
         ) : (
           <p className="p-3 text-xs text-muted-foreground">加载中…</p>
         )
+      ) : search.trim() ? (
+        <div className="min-h-0 flex-1 overflow-auto p-2 text-sm">
+          {searching ? (
+            <p className="px-2 py-1 text-xs text-muted-foreground">搜索中…</p>
+          ) : searchError ? (
+            <p role="alert" className="px-2 py-1 text-xs text-destructive">
+              {searchError}
+            </p>
+          ) : results.length === 0 ? (
+            <p className="px-2 py-1 text-xs text-muted-foreground">
+              未找到文件
+            </p>
+          ) : (
+            <ul>
+              {results.map((path) => (
+                <li key={path}>
+                  <button
+                    type="button"
+                    onClick={() => onOpenFile(path)}
+                    title={path}
+                    className="block w-full truncate rounded px-2 py-1 text-left text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    {path}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       ) : isTauri() ? (
         <WorkspaceTree
           root={workspace}

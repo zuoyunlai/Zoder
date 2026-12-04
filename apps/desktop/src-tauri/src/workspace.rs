@@ -4,6 +4,8 @@ use std::path::{Component, Path, PathBuf};
 
 const MAX_ENTRIES: usize = 500;
 const MAX_FILE_BYTES: u64 = 200 * 1024;
+const MAX_SEARCH_RESULTS: usize = 100;
+const MAX_SEARCH_VISITED: usize = 5000;
 
 const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -181,6 +183,65 @@ fn resolve_for_write(root: &Path, relative: &str) -> io::Result<PathBuf> {
     Ok(target)
 }
 
+fn search_files(root: &Path, query: &str) -> io::Result<Vec<String>> {
+    let root = root.canonicalize()?;
+    if !root.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "工作区不是目录",
+        ));
+    }
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut results = Vec::new();
+    let mut visited = 0usize;
+    let mut pending = vec![root.clone()];
+    while let Some(directory) = pending.pop() {
+        if results.len() >= MAX_SEARCH_RESULTS || visited >= MAX_SEARCH_VISITED {
+            break;
+        }
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited >= MAX_SEARCH_VISITED {
+                break;
+            }
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if file_type.is_dir() {
+                if !IGNORED_DIRS.contains(&name.as_str()) {
+                    pending.push(entry.path());
+                }
+                continue;
+            }
+            if !file_type.is_file() || IGNORED_FILES.contains(&name.as_str()) {
+                continue;
+            }
+            if !name.to_lowercase().contains(&needle) {
+                continue;
+            }
+            if let Ok(relative) = entry.path().strip_prefix(&root) {
+                results.push(relative.to_string_lossy().replace('\\', "/"));
+                if results.len() >= MAX_SEARCH_RESULTS {
+                    break;
+                }
+            }
+        }
+    }
+    results.sort();
+    Ok(results)
+}
+
 fn write_text_file(root: &Path, relative: &str, content: &str) -> io::Result<()> {
     let path = resolve_for_write(root, relative)?;
     if path.is_dir() {
@@ -234,6 +295,14 @@ pub fn list_workspace_dir(workspace: String, relative: String) -> Result<Vec<Dir
 #[tauri::command]
 pub fn read_workspace_file(workspace: String, relative: String) -> Result<String, String> {
     read_text_file(Path::new(&workspace), &relative).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn search_workspace_files(
+    workspace: String,
+    query: String,
+) -> Result<Vec<String>, String> {
+    search_files(Path::new(&workspace), &query).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -317,6 +386,23 @@ mod tests {
             fs::read_to_string(root.join("new.txt")).unwrap(),
             "created"
         );
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn searches_files_and_skips_ignored_directories() {
+        let root = temp_workspace();
+        fs::create_dir_all(root.join("src/nested")).unwrap();
+        fs::write(root.join("src/nested/FindMe.txt"), "x").unwrap();
+        fs::create_dir_all(root.join("node_modules")).unwrap();
+        fs::write(root.join("node_modules/find-me.txt"), "x").unwrap();
+
+        let results = search_files(&root, "findme").unwrap();
+
+        assert!(results.contains(&"src/nested/FindMe.txt".to_string()));
+        assert!(!results.iter().any(|path| path.contains("node_modules")));
+        assert!(search_files(&root, "   ").unwrap().is_empty());
+
         fs::remove_dir_all(root).ok();
     }
 
