@@ -74,7 +74,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
                     last_error = format!("无法记录 RustCode 后端进程：{error}");
                     continue;
                 }
-                if goose::wait_for_sidecar(port, Duration::from_secs(6)) {
+                if goose::wait_for_ready_sidecar(&mut child, port, Duration::from_secs(6)) {
                     started = Some((child, port));
                     break;
                 }

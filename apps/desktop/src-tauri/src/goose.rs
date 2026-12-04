@@ -77,10 +77,13 @@ pub fn sidecar_log_path(home: &Path) -> PathBuf {
     home.join("goose-sidecar.log")
 }
 
-pub fn wait_for_sidecar(port: u16, timeout: Duration) -> bool {
+pub fn wait_for_ready_sidecar(child: &mut Child, port: u16, timeout: Duration) -> bool {
     let address = SocketAddr::from(([127, 0, 0, 1], port));
     let deadline = Instant::now() + timeout;
     loop {
+        if child.try_wait().ok().flatten().is_some() {
+            return false;
+        }
         if TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_ok() {
             return true;
         }
@@ -454,18 +457,71 @@ mod tests {
         assert_ne!(allocate_port().unwrap(), 0);
     }
 
+    #[cfg(windows)]
     #[test]
-    fn detects_a_listening_sidecar_port() {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        assert!(wait_for_sidecar(port, Duration::from_secs(1)));
-    }
-
-    #[test]
-    fn gives_up_on_a_closed_port() {
+    fn readiness_fails_fast_when_child_exits() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
-        assert!(!wait_for_sidecar(port, Duration::from_millis(300)));
+        let mut child = std::process::Command::new("cmd")
+            .args(["/c", "exit", "1"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+
+        let started = std::time::Instant::now();
+        assert!(!wait_for_ready_sidecar(
+            &mut child,
+            port,
+            Duration::from_secs(2)
+        ));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let _ = child.wait();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn readiness_times_out_for_live_child_and_closed_port() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let mut child = std::process::Command::new("cmd")
+            .args(["/c", "ping", "-n", "30", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+
+        let started = std::time::Instant::now();
+        assert!(!wait_for_ready_sidecar(
+            &mut child,
+            port,
+            Duration::from_millis(300)
+        ));
+        assert!(started.elapsed() >= Duration::from_millis(250));
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn readiness_succeeds_for_live_child_and_open_port() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut child = std::process::Command::new("cmd")
+            .args(["/c", "ping", "-n", "30", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+
+        assert!(wait_for_ready_sidecar(
+            &mut child,
+            port,
+            Duration::from_secs(1)
+        ));
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
