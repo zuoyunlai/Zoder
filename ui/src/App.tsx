@@ -9,6 +9,7 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { StatusBar } from "./components/StatusBar";
 import { ThemeImportDialog } from "./components/ThemeImportDialog";
 import { WorkspaceBar } from "./components/WorkspaceBar";
+import { WorkspaceDialog } from "./components/WorkspaceDialog";
 import { WorkspaceTree } from "./components/WorkspaceTree";
 import { PROVIDERS } from "./providers";
 import { restoreTheme } from "./theme/restore";
@@ -103,6 +104,7 @@ export default function App() {
 
   const [themeOpen, setThemeOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [workspaceDialogOpen, setWorkspaceDialogOpen] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<"sessions" | "files">("sessions");
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
@@ -163,19 +165,10 @@ export default function App() {
     };
   }, [selectedFile, workspace]);
 
-  async function pickWorkspace() {
-    try {
-      const path = await invoke<string | null>("pick_workspace");
-      if (path) {
-        await setWorkspace(path);
-        setSelectedFile(null);
-      }
-    } catch (pickError) {
-      useAppStore.setState({
-        error:
-          pickError instanceof Error ? pickError.message : String(pickError),
-      });
-    }
+  async function applyWorkspace(path: string) {
+    const canonical = await invoke<string>("validate_workspace", { path });
+    await setWorkspace(canonical);
+    setSelectedFile(null);
   }
 
   return (
@@ -230,7 +223,7 @@ export default function App() {
             <WorkspaceBar
               workspace={workspace}
               disabled={!isTauri() || status === "streaming"}
-              onPick={() => void pickWorkspace()}
+              onPick={() => setWorkspaceDialogOpen(true)}
             />
             <div className="ml-auto flex items-center gap-2">
             {providerState?.currentValue ? (
@@ -354,6 +347,12 @@ export default function App() {
       <SettingsDialog
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+      />
+      <WorkspaceDialog
+        open={workspaceDialogOpen}
+        initialPath={workspace}
+        onClose={() => setWorkspaceDialogOpen(false)}
+        onSubmit={applyWorkspace}
       />
       {permission ? (
         <PermissionDialog

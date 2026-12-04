@@ -1,7 +1,6 @@
 use serde::Serialize;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 
 const MAX_ENTRIES: usize = 500;
 const MAX_FILE_BYTES: u64 = 200 * 1024;
@@ -135,27 +134,6 @@ pub fn list_workspace_dir(
 #[tauri::command]
 pub fn read_workspace_file(workspace: String, relative: String) -> Result<String, String> {
     read_text_file(Path::new(&workspace), &relative).map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-pub fn pick_workspace() -> Result<Option<String>, String> {
-    #[cfg(windows)]
-    {
-        let script = r#"Add-Type -AssemblyName System.Windows.Forms; $dialog = New-Object System.Windows.Forms.FolderBrowserDialog; if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dialog.SelectedPath }"#;
-        let output = Command::new("powershell")
-            .args(["-NoProfile", "-STA", "-Command", script])
-            .output()
-            .map_err(|error| error.to_string())?;
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
-        }
-        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        Ok(if path.is_empty() { None } else { Some(path) })
-    }
-    #[cfg(not(windows))]
-    {
-        Err("目录选择仅支持 Windows".into())
-    }
 }
 
 #[cfg(test)]

@@ -65,8 +65,7 @@ fn main() {
             bootstrap::has_provider_key,
             workspace::validate_workspace,
             workspace::list_workspace_dir,
-            workspace::read_workspace_file,
-            workspace::pick_workspace
+            workspace::read_workspace_file
         ])
         .build(tauri::generate_context!())
         .expect("error while building RustCode")
