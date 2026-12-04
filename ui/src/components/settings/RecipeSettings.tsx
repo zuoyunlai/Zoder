@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   BookOpen,
+  ChevronDown,
   FilePlus,
   MessageSquarePlus,
   Pencil,
@@ -37,6 +38,7 @@ interface Draft {
   description: string;
   instructions: string;
   prompt: string;
+  message: string;
   activities: string[];
   parameters: RecipeParameter[];
   provider: string;
@@ -111,6 +113,7 @@ function emptyDraft(): Draft {
     description: "",
     instructions: "",
     prompt: "",
+    message: "",
     activities: [],
     parameters: [],
     provider: "",
@@ -121,7 +124,23 @@ function emptyDraft(): Draft {
   };
 }
 
+function splitActivities(activities: string[]): {
+  message: string;
+  buttons: string[];
+} {
+  const messageActivity = activities.find((activity) =>
+    activity.toLowerCase().startsWith("message:"),
+  );
+  return {
+    message: messageActivity ? messageActivity.replace(/^message:/i, "") : "",
+    buttons: activities.filter(
+      (activity) => !activity.toLowerCase().startsWith("message:"),
+    ),
+  };
+}
+
 function draftFrom(entry: RecipeEntry): Draft {
+  const activities = splitActivities(entry.recipe.activities ?? []);
   return {
     id: entry.id,
     original: entry.recipe,
@@ -129,7 +148,8 @@ function draftFrom(entry: RecipeEntry): Draft {
     description: entry.recipe.description,
     instructions: entry.recipe.instructions ?? "",
     prompt: entry.recipe.prompt ?? "",
-    activities: entry.recipe.activities ?? [],
+    message: activities.message,
+    activities: activities.buttons,
     parameters: entry.recipe.parameters ?? [],
     provider: entry.recipe.settings?.goose_provider ?? "",
     model: entry.recipe.settings?.goose_model ?? "",
@@ -153,7 +173,12 @@ function detectedKeys(...texts: string[]): string[] {
 
 function withDetectedParameters(draft: Draft): Draft {
   const known = new Set(draft.parameters.map((parameter) => parameter.key));
-  const added = detectedKeys(draft.instructions, draft.prompt, ...draft.activities)
+  const added = detectedKeys(
+    draft.instructions,
+    draft.prompt,
+    draft.message,
+    ...draft.activities,
+  )
     .filter((key) => !known.has(key))
     .map<RecipeParameter>((key) => ({
       key,
@@ -204,6 +229,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
   const [activityInput, setActivityInput] = useState("");
   const [parameterInput, setParameterInput] = useState("");
   const [schemaOpen, setSchemaOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [subDraft, setSubDraft] = useState<SubDraft | null>(null);
   const [subCreate, setSubCreate] = useState<SubCreateDraft | null>(null);
   const [importDraft, setImportDraft] = useState<ImportDraft | null>(null);
@@ -232,7 +258,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
   }, []);
 
   function updateText(
-    patch: Partial<Pick<Draft, "instructions" | "prompt">>,
+    patch: Partial<Pick<Draft, "instructions" | "prompt" | "message">>,
   ) {
     setDraft((previous) =>
       previous ? withDetectedParameters({ ...previous, ...patch }) : previous,
@@ -332,14 +358,11 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
   async function save() {
     if (!draft) return;
     const title = draft.title.trim();
+    const description = draft.description.trim();
     const instructions = draft.instructions.trim();
     const prompt = draft.prompt.trim();
-    if (!title) {
-      setError(t("配方标题不能为空"));
-      return;
-    }
-    if (!instructions && !prompt) {
-      setError(t("指令和消息至少填写一项"));
+    if (!title || !description || !instructions) {
+      setError(t("标题、描述和指令不能为空"));
       return;
     }
 
@@ -377,6 +400,10 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       }
     }
 
+    const activities = draft.message.trim()
+      ? [`message:${draft.message.trim()}`, ...draft.activities]
+      : draft.activities;
+
     const recipe: RecipeDefinition = {
       ...(draft.original ?? {}),
       version: draft.original?.version ?? "1.0.0",
@@ -384,7 +411,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       description: draft.description.trim(),
       instructions: instructions || undefined,
       prompt: prompt || undefined,
-      activities: draft.activities.length ? draft.activities : undefined,
+      activities: activities.length ? activities : undefined,
       parameters: draft.parameters.length ? draft.parameters : undefined,
       extensions:
         preserved.length + selected.length > 0
@@ -986,7 +1013,9 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
 
         <div className="grid gap-3 md:grid-cols-2">
           <label className="block text-sm">
-            <span>{t("标题")}</span>
+            <span>
+              {t("标题")} <span className="text-destructive">*</span>
+            </span>
             <input
               aria-label={t("配方标题")}
               value={draft.title}
@@ -998,7 +1027,9 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
             />
           </label>
           <label className="block text-sm">
-            <span>{t("描述")}</span>
+            <span>
+              {t("描述")} <span className="text-destructive">*</span>
+            </span>
             <input
               aria-label={t("配方描述")}
               value={draft.description}
@@ -1012,7 +1043,9 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
         </div>
 
         <div className="space-y-3 rounded-md border border-border p-3">
-          <p className="text-sm font-medium">{t("指令")}</p>
+          <p className="text-sm font-medium">
+            {t("指令")} <span className="text-destructive">*</span>
+          </p>
           <label className="block text-sm">
             <span className="text-xs text-muted-foreground">
               {t("发送给模型的系统指令，可用 {{参数名}}")}
@@ -1031,20 +1064,57 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
         </div>
 
         <div className="space-y-3 rounded-md border border-border p-3">
-          <p className="text-sm font-medium">{t("活动")}</p>
-          <label className="block text-sm">
-            <span className="text-xs text-muted-foreground">
-              {t("显示在配方聊天窗口顶部的消息，支持 Markdown")}
-            </span>
-            <textarea
-              aria-label={t("配方消息")}
-              value={draft.prompt}
-              onChange={(event) => updateText({ prompt: event.target.value })}
-              rows={3}
-              placeholder={t("为你的配方输入面向用户的介绍消息")}
-              className="mt-1 w-full resize-y rounded-md border border-input bg-background p-2 text-sm"
-            />
-          </label>
+          <p className="text-sm font-medium">{t("初始提示词")}</p>
+          <p className="text-xs text-muted-foreground">
+            {t("（可选）配方启动时预填的提示词")}
+          </p>
+          <textarea
+            aria-label={t("初始提示词")}
+            value={draft.prompt}
+            onChange={(event) => updateText({ prompt: event.target.value })}
+            rows={3}
+            placeholder={t("配方启动时预填的提示词")}
+            className="w-full resize-y rounded-md border border-input bg-background p-2 text-sm"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setAdvancedOpen((previous) => !previous)}
+          aria-expanded={advancedOpen}
+          aria-label={t("高级选项")}
+          className="flex w-full items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-left text-sm"
+        >
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${
+              advancedOpen ? "" : "-rotate-90"
+            }`}
+          />
+          <span className="font-medium">{t("高级选项")}</span>
+          <span className="text-xs text-muted-foreground">
+            {t("活动、参数、模型、扩展、响应 schema、子配方")}
+          </span>
+        </button>
+
+        {advancedOpen ? (
+          <>
+            <div className="space-y-3 rounded-md border border-border p-3">
+              <p className="text-sm font-medium">{t("活动")}</p>
+              <label className="block text-sm">
+                <span className="text-xs text-muted-foreground">
+                  {t("显示在配方聊天窗口顶部的消息，支持 Markdown")}
+                </span>
+                <textarea
+                  aria-label={t("配方消息")}
+                  value={draft.message}
+                  onChange={(event) =>
+                    updateText({ message: event.target.value })
+                  }
+                  rows={3}
+                  placeholder={t("为你的配方输入面向用户的介绍消息")}
+                  className="mt-1 w-full resize-y rounded-md border border-input bg-background p-2 text-sm"
+                />
+              </label>
 
           <div>
             <p className="text-xs text-muted-foreground">{t("活动按钮")}</p>
@@ -1384,6 +1454,8 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
             <p className="text-xs text-muted-foreground">{t("还没有子配方。")}</p>
           )}
         </div>
+          </>
+        ) : null}
 
         {error ? (
           <p role="alert" className="text-sm text-destructive">

@@ -120,7 +120,7 @@ describe("RecipeSettings", () => {
     expect(onStart).toHaveBeenCalledWith("code-review");
   });
 
-  it("creates a recipe from title, description, and message", async () => {
+  it("creates a recipe from its required fields", async () => {
     render(<RecipeSettings />);
     await screen.findByText("代码审查");
 
@@ -131,7 +131,7 @@ describe("RecipeSettings", () => {
     fireEvent.change(screen.getByLabelText("配方描述"), {
       target: { value: "生成发布说明" },
     });
-    fireEvent.change(screen.getByLabelText("配方消息"), {
+    fireEvent.change(screen.getByLabelText("配方指令"), {
       target: { value: "根据提交记录生成发布说明" },
     });
     fireEvent.click(screen.getByRole("button", { name: "保存配方" }));
@@ -142,11 +142,12 @@ describe("RecipeSettings", () => {
           version: "1.0.0",
           title: "发布说明",
           description: "生成发布说明",
-          prompt: "根据提交记录生成发布说明",
+          instructions: "根据提交记录生成发布说明",
         }),
         undefined,
       ),
     );
+    expect(storeState.saveRecipe.mock.calls[0][0].prompt).toBeUndefined();
     expect(await screen.findByText("配方已保存")).toBeInTheDocument();
   });
 
@@ -157,7 +158,8 @@ describe("RecipeSettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "编辑 代码审查" }));
     expect(screen.getByLabelText("配方标题")).toHaveValue("代码审查");
     expect(screen.getByLabelText("配方指令")).toHaveValue("检查 {{path}}");
-    expect(screen.getByLabelText("配方消息")).toHaveValue("请审查当前改动");
+    expect(screen.getByLabelText("初始提示词")).toHaveValue("请审查当前改动");
+    fireEvent.click(screen.getByRole("button", { name: "高级选项" }));
     expect(screen.getByLabelText("配方提供商")).toHaveValue(
       "rustcode-deepseek",
     );
@@ -195,6 +197,7 @@ describe("RecipeSettings", () => {
     fireEvent.change(screen.getByLabelText("配方指令"), {
       target: { value: "检查 {{path}} 和 {{branch}}" },
     });
+    fireEvent.click(screen.getByRole("button", { name: "高级选项" }));
 
     expect(screen.getByLabelText("参数名 1")).toHaveValue("path");
     expect(screen.getByLabelText("参数名 2")).toHaveValue("branch");
@@ -205,6 +208,7 @@ describe("RecipeSettings", () => {
     await screen.findByText("代码审查");
 
     fireEvent.click(screen.getByRole("button", { name: "新建配方" }));
+    fireEvent.click(screen.getByRole("button", { name: "高级选项" }));
     fireEvent.change(screen.getByLabelText("新活动"), {
       target: { value: "总结本次改动" },
     });
@@ -221,9 +225,13 @@ describe("RecipeSettings", () => {
     fireEvent.change(screen.getByLabelText("配方标题"), {
       target: { value: "带扩展的配方" },
     });
-    fireEvent.change(screen.getByLabelText("配方消息"), {
+    fireEvent.change(screen.getByLabelText("配方描述"), {
+      target: { value: "扩展测试" },
+    });
+    fireEvent.change(screen.getByLabelText("配方指令"), {
       target: { value: "使用 developer 扩展" },
     });
+    fireEvent.click(screen.getByRole("button", { name: "高级选项" }));
     fireEvent.change(screen.getByLabelText("配方提供商"), {
       target: { value: "rustcode-minimax" },
     });
@@ -277,6 +285,7 @@ describe("RecipeSettings", () => {
     await screen.findByText("代码审查");
 
     fireEvent.click(screen.getByRole("button", { name: "编辑 代码审查" }));
+    fireEvent.click(screen.getByRole("button", { name: "高级选项" }));
     fireEvent.click(screen.getByRole("button", { name: "打开编辑器" }));
     const schema = screen.getByLabelText("响应 JSON Schema") as HTMLTextAreaElement;
     expect(schema.value).toContain("summary");
@@ -301,6 +310,7 @@ describe("RecipeSettings", () => {
     await screen.findByText("代码审查");
 
     fireEvent.click(screen.getByRole("button", { name: "编辑 代码审查" }));
+    fireEvent.click(screen.getByRole("button", { name: "高级选项" }));
     fireEvent.click(screen.getByRole("button", { name: "添加已有" }));
     fireEvent.change(screen.getByLabelText("子配方名称"), {
       target: { value: "lint" },

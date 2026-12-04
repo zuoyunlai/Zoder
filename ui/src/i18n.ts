@@ -403,6 +403,15 @@ const EN: Record<string, string> = {
   "配方已导入": "Recipe imported",
   "请粘贴配方链接或内容": "Paste a recipe link or content",
   "参数名": "Parameter name",
+  "标题、描述和指令不能为空":
+    "Title, description, and instructions are required",
+  "初始提示词": "Initial prompt",
+  "（可选）配方启动时预填的提示词":
+    "(Optional) Prompt pre-filled when the recipe starts",
+  "配方启动时预填的提示词": "Prompt pre-filled when the recipe starts",
+  "高级选项": "Advanced options",
+  "活动、参数、模型、扩展、响应 schema、子配方":
+    "Activities, parameters, model, extensions, response schema, sub-recipes",
   "技能名称和内容不能为空": "Skill name and content are required",
   "技能已保存": "Skill saved",
   "删除技能“{name}”？": "Delete skill \"{name}\"?",
