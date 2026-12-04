@@ -15,14 +15,27 @@ function modeState() {
   };
 }
 
-function configOptions() {
+function configOptions(provider = "rustcode-deepseek") {
+  const isGlm = provider === "rustcode-glm";
   return [
+    {
+      id: "provider",
+      name: "Provider",
+      type: "select",
+      currentValue: provider,
+      options: [
+        { value: "rustcode-deepseek", name: "DeepSeek" },
+        { value: "rustcode-glm", name: "GLM" },
+      ],
+    },
     {
       id: "model",
       name: "Model",
       type: "select",
-      currentValue: "fake-1",
-      options: [{ value: "fake-1", name: "fake-1" }],
+      currentValue: isGlm ? "glm-4.5" : "fake-1",
+      options: isGlm
+        ? [{ value: "glm-4.5", name: "glm-4.5" }]
+        : [{ value: "fake-1", name: "fake-1" }],
     },
   ];
 }
@@ -35,6 +48,7 @@ wss.on("connection", (socket, request) => {
   }
 
   let sessionId = null;
+  let sessionProvider = "rustcode-deepseek";
   const pendingResponses = new Map();
 
   const send = (message) => socket.send(JSON.stringify(message));
@@ -98,10 +112,11 @@ wss.on("connection", (socket, request) => {
 
       case "session/new":
         sessionId = `fake-${Date.now()}`;
+        sessionProvider = "rustcode-deepseek";
         respond(message.id, {
           sessionId,
           modes: modeState(),
-          configOptions: configOptions(),
+          configOptions: configOptions(sessionProvider),
         });
         break;
 
@@ -178,9 +193,18 @@ wss.on("connection", (socket, request) => {
         break;
 
       case "session/set_mode":
-      case "session/set_config_option":
-        respond(message.id, {});
+      case "session/set_config_option": {
+        if (message.params.configId === "provider") {
+          sessionProvider = message.params.value;
+        }
+        const options = configOptions(sessionProvider);
+        notify({
+          sessionUpdate: "config_option_update",
+          configOptions: options,
+        });
+        respond(message.id, { configOptions: options });
         break;
+      }
 
       default:
         respond(message.id, {});

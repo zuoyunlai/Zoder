@@ -52,6 +52,13 @@ powershell -File scripts/build-goose.ps1
 
 豆包的模型名必须是方舟接入点 ID（`ep-...`）；预置里是占位值，使用前需改成自己的接入点。
 
+### 应用内切换与 Key 管理
+
+- 顶部“厂商”下拉在会话内切换 provider，模型下拉随服务端 `configOptions` 自动刷新；
+- “设置” → Provider 选择厂商并保存 Key，Key 按厂商写入 Windows 凭据管理器（account 为 `deepseek`/`qwen`/`glm`/`kimi`/`doubao`）；
+- Key 保存后需重启应用，sidecar 才会注入对应环境变量；
+- 设置页同时显示能力画像（原生工具、并行工具、思考内容、严格 JSON）。
+
 ## 开发
 
 调试构建会加载 `http://localhost:5199`（`tauri.conf.json` 的 `devUrl`），先启动 Vite：
@@ -133,6 +140,9 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 - 生成中不能切换工作区；
 - 精简 sidecar 不含本地推理、语音、AWS/云厂商、code-mode、tree-sitter；需要时恢复默认 features 并安装 libclang；
 - 工具参数修复、能力画像与多模型评测属于 Phase B，尚未完成；
+- 能力画像目前只展示，不改变请求行为；按模型降级待更多模型数据后实现；
+- Key 保存后需要重启应用；
+- 工具参数修复、Windows UTF-8 与 ACP diff 由 patched goose 提供，需先运行 `scripts/build-goose.ps1`；
 - 不读取 `CLAUDE.md`，不执行 Claude hooks；
 - API Key 保存后需要重启应用；
 - 浏览器配对仅支持开发/预览模式，生产配对在 M4；

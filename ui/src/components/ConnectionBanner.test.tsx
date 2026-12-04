@@ -20,6 +20,21 @@ describe("ConnectionBanner", () => {
     expect(onReconnect).toHaveBeenCalled();
   });
 
+  it("shows a non-connection error without the reconnect action", () => {
+    render(
+      <ConnectionBanner
+        status="ready"
+        error="切换 provider 失败"
+        onReconnect={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("切换 provider 失败");
+    expect(
+      screen.queryByRole("button", { name: "重连" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows a connecting hint", () => {
     render(
       <ConnectionBanner status="connecting" error={null} onReconnect={() => {}} />,

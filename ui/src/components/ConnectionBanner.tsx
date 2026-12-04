@@ -19,20 +19,22 @@ export function ConnectionBanner({
     );
   }
 
-  if (status === "error" && error) {
+  if (error) {
     return (
       <div
         role="alert"
         className="flex items-center gap-3 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive"
       >
         <span className="flex-1">{error}</span>
-        <button
-          type="button"
-          onClick={onReconnect}
-          className="rounded-md border border-destructive/40 px-2 py-1"
-        >
-          重连
-        </button>
+        {status === "error" ? (
+          <button
+            type="button"
+            onClick={onReconnect}
+            className="rounded-md border border-destructive/40 px-2 py-1"
+          >
+            重连
+          </button>
+        ) : null}
       </div>
     );
   }
