@@ -80,6 +80,19 @@ export const PROVIDERS: ProviderProfile[] = [
     },
     note: "模型名需填写方舟接入点 ID",
   },
+  {
+    id: "rustcode-minimax",
+    shortName: "minimax",
+    displayName: "MiniMax（编程套餐）",
+    keyEnv: "MINIMAX_API_KEY",
+    capabilities: {
+      nativeTools: true,
+      parallelTools: false,
+      thinking: true,
+      strictJson: true,
+    },
+    note: "使用 M Plan 订阅 Key（sk-cp-），国内 OpenAI 兼容端点",
+  },
 ];
 
 export function providerById(id: string): ProviderProfile | undefined {

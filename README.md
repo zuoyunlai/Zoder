@@ -10,7 +10,7 @@ RustCode 是一个以 goose 为后端、通过 ACP 接入的桌面智能体。�
 - 工具产生的结构化 diff 渲染（patched goose 会为 write/edit 回传 diff）
 - Windows 中文编码修复（patched goose 的 PowerShell UTF-8 预置）
 - 按模型能力画像注入工具可靠性约束，连续解析失败后降级为纯文本
-- 五家国产 provider 预置（DeepSeek / 通义 / GLM / Kimi / 豆包）
+- 六家国产 provider 预置（DeepSeek / 通义 / GLM / Kimi / 豆包 / MiniMax 编程套餐）
 - Ztheme `cssVars` 主题导入
 - 浏览器端连接同一个 ACP 端点
 
@@ -41,7 +41,7 @@ powershell -File scripts/build-goose.ps1
 
 ## 国产 provider 预置
 
-首次启动会写入五个 provider 配置，Key 通过环境变量提供：
+首次启动会写入六个 provider 配置，Key 通过环境变量提供：
 
 | provider | 环境变量 |
 |----------|----------|
@@ -50,13 +50,16 @@ powershell -File scripts/build-goose.ps1
 | 智谱 GLM | `ZHIPU_API_KEY` |
 | Kimi | `MOONSHOT_API_KEY` |
 | 豆包（火山方舟） | `ARK_API_KEY` |
+| MiniMax（编程套餐） | `MINIMAX_API_KEY` |
 
 豆包的模型名必须是方舟接入点 ID（`ep-...`）；预置里是占位值，使用前需改成自己的接入点。
+
+MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内 OpenAI 兼容端点 `https://api.minimax.cn/v1/chat/completions`，预置模型为 `MiniMax-M4`、`MiniMax-M3.1-Flash`、`MiniMax-M3`。M Plan Key 与按量付费 Key 不通用；国际站需把 `base_url` 改为 `https://api.minimax.io/v1/chat/completions`。
 
 ### 应用内切换与 Key 管理
 
 - 顶部“厂商”下拉在会话内切换 provider，模型下拉随服务端 `configOptions` 自动刷新；
-- “设置” → Provider 选择厂商并保存 Key，Key 按厂商写入 Windows 凭据管理器（account 为 `deepseek`/`qwen`/`glm`/`kimi`/`doubao`）；
+- “设置” → Provider 选择厂商并保存 Key，Key 按厂商写入 Windows 凭据管理器（account 为 `deepseek`/`qwen`/`glm`/`kimi`/`doubao`/`minimax`）；
 - Key 保存后需重启应用，sidecar 才会注入对应环境变量；
 - 设置页同时显示能力画像（原生工具、并行工具、思考内容、严格 JSON）。
 
