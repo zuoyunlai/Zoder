@@ -1,8 +1,16 @@
 diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
-index 08ac9bf..276e62c 100644
+index 08ac9bf..76f9d11 100644
 --- a/crates/goose/src/hooks/mod.rs
 +++ b/crates/goose/src/hooks/mod.rs
-@@ -420,10 +420,26 @@ pub struct HookManager {
+@@ -194,6 +194,7 @@ enum OnFailure {
+ struct LoadedRule {
+     plugin_name: String,
+     plugin_root: PathBuf,
++    project_dir: Option<PathBuf>,
+     matcher: Option<Regex>,
+     actions: Vec<LoadedAction>,
+ }
+@@ -420,10 +421,26 @@ pub struct HookManager {
  }
  
  impl HookManager {
@@ -31,7 +39,43 @@ index 08ac9bf..276e62c 100644
      }
  
      #[cfg(test)]
-@@ -953,6 +969,127 @@ fn load_hooks_file(
+@@ -492,9 +509,15 @@ impl HookManager {
+             "error.type" = tracing::field::Empty,
+             session.id = %session_id,
+         );
+-        let result = run_command_hook(command, &rule.plugin_root, payload, timeout)
+-            .instrument(span.clone())
+-            .await;
++        let result = run_command_hook(
++            command,
++            &rule.plugin_root,
++            rule.project_dir.as_deref(),
++            payload,
++            timeout,
++        )
++        .instrument(span.clone())
++        .await;
+         match &result {
+             Ok(run) if !run.output.status.success() => {
+                 span.record("error.type", "hook_exit");
+@@ -648,7 +671,15 @@ impl HookManager {
+                     command = %command,
+                     "Running plugin hook (banner-collecting)",
+                 );
+-                match run_command_hook(command, &rule.plugin_root, &payload, *timeout).await {
++                match run_command_hook(
++                    command,
++                    &rule.plugin_root,
++                    rule.project_dir.as_deref(),
++                    &payload,
++                    *timeout,
++                )
++                .await
++                {
+                     Ok(run) if run.output.status.success() => {
+                         let stdout = String::from_utf8_lossy(&run.output.stdout);
+                         if let Some(banner) = extract_banner(stdout.trim()) {
+@@ -953,6 +984,142 @@ fn load_hooks_file(
      path: &Path,
      plugin_name: &str,
      plugin_root: &Path,
@@ -96,7 +140,22 @@ index 08ac9bf..276e62c 100644
 +}
 +
 +fn expand_claude_project_dir(command: &str, project_dir: &Path) -> String {
-+    command.replace("${CLAUDE_PROJECT_DIR}", &project_dir.to_string_lossy())
++    let dir = hook_path(project_dir);
++    command
++        .replace("${CLAUDE_PROJECT_DIR}", &dir)
++        .replace("$CLAUDE_PROJECT_DIR", &dir)
++}
++
++/// Shells and scripts handle verbatim Windows paths poorly.
++fn hook_path(path: &Path) -> String {
++    let text = path.to_string_lossy();
++    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
++        format!(r"\\{rest}")
++    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
++        rest.to_string()
++    } else {
++        text.into_owned()
++    }
 +}
 +
 +fn claude_settings_paths(project_root: Option<&Path>) -> Vec<(PathBuf, PathBuf)> {
@@ -159,7 +218,7 @@ index 08ac9bf..276e62c 100644
  ) -> Result<HashMap<HookEvent, Vec<LoadedRule>>> {
      let text =
          std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-@@ -962,7 +1099,7 @@ fn load_hooks_file(
+@@ -962,7 +1129,7 @@ fn load_hooks_file(
      let mut out: HashMap<HookEvent, Vec<LoadedRule>> = HashMap::new();
      for (event_name, raw_payload) in parsed.hooks {
          let Some(event) = HookEvent::from_name(&event_name) else {
@@ -168,7 +227,7 @@ index 08ac9bf..276e62c 100644
              continue;
          };
          let raw_rules: Vec<RawHookRule> = serde_json::from_value(raw_payload)
-@@ -971,7 +1108,7 @@ fn load_hooks_file(
+@@ -971,7 +1138,7 @@ fn load_hooks_file(
          for raw in raw_rules {
              let mut selected = Vec::new();
              for raw_action in raw.hooks {
@@ -177,7 +236,7 @@ index 08ac9bf..276e62c 100644
                      continue;
                  }
                  let action: RawCommandAction = serde_json::from_value(raw_action)
-@@ -979,12 +1116,18 @@ fn load_hooks_file(
+@@ -979,12 +1146,18 @@ fn load_hooks_file(
                  selected.push(action);
              }
  
@@ -199,7 +258,7 @@ index 08ac9bf..276e62c 100644
                              pattern,
                              error = %err,
                              "Invalid hook matcher regex; skipping rule",
-@@ -997,8 +1140,7 @@ fn load_hooks_file(
+@@ -997,8 +1170,7 @@ fn load_hooks_file(
  
              let mut actions = Vec::new();
              for action in selected {
@@ -209,7 +268,7 @@ index 08ac9bf..276e62c 100644
                  let on_failure = if event == HookEvent::PreToolUse {
                      match action.on_failure {
                          None => OnFailure::Allow,
-@@ -1008,8 +1150,13 @@ fn load_hooks_file(
+@@ -1008,8 +1180,13 @@ fn load_hooks_file(
                  } else {
                      OnFailure::Allow
                  };
@@ -224,7 +283,7 @@ index 08ac9bf..276e62c 100644
                      timeout,
                      on_failure,
                  });
-@@ -1020,8 +1167,8 @@ fn load_hooks_file(
+@@ -1020,8 +1197,9 @@ fn load_hooks_file(
              }
  
              out.entry(event).or_default().push(LoadedRule {
@@ -232,10 +291,160 @@ index 08ac9bf..276e62c 100644
 -                plugin_root: plugin_root.to_path_buf(),
 +                plugin_name: source_name.to_string(),
 +                plugin_root: root.to_path_buf(),
++                project_dir: claude_matcher_semantics.then(|| root.to_path_buf()),
                  matcher,
                  actions,
              });
-@@ -2224,4 +2371,88 @@ mod tests {
+@@ -1034,12 +1212,13 @@ fn load_hooks_file(
+ async fn run_command_hook(
+     raw_command: &str,
+     plugin_root: &Path,
++    project_dir: Option<&Path>,
+     payload: &str,
+     timeout: Duration,
+ ) -> Result<HookRun> {
+     match tokio::time::timeout(
+         timeout,
+-        run_command_hook_inner(raw_command, plugin_root, payload),
++        run_command_hook_inner(raw_command, plugin_root, project_dir, payload),
+     )
+     .await
+     {
+@@ -1051,10 +1230,11 @@ async fn run_command_hook(
+ async fn run_command_hook_inner(
+     raw_command: &str,
+     plugin_root: &Path,
++    project_dir: Option<&Path>,
+     payload: &str,
+ ) -> Result<HookRun> {
+     let command = expand_plugin_root(raw_command, plugin_root);
+-    let mut process = hook_command(&command, plugin_root).await;
++    let mut process = hook_command(&command, plugin_root, project_dir).await;
+     process
+         .stdin(Stdio::piped())
+         .stdout(Stdio::piped())
+@@ -1085,11 +1265,32 @@ async fn run_command_hook_inner(
+     })
+ }
+ 
+-async fn hook_command(command: &str, plugin_root: &Path) -> Command {
++async fn hook_command(command: &str, plugin_root: &Path, project_dir: Option<&Path>) -> Command {
+     #[cfg(not(windows))]
+     {
+         if crate::agents::platform_extensions::developer::shell::is_flatpak() {
+-            return flatpak_hook_command(command, plugin_root).await;
++            return flatpak_hook_command(command, plugin_root, project_dir).await;
++        }
++    }
++
++    #[cfg(windows)]
++    {
++        if !sh_available() {
++            let mut process = Command::new("powershell");
++            process
++                .args([
++                    "-NoProfile",
++                    "-NonInteractive",
++                    "-ExecutionPolicy",
++                    "Bypass",
++                    "-Command",
++                    command,
++                ])
++                .env("PLUGIN_ROOT", plugin_root);
++            if let Some(project_dir) = project_dir {
++                process.env("CLAUDE_PROJECT_DIR", hook_path(project_dir));
++            }
++            return process;
+         }
+     }
+ 
+@@ -1098,14 +1299,46 @@ async fn hook_command(command: &str, plugin_root: &Path) -> Command {
+         .arg("-c")
+         .arg(command)
+         .env("PLUGIN_ROOT", plugin_root);
++    if let Some(project_dir) = project_dir {
++        process.env("CLAUDE_PROJECT_DIR", hook_path(project_dir));
++    }
+     process
+ }
+ 
++/// GUI processes on Windows usually have no `sh` on PATH; fall back to
++/// PowerShell for command hooks instead of failing to spawn.
++#[cfg(windows)]
++fn sh_available() -> bool {
++    use std::sync::OnceLock;
++
++    static AVAILABLE: OnceLock<bool> = OnceLock::new();
++    *AVAILABLE.get_or_init(|| {
++        std::process::Command::new("sh")
++            .args(["-c", "exit 0"])
++            .stdin(Stdio::null())
++            .stdout(Stdio::null())
++            .stderr(Stdio::null())
++            .status()
++            .map(|status| status.success())
++            .unwrap_or(false)
++    })
++}
++
+ #[cfg(not(windows))]
+-pub(crate) async fn flatpak_hook_command(command: &str, plugin_root: &Path) -> Command {
++pub(crate) async fn flatpak_hook_command(
++    command: &str,
++    plugin_root: &Path,
++    project_dir: Option<&Path>,
++) -> Command {
+     let mut process =
+         crate::agents::platform_extensions::developer::shell::flatpak_spawn_command().await;
+     process.arg(format!("--env=PLUGIN_ROOT={}", plugin_root.display()));
++    if let Some(project_dir) = project_dir {
++        process.arg(format!(
++            "--env=CLAUDE_PROJECT_DIR={}",
++            hook_path(project_dir)
++        ));
++    }
+     process.arg("sh").arg("-c").arg(command);
+     process
+ }
+@@ -2034,6 +2267,7 @@ mod tests {
+         assert!(!mgr.has_hooks(HookEvent::PostToolUse));
+     }
+ 
++    #[cfg(not(windows))]
+     #[tokio::test]
+     async fn emit_runs_command_with_plugin_root_substitution() {
+         let tmp = tempfile::tempdir().unwrap();
+@@ -2104,9 +2338,15 @@ mod tests {
+         );
+         let _guard = env_lock::lock_env([("PATH", Some(sentinel.as_str()))]);
+ 
+-        let hook = run_command_hook("path-probe", tmp.path(), "{}", Duration::from_secs(10))
+-            .await
+-            .unwrap();
++        let hook = run_command_hook(
++            "path-probe",
++            tmp.path(),
++            None,
++            "{}",
++            Duration::from_secs(10),
++        )
++        .await
++        .unwrap();
+         assert_eq!(
+             String::from_utf8_lossy(&hook.output.stdout).trim(),
+             sentinel
+@@ -2132,8 +2372,8 @@ mod tests {
+         let tmp = tempfile::tempdir().unwrap();
+         let marker = tmp.path().join("ran.txt");
+         let hooks = format!(
+-            r#"{{"hooks":{{"PreToolUse":[{{"matcher":"developer__shell","hooks":[{{"type":"command","command":"touch {}"}}]}}]}}}}"#,
+-            marker.to_string_lossy(),
++            r#"{{"hooks":{{"PreToolUse":[{{"matcher":"developer__shell","hooks":[{{"type":"command","command":"echo ran > \"{}\""}}]}}]}}}}"#,
++            marker.to_string_lossy().replace('\\', "/"),
+         );
+         let root = write_plugin(tmp.path(), "p", &hooks);
+         let mgr = make_manager(vec![DiscoveredPlugin {
+@@ -2224,4 +2464,129 @@ mod tests {
  
          assert!(banners.is_empty());
      }
@@ -271,7 +480,7 @@ index 08ac9bf..276e62c 100644
 +        let LoadedAction::Command {
 +            command, timeout, ..
 +        } = &rules[0].actions[0];
-+        assert!(command.contains(&project.to_string_lossy().to_string()));
++        assert!(command.contains(&hook_path(&project)));
 +        assert_eq!(*timeout, Duration::from_secs(CLAUDE_HOOK_TIMEOUT_SECS));
 +    }
 +
@@ -307,6 +516,47 @@ index 08ac9bf..276e62c 100644
 +            .as_ref()
 +            .unwrap()
 +            .is_match("developer__write"));
++    }
++
++    #[cfg(windows)]
++    #[tokio::test]
++    async fn hook_command_creates_a_file() {
++        let tmp = tempfile::tempdir().unwrap();
++        let marker = tmp.path().join("direct-marker.txt");
++        let command = format!("echo hit >> \"{}\"", marker.display());
++
++        let run = run_command_hook(&command, tmp.path(), None, "{}", Duration::from_secs(10))
++            .await
++            .unwrap();
++
++        assert!(
++            marker.exists(),
++            "status={:?} stderr={}",
++            run.output.status,
++            String::from_utf8_lossy(&run.output.stderr)
++        );
++    }
++
++    #[cfg(windows)]
++    #[tokio::test]
++    async fn claude_hook_commands_run() {
++        let tmp = tempfile::tempdir().unwrap();
++        let project = tmp.path().canonicalize().unwrap();
++        write_claude_settings(
++            &project,
++            "settings.json",
++            r#"{"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo hit >> \"${CLAUDE_PROJECT_DIR}/hook-marker.txt\""}]}]}}"#,
++        );
++
++        let manager = HookManager::load(Some(&project));
++        manager
++            .emit(
++                HookEvent::PostToolUse,
++                HookContext::new(HookEvent::PostToolUse, "s").with_tool("developer__shell", None),
++            )
++            .await;
++
++        assert!(project.join("hook-marker.txt").exists());
 +    }
 +
 +    #[test]
