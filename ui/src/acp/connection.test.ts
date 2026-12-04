@@ -194,21 +194,29 @@ describe("connectAcp", () => {
   it("saves a recipe and keeps its id for updates", async () => {
     const { connection, socket } = await connect();
 
-    const pending = connection.saveRecipe?.(
-      { title: "审查", description: "说明", prompt: "检查改动" },
-      "code-review",
-    );
+    const recipe = {
+      version: "1.0.0",
+      title: "审查",
+      description: "说明",
+      prompt: "检查改动",
+      activities: ["开始"],
+      parameters: [
+        {
+          key: "path",
+          input_type: "string" as const,
+          requirement: "required" as const,
+          description: "路径",
+        },
+      ],
+      settings: { goose_provider: "rustcode-deepseek" },
+    };
+    const pending = connection.saveRecipe?.(recipe, "code-review");
     await new Promise((resolve) => setTimeout(resolve, 0));
     const frame = socket.lastFrame();
 
     expect(frame.method).toBe("_goose/unstable/recipes/save");
     expect(frame.params).toEqual({
-      recipe: {
-        version: "1.0.0",
-        title: "审查",
-        description: "说明",
-        prompt: "检查改动",
-      },
+      recipe,
       id: "code-review",
     });
 

@@ -15,9 +15,8 @@ import {
   type ScheduledJob,
 } from "../schedules";
 import {
-  recipePayload,
+  type RecipeDefinition,
   type RecipeEntry,
-  type RecipeInput,
 } from "../recipes";
 import type { ExtensionList } from "../extensions";
 import type { SkillEntry, SkillInput } from "../skills";
@@ -67,7 +66,7 @@ export interface AcpConnection {
   unpauseSchedule?: (scheduleId: string) => Promise<unknown>;
   runScheduleNow?: (scheduleId: string) => Promise<RunScheduleResult>;
   listRecipes?: () => Promise<RecipeEntry[]>;
-  saveRecipe?: (recipe: RecipeInput, id?: string) => Promise<{ id: string }>;
+  saveRecipe?: (recipe: RecipeDefinition, id?: string) => Promise<{ id: string }>;
   deleteRecipe?: (id: string) => Promise<unknown>;
   listExtensions?: () => Promise<ExtensionList>;
   setExtensionEnabled?: (
@@ -258,7 +257,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         { id: string },
         Record<string, unknown>
       >("_goose/unstable/recipes/save", {
-        recipe: recipePayload(recipe),
+        recipe,
         ...(id ? { id } : {}),
       });
       return { id: response.id };

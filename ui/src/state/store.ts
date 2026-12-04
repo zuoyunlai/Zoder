@@ -24,7 +24,7 @@ import type {
   RunScheduleResult,
   ScheduledJob,
 } from "../schedules";
-import type { RecipeEntry, RecipeInput } from "../recipes";
+import type { RecipeDefinition, RecipeEntry } from "../recipes";
 import type { ExtensionList } from "../extensions";
 import type { SkillEntry, SkillInput } from "../skills";
 
@@ -69,7 +69,7 @@ export interface AppState {
   unpauseSchedule(id: string): Promise<void>;
   runScheduleNow(id: string): Promise<RunScheduleResult>;
   listRecipes(): Promise<RecipeEntry[]>;
-  saveRecipe(recipe: RecipeInput, id?: string): Promise<string>;
+  saveRecipe(recipe: RecipeDefinition, id?: string): Promise<string>;
   deleteRecipe(id: string): Promise<void>;
   listExtensions(): Promise<ExtensionList>;
   setExtensionEnabled(configKey: string, enabled: boolean): Promise<void>;

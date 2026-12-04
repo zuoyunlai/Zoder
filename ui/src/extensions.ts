@@ -1,15 +1,24 @@
 export type ExtensionKind = "builtin" | "platform" | "mcp";
 
+export interface ExtensionServerLike {
+  type?: string;
+  name?: string;
+  command?: string;
+  args?: string[];
+  env?: Array<{ name: string; value: string }>;
+  url?: string;
+  headers?: Array<{ name: string; value: string }>;
+  description?: string;
+}
+
 export interface GooseExtension {
   type: ExtensionKind;
   name?: string;
   display_name?: string;
   description?: string;
   bundled?: boolean;
-  server?: {
-    name?: string;
-    description?: string;
-  };
+  available_tools?: string[];
+  server?: ExtensionServerLike;
 }
 
 export interface ExtensionEntry {
@@ -28,6 +37,15 @@ export function extensionName(extension: GooseExtension): string {
     extension.display_name ??
     extension.name ??
     extension.server?.name ??
+    extension.type
+  );
+}
+
+export function extensionKey(extension: GooseExtension): string {
+  return (
+    extension.name ??
+    extension.server?.name ??
+    extension.display_name ??
     extension.type
   );
 }
