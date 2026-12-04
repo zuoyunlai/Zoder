@@ -118,7 +118,7 @@ index a61e368..79205cf 100644
          return;
      }
 diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
-index 08ac9bf..077665e 100644
+index 08ac9bf..889cd3d 100644
 --- a/crates/goose/src/hooks/mod.rs
 +++ b/crates/goose/src/hooks/mod.rs
 @@ -128,14 +128,32 @@ struct RawHookRule {
@@ -1126,7 +1126,7 @@ index 08ac9bf..077665e 100644
      process
          .stdin(Stdio::piped())
          .stdout(Stdio::piped())
-@@ -1080,16 +1634,90 @@ async fn run_command_hook_inner(
+@@ -1080,16 +1634,113 @@ async fn run_command_hook_inner(
          .await
          .with_context(|| format!("waiting on hook `{command}`"))?;
      Ok(HookRun {
@@ -1148,8 +1148,18 @@ index 08ac9bf..077665e 100644
 +) -> Result<HookRun> {
 +    use reqwest::header::{HeaderName, HeaderValue};
 +
-+    let client = reqwest::Client::builder()
-+        .timeout(timeout)
++    const MAX_HTTP_HOOK_BODY: usize = 1024 * 1024;
++
++    let mut builder = reqwest::Client::builder().timeout(timeout);
++    if let Ok(parsed) = reqwest::Url::parse(url) {
++        if matches!(
++            parsed.host_str(),
++            Some("localhost") | Some("127.0.0.1") | Some("::1")
++        ) {
++            builder = builder.no_proxy();
++        }
++    }
++    let client = builder
 +        .build()
 +        .with_context(|| format!("building http hook client for `{url}`"))?;
 +    let mut request = client
@@ -1167,18 +1177,31 @@ index 08ac9bf..077665e 100644
 +        request = request.header(name, value);
 +    }
 +
-+    let response = request
++    let mut response = request
 +        .send()
 +        .await
 +        .with_context(|| format!("sending http hook `{url}`"))?;
 +    let status = response.status();
-+    let body = response
-+        .bytes()
++    if response
++        .content_length()
++        .is_some_and(|length| length > MAX_HTTP_HOOK_BODY as u64)
++    {
++        anyhow::bail!("http hook `{url}` returned a response larger than 1 MB");
++    }
++    let mut body = Vec::new();
++    while let Some(chunk) = response
++        .chunk()
 +        .await
-+        .with_context(|| format!("reading http hook response from `{url}`"))?;
++        .with_context(|| format!("reading http hook response from `{url}`"))?
++    {
++        if body.len() + chunk.len() > MAX_HTTP_HOOK_BODY {
++            anyhow::bail!("http hook `{url}` returned a response larger than 1 MB");
++        }
++        body.extend_from_slice(&chunk);
++    }
 +
 +    Ok(HookRun {
-+        stdout: body.to_vec(),
++        stdout: body,
 +        stderr: if status.is_success() {
 +            Vec::new()
 +        } else {
@@ -1220,7 +1243,7 @@ index 08ac9bf..077665e 100644
          }
      }
  
-@@ -1098,14 +1726,46 @@ async fn hook_command(command: &str, plugin_root: &Path) -> Command {
+@@ -1098,14 +1749,46 @@ async fn hook_command(command: &str, plugin_root: &Path) -> Command {
          .arg("-c")
          .arg(command)
          .env("PLUGIN_ROOT", plugin_root);
@@ -1268,7 +1291,7 @@ index 08ac9bf..077665e 100644
      process.arg("sh").arg("-c").arg(command);
      process
  }
-@@ -1671,7 +2331,9 @@ mod tests {
+@@ -1671,7 +2354,9 @@ mod tests {
          let rules = &loaded[&HookEvent::PreToolUse];
          assert_eq!(rules.len(), 1);
          assert_eq!(rules[0].actions.len(), 1);
@@ -1279,7 +1302,7 @@ index 08ac9bf..077665e 100644
          command.clone()
      }
  
-@@ -2034,6 +2696,7 @@ mod tests {
+@@ -2034,6 +2719,7 @@ mod tests {
          assert!(!mgr.has_hooks(HookEvent::PostToolUse));
      }
  
@@ -1287,7 +1310,7 @@ index 08ac9bf..077665e 100644
      #[tokio::test]
      async fn emit_runs_command_with_plugin_root_substitution() {
          let tmp = tempfile::tempdir().unwrap();
-@@ -2104,13 +2767,17 @@ mod tests {
+@@ -2104,13 +2790,17 @@ mod tests {
          );
          let _guard = env_lock::lock_env([("PATH", Some(sentinel.as_str()))]);
  
@@ -1312,7 +1335,7 @@ index 08ac9bf..077665e 100644
  
          let shell = ShellTool::new()
              .unwrap()
-@@ -2132,8 +2799,8 @@ mod tests {
+@@ -2132,8 +2822,8 @@ mod tests {
          let tmp = tempfile::tempdir().unwrap();
          let marker = tmp.path().join("ran.txt");
          let hooks = format!(
@@ -1323,7 +1346,7 @@ index 08ac9bf..077665e 100644
          );
          let root = write_plugin(tmp.path(), "p", &hooks);
          let mgr = make_manager(vec![DiscoveredPlugin {
-@@ -2224,4 +2891,433 @@ mod tests {
+@@ -2224,4 +2914,462 @@ mod tests {
  
          assert!(banners.is_empty());
      }
@@ -1452,6 +1475,35 @@ index 08ac9bf..077665e 100644
 +        assert_eq!(headers[0].0, "X-Project");
 +        assert_eq!(headers[0].1, hook_path(&project));
 +        assert_eq!(*timeout, Duration::from_secs(12));
++    }
++
++    #[tokio::test]
++    async fn http_hook_rejects_oversized_response() {
++        use std::io::Write;
++
++        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
++        let port = listener.local_addr().unwrap().port();
++        let server = std::thread::spawn(move || {
++            let (mut stream, _) = listener.accept().unwrap();
++            stream
++                .write_all(
++                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2000000\r\nConnection: close\r\n\r\n",
++                )
++                .unwrap();
++            stream.flush().unwrap();
++            std::thread::sleep(Duration::from_millis(100));
++        });
++
++        let result = run_http_hook(
++            &format!("http://127.0.0.1:{port}/hook"),
++            &[],
++            "{}",
++            Duration::from_secs(5),
++        )
++        .await;
++        server.join().unwrap();
++
++        assert!(result.is_err());
 +    }
 +
 +    #[tokio::test]

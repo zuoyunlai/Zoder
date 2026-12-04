@@ -77,7 +77,8 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
   不同工作区的会话互不影响；
 - 支持 `type: "command"` 与 `type: "http"`：http hook 以 JSON POST 事件负载，
   响应体按 command 的 stdout 规则解析（`{"decision":"block","reason":...}` 可拒绝）；
-  headers 支持 `${ENV}` 与 `${CLAUDE_PROJECT_DIR}` 展开；
+  headers 支持 `${ENV}` 与 `${CLAUDE_PROJECT_DIR}` 展开；本机地址不走系统代理，
+  响应体上限 1 MB；
 - command hook 支持 `args`（有 args 时走 exec 形式，不经 shell）与 `async`
   （仅非阻塞事件后台执行；PreToolUse 仍同步执行以保证决策生效）；
 - `if` 支持常用子集：`Bash(前缀:*)`、`Bash(精确命令)`、含 `*` 的命令 glob，
