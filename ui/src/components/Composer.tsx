@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Send, Square } from "lucide-react";
 
 export interface ComposerProps {
@@ -9,6 +9,14 @@ export interface ComposerProps {
 
 export function Composer({ streaming, onSend, onCancel }: ComposerProps) {
   const [value, setValue] = useState("");
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const element = inputRef.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${Math.min(element.scrollHeight, 200)}px`;
+  }, [value]);
 
   function submit() {
     const text = value.trim();
@@ -20,9 +28,11 @@ export function Composer({ streaming, onSend, onCancel }: ComposerProps) {
   return (
     <div className="border-t border-border p-3">
       <textarea
+        ref={inputRef}
         value={value}
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
             submit();
@@ -30,7 +40,7 @@ export function Composer({ streaming, onSend, onCancel }: ComposerProps) {
         }}
         rows={3}
         placeholder="输入消息，Enter 发送"
-        className="w-full resize-none rounded-md border border-input bg-background p-3 text-sm"
+        className="max-h-52 w-full resize-none overflow-y-auto rounded-md border border-input bg-background p-3 text-sm"
       />
       <div className="mt-2 flex justify-end">
         {streaming ? (
