@@ -2,7 +2,7 @@
 
 - 日期：2026-12-04
 - 分支：`feat/m2d-provider-ui`
-- 应用：RustCode（patched goose sidecar，含 0001–0003 补丁）
+- 应用：RustCode（打过补丁的内置智能体后端 sidecar，含 0001–0003 补丁）
 - 平台：Windows 11 Pro 26320
 
 ## 验收步骤与结果

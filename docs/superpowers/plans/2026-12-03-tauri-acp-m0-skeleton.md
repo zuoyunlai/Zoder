@@ -1,21 +1,21 @@
-# RustCode M0（goose + ACP 自研前端）实施计划
+# RustCode M0（内置智能体后端 + ACP 自研前端）实施计划
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 做出一个可运行的桌面应用：Tauri 启动 goose sidecar，自研 React 界面通过 ACP 完成 DeepSeek 流式多轮聊天、会话恢复、工具卡片、权限审批，并支持 Ztheme cssVars 主题导入。
+**Goal:** 做出一个可运行的桌面应用：Tauri 启动内置智能体后端 sidecar，自研 React 界面通过 ACP 完成 DeepSeek 流式多轮聊天、会话恢复、工具卡片、权限审批，并支持 Ztheme cssVars 主题导入。
 
-**Architecture:** Tauri 主进程生成一次性令牌和空闲端口，以隔离的 `APPDATA` 启动 `goose serve`；React 界面用 `@agentclientprotocol/sdk@1.5.0` 通过 WebSocket 连接 ACP 端点。goose 负责模型、回合、工具与会话存储；本项目负责界面、主题、密钥注入和 sidecar 生命周期。
+**Architecture:** Tauri 主进程生成一次性令牌和空闲端口，以隔离的 `APPDATA` 启动 `goose serve`；React 界面用 `@agentclientprotocol/sdk@1.5.0` 通过 WebSocket 连接 ACP 端点。内置智能体后端负责模型、回合、工具与会话存储；本项目负责界面、主题、密钥注入和 sidecar 生命周期。
 
 **Tech Stack:** Tauri 2、`std::process` sidecar 管理、`keyring` 3、serde；React 19、Vite 8、Tailwind CSS 4、TypeScript、Zustand、Vitest、Playwright、`@agentclientprotocol/sdk@1.5.0`。
 
 **Spec:** `docs/superpowers/specs/2026-12-03-rust-claude-desktop-design.md`
 
-**计划系列：** 本计划只覆盖新路线的 M0。M1 编码体验、M2 国产模型可靠性（goose fork 补丁）、M3 兼容层、M4 发布、M5 MCP 管理各自单独成计划。本计划不做 diff 预览、不做 CLAUDE.md/hooks、不做打包签名、不做 MCP 管理界面。
+**计划系列：** 本计划只覆盖新路线的 M0。M1 编码体验、M2 国产模型可靠性（内置智能体后端 fork 补丁）、M3 兼容层、M4 发布、M5 MCP 管理各自单独成计划。本计划不做 diff 预览、不做 CLAUDE.md/hooks、不做打包签名、不做 MCP 管理界面。
 
 ## Global Constraints
 
 - Windows 11 优先；Node ≥ 20.19；Rust stable；界面文案简体中文。
-- goose 固定 1.61.1，ACP 协议 v1；开发时用 `RUSTCODE_GOOSE_BIN` 或 PATH 中的 `goose`，打包时用 `externalBin`。
+- 内置智能体后端固定 1.61.1，ACP 协议 v1；开发时用 `RUSTCODE_GOOSE_BIN` 或 PATH 中的 `goose`，打包时用 `externalBin`。
 - 每次启动生成新的 64 位十六进制令牌；`goose serve` 只绑定 `127.0.0.1`，端口用系统分配的空闲端口。
 - sidecar 的 `APPDATA` 指向 `%LOCALAPPDATA%\RustCode\goose-home`；不得读写用户全局的 `%APPDATA%\Block\goose`。
 - DeepSeek 预置：provider 名 `rustcode-deepseek`，engine `openai`，base URL `https://api.deepseek.com/v1/chat/completions`，模型 `deepseek-chat`，context 131072，key 环境变量 `DEEPSEEK_API_KEY`。
@@ -30,7 +30,7 @@
 1. **流中掉线**：WebSocket 在 `session/prompt` 期间断开时，界面必须结束“生成中”并给出错误，不能永久转圈。测试放在 Task 6。
 2. **审批与取消竞态**：等待用户审批时用户点取消，未决的 `requestPermission` 必须以 `cancelled` 结束，prompt 不悬挂。测试放在 Task 7。
 3. **主题注入安全**：带 `css` 块、`<style>`、未知变量名或非法颜色值的 JSON 必须整体拒绝，不能部分应用。测试放在 Task 3。
-4. **sidecar 孤儿进程**：窗口关闭、应用崩溃、二次启动时不能留下占用端口的 goose 进程。测试与手动检查放在 Task 4。
+4. **sidecar 孤儿进程**：窗口关闭、应用崩溃、二次启动时不能留下占用端口的内置智能体后端进程。测试与手动检查放在 Task 4。
 5. **会话恢复重复**：`session/load` 重放历史后再次刷新，消息不能重复或乱序。测试放在 Task 5。
 
 ---
@@ -238,7 +238,7 @@ git commit -m "feat: add Ztheme cssVars import and application"
 
 ---
 
-### Task 4: goose sidecar 生命周期、隔离配置与密钥
+### Task 4: 内置智能体后端 sidecar 生命周期、隔离配置与密钥
 
 **Files:**
 - Create: `apps/desktop/src-tauri/src/goose.rs`、`secrets.rs`、`bootstrap.rs`
@@ -275,7 +275,7 @@ Expected: FAIL，模块不存在。
 - [ ] **Step 6: 手动验证 sidecar**
 
 Run: `npm --prefix ui run build && cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml`
-Expected: 应用启动；`curl "http://127.0.0.1:<port>/acp?token=<token>" -X POST -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}' -H "Content-Type: application/json"` 返回 goose 信息；关闭应用后 `netstat -ano | findstr :<port>` 无结果。
+Expected: 应用启动；`curl "http://127.0.0.1:<port>/acp?token=<token>" -X POST -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}' -H "Content-Type: application/json"` 返回内置智能体后端信息；关闭应用后 `netstat -ano | findstr :<port>` 无结果。
 
 - [ ] **Step 7: 提交**
 
@@ -451,13 +451,13 @@ Expected: FAIL。
 
 `playwright.config.ts` 设置 `webServer` 数组、`use.baseURL = "http://localhost:5173"`；每个用例用 `page.goto("/?acp=ws://127.0.0.1:4399/acp&token=test-token")`，避免基址解析丢掉 query。安装 `@playwright/test` 与 `ws`，执行 `npm --prefix ui exec -- playwright install chromium`，补齐选择器，运行至 PASS。
 
-- [ ] **Step 5: 真实 goose 手动验收**
+- [ ] **Step 5: 真实内置智能体后端手动验收**
 
 文档写明：设置 `RUSTCODE_GOOSE_BIN` 指向已安装的 `goose.exe`；在设置里保存 DeepSeek Key；`npm --prefix ui run build && cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml`。检查清单：多轮中文聊天；`approve` 模式下工具调用弹审批；关闭应用后端口释放；浏览器打开 `pairing_link()` 能看到同一会话。
 
 - [ ] **Step 6: 写 README 并提交**
 
-README 覆盖：依赖、开发命令、浏览器模式、真实 goose 模式、测试命令、已知限制（无 diff、无 CLAUDE.md/hooks、浏览器配对仅开发模式）。
+README 覆盖：依赖、开发命令、浏览器模式、真实内置智能体后端模式、测试命令、已知限制（无 diff、无 CLAUDE.md/hooks、浏览器配对仅开发模式）。
 
 ```bash
 git add ui/e2e ui/playwright.config.ts ui/package.json README.md package.json

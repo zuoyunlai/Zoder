@@ -3,7 +3,7 @@
 - 日期：2026-12-03
 - 状态：草案，待确认
 - 2026-12-03：发现 aaif-goose/goose 已成熟，M0 实施暂停，先做底座评估；评估计划见 `docs/evaluation/goose-evaluation-plan.md`。评估结论出来前，本文的架构与里程碑不视为最终版。
-- 2026-12-03（路线确定）：后端采用 goose，通过 ACP 接入；前端自研（Tauri 2 + React），主题保留 Ztheme 的 cssVars 变量导入。自研内核的 M0 计划作废，新计划见 `docs/superpowers/plans/2026-12-03-tauri-acp-m0-skeleton.md`。
+- 2026-12-03（路线确定）：后端采用内置智能体后端，通过 ACP 接入；前端自研（Tauri 2 + React），主题保留 Ztheme 的 cssVars 变量导入。自研内核的 M0 计划作废，新计划见 `docs/superpowers/plans/2026-12-03-tauri-acp-m0-skeleton.md`。
 - 背景：与 Zuoyunlai 讨论后整理
 
 ## 1. 意图与背景
@@ -70,21 +70,21 @@ G8. 主题：沿用 Ztheme 的 shadcn 变量格式，支持导入导出、主题
 
 ## 6. 总体架构
 
-自 2026-12-03 路线调整后，后端采用 goose，通过 ACP 接入；本项目不再自研 agent 内核、provider 层、工具执行与存储。仓库结构：
+自 2026-12-03 路线调整后，后端采用内置智能体后端，通过 ACP 接入；本项目不再自研 agent 内核、provider 层、工具执行与存储。仓库结构：
 
 ```
 rustcode/
-├── apps/desktop/          # Tauri 2 壳：goose sidecar 生命周期、bootstrap、密钥、窗口
+├── apps/desktop/          # Tauri 2 壳：内置智能体后端 sidecar 生命周期、bootstrap、密钥、窗口
 ├── ui/                    # React + TypeScript（桌面与浏览器共用）
-├── patches/               # 后续 goose fork 补丁与构建脚本（M2 起）
+├── patches/               # 后续内置智能体后端 fork 补丁与构建脚本（M2 起）
 └── docs/
 ```
 
-数据流：Tauri 启动时生成一次性令牌和一个空闲端口，以隔离的 APPDATA 启动 `goose serve`（sidecar），窗口加载本项目的 React 界面；界面通过 WebSocket 连接 goose 的 ACP 端点，按 JSON-RPC 收发消息、工具事件与审批请求。浏览器端直接连接同一个 ACP 端点（或桌面端生成的配对链接），不另起内核。goose 负责模型调用、回合循环、工具执行、MCP 与会话存储；本项目负责界面、主题、密钥注入、国产模型预置和后续可靠性补丁。
+数据流：Tauri 启动时生成一次性令牌和一个空闲端口，以隔离的 APPDATA 启动内置智能体后端（`goose serve`，sidecar），窗口加载本项目的 React 界面；界面通过 WebSocket 连接内置智能体后端的 ACP 端点，按 JSON-RPC 收发消息、工具事件与审批请求。浏览器端直接连接同一个 ACP 端点（或桌面端生成的配对链接），不另起内核。内置智能体后端负责模型调用、回合循环、工具执行、MCP 与会话存储；本项目负责界面、主题、密钥注入、国产模型预置和后续可靠性补丁。
 
 ## 7. 关键设计
 
-> 2026-12-03 路线调整：7.1–7.5（模型适配、回合循环、工具、MCP、存储）改由 goose 承担；以下内容作为能力要求与补丁清单保留，不再是自研实现清单。7.6–7.11 仍由本项目管理，其中 7.9 的本地服务由 `goose serve` 提供。
+> 2026-12-03 路线调整：7.1–7.5（模型适配、回合循环、工具、MCP、存储）改由内置智能体后端承担；以下内容作为能力要求与补丁清单保留，不再是自研实现清单。7.6–7.11 仍由本项目管理，其中 7.9 的本地服务由 `goose serve` 提供。
 
 ### 7.1 模型适配层
 
@@ -198,13 +198,13 @@ Hooks：兼容 Claude Code 的 hooks 配置结构，包括 PreToolUse、PostTool
 
 ## 8. 里程碑
 
-M0 桌面骨架（重写）：Tauri 2 壳管理 goose sidecar（隔离 APPDATA、一次性令牌、空闲端口）；自研 React 界面通过 ACP 完成流式多轮聊天、会话列表与恢复；预置 DeepSeek；Ztheme cssVars 主题导入与应用；浏览器端可连接同一 ACP 端点。验收：桌面端和浏览器端都能用 DeepSeek 完成多轮聊天并恢复会话，导入一个 Ztheme JSON 后界面变量生效。
+M0 桌面骨架（重写）：Tauri 2 壳管理内置智能体后端 sidecar（隔离 APPDATA、一次性令牌、空闲端口）；自研 React 界面通过 ACP 完成流式多轮聊天、会话列表与恢复；预置 DeepSeek；Ztheme cssVars 主题导入与应用；浏览器端可连接同一 ACP 端点。验收：桌面端和浏览器端都能用 DeepSeek 完成多轮聊天并恢复会话，导入一个 Ztheme JSON 后界面变量生效。
 
 M1 编码体验：工具调用卡片、审批弹窗、diff 预览、工作区选择与项目树、模式切换（auto / approve / smart_approve）、取消与断线重连。验收：能在真实项目里完成“读代码 → 修改 → 运行测试”，危险命令必须经过审批。
 
-M2 国产模型可靠性：fork goose，加入能力画像、schema 校验、工具名纠错、JSON 修复、失败降级到文本协议、Windows UTF-8 修正；预置 DeepSeek、通义、GLM、Kimi、豆包。验收：五家模型在固定任务集上的工具调用合法率达到约定线。
+M2 国产模型可靠性：fork 内置智能体后端，加入能力画像、schema 校验、工具名纠错、JSON 修复、失败降级到文本协议、Windows UTF-8 修正；预置 DeepSeek、通义、GLM、Kimi、豆包。验收：五家模型在固定任务集上的工具调用合法率达到约定线。
 
-M3 上下文与兼容层：CLAUDE.md 注入、Claude hooks 映射到 goose hooks、插件包安装与管理、上下文用量与压缩展示。验收：能加载现有 Claude 技能/命令/子代理，CLAUDE.md 自动生效，至少一个 hook 事件可执行。
+M3 上下文与兼容层：CLAUDE.md 注入、Claude hooks 映射到内置智能体后端 hooks、插件包安装与管理、上下文用量与压缩展示。验收：能加载现有 Claude 技能/命令/子代理，CLAUDE.md 自动生效，至少一个 hook 事件可执行。
 
 M4 发布：品牌化、安装器与签名、自动更新、浏览器配对令牌、性能调优、macOS/Linux 构建。验收：Windows 安装包在开启杀毒软件的环境下可安装并升级。
 
@@ -235,7 +235,7 @@ M5 MCP 管理界面：展示已连接的 MCP 服务器与工具，增删配置�
 
 ## 11. 已定与待定
 
-已定：Rust、Tauri + Web、React 19 + Vite 8 + Tailwind CSS 4、云端 API 为主、双模式共用内核、桌面端与浏览器端同时首发（浏览器连本机内核，不做云部署）；首版范围为 M0–M4，MCP 放到首发后的第一个版本（M5）；首批目标为 DeepSeek、通义千问、智谱 GLM、Kimi、豆包，其中 DeepSeek、通义千问、智谱 GLM 已有可用 Key，Kimi、豆包待补；设置里必须支持自由添加任意 OpenAI 兼容模型；传输层同时支持 OpenAI 兼容与 Anthropic 兼容，默认 OpenAI，按能力探测和评测切换；项目指令文件兼容读取 AGENTS.md 与 CLAUDE.md；兼容层完整支持 SKILL.md 技能、斜杠命令、hooks、插件包与工具名映射，插件附带的 MCP 服务器随 M5 启用；主题沿用 Ztheme 的 shadcn 变量格式，支持导入导出与明暗切换，应用内不做完整编辑器；Windows 为首要平台，macOS/Linux 在 M4 达到可构建、可安装。2026-12-03 路线调整：后端改用 goose + ACP，前端自研 Tauri + React，保留 Ztheme 变量导入；原自研内核的里程碑作废，以第 8 节新里程碑为准。
+已定：Rust、Tauri + Web、React 19 + Vite 8 + Tailwind CSS 4、云端 API 为主、双模式共用内核、桌面端与浏览器端同时首发（浏览器连本机内核，不做云部署）；首版范围为 M0–M4，MCP 放到首发后的第一个版本（M5）；首批目标为 DeepSeek、通义千问、智谱 GLM、Kimi、豆包，其中 DeepSeek、通义千问、智谱 GLM 已有可用 Key，Kimi、豆包待补；设置里必须支持自由添加任意 OpenAI 兼容模型；传输层同时支持 OpenAI 兼容与 Anthropic 兼容，默认 OpenAI，按能力探测和评测切换；项目指令文件兼容读取 AGENTS.md 与 CLAUDE.md；兼容层完整支持 SKILL.md 技能、斜杠命令、hooks、插件包与工具名映射，插件附带的 MCP 服务器随 M5 启用；主题沿用 Ztheme 的 shadcn 变量格式，支持导入导出与明暗切换，应用内不做完整编辑器；Windows 为首要平台，macOS/Linux 在 M4 达到可构建、可安装。2026-12-03 路线调整：后端改用内置智能体后端 + ACP，前端自研 Tauri + React，保留 Ztheme 变量导入；原自研内核的里程碑作废，以第 8 节新里程碑为准。
 
 待定（不阻塞计划，后续再定）：项目名称与是否开源；Kimi、豆包的账号与额度；发布渠道、代码签名证书与自动更新托管。
 

@@ -4,7 +4,7 @@
 
 **Goal:** 让五家预置 provider 在应用内可切换、可按厂商保存 Key，并展示能力画像与降级提示。
 
-**Architecture:** Rust 侧把 Key 按 provider 存入系统凭据库，启动 sidecar 时注入对应环境变量；前端从 ACP `configOptions` 读取 provider/model，通过 `session/set_config_option` 切换，并消费 `config_option_update` 通知。能力画像作为前端目录展示，不改变 goose 内核。
+**Architecture:** Rust 侧把 Key 按 provider 存入系统凭据库，启动 sidecar 时注入对应环境变量；前端从 ACP `configOptions` 读取 provider/model，通过 `session/set_config_option` 切换，并消费 `config_option_update` 通知。能力画像作为前端目录展示，不改变内置智能体后端内核。
 
 **Tech Stack:** 现有 Tauri 2 + React 19 + TypeScript + Vitest + Playwright；不新增依赖。
 
@@ -17,7 +17,7 @@
 - Key 只存 Windows 凭据管理器（service `rustcode`，account 为 provider 短名）；不得写入配置、日志或界面回显。
 - Key 变更在 sidecar 重启后生效；界面必须提示。
 - 切换 provider 使用 ACP `configId = "provider"`；模型使用 `configId = "model"`；两者都以服务端返回的 `configOptions` 为准。
-- 能力画像只做展示与提示，不自动改变请求；解析失败恢复由 goose 内置修复与提示负责。
+- 能力画像只做展示与提示，不自动改变请求；解析失败恢复由内置智能体后端内置修复与提示负责。
 
 ## Review Focus
 

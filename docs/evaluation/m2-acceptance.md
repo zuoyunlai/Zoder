@@ -2,7 +2,7 @@
 
 - 日期：2026-12-04
 - 分支：`feat/m2-model-reliability`
-- goose fork：tag `v1.61.1`（`66a0e6c`）
+- 内置智能体后端 fork：tag `v1.61.1`（`66a0e6c`）
 - 构建：`scripts/build-goose.ps1`，精简 features `acp-http,rustls-tls,system-keyring,bundled-mcp`
 - 平台：Windows 11 Pro 26320
 
@@ -14,8 +14,8 @@
    - shell 相关 17 个通过
    - edit 相关 12 个通过
    - ACP conversion 相关 37 个通过
-4. **Windows UTF-8 实测**：patched goose 用 `GOOSE_SHELL=powershell` 执行 `Get-Content docs/evaluation/m1-acceptance.md -TotalCount 3`（未加 `-Encoding`），中文输出正确，无乱码。
-5. **ACP diff 实测**：桌面端让 goose 创建 `G:\rustcode\tmp-m2-diff.txt`，展开 write 工具卡后显示路径与 `+hello-m2`，diff 渲染链路打通。
+4. **Windows UTF-8 实测**：打过补丁的内置智能体后端用 `GOOSE_SHELL=powershell` 执行 `Get-Content docs/evaluation/m1-acceptance.md -TotalCount 3`（未加 `-Encoding`），中文输出正确，无乱码。
+5. **ACP diff 实测**：桌面端让内置智能体后端创建 `G:\rustcode\tmp-m2-diff.txt`，展开 write 工具卡后显示路径与 `+hello-m2`，diff 渲染链路打通。
 6. **provider 预置**：隔离配置目录下生成 `deepseek.json`、`qwen.json`、`glm.json`、`kimi.json`、`doubao.json`。
 7. **回归**：应用 Rust 测试 8 通过（1 ignored），前端单测 74 通过。
 
@@ -27,4 +27,4 @@
 
 ## 结论
 
-Phase A 完成：goose fork 可复现构建，Windows 中文编码与真实 diff 输出均已修复，五家 provider 配置已预置。下一阶段进入 Phase B 的可靠性层与多模型评测。
+Phase A 完成：内置智能体后端 fork 可复现构建，Windows 中文编码与真实 diff 输出均已修复，五家 provider 配置已预置。下一阶段进入 Phase B 的可靠性层与多模型评测。

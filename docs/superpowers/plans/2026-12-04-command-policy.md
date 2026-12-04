@@ -2,18 +2,18 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在 patched goose 中实现按命令前缀的 allow / prompt / forbidden 策略，让 RustCode 的审批从“整工具开关”升级为“命令级规则”，并在审批界面显示命中的规则与原因。
+**Goal:** 在打过补丁的内置智能体后端中实现按命令前缀的 allow / prompt / forbidden 策略，让 RustCode 的审批从“整工具开关”升级为“命令级规则”，并在审批界面显示命中的规则与原因。
 
-**Architecture:** 在 goose 的 `permission` 模块新增纯函数式的命令解析与规则匹配层（`command_policy`），以及一个每次求值都读取用户级与项目级 YAML 的管理器（`command_policy_manager`）。`PermissionInspector` 在现有工具级权限之前求值命令策略，把结果映射到 `Allow` / `RequireApproval` / `Deny`；`on_confirmation` 在用户选择“始终允许/拒绝”时只学习安全前缀，避免把整个 shell 工具设为永久放行。
+**Architecture:** 在内置智能体后端的 `permission` 模块新增纯函数式的命令解析与规则匹配层（`command_policy`），以及一个每次求值都读取用户级与项目级 YAML 的管理器（`command_policy_manager`）。`PermissionInspector` 在现有工具级权限之前求值命令策略，把结果映射到 `Allow` / `RequireApproval` / `Deny`；`on_confirmation` 在用户选择“始终允许/拒绝”时只学习安全前缀，避免把整个 shell 工具设为永久放行。
 
-**Tech Stack:** Rust（goose v1.61.1）、`serde_yaml`、`shell-words`、`fs2`、`tempfile`（均已在依赖树中）、ACP、React/TypeScript（RustCode UI）。
+**Tech Stack:** Rust（内置智能体后端 v1.61.1）、`serde_yaml`、`shell-words`、`fs2`、`tempfile`（均已在依赖树中）、ACP、React/TypeScript（RustCode UI）。
 
 **Spec:** `docs/superpowers/specs/2026-12-03-rust-claude-desktop-design.md`（§7.3 工具与权限）；参考实现：`参考/codex/codex-rs/core/src/exec_policy.rs`、`参考/codex/codex-rs/execpolicy/README.md`、`参考/codex/codex-rs/shell-command/src/command_safety/windows_dangerous_commands.rs`。
 
 ## Global Constraints
 
-- 补丁基准：goose tag `v1.61.1`（commit `66a0e6c`）；所有 goose 改动最终导出为 `patches/goose/0006-command-policy.patch`，按文件名顺序在 `0001..0005` 之后应用。
-- 工作目录：goose 改动在 `.build/goose` 内完成；该目录是 gitignored 的构建副本。**在导出补丁之前不要运行 `scripts/build-goose.ps1`**，它会 `reset --hard v1.61.1` 并丢弃未导出提交。
+- 补丁基准：内置智能体后端 tag `v1.61.1`（commit `66a0e6c`）；所有内置智能体后端改动最终导出为 `patches/goose/0006-command-policy.patch`，按文件名顺序在 `0001..0005` 之后应用。
+- 工作目录：内置智能体后端改动在 `.build/goose` 内完成；该目录是 gitignored 的构建副本。**在导出补丁之前不要运行 `scripts/build-goose.ps1`**，它会 `reset --hard v1.61.1` 并丢弃未导出提交。
 - 决策强度：`Forbidden > Prompt > Allow`。多条规则命中时取最严格；同强度取最长 `pattern` 的 `justification`。
 - 显式工具级 `NeverAllow` 不可被命令级 `Allow` 覆盖；`Forbidden` / `Prompt` 始终可以收紧。
 - `Auto` 模式不弹审批：`Prompt` 规则在该模式下转为 `Deny`，原因写明“auto 模式无法审批，请切换到 approve 或添加 allow 规则”。
@@ -24,7 +24,7 @@
   - 单文件上限 64 KiB；无效规则逐条跳过并 `tracing::warn!`，不得让整个文件失效或让进程崩溃。
 - 不新增第三方依赖；使用已有的 `shell-words`、`serde_yaml`、`fs2`、`tempfile`。
 - Windows 下首 token 的命令名与规则匹配不区分大小写；匹配时允许用路径的 basename（`C:\Windows\System32\CMD.EXE` 匹配 `cmd.exe`）。
-- 内置 reason 用英文（与 goose 现有字符串一致）；用户规则里的 `justification` 原样透传。RustCode UI 用中文标签包裹显示。
+- 内置 reason 用英文（与内置智能体后端现有字符串一致）；用户规则里的 `justification` 原样透传。RustCode UI 用中文标签包裹显示。
 - “始终允许/拒绝”只学习前缀规则，不把整个 shell 工具写入 `permission.yaml`；学习失败时宁可不持久化，也不放宽到整工具。
 - 用户可见的规则格式：
 
@@ -653,7 +653,7 @@ git -C .build/goose commit -m "feat: learn command prefixes from approval decisi
 - Test: `ui/src/state/permission.test.ts`、`ui/src/components/PermissionDialog.test.tsx`
 
 **Interfaces:**
-- Consumes: ACP `RequestPermissionRequest.toolCall.content` 中的文本块（goose 已把 `RequireApproval` 的 reason 放进这里）。
+- Consumes: ACP `RequestPermissionRequest.toolCall.content` 中的文本块（内置智能体后端已把 `RequireApproval` 的 reason 放进这里）。
 - Produces:
   - `AppState.permission` 增加 `description?: string`
   - `PermissionDialogProps.permission` 增加 `description?: string`

@@ -1,6 +1,6 @@
 # RustCode M0 技术骨架实施计划
 
-> **已被取代（2026-12-03）：** 路线改为 goose 后端 + ACP + 自研前端，本计划的 crates/providers/server 部分作废。新计划见 `docs/superpowers/plans/2026-12-03-tauri-acp-m0-skeleton.md`。本文仅保留作历史参考。
+> **已被取代（2026-12-03）：** 路线改为内置智能体后端 + ACP + 自研前端，本计划的 crates/providers/server 部分作废。新计划见 `docs/superpowers/plans/2026-12-03-tauri-acp-m0-skeleton.md`。本文仅保留作历史参考。
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 

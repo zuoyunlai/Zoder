@@ -1,7 +1,7 @@
 # M2 Phase B 评测记录
 
 - 日期：2026-12-04
-- Fork：goose `v1.61.1` + `patches/goose/0001..0005`（0004 含能力画像与命令规则两份）
+- Fork：内置智能体后端 `v1.61.1` + `patches/goose/0001..0005`（0004 含能力画像与命令规则两份）
 - Sidecar：精简 features `acp-http,rustls-tls,system-keyring,bundled-mcp`
 - 运行方式：`scripts/run-provider-matrix.ps1`，隔离 APPDATA，`GOOSE_SHELL=powershell`
 

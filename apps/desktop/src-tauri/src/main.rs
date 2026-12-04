@@ -21,7 +21,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     let goose_bin = goose::resolve_goose_binary();
     let pid_file = root.join("goose-sidecar.pid");
     platform::kill_stale_sidecar(&pid_file)
-        .map_err(|error| format!("无法清理旧 goose sidecar：{error}"))?;
+        .map_err(|error| format!("无法清理旧的 RustCode 后端进程：{error}"))?;
 
     let home = prepare_goose_home(&root).map_err(|error| error.to_string())?;
 
@@ -57,10 +57,10 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
 
     let keys = secrets::all_provider_env_keys();
     let mut child = spawn_goose(&home, port, &token, &keys)
-        .map_err(|error| format!("无法启动 goose sidecar：{error}"))?;
+        .map_err(|error| format!("无法启动 RustCode 后端：{error}"))?;
     if let Err(error) = platform::record_sidecar_pid(&pid_file, &child, &goose_bin) {
         let _ = child.kill();
-        return Err(format!("无法记录 goose sidecar：{error}"));
+        return Err(format!("无法记录 RustCode 后端进程：{error}"));
     }
     let job = platform::keep_sidecar_alive_with_app(&child);
 

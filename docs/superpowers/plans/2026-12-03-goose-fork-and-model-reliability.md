@@ -1,12 +1,12 @@
-# M2（goose fork 与国产模型可靠性）实施计划
+# M2（内置智能体后端 fork 与国产模型可靠性）实施计划
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 用 pinned goose fork 修复 Windows 中文编码与 ACP diff 输出，预置五家国产 provider，并为工具调用增加参数修复与失败降级。
+**Goal:** 用 pinned 内置智能体后端 fork 修复 Windows 中文编码与 ACP diff 输出，预置五家国产 provider，并为工具调用增加参数修复与失败降级。
 
-**Architecture:** 不 vendor 上游源码；仓库只保存补丁与构建脚本。`.build/goose` 是 gitignored 的 pinned clone（tag `v1.61.1`），脚本先重置到 tag、按序应用 `patches/goose/*.patch`、构建 `goose-cli`，再原子替换桌面端 sidecar。可靠性补丁改在 goose 的工具解析与回合操作层；客户端只消费 ACP 事件。
+**Architecture:** 不 vendor 上游源码；仓库只保存补丁与构建脚本。`.build/goose` 是 gitignored 的 pinned clone（tag `v1.61.1`），脚本先重置到 tag、按序应用 `patches/goose/*.patch`、构建 `goose-cli`，再原子替换桌面端 sidecar。可靠性补丁改在内置智能体后端的工具解析与回合操作层；客户端只消费 ACP 事件。
 
-**Tech Stack:** goose 1.61.1（Rust）、`RUSTUP_TOOLCHAIN=stable`（本机 1.100.1）、PowerShell 构建脚本、现有 Tauri/React 前端。
+**Tech Stack:** 内置智能体后端 1.61.1（Rust）、`RUSTUP_TOOLCHAIN=stable`（本机 1.100.1）、PowerShell 构建脚本、现有 Tauri/React 前端。
 
 **Spec:** `docs/superpowers/specs/2026-12-03-rust-claude-desktop-design.md`（M2）
 
@@ -19,7 +19,7 @@
 - `.build/` 已 gitignore；不提交上游源码、`target/` 或构建产物。
 - 补丁只放 `patches/goose/`，必须能在 pristine tag 上按文件名顺序 `git apply` 成功；构建脚本先 `git reset --hard` 再应用，保证幂等。
 - sidecar 替换必须原子：先写临时文件，再 `Move-Item -Force`；不得直接覆盖正在运行的 exe。
-- 五家 provider 配置写入隔离的 goose home；不写 Key，Key 由环境变量提供。
+- 五家 provider 配置写入隔离的内置智能体后端 home；不写 Key，Key 由环境变量提供。
 - 中文编码修补后的验收标准：`Get-Content` 读取无 BOM UTF-8 中文文件不再出现乱码。
 - diff 修补后的验收标准：`write`/`edit` 工具完成后，ACP `tool_call_update` 含 `Diff` 内容，客户端 `DiffView` 可见。
 
@@ -204,11 +204,11 @@ Expected: 构建成功并替换 sidecar。
 
 - [ ] **Step 2: 起应用验证 UTF-8**
 
-用 `RUSTCODE_WORKSPACE=G:\rustcode` 启动应用，让 goose 用 `Get-Content` 读取一个无 BOM UTF-8 中文文件；确认输出无乱码。
+用 `RUSTCODE_WORKSPACE=G:\rustcode` 启动应用，让内置智能体后端用 `Get-Content` 读取一个无 BOM UTF-8 中文文件；确认输出无乱码。
 
 - [ ] **Step 3: 验证 diff**
 
-让 goose 新建或编辑一个临时文本文件；确认工具卡片出现 diff 路径与增删行。
+让内置智能体后端新建或编辑一个临时文本文件；确认工具卡片出现 diff 路径与增删行。
 
 - [ ] **Step 4: 验证 provider 预置**
 
@@ -229,7 +229,7 @@ git commit -m "test: verify patched goose UTF-8, diff and provider presets"
 
 **Files:**
 - Create: `patches/goose/0003-tool-argument-repair.patch`
-- Modify: goose 的 tool call 解析路径（先定位 `ToolRequest` 构造处）
+- Modify: 内置智能体后端的 tool call 解析路径（先定位 `ToolRequest` 构造处）
 - Test: 补丁内单元测试
 
 **Interfaces:**
@@ -270,4 +270,4 @@ git commit -m "test: verify patched goose UTF-8, diff and provider presets"
 
 **审查重点对应：** 幂等（Task 1）、UTF-8 副作用（Task 2）、diff 正确性（Task 3）、原子替换（Task 1、8）、配置不覆盖（Task 4）。
 
-**未覆盖/阻塞：** Phase B 的多模型评测依赖四家 Key；goose 上游构建依赖 git 依赖 `cudaforge`，首次构建需联网抓取。
+**未覆盖/阻塞：** Phase B 的多模型评测依赖四家 Key；内置智能体后端的上游构建依赖 git 依赖 `cudaforge`，首次构建需联网抓取。

@@ -1,43 +1,43 @@
 # RustCode
 
-RustCode 是一个以 goose 为后端、通过 ACP 接入的桌面智能体。当前提供（M0 + M1 + M2）：
+RustCode 是一个通过 ACP 接入内置智能体后端的桌面智能体。当前提供（M0 + M1 + M2）：
 
-- Tauri 2 桌面壳，启动并托管 goose sidecar
+- Tauri 2 桌面壳，启动并托管内置智能体后端进程
 - 自研 React 界面，通过 ACP WebSocket 流式聊天
 - 会话列表与 `session/load` 恢复
 - 工具调用卡片、权限审批（含工具参数）、模式与模型切换
 - 工作区选择、懒加载项目树、只读文件预览
-- 工具产生的结构化 diff 渲染（patched goose 会为 write/edit 回传 diff）
-- Windows 中文编码修复（patched goose 的 PowerShell UTF-8 预置）
+- 工具产生的结构化 diff 渲染（打过补丁的内置智能体后端会为 write/edit 回传 diff）
+- Windows 中文编码修复（内置智能体后端的 PowerShell UTF-8 预置）
 - 按模型能力画像注入工具可靠性约束，连续解析失败后降级为纯文本
 - 六家国产 provider 预置（DeepSeek / 通义 / GLM / Kimi / 豆包 / MiniMax 编程套餐）
 - Ztheme `cssVars` 主题导入
 - 浏览器端连接同一个 ACP 端点
 
-后端能力（模型、工具、MCP、会话存储）由 goose 提供；本项目负责界面、主题、密钥与 sidecar 生命周期。
+后端能力（模型、工具、MCP、会话存储）由内置智能体后端提供；本项目负责界面、主题、密钥与后端进程生命周期。
 
 ## 依赖
 
 - Node.js ≥ 20.19
 - Rust stable（`cargo` 在 PATH 中）
-- goose 1.61.1 CLI 或桌面端
+- 内置智能体后端（goose 1.61.1 CLI 或桌面端）
 - Playwright 端到端测试使用本机 Chrome（`channel: "chrome"`）
 
 ## 准备 sidecar
 
-Tauri 构建要求 `apps/desktop/src-tauri/binaries/goose-x86_64-pc-windows-msvc.exe` 存在（已 gitignore）。任选一种：
+Tauri 构建要求内置智能体后端二进制 `apps/desktop/src-tauri/binaries/goose-x86_64-pc-windows-msvc.exe` 存在（已 gitignore）。任选一种：
 
-- 用 `powershell -File scripts/build-goose.ps1` 构建 patched goose（推荐，M2 起）；
+- 用 `powershell -File scripts/build-goose.ps1` 构建打过补丁的内置智能体后端（推荐，M2 起）；
 - 把 goose 1.61.1 的 `goose.exe` 复制到该路径；
-- 或开发时设置环境变量 `RUSTCODE_GOOSE_BIN` 指向 goose 可执行文件。
+- 或开发时设置环境变量 `RUSTCODE_GOOSE_BIN` 指向内置智能体后端可执行文件。
 
-### 构建 patched goose
+### 构建打过补丁的内置智能体后端
 
 ```powershell
 powershell -File scripts/build-goose.ps1
 ```
 
-脚本会把 `.build/goose` 重置到 tag `v1.61.1`、应用 `patches/goose/*.patch`、用精简 features（`acp-http,rustls-tls,system-keyring,bundled-mcp`）构建，并原子替换 sidecar。不要提交 `.build/`。
+脚本会把内置智能体后端源码（`.build/goose`）重置到 tag `v1.61.1`、应用 `patches/goose/*.patch`、用精简 features（`acp-http,rustls-tls,system-keyring,bundled-mcp`）构建，并原子替换 sidecar 二进制。不要提交 `.build/`。
 
 ## 国产 provider 预置
 
@@ -75,11 +75,11 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 
 ### 项目上下文
 
-启动时读取工作区及其父目录（直到 git 根）的 `.goosehints`、`AGENTS.md`、`CLAUDE.md`，拼接到系统提示；全局提示可放在 goose 配置目录。文件名列表由 `config.yaml` 的 `CONTEXT_FILE_NAMES` 控制，已有配置在缺失时会自动补上这一行。
+启动时读取工作区及其父目录（直到 git 根）的 `.goosehints`、`AGENTS.md`、`CLAUDE.md`，拼接到系统提示；全局提示可放在内置智能体后端配置目录。文件名列表由 `config.yaml` 的 `CONTEXT_FILE_NAMES` 控制，已有配置在缺失时会自动补上这一行。
 
 ## 命令规则
 
-工具调用前会按命令前缀检查规则。用户级规则放在 goose 配置目录的 `command_rules.yaml`，项目级规则放在 `<workspace>\.rustcode\command_rules.yaml`。项目级规则只能收紧（`prompt`/`forbidden`），不能放行；`allow` 请写在用户级规则。
+工具调用前会按命令前缀检查规则。用户级规则放在内置智能体后端配置目录的 `command_rules.yaml`，项目级规则放在 `<workspace>\.rustcode\command_rules.yaml`。项目级规则只能收紧（`prompt`/`forbidden`），不能放行；`allow` 请写在用户级规则。
 
 ```yaml
 version: 1
@@ -132,7 +132,7 @@ cargo run --release --features custom-protocol --manifest-path apps/desktop/src-
 应用启动行为：
 
 1. 单实例：重复启动会激活已打开的 RustCode 窗口并退出；
-2. 在 `%LOCALAPPDATA%\RustCode\goose-home` 写入隔离的 goose 配置与 DeepSeek provider；
+2. 在 `%LOCALAPPDATA%\RustCode\goose-home` 写入隔离的内置智能体后端配置与 DeepSeek provider；
 3. 分配一个空闲端口并生成一次性令牌，启动 `goose serve`；
 4. sidecar 加入 Windows Job Object，应用被强制结束（包括正常关闭以外的退出）时 sidecar 也会结束；
 5. sidecar 启动失败会弹出错误对话框并显示原因；
@@ -146,7 +146,7 @@ cargo run --release --features custom-protocol --manifest-path apps/desktop/src-
 powershell -File scripts/build-installer.ps1
 ```
 
-脚本会构建前端，并用锁定版本的 Tauri CLI 生成 NSIS 安装包；`goose` sidecar 需先由 `scripts/build-goose.ps1` 准备好。输出：
+脚本会构建前端，并用锁定版本的 Tauri CLI 生成 NSIS 安装包；内置智能体后端 sidecar 需先由 `scripts/build-goose.ps1` 准备好。输出：
 
 `apps/desktop/src-tauri/target/release/bundle/nsis/RustCode_<version>_x64-setup.exe`
 
@@ -173,26 +173,26 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 
 端到端测试使用 `ui/e2e/fake-agent.mjs`（端口 4399）和 `vite preview`（端口 5183），不依赖真实 API Key。
 
-## 真实 goose 验收清单
+## 真实后端验收清单
 
 - 多轮中文聊天，流式渲染正常；
 - 选择工作区后，左侧“文件”标签能展开项目树并预览文本文件；
-- 让 goose 列目录或读文件，出现工具卡片；
+- 让内置智能体后端列目录或读文件，出现工具卡片；
 - 切到 `approve` 模式，工具调用弹出审批并显示参数；
-- 关闭应用后端口释放，`goose.exe` 子进程退出；
+- 关闭应用后端口释放，后端子进程（`goose.exe`）退出；
 - 浏览器打开配对链接，能看到同一会话。
 
 ## 已知限制（M2 Phase A）
 
-- diff 由 patched goose 的 write/edit 工具回传；shell 内改文件不会产生 diff 卡片；
-- 项目树与文件预览只读，编辑仍由 goose 完成；
+- diff 由打过补丁的内置智能体后端的 write/edit 工具回传；shell 内改文件不会产生 diff 卡片；
+- 项目树与文件预览只读，编辑仍由内置智能体后端完成；
 - 项目树仅桌面端可用；浏览器模式只能聊天与看会话；
 - 生成中不能切换工作区；
 - 精简 sidecar 不含本地推理、语音、AWS/云厂商、code-mode、tree-sitter；需要时恢复默认 features 并安装 libclang；
-- 工具参数修复、能力画像、Windows UTF-8 与 ACP diff 由 patched goose 提供，需先运行 `scripts/build-goose.ps1`；
+- 工具参数修复、能力画像、Windows UTF-8 与 ACP diff 由打过补丁的内置智能体后端提供，需先运行 `scripts/build-goose.ps1`；
 - 能力画像属于提示级约束，模型仍可能不遵守；真实模型对比评测待更多 Key/余额可用后进行；
 - Key 保存后需要重启应用；
-- 工具参数修复、能力画像、Windows UTF-8 与 ACP diff 由 patched goose 提供，需先运行 `scripts/build-goose.ps1`；
+- 工具参数修复、能力画像、Windows UTF-8 与 ACP diff 由打过补丁的内置智能体后端提供，需先运行 `scripts/build-goose.ps1`；
 - 读取 `.goosehints`、`AGENTS.md`、`CLAUDE.md` 作为项目提示；不执行 Claude hooks；
 - API Key 保存后需要重启应用；
 - 浏览器配对仅支持开发/预览模式，生产配对在 M4；

@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-03-rust-claude-desktop-design.md`
 
-**计划系列：** 本计划只覆盖设计文档的 M1。M2 国产模型可靠性（goose fork 补丁）、M3 兼容层、M4 发布、M5 MCP 管理各自单独成计划。
+**计划系列：** 本计划只覆盖设计文档的 M1。M2 国产模型可靠性（内置智能体后端 fork 补丁）、M3 兼容层、M4 发布、M5 MCP 管理各自单独成计划。
 
 ## Global Constraints
 
@@ -298,7 +298,7 @@ Expected: FAIL。
 
 - [ ] **Step 4: 真实项目手动验收**
 
-启动应用，选择 `G:\rustcode`，新建会话，让 goose 读取一个文件、修改并运行测试；确认出现工具卡片、diff 与审批弹窗，工作区切换后会话列表按新目录刷新。验收记录写入 `docs/evaluation/m1-acceptance.md`。
+启动应用，选择 `G:\rustcode`，新建会话，让内置智能体后端读取一个文件、修改并运行测试；确认出现工具卡片、diff 与审批弹窗，工作区切换后会话列表按新目录刷新。验收记录写入 `docs/evaluation/m1-acceptance.md`。
 
 - [ ] **Step 5: 更新 README 并提交**
 
@@ -313,10 +313,10 @@ git commit -m "test: cover M1 workspace and diff experience"
 
 ## Self-Review
 
-**Spec coverage：** 工作区选择与项目树（Task 1–3）、diff 预览（Task 4）、审批详情（Task 5）、断线/空态（Task 5）、真实验收（Task 6）。M1 的“运行测试”由 goose 工具完成，客户端负责展示。
+**Spec coverage：** 工作区选择与项目树（Task 1–3）、diff 预览（Task 4）、审批详情（Task 5）、断线/空态（Task 5）、真实验收（Task 6）。M1 的“运行测试”由内置智能体后端工具完成，客户端负责展示。
 
 **类型一致性：** `DirEntry` 在 Rust 与 TS 同构（camelCase）；`TranscriptItem.tool.diffs` 与 `DiffView` props 一致；store 的 `workspace` 在 Task 2/3/4/6 中同名。
 
 **审查重点对应：** 路径穿越（Task 1）、符号链接循环（Task 1、3）、超大 diff（Task 4）、生成中切换工作区（Task 2）、二进制/超大文件（Task 1、4）均有测试。
 
-**未覆盖：** 真实 diff 由 goose 的编辑工具产生，若 goose 只回文本不回 diff，界面按无 diff 处理；文件编辑仍由 goose 完成，客户端不做写入。
+**未覆盖：** 真实 diff 由内置智能体后端的编辑工具产生，若内置智能体后端只回文本不回 diff，界面按无 diff 处理；文件编辑仍由内置智能体后端完成，客户端不做写入。

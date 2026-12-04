@@ -1,4 +1,4 @@
-# goose fork patches
+# 内置智能体后端 fork 补丁
 
 本目录保存针对 `aaif-goose/goose` tag `v1.61.1`（commit `66a0e6c`）的补丁。
 

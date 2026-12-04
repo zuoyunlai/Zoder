@@ -1,4 +1,4 @@
-# goose 评估计划
+# 内置智能体后端评估计划
 
 - 日期：2026-12-03
 - 目的：在继续自研 M0 之前，用实测判断 aaif-goose/goose 能否作为底座，以及我们的差异化还剩下什么。
@@ -14,16 +14,16 @@
 - 权限：默认自主执行，可配置 permission mode 和工具权限。
 - ACP：`goose serve` 在 `127.0.0.1:3284/acp` 暴露 HTTP/WebSocket，浏览器可用 `?token=`；也可用 stdio 的 `goose acp`。
 - 定制发行版：可换品牌、预置提供商、打包扩展、改系统提示词、做自定义 UI；Apache-2.0 要求保留版权与修改声明，不能暗示官方背书。
-- 官方文档自己写明：goose 重度依赖工具调用，目前与 Claude 4 配合最好，BFCL 可作为选模型参考。
+- 官方文档自己写明：内置智能体后端重度依赖工具调用，目前与 Claude 4 配合最好，BFCL 可作为选模型参考。
 
 ## 2. 要回答的问题
 
-1. 国产模型在 goose 里的工具调用是否稳定？DeepSeek、通义、GLM、Kimi、豆包各自能到什么程度？
-2. goose 的桌面体验、中文输入、会话与 diff、权限审批是否满足目标用户？
-3. ACP 是否稳定到可以让 Tauri/React 客户端直接复用 goose 后端？
+1. 国产模型在内置智能体后端里的工具调用是否稳定？DeepSeek、通义、GLM、Kimi、豆包各自能到什么程度？
+2. 内置智能体后端的桌面体验、中文输入、会话与 diff、权限审批是否满足目标用户？
+3. ACP 是否稳定到可以让 Tauri/React 客户端直接复用内置智能体后端？
 4. 定制发行版能改到什么程度，成本多大？
-5. Claude 的技能、插件、hooks、命令格式，goose 能接多少？
-6. 如果自研，我们的差异点是否足以抵消 goose 的成熟度优势？
+5. Claude 的技能、插件、hooks、命令格式，内置智能体后端能接多少？
+6. 如果自研，我们的差异点是否足以抵消内置智能体后端的成熟度优势？
 
 ## 3. 测试矩阵
 
@@ -35,7 +35,7 @@
 |------|----------|---------------|------|
 | DeepSeek | 自定义 OpenAI 兼容 | `https://api.deepseek.com/v1/chat/completions` | `deepseek-chat` 与 `deepseek-reasoner` 分开测；后者可能不支持工具 |
 | 通义千问 | 自定义 OpenAI 兼容 | `https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions` | `qwen-max` / `qwen-plus` |
-| 智谱 GLM | 自定义 OpenAI 兼容，或 Z.AI Coding Plan | `https://open.bigmodel.cn/api/paas/v4/chat/completions` | Z.AI 的 Coding Plan 用 Anthropic 兼容端点，goose 有专门 provider |
+| 智谱 GLM | 自定义 OpenAI 兼容，或 Z.AI Coding Plan | `https://open.bigmodel.cn/api/paas/v4/chat/completions` | Z.AI 的 Coding Plan 用 Anthropic 兼容端点，内置智能体后端有专门 provider |
 | Kimi | 自定义 OpenAI 兼容 | `https://api.moonshot.cn/v1/chat/completions` | 测长上下文与工具调用 |
 | 豆包 | 自定义 OpenAI 兼容 | `https://ark.cn-beijing.volces.com/api/v3/chat/completions` | 模型名是接入点 ID，不是模型名 |
 
@@ -111,7 +111,7 @@ GOOSE_SERVER__SECRET_KEY='replace-with-a-long-random-secret' goose serve
 
 ### 3.6 Claude 生态兼容
 
-检查 goose 的 Skills 扩展是否能读取 `SKILL.md`、是否支持 Claude 的插件目录、hooks、`.claude/commands`、`CLAUDE.md`、`.mcp.json`。如果兼容度低，这正是我们做兼容层的差异点；如果兼容度高，我们在这块的投入要缩减。
+检查内置智能体后端的 Skills 扩展是否能读取 `SKILL.md`、是否支持 Claude 的插件目录、hooks、`.claude/commands`、`CLAUDE.md`、`.mcp.json`。如果兼容度低，这正是我们做兼容层的差异点；如果兼容度高，我们在这块的投入要缩减。
 
 ### 3.7 性能与合规
 
@@ -133,13 +133,13 @@ GOOSE_SERVER__SECRET_KEY='replace-with-a-long-random-secret' goose serve
 ## 5. 路线判定
 
 - **定制发行版**：总分 ≥ 4.0，且国产模型工具调用 ≥ 4。最快出产品，接受 Electron。
-- **Tauri 客户端 + goose ACP 后端**：ACP ≥ 4，国产模型 ≥ 4，但桌面体验或品牌需要重做。保留我们的 Tauri、双客户端和主题。
-- **上游贡献**：差距集中在 provider 适配和工具调用，而桌面与 ACP 都够用。把国产模型适配提给 goose，自己不做完整产品。
-- **独立自研**：国产模型工具调用 < 3，或 goose 的扩展/权限模型无法满足 Claude 兼容需求，或 Tauri + Ztheme + 中文体验是必须的差异点。
+- **Tauri 客户端 + 内置智能体后端 ACP**：ACP ≥ 4，国产模型 ≥ 4，但桌面体验或品牌需要重做。保留我们的 Tauri、双客户端和主题。
+- **上游贡献**：差距集中在 provider 适配和工具调用，而桌面与 ACP 都够用。把国产模型适配提给内置智能体后端，自己不做完整产品。
+- **独立自研**：国产模型工具调用 < 3，或内置智能体后端的扩展/权限模型无法满足 Claude 兼容需求，或 Tauri + Ztheme + 中文体验是必须的差异点。
 
 ## 6. 执行顺序
 
-1. 安装 goose CLI 与桌面端。
+1. 安装内置智能体后端 CLI 与桌面端。
 2. 按 3.1 配好五家 provider，先跑通 DeepSeek。
 3. 按 3.2 跑 10 个任务，先跑 DeepSeek 和 GLM，再补其余。
 4. 按 3.3 做桌面体验检查。
@@ -150,7 +150,7 @@ GOOSE_SERVER__SECRET_KEY='replace-with-a-long-random-secret' goose serve
 
 ## 7. 结果记录模板
 
-每项记录：日期、goose 版本、操作系统、模型与接入方式、命令或步骤、结果、截图或日志路径、结论。
+每项记录：日期、内置智能体后端版本、操作系统、模型与接入方式、命令或步骤、结果、截图或日志路径、结论。
 
 最终结论只写一句：选哪条路线，为什么，最大的风险是什么。
 
@@ -158,5 +158,5 @@ GOOSE_SERVER__SECRET_KEY='replace-with-a-long-random-secret' goose serve
 
 - M0 暂停，等评估结论。
 - 如果选定制发行版或 ACP 路线，现有 M0 计划大部分作废，设计文档要改“架构”和“里程碑”。
-- 如果选独立自研，M0 计划继续，但设计文档要补“与 goose 的差异”一节，明确哪些能力不复刻。
+- 如果选独立自研，M0 计划继续，但设计文档要补“与内置智能体后端的差异”一节，明确哪些能力不复刻。
 - 无论哪条路线，`docs/compatibility/claude-code-compat.md` 仍然有效。

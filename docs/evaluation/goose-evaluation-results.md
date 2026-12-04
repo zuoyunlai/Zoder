@@ -1,7 +1,7 @@
-# goose 评估结果（进行中）
+# 内置智能体后端评估结果（进行中）
 
 - 日期：2026-12-03
-- goose 版本：1.61.1（CLI 与桌面端同版本）
+- 内置智能体后端版本：1.61.1（CLI 与桌面端同版本）
 - 平台：Windows 11 Pro 26320，Node 26.13.1
 - 状态：DeepSeek 已实测；其余四家缺 Key，待补测；定制发行版未构建
 
@@ -91,7 +91,7 @@ $env:GOOSE_SERVER__SECRET_KEY='<long-random-secret>'; goose serve
 | `.claude/agents/*.md` | 支持 | 注册为 submode |
 | `AGENTS.md` | 支持 | 作为 Project Hints 注入 |
 | `CLAUDE.md` | 不支持 | 模型需自行读文件，未注入系统上下文 |
-| Claude `hooks`（`.claude/settings.json`） | 不支持 | SessionStart hook 未执行；goose 另有 hooks 模块，事件名相似但配置不同 |
+| Claude `hooks`（`.claude/settings.json`） | 不支持 | SessionStart hook 未执行；内置智能体后端另有 hooks 模块，事件名相似但配置不同 |
 
 结论：技能、命令、子代理兼容度高于预期；CLAUDE.md 与 hooks 是缺口。
 
