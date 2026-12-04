@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Smartphone } from "lucide-react";
+import { useT } from "../../i18n";
 
 interface PairingClientInfo {
   id: number;
@@ -10,6 +11,7 @@ interface PairingClientInfo {
 }
 
 export function PairingSettings() {
+  const t = useT();
   const [pairingLink, setPairingLink] = useState("");
   const [clients, setClients] = useState<PairingClientInfo[]>([]);
   const [message, setMessage] = useState<string | null>(null);
@@ -48,7 +50,7 @@ export function PairingSettings() {
       setClients((previous) =>
         previous.filter((item) => item.id !== client.id),
       );
-      setMessage(`已断开 ${client.label}`);
+      setMessage(t("已断开 {name}", { name: client.label }));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     }
@@ -57,7 +59,7 @@ export function PairingSettings() {
   if (!isTauri()) {
     return (
       <p className="text-sm text-muted-foreground">
-        浏览器模式不支持发起局域网配对，请在桌面端操作。
+        {t("浏览器模式不支持发起局域网配对，请在桌面端操作。")}
       </p>
     );
   }
@@ -67,10 +69,10 @@ export function PairingSettings() {
       <div>
         <h3 className="flex items-center gap-2 text-sm font-medium">
           <Smartphone className="h-4 w-4 text-muted-foreground" />
-          局域网配对
+          {t("局域网配对")}
         </h3>
         <p className="mt-1 text-xs text-muted-foreground">
-          启动后生成一条链接，手机或平板在同一局域网打开即可使用当前会话。
+          {t("启动后生成一条链接，手机或平板在同一局域网打开即可使用当前会话。")}
         </p>
       </div>
 
@@ -89,7 +91,7 @@ export function PairingSettings() {
           }}
           className="rounded-md border border-border px-3 py-1.5 text-sm"
         >
-          开始局域网配对
+          {t("开始局域网配对")}
         </button>
         {pairingLink ? (
           <button
@@ -98,11 +100,11 @@ export function PairingSettings() {
               void invoke("stop_pairing");
               setPairingLink("");
               setClients([]);
-              setMessage("配对已停止");
+              setMessage(t("配对已停止"));
             }}
             className="rounded-md border border-border px-3 py-1.5 text-sm"
           >
-            停止配对
+            {t("停止配对")}
           </button>
         ) : null}
       </div>
@@ -116,19 +118,18 @@ export function PairingSettings() {
           <input
             readOnly
             value={pairingLink}
-            aria-label="浏览器配对链接"
+            aria-label={t("浏览器配对链接")}
             className="w-full rounded-md border border-input bg-background p-2 font-mono text-xs"
           />
           <p className="text-xs text-muted-foreground">
-            手机与电脑需在同一局域网；首次使用可能需要在 Windows
-            防火墙中允许 RustCode。拿到链接的人可以操作当前工作区，用完请停止配对。
+            {t("手机与电脑需在同一局域网；首次使用可能需要在 Windows 防火墙中允许 Zoder。拿到链接的人可以操作当前工作区，用完请停止配对。")}
           </p>
 
           <div>
-            <p className="text-sm font-medium">已连接的客户端</p>
+            <p className="text-sm font-medium">{t("已连接的客户端")}</p>
             {clients.length === 0 ? (
               <p className="mt-1 text-xs text-muted-foreground">
-                还没有设备连接；打开配对链接后会出现在这里。
+                {t("还没有设备连接；打开配对链接后会出现在这里。")}
               </p>
             ) : (
               <div className="mt-1 space-y-1">
@@ -140,17 +141,17 @@ export function PairingSettings() {
                     <div className="min-w-0">
                       <p className="truncate font-medium">{client.label}</p>
                       <p className="text-muted-foreground">
-                        {client.connections} 个连接 ·{" "}
+                        {t("{count} 个连接", { count: client.connections })} ·{" "}
                         {new Date(client.createdAt * 1000).toLocaleString()}
                       </p>
                     </div>
                     <button
                       type="button"
-                      aria-label={`断开 ${client.label}`}
+                      aria-label={t("断开 {name}", { name: client.label })}
                       onClick={() => void revoke(client)}
                       className="rounded border border-border px-2 py-0.5 text-muted-foreground hover:text-destructive"
                     >
-                      断开
+                      {t("断开")}
                     </button>
                   </div>
                 ))}

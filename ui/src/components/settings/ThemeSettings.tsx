@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { Monitor, Moon, Palette, Sun } from "lucide-react";
+import { useT } from "../../i18n";
 import { applyTheme } from "../../theme/apply";
 import {
   applyThemeMode,
@@ -18,6 +19,7 @@ const MODES = [
 ] as const;
 
 export function ThemeSettings() {
+  const t = useT();
   const textareaId = useId();
   const [json, setJson] = useState("");
   const [issues, setIssues] = useState<string[]>([]);
@@ -36,13 +38,13 @@ export function ThemeSettings() {
       applyTheme(theme, resolveThemeMode(mode));
       saveTheme(theme);
       setIssues([]);
-      setMessage(`已应用：${theme.name ?? "未命名主题"}`);
+      setMessage(t("已应用：{name}", { name: theme.name ?? t("未命名主题") }));
     } catch (error) {
       setMessage(null);
       if (error instanceof ThemeValidationError) {
         setIssues(error.issues);
       } else {
-        setIssues(["JSON 解析失败，请检查格式"]);
+        setIssues([t("JSON 解析失败，请检查格式")]);
       }
     }
   }
@@ -59,15 +61,15 @@ export function ThemeSettings() {
       <div>
         <h3 className="flex items-center gap-2 text-sm font-medium">
           <Palette className="h-4 w-4 text-muted-foreground" />
-          Ztheme 主题
+          {t("Ztheme 主题")}
         </h3>
         <p className="mt-1 text-xs text-muted-foreground">
-          粘贴主题 registry JSON，或选择本地文件。应用后会立即生效并保存。
+          {t("粘贴主题 registry JSON，或选择本地文件。应用后会立即生效并保存。")}
         </p>
       </div>
 
       <div>
-        <p className="text-sm font-medium">外观</p>
+        <p className="text-sm font-medium">{t("外观")}</p>
         <div className="mt-2 flex flex-wrap gap-2">
           {MODES.map(({ id, label, icon: Icon }) => (
             <button
@@ -82,14 +84,14 @@ export function ThemeSettings() {
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
-              {label}
+              {t(label)}
             </button>
           ))}
         </div>
       </div>
 
       <label htmlFor={textareaId} className="block text-sm font-medium">
-        主题 JSON
+        {t("主题 JSON")}
       </label>
       <textarea
         id={textareaId}
@@ -104,7 +106,7 @@ export function ThemeSettings() {
         <input
           type="file"
           accept=".json,application/json"
-          aria-label="选择主题文件"
+          aria-label={t("选择主题文件")}
           onChange={(event) => void readFile(event.target.files?.[0])}
           className="text-sm"
         />
@@ -113,7 +115,7 @@ export function ThemeSettings() {
           onClick={apply}
           className="rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground"
         >
-          应用
+          {t("应用")}
         </button>
       </div>
 

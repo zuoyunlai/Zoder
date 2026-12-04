@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { translate, useT } from "../i18n";
 import type { TranscriptItem } from "../acp/transcript";
 import { turnDiffs } from "../acp/turnDiff";
 import { Composer } from "./Composer";
@@ -28,7 +29,7 @@ export function degradationReason(items: TranscriptItem[]): string | null {
       item.status === "failed" &&
       item.output?.includes(PARSE_ERROR_MARKER)
     ) {
-      return "模型工具调用解析失败，已按降级阶梯提示改用纯文本";
+      return translate("模型工具调用解析失败，已按降级阶梯提示改用纯文本");
     }
   }
   return null;
@@ -44,6 +45,7 @@ export function ChatPane({
   onCancel,
   onSwitchToApprove,
 }: ChatPaneProps) {
+  const t = useT();
   const degraded = degradationReason(items);
   const turn = turnDiffs(items);
   const listRef = useRef<HTMLDivElement>(null);
@@ -120,14 +122,14 @@ export function ChatPane({
             onClick={scrollToBottom}
             className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-card px-3 py-1 text-xs text-muted-foreground shadow-md hover:text-foreground"
           >
-            回到底部
+            {t("回到底部")}
           </button>
         ) : null}
       </div>
       {turn.length ? (
         <details className="mx-4 mb-2 rounded-md border border-border bg-card text-xs">
           <summary className="cursor-pointer px-3 py-2 font-medium">
-            本轮改动 {turn.length} 个文件
+            {t("本轮改动 {count} 个文件", { count: turn.length })}
           </summary>
           <div className="border-t border-border px-3 py-2">
             {turn.map((diff) => (

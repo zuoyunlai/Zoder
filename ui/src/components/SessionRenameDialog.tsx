@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "../i18n";
 
 export interface SessionRenameDialogProps {
   open: boolean;
@@ -13,6 +14,7 @@ export function SessionRenameDialog({
   onClose,
   onSubmit,
 }: SessionRenameDialogProps) {
+  const t = useT();
   const [title, setTitle] = useState(initialTitle);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -32,7 +34,7 @@ export function SessionRenameDialog({
   async function submit() {
     const value = title.trim();
     if (!value) {
-      setError("请输入会话名称");
+      setError(t("请输入会话名称"));
       return;
     }
     setBusy(true);
@@ -61,13 +63,13 @@ export function SessionRenameDialog({
         className="w-full max-w-sm rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xl"
       >
         <h2 id="session-rename-title" className="text-lg font-semibold">
-          重命名会话
+          {t("重命名会话")}
         </h2>
         <label
           htmlFor="session-title"
           className="mt-4 block text-sm font-medium"
         >
-          会话名称
+          {t("会话名称")}
         </label>
         <input
           id="session-title"
@@ -91,7 +93,7 @@ export function SessionRenameDialog({
             disabled={busy}
             className="rounded-md border border-border px-3 py-1.5 text-sm"
           >
-            取消
+            {t("取消")}
           </button>
           <button
             type="button"
@@ -99,7 +101,7 @@ export function SessionRenameDialog({
             disabled={busy}
             className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
           >
-            {busy ? "保存中…" : "保存"}
+            {busy ? t("保存中…") : t("保存")}
           </button>
         </div>
       </section>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Cpu, Pencil, Plus, Trash2 } from "lucide-react";
+import { useT } from "../../i18n";
 
 interface ModelEntry {
   name: string;
@@ -65,6 +66,7 @@ function draftFrom(provider: ProviderSummary): Draft {
 }
 
 export function ModelSettings() {
+  const t = useT();
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -99,7 +101,7 @@ export function ModelSettings() {
   if (!isTauri()) {
     return (
       <p className="text-sm text-muted-foreground">
-        浏览器模式无法编辑模型供应商，请在桌面端操作。
+        {t("浏览器模式无法编辑模型供应商，请在桌面端操作。")}
       </p>
     );
   }
@@ -162,17 +164,17 @@ export function ModelSettings() {
 
   function validate(draft: Draft): string | null {
     if (!/^[A-Za-z0-9_-]+$/.test(draft.id.trim())) {
-      return "供应商 ID 只能包含字母、数字、- 和 _";
+      return t("供应商 ID 只能包含字母、数字、- 和 _");
     }
-    if (!draft.displayName.trim()) return "显示名称不能为空";
-    if (!draft.baseUrl.trim()) return "API 地址不能为空";
-    if (!draft.apiKeyEnv.trim()) return "环境变量名不能为空";
-    if (draft.models.length === 0) return "至少保留一个模型";
+    if (!draft.displayName.trim()) return t("显示名称不能为空");
+    if (!draft.baseUrl.trim()) return t("API 地址不能为空");
+    if (!draft.apiKeyEnv.trim()) return t("环境变量名不能为空");
+    if (draft.models.length === 0) return t("至少保留一个模型");
     for (const model of draft.models) {
-      if (!model.name.trim()) return "模型名称不能为空";
+      if (!model.name.trim()) return t("模型名称不能为空");
       const limit = model.contextLimit.trim();
       if (limit && (!Number.isFinite(Number(limit)) || Number(limit) <= 0)) {
-        return "上下文上限必须是正整数";
+        return t("上下文上限必须是正整数");
       }
     }
     return null;
@@ -218,7 +220,7 @@ export function ModelSettings() {
       setKeyInput("");
       await load();
       setError(null);
-      setMessage("已保存，重启应用后生效");
+      setMessage(t("已保存，重启应用后生效"));
     } catch (saveError) {
       setMessage(null);
       setError(
@@ -229,13 +231,13 @@ export function ModelSettings() {
 
   async function clearKey() {
     if (!editing?.originalId) return;
-    if (!window.confirm("清除该供应商的 API 密钥？")) return;
+    if (!window.confirm(t("清除该供应商的 API 密钥？"))) return;
     try {
       await invoke("clear_model_provider_key", { id: editing.originalId });
       setEditing((previous) =>
         previous ? { ...previous, hasKey: false } : previous,
       );
-      setMessage("密钥已清除，重启应用后生效");
+      setMessage(t("密钥已清除，重启应用后生效"));
       await load();
     } catch (clearError) {
       setError(
@@ -244,11 +246,11 @@ export function ModelSettings() {
     }
   }
 
-  async function remove(provider: ProviderSummary) {    if (!window.confirm(`删除模型供应商“${provider.displayName}”？`)) return;
+  async function remove(provider: ProviderSummary) {    if (!window.confirm(t("删除模型供应商“{name}”？", { name: provider.displayName }))) return;
     try {
       await invoke("delete_model_provider", { id: provider.id });
       await load();
-      setMessage("已删除，重启应用后生效");
+      setMessage(t("已删除，重启应用后生效"));
     } catch (deleteError) {
       setError(
         deleteError instanceof Error
@@ -265,29 +267,29 @@ export function ModelSettings() {
         <div className="flex items-center justify-between">
           <h3 className="flex items-center gap-2 text-base font-semibold">
             <Cpu className="h-4 w-4 text-muted-foreground" />
-            {draft.displayName || (originalId ? originalId : "新建模型供应商")}
+            {draft.displayName || (originalId ? originalId : t("新建模型供应商"))}
           </h3>
         </div>
 
         <div className="grid gap-3 md:grid-cols-2">
           <label className="text-sm">
-            <span className="font-medium">供应商 ID</span>
+            <span className="font-medium">{t("供应商 ID")}</span>
             <input
               value={draft.id}
               disabled={originalId !== null}
               onChange={(event) => updateDraft({ id: event.target.value })}
-              placeholder="例如 openrouter"
+              placeholder={t("例如 openrouter")}
               className="mt-1 w-full rounded-md border border-input bg-background p-2 disabled:opacity-60"
             />
           </label>
           <label className="text-sm">
-            <span className="font-medium">显示名称</span>
+            <span className="font-medium">{t("显示名称")}</span>
             <input
               value={draft.displayName}
               onChange={(event) =>
                 updateDraft({ displayName: event.target.value })
               }
-              placeholder="例如 OpenRouter"
+              placeholder={t("例如 OpenRouter")}
               className="mt-1 w-full rounded-md border border-input bg-background p-2"
             />
           </label>
@@ -295,7 +297,7 @@ export function ModelSettings() {
 
         <div>
           <label htmlFor="provider-api-key" className="text-sm font-medium">
-            API 密钥
+            {t("API 密钥")}
           </label>
           <div className="mt-1 flex gap-2">
             <input
@@ -305,31 +307,33 @@ export function ModelSettings() {
               onChange={(event) => setKeyInput(event.target.value)}
               placeholder={
                 hasKey
-                  ? "已配置，留空保持不变"
-                  : `未配置（环境变量 ${draft.apiKeyEnv || "..."}）`
+                  ? t("已配置，留空保持不变")
+                  : t("未配置（环境变量 {name}）", {
+                      name: draft.apiKeyEnv || "...",
+                    })
               }
               className="w-full rounded-md border border-input bg-background p-2 font-mono text-sm"
             />
             {hasKey ? (
               <button
                 type="button"
-                aria-label="清除密钥"
+                aria-label={t("清除密钥")}
                 onClick={() => void clearKey()}
                 className="shrink-0 rounded-md border border-border px-3 py-1.5 text-sm text-destructive"
               >
-                清除密钥
+                {t("清除密钥")}
               </button>
             ) : null}
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            密钥写入 Windows 凭据管理器；重启应用后注入环境变量。
+            {t("密钥写入 Windows 凭据管理器；重启应用后注入环境变量。")}
           </p>
         </div>
 
         <div className="space-y-3 rounded-md border border-border p-3">
-          <p className="text-sm font-medium">自定义设置</p>
+          <p className="text-sm font-medium">{t("自定义设置")}</p>
           <label className="block text-sm">
-            <span>API 地址</span>
+            <span>{t("API 地址")}</span>
             <input
               value={draft.baseUrl}
               onChange={(event) => updateDraft({ baseUrl: event.target.value })}
@@ -339,7 +343,7 @@ export function ModelSettings() {
           </label>
           <div className="grid gap-3 md:grid-cols-3">
             <label className="text-sm">
-              <span>环境变量名</span>
+              <span>{t("环境变量名")}</span>
               <input
                 value={draft.apiKeyEnv}
                 onChange={(event) =>
@@ -350,7 +354,7 @@ export function ModelSettings() {
               />
             </label>
             <label className="text-sm">
-              <span>超时（秒）</span>
+              <span>{t("超时（秒）")}</span>
               <input
                 value={draft.timeout}
                 onChange={(event) =>
@@ -361,7 +365,7 @@ export function ModelSettings() {
               />
             </label>
             <label className="text-sm">
-              <span>重试次数</span>
+              <span>{t("重试次数")}</span>
               <input
                 value={draft.retries}
                 onChange={(event) =>
@@ -375,33 +379,33 @@ export function ModelSettings() {
         </div>
 
         <div>
-          <p className="text-sm font-medium">模型目录</p>
+          <p className="text-sm font-medium">{t("模型目录")}</p>
           <div className="mt-2 space-y-2">
             {draft.models.map((model, index) => (
               <div key={index} className="flex flex-wrap gap-2">
                 <input
-                  aria-label={`模型名称 ${index + 1}`}
+                  aria-label={t("模型名称 {index}", { index: index + 1 })}
                   value={model.name}
                   onChange={(event) =>
                     updateModel(index, { name: event.target.value })
                   }
-                  placeholder="模型名称"
+                  placeholder={t("模型名称")}
                   className="min-w-40 flex-1 rounded-md border border-input bg-background p-2 text-sm"
                 />
                 <input
-                  aria-label={`上下文上限 ${index + 1}`}
+                  aria-label={t("上下文上限 {index}", { index: index + 1 })}
                   value={model.contextLimit}
                   onChange={(event) =>
                     updateModel(index, { contextLimit: event.target.value })
                   }
-                  placeholder="上下文上限（tokens）"
+                  placeholder={t("上下文上限（tokens）")}
                   inputMode="numeric"
                   className="w-40 rounded-md border border-input bg-background p-2 text-sm"
                 />
                 <button
                   type="button"
-                  aria-label={`删除模型 ${index + 1}`}
-                  title="删除模型"
+                  aria-label={t("删除模型 {index}", { index: index + 1 })}
+                  title={t("删除模型")}
                   onClick={() => removeModel(index)}
                   className="rounded-md border border-border px-2 text-muted-foreground hover:text-destructive"
                 >
@@ -430,7 +434,7 @@ export function ModelSettings() {
               className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm"
             >
               <Plus className="h-4 w-4" />
-              添加模型
+              {t("添加模型")}
             </button>
           </div>
         </div>
@@ -451,14 +455,14 @@ export function ModelSettings() {
             }}
             className="rounded-md border border-border px-4 py-1.5 text-sm"
           >
-            取消
+            {t("取消")}
           </button>
           <button
             type="button"
             onClick={() => void save()}
             className="rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground"
           >
-            保存
+            {t("保存")}
           </button>
         </div>
       </div>
@@ -470,15 +474,15 @@ export function ModelSettings() {
       <div>
         <h3 className="flex items-center gap-2 text-sm font-medium">
           <Cpu className="h-4 w-4 text-muted-foreground" />
-          模型供应商
+          {t("模型供应商")}
         </h3>
         <p className="mt-1 text-xs text-muted-foreground">
-          填入各提供商的 API 密钥即可使用其模型；保存后重启应用生效。
+          {t("填入各提供商的 API 密钥即可使用其模型；保存后重启应用生效。")}
         </p>
       </div>
 
       {loading ? (
-        <p className="text-xs text-muted-foreground">加载中…</p>
+        <p className="text-xs text-muted-foreground">{t("加载中…")}</p>
       ) : (
         <div className="space-y-2">
           {providers.map((provider) => (
@@ -497,29 +501,29 @@ export function ModelSettings() {
                 </span>
                 {!provider.builtin ? (
                   <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                    自定义
+                    {t("自定义")}
                   </span>
                 ) : null}
               </span>
               <span className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
-                  aria-label={`编辑 ${provider.displayName}`}
+                  aria-label={t("编辑 {name}", { name: provider.displayName })}
                   onClick={() => startEdit(provider)}
                   className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs"
                 >
                   <Pencil className="h-3 w-3" />
-                  编辑
+                  {t("编辑")}
                 </button>
                 {!provider.builtin ? (
                   <button
                     type="button"
-                    aria-label={`删除 ${provider.displayName}`}
+                    aria-label={t("删除 {name}", { name: provider.displayName })}
                     onClick={() => void remove(provider)}
                     className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-destructive"
                   >
                     <Trash2 className="h-3 w-3" />
-                    删除
+                    {t("删除")}
                   </button>
                 ) : null}
               </span>
@@ -531,7 +535,7 @@ export function ModelSettings() {
             className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-border px-3 py-2.5 text-sm text-muted-foreground hover:text-foreground"
           >
             <Plus className="h-4 w-4" />
-            添加模型供应商
+            {t("添加模型供应商")}
           </button>
         </div>
       )}

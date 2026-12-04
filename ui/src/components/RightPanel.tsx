@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, Folder, PanelRightClose, Search } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
+import { useT } from "../i18n";
 import type { DirEntry } from "../workspace";
 import { FilePreview } from "./FilePreview";
 import { WorkspaceTree } from "./WorkspaceTree";
@@ -32,6 +33,7 @@ export function RightPanel({
   onSearchFiles,
   desktop,
 }: RightPanelProps) {
+  const t = useT();
   const [search, setSearch] = useState("");
   const [results, setResults] = useState<string[]>([]);
   const [searching, setSearching] = useState(false);
@@ -73,15 +75,15 @@ export function RightPanel({
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
         <span className="flex items-center gap-2 text-sm font-semibold">
           <Folder className="h-4 w-4 text-muted-foreground" />
-          文件
+          {t("文件")}
         </span>
         <div className="flex items-center gap-1">
           {selectedFile ? (
             <button
               type="button"
               onClick={onCloseFile}
-              aria-label="返回文件列表"
-              title="返回文件列表"
+              aria-label={t("返回文件列表")}
+              title={t("返回文件列表")}
               className="rounded p-1 text-muted-foreground hover:text-foreground"
             >
               <ArrowLeft className="h-4 w-4" />
@@ -90,8 +92,8 @@ export function RightPanel({
           <button
             type="button"
             onClick={onClosePanel}
-            aria-label={desktop ? "收起文件面板" : "关闭文件面板"}
-            title={desktop ? "收起文件面板" : "关闭文件面板"}
+            aria-label={desktop ? t("收起文件面板") : t("关闭文件面板")}
+            title={desktop ? t("收起文件面板") : t("关闭文件面板")}
             className="rounded p-1 text-muted-foreground hover:text-foreground"
           >
             <PanelRightClose className="h-4 w-4" />
@@ -106,8 +108,8 @@ export function RightPanel({
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="搜索文件"
-              aria-label="搜索文件"
+              placeholder={t("搜索文件")}
+              aria-label={t("搜索文件")}
               className="w-full rounded-md border border-input bg-background py-1.5 pl-7 pr-2 text-sm"
             />
           </div>
@@ -125,19 +127,19 @@ export function RightPanel({
             onSave={onSaveFile}
           />
         ) : (
-          <p className="p-3 text-xs text-muted-foreground">加载中…</p>
+          <p className="p-3 text-xs text-muted-foreground">{t("加载中…")}</p>
         )
       ) : search.trim() ? (
         <div className="min-h-0 flex-1 overflow-auto p-2 text-sm">
           {searching ? (
-            <p className="px-2 py-1 text-xs text-muted-foreground">搜索中…</p>
+            <p className="px-2 py-1 text-xs text-muted-foreground">{t("搜索中…")}</p>
           ) : searchError ? (
             <p role="alert" className="px-2 py-1 text-xs text-destructive">
               {searchError}
             </p>
           ) : results.length === 0 ? (
             <p className="px-2 py-1 text-xs text-muted-foreground">
-              未找到文件
+              {t("未找到文件")}
             </p>
           ) : (
             <ul>
@@ -163,7 +165,7 @@ export function RightPanel({
           onOpenFile={onOpenFile}
         />
       ) : (
-        <p className="p-3 text-xs text-muted-foreground">项目树仅桌面端可用</p>
+        <p className="p-3 text-xs text-muted-foreground">{t("项目树仅桌面端可用")}</p>
       )}
     </div>
   );

@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { translate } from "./i18n";
 
 export interface Bootstrap {
   acpUrl: string;
@@ -6,7 +7,7 @@ export interface Bootstrap {
   cwd: string;
 }
 
-const STORAGE_KEY = "rustcode.bootstrap";
+const STORAGE_KEY = "zoder.bootstrap";
 
 async function exchangePairToken(acpUrl: string, token: string): Promise<string> {
   const controller = new AbortController();
@@ -59,5 +60,7 @@ export async function resolveBootstrap(): Promise<Bootstrap> {
     return JSON.parse(stored) as Bootstrap;
   }
 
-  throw new Error("未找到 ACP 连接信息，请从桌面端打开配对链接");
+  throw new Error(
+    translate("未找到 ACP 连接信息，请从桌面端打开配对链接"),
+  );
 }

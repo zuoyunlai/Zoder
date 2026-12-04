@@ -2,8 +2,10 @@ import { isValidElement, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Copy } from "lucide-react";
+import { useT } from "../i18n";
 
 function CodeBlock({ code, language }: { code: string; language?: string }) {
+  const t = useT();
   const [copied, setCopied] = useState(false);
 
   async function copy() {
@@ -19,15 +21,15 @@ function CodeBlock({ code, language }: { code: string; language?: string }) {
   return (
     <div className="my-2 overflow-hidden rounded-md border border-border">
       <div className="flex items-center justify-between border-b border-border bg-muted/50 px-3 py-1 text-[11px] text-muted-foreground">
-        <span>{language ?? "代码"}</span>
+        <span>{language ?? t("代码")}</span>
         <button
           type="button"
-          aria-label={copied ? "已复制" : "复制代码"}
+          aria-label={copied ? t("已复制") : t("复制代码")}
           onClick={() => void copy()}
           className="flex items-center gap-1 rounded px-1 py-0.5 hover:text-foreground"
         >
           {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-          {copied ? "已复制" : "复制"}
+          {copied ? t("已复制") : t("复制")}
         </button>
       </div>
       <pre className="overflow-x-auto bg-background p-3 text-xs leading-relaxed">

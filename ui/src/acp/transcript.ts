@@ -2,6 +2,7 @@ import type {
   SessionNotification,
   SessionUpdate,
 } from "@agentclientprotocol/sdk";
+import { translate } from "../i18n";
 
 export interface DiffFile {
   path: string;
@@ -121,7 +122,7 @@ function upsertTool(
       kind: "tool",
       id: nextId(),
       toolCallId: update.toolCallId,
-      title: update.title ?? "工具调用",
+      title: update.title ?? translate("工具调用"),
       status: update.status ?? "pending",
       output: output || undefined,
       diffs: diffs.length > 0 ? diffs : undefined,

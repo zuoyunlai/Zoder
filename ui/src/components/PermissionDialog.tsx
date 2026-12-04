@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { PermissionOption } from "@agentclientprotocol/sdk";
+import { useT } from "../i18n";
 
 export interface PermissionDialogProps {
   permission: {
@@ -50,6 +51,7 @@ export function PermissionDialog({
   onAllow,
   onReject,
 }: PermissionDialogProps) {
+  const t = useT();
   const firstAllow = useRef<HTMLButtonElement | null>(null);
   const firstAllowIndex = permission.options.findIndex(
     (option) => !isReject(option),
@@ -73,11 +75,11 @@ export function PermissionDialog({
       >
         <div className="flex items-center gap-2">
           <h2 id="permission-dialog-title" className="text-lg font-semibold">
-            需要审批
+            {t("需要审批")}
           </h2>
           {permission.kind ? (
             <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-              {KIND_LABELS[permission.kind] ?? permission.kind}
+              {t(KIND_LABELS[permission.kind] ?? permission.kind)}
             </span>
           ) : null}
         </div>
@@ -109,7 +111,7 @@ export function PermissionDialog({
                   : "rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground"
               }
             >
-              {optionLabel(option)}
+              {t(optionLabel(option))}
             </button>
           ))}
         </div>

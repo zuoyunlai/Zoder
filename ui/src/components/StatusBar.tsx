@@ -1,3 +1,4 @@
+import { useT } from "../i18n";
 import type { ConnectionStatus, Usage } from "../state/store";
 
 export interface StatusBarProps {
@@ -21,11 +22,12 @@ const STATUS_DOT: Record<ConnectionStatus, string> = {
 };
 
 export function StatusBar({ status, model, usage }: StatusBarProps) {
+  const t = useT();
   return (
     <footer className="flex items-center justify-between border-t border-border px-4 py-1.5 text-xs text-muted-foreground">
       <span className="flex items-center gap-2">
         <span className={`h-2 w-2 rounded-full ${STATUS_DOT[status]}`} />
-        {STATUS_LABEL[status]}
+        {t(STATUS_LABEL[status])}
       </span>
       <span className="flex items-center gap-4">
         {model ? <span>{model}</span> : null}

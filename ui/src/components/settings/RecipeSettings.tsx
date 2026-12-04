@@ -8,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import { useAppStore } from "../../state/store";
+import { useT } from "../../i18n";
 import {
   recipeExtensionFrom,
   type RecipeDefinition,
@@ -133,6 +134,7 @@ function choices(
 }
 
 export function RecipeSettings({ onStart }: RecipeSettingsProps) {
+  const t = useT();
   const listRecipes = useAppStore((state) => state.listRecipes);
   const saveRecipe = useAppStore((state) => state.saveRecipe);
   const deleteRecipe = useAppStore((state) => state.deleteRecipe);
@@ -275,11 +277,11 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
     const instructions = draft.instructions.trim();
     const prompt = draft.prompt.trim();
     if (!title) {
-      setError("配方标题不能为空");
+      setError(t("配方标题不能为空"));
       return;
     }
     if (!instructions && !prompt) {
-      setError("指令和消息至少填写一项");
+      setError(t("指令和消息至少填写一项"));
       return;
     }
 
@@ -329,7 +331,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
     try {
       await saveRecipe(recipe, draft.id ?? undefined);
       setDraft(null);
-      setMessage("配方已保存");
+      setMessage(t("配方已保存"));
       await refresh();
     } catch (saveError) {
       setError(errorMessage(saveError));
@@ -339,11 +341,11 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
   }
 
   async function remove(entry: RecipeEntry) {
-    if (!window.confirm(`删除配方“${entry.recipe.title}”？`)) return;
+    if (!window.confirm(t("删除配方“{name}”？", { name: entry.recipe.title }))) return;
     setError(null);
     try {
       await deleteRecipe(entry.id);
-      setMessage(`已删除配方“${entry.recipe.title}”`);
+      setMessage(t("已删除配方“{name}”", { name: entry.recipe.title }));
       await refresh();
     } catch (deleteError) {
       setError(errorMessage(deleteError));
@@ -355,76 +357,76 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       <div className="space-y-5">
         <h3 className="flex items-center gap-2 text-sm font-medium">
           <BookOpen className="h-4 w-4 text-muted-foreground" />
-          {draft.id ? "编辑配方" : "新建配方"}
+          {draft.id ? t("编辑配方") : t("新建配方")}
         </h3>
 
         <div className="grid gap-3 md:grid-cols-2">
           <label className="block text-sm">
-            <span>标题</span>
+            <span>{t("标题")}</span>
             <input
-              aria-label="配方标题"
+              aria-label={t("配方标题")}
               value={draft.title}
               onChange={(event) =>
                 setDraft({ ...draft, title: event.target.value })
               }
-              placeholder="例如 代码审查"
+              placeholder={t("例如 代码审查")}
               className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
             />
           </label>
           <label className="block text-sm">
-            <span>描述</span>
+            <span>{t("描述")}</span>
             <input
-              aria-label="配方描述"
+              aria-label={t("配方描述")}
               value={draft.description}
               onChange={(event) =>
                 setDraft({ ...draft, description: event.target.value })
               }
-              placeholder="这个配方做什么"
+              placeholder={t("这个配方做什么")}
               className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
             />
           </label>
         </div>
 
         <div className="space-y-3 rounded-md border border-border p-3">
-          <p className="text-sm font-medium">指令</p>
+          <p className="text-sm font-medium">{t("指令")}</p>
           <label className="block text-sm">
             <span className="text-xs text-muted-foreground">
-              发送给模型的系统指令，可用 {"{{参数名}}"}
+              {t("发送给模型的系统指令，可用 {{参数名}}")}
             </span>
             <textarea
-              aria-label="配方指令"
+              aria-label={t("配方指令")}
               value={draft.instructions}
               onChange={(event) =>
                 updateText({ instructions: event.target.value })
               }
               rows={4}
-              placeholder="例如：你是代码审查助手，检查 {{path}} 中的改动"
+              placeholder={t("例如：你是代码审查助手，检查 {{path}} 中的改动")}
               className="mt-1 w-full resize-y rounded-md border border-input bg-background p-2 text-sm"
             />
           </label>
         </div>
 
         <div className="space-y-3 rounded-md border border-border p-3">
-          <p className="text-sm font-medium">活动</p>
+          <p className="text-sm font-medium">{t("活动")}</p>
           <label className="block text-sm">
             <span className="text-xs text-muted-foreground">
-              显示在配方聊天窗口顶部的消息，支持 Markdown
+              {t("显示在配方聊天窗口顶部的消息，支持 Markdown")}
             </span>
             <textarea
-              aria-label="配方消息"
+              aria-label={t("配方消息")}
               value={draft.prompt}
               onChange={(event) => updateText({ prompt: event.target.value })}
               rows={3}
-              placeholder="为你的配方输入面向用户的介绍消息"
+              placeholder={t("为你的配方输入面向用户的介绍消息")}
               className="mt-1 w-full resize-y rounded-md border border-input bg-background p-2 text-sm"
             />
           </label>
 
           <div>
-            <p className="text-xs text-muted-foreground">活动按钮</p>
+            <p className="text-xs text-muted-foreground">{t("活动按钮")}</p>
             <div className="mt-1 flex gap-2">
               <input
-                aria-label="新活动"
+                aria-label={t("新活动")}
                 value={activityInput}
                 onChange={(event) => setActivityInput(event.target.value)}
                 onKeyDown={(event) => {
@@ -433,7 +435,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
                     addActivity();
                   }
                 }}
-                placeholder="添加新活动…"
+                placeholder={t("添加新活动…")}
                 className="w-full rounded-md border border-input bg-background p-2 text-sm"
               />
               <button
@@ -441,7 +443,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
                 onClick={addActivity}
                 className="shrink-0 rounded-md border border-border px-3 py-1.5 text-sm"
               >
-                添加活动
+                {t("添加活动")}
               </button>
             </div>
             {draft.activities.length ? (
@@ -454,7 +456,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
                     <span className="min-w-0 truncate">{activity}</span>
                     <button
                       type="button"
-                      aria-label={`删除活动 ${index + 1}`}
+                      aria-label={t("删除活动 {index}", { index: index + 1 })}
                       onClick={() => removeActivity(index)}
                       className="shrink-0 rounded p-1 text-muted-foreground hover:text-destructive"
                     >
@@ -468,9 +470,9 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
         </div>
 
         <div className="space-y-3 rounded-md border border-border p-3">
-          <p className="text-sm font-medium">参数</p>
+          <p className="text-sm font-medium">{t("参数")}</p>
           <p className="text-xs text-muted-foreground">
-            自动从指令、消息和活动中的 {"{{参数名}}"} 检测，也可以手动添加。
+            {t("自动从指令、消息和活动中的 {{参数名}} 检测，也可以手动添加。")}
           </p>
           {draft.parameters.length ? (
             <ul className="space-y-2">
@@ -480,7 +482,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
                   className="grid gap-2 rounded-md bg-muted/40 p-2 md:grid-cols-[1fr_1.4fr_auto_auto_auto]"
                 >
                   <input
-                    aria-label={`参数名 ${index + 1}`}
+                    aria-label={t("参数名 {index}", { index: index + 1 })}
                     value={parameter.key}
                     onChange={(event) =>
                       updateParameter(index, { key: event.target.value })
@@ -488,18 +490,18 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
                     className="rounded-md border border-input bg-background p-1.5 text-sm"
                   />
                   <input
-                    aria-label={`参数说明 ${index + 1}`}
+                    aria-label={t("参数说明 {index}", { index: index + 1 })}
                     value={parameter.description}
                     onChange={(event) =>
                       updateParameter(index, {
                         description: event.target.value,
                       })
                     }
-                    placeholder="说明"
+                    placeholder={t("说明")}
                     className="rounded-md border border-input bg-background p-1.5 text-sm"
                   />
                   <select
-                    aria-label={`参数类型 ${index + 1}`}
+                    aria-label={t("参数类型 {index}", { index: index + 1 })}
                     value={parameter.input_type}
                     onChange={(event) =>
                       updateParameter(index, {
@@ -511,12 +513,12 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
                   >
                     {INPUT_TYPES.map((item) => (
                       <option key={item.value} value={item.value}>
-                        {item.label}
+                        {t(item.label)}
                       </option>
                     ))}
                   </select>
                   <select
-                    aria-label={`参数要求 ${index + 1}`}
+                    aria-label={t("参数要求 {index}", { index: index + 1 })}
                     value={parameter.requirement}
                     onChange={(event) =>
                       updateParameter(index, {
@@ -528,13 +530,13 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
                   >
                     {REQUIREMENTS.map((item) => (
                       <option key={item.value} value={item.value}>
-                        {item.label}
+                        {t(item.label)}
                       </option>
                     ))}
                   </select>
                   <button
                     type="button"
-                    aria-label={`删除参数 ${index + 1}`}
+                    aria-label={t("删除参数 {index}", { index: index + 1 })}
                     onClick={() => removeParameter(index)}
                     className="rounded-md border border-border px-2 text-muted-foreground hover:text-destructive"
                   >
@@ -544,11 +546,11 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
               ))}
             </ul>
           ) : (
-            <p className="text-xs text-muted-foreground">还没有参数。</p>
+            <p className="text-xs text-muted-foreground">{t("还没有参数。")}</p>
           )}
           <div className="flex gap-2">
             <input
-              aria-label="新参数名"
+              aria-label={t("新参数名")}
               value={parameterInput}
               onChange={(event) => setParameterInput(event.target.value)}
               onKeyDown={(event) => {
@@ -557,7 +559,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
                   addParameter();
                 }
               }}
-              placeholder="输入参数名…"
+              placeholder={t("输入参数名…")}
               className="w-full rounded-md border border-input bg-background p-2 text-sm"
             />
             <button
@@ -565,24 +567,24 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
               onClick={addParameter}
               className="shrink-0 rounded-md border border-border px-3 py-1.5 text-sm"
             >
-              添加参数
+              {t("添加参数")}
             </button>
           </div>
         </div>
 
         <div className="space-y-3 rounded-md border border-border p-3">
-          <p className="text-sm font-medium">运行设置</p>
+          <p className="text-sm font-medium">{t("运行设置")}</p>
           <div className="grid gap-3 md:grid-cols-2">
             <label className="block text-sm">
-              <span>提供商（可选）</span>
+              <span>{t("提供商（可选）")}</span>
               <input
-                aria-label="配方提供商"
+                aria-label={t("配方提供商")}
                 list="recipe-providers"
                 value={draft.provider}
                 onChange={(event) =>
                   setDraft({ ...draft, provider: event.target.value })
                 }
-                placeholder="留空使用默认提供商"
+                placeholder={t("留空使用默认提供商")}
                 className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
               />
               <datalist id="recipe-providers">
@@ -594,15 +596,15 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
               </datalist>
             </label>
             <label className="block text-sm">
-              <span>模型（可选）</span>
+              <span>{t("模型（可选）")}</span>
               <input
-                aria-label="配方模型"
+                aria-label={t("配方模型")}
                 list="recipe-models"
                 value={draft.model}
                 onChange={(event) =>
                   setDraft({ ...draft, model: event.target.value })
                 }
-                placeholder="留空使用默认模型"
+                placeholder={t("留空使用默认模型")}
                 className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
               />
               <datalist id="recipe-models">
@@ -616,9 +618,9 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
           </div>
 
           <div>
-            <p className="text-sm">扩展（可选）</p>
+            <p className="text-sm">{t("扩展（可选）")}</p>
             <p className="text-xs text-muted-foreground">
-              选择运行此配方时可用的扩展，留空使用默认扩展。
+              {t("选择运行此配方时可用的扩展，留空使用默认扩展。")}
             </p>
             {extensions.length ? (
               <ul className="mt-2 grid gap-1 md:grid-cols-2">
@@ -629,7 +631,9 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
                       <label className="flex items-center gap-2 text-sm">
                         <input
                           type="checkbox"
-                          aria-label={`配方扩展 ${extensionName(item.extension)}`}
+                          aria-label={t("配方扩展 {name}", {
+                            name: extensionName(item.extension),
+                          })}
                           checked={draft.extensionKeys.includes(key)}
                           onChange={() => toggleExtension(key)}
                         />
@@ -643,7 +647,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
               </ul>
             ) : (
               <p className="mt-1 text-xs text-muted-foreground">
-                还没有可选的扩展。
+                {t("还没有可选的扩展。")}
               </p>
             )}
           </div>
@@ -664,7 +668,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
             }}
             className="rounded-md border border-border px-4 py-1.5 text-sm"
           >
-            取消
+            {t("取消")}
           </button>
           <button
             type="button"
@@ -672,7 +676,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
             disabled={saving}
             className="rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
           >
-            保存配方
+            {t("保存配方")}
           </button>
         </div>
       </div>
@@ -685,10 +689,10 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
         <div>
           <h3 className="flex items-center gap-2 text-sm font-medium">
             <BookOpen className="h-4 w-4 text-muted-foreground" />
-            配方
+            {t("配方")}
           </h3>
           <p className="mt-1 text-xs text-muted-foreground">
-            把常用提示词保存为配方，便于重复使用。
+            {t("把常用提示词保存为配方，便于重复使用。")}
           </p>
         </div>
         <button
@@ -701,14 +705,14 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
           className="flex shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground"
         >
           <Plus className="h-4 w-4" />
-          新建配方
+          {t("新建配方")}
         </button>
       </div>
 
       {loading ? (
-        <p className="text-xs text-muted-foreground">加载中…</p>
+        <p className="text-xs text-muted-foreground">{t("加载中…")}</p>
       ) : entries.length === 0 ? (
-        <p className="text-sm text-muted-foreground">还没有配方。</p>
+        <p className="text-sm text-muted-foreground">{t("还没有配方。")}</p>
       ) : (
         <ul className="space-y-2">
           {entries.map((entry) => (
@@ -723,7 +727,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
                   </span>
                   {entry.schedule_cron ? (
                     <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                      定时
+                      {t("定时")}
                     </span>
                   ) : null}
                   {entry.slash_command ? (
@@ -736,19 +740,19 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
                   {onStart ? (
                     <button
                       type="button"
-                      aria-label={`开始对话 ${entry.recipe.title}`}
-                      title="用该配方开始新对话"
+                      aria-label={t("开始对话 {name}", { name: entry.recipe.title })}
+                      title={t("用该配方开始新对话")}
                       onClick={() => onStart(entry.id)}
                       className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs"
                     >
                       <MessageSquarePlus className="h-3 w-3" />
-                      开始对话
+                      {t("开始对话")}
                     </button>
                   ) : null}
                   <button
                     type="button"
-                    aria-label={`编辑 ${entry.recipe.title}`}
-                    title="编辑"
+                    aria-label={t("编辑 {name}", { name: entry.recipe.title })}
+                    title={t("编辑")}
                     onClick={() => {
                       setDraft(draftFrom(entry));
                       setError(null);
@@ -757,12 +761,12 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
                     className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs"
                   >
                     <Pencil className="h-3 w-3" />
-                    编辑
+                    {t("编辑")}
                   </button>
                   <button
                     type="button"
-                    aria-label={`删除 ${entry.recipe.title}`}
-                    title="删除"
+                    aria-label={t("删除 {name}", { name: entry.recipe.title })}
+                    title={t("删除")}
                     onClick={() => void remove(entry)}
                     className="rounded-md border border-border px-2 py-1 text-xs text-destructive"
                   >

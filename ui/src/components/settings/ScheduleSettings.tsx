@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { CalendarClock, Pause, Play, Plus, Trash2 } from "lucide-react";
 import { useAppStore } from "../../state/store";
+import { useT } from "../../i18n";
 import type { ScheduledJob } from "../../schedules";
 
 const CRON_PRESETS = [
@@ -19,8 +20,8 @@ function emptyDraft(): Draft {
   return { id: "", prompt: "", cron: "0 9 * * *" };
 }
 
-function formatTime(value?: string | null): string {
-  if (!value) return "从未运行";
+function formatTime(value?: string | null, never = "从未运行"): string {
+  if (!value) return never;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
   return date.toLocaleString("zh-CN", {
@@ -36,6 +37,7 @@ function errorMessage(error: unknown): string {
 }
 
 export function ScheduleSettings() {
+  const t = useT();
   const listSchedules = useAppStore((state) => state.listSchedules);
   const createSchedule = useAppStore((state) => state.createSchedule);
   const deleteSchedule = useAppStore((state) => state.deleteSchedule);
@@ -72,7 +74,7 @@ export function ScheduleSettings() {
     const prompt = draft.prompt.trim();
     const cron = draft.cron.trim();
     if (!id || !prompt || !cron) {
-      setError("任务名称、提示词和执行频率不能为空");
+      setError(t("任务名称、提示词和执行频率不能为空"));
       return;
     }
     setSaving(true);
@@ -81,7 +83,7 @@ export function ScheduleSettings() {
     try {
       await createSchedule({ id, prompt, cron });
       setDraft(emptyDraft());
-      setMessage(`已创建定时任务“${id}”`);
+      setMessage(t("已创建定时任务“{name}”", { name: id }));
       await refresh();
     } catch (createError) {
       setError(errorMessage(createError));
@@ -105,11 +107,11 @@ export function ScheduleSettings() {
   }
 
   async function remove(job: ScheduledJob) {
-    if (!window.confirm(`删除定时任务“${job.id}”？`)) return;
+    if (!window.confirm(t("删除定时任务“{name}”？", { name: job.id }))) return;
     setError(null);
     try {
       await deleteSchedule(job.id);
-      setMessage(`已删除定时任务“${job.id}”`);
+      setMessage(t("已删除定时任务“{name}”", { name: job.id }));
       await refresh();
     } catch (deleteError) {
       setError(errorMessage(deleteError));
@@ -124,8 +126,8 @@ export function ScheduleSettings() {
       const result = await runScheduleNow(job.id);
       setMessage(
         result.status === "cancelled"
-          ? `“${job.id}”本次运行已取消`
-          : `“${job.id}”已运行完成`,
+          ? t("“{name}”本次运行已取消", { name: job.id })
+          : t("“{name}”已运行完成", { name: job.id }),
       );
       await refresh();
     } catch (runError) {
@@ -140,31 +142,31 @@ export function ScheduleSettings() {
       <div>
         <h3 className="flex items-center gap-2 text-sm font-medium">
           <CalendarClock className="h-4 w-4 text-muted-foreground" />
-          定时计划
+          {t("定时计划")}
         </h3>
         <p className="mt-1 text-xs text-muted-foreground">
-          按 CRON 表达式定时执行提示词；任务在应用启动期间由内置后端调度。
+          {t("按 CRON 表达式定时执行提示词；任务在应用启动期间由内置后端调度。")}
         </p>
       </div>
 
       <div className="space-y-3 rounded-md border border-border p-3">
-        <p className="text-sm font-medium">新建定时任务</p>
+        <p className="text-sm font-medium">{t("新建定时任务")}</p>
         <label className="block text-sm">
-          <span>任务名称</span>
+          <span>{t("任务名称")}</span>
           <input
-            aria-label="任务名称"
+            aria-label={t("任务名称")}
             value={draft.id}
             onChange={(event) =>
               setDraft((previous) => ({ ...previous, id: event.target.value }))
             }
-            placeholder="例如 每日代码巡检"
+            placeholder={t("例如 每日代码巡检")}
             className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
           />
         </label>
         <label className="block text-sm">
-          <span>提示词</span>
+          <span>{t("提示词")}</span>
           <textarea
-            aria-label="任务提示词"
+            aria-label={t("任务提示词")}
             value={draft.prompt}
             onChange={(event) =>
               setDraft((previous) => ({
@@ -173,15 +175,15 @@ export function ScheduleSettings() {
               }))
             }
             rows={3}
-            placeholder="每次运行时发送给智能体的指令"
+            placeholder={t("每次运行时发送给智能体的指令")}
             className="mt-1 w-full resize-y rounded-md border border-input bg-background p-2 text-sm"
           />
         </label>
         <div>
           <label className="block text-sm">
-            <span>执行频率（CRON）</span>
+            <span>{t("执行频率（CRON）")}</span>
             <input
-              aria-label="执行频率"
+              aria-label={t("执行频率")}
               value={draft.cron}
               onChange={(event) =>
                 setDraft((previous) => ({ ...previous, cron: event.target.value }))
@@ -200,7 +202,7 @@ export function ScheduleSettings() {
                 }
                 className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
               >
-                {preset.label}
+                {t(preset.label)}
               </button>
             ))}
           </div>
@@ -213,15 +215,15 @@ export function ScheduleSettings() {
             className="flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
           >
             <Plus className="h-4 w-4" />
-            创建定时任务
+            {t("创建定时任务")}
           </button>
         </div>
       </div>
 
       {loading ? (
-        <p className="text-xs text-muted-foreground">加载中…</p>
+        <p className="text-xs text-muted-foreground">{t("加载中…")}</p>
       ) : jobs.length === 0 ? (
-        <p className="text-sm text-muted-foreground">还没有定时任务。</p>
+        <p className="text-sm text-muted-foreground">{t("还没有定时任务。")}</p>
       ) : (
         <ul className="space-y-2">
           {jobs.map((job) => (
@@ -237,31 +239,34 @@ export function ScheduleSettings() {
                   </code>
                   {job.paused ? (
                     <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
-                      已暂停
+                      {t("已暂停")}
                     </span>
                   ) : null}
                   {job.currentlyRunning ? (
                     <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-700 dark:text-sky-300">
-                      运行中
+                      {t("运行中")}
                     </span>
                   ) : null}
                 </span>
                 <span className="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
-                    aria-label={`立即运行 ${job.id}`}
-                    title="立即运行"
+                    aria-label={t("立即运行 {name}", { name: job.id })}
+                    title={t("立即运行")}
                     onClick={() => void runNow(job)}
                     disabled={runId === job.id || job.currentlyRunning}
                     className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs disabled:opacity-50"
                   >
                     <Play className="h-3 w-3" />
-                    {runId === job.id ? "运行中…" : "立即运行"}
+                    {runId === job.id ? t("运行中…") : t("立即运行")}
                   </button>
                   <button
                     type="button"
-                    aria-label={`${job.paused ? "恢复" : "暂停"} ${job.id}`}
-                    title={job.paused ? "恢复" : "暂停"}
+                    aria-label={t("{action} {name}", {
+                      action: job.paused ? t("恢复") : t("暂停"),
+                      name: job.id,
+                    })}
+                    title={job.paused ? t("恢复") : t("暂停")}
                     onClick={() => void togglePause(job)}
                     className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs"
                   >
@@ -270,12 +275,12 @@ export function ScheduleSettings() {
                     ) : (
                       <Pause className="h-3 w-3" />
                     )}
-                    {job.paused ? "恢复" : "暂停"}
+                    {job.paused ? t("恢复") : t("暂停")}
                   </button>
                   <button
                     type="button"
-                    aria-label={`删除 ${job.id}`}
-                    title="删除"
+                    aria-label={t("删除 {name}", { name: job.id })}
+                    title={t("删除")}
                     onClick={() => void remove(job)}
                     className="rounded-md border border-border px-2 py-1 text-xs text-destructive"
                   >
@@ -284,7 +289,9 @@ export function ScheduleSettings() {
                 </span>
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
-                上次运行：{formatTime(job.lastRun)}
+                {t("上次运行：{time}", {
+                  time: formatTime(job.lastRun, t("从未运行")),
+                })}
               </p>
             </li>
           ))}

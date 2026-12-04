@@ -8,6 +8,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import type { DirEntry } from "../workspace";
+import { useT } from "../i18n";
 import { workspaceName } from "../workspace";
 
 interface NodeState {
@@ -27,6 +28,7 @@ export function WorkspaceTree({
   listDir,
   onOpenFile,
 }: WorkspaceTreeProps) {
+  const t = useT();
   const listDirRef = useRef(listDir);
   listDirRef.current = listDir;
 
@@ -162,7 +164,7 @@ export function WorkspaceTree({
             className="text-xs text-muted-foreground"
             style={{ paddingLeft: (depth + 1) * 12 + 8 }}
           >
-            加载中…
+            {t("加载中…")}
           </div>
         ) : null}
         {open && node.error ? (
@@ -172,7 +174,7 @@ export function WorkspaceTree({
             className="block text-left text-xs text-destructive"
             style={{ paddingLeft: (depth + 1) * 12 + 8 }}
           >
-            加载失败，重试
+            {t("加载失败，重试")}
           </button>
         ) : null}
         {open
@@ -196,15 +198,15 @@ export function WorkspaceTree({
         <button
           type="button"
           onClick={refresh}
-          aria-label="刷新文件树"
-          title="刷新文件树"
+          aria-label={t("刷新文件树")}
+          title={t("刷新文件树")}
           className="rounded p-1 text-muted-foreground hover:text-foreground"
         >
           <RefreshCw className="h-3.5 w-3.5" />
         </button>
       </div>
       {rootNode.loading ? (
-        <p className="px-2 text-xs text-muted-foreground">加载中…</p>
+        <p className="px-2 text-xs text-muted-foreground">{t("加载中…")}</p>
       ) : null}
       {rootNode.error ? (
         <button
@@ -212,7 +214,7 @@ export function WorkspaceTree({
           onClick={() => void load("", true)}
           className="px-2 text-left text-xs text-destructive"
         >
-          加载失败，重试
+          {t("加载失败，重试")}
         </button>
       ) : null}
       {rootNode.entries?.map((entry) =>

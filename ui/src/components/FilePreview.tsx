@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useT } from "../i18n";
 import { MarkdownMessage } from "./MarkdownMessage";
 
 export interface FilePreviewProps {
@@ -16,6 +17,7 @@ export function FilePreview({
   onClose,
   onSave,
 }: FilePreviewProps) {
+  const t = useT();
   const [editing, setEditing] = useState(false);
   const [preview, setPreview] = useState(false);
   const [draft, setDraft] = useState(content);
@@ -84,7 +86,7 @@ export function FilePreview({
                 disabled={saving}
                 className="rounded-md border border-border px-2 py-0.5"
               >
-                取消
+                {t("取消")}
               </button>
               <button
                 type="button"
@@ -92,7 +94,7 @@ export function FilePreview({
                 disabled={saving}
                 className="rounded-md bg-primary px-2 py-0.5 text-primary-foreground disabled:opacity-50"
               >
-                {saving ? "保存中…" : "保存"}
+                {saving ? t("保存中…") : t("保存")}
               </button>
             </>
           ) : (
@@ -103,7 +105,7 @@ export function FilePreview({
                   onClick={startEditing}
                   className="rounded-md border border-border px-2 py-0.5"
                 >
-                  编辑
+                  {t("编辑")}
                 </button>
               ) : null}
               {isMarkdown ? (
@@ -112,7 +114,7 @@ export function FilePreview({
                   onClick={() => setPreview((previous) => !previous)}
                   className="rounded-md border border-border px-2 py-0.5"
                 >
-                  {preview ? "原文" : "预览"}
+                  {preview ? t("原文") : t("预览")}
                 </button>
               ) : null}
               <button
@@ -120,7 +122,7 @@ export function FilePreview({
                 onClick={onClose}
                 className="rounded-md border border-border px-2 py-0.5"
               >
-                关闭
+                {t("关闭")}
               </button>
             </>
           )}
@@ -134,13 +136,13 @@ export function FilePreview({
       ) : null}
       {saved && !editing ? (
         <p className="px-3 py-1 text-xs text-emerald-600 dark:text-emerald-400">
-          已保存
+          {t("已保存")}
         </p>
       ) : null}
 
       {editing ? (
         <textarea
-          aria-label="文件内容"
+          aria-label={t("文件内容")}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           className="min-h-0 flex-1 resize-none p-3 font-mono text-xs"
@@ -157,7 +159,7 @@ export function FilePreview({
 
       {!editing && !preview && clipped ? (
         <p className="border-t border-border px-3 py-1 text-xs text-muted-foreground">
-          仅显示前 500 行
+          {t("仅显示前 500 行")}
         </p>
       ) : null}
     </div>

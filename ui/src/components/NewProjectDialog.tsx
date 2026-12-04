@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "../i18n";
 import { workspaceName } from "../workspace";
 
 export interface NewProjectDialogProps {
@@ -12,6 +13,7 @@ export function NewProjectDialog({
   onClose,
   onSubmit,
 }: NewProjectDialogProps) {
+  const t = useT();
   const [name, setName] = useState("");
   const [path, setPath] = useState("");
   const [nameEdited, setNameEdited] = useState(false);
@@ -35,7 +37,7 @@ export function NewProjectDialog({
     const trimmedPath = path.trim();
     const trimmedName = name.trim() || workspaceName(trimmedPath);
     if (!trimmedPath) {
-      setError("请输入项目目录");
+      setError(t("请输入项目目录"));
       return;
     }
     setBusy(true);
@@ -64,17 +66,17 @@ export function NewProjectDialog({
         className="w-full max-w-md rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xl"
       >
         <h2 id="new-project-title" className="text-lg font-semibold">
-          新建项目
+          {t("新建项目")}
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          为项目起一个名称，并选择或输入项目目录；目录不存在时会自动创建。
+          {t("为项目起一个名称，并选择或输入项目目录；目录不存在时会自动创建。")}
         </p>
 
         <label
           htmlFor="project-name"
           className="mt-4 block text-sm font-medium"
         >
-          项目名称
+          {t("项目名称")}
         </label>
         <input
           id="project-name"
@@ -84,7 +86,7 @@ export function NewProjectDialog({
             setName(event.target.value);
             setNameEdited(true);
           }}
-          placeholder="我的应用"
+          placeholder={t("我的应用")}
           className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
         />
 
@@ -92,7 +94,7 @@ export function NewProjectDialog({
           htmlFor="project-path"
           className="mt-4 block text-sm font-medium"
         >
-          项目目录
+          {t("项目目录")}
         </label>
         <input
           id="project-path"
@@ -107,7 +109,7 @@ export function NewProjectDialog({
           onKeyDown={(event) => {
             if (event.key === "Enter") void submit();
           }}
-          placeholder="例如 G:\projects\my-app"
+          placeholder={t("例如 G:\\projects\\my-app")}
           className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
         />
 
@@ -124,7 +126,7 @@ export function NewProjectDialog({
             disabled={busy}
             className="rounded-md border border-border px-3 py-1.5 text-sm"
           >
-            取消
+            {t("取消")}
           </button>
           <button
             type="button"
@@ -132,7 +134,7 @@ export function NewProjectDialog({
             disabled={busy}
             className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
           >
-            {busy ? "创建中…" : "创建项目"}
+            {busy ? t("创建中…") : t("创建项目")}
           </button>
         </div>
       </section>

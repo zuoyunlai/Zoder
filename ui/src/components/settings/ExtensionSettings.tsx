@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { Puzzle, RefreshCw, Trash2 } from "lucide-react";
 import { useAppStore } from "../../state/store";
+import { useLanguage, useT } from "../../i18n";
 import {
   extensionKindLabel,
   extensionName,
   isOfficialExtension,
+  localizedExtensionDescription,
   type ExtensionEntry,
 } from "../../extensions";
 
@@ -17,6 +19,8 @@ function entryKey(entry: ExtensionEntry, index: number): string {
 }
 
 export function ExtensionSettings() {
+  const t = useT();
+  const language = useLanguage();
   const listExtensions = useAppStore((state) => state.listExtensions);
   const setExtensionEnabled = useAppStore((state) => state.setExtensionEnabled);
   const addExtension = useAppStore((state) => state.addExtension);
@@ -77,11 +81,11 @@ export function ExtensionSettings() {
   async function remove(entry: ExtensionEntry) {
     if (!entry.configKey) return;
     const name = extensionName(entry.extension);
-    if (!window.confirm(`移除扩展“${name}”？`)) return;
+    if (!window.confirm(t("移除扩展“{name}”？", { name }))) return;
     setError(null);
     try {
       await removeExtension(entry.configKey);
-      setMessage(`已移除扩展“${name}”`);
+      setMessage(t("已移除扩展“{name}”", { name }));
       await refresh();
     } catch (removeError) {
       setError(errorMessage(removeError));
@@ -115,7 +119,7 @@ export function ExtensionSettings() {
         <label className="flex min-w-0 items-start gap-2">
           <input
             type="checkbox"
-            aria-label={`启用 ${name}`}
+            aria-label={t("启用 {name}", { name })}
             checked={entry.enabled}
             disabled={busyKey === key}
             onChange={(event) =>
@@ -127,12 +131,12 @@ export function ExtensionSettings() {
             <span className="flex flex-wrap items-center gap-2">
               <span className="truncate text-sm font-medium">{name}</span>
               <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                {extensionKindLabel(entry.extension.type)}
+                {t(extensionKindLabel(entry.extension.type))}
               </span>
             </span>
-            {entry.extension.description ? (
+            {localizedExtensionDescription(entry.extension, language) ? (
               <span className="mt-0.5 block text-xs text-muted-foreground">
-                {entry.extension.description}
+                {localizedExtensionDescription(entry.extension, language)}
               </span>
             ) : null}
           </span>
@@ -140,8 +144,8 @@ export function ExtensionSettings() {
         {options.deletable && entry.configKey ? (
           <button
             type="button"
-            aria-label={`移除 ${name}`}
-            title="移除"
+            aria-label={t("移除 {name}", { name })}
+            title={t("移除")}
             onClick={() => void remove(entry)}
             className="shrink-0 rounded-md border border-border px-2 py-1 text-xs text-destructive"
           >
@@ -158,16 +162,16 @@ export function ExtensionSettings() {
         <div>
           <h3 className="flex items-center gap-2 text-sm font-medium">
             <Puzzle className="h-4 w-4 text-muted-foreground" />
-            扩展
+            {t("扩展")}
           </h3>
           <p className="mt-1 text-xs text-muted-foreground">
-            官方扩展只能启用或停用；自行添加的扩展可以移除。
+            {t("官方扩展只能启用或停用；自行添加的扩展可以移除。")}
           </p>
         </div>
         <button
           type="button"
-          aria-label="刷新扩展"
-          title="刷新"
+          aria-label={t("刷新扩展")}
+          title={t("刷新")}
           onClick={() => void refresh()}
           disabled={loading}
           className="shrink-0 rounded-md border border-border p-1.5 text-muted-foreground hover:text-foreground disabled:opacity-50"
@@ -188,12 +192,12 @@ export function ExtensionSettings() {
       ) : null}
 
       {loading ? (
-        <p className="text-xs text-muted-foreground">加载中…</p>
+        <p className="text-xs text-muted-foreground">{t("加载中…")}</p>
       ) : (
         <div className="space-y-5">
           <section>
             <h4 className="mb-2 text-xs font-medium text-muted-foreground">
-              默认扩展（{officialEnabled.length}）
+              {t("默认扩展（{count}）", { count: officialEnabled.length })}
             </h4>
             {officialEnabled.length ? (
               <ul className="space-y-2">
@@ -205,13 +209,13 @@ export function ExtensionSettings() {
                 )}
               </ul>
             ) : (
-              <p className="text-xs text-muted-foreground">没有已启用的默认扩展。</p>
+              <p className="text-xs text-muted-foreground">{t("没有已启用的默认扩展。")}</p>
             )}
           </section>
 
           <section>
             <h4 className="mb-2 text-xs font-medium text-muted-foreground">
-              可用扩展（{availableEntries.length}）
+              {t("可用扩展（{count}）", { count: availableEntries.length })}
             </h4>
             {availableEntries.length ? (
               <ul className="space-y-2">
@@ -223,14 +227,14 @@ export function ExtensionSettings() {
                 )}
               </ul>
             ) : (
-              <p className="text-xs text-muted-foreground">没有可用的扩展。</p>
+              <p className="text-xs text-muted-foreground">{t("没有可用的扩展。")}</p>
             )}
           </section>
 
           {userAdded.length ? (
             <section>
               <h4 className="mb-2 text-xs font-medium text-muted-foreground">
-                自行添加（{userAdded.length}）
+                {t("自行添加（{count}）", { count: userAdded.length })}
               </h4>
               <ul className="space-y-2">
                 {userAdded.map((entry, index) =>

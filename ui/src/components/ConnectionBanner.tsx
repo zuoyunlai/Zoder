@@ -1,4 +1,5 @@
 import { AlertTriangle } from "lucide-react";
+import { useT } from "../i18n";
 import type { ConnectionStatus } from "../state/store";
 
 export interface ConnectionBannerProps {
@@ -12,10 +13,11 @@ export function ConnectionBanner({
   error,
   onReconnect,
 }: ConnectionBannerProps) {
+  const t = useT();
   if (status === "connecting") {
     return (
       <div className="border-b border-border bg-muted px-4 py-2 text-sm text-muted-foreground">
-        正在连接…
+        {t("正在连接…")}
       </div>
     );
   }
@@ -34,7 +36,7 @@ export function ConnectionBanner({
             onClick={onReconnect}
             className="rounded-md border border-destructive/40 px-2 py-1"
           >
-            重连
+            {t("重连")}
           </button>
         ) : null}
       </div>

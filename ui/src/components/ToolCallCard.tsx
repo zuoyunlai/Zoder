@@ -1,4 +1,5 @@
 import type { DiffFile } from "../acp/transcript";
+import { useT } from "../i18n";
 import { DiffView } from "./DiffView";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -25,6 +26,7 @@ export function ToolCallCard({
   diffs,
   onSwitchToApprove,
 }: ToolCallCardProps) {
+  const t = useT();
   const autoDenied = output?.includes(AUTO_DENIED_MARKER) ?? false;
 
   return (
@@ -35,19 +37,19 @@ export function ToolCallCard({
       <summary className="flex cursor-pointer items-center gap-2 px-3 py-2">
         <span className="font-medium">{title}</span>
         <span className="text-xs text-muted-foreground">
-          {STATUS_LABEL[status] ?? status}
+          {t(STATUS_LABEL[status] ?? status)}
         </span>
       </summary>
       {autoDenied ? (
         <div className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2 text-xs text-muted-foreground">
-          当前是 auto 模式，该命令需要审批后才能执行。
+          {t("当前是 auto 模式，该命令需要审批后才能执行。")}
           {onSwitchToApprove ? (
             <button
               type="button"
               onClick={onSwitchToApprove}
               className="rounded-md border border-border px-2 py-0.5 text-foreground"
             >
-              切换到审批模式
+              {t("切换到审批模式")}
             </button>
           ) : null}
         </div>

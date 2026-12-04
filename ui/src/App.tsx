@@ -19,6 +19,7 @@ import { SessionRenameDialog } from "./components/SessionRenameDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { StatusBar } from "./components/StatusBar";
 import { useMediaQuery } from "./hooks/useMediaQuery";
+import { useT } from "./i18n";
 import { PROVIDERS } from "./providers";
 import {
   createProject,
@@ -96,6 +97,7 @@ function parseProviders(value: unknown): ProviderState | null {
 }
 
 export default function App() {
+  const t = useT();
   const status = useAppStore((state) => state.status);
   const sessions = useAppStore((state) => state.sessions);
   const workspace = useAppStore((state) => state.workspace);
@@ -288,7 +290,7 @@ export default function App() {
 
   async function confirmDelete(session: SessionInfo) {
     const name = session.title ?? session.sessionId;
-    if (!window.confirm(`删除会话“${name}”？此操作不可恢复。`)) return;
+    if (!window.confirm(t("删除会话“{name}”？此操作不可恢复。", { name }))) return;
     await deleteSession(session.sessionId);
   }
 
@@ -298,9 +300,9 @@ export default function App() {
       data = await exportSession(session.sessionId, "markdown");
     } catch (error) {
       useAppStore.setState({
-        error: `读取会话导出失败：${
-          error instanceof Error ? error.message : String(error)
-        }`,
+        error: t("读取会话导出失败：{message}", {
+          message: error instanceof Error ? error.message : String(error),
+        }),
       });
       return;
     }
@@ -319,9 +321,9 @@ export default function App() {
       });
     } catch (error) {
       useAppStore.setState({
-        error: `写入导出文件失败：${
-          error instanceof Error ? error.message : String(error)
-        }`,
+        error: t("写入导出文件失败：{message}", {
+          message: error instanceof Error ? error.message : String(error),
+        }),
       });
       return;
     }
@@ -334,13 +336,13 @@ export default function App() {
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
         <span className="flex items-center gap-2 text-sm font-semibold">
           <MessageSquare className="h-4 w-4 text-primary" />
-          会话
+          {t("会话")}
         </span>
         <button
           type="button"
           onClick={() => setLeftOpen(false)}
-          aria-label="收起左侧栏"
-          title="收起左侧栏"
+          aria-label={t("收起左侧栏")}
+          title={t("收起左侧栏")}
           className="rounded p-1 text-muted-foreground hover:text-foreground"
         >
           <PanelLeftClose className="h-4 w-4" />
@@ -405,8 +407,8 @@ export default function App() {
             <button
               type="button"
               onClick={toggleLeft}
-              aria-label={leftOpen ? "收起左侧栏" : "打开左侧栏"}
-              title={leftOpen ? "收起左侧栏" : "打开左侧栏"}
+              aria-label={leftOpen ? t("收起左侧栏") : t("打开左侧栏")}
+              title={leftOpen ? t("收起左侧栏") : t("打开左侧栏")}
               className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               <PanelLeft className="h-4 w-4" />
@@ -418,13 +420,13 @@ export default function App() {
               <FolderKanban className="h-4 w-4 shrink-0 text-primary" />
               <span className="max-w-40 truncate text-sm font-medium">
                 {activeProject?.name ??
-                  (workspaceName(workspace) || "未选择项目")}
+                  (workspaceName(workspace) || t("未选择项目"))}
               </span>
             </span>
             <div className="ml-auto flex flex-wrap items-center gap-2">
               {providerState?.currentValue ? (
                 <select
-                  aria-label="厂商"
+                  aria-label={t("厂商")}
                   value={providerState.currentValue}
                   onChange={(event) => void setProvider(event.target.value)}
                   className="max-w-36 rounded-md border border-input bg-background px-2 py-1 text-sm"
@@ -438,21 +440,21 @@ export default function App() {
               ) : null}
               {modeState?.currentModeId ? (
                 <select
-                  aria-label="模式"
+                  aria-label={t("模式")}
                   value={modeState.currentModeId}
                   onChange={(event) => void setMode(event.target.value)}
                   className="rounded-md border border-input bg-background px-2 py-1 text-sm"
                 >
                   {modeState.availableModes?.map((mode) => (
                     <option key={mode.id} value={mode.id}>
-                      {MODE_LABELS[mode.id] ?? mode.name}
+                      {t(MODE_LABELS[mode.id] ?? mode.name)}
                     </option>
                   ))}
                 </select>
               ) : null}
               {modelState ? (
                 <select
-                  aria-label="模型"
+                  aria-label={t("模型")}
                   value={modelState.current ?? ""}
                   onChange={(event) => void setModel(event.target.value)}
                   className="max-w-40 rounded-md border border-input bg-background px-2 py-1 text-sm"
@@ -468,8 +470,8 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(true)}
-                  aria-label="设置"
-                  title="设置"
+                  aria-label={t("设置")}
+                  title={t("设置")}
                   className="rounded-md border border-border p-1.5 text-muted-foreground hover:text-foreground"
                 >
                   <Settings className="h-4 w-4" />
@@ -478,8 +480,8 @@ export default function App() {
               <button
                 type="button"
                 onClick={toggleRight}
-                aria-label={rightOpen ? "收起右侧栏" : "打开右侧栏"}
-                title={rightOpen ? "收起右侧栏" : "打开右侧栏"}
+                aria-label={rightOpen ? t("收起右侧栏") : t("打开右侧栏")}
+                title={rightOpen ? t("收起右侧栏") : t("打开右侧栏")}
                 className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
               >
                 <PanelRight className="h-4 w-4" />
@@ -519,8 +521,8 @@ export default function App() {
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
                 <MessageSquare className="h-10 w-10 text-muted-foreground/40" />
-                <span>选择或新建会话开始</span>
-                <span className="text-xs">在左侧选择项目并新建会话</span>
+                <span>{t("选择或新建会话开始")}</span>
+                <span className="text-xs">{t("在左侧选择项目并新建会话")}</span>
               </div>
             )}
           </div>

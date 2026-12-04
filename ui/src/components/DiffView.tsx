@@ -1,7 +1,9 @@
 import type { DiffFile } from "../acp/transcript";
+import { useT } from "../i18n";
 import { computeLineDiff } from "../diff/lines";
 
 export function DiffView({ path, oldText, newText }: DiffFile) {
+  const t = useT();
   const { lines, truncated } = computeLineDiff(oldText, newText);
 
   return (
@@ -10,7 +12,7 @@ export function DiffView({ path, oldText, newText }: DiffFile) {
         {path}
       </div>
       {truncated ? (
-        <p className="p-2 text-xs text-muted-foreground">文件过大，仅显示路径</p>
+        <p className="p-2 text-xs text-muted-foreground">{t("文件过大，仅显示路径")}</p>
       ) : (
         <div className="max-h-64 overflow-auto p-2 font-mono text-xs">
           {lines.map((line, index) => (

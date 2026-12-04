@@ -1,0 +1,448 @@
+import { useSyncExternalStore } from "react";
+
+export type Language = "zh" | "en";
+
+const STORAGE_KEY = "zoder.language";
+
+const EN: Record<string, string> = {
+  "自动": "Auto",
+  "审批": "Approve",
+  "智能审批": "Smart approve",
+  "会话": "Sessions",
+  "收起左侧栏": "Collapse sidebar",
+  "打开左侧栏": "Open sidebar",
+  "未选择项目": "No project",
+  "厂商": "Provider",
+  "模式": "Mode",
+  "模型": "Models",
+  "设置": "Settings",
+  "收起右侧栏": "Collapse right panel",
+  "打开右侧栏": "Open right panel",
+  "选择或新建会话开始": "Select or create a chat to start",
+  "在左侧选择项目并新建会话": "Pick a project on the left and create a chat",
+  "删除会话“{name}”？此操作不可恢复。": "Delete chat \"{name}\"? This cannot be undone.",
+  "读取会话导出失败：{message}": "Failed to export chat: {message}",
+  "写入导出文件失败：{message}": "Failed to write export file: {message}",
+
+  "新建会话": "New chat",
+  "新建项目": "New project",
+  "搜索会话": "Search chats",
+  "未找到匹配的会话": "No matching chats",
+  "还没有项目，点击“新建项目”开始": "No projects yet. Click \"New project\" to start.",
+  "在 {name} 新建会话": "New chat in {name}",
+  "在此项目新建会话": "New chat in this project",
+  "尚无会话": "No chats yet",
+  "导出 {title}": "Export {title}",
+  "导出为 Markdown": "Export as Markdown",
+  "重命名 {title}": "Rename {title}",
+  "重命名": "Rename",
+  "归档 {title}": "Archive {title}",
+  "归档": "Archive",
+  "删除 {title}": "Delete {title}",
+  "删除": "Delete",
+  "已归档": "Archived",
+  "恢复 {title}": "Restore {title}",
+  "恢复": "Restore",
+
+  "模型工具调用解析失败，已按降级阶梯提示改用纯文本":
+    "Tool call parsing failed; the model was asked to reply in plain text",
+  "回到底部": "Back to bottom",
+  "本轮改动 {count} 个文件": "{count} files changed this turn",
+
+  "输入消息，Enter 发送": "Message... Enter to send",
+  "停止": "Stop",
+  "发送": "Send",
+
+  "正在连接…": "Connecting...",
+  "重连": "Reconnect",
+
+  "连接中": "Connecting",
+  "就绪": "Ready",
+  "生成中": "Generating",
+  "连接异常": "Connection error",
+
+  "取消": "Cancel",
+  "保存": "Save",
+  "保存中…": "Saving...",
+  "编辑": "Edit",
+  "原文": "Raw",
+  "预览": "Preview",
+  "关闭": "Close",
+  "已保存": "Saved",
+  "文件内容": "File content",
+  "仅显示前 500 行": "Only the first 500 lines are shown",
+  "文件过大，仅显示路径": "File is too large; only the path is shown",
+
+  "文件": "Files",
+  "返回文件列表": "Back to file list",
+  "收起文件面板": "Collapse file panel",
+  "关闭文件面板": "Close file panel",
+  "搜索文件": "Search files",
+  "加载中…": "Loading...",
+  "搜索中…": "Searching...",
+  "未找到文件": "No files found",
+  "项目树仅桌面端可用": "The project tree is only available in the desktop app",
+  "刷新文件树": "Refresh file tree",
+  "加载失败，重试": "Failed to load. Retry",
+
+  "新建项目面板": "New project",
+  "为项目起一个名称，并选择或输入项目目录；目录不存在时会自动创建。":
+    "Name the project and choose its folder; a missing folder is created automatically.",
+  "项目名称": "Project name",
+  "我的应用": "My app",
+  "项目目录": "Project folder",
+  "例如 G:\\projects\\my-app": "e.g. G:\\projects\\my-app",
+  "请输入项目目录": "Enter a project folder",
+  "创建中…": "Creating...",
+  "创建项目": "Create project",
+
+  "允许一次": "Allow once",
+  "始终允许": "Always allow",
+  "本次拒绝": "Reject once",
+  "始终拒绝": "Always reject",
+  "读取": "Read",
+  "移动": "Move",
+  "搜索": "Search",
+  "执行": "Run",
+  "思考": "Think",
+  "网络请求": "Network",
+  "切换模式": "Switch mode",
+  "其他": "Other",
+  "需要审批": "Approval required",
+
+  "重命名会话": "Rename chat",
+  "会话名称": "Chat name",
+  "请输入会话名称": "Enter a chat name",
+
+  "等待中": "Pending",
+  "执行中": "Running",
+  "已完成": "Done",
+  "失败": "Failed",
+  "当前是 auto 模式，该命令需要审批后才能执行。":
+    "Auto mode requires approval before running this command.",
+  "切换到审批模式": "Switch to approve mode",
+
+  "暂无内容": "Nothing here",
+
+  "通用": "General",
+  "语言": "Language",
+  "界面语言，默认中文。": "Interface language. Chinese is the default.",
+  "启用 {name}": "Enable {name}",
+  "移除 {name}": "Remove {name}",
+  "移除": "Remove",
+  "移除扩展“{name}”？": "Remove extension \"{name}\"?",
+  "已移除扩展“{name}”": "Removed extension \"{name}\"",
+  "官方扩展只能启用或停用；自行添加的扩展可以移除。":
+    "Official extensions can only be toggled; user-added extensions can be removed.",
+  "默认扩展（{count}）": "Default extensions ({count})",
+  "可用扩展（{count}）": "Available extensions ({count})",
+  "自行添加（{count}）": "User added ({count})",
+  "没有已启用的默认扩展。": "No default extensions are enabled.",
+  "没有可用的扩展。": "No available extensions.",
+  "平台": "Platform",
+  "内置": "Built-in",
+  "浏览器模式无法编辑模型供应商，请在桌面端操作。":
+    "Model providers can only be edited in the desktop app.",
+  "供应商 ID 只能包含字母、数字、- 和 _":
+    "Provider ID may only contain letters, digits, - and _",
+  "显示名称不能为空": "Display name is required",
+  "API 地址不能为空": "API address is required",
+  "环境变量名不能为空": "Environment variable name is required",
+  "至少保留一个模型": "Keep at least one model",
+  "模型名称不能为空": "Model name is required",
+  "上下文上限必须是正整数": "Context limit must be a positive integer",
+  "已保存，重启应用后生效": "Saved. Restart the app to apply.",
+  "清除该供应商的 API 密钥？": "Clear this provider's API key?",
+  "密钥已清除，重启应用后生效":
+    "Key cleared. Restart the app to apply.",
+  "删除模型供应商“{name}”？": "Delete provider \"{name}\"?",
+  "已删除，重启应用后生效": "Deleted. Restart the app to apply.",
+  "新建模型供应商": "New provider",
+  "供应商 ID": "Provider ID",
+  "例如 openrouter": "e.g. openrouter",
+  "显示名称": "Display name",
+  "例如 OpenRouter": "e.g. OpenRouter",
+  "API 密钥": "API key",
+  "已配置，留空保持不变": "Configured; leave blank to keep",
+  "未配置（环境变量 {name}）": "Not configured (env {name})",
+  "清除密钥": "Clear key",
+  "密钥写入 Windows 凭据管理器；重启应用后注入环境变量。":
+    "The key is stored in Windows Credential Manager and injected as an environment variable after a restart.",
+  "自定义设置": "Custom settings",
+  "API 地址": "API address",
+  "环境变量名": "Environment variable",
+  "超时（秒）": "Timeout (s)",
+  "重试次数": "Retries",
+  "模型目录": "Model catalog",
+  "模型名称 {index}": "Model name {index}",
+  "模型名称": "Model name",
+  "上下文上限 {index}": "Context limit {index}",
+  "上下文上限（tokens）": "Context limit (tokens)",
+  "删除模型 {index}": "Delete model {index}",
+  "删除模型": "Delete model",
+  "添加模型": "Add model",
+  "模型供应商": "Model providers",
+  "填入各提供商的 API 密钥即可使用其模型；保存后重启应用生效。":
+    "Enter each provider's API key to use its models. Restart the app after saving.",
+  "自定义": "Custom",
+  "编辑 {name}": "Edit {name}",
+  "删除 {name}": "Delete {name}",
+  "添加模型供应商": "Add provider",
+  "HTTP 地址不能为空": "HTTP address is required",
+  "命令不能为空": "Command is required",
+  "名称不能为空": "Name is required",
+  "已存在同名 MCP 服务器": "An MCP server with this name already exists",
+  "已保存修改，新建或重新打开会话后生效":
+    "Changes saved. Create or reopen a chat to apply.",
+  "已添加，新建或重新打开会话后生效":
+    "Added. Create or reopen a chat to apply.",
+  "已移除，新建或重新打开会话后生效":
+    "Removed. Create or reopen a chat to apply.",
+  "MCP 服务器按会话启动，配置保存在本机；新建会话或重新打开会话后生效。":
+    "MCP servers start per chat and are stored locally. Create or reopen a chat to apply.",
+  "正在编辑：{name}": "Editing: {name}",
+  "名称": "Name",
+  "传输方式": "Transport",
+  "HTTP 地址": "HTTP address",
+  "请求头（每行 KEY=VALUE）": "Headers (KEY=VALUE per line)",
+  "命令": "Command",
+  "参数（空格分隔）": "Arguments (space separated)",
+  "环境变量（每行 KEY=VALUE）": "Environment (KEY=VALUE per line)",
+  "保存修改": "Save changes",
+  "添加": "Add",
+  "取消编辑": "Cancel editing",
+  "还没有配置 MCP 服务器。": "No MCP servers configured.",
+  "浅色": "Light",
+  "深色": "Dark",
+  "跟随系统": "System",
+  "已应用：{name}": "Applied: {name}",
+  "未命名主题": "Untitled theme",
+  "JSON 解析失败，请检查格式": "Invalid JSON. Check the format.",
+  "Ztheme 主题": "Ztheme",
+  "粘贴主题 registry JSON，或选择本地文件。应用后会立即生效并保存。":
+    "Paste theme registry JSON or choose a local file. Applying it takes effect immediately and is saved.",
+  "外观": "Appearance",
+  "主题 JSON": "Theme JSON",
+  "选择主题文件": "Choose theme file",
+  "应用": "Apply",
+  "已断开 {name}": "Disconnected {name}",
+  "浏览器模式不支持发起局域网配对，请在桌面端操作。":
+    "LAN pairing is only available in the desktop app.",
+  "局域网配对": "LAN pairing",
+  "启动后生成一条链接，手机或平板在同一局域网打开即可使用当前会话。":
+    "Start pairing to get a link; open it on a phone or tablet on the same LAN to use the current chat.",
+  "开始局域网配对": "Start pairing",
+  "配对已停止": "Pairing stopped",
+  "停止配对": "Stop pairing",
+  "浏览器配对链接": "Pairing link",
+  "手机与电脑需在同一局域网；首次使用可能需要在 Windows 防火墙中允许 Zoder。拿到链接的人可以操作当前工作区，用完请停止配对。":
+    "The phone and computer must be on the same LAN; on first use Windows Firewall may need to allow Zoder. Anyone with the link can control the current workspace, so stop pairing when done.",
+  "已连接的客户端": "Connected clients",
+  "还没有设备连接；打开配对链接后会出现在这里。":
+    "No devices connected yet. They appear here after opening the pairing link.",
+  "{count} 个连接": "{count} connection(s)",
+  "断开 {name}": "Disconnect {name}",
+  "断开": "Disconnect",
+  "每小时": "Hourly",
+  "每天 9:00": "Daily at 9:00",
+  "每周一 9:00": "Mondays at 9:00",
+  "从未运行": "Never",
+  "任务名称、提示词和执行频率不能为空":
+    "Task name, prompt, and schedule are required",
+  "已创建定时任务“{name}”": "Created scheduled task \"{name}\"",
+  "删除定时任务“{name}”？": "Delete scheduled task \"{name}\"?",
+  "已删除定时任务“{name}”": "Deleted scheduled task \"{name}\"",
+  "“{name}”本次运行已取消": "\"{name}\" run cancelled",
+  "“{name}”已运行完成": "\"{name}\" finished running",
+  "按 CRON 表达式定时执行提示词；任务在应用启动期间由内置后端调度。":
+    "Run prompts on a CRON schedule. Tasks are scheduled by the backend while the app is running.",
+  "新建定时任务": "New scheduled task",
+  "任务名称": "Task name",
+  "例如 每日代码巡检": "e.g. Daily code check",
+  "提示词": "Prompt",
+  "任务提示词": "Task prompt",
+  "每次运行时发送给智能体的指令": "Instruction sent to the agent on each run",
+  "执行频率（CRON）": "Schedule (CRON)",
+  "执行频率": "Schedule",
+  "创建定时任务": "Create task",
+  "还没有定时任务。": "No scheduled tasks yet.",
+  "已暂停": "Paused",
+  "运行中": "Running",
+  "立即运行 {name}": "Run {name} now",
+  "立即运行": "Run now",
+  "运行中…": "Running...",
+  "{action} {name}": "{action} {name}",
+  "暂停": "Pause",
+  "上次运行：{time}": "Last run: {time}",
+  "文本": "Text",
+  "数字": "Number",
+  "布尔": "Boolean",
+  "日期": "Date",
+  "选择": "Select",
+  "必填": "Required",
+  "可选": "Optional",
+  "运行时询问": "Ask at run time",
+  "配方标题不能为空": "Recipe title is required",
+  "指令和消息至少填写一项": "Provide instructions or a message",
+  "配方已保存": "Recipe saved",
+  "删除配方“{name}”？": "Delete recipe \"{name}\"?",
+  "已删除配方“{name}”": "Deleted recipe \"{name}\"",
+  "编辑配方": "Edit recipe",
+  "新建配方": "New recipe",
+  "标题": "Title",
+  "配方标题": "Recipe title",
+  "例如 代码审查": "e.g. Code review",
+  "描述": "Description",
+  "配方描述": "Recipe description",
+  "这个配方做什么": "What this recipe does",
+  "指令": "Instructions",
+  "发送给模型的系统指令，可用 {{参数名}}":
+    "System instructions for the model; supports {{parameter}}",
+  "配方指令": "Recipe instructions",
+  "例如：你是代码审查助手，检查 {{path}} 中的改动":
+    "e.g. You are a code reviewer. Check the changes in {{path}}",
+  "活动": "Activities",
+  "显示在配方聊天窗口顶部的消息，支持 Markdown":
+    "Message shown at the top of the recipe chat; supports Markdown",
+  "配方消息": "Recipe message",
+  "为你的配方输入面向用户的介绍消息":
+    "Enter an introduction message for your recipe",
+  "活动按钮": "Activity buttons",
+  "新活动": "New activity",
+  "添加新活动…": "Add activity...",
+  "添加活动": "Add activity",
+  "删除活动 {index}": "Delete activity {index}",
+  "参数": "Parameters",
+  "自动从指令、消息和活动中的 {{参数名}} 检测，也可以手动添加。":
+    "Detected from {{parameter}} in instructions, messages, and activities; you can also add them manually.",
+  "参数名 {index}": "Parameter name {index}",
+  "参数说明 {index}": "Parameter description {index}",
+  "说明": "Description",
+  "参数类型 {index}": "Parameter type {index}",
+  "参数要求 {index}": "Parameter requirement {index}",
+  "删除参数 {index}": "Delete parameter {index}",
+  "还没有参数。": "No parameters yet.",
+  "新参数名": "New parameter name",
+  "输入参数名…": "Enter a parameter name...",
+  "添加参数": "Add parameter",
+  "运行设置": "Run settings",
+  "提供商（可选）": "Provider (optional)",
+  "配方提供商": "Recipe provider",
+  "留空使用默认提供商": "Leave blank for the default provider",
+  "模型（可选）": "Model (optional)",
+  "配方模型": "Recipe model",
+  "留空使用默认模型": "Leave blank for the default model",
+  "扩展（可选）": "Extensions (optional)",
+  "选择运行此配方时可用的扩展，留空使用默认扩展。":
+    "Choose the extensions available when this recipe runs; leave blank for the defaults.",
+  "配方扩展 {name}": "Recipe extension {name}",
+  "还没有可选的扩展。": "No extensions available.",
+  "保存配方": "Save recipe",
+  "配方": "Recipes",
+  "把常用提示词保存为配方，便于重复使用。":
+    "Save reusable prompts as recipes.",
+  "还没有配方。": "No recipes yet.",
+  "定时": "Scheduled",
+  "开始对话 {name}": "Start chat with {name}",
+  "用该配方开始新对话": "Start a new chat with this recipe",
+  "开始对话": "Start chat",
+  "技能名称和内容不能为空": "Skill name and content are required",
+  "技能已保存": "Skill saved",
+  "删除技能“{name}”？": "Delete skill \"{name}\"?",
+  "已删除技能“{name}”": "Deleted skill \"{name}\"",
+  "编辑技能": "Edit skill",
+  "新建技能": "New skill",
+  "技能名称": "Skill name",
+  "技能描述": "Skill description",
+  "技能内容": "Skill content",
+  "这个技能何时使用": "When to use this skill",
+  "技能说明与步骤（Markdown）": "Skill instructions and steps (Markdown)",
+  "保存位置": "Save location",
+  "当前项目": "Current project",
+  "全局": "Global",
+  "项目": "Project",
+  "保存技能": "Save skill",
+  "技能": "Skills",
+  "技能会在相关任务中作为提示词加载，可保存到当前项目或全局。":
+    "Skills are loaded as prompts for related tasks and can be saved to the current project or globally.",
+  "还没有技能。": "No skills yet.",
+  "只读": "Read-only",
+  "内容": "Content",
+  "工具调用": "Tool call",
+  "未找到 ACP 连接信息，请从桌面端打开配对链接":
+    "ACP connection info not found. Open the pairing link from the desktop app.",
+  "代码": "Code",
+  "复制代码": "Copy code",
+  "已复制": "Copied",
+  "复制": "Copy",
+  "定时计划": "Schedules",
+  "扩展": "Extensions",
+  "MCP 服务器": "MCP servers",
+  "主题": "Theme",
+  "远程配对": "Pairing",
+  "关于": "About",
+  "设置分类": "Settings sections",
+  "关闭设置": "Close settings",
+  "数据目录：%LOCALAPPDATA%\\Zoder\\goose-home":
+    "Data folder: %LOCALAPPDATA%\\Zoder\\goose-home",
+  "Provider Key 保存在 Windows 凭据管理器。":
+    "Provider keys are stored in Windows Credential Manager.",
+  "Key 变更后需要重启应用生效。": "Restart the app after changing a key.",
+};
+
+let language: Language = loadLanguage();
+const listeners = new Set<() => void>();
+
+function loadLanguage(): Language {
+  try {
+    const stored = window.localStorage.getItem(STORAGE_KEY);
+    if (stored === "en" || stored === "zh") return stored;
+  } catch {
+    // localStorage may be unavailable
+  }
+  return "zh";
+}
+
+export function getLanguage(): Language {
+  return language;
+}
+
+export function setLanguage(next: Language): void {
+  if (next === language) return;
+  language = next;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, next);
+  } catch {
+    // ignore
+  }
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function useLanguage(): Language {
+  return useSyncExternalStore(subscribe, getLanguage, getLanguage);
+}
+
+export function translate(
+  text: string,
+  params?: Record<string, string | number>,
+  lang: Language = language,
+): string {
+  const template = lang === "en" ? (EN[text] ?? text) : text;
+  if (!params) return template;
+  return template.replace(/\{(\w+)\}/g, (match, key: string) =>
+    params[key] !== undefined ? String(params[key]) : match,
+  );
+}
+
+export function useT() {
+  const lang = useLanguage();
+  return (text: string, params?: Record<string, string | number>) =>
+    translate(text, params, lang);
+}

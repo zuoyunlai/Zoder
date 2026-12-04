@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Send, Square } from "lucide-react";
+import { useT } from "../i18n";
 
 export interface ComposerProps {
   streaming: boolean;
@@ -16,6 +17,7 @@ export function Composer({
   onSend,
   onCancel,
 }: ComposerProps) {
+  const t = useT();
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -46,7 +48,7 @@ export function Composer({
           }
         }}
         rows={3}
-        placeholder="输入消息，Enter 发送"
+        placeholder={t("输入消息，Enter 发送")}
         className="max-h-52 w-full resize-none overflow-y-auto rounded-md border border-input bg-background p-3 text-sm"
       />
       <div className="mt-2 flex justify-end">
@@ -57,7 +59,7 @@ export function Composer({
             className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm"
           >
             <Square className="h-3.5 w-3.5" />
-            停止
+            {t("停止")}
           </button>
         ) : (
           <button
@@ -67,7 +69,7 @@ export function Composer({
             className="flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
           >
             <Send className="h-3.5 w-3.5" />
-            发送
+            {t("发送")}
           </button>
         )}
       </div>

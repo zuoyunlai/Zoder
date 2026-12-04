@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Pencil, Trash2 } from "lucide-react";
+import { useT } from "../../i18n";
 import {
   loadMcpServers,
   parseArgs,
@@ -16,6 +17,7 @@ function formatRecord(record: Record<string, string>): string {
 }
 
 export function McpSettings() {
+  const t = useT();
   const [servers, setServers] = useState<McpServerConfig[]>(loadMcpServers);
   const [editingName, setEditingName] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -46,7 +48,7 @@ export function McpSettings() {
     if (transport === "http") {
       const trimmedUrl = url.trim();
       if (!trimmedUrl) {
-        setMessage("HTTP 地址不能为空");
+        setMessage(t("HTTP 地址不能为空"));
         return null;
       }
       return {
@@ -62,7 +64,7 @@ export function McpSettings() {
 
     const trimmedCommand = command.trim();
     if (!trimmedCommand) {
-      setMessage("命令不能为空");
+      setMessage(t("命令不能为空"));
       return null;
     }
     return {
@@ -79,7 +81,7 @@ export function McpSettings() {
   function submit() {
     const trimmedName = name.trim();
     if (!trimmedName) {
-      setMessage("名称不能为空");
+      setMessage(t("名称不能为空"));
       return;
     }
     const duplicate = servers.some(
@@ -87,7 +89,7 @@ export function McpSettings() {
         server.name === trimmedName && server.name !== editingName,
     );
     if (duplicate) {
-      setMessage("已存在同名 MCP 服务器");
+      setMessage(t("已存在同名 MCP 服务器"));
       return;
     }
 
@@ -100,10 +102,10 @@ export function McpSettings() {
           existing.name === editingName ? server : existing,
         ),
       );
-      setMessage("已保存修改，新建或重新打开会话后生效");
+      setMessage(t("已保存修改，新建或重新打开会话后生效"));
     } else {
       update([...servers, server]);
-      setMessage("已添加，新建或重新打开会话后生效");
+      setMessage(t("已添加，新建或重新打开会话后生效"));
     }
     setEditingName(null);
     reset();
@@ -130,22 +132,22 @@ export function McpSettings() {
   function remove(serverName: string) {
     update(servers.filter((server) => server.name !== serverName));
     if (editingName === serverName) cancelEdit();
-    setMessage("已移除，新建或重新打开会话后生效");
+    setMessage(t("已移除，新建或重新打开会话后生效"));
   }
 
   return (
     <div className="space-y-4 text-sm">
       <p className="text-xs text-muted-foreground">
-        MCP 服务器按会话启动，配置保存在本机；新建会话或重新打开会话后生效。
+        {t("MCP 服务器按会话启动，配置保存在本机；新建会话或重新打开会话后生效。")}
       </p>
 
       <div className="space-y-2 rounded-md border border-border p-3">
         {editingName ? (
-          <p className="text-xs font-medium">正在编辑：{editingName}</p>
+          <p className="text-xs font-medium">{t("正在编辑：{name}", { name: editingName })}</p>
         ) : null}
         <div className="grid gap-2 sm:grid-cols-2">
           <label className="block">
-            <span className="text-xs text-muted-foreground">名称</span>
+            <span className="text-xs text-muted-foreground">{t("名称")}</span>
             <input
               value={name}
               onChange={(event) => setName(event.target.value)}
@@ -154,9 +156,9 @@ export function McpSettings() {
             />
           </label>
           <label className="block">
-            <span className="text-xs text-muted-foreground">传输方式</span>
+            <span className="text-xs text-muted-foreground">{t("传输方式")}</span>
             <select
-              aria-label="传输方式"
+              aria-label={t("传输方式")}
               value={transport}
               onChange={(event) =>
                 setTransport(event.target.value as McpTransport)
@@ -172,7 +174,7 @@ export function McpSettings() {
         {transport === "http" ? (
           <>
             <label className="block">
-              <span className="text-xs text-muted-foreground">HTTP 地址</span>
+              <span className="text-xs text-muted-foreground">{t("HTTP 地址")}</span>
               <input
                 value={url}
                 onChange={(event) => setUrl(event.target.value)}
@@ -182,7 +184,7 @@ export function McpSettings() {
             </label>
             <label className="block">
               <span className="text-xs text-muted-foreground">
-                请求头（每行 KEY=VALUE）
+                {t("请求头（每行 KEY=VALUE）")}
               </span>
               <textarea
                 value={headers}
@@ -195,7 +197,7 @@ export function McpSettings() {
         ) : (
           <>
             <label className="block">
-              <span className="text-xs text-muted-foreground">命令</span>
+              <span className="text-xs text-muted-foreground">{t("命令")}</span>
               <input
                 value={command}
                 onChange={(event) => setCommand(event.target.value)}
@@ -205,7 +207,7 @@ export function McpSettings() {
             </label>
             <label className="block">
               <span className="text-xs text-muted-foreground">
-                参数（空格分隔）
+                {t("参数（空格分隔）")}
               </span>
               <input
                 value={args}
@@ -216,7 +218,7 @@ export function McpSettings() {
             </label>
             <label className="block">
               <span className="text-xs text-muted-foreground">
-                环境变量（每行 KEY=VALUE）
+                {t("环境变量（每行 KEY=VALUE）")}
               </span>
               <textarea
                 value={env}
@@ -234,7 +236,7 @@ export function McpSettings() {
             onClick={submit}
             className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground"
           >
-            {editingName ? "保存修改" : "添加"}
+            {editingName ? t("保存修改") : t("添加")}
           </button>
           {editingName ? (
             <button
@@ -242,7 +244,7 @@ export function McpSettings() {
               onClick={cancelEdit}
               className="rounded-md border border-border px-3 py-1.5 text-sm"
             >
-              取消编辑
+              {t("取消编辑")}
             </button>
           ) : null}
         </div>
@@ -253,7 +255,7 @@ export function McpSettings() {
 
       <div className="space-y-1">
         {servers.length === 0 ? (
-          <p className="text-xs text-muted-foreground">还没有配置 MCP 服务器。</p>
+          <p className="text-xs text-muted-foreground">{t("还没有配置 MCP 服务器。")}</p>
         ) : (
           servers.map((server) => (
             <div
@@ -286,8 +288,8 @@ export function McpSettings() {
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  aria-label={`编辑 ${server.name}`}
-                  title="编辑"
+                  aria-label={t("编辑 {name}", { name: server.name })}
+                  title={t("编辑")}
                   onClick={() => startEdit(server)}
                   className="rounded p-1 text-muted-foreground hover:text-foreground"
                 >
@@ -295,8 +297,8 @@ export function McpSettings() {
                 </button>
                 <button
                   type="button"
-                  aria-label={`移除 ${server.name}`}
-                  title="移除"
+                  aria-label={t("移除 {name}", { name: server.name })}
+                  title={t("移除")}
                   onClick={() => remove(server.name)}
                   className="rounded p-1 text-muted-foreground hover:text-destructive"
                 >

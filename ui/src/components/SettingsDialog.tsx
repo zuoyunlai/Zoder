@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { BookOpen, CalendarClock, Cpu, GraduationCap, Info, Palette, Puzzle, Server, Smartphone, X } from "lucide-react";
+import { BookOpen, CalendarClock, Cpu, GraduationCap, Info, Languages, Palette, Puzzle, Server, Smartphone, X } from "lucide-react";
+import { useT } from "../i18n";
 import { ExtensionSettings } from "./settings/ExtensionSettings";
+import { GeneralSettings } from "./settings/GeneralSettings";
 import { McpSettings } from "./settings/McpSettings";
 import { ModelSettings } from "./settings/ModelSettings";
 import { PairingSettings } from "./settings/PairingSettings";
@@ -15,9 +17,10 @@ export interface SettingsDialogProps {
   onStartRecipe?: (recipeId: string) => void;
 }
 
-type Section = "models" | "schedules" | "recipes" | "skills" | "extensions" | "mcp" | "theme" | "pairing" | "about";
+type Section = "general" | "models" | "schedules" | "recipes" | "skills" | "extensions" | "mcp" | "theme" | "pairing" | "about";
 
 const SECTIONS = [
+  { id: "general", label: "通用", icon: Languages },
   { id: "models", label: "模型", icon: Cpu },
   { id: "schedules", label: "定时计划", icon: CalendarClock },
   { id: "recipes", label: "配方", icon: BookOpen },
@@ -34,6 +37,7 @@ export function SettingsDialog({
   onClose,
   onStartRecipe,
 }: SettingsDialogProps) {
+  const t = useT();
   const [section, setSection] = useState<Section>("models");
 
   useEffect(() => {
@@ -55,11 +59,11 @@ export function SettingsDialog({
         <aside className="flex shrink-0 flex-col border-b border-border bg-muted/30 md:w-56 md:border-b-0 md:border-r">
           <div className="px-4 py-3">
             <h2 id="settings-dialog-title" className="text-base font-semibold">
-              设置
+              {t("设置")}
             </h2>
           </div>
           <nav
-            aria-label="设置分类"
+            aria-label={t("设置分类")}
             className="flex gap-1 overflow-x-auto px-2 pb-2 md:flex-col md:overflow-visible"
           >
             {SECTIONS.map(({ id, label, icon: Icon }) => (
@@ -75,7 +79,7 @@ export function SettingsDialog({
                 }`}
               >
                 <Icon className="h-4 w-4" />
-                {label}
+                {t(label)}
               </button>
             ))}
           </nav>
@@ -83,18 +87,19 @@ export function SettingsDialog({
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header className="flex items-center justify-between border-b border-border px-5 py-3">
-            <h3 className="text-sm font-semibold">{active?.label}</h3>
+            <h3 className="text-sm font-semibold">{active ? t(active.label) : ""}</h3>
             <button
               type="button"
               onClick={onClose}
-              aria-label="关闭设置"
-              title="关闭设置"
+              aria-label={t("关闭设置")}
+              title={t("关闭设置")}
               className="rounded p-1 text-muted-foreground hover:text-foreground"
             >
               <X className="h-4 w-4" />
             </button>
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto p-5">
+            {section === "general" ? <GeneralSettings /> : null}
             {section === "models" ? <ModelSettings /> : null}
             {section === "schedules" ? <ScheduleSettings /> : null}
             {section === "recipes" ? (
@@ -114,13 +119,14 @@ export function SettingsDialog({
 }
 
 function AboutSettings() {
+  const t = useT();
   return (
     <div className="space-y-4 text-sm">
       <p className="font-medium">Zoder 0.1.0</p>
       <div className="space-y-1 rounded-md border border-border p-3 text-xs text-muted-foreground">
-        <p>数据目录：%LOCALAPPDATA%\Zoder\goose-home</p>
-        <p>Provider Key 保存在 Windows 凭据管理器。</p>
-        <p>Key 变更后需要重启应用生效。</p>
+        <p>{t("数据目录：%LOCALAPPDATA%\\Zoder\\goose-home")}</p>
+        <p>{t("Provider Key 保存在 Windows 凭据管理器。")}</p>
+        <p>{t("Key 变更后需要重启应用生效。")}</p>
       </div>
     </div>
   );

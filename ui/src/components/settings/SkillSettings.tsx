@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { GraduationCap, Pencil, Plus, Trash2 } from "lucide-react";
 import { useAppStore } from "../../state/store";
+import { useT } from "../../i18n";
 import type { SkillEntry } from "../../skills";
 
 interface Draft {
@@ -36,6 +37,7 @@ function errorMessage(error: unknown): string {
 }
 
 export function SkillSettings() {
+  const t = useT();
   const listSkills = useAppStore((state) => state.listSkills);
   const createSkill = useAppStore((state) => state.createSkill);
   const updateSkill = useAppStore((state) => state.updateSkill);
@@ -69,7 +71,7 @@ export function SkillSettings() {
     const name = draft.name.trim();
     const content = draft.content.trim();
     if (!name || !content) {
-      setError("技能名称和内容不能为空");
+      setError(t("技能名称和内容不能为空"));
       return;
     }
     setSaving(true);
@@ -91,7 +93,7 @@ export function SkillSettings() {
         });
       }
       setDraft(null);
-      setMessage("技能已保存");
+      setMessage(t("技能已保存"));
       await refresh();
     } catch (saveError) {
       setError(errorMessage(saveError));
@@ -101,11 +103,11 @@ export function SkillSettings() {
   }
 
   async function remove(entry: SkillEntry) {
-    if (!window.confirm(`删除技能“${entry.name}”？`)) return;
+    if (!window.confirm(t("删除技能“{name}”？", { name: entry.name }))) return;
     setError(null);
     try {
       await deleteSkill(entry);
-      setMessage(`已删除技能“${entry.name}”`);
+      setMessage(t("已删除技能“{name}”", { name: entry.name }));
       await refresh();
     } catch (deleteError) {
       setError(errorMessage(deleteError));
@@ -117,59 +119,59 @@ export function SkillSettings() {
       <div className="space-y-4">
         <h3 className="flex items-center gap-2 text-sm font-medium">
           <GraduationCap className="h-4 w-4 text-muted-foreground" />
-          {draft.entry ? "编辑技能" : "新建技能"}
+          {draft.entry ? t("编辑技能") : t("新建技能")}
         </h3>
 
         <label className="block text-sm">
-          <span>名称</span>
+          <span>{t("名称")}</span>
           <input
-            aria-label="技能名称"
+            aria-label={t("技能名称")}
             value={draft.name}
             onChange={(event) =>
               setDraft({ ...draft, name: event.target.value })
             }
-            placeholder="例如 代码审查"
+            placeholder={t("例如 代码审查")}
             className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
           />
         </label>
         <label className="block text-sm">
-          <span>描述</span>
+          <span>{t("描述")}</span>
           <input
-            aria-label="技能描述"
+            aria-label={t("技能描述")}
             value={draft.description}
             onChange={(event) =>
               setDraft({ ...draft, description: event.target.value })
             }
-            placeholder="这个技能何时使用"
+            placeholder={t("这个技能何时使用")}
             className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
           />
         </label>
         <label className="block text-sm">
-          <span>内容</span>
+          <span>{t("内容")}</span>
           <textarea
-            aria-label="技能内容"
+            aria-label={t("技能内容")}
             value={draft.content}
             onChange={(event) =>
               setDraft({ ...draft, content: event.target.value })
             }
             rows={8}
-            placeholder="技能说明与步骤（Markdown）"
+            placeholder={t("技能说明与步骤（Markdown）")}
             className="mt-1 w-full resize-y rounded-md border border-input bg-background p-2 text-sm"
           />
         </label>
         {draft.entry === null ? (
           <label className="block text-sm">
-            <span>保存位置</span>
+            <span>{t("保存位置")}</span>
             <select
-              aria-label="保存位置"
+              aria-label={t("保存位置")}
               value={draft.global ? "global" : "project"}
               onChange={(event) =>
                 setDraft({ ...draft, global: event.target.value === "global" })
               }
               className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
             >
-              <option value="project">当前项目</option>
-              <option value="global">全局</option>
+              <option value="project">{t("当前项目")}</option>
+              <option value="global">{t("全局")}</option>
             </select>
           </label>
         ) : null}
@@ -189,7 +191,7 @@ export function SkillSettings() {
             }}
             className="rounded-md border border-border px-4 py-1.5 text-sm"
           >
-            取消
+            {t("取消")}
           </button>
           <button
             type="button"
@@ -197,7 +199,7 @@ export function SkillSettings() {
             disabled={saving}
             className="rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
           >
-            保存技能
+            {t("保存技能")}
           </button>
         </div>
       </div>
@@ -210,10 +212,10 @@ export function SkillSettings() {
         <div>
           <h3 className="flex items-center gap-2 text-sm font-medium">
             <GraduationCap className="h-4 w-4 text-muted-foreground" />
-            技能
+            {t("技能")}
           </h3>
           <p className="mt-1 text-xs text-muted-foreground">
-            技能会在相关任务中作为提示词加载，可保存到当前项目或全局。
+            {t("技能会在相关任务中作为提示词加载，可保存到当前项目或全局。")}
           </p>
         </div>
         <button
@@ -226,14 +228,14 @@ export function SkillSettings() {
           className="flex shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground"
         >
           <Plus className="h-4 w-4" />
-          新建技能
+          {t("新建技能")}
         </button>
       </div>
 
       {loading ? (
-        <p className="text-xs text-muted-foreground">加载中…</p>
+        <p className="text-xs text-muted-foreground">{t("加载中…")}</p>
       ) : skills.length === 0 ? (
-        <p className="text-sm text-muted-foreground">还没有技能。</p>
+        <p className="text-sm text-muted-foreground">{t("还没有技能。")}</p>
       ) : (
         <ul className="space-y-2">
           {skills.map((skill) => (
@@ -247,11 +249,11 @@ export function SkillSettings() {
                     {skill.name}
                   </span>
                   <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                    {skill.global ? "全局" : "项目"}
+                    {skill.global ? t("全局") : t("项目")}
                   </span>
                   {!skill.writable ? (
                     <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                      只读
+                      {t("只读")}
                     </span>
                   ) : null}
                 </span>
@@ -259,8 +261,8 @@ export function SkillSettings() {
                   <span className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
-                      aria-label={`编辑 ${skill.name}`}
-                      title="编辑"
+                      aria-label={t("编辑 {name}", { name: skill.name })}
+                      title={t("编辑")}
                       onClick={() => {
                         setDraft(draftFrom(skill));
                         setError(null);
@@ -269,12 +271,12 @@ export function SkillSettings() {
                       className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs"
                     >
                       <Pencil className="h-3 w-3" />
-                      编辑
+                      {t("编辑")}
                     </button>
                     <button
                       type="button"
-                      aria-label={`删除 ${skill.name}`}
-                      title="删除"
+                      aria-label={t("删除 {name}", { name: skill.name })}
+                      title={t("删除")}
                       onClick={() => void remove(skill)}
                       className="rounded-md border border-border px-2 py-1 text-xs text-destructive"
                     >
