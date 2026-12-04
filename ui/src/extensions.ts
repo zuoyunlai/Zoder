@@ -29,6 +29,7 @@ export interface ExtensionEntry {
 
 export interface ExtensionList {
   extensions: ExtensionEntry[];
+  available: ExtensionEntry[];
   warnings: string[];
 }
 
@@ -54,4 +55,8 @@ export function extensionKindLabel(kind: ExtensionKind): string {
   if (kind === "mcp") return "MCP";
   if (kind === "builtin") return "内置";
   return "平台";
+}
+
+export function isOfficialExtension(entry: ExtensionEntry): boolean {
+  return entry.extension.bundled === true;
 }

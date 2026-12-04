@@ -25,7 +25,7 @@ import type {
   ScheduledJob,
 } from "../schedules";
 import type { RecipeDefinition, RecipeEntry } from "../recipes";
-import type { ExtensionList } from "../extensions";
+import type { ExtensionList, GooseExtension } from "../extensions";
 import type { SkillEntry, SkillInput } from "../skills";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
@@ -73,6 +73,7 @@ export interface AppState {
   deleteRecipe(id: string): Promise<void>;
   listExtensions(): Promise<ExtensionList>;
   setExtensionEnabled(configKey: string, enabled: boolean): Promise<void>;
+  addExtension(extension: GooseExtension, enabled: boolean): Promise<void>;
   removeExtension(configKey: string): Promise<void>;
   listSkills(): Promise<SkillEntry[]>;
   createSkill(input: SkillInput): Promise<void>;
@@ -576,6 +577,14 @@ function createState(
         throw new Error("当前后端不支持扩展管理");
       }
       await conn.setExtensionEnabled(configKey, enabled);
+    },
+
+    async addExtension(extension, enabled) {
+      const conn = await ensureConnection();
+      if (!conn.addExtension) {
+        throw new Error("当前后端不支持扩展管理");
+      }
+      await conn.addExtension(extension, enabled);
     },
 
     async removeExtension(configKey) {

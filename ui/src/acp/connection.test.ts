@@ -283,6 +283,26 @@ describe("connectAcp", () => {
     await expect(pending).resolves.toMatchObject({ writable: true });
   });
 
+  it("adds an available extension when enabled", async () => {
+    const { connection, socket } = await connect();
+
+    const extension = {
+      type: "platform" as const,
+      name: "todo",
+      display_name: "Todo",
+      bundled: true,
+    };
+    const pending = connection.addExtension?.(extension, true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe("_goose/unstable/config/extensions/add");
+    expect(frame.params).toEqual({ extension, enabled: true });
+
+    socket.respond(frame, {});
+    await pending;
+  });
+
   it("starts a session from a recipe id", async () => {
     const { connection, socket } = await connect();
 

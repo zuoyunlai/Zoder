@@ -17,6 +17,7 @@
 | 0009 | 加载 Claude Code `settings.json` 的 command hooks |
 | 0010 | 配置保存遇到跨设备 rename 失败时回退为复制 |
 | 0011 | 允许定时任务使用中文等非 ASCII 名称 |
+| 0012 | 扩展列表同时返回未配置的官方可用扩展 |
 
 ## 使用
 
@@ -58,6 +59,13 @@ powershell -File scripts/test-goose-patches.ps1
 
 补丁必须保持上游 Apache-2.0 许可与版权声明；不要引入与发行版品牌相关的内容。
 
+## 0012 可用扩展列表
+
+`0012-available-extensions.patch` 在 `config/extensions/list` 响应中新增
+`available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
+分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
+写入配置。
+
 ## 0011 定时任务中文名称
 
 `0011-schedule-unicode-names.patch` 把定时任务的名称校验从
@@ -91,7 +99,9 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
 - `if` 支持常用子集：`Bash(前缀:*)`、`Bash(精确命令)`、含 `*` 的命令 glob，
   以及 `Edit`/`Write` 等文件工具的路径 glob（`*`、`**`，相对路径按任意深度匹配）；
   无法解析或无法判断的规则按“继续运行”处理，避免漏掉拒绝型 hook；
-- `mcp_tool`/`prompt`/`agent` 类型暂不支持，会被忽略；
+- `mcp_tool` 在工具事件（PreToolUse/PostToolUse/Before* /After*）中调用会话已配置的
+  MCP 工具，结果文本按 command stdout 规则解析；没有执行器的生命周期事件会跳过该动作；
+- `prompt`/`agent` 类型暂不支持，会被忽略；
 - 事件名与 goose 相同的（`PreToolUse`、`PostToolUse`、`UserPromptSubmit`、
   `SessionStart`、`SessionEnd`、`Stop` 等）生效，其余事件忽略；
 - 简单 matcher（字母数字、`_`、`-`、`|`、`,`）按 Claude 语义锚定为精确匹配，
@@ -139,7 +149,7 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
 
 规则文件：
 - 用户级：`%APPDATA%\Block\goose\config\command_rules.yaml`
-- 项目级：`<workspace>\.rustcode\command_rules.yaml`
+- 项目级：`<workspace>\.zoder\command_rules.yaml`
 
 项目级规则只能收紧（`prompt`/`forbidden`），不能放行；`allow` 请写在用户级规则。
 

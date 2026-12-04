@@ -1,0 +1,62 @@
+Expose bundled but unconfigured extensions through the config extension list.
+
+The desktop UI needs the full catalog (default plus available extensions) to
+show the same two groups as goose; previously only configured entries were
+returned.
+
+diff --git a/crates/goose-acp-types/src/custom_requests.rs b/crates/goose-acp-types/src/custom_requests.rs
+--- a/crates/goose-acp-types/src/custom_requests.rs
++++ b/crates/goose-acp-types/src/custom_requests.rs
+@@ -578,5 +578,7 @@ pub struct GetConfigExtensionsResponse {
+ pub struct GetConfigExtensionsResponse {
+     pub extensions: Vec<GooseExtensionEntry>,
+     #[serde(default)]
+     pub warnings: Vec<String>,
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub available: Vec<GooseExtensionEntry>,
+ }
+diff --git a/crates/goose/src/acp/server/extensions.rs b/crates/goose/src/acp/server/extensions.rs
+--- a/crates/goose/src/acp/server/extensions.rs
++++ b/crates/goose/src/acp/server/extensions.rs
+@@ -41,22 +41,39 @@ impl AcpConnection {
+     pub(super) async fn on_get_config_extensions(
+         &self,
+     ) -> Result<GetConfigExtensionsResponse, agent_client_protocol::Error> {
+-        let extensions = crate::config::extensions::get_all_extensions()
++        let configured = crate::config::extensions::get_all_extensions()
+             .into_iter()
+             .filter(|ext| {
+                 !crate::agents::platform_extensions::is_hidden_extension(&ext.config.name())
+             })
+             .collect::<Vec<_>>();
++        let configured_names: HashSet<String> = configured
++            .iter()
++            .map(|ext| ext.config.name().to_string())
++            .collect();
+         let warnings = crate::config::extensions::get_warnings();
+-        let extensions = extensions
++        let extensions = configured
+             .into_iter()
+             .map(config_entry_to_goose_entry)
+             .collect::<Result<Vec<_>, _>>()?
+             .into_iter()
+             .flatten()
+             .collect::<Vec<_>>();
++        let available = crate::config::extensions::get_available_extensions()
++            .into_iter()
++            .filter(|config| !configured_names.contains(&config.name()))
++            .filter_map(|config| {
++                config_entry_to_goose_entry(ExtensionEntry {
++                    enabled: false,
++                    config,
++                })
++                .ok()
++                .flatten()
++            })
++            .collect();
+         Ok(GetConfigExtensionsResponse {
+             extensions,
+             warnings,
++            available,
+         })
+     }

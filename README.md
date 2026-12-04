@@ -39,7 +39,7 @@ Tauri 构建要求内置智能体后端二进制 `apps/desktop/src-tauri/binarie
 powershell -File scripts/build-goose.ps1
 ```
 
-脚本会把内置智能体后端源码（`.build/goose`）重置到 tag `v1.61.1`、应用 `patches/goose/*.patch`、用精简 features（`acp-http,rustls-tls,system-keyring,bundled-mcp`）构建，并原子替换 sidecar 二进制。不要提交 `.build/`。
+脚本会把内置智能体后端源码（`.build/goose`）重置到 tag `v1.61.1`、应用 `patches/goose/*.patch`、用 features（`acp-http,rustls-tls,system-keyring,bundled-mcp,scheduler,tree-sitter,platform-apps,chat-recall,code-mode`）构建，并原子替换 sidecar 二进制。不要提交 `.build/`。
 
 ## 国产 provider 预置
 
@@ -96,10 +96,11 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 
 ### 扩展
 
-“设置” → “扩展” 列出内置后端已配置的工具扩展：
+“设置” → “扩展” 按 goose 官方目录展示扩展：
 
-- 显示扩展类型（平台 / 内置 / MCP）、描述和启用状态；
-- 可启用、停用并移除持久化的扩展，修改在新会话或重启后生效；
+- “默认扩展”是已启用的官方扩展，“可用扩展”是尚未启用的官方扩展，二者都只能启用或停用；
+- 自行添加的扩展单独列出，可启用、停用或移除；
+- 启用可用扩展会写入 goose 配置，修改在新会话或重启后生效；
 - 加载扩展配置时的警告会显示在该页。
 
 ### 能力画像与降级

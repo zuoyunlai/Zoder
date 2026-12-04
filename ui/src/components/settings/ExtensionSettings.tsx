@@ -4,6 +4,7 @@ import { useAppStore } from "../../state/store";
 import {
   extensionKindLabel,
   extensionName,
+  isOfficialExtension,
   type ExtensionEntry,
 } from "../../extensions";
 
@@ -11,12 +12,18 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function entryKey(entry: ExtensionEntry, index: number): string {
+  return entry.configKey ?? `${entry.extension.type}-${extensionName(entry.extension)}-${index}`;
+}
+
 export function ExtensionSettings() {
   const listExtensions = useAppStore((state) => state.listExtensions);
   const setExtensionEnabled = useAppStore((state) => state.setExtensionEnabled);
+  const addExtension = useAppStore((state) => state.addExtension);
   const removeExtension = useAppStore((state) => state.removeExtension);
 
   const [entries, setEntries] = useState<ExtensionEntry[]>([]);
+  const [available, setAvailable] = useState<ExtensionEntry[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,6 +35,7 @@ export function ExtensionSettings() {
     try {
       const result = await listExtensions();
       setEntries(result.extensions);
+      setAvailable(result.available);
       setWarnings(result.warnings);
       setError(null);
     } catch (loadError) {
@@ -41,13 +49,23 @@ export function ExtensionSettings() {
     void refresh();
   }, []);
 
-  async function toggle(entry: ExtensionEntry, enabled: boolean) {
-    if (!entry.configKey) return;
-    setBusyKey(entry.configKey);
+  async function toggle(
+    entry: ExtensionEntry,
+    fromAvailable: boolean,
+    enabled: boolean,
+  ) {
+    const key = entryKey(entry, -1);
+    setBusyKey(key);
     setError(null);
     setMessage(null);
     try {
-      await setExtensionEnabled(entry.configKey, enabled);
+      if (fromAvailable) {
+        if (enabled) {
+          await addExtension(entry.extension, true);
+        }
+      } else if (entry.configKey) {
+        await setExtensionEnabled(entry.configKey, enabled);
+      }
       await refresh();
     } catch (toggleError) {
       setError(errorMessage(toggleError));
@@ -70,6 +88,70 @@ export function ExtensionSettings() {
     }
   }
 
+  const officialEnabled = entries.filter(
+    (entry) => isOfficialExtension(entry) && entry.enabled,
+  );
+  const officialDisabled = entries.filter(
+    (entry) => isOfficialExtension(entry) && !entry.enabled,
+  );
+  const availableEntries = [
+    ...officialDisabled.map((entry) => ({ entry, fromAvailable: false })),
+    ...available.map((entry) => ({ entry, fromAvailable: true })),
+  ];
+  const userAdded = entries.filter((entry) => !isOfficialExtension(entry));
+
+  function renderEntry(
+    entry: ExtensionEntry,
+    index: number,
+    options: { fromAvailable: boolean; deletable: boolean },
+  ) {
+    const name = extensionName(entry.extension);
+    const key = entryKey(entry, index);
+    return (
+      <li
+        key={key}
+        className="flex items-start justify-between gap-3 rounded-lg border border-border px-3 py-2.5"
+      >
+        <label className="flex min-w-0 items-start gap-2">
+          <input
+            type="checkbox"
+            aria-label={`启用 ${name}`}
+            checked={entry.enabled}
+            disabled={busyKey === key}
+            onChange={(event) =>
+              void toggle(entry, options.fromAvailable, event.target.checked)
+            }
+            className="mt-0.5"
+          />
+          <span className="min-w-0">
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="truncate text-sm font-medium">{name}</span>
+              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                {extensionKindLabel(entry.extension.type)}
+              </span>
+            </span>
+            {entry.extension.description ? (
+              <span className="mt-0.5 block text-xs text-muted-foreground">
+                {entry.extension.description}
+              </span>
+            ) : null}
+          </span>
+        </label>
+        {options.deletable && entry.configKey ? (
+          <button
+            type="button"
+            aria-label={`移除 ${name}`}
+            title="移除"
+            onClick={() => void remove(entry)}
+            className="shrink-0 rounded-md border border-border px-2 py-1 text-xs text-destructive"
+          >
+            <Trash2 className="h-3 w-3" />
+          </button>
+        ) : null}
+      </li>
+    );
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-2">
@@ -79,7 +161,7 @@ export function ExtensionSettings() {
             扩展
           </h3>
           <p className="mt-1 text-xs text-muted-foreground">
-            内置后端加载的工具扩展；关闭后新会话不再启用，重启应用完全生效。
+            官方扩展只能启用或停用；自行添加的扩展可以移除。
           </p>
         </div>
         <button
@@ -107,60 +189,60 @@ export function ExtensionSettings() {
 
       {loading ? (
         <p className="text-xs text-muted-foreground">加载中…</p>
-      ) : entries.length === 0 ? (
-        <p className="text-sm text-muted-foreground">还没有配置扩展。</p>
       ) : (
-        <ul className="space-y-2">
-          {entries.map((entry, index) => {
-            const name = extensionName(entry.extension);
-            const key = entry.configKey ?? `${entry.extension.type}-${index}`;
-            return (
-              <li
-                key={key}
-                className="flex items-start justify-between gap-3 rounded-lg border border-border px-3 py-2.5"
-              >
-                <label className="flex min-w-0 items-start gap-2">
-                  <input
-                    type="checkbox"
-                    aria-label={`启用 ${name}`}
-                    checked={entry.enabled}
-                    disabled={!entry.configKey || busyKey === entry.configKey}
-                    onChange={(event) =>
-                      void toggle(entry, event.target.checked)
-                    }
-                    className="mt-0.5"
-                  />
-                  <span className="min-w-0">
-                    <span className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-sm font-medium">
-                        {name}
-                      </span>
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                        {extensionKindLabel(entry.extension.type)}
-                      </span>
-                    </span>
-                    {entry.extension.description ? (
-                      <span className="mt-0.5 block text-xs text-muted-foreground">
-                        {entry.extension.description}
-                      </span>
-                    ) : null}
-                  </span>
-                </label>
-                {entry.configKey ? (
-                  <button
-                    type="button"
-                    aria-label={`移除 ${name}`}
-                    title="移除"
-                    onClick={() => void remove(entry)}
-                    className="shrink-0 rounded-md border border-border px-2 py-1 text-xs text-destructive"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
+        <div className="space-y-5">
+          <section>
+            <h4 className="mb-2 text-xs font-medium text-muted-foreground">
+              默认扩展（{officialEnabled.length}）
+            </h4>
+            {officialEnabled.length ? (
+              <ul className="space-y-2">
+                {officialEnabled.map((entry, index) =>
+                  renderEntry(entry, index, {
+                    fromAvailable: false,
+                    deletable: false,
+                  }),
+                )}
+              </ul>
+            ) : (
+              <p className="text-xs text-muted-foreground">没有已启用的默认扩展。</p>
+            )}
+          </section>
+
+          <section>
+            <h4 className="mb-2 text-xs font-medium text-muted-foreground">
+              可用扩展（{availableEntries.length}）
+            </h4>
+            {availableEntries.length ? (
+              <ul className="space-y-2">
+                {availableEntries.map(({ entry, fromAvailable }, index) =>
+                  renderEntry(entry, index, {
+                    fromAvailable,
+                    deletable: false,
+                  }),
+                )}
+              </ul>
+            ) : (
+              <p className="text-xs text-muted-foreground">没有可用的扩展。</p>
+            )}
+          </section>
+
+          {userAdded.length ? (
+            <section>
+              <h4 className="mb-2 text-xs font-medium text-muted-foreground">
+                自行添加（{userAdded.length}）
+              </h4>
+              <ul className="space-y-2">
+                {userAdded.map((entry, index) =>
+                  renderEntry(entry, index, {
+                    fromAvailable: false,
+                    deletable: true,
+                  }),
+                )}
+              </ul>
+            </section>
+          ) : null}
+        </div>
       )}
 
       {error ? (

@@ -18,7 +18,7 @@ import {
   type RecipeDefinition,
   type RecipeEntry,
 } from "../recipes";
-import type { ExtensionList } from "../extensions";
+import type { ExtensionList, GooseExtension } from "../extensions";
 import type { SkillEntry, SkillInput } from "../skills";
 
 export interface ConnectOptions {
@@ -71,6 +71,10 @@ export interface AcpConnection {
   listExtensions?: () => Promise<ExtensionList>;
   setExtensionEnabled?: (
     configKey: string,
+    enabled: boolean,
+  ) => Promise<unknown>;
+  addExtension?: (
+    extension: GooseExtension,
     enabled: boolean,
   ) => Promise<unknown>;
   removeExtension?: (configKey: string) => Promise<unknown>;
@@ -271,12 +275,18 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       >("_goose/unstable/config/extensions/list", {});
       return {
         extensions: response.extensions ?? [],
+        available: response.available ?? [],
         warnings: response.warnings ?? [],
       };
     },
     setExtensionEnabled: (configKey, enabled) =>
       conn.request("_goose/unstable/config/extensions/set-enabled", {
         configKey,
+        enabled,
+      }),
+    addExtension: (extension, enabled) =>
+      conn.request("_goose/unstable/config/extensions/add", {
+        extension,
         enabled,
       }),
     removeExtension: (configKey) =>
