@@ -261,4 +261,98 @@ mod tests {
         assert_eq!(parse_pid_file("nope\n"), None);
         assert_eq!(parse_pid_file(""), None);
     }
+
+    #[cfg(windows)]
+    use std::fs;
+    #[cfg(windows)]
+    use std::process::{Child, Command, Stdio};
+
+    #[cfg(windows)]
+    fn temp_dir(name: &str) -> PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("rustcode-platform-{name}-{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[cfg(windows)]
+    fn system32(name: &str) -> PathBuf {
+        PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string()))
+            .join("System32")
+            .join(name)
+    }
+
+    #[cfg(windows)]
+    struct KillOnDrop(Child);
+
+    #[cfg(windows)]
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[cfg(windows)]
+    fn spawn_ping() -> KillOnDrop {
+        let child = Command::new(system32("ping.exe"))
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        KillOnDrop(child)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn records_and_clears_sidecar_pid() {
+        let dir = temp_dir("record");
+        let pid_file = dir.join("goose-sidecar.pid");
+        let child = spawn_ping();
+        let expected = system32("ping.exe");
+
+        record_sidecar_pid(&pid_file, &child.0, &expected).unwrap();
+        let contents = fs::read_to_string(&pid_file).unwrap();
+        assert!(contents.starts_with(&child.0.id().to_string()));
+
+        clear_sidecar_pid(&pid_file);
+        assert!(!pid_file.exists());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn kills_a_matching_stale_sidecar() {
+        let dir = temp_dir("kill");
+        let pid_file = dir.join("goose-sidecar.pid");
+        let mut child = spawn_ping();
+        let expected = system32("ping.exe");
+
+        record_sidecar_pid(&pid_file, &child.0, &expected).unwrap();
+        kill_stale_sidecar(&pid_file).unwrap();
+
+        assert!(child.0.try_wait().unwrap().is_some());
+        assert!(!pid_file.exists());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn leaves_non_matching_processes_alone() {
+        let dir = temp_dir("skip");
+        let pid_file = dir.join("goose-sidecar.pid");
+        let mut child = spawn_ping();
+        let expected = system32("notepad.exe");
+
+        record_sidecar_pid(&pid_file, &child.0, &expected).unwrap();
+        kill_stale_sidecar(&pid_file).unwrap();
+
+        assert!(child.0.try_wait().unwrap().is_none());
+        assert!(!pid_file.exists());
+        fs::remove_dir_all(dir).ok();
+    }
 }
