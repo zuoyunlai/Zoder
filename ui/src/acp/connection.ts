@@ -36,6 +36,10 @@ export interface AcpConnection {
   ): Promise<SetSessionConfigOptionResponse>;
   deleteSession?: (sessionId: string) => Promise<unknown>;
   renameSession?: (sessionId: string, title: string) => Promise<unknown>;
+  exportSession?: (
+    sessionId: string,
+    format: "markdown" | "json",
+  ) => Promise<string>;
   onSessionUpdate(handler: (notification: SessionNotification) => void): void;
   onCustomNotification?(handler: (params: unknown) => void): void;
   onPermissionRequest(handler: (request: unknown) => Promise<unknown>): void;
@@ -147,6 +151,13 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     deleteSession: (sessionId) => conn.deleteSession({ sessionId }),
     renameSession: (sessionId, title) =>
       conn.request("_goose/unstable/session/rename", { sessionId, title }),
+    exportSession: async (sessionId, format) => {
+      const response = await conn.request<{ data: string }, Record<string, unknown>>(
+        "_goose/unstable/session/export",
+        { sessionId, format },
+      );
+      return response.data;
+    },
     onSessionUpdate: (handler) => {
       updateHandler = handler;
     },

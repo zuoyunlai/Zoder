@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import {
   ChevronRight,
+  Download,
   Folder,
   FolderPlus,
   MessageSquare,
@@ -23,6 +24,7 @@ export interface SessionListProps {
   onNewSession: (project: Project) => void;
   onRename: (session: SessionInfo) => void;
   onDelete: (session: SessionInfo) => void;
+  onExport: (session: SessionInfo) => void;
   onNewProject: () => void;
   canCreateProject?: boolean;
 }
@@ -57,6 +59,7 @@ export function SessionList({
   onNewSession,
   onRename,
   onDelete,
+  onExport,
   onNewProject,
   canCreateProject = true,
 }: SessionListProps) {
@@ -246,6 +249,15 @@ export function SessionList({
                               </span>
                             </button>
                             <span className="flex shrink-0 items-center gap-1 pr-2">
+                              <button
+                                type="button"
+                                aria-label={`导出 ${title}`}
+                                title="导出为 Markdown"
+                                onClick={() => onExport(session)}
+                                className="rounded p-1 text-muted-foreground hover:text-foreground"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                              </button>
                               <button
                                 type="button"
                                 aria-label={`重命名 ${title}`}

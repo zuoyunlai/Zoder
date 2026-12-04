@@ -112,6 +112,7 @@ export default function App() {
   const openSession = useAppStore((state) => state.openSession);
   const renameSession = useAppStore((state) => state.renameSession);
   const deleteSession = useAppStore((state) => state.deleteSession);
+  const exportSession = useAppStore((state) => state.exportSession);
   const setWorkspace = useAppStore((state) => state.setWorkspace);
   const send = useAppStore((state) => state.send);
   const cancel = useAppStore((state) => state.cancel);
@@ -282,6 +283,43 @@ export default function App() {
     await deleteSession(session.sessionId);
   }
 
+  async function handleExport(session: SessionInfo) {
+    let data: string;
+    try {
+      data = await exportSession(session.sessionId, "markdown");
+    } catch (error) {
+      useAppStore.setState({
+        error: `读取会话导出失败：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      });
+      return;
+    }
+
+    const title = session.title ?? session.sessionId;
+    const safe =
+      title
+        .replace(/[\\/:*?"<>|\s]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "session";
+    const relative = `${safe}-${session.sessionId}.md`;
+    try {
+      await invoke("write_workspace_file", {
+        workspace,
+        relative,
+        content: data,
+      });
+    } catch (error) {
+      useAppStore.setState({
+        error: `写入导出文件失败：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      });
+      return;
+    }
+    setSelectedFile(relative);
+    setRightOpen(true);
+  }
+
   const leftPanel = (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
@@ -308,6 +346,7 @@ export default function App() {
         onNewSession={(project) => void startSessionInProject(project)}
         onRename={(session) => setRenameTarget(session)}
         onDelete={(session) => void confirmDelete(session)}
+        onExport={(session) => void handleExport(session)}
         onNewProject={() => setNewProjectOpen(true)}
         canCreateProject={isTauri()}
       />

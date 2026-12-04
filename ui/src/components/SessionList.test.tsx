@@ -23,6 +23,7 @@ function renderList(overrides: Partial<ComponentProps<typeof SessionList>> = {})
     onNewSession: () => {},
     onRename: () => {},
     onDelete: () => {},
+    onExport: () => {},
     onNewProject: () => {},
     ...overrides,
   };
@@ -91,7 +92,11 @@ describe("SessionList", () => {
   it("offers rename and delete actions", () => {
     const onRename = vi.fn();
     const onDelete = vi.fn();
-    renderList({ onRename, onDelete });
+    const onExport = vi.fn();
+    renderList({ onRename, onDelete, onExport });
+
+    fireEvent.click(screen.getByRole("button", { name: "导出 Alpha" }));
+    expect(onExport).toHaveBeenCalledWith(sessions[0]);
 
     fireEvent.click(screen.getByRole("button", { name: "重命名 Alpha" }));
     expect(onRename).toHaveBeenCalledWith(sessions[0]);

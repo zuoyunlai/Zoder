@@ -132,8 +132,57 @@ pub fn read_text_file(root: &Path, relative: &str) -> io::Result<String> {
     })
 }
 
+fn resolve_for_write(root: &Path, relative: &str) -> io::Result<PathBuf> {
+    let root = root.canonicalize()?;
+    if !root.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "工作区不是目录",
+        ));
+    }
+    if relative.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "路径为空"));
+    }
+    if relative.starts_with('/') || relative.starts_with('\\') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "路径必须位于工作区内",
+        ));
+    }
+
+    let path = Path::new(relative);
+    if path.is_absolute()
+        || path
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "路径必须位于工作区内",
+        ));
+    }
+
+    let Some(file_name) = path.file_name() else {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "路径为空"));
+    };
+    let parent = path.parent().unwrap_or(Path::new(""));
+    let parent = if parent.as_os_str().is_empty() {
+        root.clone()
+    } else {
+        resolve_within(&root, &parent.to_string_lossy())?
+    };
+    let target = parent.join(file_name);
+    if !target.starts_with(&root) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "路径必须位于工作区内",
+        ));
+    }
+    Ok(target)
+}
+
 fn write_text_file(root: &Path, relative: &str, content: &str) -> io::Result<()> {
-    let path = resolve_within(root, relative)?;
+    let path = resolve_for_write(root, relative)?;
     if path.is_dir() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "目标是目录"));
     }
@@ -256,6 +305,17 @@ mod tests {
         assert_eq!(
             fs::read_to_string(root.join("README.md")).unwrap(),
             "updated"
+        );
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn creates_a_new_file() {
+        let root = temp_workspace();
+        write_text_file(&root, "new.txt", "created").unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("new.txt")).unwrap(),
+            "created"
         );
         fs::remove_dir_all(root).ok();
     }

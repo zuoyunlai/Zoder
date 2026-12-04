@@ -45,6 +45,7 @@ export interface AppState {
   openSession(id: string): Promise<void>;
   renameSession(id: string, title: string): Promise<void>;
   deleteSession(id: string): Promise<void>;
+  exportSession(id: string, format: "markdown" | "json"): Promise<string>;
   setWorkspace(path: string): Promise<void>;
   send(text: string): Promise<void>;
   cancel(): Promise<void>;
@@ -355,6 +356,19 @@ function createState(
         }
       } catch (error) {
         set({ error: errorMessage(error) });
+      }
+    },
+
+    async exportSession(id, format) {
+      const conn = await ensureConnection();
+      if (!conn.exportSession) {
+        throw new Error("当前后端不支持导出会话");
+      }
+      try {
+        return await conn.exportSession(id, format);
+      } catch (error) {
+        set({ error: errorMessage(error) });
+        throw error;
       }
     },
 
