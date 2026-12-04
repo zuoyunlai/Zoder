@@ -1,23 +1,36 @@
 import { useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { PROVIDERS, providerByShortName } from "../providers";
 
 export interface SettingsDialogProps {
   open: boolean;
   onClose: () => void;
 }
 
+function capabilityLabel(value: boolean, supported: string): string {
+  return value ? supported : "待验证";
+}
+
 export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
+  const [provider, setProvider] = useState(PROVIDERS[0].shortName);
   const [key, setKey] = useState("");
-  const [configured, setConfigured] = useState(false);
+  const [configured, setConfigured] = useState<Record<string, boolean>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [pairingLink, setPairingLink] = useState("");
 
+  const profile = providerByShortName(provider);
+  const isConfigured = configured[provider] ?? false;
+
   useEffect(() => {
     if (!open || !isTauri()) return;
-    void invoke<boolean>("has_deepseek_key")
-      .then(setConfigured)
-      .catch(() => setConfigured(false));
-  }, [open]);
+    void invoke<boolean>("has_provider_key", { provider })
+      .then((value) =>
+        setConfigured((previous) => ({ ...previous, [provider]: value })),
+      )
+      .catch(() =>
+        setConfigured((previous) => ({ ...previous, [provider]: false })),
+      );
+  }, [open, provider]);
 
   if (!open) return null;
 
@@ -25,8 +38,8 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
     const value = key.trim();
     if (!value) return;
     try {
-      await invoke("set_deepseek_key", { key: value });
-      setConfigured(true);
+      await invoke("set_provider_key", { provider, key: value });
+      setConfigured((previous) => ({ ...previous, [provider]: true }));
       setKey("");
       setMessage("已保存，重启应用后生效");
     } catch (error) {
@@ -48,14 +61,68 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
 
         {isTauri() ? (
           <>
+            <label
+              htmlFor="provider-select"
+              className="mt-4 block text-sm font-medium"
+            >
+              Provider
+            </label>
+            <select
+              id="provider-select"
+              value={provider}
+              onChange={(event) => {
+                setProvider(event.target.value);
+                setKey("");
+                setMessage(null);
+              }}
+              className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
+            >
+              {PROVIDERS.map((item) => (
+                <option key={item.shortName} value={item.shortName}>
+                  {item.displayName}
+                </option>
+              ))}
+            </select>
+
             <p className="mt-2 text-sm text-muted-foreground">
-              DeepSeek API Key：{configured ? "已配置" : "未配置"}
+              {profile?.displayName}：
+              {isConfigured ? "已配置" : "未配置"}
             </p>
-            <label htmlFor="deepseek-key" className="mt-4 block text-sm font-medium">
+
+            {profile ? (
+              <div className="mt-2 flex flex-wrap gap-2 text-xs text-muted-foreground">
+                <span>
+                  原生工具：
+                  {capabilityLabel(profile.capabilities.nativeTools, "支持")}
+                </span>
+                <span>
+                  并行工具：
+                  {capabilityLabel(profile.capabilities.parallelTools, "支持")}
+                </span>
+                <span>
+                  思考内容：
+                  {capabilityLabel(profile.capabilities.thinking, "支持")}
+                </span>
+                <span>
+                  严格 JSON：
+                  {capabilityLabel(profile.capabilities.strictJson, "支持")}
+                </span>
+              </div>
+            ) : null}
+            {profile ? (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {profile.note}
+              </p>
+            ) : null}
+
+            <label
+              htmlFor="provider-key"
+              className="mt-4 block text-sm font-medium"
+            >
               API Key
             </label>
             <input
-              id="deepseek-key"
+              id="provider-key"
               type="password"
               value={key}
               onChange={(event) => setKey(event.target.value)}
