@@ -149,6 +149,21 @@ describe("ModelSettings", () => {
     );
   });
 
+  it("clears a configured provider key", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<ModelSettings />);
+    await screen.findByText("DeepSeek");
+    fireEvent.click(screen.getByRole("button", { name: "编辑 DeepSeek" }));
+    fireEvent.click(screen.getByRole("button", { name: "清除密钥" }));
+
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("clear_model_provider_key", {
+        id: "rustcode-deepseek",
+      }),
+    );
+    confirm.mockRestore();
+  });
+
   it("deletes a custom provider after confirmation", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<ModelSettings />);

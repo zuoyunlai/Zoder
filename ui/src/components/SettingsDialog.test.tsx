@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
@@ -9,16 +9,10 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import { SettingsDialog } from "./SettingsDialog";
 
-describe("SettingsDialog provider keys", () => {
+describe("SettingsDialog", () => {
   beforeEach(() => {
     invoke.mockReset();
-    invoke.mockImplementation((command: string, args?: { provider?: string }) => {
-      if (command === "has_provider_key") {
-        return Promise.resolve(args?.provider === "deepseek");
-      }
-      if (command === "list_provider_models") {
-        return Promise.resolve([]);
-      }
+    invoke.mockImplementation((command: string) => {
       if (command === "list_model_providers") {
         return Promise.resolve([]);
       }
@@ -28,62 +22,16 @@ describe("SettingsDialog provider keys", () => {
 
   afterEach(cleanup);
 
-  it("shows configured state and saves the selected provider's key", async () => {
+  it("opens on the model providers section", async () => {
     render(<SettingsDialog open onClose={() => {}} />);
 
-    await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("has_provider_key", {
-        provider: "deepseek",
-      }),
-    );
-    expect(await screen.findByText(/已配置/)).toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText("Provider"), {
-      target: { value: "qwen" },
-    });
-    await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("has_provider_key", {
-        provider: "qwen",
-      }),
-    );
-
-    fireEvent.change(screen.getByLabelText("API Key"), {
-      target: { value: "sk-qwen" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "保存" }));
-
-    await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("set_provider_key", {
-        provider: "qwen",
-        key: "sk-qwen",
-      }),
-    );
-    expect(screen.getByLabelText("API Key")).toHaveValue("");
-  });
-
-  it("clears a configured provider key", async () => {
-    render(<SettingsDialog open onClose={() => {}} />);
-
-    const clear = await screen.findByRole("button", {
-      name: "清除 DeepSeek 的 Key",
-    });
-    fireEvent.click(clear);
-
-    await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("clear_provider_key", {
-        provider: "deepseek",
-      }),
-    );
-    await waitFor(() =>
-      expect(screen.queryByText("已配置")).not.toBeInTheDocument(),
-    );
+    expect(await screen.findByText("模型供应商")).toBeInTheDocument();
   });
 
   it("switches between settings sections", async () => {
     render(<SettingsDialog open onClose={() => {}} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "模型" }));
-    expect(screen.getByText("模型供应商")).toBeInTheDocument();
+    expect(await screen.findByText("模型供应商")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "MCP 服务器" }));
     expect(

@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { Cpu, Info, KeyRound, Palette, Server, Smartphone, X } from "lucide-react";
-import { AccountSettings } from "./settings/AccountSettings";
+import { Cpu, Info, Palette, Server, Smartphone, X } from "lucide-react";
 import { McpSettings } from "./settings/McpSettings";
 import { ModelSettings } from "./settings/ModelSettings";
 import { PairingSettings } from "./settings/PairingSettings";
@@ -11,10 +10,9 @@ export interface SettingsDialogProps {
   onClose: () => void;
 }
 
-type Section = "account" | "models" | "mcp" | "theme" | "pairing" | "about";
+type Section = "models" | "mcp" | "theme" | "pairing" | "about";
 
 const SECTIONS = [
-  { id: "account", label: "账号与密钥", icon: KeyRound },
   { id: "models", label: "模型", icon: Cpu },
   { id: "mcp", label: "MCP 服务器", icon: Server },
   { id: "theme", label: "主题", icon: Palette },
@@ -23,10 +21,10 @@ const SECTIONS = [
 ] as const;
 
 export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
-  const [section, setSection] = useState<Section>("account");
+  const [section, setSection] = useState<Section>("models");
 
   useEffect(() => {
-    if (open) setSection("account");
+    if (open) setSection("models");
   }, [open]);
 
   if (!open) return null;
@@ -84,7 +82,6 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
             </button>
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto p-5">
-            {section === "account" ? <AccountSettings /> : null}
             {section === "models" ? <ModelSettings /> : null}
             {section === "mcp" ? <McpSettings /> : null}
             {section === "theme" ? <ThemeSettings /> : null}

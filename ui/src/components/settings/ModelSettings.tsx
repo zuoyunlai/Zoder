@@ -227,8 +227,24 @@ export function ModelSettings() {
     }
   }
 
-  async function remove(provider: ProviderSummary) {
-    if (!window.confirm(`删除模型供应商“${provider.displayName}”？`)) return;
+  async function clearKey() {
+    if (!editing?.originalId) return;
+    if (!window.confirm("清除该供应商的 API 密钥？")) return;
+    try {
+      await invoke("clear_model_provider_key", { id: editing.originalId });
+      setEditing((previous) =>
+        previous ? { ...previous, hasKey: false } : previous,
+      );
+      setMessage("密钥已清除，重启应用后生效");
+      await load();
+    } catch (clearError) {
+      setError(
+        clearError instanceof Error ? clearError.message : String(clearError),
+      );
+    }
+  }
+
+  async function remove(provider: ProviderSummary) {    if (!window.confirm(`删除模型供应商“${provider.displayName}”？`)) return;
     try {
       await invoke("delete_model_provider", { id: provider.id });
       await load();
@@ -281,18 +297,30 @@ export function ModelSettings() {
           <label htmlFor="provider-api-key" className="text-sm font-medium">
             API 密钥
           </label>
-          <input
-            id="provider-api-key"
-            type="password"
-            value={keyInput}
-            onChange={(event) => setKeyInput(event.target.value)}
-            placeholder={
-              hasKey
-                ? "已配置，留空保持不变"
-                : `未配置（环境变量 ${draft.apiKeyEnv || "..."}）`
-            }
-            className="mt-1 w-full rounded-md border border-input bg-background p-2 font-mono text-sm"
-          />
+          <div className="mt-1 flex gap-2">
+            <input
+              id="provider-api-key"
+              type="password"
+              value={keyInput}
+              onChange={(event) => setKeyInput(event.target.value)}
+              placeholder={
+                hasKey
+                  ? "已配置，留空保持不变"
+                  : `未配置（环境变量 ${draft.apiKeyEnv || "..."}）`
+              }
+              className="w-full rounded-md border border-input bg-background p-2 font-mono text-sm"
+            />
+            {hasKey ? (
+              <button
+                type="button"
+                aria-label="清除密钥"
+                onClick={() => void clearKey()}
+                className="shrink-0 rounded-md border border-border px-3 py-1.5 text-sm text-destructive"
+              >
+                清除密钥
+              </button>
+            ) : null}
+          </div>
           <p className="mt-1 text-xs text-muted-foreground">
             密钥写入 Windows 凭据管理器；重启应用后注入环境变量。
           </p>
