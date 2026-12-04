@@ -4,6 +4,7 @@ import { ThemeSettings } from "./settings/ThemeSettings";
 
 describe("ThemeSettings", () => {
   beforeEach(() => {
+    localStorage.clear();
     document.documentElement.removeAttribute("style");
     document.documentElement.classList.remove("dark");
     document.body.removeAttribute("style");
@@ -43,5 +44,34 @@ describe("ThemeSettings", () => {
       document.documentElement.style.getPropertyValue("--primary"),
     ).toBe("oklch(0.62 0.19 260)");
     expect(screen.getByText("已应用：Ocean")).toBeInTheDocument();
+  });
+
+  it("switches appearance mode", () => {
+    render(<ThemeSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "深色" }));
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "浅色" }));
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+  });
+
+  it("applies dark variables when dark mode is selected", () => {
+    render(<ThemeSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "深色" }));
+    fireEvent.change(screen.getByLabelText("主题 JSON"), {
+      target: {
+        value: JSON.stringify({
+          name: "Night",
+          cssVars: { dark: { "--primary": "oklch(0.3 0.1 260)" } },
+        }),
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+
+    expect(
+      document.documentElement.style.getPropertyValue("--primary"),
+    ).toBe("oklch(0.3 0.1 260)");
   });
 });

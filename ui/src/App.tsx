@@ -27,7 +27,7 @@ import {
   saveProjects,
   type Project,
 } from "./projects";
-import { restoreTheme } from "./theme/restore";
+import { applyThemeMode, loadThemeMode } from "./theme/mode";
 import type { DirEntry } from "./workspace";
 import { normalizeWorkspacePath, workspaceName } from "./workspace";
 import { useAppStore } from "./state/store";
@@ -179,9 +179,16 @@ export default function App() {
   const activeProject = projectForPath(projects, workspace);
 
   useEffect(() => {
-    restoreTheme(
-      document.documentElement.classList.contains("dark") ? "dark" : "light",
-    );
+    applyThemeMode(loadThemeMode());
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const handler = () => {
+      if (loadThemeMode() === "system") {
+        applyThemeMode("system");
+      }
+    };
+    media.addEventListener("change", handler);
+    return () => media.removeEventListener("change", handler);
   }, []);
 
   useEffect(() => {
