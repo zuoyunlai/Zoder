@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io;
+use std::io::{self, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -97,9 +97,21 @@ pub fn spawn_goose(
     token: &str,
     keys: &[(&str, String)],
 ) -> io::Result<Child> {
-    let stderr = File::create(sidecar_log_path(home))
-        .map(Stdio::from)
-        .unwrap_or_else(|_| Stdio::null());
+    let stderr = match File::options()
+        .create(true)
+        .append(true)
+        .open(sidecar_log_path(home))
+    {
+        Ok(mut file) => {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_secs())
+                .unwrap_or(0);
+            let _ = writeln!(file, "\n--- sidecar start ts={stamp} port={port} ---");
+            Stdio::from(file)
+        }
+        Err(_) => Stdio::null(),
+    };
 
     let mut command = Command::new(resolve_goose_binary());
     command
@@ -284,7 +296,9 @@ fn write_capabilities(path: &Path) -> io::Result<()> {
     };
     let defaults: serde_json::Value =
         serde_json::from_str(CAPABILITIES_JSON).expect("capability defaults are valid JSON");
-    let Some(existing_models) = existing.get_mut("models").and_then(|value| value.as_object_mut())
+    let Some(existing_models) = existing
+        .get_mut("models")
+        .and_then(|value| value.as_object_mut())
     else {
         return Ok(());
     };
@@ -336,7 +350,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(capabilities["models"]["qwen-max"]["strict_arguments"], true);
-        assert_eq!(capabilities["models"]["qwen-max"]["one_tool_per_turn"], true);
+        assert_eq!(
+            capabilities["models"]["qwen-max"]["one_tool_per_turn"],
+            true
+        );
         assert_eq!(
             capabilities["models"]["deepseek-chat"]["strict_arguments"],
             true
@@ -417,10 +434,7 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(merged["models"]["MiniMax-M4"]["strict_arguments"], false);
         assert_eq!(merged["models"]["MiniMax-M3"]["strict_arguments"], true);
-        assert_eq!(
-            merged["models"]["deepseek-chat"]["strict_arguments"],
-            true
-        );
+        assert_eq!(merged["models"]["deepseek-chat"]["strict_arguments"], true);
 
         fs::remove_dir_all(root).ok();
     }
