@@ -12,7 +12,12 @@ import { connectAcp } from "../acp/connection";
 import { applyUpdate, type TranscriptItem } from "../acp/transcript";
 import { resolveBootstrap, type Bootstrap } from "../bootstrap";
 import { loadMcpServers, toAcpMcpServers } from "../mcp";
-import { loadLastProvider, saveLastProvider } from "../providers";
+import {
+  loadLastModel,
+  loadLastProvider,
+  saveLastModel,
+  saveLastProvider,
+} from "../providers";
 import { loadWorkspace, saveWorkspace } from "../workspace";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
@@ -116,6 +121,39 @@ function withConfigValue(
     (option as { id?: string }).id === configId
       ? { ...option, currentValue: value }
       : option,
+  );
+}
+
+interface ConfigOptionView {
+  currentValue?: string;
+  options?: Array<{ value: string }>;
+}
+
+function findConfigOption(
+  configOptions: unknown,
+  configId: string,
+): ConfigOptionView | undefined {
+  if (!Array.isArray(configOptions)) return undefined;
+  return configOptions.find(
+    (option) =>
+      typeof option === "object" &&
+      option !== null &&
+      (option as { id?: string }).id === configId,
+  ) as ConfigOptionView | undefined;
+}
+
+function configValue(
+  configOptions: unknown,
+  configId: string,
+): string | undefined {
+  return findConfigOption(configOptions, configId)?.currentValue;
+}
+
+function modelAvailable(configOptions: unknown, modelId: string): boolean {
+  return (
+    findConfigOption(configOptions, "model")?.options?.some(
+      (option) => option.value === modelId,
+    ) ?? false
   );
 }
 
@@ -323,6 +361,16 @@ function createState(
         if (savedProvider && savedProvider !== currentProvider) {
           await get().setProvider(savedProvider);
         }
+
+        const providerId = configValue(get().configOptions, "provider");
+        const savedModel = providerId ? loadLastModel(providerId) : null;
+        if (
+          savedModel &&
+          modelAvailable(get().configOptions, savedModel) &&
+          configValue(get().configOptions, "model") !== savedModel
+        ) {
+          await get().setModel(savedModel);
+        }
       } catch (error) {
         set({ status: "error", error: errorMessage(error) });
       }
@@ -504,12 +552,33 @@ function createState(
           providerId,
         );
         const options = configOptionsFrom(response);
-        set({
-          configOptions:
-            options ??
-            withConfigValue(get().configOptions, "provider", providerId),
-        });
+        const nextOptions =
+          options ??
+          withConfigValue(get().configOptions, "provider", providerId);
+        set({ configOptions: nextOptions });
         saveLastProvider(providerId);
+
+        const savedModel = loadLastModel(providerId);
+        if (
+          savedModel &&
+          modelAvailable(nextOptions, savedModel) &&
+          configValue(nextOptions, "model") !== savedModel
+        ) {
+          try {
+            const modelResponse = await connection.setConfigOption(
+              sessionId,
+              "model",
+              savedModel,
+            );
+            set({
+              configOptions:
+                configOptionsFrom(modelResponse) ??
+                withConfigValue(get().configOptions, "model", savedModel),
+            });
+          } catch {
+            // Ignore a stale saved model; the provider switch stands.
+          }
+        }
       } catch (error) {
         set({ error: errorMessage(error) });
       }
@@ -529,6 +598,8 @@ function createState(
           configOptions:
             options ?? withConfigValue(get().configOptions, "model", modelId),
         });
+        const providerId = configValue(get().configOptions, "provider");
+        if (providerId) saveLastModel(providerId, modelId);
       } catch (error) {
         set({ error: errorMessage(error) });
       }

@@ -4,7 +4,7 @@ import type {
   SessionNotification,
 } from "@agentclientprotocol/sdk";
 import type { AcpConnection } from "../acp/connection";
-import { saveLastProvider } from "../providers";
+import { saveLastModel, saveLastProvider } from "../providers";
 import { createAppStore } from "./store";
 
 const PROVIDER_OPTIONS = [
@@ -14,6 +14,9 @@ const PROVIDER_OPTIONS = [
 
 function optionsFor(provider: string, model?: string) {
   const isGlm = provider === "rustcode-glm";
+  const models = isGlm
+    ? ["glm-4.5", "glm-4-plus"]
+    : ["deepseek-chat", "deepseek-reasoner"];
   return [
     {
       id: "provider",
@@ -26,10 +29,8 @@ function optionsFor(provider: string, model?: string) {
       id: "model",
       name: "Model",
       type: "select",
-      currentValue: model ?? (isGlm ? "glm-4.5" : "deepseek-chat"),
-      options: isGlm
-        ? [{ value: "glm-4.5", name: "glm-4.5" }]
-        : [{ value: "deepseek-chat", name: "deepseek-chat" }],
+      currentValue: model ?? models[0],
+      options: models.map((value) => ({ value, name: value })),
     },
   ];
 }
@@ -38,6 +39,7 @@ class ProviderConnection implements AcpConnection {
   calls: Array<[string, string, string]> = [];
   private updateHandler = (_notification: SessionNotification) => {};
   private provider = "rustcode-deepseek";
+  private model?: string;
 
   async initialize() {
     return { protocolVersion: 1 };
@@ -63,8 +65,14 @@ class ProviderConnection implements AcpConnection {
   }
   async setConfigOption(sessionId: string, configId: string, value: string) {
     this.calls.push([sessionId, configId, value]);
-    if (configId === "provider") this.provider = value;
-    return { configOptions: optionsFor(this.provider) } as never;
+    if (configId === "provider") {
+      this.provider = value;
+      this.model = undefined;
+    }
+    if (configId === "model") this.model = value;
+    return {
+      configOptions: optionsFor(this.provider, this.model),
+    } as never;
   }
   onSessionUpdate(handler: (notification: SessionNotification) => void) {
     this.updateHandler = handler;
@@ -160,5 +168,39 @@ describe("provider switching", () => {
     expect(
       options.find((option) => option.id === "provider")?.currentValue,
     ).toBe("rustcode-glm");
+  });
+
+  it("restores the saved model when switching providers", async () => {
+    const connection = new ProviderConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().newSession();
+    saveLastModel("rustcode-glm", "glm-4-plus");
+
+    await store.getState().setProvider("rustcode-glm");
+
+    expect(connection.calls).toContainEqual(["s1", "model", "glm-4-plus"]);
+    const options = store.getState().configOptions as Array<{
+      id: string;
+      currentValue?: string;
+    }>;
+    expect(options.find((option) => option.id === "model")?.currentValue).toBe(
+      "glm-4-plus",
+    );
+  });
+
+  it("restores the saved model for the current provider on a new session", async () => {
+    const connection = new ProviderConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    saveLastModel("rustcode-deepseek", "deepseek-reasoner");
+
+    await store.getState().newSession();
+
+    expect(connection.calls).toContainEqual([
+      "s1",
+      "model",
+      "deepseek-reasoner",
+    ]);
   });
 });

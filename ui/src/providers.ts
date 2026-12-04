@@ -134,6 +134,25 @@ export function providerByShortName(
 }
 
 const PROVIDER_STORAGE_KEY = "rustcode.provider";
+const MODEL_STORAGE_PREFIX = "rustcode.model.";
+
+export function loadLastModel(providerId: string): string | null {
+  if (!providerId) return null;
+  try {
+    return localStorage.getItem(MODEL_STORAGE_PREFIX + providerId);
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastModel(providerId: string, modelId: string): void {
+  if (!providerId) return;
+  try {
+    localStorage.setItem(MODEL_STORAGE_PREFIX + providerId, modelId);
+  } catch {
+    // Storage may be unavailable; the session still switches.
+  }
+}
 
 export function loadLastProvider(fallback = ""): string {
   try {
