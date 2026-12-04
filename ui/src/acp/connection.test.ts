@@ -220,6 +220,25 @@ describe("connectAcp", () => {
     await expect(pending).resolves.toEqual({ id: "code-review" });
   });
 
+  it("toggles an extension by its config key", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.setExtensionEnabled?.("developer", false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe(
+      "_goose/unstable/config/extensions/set-enabled",
+    );
+    expect(frame.params).toEqual({
+      configKey: "developer",
+      enabled: false,
+    });
+
+    socket.respond(frame, {});
+    await pending;
+  });
+
   it("starts a session from a recipe id", async () => {
     const { connection, socket } = await connect();
 

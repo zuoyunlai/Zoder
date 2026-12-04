@@ -25,6 +25,7 @@ import type {
   ScheduledJob,
 } from "../schedules";
 import type { RecipeEntry, RecipeInput } from "../recipes";
+import type { ExtensionList } from "../extensions";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
@@ -69,6 +70,9 @@ export interface AppState {
   listRecipes(): Promise<RecipeEntry[]>;
   saveRecipe(recipe: RecipeInput, id?: string): Promise<string>;
   deleteRecipe(id: string): Promise<void>;
+  listExtensions(): Promise<ExtensionList>;
+  setExtensionEnabled(configKey: string, enabled: boolean): Promise<void>;
+  removeExtension(configKey: string): Promise<void>;
   setWorkspace(path: string): Promise<void>;
   send(text: string): Promise<void>;
   cancel(): Promise<void>;
@@ -548,6 +552,30 @@ function createState(
         throw new Error("当前后端不支持配方");
       }
       await conn.deleteRecipe(id);
+    },
+
+    async listExtensions() {
+      const conn = await ensureConnection();
+      if (!conn.listExtensions) {
+        throw new Error("当前后端不支持扩展管理");
+      }
+      return conn.listExtensions();
+    },
+
+    async setExtensionEnabled(configKey, enabled) {
+      const conn = await ensureConnection();
+      if (!conn.setExtensionEnabled) {
+        throw new Error("当前后端不支持扩展管理");
+      }
+      await conn.setExtensionEnabled(configKey, enabled);
+    },
+
+    async removeExtension(configKey) {
+      const conn = await ensureConnection();
+      if (!conn.removeExtension) {
+        throw new Error("当前后端不支持扩展管理");
+      }
+      await conn.removeExtension(configKey);
     },
 
     async openSession(id: string) {

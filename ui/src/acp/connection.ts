@@ -19,6 +19,7 @@ import {
   type RecipeEntry,
   type RecipeInput,
 } from "../recipes";
+import type { ExtensionList } from "../extensions";
 
 export interface ConnectOptions {
   acpUrl: string;
@@ -67,6 +68,12 @@ export interface AcpConnection {
   listRecipes?: () => Promise<RecipeEntry[]>;
   saveRecipe?: (recipe: RecipeInput, id?: string) => Promise<{ id: string }>;
   deleteRecipe?: (id: string) => Promise<unknown>;
+  listExtensions?: () => Promise<ExtensionList>;
+  setExtensionEnabled?: (
+    configKey: string,
+    enabled: boolean,
+  ) => Promise<unknown>;
+  removeExtension?: (configKey: string) => Promise<unknown>;
   onSessionUpdate(handler: (notification: SessionNotification) => void): void;
   onCustomNotification?(handler: (params: unknown) => void): void;
   onPermissionRequest(handler: (request: unknown) => Promise<unknown>): void;
@@ -250,6 +257,23 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     },
     deleteRecipe: (id) =>
       conn.request("_goose/unstable/recipes/delete", { id }),
+    listExtensions: async () => {
+      const response = await conn.request<
+        ExtensionList,
+        Record<string, unknown>
+      >("_goose/unstable/config/extensions/list", {});
+      return {
+        extensions: response.extensions ?? [],
+        warnings: response.warnings ?? [],
+      };
+    },
+    setExtensionEnabled: (configKey, enabled) =>
+      conn.request("_goose/unstable/config/extensions/set-enabled", {
+        configKey,
+        enabled,
+      }),
+    removeExtension: (configKey) =>
+      conn.request("_goose/unstable/config/extensions/remove", { configKey }),
     onSessionUpdate: (handler) => {
       updateHandler = handler;
     },
