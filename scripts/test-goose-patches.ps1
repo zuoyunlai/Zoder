@@ -37,6 +37,15 @@ try {
 
     & $Cargo test -p goose --lib --features acp-http -- acp::transport::tests
     if ($LASTEXITCODE -ne 0) { throw "ACP origin policy tests failed" }
+
+    & $Cargo test -p goose --lib -- permission::command_policy
+    if ($LASTEXITCODE -ne 0) { throw "command policy tests failed" }
+
+    & $Cargo test -p goose --lib -- permission::command_policy_manager
+    if ($LASTEXITCODE -ne 0) { throw "command policy manager tests failed" }
+
+    & $Cargo test -p goose --lib -- permission::permission_inspector
+    if ($LASTEXITCODE -ne 0) { throw "command policy inspector tests failed" }
 }
 finally {
     Pop-Location
