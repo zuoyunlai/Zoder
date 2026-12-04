@@ -30,6 +30,19 @@ powershell -File scripts/build-goose.ps1 -SkipBuild -SkipCopy
 
 补丁必须保持上游 Apache-2.0 许可与版权声明；不要引入与发行版品牌相关的内容。
 
+## 0007 Provider 可靠性与降级
+
+`0007-provider-reliability.patch` 让声明式（OpenAI 兼容）provider 支持可靠性参数：
+
+- `timeout_seconds`：请求超时，默认 600s；
+- `max_retries`：瞬时错误重试次数（上限 100）；
+- `initial_retry_interval_ms` / `max_retry_interval_ms`：指数退避区间。
+
+重试仍走 goose 现有链路：`RateLimitExceeded`（429）优先使用 `Retry-After`，其次
+指数退避；流式请求在首个 token 前失败也会重试。桌面端预设统一写入 600s / 3 次 /
+1s→30s，并在启动时为旧预设补齐缺失字段（不覆盖用户已设置的值）。设置界面展示可靠性
+参数与降级阶梯；会话中检测到工具参数解析失败时显示降级提示。
+
 ## 0006 命令级审批
 
 `0006-command-policy.patch` 在 `PermissionInspector` 之前执行命令前缀策略。

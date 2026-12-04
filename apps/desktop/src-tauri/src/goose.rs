@@ -45,13 +45,53 @@ pub fn prepare_goose_home(root: &Path) -> io::Result<PathBuf> {
     write_capabilities(&capabilities_path)?;
 
     for (file, contents) in PROVIDER_PRESETS {
-        let path = providers_dir.join(file);
-        if !path.exists() {
-            std::fs::write(&path, contents)?;
-        }
+        write_provider_preset(&providers_dir.join(file), contents)?;
     }
 
     Ok(home)
+}
+
+const RELIABILITY_KEYS: &[&str] = &[
+    "timeout_seconds",
+    "max_retries",
+    "initial_retry_interval_ms",
+    "max_retry_interval_ms",
+];
+
+fn write_provider_preset(path: &Path, defaults: &str) -> io::Result<()> {
+    if !path.exists() {
+        return std::fs::write(path, defaults);
+    }
+
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Ok(());
+    };
+    let Ok(mut existing) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Ok(());
+    };
+    let default_json: serde_json::Value =
+        serde_json::from_str(defaults).expect("provider preset is valid JSON");
+    let (Some(existing), Some(default_json)) =
+        (existing.as_object_mut(), default_json.as_object())
+    else {
+        return Ok(());
+    };
+
+    let mut changed = false;
+    for key in RELIABILITY_KEYS {
+        if !existing.contains_key(*key) {
+            if let Some(value) = default_json.get(*key) {
+                existing.insert((*key).to_string(), value.clone());
+                changed = true;
+            }
+        }
+    }
+
+    if changed {
+        let merged = serde_json::to_string_pretty(&existing)?;
+        std::fs::write(path, format!("{merged}\n"))?;
+    }
+    Ok(())
 }
 
 pub fn resolve_goose_binary() -> PathBuf {
@@ -175,7 +215,11 @@ const DEEPSEEK_PROVIDER_JSON: &str = r#"{
     { "name": "deepseek-chat", "context_limit": 131072 }
   ],
   "supports_streaming": true,
-  "requires_auth": true
+  "requires_auth": true,
+  "timeout_seconds": 600,
+  "max_retries": 3,
+  "initial_retry_interval_ms": 1000,
+  "max_retry_interval_ms": 30000
 }
 "#;
 
@@ -191,7 +235,11 @@ const QWEN_PROVIDER_JSON: &str = r#"{
     { "name": "qwen-plus", "context_limit": 131072 }
   ],
   "supports_streaming": true,
-  "requires_auth": true
+  "requires_auth": true,
+  "timeout_seconds": 600,
+  "max_retries": 3,
+  "initial_retry_interval_ms": 1000,
+  "max_retry_interval_ms": 30000
 }
 "#;
 
@@ -207,7 +255,11 @@ const GLM_PROVIDER_JSON: &str = r#"{
     { "name": "glm-4-plus", "context_limit": 131072 }
   ],
   "supports_streaming": true,
-  "requires_auth": true
+  "requires_auth": true,
+  "timeout_seconds": 600,
+  "max_retries": 3,
+  "initial_retry_interval_ms": 1000,
+  "max_retry_interval_ms": 30000
 }
 "#;
 
@@ -223,7 +275,11 @@ const KIMI_PROVIDER_JSON: &str = r#"{
     { "name": "moonshot-v1-128k", "context_limit": 131072 }
   ],
   "supports_streaming": true,
-  "requires_auth": true
+  "requires_auth": true,
+  "timeout_seconds": 600,
+  "max_retries": 3,
+  "initial_retry_interval_ms": 1000,
+  "max_retry_interval_ms": 30000
 }
 "#;
 
@@ -238,7 +294,11 @@ const DOUBAO_PROVIDER_JSON: &str = r#"{
     { "name": "ep-xxxxxxxx", "context_limit": 131072 }
   ],
   "supports_streaming": true,
-  "requires_auth": true
+  "requires_auth": true,
+  "timeout_seconds": 600,
+  "max_retries": 3,
+  "initial_retry_interval_ms": 1000,
+  "max_retry_interval_ms": 30000
 }
 "#;
 
@@ -255,7 +315,11 @@ const MINIMAX_PROVIDER_JSON: &str = r#"{
     { "name": "MiniMax-M3", "context_limit": 1048576 }
   ],
   "supports_streaming": true,
-  "requires_auth": true
+  "requires_auth": true,
+  "timeout_seconds": 600,
+  "max_retries": 3,
+  "initial_retry_interval_ms": 1000,
+  "max_retry_interval_ms": 30000
 }
 "#;
 
@@ -378,6 +442,10 @@ mod tests {
             provider["base_url"],
             "https://api.deepseek.com/v1/chat/completions"
         );
+        assert_eq!(provider["timeout_seconds"], 600);
+        assert_eq!(provider["max_retries"], 3);
+        assert_eq!(provider["initial_retry_interval_ms"], 1000);
+        assert_eq!(provider["max_retry_interval_ms"], 30000);
 
         for (file, name, env_var) in [
             ("qwen.json", "rustcode-qwen", "DASHSCOPE_API_KEY"),
@@ -407,10 +475,12 @@ mod tests {
         assert!(config.contains("CUSTOM: yes"));
         assert!(config.contains("CONTEXT_FILE_NAMES"));
         assert_eq!(config.matches("CONTEXT_FILE_NAMES").count(), 1);
-        assert_eq!(
-            fs::read_to_string(config_dir.join("custom_providers/qwen.json")).unwrap(),
-            "{\"custom\":true}\n"
-        );
+        let custom_qwen: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(config_dir.join("custom_providers/qwen.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(custom_qwen["custom"], true);
+        assert_eq!(custom_qwen["max_retries"], 3);
 
         fs::remove_dir_all(root).ok();
     }
@@ -438,6 +508,30 @@ mod tests {
         assert_eq!(merged["models"]["MiniMax-M4"]["strict_arguments"], false);
         assert_eq!(merged["models"]["MiniMax-M3"]["strict_arguments"], true);
         assert_eq!(merged["models"]["deepseek-chat"]["strict_arguments"], true);
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn preserves_custom_reliability_values_when_merging() {
+        let root = temp_root();
+        let home = prepare_goose_home(&root).unwrap();
+        let config_dir = home.join("Block").join("goose").join("config");
+        let path = config_dir.join("custom_providers/deepseek.json");
+
+        let mut value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        value["max_retries"] = serde_json::json!(0);
+        value["max_retry_interval_ms"] = serde_json::json!(5000);
+        fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+
+        prepare_goose_home(&root).unwrap();
+
+        let merged: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(merged["max_retries"], 0);
+        assert_eq!(merged["max_retry_interval_ms"], 5000);
+        assert_eq!(merged["initial_retry_interval_ms"], 1000);
 
         fs::remove_dir_all(root).ok();
     }

@@ -5,14 +5,36 @@ export interface ProviderCapabilities {
   strictJson: boolean;
 }
 
+export interface ProviderReliability {
+  timeoutSeconds: number;
+  maxRetries: number;
+  initialRetryMs: number;
+  maxRetryMs: number;
+}
+
 export interface ProviderProfile {
   id: string;
   shortName: string;
   displayName: string;
   keyEnv: string;
   capabilities: ProviderCapabilities;
+  reliability: ProviderReliability;
   note: string;
 }
+
+export const DEFAULT_RELIABILITY: ProviderReliability = {
+  timeoutSeconds: 600,
+  maxRetries: 3,
+  initialRetryMs: 1000,
+  maxRetryMs: 30000,
+};
+
+export const DEGRADATION_LADDER = [
+  "严格 JSON 参数",
+  "参数自动修复",
+  "单工具/轮",
+  "纯文本兜底",
+];
 
 export const PROVIDERS: ProviderProfile[] = [
   {
@@ -26,6 +48,7 @@ export const PROVIDERS: ProviderProfile[] = [
       thinking: true,
       strictJson: false,
     },
+    reliability: DEFAULT_RELIABILITY,
     note: "推理模型的工具调用需单独验证",
   },
   {
@@ -39,6 +62,7 @@ export const PROVIDERS: ProviderProfile[] = [
       thinking: false,
       strictJson: false,
     },
+    reliability: DEFAULT_RELIABILITY,
     note: "工具调用稳定性待评测",
   },
   {
@@ -52,6 +76,7 @@ export const PROVIDERS: ProviderProfile[] = [
       thinking: false,
       strictJson: false,
     },
+    reliability: DEFAULT_RELIABILITY,
     note: "工具调用稳定性待评测",
   },
   {
@@ -65,6 +90,7 @@ export const PROVIDERS: ProviderProfile[] = [
       thinking: false,
       strictJson: false,
     },
+    reliability: DEFAULT_RELIABILITY,
     note: "长上下文与工具调用待评测",
   },
   {
@@ -78,6 +104,7 @@ export const PROVIDERS: ProviderProfile[] = [
       thinking: false,
       strictJson: false,
     },
+    reliability: DEFAULT_RELIABILITY,
     note: "模型名需填写方舟接入点 ID",
   },
   {
@@ -91,6 +118,7 @@ export const PROVIDERS: ProviderProfile[] = [
       thinking: true,
       strictJson: true,
     },
+    reliability: DEFAULT_RELIABILITY,
     note: "使用 M Plan 订阅 Key（sk-cp-），国内 OpenAI 兼容端点",
   },
 ];

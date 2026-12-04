@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { PROVIDERS, providerByShortName } from "../providers";
+import { DEGRADATION_LADDER, PROVIDERS, providerByShortName } from "../providers";
 
 export interface SettingsDialogProps {
   open: boolean;
@@ -127,6 +127,18 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
               <p className="mt-1 text-xs text-muted-foreground">
                 {profile.note}
               </p>
+            ) : null}
+            {profile ? (
+              <div className="mt-2 space-y-1 text-xs text-muted-foreground">
+                <p>
+                  可靠性：超时 {profile.reliability.timeoutSeconds}s · 自动重试{" "}
+                  {profile.reliability.maxRetries} 次 · 退避{" "}
+                  {profile.reliability.initialRetryMs / 1000}s→
+                  {profile.reliability.maxRetryMs / 1000}s（429 优先用
+                  Retry-After）
+                </p>
+                <p>降级阶梯：{DEGRADATION_LADDER.join(" → ")}</p>
+              </div>
             ) : null}
 
             <div className="mt-4">

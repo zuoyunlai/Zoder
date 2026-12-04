@@ -68,4 +68,55 @@ describe("ChatPane", () => {
     fireEvent.click(screen.getByRole("button", { name: "停止" }));
     expect(onCancel).toHaveBeenCalled();
   });
+
+  it("shows the degradation reason after a parse failure", () => {
+    render(
+      <ChatPane
+        items={[
+          { kind: "user", id: "1", text: "问题" },
+          {
+            kind: "tool",
+            id: "2",
+            toolCallId: "t1",
+            title: "read",
+            status: "failed",
+            output:
+              "The tool call could not be parsed: missing field `path`. Reply with one strict JSON object.",
+          },
+        ]}
+        streaming={false}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    expect(
+      screen.getByText("模型工具调用解析失败，已按降级阶梯提示改用纯文本"),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the degradation reason after a new user turn", () => {
+    render(
+      <ChatPane
+        items={[
+          {
+            kind: "tool",
+            id: "1",
+            toolCallId: "t1",
+            title: "read",
+            status: "failed",
+            output: "The tool call could not be parsed: bad json",
+          },
+          { kind: "user", id: "2", text: "重试" },
+        ]}
+        streaming={false}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    expect(
+      screen.queryByText("模型工具调用解析失败，已按降级阶梯提示改用纯文本"),
+    ).not.toBeInTheDocument();
+  });
 });

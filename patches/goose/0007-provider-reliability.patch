@@ -1,0 +1,293 @@
+diff --git a/crates/goose/src/config/declarative_providers.rs b/crates/goose/src/config/declarative_providers.rs
+index 771f103..ac3c4f2 100644
+--- a/crates/goose/src/config/declarative_providers.rs
++++ b/crates/goose/src/config/declarative_providers.rs
+@@ -226,6 +226,9 @@ pub fn create_custom_provider(
+         headers: params.headers,
+         session_id_header_override: None,
+         timeout_seconds: None,
++        max_retries: None,
++        initial_retry_interval_ms: None,
++        max_retry_interval_ms: None,
+         supports_streaming: params.supports_streaming,
+         requires_auth: params.requires_auth,
+         catalog_provider_id: params.catalog_provider_id,
+@@ -348,6 +351,9 @@ pub fn update_custom_provider(params: UpdateCustomProviderParams) -> Result<()>
+             },
+             session_id_header_override: existing_config.session_id_header_override,
+             timeout_seconds: existing_config.timeout_seconds,
++            max_retries: None,
++            initial_retry_interval_ms: None,
++            max_retry_interval_ms: None,
+             supports_streaming: params.supports_streaming,
+             requires_auth: params.requires_auth,
+             catalog_provider_id: params.catalog_provider_id,
+@@ -627,6 +633,9 @@ mod tests {
+             headers: None,
+             session_id_header_override: None,
+             timeout_seconds: None,
++            max_retries: None,
++            initial_retry_interval_ms: None,
++            max_retry_interval_ms: None,
+             supports_streaming: Some(true),
+             requires_auth: true,
+             catalog_provider_id: Some("huggingface".to_string()),
+diff --git a/crates/goose/src/providers/anthropic_def.rs b/crates/goose/src/providers/anthropic_def.rs
+index bacd15c..a930acd 100644
+--- a/crates/goose/src/providers/anthropic_def.rs
++++ b/crates/goose/src/providers/anthropic_def.rs
+@@ -154,6 +154,9 @@ mod tests {
+             headers: None,
+             session_id_header_override: None,
+             timeout_seconds: None,
++            max_retries: None,
++            initial_retry_interval_ms: None,
++            max_retry_interval_ms: None,
+             supports_streaming: Some(true),
+             requires_auth: false,
+             catalog_provider_id: None,
+diff --git a/crates/goose/src/providers/huggingface.rs b/crates/goose/src/providers/huggingface.rs
+index eef416f..bdf5fb1 100644
+--- a/crates/goose/src/providers/huggingface.rs
++++ b/crates/goose/src/providers/huggingface.rs
+@@ -576,6 +576,9 @@ mod tests {
+             headers: None,
+             session_id_header_override: None,
+             timeout_seconds: None,
++            max_retries: None,
++            initial_retry_interval_ms: None,
++            max_retry_interval_ms: None,
+             supports_streaming: Some(true),
+             requires_auth: true,
+             catalog_provider_id: None,
+diff --git a/crates/goose/src/providers/ollama_cloud.rs b/crates/goose/src/providers/ollama_cloud.rs
+index c47daf1..54a8584 100644
+--- a/crates/goose/src/providers/ollama_cloud.rs
++++ b/crates/goose/src/providers/ollama_cloud.rs
+@@ -481,6 +481,9 @@ mod tests {
+             headers: None,
+             session_id_header_override: None,
+             timeout_seconds: None,
++            max_retries: None,
++            initial_retry_interval_ms: None,
++            max_retry_interval_ms: None,
+             supports_streaming: Some(true),
+             requires_auth: false,
+             catalog_provider_id: None,
+diff --git a/crates/goose/src/providers/provider_registry.rs b/crates/goose/src/providers/provider_registry.rs
+index 756c164..c095491 100644
+--- a/crates/goose/src/providers/provider_registry.rs
++++ b/crates/goose/src/providers/provider_registry.rs
+@@ -407,6 +407,9 @@ mod tests {
+             headers: None,
+             session_id_header_override: None,
+             timeout_seconds: None,
++            max_retries: None,
++            initial_retry_interval_ms: None,
++            max_retry_interval_ms: None,
+             supports_streaming: Some(true),
+             requires_auth: true,
+             catalog_provider_id: Some("huggingface".to_string()),
+diff --git a/crates/goose/tests/custom_provider_command_auth_test.rs b/crates/goose/tests/custom_provider_command_auth_test.rs
+index f4a1260..f12a3d2 100644
+--- a/crates/goose/tests/custom_provider_command_auth_test.rs
++++ b/crates/goose/tests/custom_provider_command_auth_test.rs
+@@ -26,6 +26,9 @@ fn custom_config_with_auth(base_url: &str, auth: AuthConfig) -> DeclarativeProvi
+         headers: None,
+         session_id_header_override: None,
+         timeout_seconds: None,
++        max_retries: None,
++        initial_retry_interval_ms: None,
++        max_retry_interval_ms: None,
+         supports_streaming: Some(true),
+         requires_auth: true,
+         catalog_provider_id: None,
+diff --git a/crates/oi-kit-providers/src/declarative.rs b/crates/oi-kit-providers/src/declarative.rs
+index baffc5b..626d4d0 100644
+--- a/crates/oi-kit-providers/src/declarative.rs
++++ b/crates/oi-kit-providers/src/declarative.rs
+@@ -170,6 +170,15 @@ pub struct DeclarativeProviderConfig {
+     #[serde(default)]
+     pub session_id_header_override: Option<String>,
+     pub timeout_seconds: Option<u64>,
++    /// Maximum number of retry attempts for transient provider failures.
++    #[serde(default)]
++    pub max_retries: Option<usize>,
++    /// Initial exponential backoff interval in milliseconds.
++    #[serde(default)]
++    pub initial_retry_interval_ms: Option<u64>,
++    /// Upper bound for exponential backoff in milliseconds.
++    #[serde(default)]
++    pub max_retry_interval_ms: Option<u64>,
+     pub supports_streaming: Option<bool>,
+     #[serde(default = "default_requires_auth")]
+     pub requires_auth: bool,
+diff --git a/crates/oi-kit-providers/src/ollama.rs b/crates/oi-kit-providers/src/ollama.rs
+index 4b0b6c9..0bcdfd8 100644
+--- a/crates/oi-kit-providers/src/ollama.rs
++++ b/crates/oi-kit-providers/src/ollama.rs
+@@ -719,6 +719,9 @@ mod tests {
+             headers: None,
+             session_id_header_override: None,
+             timeout_seconds: None,
++            max_retries: None,
++            initial_retry_interval_ms: None,
++            max_retry_interval_ms: None,
+             supports_streaming: None,
+             requires_auth: false,
+             catalog_provider_id: None,
+diff --git a/crates/oi-kit-providers/src/openai.rs b/crates/oi-kit-providers/src/openai.rs
+index 22c238f..256bac1 100644
+--- a/crates/oi-kit-providers/src/openai.rs
++++ b/crates/oi-kit-providers/src/openai.rs
+@@ -3,7 +3,7 @@ use super::base::{
+     find_declared_model, known_models_from_registry, ConfigKey, ModelInfo, Provider,
+     ProviderMetadata,
+ };
+-use super::retry::ProviderRetry;
++use super::retry::{ProviderRetry, RetryConfig};
+ use crate::api_client::{AuthMethod, TlsConfig};
+ use crate::conversation::message::Message;
+ use crate::conversation::token_usage::{CostSource, ProviderUsage};
+@@ -144,6 +144,8 @@ pub struct OpenAiProvider {
+     session_id_provider: Option<OpenAiSessionIdProvider>,
+     #[serde(skip)]
+     n_ctx_cache: Arc<Mutex<HashMap<String, CachedContextLimit>>>,
++    #[serde(skip)]
++    retry_config: RetryConfig,
+ }
+ 
+ impl std::fmt::Debug for OpenAiProvider {
+@@ -174,6 +176,7 @@ pub struct OpenAiProviderBuilder {
+     preserve_thinking_context: bool,
+     session_id_provider: Option<OpenAiSessionIdProvider>,
+     native_openai: bool,
++    retry_config: RetryConfig,
+ }
+ 
+ impl OpenAiProviderBuilder {
+@@ -192,6 +195,7 @@ impl OpenAiProviderBuilder {
+             preserve_thinking_context: false,
+             session_id_provider: None,
+             native_openai: false,
++            retry_config: RetryConfig::default(),
+         }
+     }
+ 
+@@ -273,6 +277,11 @@ impl OpenAiProviderBuilder {
+         self
+     }
+ 
++    pub fn retry_config(mut self, retry_config: RetryConfig) -> Self {
++        self.retry_config = retry_config;
++        self
++    }
++
+     pub fn build(self) -> OpenAiProvider {
+         OpenAiProvider {
+             api_client: self.api_client,
+@@ -289,6 +298,7 @@ impl OpenAiProviderBuilder {
+             session_id_provider: self.session_id_provider,
+             native_openai: self.native_openai,
+             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
++            retry_config: self.retry_config,
+         }
+     }
+ }
+@@ -442,6 +452,7 @@ impl OpenAiProvider {
+             session_id_provider: None,
+             native_openai: false,
+             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
++            retry_config: RetryConfig::default(),
+         }
+     }
+ 
+@@ -765,6 +776,10 @@ impl Provider for OpenAiProvider {
+         &self.name
+     }
+ 
++    fn retry_config(&self) -> RetryConfig {
++        self.retry_config.clone()
++    }
++
+     async fn refresh_credentials(&self) -> Result<(), ProviderError> {
+         self.api_client
+             .refresh_credentials()
+@@ -1019,6 +1034,17 @@ pub fn from_declarative_config(
+ 
+     let timeout_secs = config.timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS);
+ 
++    let mut retry_config = RetryConfig::default();
++    if let Some(max_retries) = config.max_retries {
++        retry_config.max_retries = max_retries.min(100);
++    }
++    if let Some(initial_retry_interval_ms) = config.initial_retry_interval_ms {
++        retry_config.initial_interval_ms = initial_retry_interval_ms;
++    }
++    if let Some(max_retry_interval_ms) = config.max_retry_interval_ms {
++        retry_config.max_interval_ms = max_retry_interval_ms;
++    }
++
+     let auth = match api_key {
+         Some(key) if !key.is_empty() => AuthMethod::BearerToken(key),
+         _ => AuthMethod::NoAuth,
+@@ -1055,7 +1081,8 @@ pub fn from_declarative_config(
+         .custom_models(custom_models)
+         .dynamic_models(config.dynamic_models)
+         .skip_canonical_filtering(config.skip_canonical_filtering)
+-        .preserve_thinking_context(config.preserves_thinking))
++        .preserve_thinking_context(config.preserves_thinking)
++        .retry_config(retry_config))
+ }
+ 
+ pub fn parse_custom_headers(s: String) -> HashMap<String, String> {
+@@ -1116,6 +1143,7 @@ mod tests {
+             session_id_provider: None,
+             native_openai: false,
+             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
++            retry_config: RetryConfig::default(),
+         }
+     }
+ 
+@@ -1526,6 +1554,9 @@ mod tests {
+             headers: None,
+             session_id_header_override: None,
+             timeout_seconds: None,
++            max_retries: None,
++            initial_retry_interval_ms: None,
++            max_retry_interval_ms: None,
+             supports_streaming: None,
+             requires_auth: false,
+             catalog_provider_id: None,
+@@ -1563,6 +1594,23 @@ mod tests {
+         assert!(models[0].reasoning);
+     }
+ 
++    #[test]
++    fn declarative_retry_config_is_applied() {
++        let mut config = custom_config("http://localhost:1234");
++        config.max_retries = Some(5);
++        config.initial_retry_interval_ms = Some(250);
++        config.max_retry_interval_ms = Some(4000);
++
++        let provider = from_declarative_config(config, None, crate::declarative::EnvKeyResolver)
++            .unwrap()
++            .build();
++        let retry = Provider::retry_config(&provider);
++
++        assert_eq!(retry.max_retries, 5);
++        assert_eq!(retry.initial_interval_ms, 250);
++        assert_eq!(retry.max_interval_ms, 4000);
++    }
++
+     #[test]
+     fn from_custom_config_preserves_ipv6_authority() {
+         let provider = from_declarative_config(
+@@ -1669,6 +1717,7 @@ mod tests {
+             session_id_provider: None,
+             native_openai: false,
+             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
++            retry_config: RetryConfig::default(),
+         }
+     }
+ 
