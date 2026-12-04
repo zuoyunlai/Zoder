@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { BookOpen, CalendarClock, Cpu, GraduationCap, Info, Languages, Palette, Puzzle, Server, Smartphone, X } from "lucide-react";
+import { BookOpen, CalendarClock, Cpu, GraduationCap, Info, Languages, Palette, Puzzle, Server, Smartphone, Webhook, X } from "lucide-react";
 import { useT } from "../i18n";
 import { ExtensionSettings } from "./settings/ExtensionSettings";
 import { GeneralSettings } from "./settings/GeneralSettings";
+import { HooksSettings } from "./settings/HooksSettings";
 import { McpSettings } from "./settings/McpSettings";
 import { ModelSettings } from "./settings/ModelSettings";
 import { PairingSettings } from "./settings/PairingSettings";
@@ -17,7 +18,7 @@ export interface SettingsDialogProps {
   onStartRecipe?: (recipeId: string) => void;
 }
 
-type Section = "general" | "models" | "schedules" | "recipes" | "skills" | "extensions" | "mcp" | "theme" | "pairing" | "about";
+type Section = "general" | "models" | "schedules" | "recipes" | "skills" | "extensions" | "mcp" | "hooks" | "theme" | "pairing" | "about";
 
 const SECTIONS = [
   { id: "general", label: "通用", icon: Languages },
@@ -27,6 +28,7 @@ const SECTIONS = [
   { id: "skills", label: "技能", icon: GraduationCap },
   { id: "extensions", label: "扩展", icon: Puzzle },
   { id: "mcp", label: "MCP 服务器", icon: Server },
+  { id: "hooks", label: "Hooks", icon: Webhook },
   { id: "theme", label: "主题", icon: Palette },
   { id: "pairing", label: "远程配对", icon: Smartphone },
   { id: "about", label: "关于", icon: Info },
@@ -108,6 +110,7 @@ export function SettingsDialog({
             {section === "skills" ? <SkillSettings /> : null}
             {section === "extensions" ? <ExtensionSettings /> : null}
             {section === "mcp" ? <McpSettings /> : null}
+            {section === "hooks" ? <HooksSettings /> : null}
             {section === "theme" ? <ThemeSettings /> : null}
             {section === "pairing" ? <PairingSettings /> : null}
             {section === "about" ? <AboutSettings /> : null}

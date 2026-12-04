@@ -38,6 +38,11 @@ describe("SettingsDialog", () => {
       screen.getByText("还没有配置 MCP 服务器。"),
     ).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole("button", { name: "Hooks" }));
+    expect(
+      await screen.findByText("当前工作区没有检测到 Claude hooks。"),
+    ).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: "主题" }));
     expect(screen.getByLabelText("主题 JSON")).toBeInTheDocument();
 

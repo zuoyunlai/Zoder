@@ -2,6 +2,7 @@
 
 mod bootstrap;
 mod goose;
+mod hooks_info;
 mod pairing;
 mod platform;
 mod provider_models;
@@ -156,6 +157,7 @@ fn main() {
             pairing::pairing_status,
             pairing::pairing_clients,
             pairing::revoke_pairing_client,
+            hooks_info::list_hooks,
             workspace::validate_workspace,
             workspace::create_workspace,
             workspace::list_workspace_dir,

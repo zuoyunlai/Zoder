@@ -1,0 +1,93 @@
+import { useEffect, useState } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { useAppStore } from "../../state/store";
+
+interface HookInfo {
+  source: string;
+  event: string;
+  matcher?: string;
+  kind: string;
+  detail: string;
+}
+
+export function HooksSettings() {
+  const workspace = useAppStore((state) => state.workspace);
+  const [hooks, setHooks] = useState<HookInfo[]>([]);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    if (!isTauri() || !workspace) {
+      setLoaded(true);
+      return;
+    }
+    let cancelled = false;
+    void invoke<HookInfo[]>("list_hooks", { workspace })
+      .then((entries) => {
+        if (!cancelled) setHooks(Array.isArray(entries) ? entries : []);
+      })
+      .catch(() => {
+        if (!cancelled) setHooks([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspace]);
+
+  if (!isTauri()) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Hooks 列表仅桌面端可用；配置文件位于项目的 .claude 目录。
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-4 text-sm">
+      <p className="text-xs text-muted-foreground">
+        Hooks 来自项目的
+        <code className="mx-1 rounded bg-muted px-1">.claude/settings.json</code>
+        与用户目录的 Claude 设置；修改后新建或重新打开会话生效。
+      </p>
+
+      {!loaded ? (
+        <p className="text-xs text-muted-foreground">加载中…</p>
+      ) : hooks.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          当前工作区没有检测到 Claude hooks。
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {hooks.map((hook, index) => (
+            <div
+              key={`${hook.source}-${hook.event}-${index}`}
+              className="rounded-md border border-border p-3"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                  {hook.source}
+                </span>
+                <span className="font-medium">{hook.event}</span>
+                <span className="rounded border border-border px-1.5 py-0.5 text-xs">
+                  {hook.kind}
+                </span>
+                {hook.matcher ? (
+                  <span className="text-xs text-muted-foreground">
+                    matcher: {hook.matcher}
+                  </span>
+                ) : null}
+              </div>
+              {hook.detail ? (
+                <p className="mt-2 truncate font-mono text-xs text-muted-foreground">
+                  {hook.detail}
+                </p>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
