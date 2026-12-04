@@ -37,3 +37,4 @@ DeepSeek 三项均一次通过：read 正确总结中文 README；edit 将 `a - 
   - `parse_tool_arguments` 增加 trailing comma、弯引号、外层引号包装的修复；
   - 工具解析失败的错误提示改为要求单个严格 JSON 对象，并允许改用纯文本回答。
 - 新增单元测试：`oi-kit-provider-types` 的 `json::tests` 20 个通过（含 trailing comma、字符串内逗号保留、弯引号）。
+- **未完成**：能力画像（原生/并行工具、思考字段、严格 JSON）与按模型降级尚未实现；需要四家模型实测数据后再设计，当前只提供解析失败时的恢复提示与纯文本回退建议。
