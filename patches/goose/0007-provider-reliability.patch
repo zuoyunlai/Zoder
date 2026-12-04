@@ -1,5 +1,5 @@
 diff --git a/crates/goose/src/config/declarative_providers.rs b/crates/goose/src/config/declarative_providers.rs
-index 771f103..ac3c4f2 100644
+index 771f103..e6a4fb2 100644
 --- a/crates/goose/src/config/declarative_providers.rs
 +++ b/crates/goose/src/config/declarative_providers.rs
 @@ -226,6 +226,9 @@ pub fn create_custom_provider(
@@ -16,9 +16,9 @@ index 771f103..ac3c4f2 100644
              },
              session_id_header_override: existing_config.session_id_header_override,
              timeout_seconds: existing_config.timeout_seconds,
-+            max_retries: None,
-+            initial_retry_interval_ms: None,
-+            max_retry_interval_ms: None,
++            max_retries: existing_config.max_retries,
++            initial_retry_interval_ms: existing_config.initial_retry_interval_ms,
++            max_retry_interval_ms: existing_config.max_retry_interval_ms,
              supports_streaming: params.supports_streaming,
              requires_auth: params.requires_auth,
              catalog_provider_id: params.catalog_provider_id,
@@ -32,6 +32,68 @@ index 771f103..ac3c4f2 100644
              supports_streaming: Some(true),
              requires_auth: true,
              catalog_provider_id: Some("huggingface".to_string()),
+@@ -877,6 +886,61 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn custom_provider_update_preserves_retry_settings() {
++        let temp_dir = tempfile::tempdir().unwrap();
++        let temp_root = temp_dir.path().display().to_string();
++        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(temp_root.as_str()))]);
++
++        let created = create_custom_provider(CreateCustomProviderParams {
++            engine: "openai".to_string(),
++            display_name: "Retry Provider".to_string(),
++            api_url: "https://example.invalid/v1".to_string(),
++            api_key: None,
++            models: vec![ModelInfo::new("retry-model")],
++            supports_streaming: Some(true),
++            headers: None,
++            requires_auth: false,
++            catalog_provider_id: None,
++            base_path: None,
++            toolshim: false,
++            preserves_thinking: None,
++            auth: None,
++        })
++        .unwrap();
++
++        let path = custom_provider_file_path(&created.name).unwrap();
++        let mut value: serde_json::Value =
++            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
++        value["max_retries"] = serde_json::json!(5);
++        value["initial_retry_interval_ms"] = serde_json::json!(250);
++        value["max_retry_interval_ms"] = serde_json::json!(4000);
++        std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
++
++        update_custom_provider(UpdateCustomProviderParams {
++            id: created.name.clone(),
++            engine: "openai".to_string(),
++            display_name: created.display_name.clone(),
++            api_url: created.base_url.clone(),
++            api_key: None,
++            models: vec![ModelInfo::new("retry-model")],
++            supports_streaming: Some(true),
++            headers: None,
++            requires_auth: false,
++            catalog_provider_id: None,
++            base_path: None,
++            toolshim: false,
++            preserves_thinking: None,
++            auth: None,
++        })
++        .unwrap();
++
++        let loaded = load_provider(&created.name).unwrap();
++        assert_eq!(loaded.config.max_retries, Some(5));
++        assert_eq!(loaded.config.initial_retry_interval_ms, Some(250));
++        assert_eq!(loaded.config.max_retry_interval_ms, Some(4000));
++    }
++
+     #[test]
+     fn test_custom_openai_provider_missing_preserves_thinking_defaults_true() {
+         let json = r#"{
 diff --git a/crates/goose/src/providers/anthropic_def.rs b/crates/goose/src/providers/anthropic_def.rs
 index bacd15c..a930acd 100644
 --- a/crates/goose/src/providers/anthropic_def.rs
