@@ -13,7 +13,7 @@ describe("GeneralSettings", () => {
   afterEach(() => {
     cleanup();
     setLanguage("zh");
-    setChatWidth(960);
+    setChatWidth(900);
     setFontSize("default");
     window.localStorage.clear();
   });

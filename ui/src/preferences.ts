@@ -4,7 +4,7 @@ export type FontSize = "small" | "default" | "large" | "xlarge";
 
 const WIDTH_KEY = "zoder.chatWidth";
 const FONT_KEY = "zoder.fontSize";
-const DEFAULT_WIDTH = 960;
+const DEFAULT_WIDTH = 900;
 
 const FONT_PX: Record<FontSize, string> = {
   small: "14px",

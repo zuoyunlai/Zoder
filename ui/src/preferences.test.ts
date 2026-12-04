@@ -8,13 +8,13 @@ import {
 
 describe("preferences", () => {
   afterEach(() => {
-    setChatWidth(960);
+    setChatWidth(900);
     setFontSize("default");
     window.localStorage.clear();
   });
 
   it("starts with a centered chat width and default font size", () => {
-    expect(getChatWidth()).toBe(960);
+    expect(getChatWidth()).toBe(900);
     expect(getFontSize()).toBe("default");
   });
 
