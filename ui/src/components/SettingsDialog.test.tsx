@@ -72,4 +72,19 @@ describe("SettingsDialog provider keys", () => {
       expect(screen.queryByText("已配置")).not.toBeInTheDocument(),
     );
   });
+
+  it("switches between settings sections", async () => {
+    render(<SettingsDialog open onClose={() => {}} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "主题" }));
+    expect(screen.getByLabelText("主题 JSON")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "远程配对" }));
+    expect(
+      screen.getByRole("button", { name: "开始局域网配对" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "关于" }));
+    expect(screen.getByText(/数据目录/)).toBeInTheDocument();
+  });
 });

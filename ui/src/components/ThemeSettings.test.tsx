@@ -1,22 +1,19 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { ThemeImportDialog } from "./ThemeImportDialog";
+import { ThemeSettings } from "./settings/ThemeSettings";
 
-describe("ThemeImportDialog", () => {
+describe("ThemeSettings", () => {
   beforeEach(() => {
     document.documentElement.removeAttribute("style");
     document.documentElement.classList.remove("dark");
     document.body.removeAttribute("style");
   });
 
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-  });
+  afterEach(cleanup);
 
   it("rejects invalid themes and leaves the applied variables unchanged", () => {
     document.documentElement.style.setProperty("--primary", "original");
-    render(<ThemeImportDialog open onClose={() => {}} />);
+    render(<ThemeSettings />);
 
     fireEvent.change(screen.getByLabelText("主题 JSON"), {
       target: { value: JSON.stringify({ cssVars: {}, css: "body{}" }) },
@@ -29,11 +26,8 @@ describe("ThemeImportDialog", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("css");
   });
 
-  it("applies a valid theme and reports its name", () => {
-    const onApplied = vi.fn();
-    render(
-      <ThemeImportDialog open onClose={() => {}} onApplied={onApplied} />,
-    );
+  it("applies a valid theme", () => {
+    render(<ThemeSettings />);
 
     fireEvent.change(screen.getByLabelText("主题 JSON"), {
       target: {
@@ -48,6 +42,6 @@ describe("ThemeImportDialog", () => {
     expect(
       document.documentElement.style.getPropertyValue("--primary"),
     ).toBe("oklch(0.62 0.19 260)");
-    expect(onApplied).toHaveBeenCalledWith("Ocean");
+    expect(screen.getByText("已应用：Ocean")).toBeInTheDocument();
   });
 });

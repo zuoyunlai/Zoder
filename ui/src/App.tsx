@@ -4,7 +4,6 @@ import type { SessionInfo } from "@agentclientprotocol/sdk";
 import {
   FolderKanban,
   MessageSquare,
-  Palette,
   PanelLeft,
   PanelLeftClose,
   PanelRight,
@@ -19,7 +18,6 @@ import { SessionList } from "./components/SessionList";
 import { SessionRenameDialog } from "./components/SessionRenameDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { StatusBar } from "./components/StatusBar";
-import { ThemeImportDialog } from "./components/ThemeImportDialog";
 import { useMediaQuery } from "./hooks/useMediaQuery";
 import { PROVIDERS } from "./providers";
 import {
@@ -122,7 +120,6 @@ export default function App() {
   const setModel = useAppStore((state) => state.setModel);
   const setProvider = useAppStore((state) => state.setProvider);
 
-  const [themeOpen, setThemeOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [projects, setProjects] = useState<Project[]>(() => loadProjects());
@@ -397,15 +394,6 @@ export default function App() {
                   ))}
                 </select>
               ) : null}
-              <button
-                type="button"
-                onClick={() => setThemeOpen(true)}
-                aria-label="主题"
-                title="主题"
-                className="rounded-md border border-border p-1.5 text-muted-foreground hover:text-foreground"
-              >
-                <Palette className="h-4 w-4" />
-              </button>
               {isTauri() ? (
                 <button
                   type="button"
@@ -484,10 +472,6 @@ export default function App() {
         usage={usage}
       />
 
-      <ThemeImportDialog
-        open={themeOpen}
-        onClose={() => setThemeOpen(false)}
-      />
       <SettingsDialog
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
