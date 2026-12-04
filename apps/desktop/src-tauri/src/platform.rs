@@ -1,23 +1,42 @@
+use std::path::PathBuf;
+
+#[allow(dead_code)]
+fn parse_pid_file(contents: &str) -> Option<(u32, PathBuf)> {
+    let mut lines = contents.lines();
+    let pid = lines.next()?.trim().parse().ok()?;
+    let path = lines.next()?.trim();
+    if path.is_empty() {
+        None
+    } else {
+        Some((pid, PathBuf::from(path)))
+    }
+}
+
 #[cfg(windows)]
 mod windows {
     use std::ffi::c_void;
+    use std::fs;
+    use std::io;
     use std::mem::zeroed;
     use std::os::windows::io::AsRawHandle;
+    use std::path::{Path, PathBuf};
     use std::process::Child;
 
-    use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE,
-    };
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
         SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
-    use windows_sys::Win32::System::Threading::CreateMutexW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, MessageBoxW, SetForegroundWindow, ShowWindow, MB_ICONERROR, MB_OK,
-        SW_RESTORE,
+    use windows_sys::Win32::System::Threading::{
+        CreateMutexW, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
+        WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
     };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, MessageBoxW, SetForegroundWindow, ShowWindow, MB_ICONERROR, MB_OK, SW_RESTORE,
+    };
+
+    const SYNCHRONIZE: u32 = 0x0010_0000;
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -61,6 +80,88 @@ mod windows {
         }
     }
 
+    fn process_image_path(handle: HANDLE) -> Option<String> {
+        let mut buffer = [0u16; 32768];
+        let mut length = buffer.len() as u32;
+        let ok = unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut length) };
+        if ok == 0 {
+            return None;
+        }
+        Some(String::from_utf16_lossy(&buffer[..length as usize]))
+    }
+
+    fn kill_matching_process(pid: u32, expected: &Path) {
+        if pid == std::process::id() {
+            return;
+        }
+        let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE;
+        let handle = unsafe { OpenProcess(access, 0, pid) };
+        if handle.is_null() {
+            return;
+        }
+
+        let matches = process_image_path(handle).is_some_and(|image| {
+            let expected_text = expected.to_string_lossy();
+            if (expected_text.contains('\\') || expected_text.contains('/'))
+                && image.eq_ignore_ascii_case(expected_text.as_ref())
+            {
+                return true;
+            }
+            let expected_name = expected
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            let image_name = Path::new(&image)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            image_name.eq_ignore_ascii_case(expected_name)
+                || image_name.eq_ignore_ascii_case(&format!("{expected_name}.exe"))
+        });
+
+        if matches {
+            unsafe {
+                TerminateProcess(handle, 1);
+                WaitForSingleObject(handle, 2000);
+            }
+        }
+        unsafe { CloseHandle(handle) };
+    }
+
+    pub fn kill_stale_sidecar(pid_file: &Path) -> io::Result<()> {
+        let temporary = PathBuf::from(format!("{}.tmp", pid_file.display()));
+        let _ = fs::remove_file(temporary);
+        let contents = match fs::read_to_string(pid_file) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if let Some((pid, expected)) = super::parse_pid_file(&contents) {
+            kill_matching_process(pid, &expected);
+        }
+        let _ = fs::remove_file(pid_file);
+        Ok(())
+    }
+
+    pub fn record_sidecar_pid(pid_file: &Path, child: &Child, expected: &Path) -> io::Result<()> {
+        if let Some(parent) = pid_file.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let value = format!("{}\n{}\n", child.id(), expected.display());
+        let temporary = PathBuf::from(format!("{}.tmp", pid_file.display()));
+        fs::write(&temporary, &value)?;
+        let _ = fs::remove_file(pid_file);
+        if fs::rename(&temporary, pid_file).is_err() {
+            fs::write(pid_file, value)?;
+            let _ = fs::remove_file(&temporary);
+        }
+        Ok(())
+    }
+
+    pub fn clear_sidecar_pid(pid_file: &Path) {
+        let _ = fs::remove_file(pid_file);
+    }
+
     pub fn keep_sidecar_alive_with_app(child: &Child) -> Option<usize> {
         let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if job.is_null() {
@@ -82,8 +183,7 @@ mod windows {
             return None;
         }
 
-        let assigned =
-            unsafe { AssignProcessToJobObject(job, child.as_raw_handle() as HANDLE) };
+        let assigned = unsafe { AssignProcessToJobObject(job, child.as_raw_handle() as HANDLE) };
         if assigned == 0 {
             unsafe { CloseHandle(job) };
             return None;
@@ -95,6 +195,9 @@ mod windows {
 
 #[cfg(not(windows))]
 mod fallback {
+    use std::fs;
+    use std::io;
+    use std::path::{Path, PathBuf};
     use std::process::Child;
 
     pub fn ensure_single_instance() -> bool {
@@ -103,6 +206,35 @@ mod fallback {
 
     pub fn show_error_dialog(title: &str, message: &str) {
         eprintln!("{title}: {message}");
+    }
+
+    pub fn kill_stale_sidecar(pid_file: &Path) -> io::Result<()> {
+        let temporary = PathBuf::from(format!("{}.tmp", pid_file.display()));
+        let _ = fs::remove_file(temporary);
+        match fs::remove_file(pid_file) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn record_sidecar_pid(pid_file: &Path, child: &Child, expected: &Path) -> io::Result<()> {
+        if let Some(parent) = pid_file.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let value = format!("{}\n{}\n", child.id(), expected.display());
+        let temporary = PathBuf::from(format!("{}.tmp", pid_file.display()));
+        fs::write(&temporary, &value)?;
+        let _ = fs::remove_file(pid_file);
+        if fs::rename(&temporary, pid_file).is_err() {
+            fs::write(pid_file, value)?;
+            let _ = fs::remove_file(&temporary);
+        }
+        Ok(())
+    }
+
+    pub fn clear_sidecar_pid(pid_file: &Path) {
+        let _ = fs::remove_file(pid_file);
     }
 
     pub fn keep_sidecar_alive_with_app(_child: &Child) -> Option<usize> {
@@ -115,3 +247,18 @@ pub use windows::*;
 
 #[cfg(not(windows))]
 pub use fallback::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_pid_file() {
+        assert_eq!(
+            parse_pid_file("123\nC:\\Tools\\goose.exe\n"),
+            Some((123, PathBuf::from("C:\\Tools\\goose.exe")))
+        );
+        assert_eq!(parse_pid_file("nope\n"), None);
+        assert_eq!(parse_pid_file(""), None);
+    }
+}

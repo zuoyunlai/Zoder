@@ -6,9 +6,7 @@ mod platform;
 mod secrets;
 mod workspace;
 
-use goose::{
-    allocate_port, generate_token, prepare_goose_home, spawn_goose, GooseState,
-};
+use goose::{allocate_port, generate_token, prepare_goose_home, spawn_goose, GooseState};
 use std::sync::Mutex;
 use tauri::Manager;
 
@@ -17,6 +15,11 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         .ok_or_else(|| "无法获取本地数据目录".to_string())?
         .join("RustCode");
     std::fs::create_dir_all(&root).map_err(|error| error.to_string())?;
+
+    let goose_bin = goose::resolve_goose_binary();
+    let pid_file = root.join("goose-sidecar.pid");
+    platform::kill_stale_sidecar(&pid_file)
+        .map_err(|error| format!("无法清理旧 goose sidecar：{error}"))?;
 
     let home = prepare_goose_home(&root).map_err(|error| error.to_string())?;
     let port = allocate_port().map_err(|error| error.to_string())?;
@@ -30,8 +33,12 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     };
 
     let keys = secrets::all_provider_env_keys();
-    let child = spawn_goose(&home, port, &token, &keys)
+    let mut child = spawn_goose(&home, port, &token, &keys)
         .map_err(|error| format!("无法启动 goose sidecar：{error}"))?;
+    if let Err(error) = platform::record_sidecar_pid(&pid_file, &child, &goose_bin) {
+        let _ = child.kill();
+        return Err(format!("无法记录 goose sidecar：{error}"));
+    }
     let job = platform::keep_sidecar_alive_with_app(&child);
 
     app.manage(GooseState {
@@ -72,15 +79,15 @@ fn main() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = app.try_state::<GooseState>() {
-                    if let Some(mut child) = state
-                        .child
-                        .lock()
-                        .ok()
-                        .and_then(|mut guard| guard.take())
+                    if let Some(mut child) =
+                        state.child.lock().ok().and_then(|mut guard| guard.take())
                     {
                         let _ = child.kill();
                         let _ = child.wait();
                     }
+                }
+                if let Some(root) = dirs::data_local_dir().map(|path| path.join("RustCode")) {
+                    platform::clear_sidecar_pid(&root.join("goose-sidecar.pid"));
                 }
             }
         });

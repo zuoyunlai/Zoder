@@ -52,7 +52,7 @@ pub fn prepare_goose_home(root: &Path) -> io::Result<PathBuf> {
     Ok(home)
 }
 
-fn resolve_goose_binary() -> PathBuf {
+pub fn resolve_goose_binary() -> PathBuf {
     if let Ok(path) = std::env::var("RUSTCODE_GOOSE_BIN") {
         return PathBuf::from(path);
     }
