@@ -189,33 +189,100 @@ pub fn spawn_goose(
 const CONTEXT_FILE_NAMES_LINE: &str =
     "CONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\", \"CLAUDE.md\"]\n";
 
+fn yaml_list_names(content: &str) -> Vec<String> {
+    let content = content.trim();
+    let content = content.strip_prefix('[').unwrap_or(content);
+    let content = content.strip_suffix(']').unwrap_or(content);
+    content
+        .split(',')
+        .map(|item| {
+            item.trim()
+                .trim_matches('"')
+                .trim_matches('\'')
+                .trim()
+                .to_string()
+        })
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
 fn ensure_context_files(path: &Path) -> io::Result<()> {
     let text = std::fs::read_to_string(path)?;
-    if !text.contains("CONTEXT_FILE_NAMES") {
-        let mut text = text;
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str(CONTEXT_FILE_NAMES_LINE);
-        return std::fs::write(path, text);
-    }
-
     let required = [".goosehints", "AGENTS.md", "CLAUDE.md"];
     let mut changed = false;
+    let mut found = false;
     let mut out = String::with_capacity(text.len() + CONTEXT_FILE_NAMES_LINE.len());
-    for line in text.split_inclusive('\n') {
-        if !changed && line.trim_start().starts_with("CONTEXT_FILE_NAMES") {
-            let missing = required.iter().any(|name| !line.contains(name));
-            if missing {
-                let ending = if line.ends_with("\r\n") { "\r\n" } else { "\n" };
-                out.push_str(CONTEXT_FILE_NAMES_LINE.trim_end_matches('\n'));
-                out.push_str(ending);
+    let mut lines = text.split_inclusive('\n').peekable();
+
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim_start();
+        if found || !trimmed.starts_with("CONTEXT_FILE_NAMES") {
+            out.push_str(line);
+            continue;
+        }
+
+        found = true;
+        let after_colon = trimmed
+            .split_once(':')
+            .map(|(_, rest)| rest)
+            .unwrap_or("");
+        let mut names = yaml_list_names(after_colon);
+
+        // goose rewrites this key as a block list; drop its item lines instead
+        // of leaving orphan `- name` entries behind.
+        while let Some(next) = lines.peek() {
+            let next = next.trim_start();
+            let Some(name) = next.strip_prefix("- ") else {
+                break;
+            };
+            names.push(
+                name.trim()
+                    .trim_matches('"')
+                    .trim_matches('\'')
+                    .trim()
+                    .to_string(),
+            );
+            lines.next();
+            changed = true;
+        }
+
+        for name in required {
+            if !names.iter().any(|existing| existing == name) {
+                names.push(name.to_string());
                 changed = true;
-                continue;
             }
         }
-        out.push_str(line);
+        let mut deduped: Vec<String> = Vec::new();
+        for name in names {
+            if !deduped.contains(&name) {
+                deduped.push(name);
+            }
+        }
+
+        let line_out = format!(
+            "CONTEXT_FILE_NAMES: [{}]",
+            deduped
+                .iter()
+                .map(|name| format!("\"{name}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        if line.trim_end_matches(['\r', '\n']) != line_out {
+            changed = true;
+        }
+        let ending = if line.ends_with("\r\n") { "\r\n" } else { "\n" };
+        out.push_str(&line_out);
+        out.push_str(ending);
     }
+
+    if !found {
+        if !text.is_empty() && !text.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(CONTEXT_FILE_NAMES_LINE);
+        return std::fs::write(path, out);
+    }
+
     if changed {
         std::fs::write(path, out)
     } else {
@@ -557,6 +624,65 @@ mod tests {
         assert_eq!(config.matches("CONTEXT_FILE_NAMES").count(), 1);
         assert!(config.contains("CLAUDE.md"));
         assert!(config.contains("AGENTS.md"));
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rewrites_block_style_context_file_names_without_orphans() {
+        let root = temp_root();
+        let home = prepare_goose_home(&root).unwrap();
+        let config_path = home
+            .join("Block")
+            .join("goose")
+            .join("config")
+            .join("config.yaml");
+
+        fs::write(
+            &config_path,
+            "GOOSE_MODE: auto\nCONTEXT_FILE_NAMES:\n- .goosehints\n- AGENTS.md\nextensions:\n  todo:\n    enabled: false\n",
+        )
+        .unwrap();
+
+        prepare_goose_home(&root).unwrap();
+
+        let config = fs::read_to_string(&config_path).unwrap();
+        assert_eq!(
+            config.lines().filter(|line| line.starts_with("CONTEXT_FILE_NAMES")).count(),
+            1
+        );
+        assert!(config.contains(
+            "CONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\", \"CLAUDE.md\"]"
+        ));
+        assert!(!config.contains("- .goosehints"));
+        assert!(config.contains("GOOSE_MODE: auto"));
+        assert!(config.contains("extensions:"));
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn removes_orphaned_block_items_after_corrupted_merge() {
+        let root = temp_root();
+        let home = prepare_goose_home(&root).unwrap();
+        let config_path = home
+            .join("Block")
+            .join("goose")
+            .join("config")
+            .join("config.yaml");
+
+        fs::write(
+            &config_path,
+            "CONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\", \"CLAUDE.md\"]\n- .goosehints\n- AGENTS.md\n- CLAUDE.md\nextensions:\n  todo:\n    enabled: false\n",
+        )
+        .unwrap();
+
+        prepare_goose_home(&root).unwrap();
+
+        let config = fs::read_to_string(&config_path).unwrap();
+        assert!(!config.contains("- .goosehints"));
+        assert!(!config.contains("- AGENTS.md"));
+        assert!(config.contains("extensions:"));
 
         fs::remove_dir_all(root).ok();
     }
