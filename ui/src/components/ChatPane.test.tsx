@@ -69,6 +69,22 @@ describe("ChatPane", () => {
     expect(onCancel).toHaveBeenCalled();
   });
 
+  it("renders goose status notices", () => {
+    render(
+      <ChatPane
+        items={items}
+        notice="Context compacted — earlier messages archived"
+        streaming={false}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    expect(
+      screen.getByText("Context compacted — earlier messages archived"),
+    ).toBeInTheDocument();
+  });
+
   it("summarizes this turn's file changes", () => {
     render(
       <ChatPane

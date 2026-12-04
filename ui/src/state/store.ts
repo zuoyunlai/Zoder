@@ -31,6 +31,7 @@ export interface AppState {
   modes: unknown;
   configOptions: unknown;
   error: string | null;
+  notice: string | null;
   permission: {
     title: string;
     options: PermissionOption[];
@@ -188,6 +189,22 @@ function createState(
           }
           set((state) => ({ items: applyUpdate(state.items, notification) }));
         });
+        conn.onCustomNotification?.((params) => {
+          const update = (
+            params as {
+              update?: {
+                sessionUpdate?: string;
+                status?: { type?: string; message?: string };
+              };
+            }
+          ).update;
+          if (
+            update?.sessionUpdate === "status_message" &&
+            update.status?.message
+          ) {
+            set({ notice: update.status.message });
+          }
+        });
         conn.onClosed(() => {
           if (connection === conn) {
             connection = null;
@@ -256,6 +273,7 @@ function createState(
     modes: null,
     configOptions: null,
     error: null,
+    notice: null,
     permission: null,
 
     async init() {
@@ -287,6 +305,7 @@ function createState(
           configOptions: created.configOptions ?? null,
           usage: null,
           error: null,
+          notice: null,
         });
 
         const savedProvider = loadLastProvider();
@@ -336,7 +355,7 @@ function createState(
     },
 
     async openSession(id: string) {
-      set({ currentId: id, items: [], usage: null, error: null });
+      set({ currentId: id, items: [], usage: null, error: null, notice: null });
       try {
         const conn = await ensureConnection();
         await conn.loadSession(id, get().workspace);
@@ -357,6 +376,7 @@ function createState(
         usage: null,
         permission: null,
         error: null,
+        notice: null,
       });
 
       try {
@@ -382,6 +402,7 @@ function createState(
 
         set((state) => ({
           status: "streaming",
+          notice: null,
           items: [
             ...state.items,
             { kind: "user", id: `user-${Date.now()}`, text },

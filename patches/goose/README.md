@@ -30,6 +30,27 @@ powershell -File scripts/build-goose.ps1 -SkipBuild -SkipCopy
 
 补丁必须保持上游 Apache-2.0 许可与版权声明；不要引入与发行版品牌相关的内容。
 
+## 0009 Claude 设置 hooks
+
+`0009-claude-settings-hooks.patch` 让 goose 同时加载 Claude Code 的 command hooks：
+
+- 来源：`~/.claude/settings.json`、`<workspace>/.claude/settings.json`、
+  `<workspace>/.claude/settings.local.json`，按顺序追加到插件 hooks 之后；
+- 只支持 `type: "command"`；`http`/`mcp_tool`/`prompt`/`agent`、`if`、`async`
+  等字段暂不支持，会被忽略；
+- 事件名与 goose 相同的（`PreToolUse`、`PostToolUse`、`UserPromptSubmit`、
+  `SessionStart`、`SessionEnd`、`Stop` 等）生效，其余事件忽略；
+- 简单 matcher（字母数字、`_`、`-`、`|`、`,`）按 Claude 语义锚定为精确匹配，
+  并映射常用工具名：`Bash`→`developer__shell`、`Edit`/`Write`→
+  `developer__edit`/`developer__write`、`Glob`/`Grep`→`developer__tree`；
+  含正则元字符的 matcher 原样使用；
+- 命令中的 `${CLAUDE_PROJECT_DIR}` 在加载时替换为项目目录；command hooks 默认
+  超时 600s。
+
+桌面端同时把 `CLAUDE.md` 补进已有配置的 `CONTEXT_FILE_NAMES`，与 `AGENTS.md`
+一起加载；UI 通过 `_goose/unstable/session/update` 的 `status_message` 显示
+“上下文已压缩”等提示。
+
 ## 0008 待审批请求重放
 
 `0008-pending-approval-replay.patch` 处理 ACP 客户端断线时的工具审批：

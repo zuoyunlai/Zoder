@@ -104,6 +104,7 @@ export default function App() {
   const modes = useAppStore((state) => state.modes);
   const configOptions = useAppStore((state) => state.configOptions);
   const error = useAppStore((state) => state.error);
+  const notice = useAppStore((state) => state.notice);
   const items = useAppStore((state) => state.items);
   const permission = useAppStore((state) => state.permission);
   const init = useAppStore((state) => state.init);
@@ -427,6 +428,7 @@ export default function App() {
             {currentId ? (
               <ChatPane
                 items={items}
+                notice={notice}
                 streaming={status === "streaming"}
                 onSend={(text) => void send(text)}
                 onCancel={() => void cancel()}

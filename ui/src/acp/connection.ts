@@ -32,6 +32,7 @@ export interface AcpConnection {
   deleteSession?: (sessionId: string) => Promise<unknown>;
   renameSession?: (sessionId: string, title: string) => Promise<unknown>;
   onSessionUpdate(handler: (notification: SessionNotification) => void): void;
+  onCustomNotification?(handler: (params: unknown) => void): void;
   onPermissionRequest(handler: (request: unknown) => Promise<unknown>): void;
   onClosed(handler: () => void): void;
   close(): void;
@@ -82,6 +83,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
   const stream = createWebSocketStream(socket);
 
   let updateHandler = (_notification: SessionNotification) => {};
+  let customNotificationHandler = (_params: unknown) => {};
   let permissionHandler: (request: unknown) => Promise<unknown> = async () => ({
     outcome: { outcome: "cancelled" },
   });
@@ -99,6 +101,11 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     sessionUpdate: async (params: SessionNotification) => {
       updateHandler(params);
     },
+    extNotification: async (method: string, params: Record<string, unknown>) => {
+      if (method === "_goose/unstable/session/update") {
+        customNotificationHandler(params);
+      }
+    },
   };
 
   const conn = new ClientSideConnection(() => clientHandler as never, stream);
@@ -113,6 +120,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,
+          _meta: { goose: { customNotifications: true } },
         },
         clientInfo: { name: "RustCode", version: "0.1.0" },
       }),
@@ -135,6 +143,9 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       conn.request("_goose/unstable/session/rename", { sessionId, title }),
     onSessionUpdate: (handler) => {
       updateHandler = handler;
+    },
+    onCustomNotification: (handler) => {
+      customNotificationHandler = handler;
     },
     onPermissionRequest: (handler) => {
       permissionHandler = handler;

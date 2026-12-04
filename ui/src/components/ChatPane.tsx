@@ -7,6 +7,7 @@ import { ToolCallCard } from "./ToolCallCard";
 
 export interface ChatPaneProps {
   items: TranscriptItem[];
+  notice?: string | null;
   streaming: boolean;
   onSend: (text: string) => void;
   onCancel: () => void;
@@ -32,6 +33,7 @@ export function degradationReason(items: TranscriptItem[]): string | null {
 
 export function ChatPane({
   items,
+  notice,
   streaming,
   onSend,
   onCancel,
@@ -41,6 +43,14 @@ export function ChatPane({
   const turn = turnDiffs(items);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {notice ? (
+        <div
+          role="status"
+          className="mx-4 mt-3 rounded-md border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-700 dark:text-sky-300"
+        >
+          {notice}
+        </div>
+      ) : null}
       {degraded ? (
         <div
           role="status"

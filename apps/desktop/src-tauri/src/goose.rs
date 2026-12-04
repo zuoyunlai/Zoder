@@ -190,15 +190,37 @@ const CONTEXT_FILE_NAMES_LINE: &str =
     "CONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\", \"CLAUDE.md\"]\n";
 
 fn ensure_context_files(path: &Path) -> io::Result<()> {
-    let mut text = std::fs::read_to_string(path)?;
-    if text.contains("CONTEXT_FILE_NAMES") {
-        return Ok(());
+    let text = std::fs::read_to_string(path)?;
+    if !text.contains("CONTEXT_FILE_NAMES") {
+        let mut text = text;
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(CONTEXT_FILE_NAMES_LINE);
+        return std::fs::write(path, text);
     }
-    if !text.ends_with('\n') {
-        text.push('\n');
+
+    let required = [".goosehints", "AGENTS.md", "CLAUDE.md"];
+    let mut changed = false;
+    let mut out = String::with_capacity(text.len() + CONTEXT_FILE_NAMES_LINE.len());
+    for line in text.split_inclusive('\n') {
+        if !changed && line.trim_start().starts_with("CONTEXT_FILE_NAMES") {
+            let missing = required.iter().any(|name| !line.contains(name));
+            if missing {
+                let ending = if line.ends_with("\r\n") { "\r\n" } else { "\n" };
+                out.push_str(CONTEXT_FILE_NAMES_LINE.trim_end_matches('\n'));
+                out.push_str(ending);
+                changed = true;
+                continue;
+            }
+        }
+        out.push_str(line);
     }
-    text.push_str(CONTEXT_FILE_NAMES_LINE);
-    std::fs::write(path, text)
+    if changed {
+        std::fs::write(path, out)
+    } else {
+        Ok(())
+    }
 }
 
 const CONFIG_YAML: &str =
@@ -508,6 +530,33 @@ mod tests {
         assert_eq!(merged["models"]["MiniMax-M4"]["strict_arguments"], false);
         assert_eq!(merged["models"]["MiniMax-M3"]["strict_arguments"], true);
         assert_eq!(merged["models"]["deepseek-chat"]["strict_arguments"], true);
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn upgrades_context_file_names_to_include_claude_md() {
+        let root = temp_root();
+        let home = prepare_goose_home(&root).unwrap();
+        let config_path = home
+            .join("Block")
+            .join("goose")
+            .join("config")
+            .join("config.yaml");
+
+        fs::write(
+            &config_path,
+            "CUSTOM: yes\nCONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\"]\n",
+        )
+        .unwrap();
+
+        prepare_goose_home(&root).unwrap();
+
+        let config = fs::read_to_string(&config_path).unwrap();
+        assert!(config.contains("CUSTOM: yes"));
+        assert_eq!(config.matches("CONTEXT_FILE_NAMES").count(), 1);
+        assert!(config.contains("CLAUDE.md"));
+        assert!(config.contains("AGENTS.md"));
 
         fs::remove_dir_all(root).ok();
     }

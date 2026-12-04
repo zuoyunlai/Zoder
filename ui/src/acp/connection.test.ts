@@ -100,6 +100,7 @@ describe("connectAcp", () => {
     expect(frame.params.clientCapabilities).toEqual({
       fs: { readTextFile: false, writeTextFile: false },
       terminal: false,
+      _meta: { goose: { customNotifications: true } },
     });
 
     socket.respond(frame, {
@@ -110,6 +111,32 @@ describe("connectAcp", () => {
     });
 
     await expect(pending).resolves.toMatchObject({ protocolVersion: 1 });
+  });
+
+  it("routes goose custom session notifications", async () => {
+    const { connection, socket } = await connect();
+    const received: unknown[] = [];
+    connection.onCustomNotification?.((params) => received.push(params));
+
+    socket.emit("message", {
+      data: JSON.stringify({
+        jsonrpc: "2.0",
+        method: "_goose/unstable/session/update",
+        params: {
+          sessionId: "s1",
+          update: {
+            sessionUpdate: "status_message",
+            status: { type: "notice", message: "Context compacted" },
+          },
+        },
+      }),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({
+      update: { sessionUpdate: "status_message" },
+    });
   });
 
   it("sends session/prompt with a text content block", async () => {

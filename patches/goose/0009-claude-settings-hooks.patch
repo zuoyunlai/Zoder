@@ -1,0 +1,320 @@
+diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
+index 08ac9bf..f04438c 100644
+--- a/crates/goose/src/hooks/mod.rs
++++ b/crates/goose/src/hooks/mod.rs
+@@ -420,10 +420,26 @@ pub struct HookManager {
+ }
+ 
+ impl HookManager {
+-    /// Build a manager by scanning all enabled plugins for `hooks/hooks.json`.
++    /// Build a manager by scanning all enabled plugins for `hooks/hooks.json`
++    /// and Claude Code settings files for compatible command hooks.
+     pub fn load(project_root: Option<&Path>) -> Self {
+         let plugins = discover_enabled_plugins(project_root);
+-        Self::from_plugins(plugins)
++        let mut manager = Self::from_plugins(plugins);
++
++        let claude_rules = load_claude_hooks(project_root);
++        if !claude_rules.is_empty() {
++            let mut rules = (*manager.rules).clone();
++            for (event, loaded) in claude_rules {
++                rules.entry(event).or_default().extend(loaded);
++            }
++            manager.rules = Arc::new(rules);
++            info!(
++                events = ?manager.rules.keys().map(|e| e.name()).collect::<Vec<_>>(),
++                "Loaded Claude settings hooks",
++            );
++        }
++
++        manager
+     }
+ 
+     #[cfg(test)]
+@@ -953,6 +969,129 @@ fn load_hooks_file(
+     path: &Path,
+     plugin_name: &str,
+     plugin_root: &Path,
++) -> Result<HashMap<HookEvent, Vec<LoadedRule>>> {
++    load_hooks_file_with(
++        path,
++        plugin_name,
++        plugin_root,
++        DEFAULT_HOOK_TIMEOUT_SECS,
++        false,
++    )
++}
++
++/// Claude Code command hooks default to a 600s timeout.
++const CLAUDE_HOOK_TIMEOUT_SECS: u64 = 600;
++
++const CLAUDE_TOOL_ALIASES: &[(&str, &str)] = &[
++    ("Bash", "developer__shell"),
++    ("Edit", "developer__edit"),
++    ("Write", "developer__write"),
++    ("Glob", "developer__tree"),
++    ("Grep", "developer__tree"),
++];
++
++fn claude_tool_alias(name: &str) -> Option<&'static str> {
++    CLAUDE_TOOL_ALIASES
++        .iter()
++        .find(|(claude, _)| *claude == name)
++        .map(|(_, goose)| *goose)
++}
++
++/// Claude matchers treat simple names as exact tool names; goose treats the
++/// matcher as an unanchored regex. Anchor simple name lists and translate the
++/// Claude tool names we can map onto goose tools.
++fn claude_matcher(pattern: &str) -> Option<String> {
++    if pattern.is_empty() || pattern == "*" {
++        return None;
++    }
++
++    let names: Vec<&str> = pattern
++        .split(['|', ','])
++        .map(str::trim)
++        .filter(|name| !name.is_empty())
++        .collect();
++    if names.is_empty() {
++        return None;
++    }
++
++    let simple = names.iter().all(|name| {
++        name.chars()
++            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
++    });
++    if !simple {
++        return Some(pattern.to_string());
++    }
++
++    let mapped: Vec<&str> = names
++        .iter()
++        .map(|name| claude_tool_alias(name).unwrap_or(name))
++        .collect();
++    Some(format!("^(?:{})$", mapped.join("|")))
++}
++
++fn expand_claude_project_dir(command: &str, project_dir: &Path) -> String {
++    command.replace(
++        "${CLAUDE_PROJECT_DIR}",
++        &project_dir.to_string_lossy(),
++    )
++}
++
++fn claude_settings_paths(project_root: Option<&Path>) -> Vec<(PathBuf, PathBuf)> {
++    let mut paths = Vec::new();
++    // Unit tests must not pick up the developer's real Claude settings.
++    if !cfg!(test) {
++        if let Some(home) = dirs::home_dir() {
++            let settings = home.join(".claude").join("settings.json");
++            paths.push((settings, home));
++        }
++    }
++    if let Some(root) = project_root {
++        paths.push((
++            root.join(".claude").join("settings.json"),
++            root.to_path_buf(),
++        ));
++        paths.push((
++            root.join(".claude").join("settings.local.json"),
++            root.to_path_buf(),
++        ));
++    }
++    paths
++}
++
++fn load_claude_hooks(project_root: Option<&Path>) -> HashMap<HookEvent, Vec<LoadedRule>> {
++    let mut out: HashMap<HookEvent, Vec<LoadedRule>> = HashMap::new();
++    for (path, project_dir) in claude_settings_paths(project_root) {
++        if !path.is_file() {
++            continue;
++        }
++        match load_hooks_file_with(
++            &path,
++            "claude",
++            &project_dir,
++            CLAUDE_HOOK_TIMEOUT_SECS,
++            true,
++        ) {
++            Ok(loaded) => {
++                for (event, rules) in loaded {
++                    out.entry(event).or_default().extend(rules);
++                }
++            }
++            Err(err) => warn!(
++                path = %path.display(),
++                error = %err,
++                "Failed to load Claude hook settings; skipping",
++            ),
++        }
++    }
++    out
++}
++
++fn load_hooks_file_with(
++    path: &Path,
++    source_name: &str,
++    root: &Path,
++    default_timeout_secs: u64,
++    claude_matcher_semantics: bool,
+ ) -> Result<HashMap<HookEvent, Vec<LoadedRule>>> {
+     let text =
+         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+@@ -962,7 +1101,7 @@ fn load_hooks_file(
+     let mut out: HashMap<HookEvent, Vec<LoadedRule>> = HashMap::new();
+     for (event_name, raw_payload) in parsed.hooks {
+         let Some(event) = HookEvent::from_name(&event_name) else {
+-            debug!(plugin = plugin_name, event = %event_name, "Ignoring unknown hook event");
++            debug!(source = source_name, event = %event_name, "Ignoring unknown hook event");
+             continue;
+         };
+         let raw_rules: Vec<RawHookRule> = serde_json::from_value(raw_payload)
+@@ -971,7 +1110,7 @@ fn load_hooks_file(
+         for raw in raw_rules {
+             let mut selected = Vec::new();
+             for raw_action in raw.hooks {
+-                if select_action(&raw_action, plugin_name, path)? == ActionSelection::Ignored {
++                if select_action(&raw_action, source_name, path)? == ActionSelection::Ignored {
+                     continue;
+                 }
+                 let action: RawCommandAction = serde_json::from_value(raw_action)
+@@ -979,12 +1118,18 @@ fn load_hooks_file(
+                 selected.push(action);
+             }
+ 
+-            let matcher = match raw.matcher.as_deref().filter(|s| !s.is_empty()) {
+-                Some(pattern) => match Regex::new(pattern) {
++            let matcher_pattern = raw.matcher.as_deref().filter(|s| !s.is_empty());
++            let matcher_pattern = if claude_matcher_semantics {
++                matcher_pattern.and_then(claude_matcher)
++            } else {
++                matcher_pattern.map(str::to_string)
++            };
++            let matcher = match matcher_pattern {
++                Some(pattern) => match Regex::new(&pattern) {
+                     Ok(re) => Some(re),
+                     Err(err) => {
+                         warn!(
+-                            plugin = plugin_name,
++                            source = source_name,
+                             pattern,
+                             error = %err,
+                             "Invalid hook matcher regex; skipping rule",
+@@ -997,8 +1142,7 @@ fn load_hooks_file(
+ 
+             let mut actions = Vec::new();
+             for action in selected {
+-                let timeout =
+-                    Duration::from_secs(action.timeout.unwrap_or(DEFAULT_HOOK_TIMEOUT_SECS));
++                let timeout = Duration::from_secs(action.timeout.unwrap_or(default_timeout_secs));
+                 let on_failure = if event == HookEvent::PreToolUse {
+                     match action.on_failure {
+                         None => OnFailure::Allow,
+@@ -1008,8 +1152,13 @@ fn load_hooks_file(
+                 } else {
+                     OnFailure::Allow
+                 };
++                let command = if claude_matcher_semantics {
++                    expand_claude_project_dir(&action.command, root)
++                } else {
++                    action.command
++                };
+                 actions.push(LoadedAction::Command {
+-                    command: action.command,
++                    command,
+                     timeout,
+                     on_failure,
+                 });
+@@ -1020,8 +1169,8 @@ fn load_hooks_file(
+             }
+ 
+             out.entry(event).or_default().push(LoadedRule {
+-                plugin_name: plugin_name.to_string(),
+-                plugin_root: plugin_root.to_path_buf(),
++                plugin_name: source_name.to_string(),
++                plugin_root: root.to_path_buf(),
+                 matcher,
+                 actions,
+             });
+@@ -2224,4 +2373,80 @@ mod tests {
+ 
+         assert!(banners.is_empty());
+     }
++
++    fn write_claude_settings(root: &Path, file: &str, hooks: &str) {
++        let dir = root.join(".claude");
++        std::fs::create_dir_all(&dir).unwrap();
++        std::fs::write(dir.join(file), hooks).unwrap();
++    }
++
++    #[test]
++    fn loads_claude_settings_hooks_with_tool_aliases() {
++        let tmp = tempfile::tempdir().unwrap();
++        let project = tmp.path().canonicalize().unwrap();
++        write_claude_settings(
++            &project,
++            "settings.json",
++            r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo ${CLAUDE_PROJECT_DIR}"}]}]}}"#,
++        );
++
++        let manager = HookManager::load(Some(&project));
++
++        let rules = manager
++            .rules
++            .get(&HookEvent::PreToolUse)
++            .expect("pre-tool rule");
++        assert_eq!(rules.len(), 1);
++        let matcher = rules[0].matcher.as_ref().expect("matcher");
++        assert!(matcher.is_match("developer__shell"));
++        assert!(!matcher.is_match("developer__shell_extra"));
++        assert!(!matcher.is_match("developer__edit"));
++
++        let LoadedAction::Command {
++            command, timeout, ..
++        } = &rules[0].actions[0];
++        assert!(command.contains(&project.to_string_lossy().to_string()));
++        assert_eq!(*timeout, Duration::from_secs(CLAUDE_HOOK_TIMEOUT_SECS));
++    }
++
++    #[test]
++    fn merges_project_and_local_claude_settings() {
++        let tmp = tempfile::tempdir().unwrap();
++        let project = tmp.path().canonicalize().unwrap();
++        write_claude_settings(
++            &project,
++            "settings.json",
++            r#"{"hooks":{"PostToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"echo project"}]}]}}"#,
++        );
++        write_claude_settings(
++            &project,
++            "settings.local.json",
++            r#"{"hooks":{"PostToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"echo local"}]}]}}"#,
++        );
++
++        let manager = HookManager::load(Some(&project));
++
++        let rules = manager
++            .rules
++            .get(&HookEvent::PostToolUse)
++            .expect("post-tool rules");
++        assert_eq!(rules.len(), 2);
++        assert!(rules[0].matcher.as_ref().unwrap().is_match("developer__edit"));
++        assert!(rules[1].matcher.as_ref().unwrap().is_match("developer__write"));
++    }
++
++    #[test]
++    fn ignores_unknown_claude_hook_events() {
++        let tmp = tempfile::tempdir().unwrap();
++        let project = tmp.path().canonicalize().unwrap();
++        write_claude_settings(
++            &project,
++            "settings.json",
++            r#"{"hooks":{"PreCompact":[{"matcher":"*","hooks":[{"type":"command","command":"echo compact"}]}]}}"#,
++        );
++
++        let manager = HookManager::load(Some(&project));
++
++        assert!(manager.rules.is_empty());
++    }
+ }

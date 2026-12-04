@@ -10,6 +10,7 @@ import { createAppStore } from "./store";
 class FakeConnection implements AcpConnection {
   loads = 0;
   private updateHandler = (_notification: SessionNotification) => {};
+  private customHandler = (_params: unknown) => {};
   private replay: SessionUpdate[] = [
     {
       sessionUpdate: "user_message_chunk",
@@ -68,6 +69,12 @@ class FakeConnection implements AcpConnection {
   onSessionUpdate(handler: (notification: SessionNotification) => void) {
     this.updateHandler = handler;
   }
+  onCustomNotification(handler: (params: unknown) => void) {
+    this.customHandler = handler;
+  }
+  emitCustom(params: unknown) {
+    this.customHandler(params);
+  }
   onPermissionRequest() {}
   onClosed() {}
   close() {}
@@ -124,6 +131,27 @@ describe("app store sessions", () => {
     expect(store.getState().currentId).toBe("s2");
     expect(store.getState().items).toHaveLength(2);
     expect(store.getState().status).toBe("ready");
+  });
+
+  it("shows goose status notices such as compaction", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    connection.emitCustom({
+      sessionId: "s2",
+      update: {
+        sessionUpdate: "status_message",
+        status: {
+          type: "notice",
+          message: "Context compacted — earlier messages archived",
+        },
+      },
+    });
+
+    expect(store.getState().notice).toBe(
+      "Context compacted — earlier messages archived",
+    );
   });
 
   it("creates a new session and makes it current", async () => {
