@@ -2,7 +2,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAGIC: &[u8] = b"SQLite format 3\0";
 const HEADER_SIZE: usize = 100;
@@ -151,19 +151,41 @@ fn quarantine(db_path: &Path) -> io::Result<()> {
 }
 
 fn verify_sessions(goose_bin: &Path, home: &Path) -> Result<(), String> {
-    let output = Command::new(goose_bin)
+    if !goose_bin.is_file() {
+        return Err("sidecar binary is not a local file".to_string());
+    }
+    let mut child = Command::new(goose_bin)
         .args(["session", "list"])
         .env("APPDATA", home)
         .env("GOOSE_DISABLE_KEYRING", "1")
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|error| error.to_string())?;
-    if output.status.success() {
-        return Ok(());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                let output = child
+                    .wait_with_output()
+                    .map_err(|error| error.to_string())?;
+                if output.status.success() {
+                    return Ok(());
+                }
+                let mut message = String::from_utf8_lossy(&output.stdout).into_owned();
+                message.push_str(&String::from_utf8_lossy(&output.stderr));
+                return Err(message);
+            }
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("session list timed out".to_string());
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Err(error) => return Err(error.to_string()),
+        }
     }
-    let mut message = String::from_utf8_lossy(&output.stdout).into_owned();
-    message.push_str(&String::from_utf8_lossy(&output.stderr));
-    Err(message)
 }
 
 fn is_malformed(message: &str) -> bool {
