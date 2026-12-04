@@ -55,6 +55,27 @@ describe("SessionList", () => {
     expect(screen.getByText("Beta")).toBeInTheDocument();
   });
 
+  it("filters sessions and projects by search", () => {
+    renderList();
+
+    fireEvent.change(screen.getByLabelText("搜索会话"), {
+      target: { value: "Beta" },
+    });
+    expect(screen.getByText("Beta")).toBeInTheDocument();
+    expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
+    expect(screen.queryByText("Extra")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("搜索会话"), {
+      target: { value: "Two" },
+    });
+    expect(screen.getByText("Beta")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("搜索会话"), {
+      target: { value: "zzz" },
+    });
+    expect(screen.getByText(/未找到匹配的会话/)).toBeInTheDocument();
+  });
+
   it("starts a session in the chosen project or a new project", () => {
     const onNewSession = vi.fn();
     const onNewProject = vi.fn();

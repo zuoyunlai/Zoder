@@ -8,6 +8,7 @@ import {
   MessageSquarePlus,
   Pencil,
   Plus,
+  Search,
   Trash2,
 } from "lucide-react";
 import { createProject, type Project } from "../projects";
@@ -32,6 +33,7 @@ interface SessionGroup {
   path: string;
   project: Project | null;
   sessions: SessionInfo[];
+  visible: boolean;
 }
 
 function formatTime(value?: string | null): string {
@@ -59,21 +61,38 @@ export function SessionList({
   canCreateProject = true,
 }: SessionListProps) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [search, setSearch] = useState("");
   const normalizedActive = normalizeWorkspacePath(activePath);
+  const query = search.trim().toLowerCase();
+  const matches = (text: string) => text.toLowerCase().includes(query);
 
-  const groups: SessionGroup[] = projects.map((project) => ({
-    key: project.id,
-    name: project.name,
-    path: normalizeWorkspacePath(project.path),
-    project,
-    sessions: [],
-  }));
+  const groups: SessionGroup[] = projects.map((project) => {
+    const projectMatches = query.length > 0 && matches(project.name);
+    const path = normalizeWorkspacePath(project.path);
+    const projectSessions = sessions.filter(
+      (session) =>
+        normalizeWorkspacePath(session.cwd) === path &&
+        (projectMatches ||
+          !query ||
+          matches(session.title ?? session.sessionId)),
+    );
+    return {
+      key: project.id,
+      name: project.name,
+      path,
+      project,
+      sessions: projectSessions,
+      visible: !query || projectMatches || projectSessions.length > 0,
+    };
+  });
   const byPath = new Map<string, SessionGroup>(
     groups.map((group) => [group.path, group]),
   );
   const extra: SessionGroup[] = [];
   for (const session of sessions) {
     const path = normalizeWorkspacePath(session.cwd);
+    if (byPath.has(path)) continue;
+    if (query && !matches(session.title ?? session.sessionId)) continue;
     let group = byPath.get(path);
     if (!group) {
       group = {
@@ -82,13 +101,14 @@ export function SessionList({
         path,
         project: null,
         sessions: [],
+        visible: true,
       };
       byPath.set(path, group);
       extra.push(group);
     }
     group.sessions.push(session);
   }
-  const allGroups = [...groups, ...extra];
+  const allGroups = [...groups.filter((group) => group.visible), ...extra];
   const activeGroup =
     allGroups.find((group) => group.path === normalizedActive) ?? allGroups[0];
 
@@ -132,10 +152,23 @@ export function SessionList({
         ) : null}
       </div>
 
+      <div className="px-3 pb-2">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="搜索会话"
+            aria-label="搜索会话"
+            className="w-full rounded-md border border-input bg-background py-1.5 pl-7 pr-2 text-sm"
+          />
+        </div>
+      </div>
+
       <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {allGroups.length === 0 ? (
           <li className="px-3 py-6 text-center text-xs text-muted-foreground">
-            还没有项目，点击“新建项目”开始
+            {query ? "未找到匹配的会话" : "还没有项目，点击“新建项目”开始"}
           </li>
         ) : null}
         {allGroups.map((group) => {
