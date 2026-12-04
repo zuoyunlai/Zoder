@@ -18,6 +18,7 @@
 | 0010 | 配置保存遇到跨设备 rename 失败时回退为复制 |
 | 0011 | 允许定时任务使用中文等非 ASCII 名称 |
 | 0012 | 扩展列表同时返回未配置的官方可用扩展 |
+| 0013 | `mcp_tool` hooks 通过会话服务调用 MCP 工具，覆盖生命周期事件 |
 
 ## 使用
 
@@ -66,6 +67,15 @@ powershell -File scripts/test-goose-patches.ps1
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
 
+## 0013 MCP 工具 hooks 的生命周期支持
+
+`0013-mcp-tool-lifecycle.patch` 让 `SessionStart`、`UserPromptSubmit`、`Stop` 等
+生命周期事件也能执行 `mcp_tool` hook：`StateMachineServices` 保存自身的弱引用，
+按会话获取 `ToolSnapshot` 并调用 MCP 工具；Stop hook 的阻塞决策同样生效。
+
+已验证：`UserPromptSubmit` 的 `mcp_tool` hook 在真实会话中调用到 MCP server，模型
+正常回复；工具事件的拒绝路径（PreToolUse）此前已用真实 MCP server 验证。
+
 ## 0011 定时任务中文名称
 
 `0011-schedule-unicode-names.patch` 把定时任务的名称校验从
@@ -100,7 +110,8 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
   以及 `Edit`/`Write` 等文件工具的路径 glob（`*`、`**`，相对路径按任意深度匹配）；
   无法解析或无法判断的规则按“继续运行”处理，避免漏掉拒绝型 hook；
 - `mcp_tool` 在工具事件（PreToolUse/PostToolUse/Before* /After*）中调用会话已配置的
-  MCP 工具，结果文本按 command stdout 规则解析；没有执行器的生命周期事件会跳过该动作；
+  MCP 工具，结果文本按 command stdout 规则解析；工具事件使用快照执行器，生命周期事件
+  由 0013 的服务执行器调用；
 - `prompt`/`agent` 类型暂不支持，会被忽略；
 - 事件名与 goose 相同的（`PreToolUse`、`PostToolUse`、`UserPromptSubmit`、
   `SessionStart`、`SessionEnd`、`Stop` 等）生效，其余事件忽略；

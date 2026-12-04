@@ -1,0 +1,215 @@
+diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
+index 5f8bac8..4ca3245 100644
+--- a/crates/goose/src/agents/services.rs
++++ b/crates/goose/src/agents/services.rs
+@@ -348,6 +348,62 @@ pub struct StateMachineServices {
+     pub(super) tool_inspection_manager: ToolInspectionManager,
+     pub(super) hook_manager: crate::hooks::HookManager,
+     turn_settings: Option<TurnSettings>,
++    self_ref: std::sync::OnceLock<std::sync::Weak<StateMachineServices>>,
++}
++
++pub(crate) struct ServicesMcpExecutor {
++    services: Arc<StateMachineServices>,
++    session_id: String,
++}
++
++impl ServicesMcpExecutor {
++    pub(crate) fn new(services: &Arc<StateMachineServices>, session_id: &str) -> Self {
++        Self {
++            services: Arc::clone(services),
++            session_id: session_id.to_string(),
++        }
++    }
++}
++
++#[async_trait::async_trait]
++impl crate::hooks::HookMcpExecutor for ServicesMcpExecutor {
++    async fn call_mcp_tool(
++        &self,
++        server: &str,
++        tool: &str,
++        arguments: serde_json::Value,
++    ) -> anyhow::Result<String> {
++        let snapshot = self.services.current_tools(&self.session_id).await?;
++        let mut params = rmcp::model::CallToolRequestParams::new(format!("{server}__{tool}"));
++        if let serde_json::Value::Object(map) = arguments {
++            params = params.with_arguments(map);
++        }
++        let result = snapshot
++            .call_mcp_tool(params)
++            .await
++            .map_err(|error| anyhow!("mcp tool `{server}__{tool}` failed: {error:?}"))?;
++        let text = result
++            .content
++            .iter()
++            .filter_map(|block| match block {
++                rmcp::model::ContentBlock::Text(text) => Some(text.text.as_str()),
++                _ => None,
++            })
++            .collect::<Vec<_>>()
++            .join("\n");
++        if text.is_empty() {
++            Ok(serde_json::to_string(&result).unwrap_or_default())
++        } else {
++            Ok(text)
++        }
++    }
++}
++
++impl StateMachineServices {
++    pub(crate) fn mcp_executor(&self, session_id: &str) -> Option<ServicesMcpExecutor> {
++        let services = self.self_ref.get()?.upgrade()?;
++        Some(ServicesMcpExecutor::new(&services, session_id))
++    }
+ }
+ 
+ fn user_event(event: AgentEvent) -> Option<AgentEvent> {
+@@ -568,7 +624,9 @@ impl StateMachineServices {
+                 crate::hooks::HookManager::load(std::env::current_dir().ok().as_deref())
+             }),
+             turn_settings: config.turn_settings,
++            self_ref: std::sync::OnceLock::new(),
+         });
++        let _ = services.self_ref.set(Arc::downgrade(&services));
+         services
+             .runtime
+             .runs
+diff --git a/crates/goose/src/agents/session_hooks.rs b/crates/goose/src/agents/session_hooks.rs
+index cb17e4d..7369c64 100644
+--- a/crates/goose/src/agents/session_hooks.rs
++++ b/crates/goose/src/agents/session_hooks.rs
+@@ -44,8 +44,15 @@ impl StateMachineServices {
+         if !manager.has_hooks(event) {
+             return;
+         }
++        let executor = self.mcp_executor(session_id);
+         manager
+-            .emit(event, HookContext::new(event, session_id))
++            .emit_with_executor(
++                event,
++                HookContext::new(event, session_id),
++                executor
++                    .as_ref()
++                    .map(|executor| executor as &dyn crate::hooks::HookMcpExecutor),
++            )
+             .await;
+     }
+ 
+@@ -58,8 +65,15 @@ impl StateMachineServices {
+         if !manager.has_hooks(event) {
+             return Ok(Vec::new());
+         }
++        let executor = self.mcp_executor(session_id);
+         let banners = manager
+-            .emit_collecting_banners(event, HookContext::new(event, session_id))
++            .emit_collecting_banners_with_executor(
++                event,
++                HookContext::new(event, session_id),
++                executor
++                    .as_ref()
++                    .map(|executor| executor as &dyn crate::hooks::HookMcpExecutor),
++            )
+             .await;
+         self.session_manager
+             .add_message(session_id, &session_start_message(&banners))
+@@ -89,11 +103,15 @@ impl StateMachineServices {
+             is_session_start_message(message)
+                 || (is_user_prompt(message) && message.is_user_visible())
+         }) {
++            let executor = self.mcp_executor(session_id);
+             manager
+-                .emit(
++                .emit_with_executor(
+                     HookEvent::SessionStart,
+                     HookContext::new(HookEvent::SessionStart, session_id)
+                         .with_working_dir(session.working_dir.to_string_lossy()),
++                    executor
++                        .as_ref()
++                        .map(|executor| executor as &dyn crate::hooks::HookMcpExecutor),
+                 )
+                 .await;
+         }
+@@ -107,12 +125,16 @@ impl StateMachineServices {
+             return;
+         }
+         let manager = self.hook_manager.for_project(&session.working_dir);
++        let executor = self.mcp_executor(&session.id);
+         manager
+-            .emit(
++            .emit_with_executor(
+                 HookEvent::UserPromptSubmit,
+                 HookContext::new(HookEvent::UserPromptSubmit, &session.id)
+                     .with_message(prompt)
+                     .with_working_dir(session.working_dir.to_string_lossy()),
++                executor
++                    .as_ref()
++                    .map(|executor| executor as &dyn crate::hooks::HookMcpExecutor),
+             )
+             .await;
+     }
+diff --git a/crates/goose/src/agents/state_machine/ops_stop_hook.rs b/crates/goose/src/agents/state_machine/ops_stop_hook.rs
+index b740cce..e2d72cd 100644
+--- a/crates/goose/src/agents/state_machine/ops_stop_hook.rs
++++ b/crates/goose/src/agents/state_machine/ops_stop_hook.rs
+@@ -1,7 +1,9 @@
+ use anyhow::Result;
+ use async_trait::async_trait;
+ use rmcp::model::Role;
++use std::sync::Arc;
+ 
++use crate::agents::services::{ServicesMcpExecutor, StateMachineServices};
+ use crate::agents::state_machine::effects::GooseEffect;
+ use crate::agents::state_machine::{
+     applied, ends_turn, messages_since_kickoff, not_applicable, yielded, yielded_with, Emitter,
+@@ -55,13 +57,19 @@ fn trailing_assistant_text(messages: &[Message]) -> String {
+ }
+ 
+ pub struct StopHookOperation {
++    services: Arc<StateMachineServices>,
+     hook_manager: HookManager,
+     block_cap: u32,
+ }
+ 
+ impl StopHookOperation {
+-    pub fn new(hook_manager: HookManager, block_cap: u32) -> Self {
++    pub fn new(
++        services: Arc<StateMachineServices>,
++        hook_manager: HookManager,
++        block_cap: u32,
++    ) -> Self {
+         Self {
++            services,
+             hook_manager,
+             block_cap,
+         }
+@@ -88,7 +96,11 @@ impl Operation<Session, GooseEffect> for StopHookOperation {
+             .with_last_assistant_message(trailing_assistant_text(conversation.messages()))
+             .with_working_dir(session.working_dir.to_string_lossy().into_owned());
+         let hook_manager = self.hook_manager.for_project(&session.working_dir);
+-        let (reason, plugin) = match hook_manager.emit_blocking(HookEvent::Stop, context).await {
++        let executor = ServicesMcpExecutor::new(&self.services, &session.id);
++        let (reason, plugin) = match hook_manager
++            .emit_blocking_with_executor(HookEvent::Stop, context, Some(&executor))
++            .await
++        {
+             HookDecision::Allow => return yielded(),
+             HookDecision::Deny { reason, plugin } => (reason, plugin),
+         };
+diff --git a/crates/goose/src/agents/state_machine_builder.rs b/crates/goose/src/agents/state_machine_builder.rs
+index eed18ee..9dde040 100644
+--- a/crates/goose/src/agents/state_machine_builder.rs
++++ b/crates/goose/src/agents/state_machine_builder.rs
+@@ -222,7 +222,11 @@ pub(crate) fn build_state_machine(
+         Arc::new(RetryOperation::new(retry_timeout, on_failure_timeout)),
+         Arc::new(EmptyResponseOperation),
+         Arc::new(ThinkingRecoveryOperation),
+-        Arc::new(StopHookOperation::new(hook_manager, stop_hook_block_cap)),
++        Arc::new(StopHookOperation::new(
++            Arc::clone(&services),
++            hook_manager,
++            stop_hook_block_cap,
++        )),
+         Arc::new(ExitOnErrorOperation),
+         Arc::new(MaxTurnsOperation::new(max_turns)),
+         Arc::new(StatusOperation::new(provider.clone(), model_config.clone())),
