@@ -11,6 +11,7 @@ import type { AcpConnection } from "../acp/connection";
 import { connectAcp } from "../acp/connection";
 import { applyUpdate, type TranscriptItem } from "../acp/transcript";
 import { resolveBootstrap, type Bootstrap } from "../bootstrap";
+import { loadLastProvider, saveLastProvider } from "../providers";
 import { loadWorkspace, saveWorkspace } from "../workspace";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
@@ -243,6 +244,17 @@ function createState(
           usage: null,
           error: null,
         });
+
+        const savedProvider = loadLastProvider();
+        const configOptions = created.configOptions as
+          | Array<{ id: string; currentValue?: string }>
+          | undefined;
+        const currentProvider = configOptions?.find(
+          (option) => option.id === "provider",
+        )?.currentValue;
+        if (savedProvider && savedProvider !== currentProvider) {
+          await get().setProvider(savedProvider);
+        }
       } catch (error) {
         set({ status: "error", error: errorMessage(error) });
       }
@@ -378,6 +390,7 @@ function createState(
             options ??
             withConfigValue(get().configOptions, "provider", providerId),
         });
+        saveLastProvider(providerId);
       } catch (error) {
         set({ error: errorMessage(error) });
       }

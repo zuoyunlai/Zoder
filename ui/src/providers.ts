@@ -91,3 +91,21 @@ export function providerByShortName(
 ): ProviderProfile | undefined {
   return PROVIDERS.find((provider) => provider.shortName === shortName);
 }
+
+const PROVIDER_STORAGE_KEY = "rustcode.provider";
+
+export function loadLastProvider(fallback = ""): string {
+  try {
+    return localStorage.getItem(PROVIDER_STORAGE_KEY) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveLastProvider(providerId: string): void {
+  try {
+    localStorage.setItem(PROVIDER_STORAGE_KEY, providerId);
+  } catch {
+    // Storage may be unavailable; the session still switches.
+  }
+}

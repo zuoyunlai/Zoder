@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type {
   PromptResponse,
   SessionNotification,
 } from "@agentclientprotocol/sdk";
 import type { AcpConnection } from "../acp/connection";
+import { saveLastProvider } from "../providers";
 import { createAppStore } from "./store";
 
 const PROVIDER_OPTIONS = [
@@ -86,6 +87,10 @@ function makeStore(connection: ProviderConnection) {
 }
 
 describe("provider switching", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
   it("switches provider and applies the returned config options", async () => {
     const connection = new ProviderConnection();
     const store = makeStore(connection);
@@ -133,5 +138,27 @@ describe("provider switching", () => {
     expect(options.find((option) => option.id === "model")?.currentValue).toBe(
       "glm-4.5",
     );
+  });
+
+  it("reapplies the last provider when creating a new session", async () => {
+    const connection = new ProviderConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    saveLastProvider("rustcode-glm");
+
+    await store.getState().newSession();
+
+    expect(connection.calls).toContainEqual([
+      "s1",
+      "provider",
+      "rustcode-glm",
+    ]);
+    const options = store.getState().configOptions as Array<{
+      id: string;
+      currentValue?: string;
+    }>;
+    expect(
+      options.find((option) => option.id === "provider")?.currentValue,
+    ).toBe("rustcode-glm");
   });
 });
