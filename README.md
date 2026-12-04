@@ -236,7 +236,7 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 - 精简 sidecar 不含本地推理、语音、AWS/云厂商、code-mode、tree-sitter；需要时恢复默认 features 并安装 libclang；
 - 工具参数修复、能力画像、Windows UTF-8、ACP diff、审批重放与 hooks 由打过补丁的内置智能体后端提供，需先运行 `scripts/build-goose.ps1`；
 - 能力画像属于提示级约束，模型仍可能不遵守；真实模型对比评测待更多 Key/余额可用后进行；
-- 项目提示读取 `.goosehints`、`AGENTS.md`、`CLAUDE.md`；支持 Claude `settings.json` 的 command/http/mcp_tool hooks（args、async、`if` 常用子集）；`prompt`/`agent` 类型未支持；
+- 项目提示读取 `.goosehints`、`AGENTS.md`、`CLAUDE.md`；支持 Claude `settings.json` 的 command/http/mcp_tool/prompt hooks（args、async、`if` 常用子集）；`agent` 类型未支持；
 - MCP 服务器在设置中按会话配置（stdio/http）并保存在本机，新建或重新打开会话后生效；
 - 浏览器用配对链接换取每客户端独立令牌，可在设置中查看连接并逐个断开；校验 Origin，goose 令牌不会暴露给浏览器；停止配对后全部失效；局域网内无 TLS；
 - API Key 变更后需要重启应用；
