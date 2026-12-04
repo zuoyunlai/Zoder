@@ -28,7 +28,7 @@ index 92b9dd8..5f8bac8 100644
  
          // Add repetition inspector (lower priority - basic repetition checking)
 diff --git a/crates/goose/src/agents/state_machine/tool_approval.rs b/crates/goose/src/agents/state_machine/tool_approval.rs
-index 2732d84..51aa24f 100644
+index 2732d84..fce6f8e 100644
 --- a/crates/goose/src/agents/state_machine/tool_approval.rs
 +++ b/crates/goose/src/agents/state_machine/tool_approval.rs
 @@ -11,13 +11,25 @@ use crate::conversation::Conversation;
@@ -81,7 +81,7 @@ index 2732d84..51aa24f 100644
          let level = match permission {
              Permission::AlwaysAllow => PermissionLevel::AlwaysAllow,
              Permission::AlwaysDeny => PermissionLevel::NeverAllow,
-@@ -120,3 +139,40 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
+@@ -120,3 +139,140 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
          Ok(())
      }
  }
@@ -89,7 +89,17 @@ index 2732d84..51aa24f 100644
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
++    use crate::config::{GooseMode, PermissionManager};
++    use crate::permission::command_policy::CommandDecision;
++    use crate::permission::command_policy_manager::CommandPolicyManager;
++    use crate::permission::permission_inspector::PermissionInspector;
++    use crate::permission::Permission;
++    use crate::session::SessionType;
 +    use crate::tool_inspection::{InspectionAction, InspectionResult};
++    use oi_kit_agent::tool_approval::ToolApproval;
++    use rmcp::model::CallToolRequestParams;
++    use rmcp::object;
++    use std::sync::Arc;
 +
 +    fn denial(request_id: &str, reason: &str) -> InspectionResult {
 +        InspectionResult {
@@ -100,6 +110,53 @@ index 2732d84..51aa24f 100644
 +            inspector_name: "permission".to_string(),
 +            finding_id: None,
 +        }
++    }
++
++    fn shell_request(command: &str) -> ToolRequest {
++        ToolRequest {
++            id: "req".into(),
++            tool_call: Ok(CallToolRequestParams::new("developer__shell")
++                .with_arguments(object!({ "command": command }))),
++            metadata: None,
++            tool_meta: None,
++        }
++    }
++
++    async fn approval_fixture(
++        rules: &str,
++    ) -> (
++        tempfile::TempDir,
++        tempfile::TempDir,
++        Arc<PermissionManager>,
++        Arc<CommandPolicyManager>,
++        Session,
++        ToolInspectionManager,
++    ) {
++        let config = tempfile::tempdir().unwrap();
++        std::fs::write(config.path().join("command_rules.yaml"), rules).unwrap();
++        let workspace = tempfile::tempdir().unwrap();
++        let session_manager = Arc::new(crate::session::SessionManager::new(
++            tempfile::tempdir().unwrap().keep(),
++        ));
++        let session = session_manager
++            .create_session(
++                workspace.path().to_path_buf(),
++                "command-policy-test".to_string(),
++                SessionType::User,
++                GooseMode::Approve,
++            )
++            .await
++            .unwrap();
++        let pm = Arc::new(PermissionManager::new(config.path().to_path_buf()));
++        let policy = Arc::new(CommandPolicyManager::new(config.path().to_path_buf()));
++        let mut manager = ToolInspectionManager::new();
++        manager.add_inspector(Box::new(PermissionInspector::new(
++            Arc::clone(&pm),
++            Default::default(),
++            Arc::clone(&session_manager),
++            Arc::clone(&policy),
++        )));
++        (config, workspace, pm, policy, session, manager)
 +    }
 +
 +    #[test]
@@ -120,6 +177,49 @@ index 2732d84..51aa24f 100644
 +    fn deny_reason_ignores_non_policy_denials() {
 +        let results = vec![denial("req", "User permission denies this tool")];
 +        assert_eq!(deny_reason("req", &results), DECLINED_RESPONSE);
++    }
++
++    #[tokio::test]
++    async fn policy_prompt_flows_through_tool_approval() {
++        let (_config, _workspace, _pm, _policy, session, manager) = approval_fixture(
++            "version: 1\nrules:\n  - pattern: [\"git\", \"push\"]\n    decision: prompt\n    justification: shared state\n",
++        )
++        .await;
++        let approval = GooseToolApproval::new(&manager);
++        let request = shell_request("git push origin main");
++
++        let decisions = approval
++            .check(
++                &session,
++                &Conversation::new_unvalidated(vec![]),
++                &[&request],
++            )
++            .await
++            .unwrap();
++
++        assert!(matches!(
++            decisions.as_slice(),
++            [ApprovalDecision::Ask { prompt: Some(prompt) }]
++                if prompt.as_str() == "Command policy: shared state (rule: git push)"
++        ));
++    }
++
++    #[tokio::test]
++    async fn always_allow_shell_learns_prefix_through_tool_approval() {
++        let (_config, _workspace, pm, policy, session, manager) = approval_fixture("").await;
++        let approval = GooseToolApproval::new(&manager);
++        let request = shell_request("git status --short");
++
++        approval
++            .on_confirmation(&session, &request, &Permission::AlwaysAllow)
++            .await
++            .unwrap();
++
++        assert_eq!(pm.get_user_permission("developer__shell"), None);
++        assert_eq!(
++            policy.evaluate(None, "git status -s").unwrap().decision,
++            CommandDecision::Allow
++        );
 +    }
 +}
 diff --git a/crates/goose/src/permission/command_policy.rs b/crates/goose/src/permission/command_policy.rs
