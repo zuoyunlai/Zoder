@@ -19,7 +19,7 @@
 |----------|------|------|------|---------|------|
 | DeepSeek | deepseek-chat | ✅ 2s | ✅ 7s | ✅ 4s | 3/3，单轮；日志见 `m2-runs/deepseek-*.log` |
 | 通义千问 | qwen-max | — | — | — | SKIP：缺 `DASHSCOPE_API_KEY` |
-| 智谱 GLM | glm-4.5 | ⚠️ | ⚠️ | ⚠️ | Key 有效，但账户余额不足（`Rate limit exceeded: 余额不足或无可用资源包`） |
+| 智谱 GLM | glm-4.5 | ⚠️ | ⚠️ | ⚠️ | Key 有效（bigmodel 与 Z.AI 均识别），但账户余额/资源包为 0（code 1113，重试仍 429） |
 | Kimi | kimi-k2-0711-preview | — | — | — | SKIP：缺 `MOONSHOT_API_KEY` |
 | 豆包 | ep-xxxxxxxx | — | — | — | SKIP：缺 `ARK_API_KEY`，且需替换接入点 ID |
 

@@ -1,18 +1,18 @@
 ﻿
     __( O)>  ● new session · rustcode-glm glm-4.5
-   \____)    20261204_40 · G:\rustcode\.build\eval-tasks
+   \____)    20261204_46 · G:\rustcode\.build\eval-tasks
      L L     goose is ready
 
-error: Ran into this error: Rate limit exceeded: 余额不足或无可用资源包,请充值。 (provider request id: 57dc93ba-2b69-4b34-a063-5cc99c2b3a51).
+error: Ran into this error: Rate limit exceeded: 余额不足或无可用资源包,请充值。 (provider request id: 20b4ba79-a626-4fab-b44a-b8f6e932550f).
 
 Please retry if you think this is a transient or recoverable error.
 
 goose-x86_64-pc-windows-msvc.exe : Error: Ran into this error: Rate limit exceeded: 余额不足或无可用资源包,请充值。 (provider request 
-id: 57dc93ba-2b69-4b34-a063-5cc99c2b3a51).
+id: 20b4ba79-a626-4fab-b44a-b8f6e932550f).
 所在位置 G:\rustcode\scripts\run-provider-matrix.ps1:91 字符: 23
 + ...   $output = & $Goose run --no-session -t $TaskPrompts[$taskName] 2>&1 ...
 +                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : NotSpecified: (Error: Ran into...-5cc99c2b3a51).:String) [], RemoteException
+    + CategoryInfo          : NotSpecified: (Error: Ran into...-b8f6e932550f).:String) [], RemoteException
     + FullyQualifiedErrorId : NativeCommandError
  
 
