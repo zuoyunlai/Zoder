@@ -24,6 +24,7 @@ import type {
   RunScheduleResult,
   ScheduledJob,
 } from "../schedules";
+import type { RecipeEntry, RecipeInput } from "../recipes";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
@@ -65,6 +66,9 @@ export interface AppState {
   pauseSchedule(id: string): Promise<void>;
   unpauseSchedule(id: string): Promise<void>;
   runScheduleNow(id: string): Promise<RunScheduleResult>;
+  listRecipes(): Promise<RecipeEntry[]>;
+  saveRecipe(recipe: RecipeInput, id?: string): Promise<string>;
+  deleteRecipe(id: string): Promise<void>;
   setWorkspace(path: string): Promise<void>;
   send(text: string): Promise<void>;
   cancel(): Promise<void>;
@@ -518,6 +522,31 @@ function createState(
         throw new Error("当前后端不支持定时计划");
       }
       return conn.runScheduleNow(id);
+    },
+
+    async listRecipes() {
+      const conn = await ensureConnection();
+      if (!conn.listRecipes) {
+        throw new Error("当前后端不支持配方");
+      }
+      return conn.listRecipes();
+    },
+
+    async saveRecipe(recipe, id) {
+      const conn = await ensureConnection();
+      if (!conn.saveRecipe) {
+        throw new Error("当前后端不支持配方");
+      }
+      const saved = await conn.saveRecipe(recipe, id);
+      return saved.id;
+    },
+
+    async deleteRecipe(id) {
+      const conn = await ensureConnection();
+      if (!conn.deleteRecipe) {
+        throw new Error("当前后端不支持配方");
+      }
+      await conn.deleteRecipe(id);
     },
 
     async openSession(id: string) {

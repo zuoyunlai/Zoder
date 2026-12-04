@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { CalendarClock, Cpu, Info, Palette, Server, Smartphone, X } from "lucide-react";
+import { BookOpen, CalendarClock, Cpu, Info, Palette, Server, Smartphone, X } from "lucide-react";
 import { McpSettings } from "./settings/McpSettings";
 import { ModelSettings } from "./settings/ModelSettings";
 import { PairingSettings } from "./settings/PairingSettings";
+import { RecipeSettings } from "./settings/RecipeSettings";
 import { ScheduleSettings } from "./settings/ScheduleSettings";
 import { ThemeSettings } from "./settings/ThemeSettings";
 
@@ -11,11 +12,12 @@ export interface SettingsDialogProps {
   onClose: () => void;
 }
 
-type Section = "models" | "schedules" | "mcp" | "theme" | "pairing" | "about";
+type Section = "models" | "schedules" | "recipes" | "mcp" | "theme" | "pairing" | "about";
 
 const SECTIONS = [
   { id: "models", label: "模型", icon: Cpu },
   { id: "schedules", label: "定时计划", icon: CalendarClock },
+  { id: "recipes", label: "配方", icon: BookOpen },
   { id: "mcp", label: "MCP 服务器", icon: Server },
   { id: "theme", label: "主题", icon: Palette },
   { id: "pairing", label: "远程配对", icon: Smartphone },
@@ -86,6 +88,7 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
           <div className="min-h-0 flex-1 overflow-y-auto p-5">
             {section === "models" ? <ModelSettings /> : null}
             {section === "schedules" ? <ScheduleSettings /> : null}
+            {section === "recipes" ? <RecipeSettings /> : null}
             {section === "mcp" ? <McpSettings /> : null}
             {section === "theme" ? <ThemeSettings /> : null}
             {section === "pairing" ? <PairingSettings /> : null}
@@ -100,9 +103,9 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
 function AboutSettings() {
   return (
     <div className="space-y-4 text-sm">
-      <p className="font-medium">RustCode 0.1.0</p>
+      <p className="font-medium">Zoder 0.1.0</p>
       <div className="space-y-1 rounded-md border border-border p-3 text-xs text-muted-foreground">
-        <p>数据目录：%LOCALAPPDATA%\RustCode\goose-home</p>
+        <p>数据目录：%LOCALAPPDATA%\Zoder\goose-home</p>
         <p>Provider Key 保存在 Windows 凭据管理器。</p>
         <p>Key 变更后需要重启应用生效。</p>
       </div>

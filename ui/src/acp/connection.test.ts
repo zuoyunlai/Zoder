@@ -174,7 +174,7 @@ describe("connectAcp", () => {
       recipe: {
         version: "1.0.0",
         title: "每日巡检",
-        description: "由 RustCode 创建的定时任务",
+        description: "由 Zoder 创建的定时任务",
         prompt: "检查构建",
       },
     });
@@ -189,6 +189,35 @@ describe("connectAcp", () => {
       },
     });
     await expect(pending).resolves.toMatchObject({ id: "每日巡检" });
+  });
+
+  it("saves a recipe and keeps its id for updates", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.saveRecipe?.(
+      { title: "审查", description: "说明", prompt: "检查改动" },
+      "code-review",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe("_goose/unstable/recipes/save");
+    expect(frame.params).toEqual({
+      recipe: {
+        version: "1.0.0",
+        title: "审查",
+        description: "说明",
+        prompt: "检查改动",
+      },
+      id: "code-review",
+    });
+
+    socket.respond(frame, {
+      id: "code-review",
+      file_name: "code-review.yaml",
+      file_path: "C:\\recipes\\code-review.yaml",
+    });
+    await expect(pending).resolves.toEqual({ id: "code-review" });
   });
 
   it("answers permission requests with cancelled when no handler is registered", async () => {

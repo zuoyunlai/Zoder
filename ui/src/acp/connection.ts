@@ -14,6 +14,11 @@ import {
   type RunScheduleResult,
   type ScheduledJob,
 } from "../schedules";
+import {
+  recipePayload,
+  type RecipeEntry,
+  type RecipeInput,
+} from "../recipes";
 
 export interface ConnectOptions {
   acpUrl: string;
@@ -55,6 +60,9 @@ export interface AcpConnection {
   pauseSchedule?: (scheduleId: string) => Promise<unknown>;
   unpauseSchedule?: (scheduleId: string) => Promise<unknown>;
   runScheduleNow?: (scheduleId: string) => Promise<RunScheduleResult>;
+  listRecipes?: () => Promise<RecipeEntry[]>;
+  saveRecipe?: (recipe: RecipeInput, id?: string) => Promise<{ id: string }>;
+  deleteRecipe?: (id: string) => Promise<unknown>;
   onSessionUpdate(handler: (notification: SessionNotification) => void): void;
   onCustomNotification?(handler: (params: unknown) => void): void;
   onPermissionRequest(handler: (request: unknown) => Promise<unknown>): void;
@@ -146,7 +154,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
           terminal: false,
           _meta: { goose: { customNotifications: true } },
         },
-        clientInfo: { name: "RustCode", version: "0.1.0" },
+        clientInfo: { name: "Zoder", version: "0.1.0" },
       }),
     listSessions: (cwd) => conn.listSessions({ cwd }),
     listAllSessions: () => conn.listSessions({}),
@@ -215,6 +223,25 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       >("_goose/unstable/schedules/run-now", { scheduleId });
       return response;
     },
+    listRecipes: async () => {
+      const response = await conn.request<
+        { recipes: RecipeEntry[] },
+        Record<string, unknown>
+      >("_goose/unstable/recipes/list", {});
+      return response.recipes;
+    },
+    saveRecipe: async (recipe, id) => {
+      const response = await conn.request<
+        { id: string },
+        Record<string, unknown>
+      >("_goose/unstable/recipes/save", {
+        recipe: recipePayload(recipe),
+        ...(id ? { id } : {}),
+      });
+      return { id: response.id };
+    },
+    deleteRecipe: (id) =>
+      conn.request("_goose/unstable/recipes/delete", { id }),
     onSessionUpdate: (handler) => {
       updateHandler = handler;
     },

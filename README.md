@@ -1,6 +1,6 @@
-# RustCode
+# Zoder
 
-RustCode 是一个通过 ACP 接入内置智能体后端的桌面智能体。当前提供（M0 + M1 + M2）：
+Zoder 是一个通过 ACP 接入内置智能体后端的桌面智能体。当前提供（M0 + M1 + M2）：
 
 - Tauri 2 桌面壳，启动并托管内置智能体后端进程
 - 自研 React 界面，通过 ACP WebSocket 流式聊天
@@ -27,11 +27,11 @@ RustCode 是一个通过 ACP 接入内置智能体后端的桌面智能体。当
 
 ## 准备 sidecar
 
-Tauri 构建要求内置智能体后端二进制 `apps/desktop/src-tauri/binaries/rustcode-engine-x86_64-pc-windows-msvc.exe` 存在（已 gitignore）。任选一种：
+Tauri 构建要求内置智能体后端二进制 `apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe` 存在（已 gitignore）。任选一种：
 
 - 用 `powershell -File scripts/build-goose.ps1` 构建打过补丁的内置智能体后端（推荐，M2 起）；
 - 把 goose 1.61.1 的 `goose.exe` 复制并重命名为该路径；
-- 或开发时设置环境变量 `RUSTCODE_GOOSE_BIN` 指向内置智能体后端可执行文件。
+- 或开发时设置环境变量 `ZODER_GOOSE_BIN` 指向内置智能体后端可执行文件。
 
 ### 构建打过补丁的内置智能体后端
 
@@ -75,6 +75,14 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 - 任务可暂停、恢复、立即运行或删除；调度只在应用运行期间生效；
 - 构建脚本已启用 `scheduler` feature，sidecar 以 `serve --enable-scheduler` 启动。
 
+### 配方
+
+“设置” → “配方” 可把常用提示词保存为配方：
+
+- 配方包含标题、描述和提示词，保存在内置后端的配方库中；
+- 已关联定时计划或斜杠命令的配方会显示对应标记；
+- 可新建、编辑和删除配方。
+
 ### 能力画像与降级
 
 首次启动会在隔离配置目录写入 `capabilities.json`（与 `config.yaml` 同目录），按模型声明三项开关：
@@ -91,7 +99,7 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 
 ## 命令规则
 
-工具调用前会按命令前缀检查规则。用户级规则放在内置智能体后端配置目录的 `command_rules.yaml`，项目级规则放在 `<workspace>\.rustcode\command_rules.yaml`。项目级规则只能收紧（`prompt`/`forbidden`），不能放行；`allow` 请写在用户级规则。
+工具调用前会按命令前缀检查规则。用户级规则放在内置智能体后端配置目录的 `command_rules.yaml`，项目级规则放在 `<workspace>\.zoder\command_rules.yaml`。项目级规则只能收紧（`prompt`/`forbidden`），不能放行；`allow` 请写在用户级规则。
 
 ```yaml
 version: 1
@@ -125,10 +133,10 @@ npm --prefix ui run dev
 cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml
 ```
 
-开发时可设置 `RUSTCODE_WORKSPACE` 指定默认工作区（否则为主目录）：
+开发时可设置 `ZODER_WORKSPACE` 指定默认工作区（否则为主目录）：
 
 ```powershell
-$env:RUSTCODE_WORKSPACE='G:\rustcode'
+$env:ZODER_WORKSPACE='G:\rustcode'
 cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml
 ```
 
@@ -143,8 +151,8 @@ cargo run --release --features custom-protocol --manifest-path apps/desktop/src-
 
 应用启动行为：
 
-1. 单实例：重复启动会激活已打开的 RustCode 窗口并退出；
-2. 在 `%LOCALAPPDATA%\RustCode\goose-home` 写入隔离的内置智能体后端配置与 DeepSeek provider；
+1. 单实例：重复启动会激活已打开的 Zoder 窗口并退出；
+2. 在 `%LOCALAPPDATA%\Zoder\goose-home` 写入隔离的内置智能体后端配置与 DeepSeek provider；
 3. 分配一个空闲端口并生成一次性令牌，启动 `goose serve`；
 4. sidecar 加入 Windows Job Object，应用被强制结束（包括正常关闭以外的退出）时 sidecar 也会结束；
 5. sidecar 启动失败会弹出错误对话框并显示原因；
@@ -160,7 +168,7 @@ powershell -File scripts/build-installer.ps1
 
 脚本会构建前端，并用锁定版本的 Tauri CLI 生成 NSIS 安装包；内置智能体后端 sidecar 需先由 `scripts/build-goose.ps1` 准备好。输出：
 
-`apps/desktop/src-tauri/target/release/bundle/nsis/RustCode_<version>_x64-setup.exe`
+`apps/desktop/src-tauri/target/release/bundle/nsis/Zoder_<version>_x64-setup.exe`
 
 如果仓库不在 C 盘，脚本会把 `TEMP`/`TMP` 指向 `.build/tmp`，避免 Tauri 跨盘移动 NSIS 工具失败。安装包目前未签名，Windows SmartScreen 可能提示。
 
@@ -169,7 +177,7 @@ powershell -File scripts/build-installer.ps1
 桌面端“设置” → “开始局域网配对”，应用会启动内置静态前端服务并显示链接。手机与电脑连同一局域网，在手机浏览器打开链接即可使用同一 ACP 会话。
 
 - 链接包含一次性 ACP token，拿到链接的人可以操作当前工作区；用完点“停止配对”；
-- 首次使用可能需要在 Windows 防火墙中允许 RustCode 访问专用网络；
+- 首次使用可能需要在 Windows 防火墙中允许 Zoder 访问专用网络；
 - 配对服务监听局域网端口，ACP 仍绑定在 127.0.0.1，由应用内的 WebSocket 代理转发；
 - 应用退出后配对服务随之结束。
 
@@ -191,7 +199,7 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 - 选择工作区后，左侧“文件”标签能展开项目树并预览文本文件；
 - 让内置智能体后端列目录或读文件，出现工具卡片；
 - 切到 `approve` 模式，工具调用弹出审批并显示参数；
-- 关闭应用后端口释放，后端子进程（`rustcode-engine.exe`）退出；
+- 关闭应用后端口释放，后端子进程（`zoder-engine.exe`）退出；
 - 浏览器打开配对链接，能看到同一会话。
 
 ## 已知限制（M2 Phase A）
@@ -202,7 +210,7 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 - 精简 sidecar 不含本地推理、语音、AWS/云厂商、code-mode、tree-sitter；需要时恢复默认 features 并安装 libclang；
 - 工具参数修复、能力画像、Windows UTF-8、ACP diff、审批重放与 hooks 由打过补丁的内置智能体后端提供，需先运行 `scripts/build-goose.ps1`；
 - 能力画像属于提示级约束，模型仍可能不遵守；真实模型对比评测待更多 Key/余额可用后进行；
-- 项目提示读取 `.goosehints`、`AGENTS.md`、`CLAUDE.md`；支持 Claude `settings.json` 的 command/http hooks（args、async、`if` 常用子集）；`mcp_tool`/`prompt`/`agent` 类型未支持；
+- 项目提示读取 `.goosehints`、`AGENTS.md`、`CLAUDE.md`；支持 Claude `settings.json` 的 command/http/mcp_tool hooks（args、async、`if` 常用子集）；`prompt`/`agent` 类型未支持；
 - MCP 服务器在设置中按会话配置（stdio/http）并保存在本机，新建或重新打开会话后生效；
 - 浏览器用配对链接换取每客户端独立令牌，可在设置中查看连接并逐个断开；校验 Origin，goose 令牌不会暴露给浏览器；停止配对后全部失效；局域网内无 TLS；
 - API Key 变更后需要重启应用；
