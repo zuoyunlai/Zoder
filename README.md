@@ -204,7 +204,7 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 - 能力画像属于提示级约束，模型仍可能不遵守；真实模型对比评测待更多 Key/余额可用后进行；
 - 项目提示读取 `.goosehints`、`AGENTS.md`、`CLAUDE.md`；支持 Claude `settings.json` 的 command/http hooks（args、async、`if` 常用子集）；`mcp_tool`/`prompt`/`agent` 类型未支持；
 - MCP 服务器在设置中按会话配置（stdio/http）并保存在本机，新建或重新打开会话后生效；
-- 浏览器配对使用独立配对令牌并校验 Origin，goose 令牌不会暴露给浏览器；停止配对后旧链接失效；局域网内无 TLS；
+- 浏览器用配对链接换取每客户端独立令牌，可在设置中查看连接并逐个断开；校验 Origin，goose 令牌不会暴露给浏览器；停止配对后全部失效；局域网内无 TLS；
 - API Key 变更后需要重启应用；
 - 安装包可生成（NSIS），但未签名、无自动更新；品牌化未完成。
 

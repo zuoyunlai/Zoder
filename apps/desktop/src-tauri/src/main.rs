@@ -141,6 +141,8 @@ fn main() {
             pairing::start_pairing,
             pairing::stop_pairing,
             pairing::pairing_status,
+            pairing::pairing_clients,
+            pairing::revoke_pairing_client,
             workspace::validate_workspace,
             workspace::create_workspace,
             workspace::list_workspace_dir,

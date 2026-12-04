@@ -8,6 +8,27 @@ export interface Bootstrap {
 
 const STORAGE_KEY = "rustcode.bootstrap";
 
+async function exchangePairToken(acpUrl: string, token: string): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const httpUrl = new URL(acpUrl.replace(/^ws/, "http"));
+    const response = await fetch(new URL("/pair", httpUrl).toString(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+      signal: controller.signal,
+    });
+    if (!response.ok) return token;
+    const data = (await response.json()) as { token?: unknown };
+    return typeof data.token === "string" && data.token ? data.token : token;
+  } catch {
+    return token;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function resolveBootstrap(): Promise<Bootstrap> {
   if (isTauri()) {
     return invoke<Bootstrap>("bootstrap");
@@ -20,7 +41,7 @@ export async function resolveBootstrap(): Promise<Bootstrap> {
   if (acpUrl && token) {
     const bootstrap: Bootstrap = {
       acpUrl,
-      token,
+      token: await exchangePairToken(acpUrl, token),
       cwd: params.get("cwd") ?? "",
     };
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(bootstrap));

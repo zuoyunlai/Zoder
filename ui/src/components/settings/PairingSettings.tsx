@@ -2,8 +2,16 @@ import { useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Smartphone } from "lucide-react";
 
+interface PairingClientInfo {
+  id: number;
+  label: string;
+  createdAt: number;
+  connections: number;
+}
+
 export function PairingSettings() {
   const [pairingLink, setPairingLink] = useState("");
+  const [clients, setClients] = useState<PairingClientInfo[]>([]);
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -12,6 +20,39 @@ export function PairingSettings() {
       .then((link) => setPairingLink(link ?? ""))
       .catch(() => setPairingLink(""));
   }, []);
+
+  useEffect(() => {
+    if (!isTauri() || !pairingLink) {
+      setClients([]);
+      return;
+    }
+    let cancelled = false;
+    const load = () => {
+      void invoke<PairingClientInfo[]>("pairing_clients")
+        .then((list) => {
+          if (!cancelled) setClients(list);
+        })
+        .catch(() => {});
+    };
+    load();
+    const timer = setInterval(load, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [pairingLink]);
+
+  async function revoke(client: PairingClientInfo) {
+    try {
+      await invoke("revoke_pairing_client", { id: client.id });
+      setClients((previous) =>
+        previous.filter((item) => item.id !== client.id),
+      );
+      setMessage(`已断开 ${client.label}`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    }
+  }
 
   if (!isTauri()) {
     return (
@@ -56,6 +97,7 @@ export function PairingSettings() {
             onClick={() => {
               void invoke("stop_pairing");
               setPairingLink("");
+              setClients([]);
               setMessage("配对已停止");
             }}
             className="rounded-md border border-border px-3 py-1.5 text-sm"
@@ -81,6 +123,40 @@ export function PairingSettings() {
             手机与电脑需在同一局域网；首次使用可能需要在 Windows
             防火墙中允许 RustCode。拿到链接的人可以操作当前工作区，用完请停止配对。
           </p>
+
+          <div>
+            <p className="text-sm font-medium">已连接的客户端</p>
+            {clients.length === 0 ? (
+              <p className="mt-1 text-xs text-muted-foreground">
+                还没有设备连接；打开配对链接后会出现在这里。
+              </p>
+            ) : (
+              <div className="mt-1 space-y-1">
+                {clients.map((client) => (
+                  <div
+                    key={client.id}
+                    className="flex items-start justify-between gap-2 rounded-md border border-border p-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">{client.label}</p>
+                      <p className="text-muted-foreground">
+                        {client.connections} 个连接 ·{" "}
+                        {new Date(client.createdAt * 1000).toLocaleString()}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={`断开 ${client.label}`}
+                      onClick={() => void revoke(client)}
+                      className="rounded border border-border px-2 py-0.5 text-muted-foreground hover:text-destructive"
+                    >
+                      断开
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </>
       ) : null}
     </div>

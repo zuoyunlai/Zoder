@@ -1,11 +1,13 @@
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream, UdpSocket};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use serde::Serialize;
 use tauri::AppHandle;
 
 use crate::goose::GooseState;
@@ -18,6 +20,141 @@ struct PairingServer {
     link: String,
     stop: Arc<AtomicBool>,
     clients: Arc<Mutex<Vec<TcpStream>>>,
+    tokens: Arc<TokenStore>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingClient {
+    pub id: u64,
+    pub label: String,
+    pub created_at: u64,
+    pub connections: usize,
+}
+
+struct ClientInfo {
+    id: u64,
+    label: String,
+    created_at: u64,
+    streams: HashMap<u64, TcpStream>,
+}
+
+#[derive(Default)]
+struct TokenStore {
+    tokens: Mutex<HashMap<String, ClientInfo>>,
+    next_id: AtomicU64,
+}
+
+impl TokenStore {
+    fn issue(&self, label: &str) -> String {
+        let token = crate::goose::generate_token();
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Ok(mut tokens) = self.tokens.lock() {
+            const MAX_IDLE_CLIENTS: usize = 32;
+            if tokens.len() >= MAX_IDLE_CLIENTS {
+                let oldest = tokens
+                    .iter()
+                    .filter(|(_, info)| info.streams.is_empty())
+                    .min_by_key(|(_, info)| info.created_at)
+                    .map(|(token, _)| token.clone());
+                if let Some(oldest) = oldest {
+                    tokens.remove(&oldest);
+                }
+            }
+            tokens.insert(
+                token.clone(),
+                ClientInfo {
+                    id,
+                    label: label.to_string(),
+                    created_at: now_secs(),
+                    streams: HashMap::new(),
+                },
+            );
+        }
+        token
+    }
+
+    fn contains(&self, token: &str) -> bool {
+        self.tokens
+            .lock()
+            .map(|tokens| tokens.contains_key(token))
+            .unwrap_or(false)
+    }
+
+    fn add_stream(&self, token: &str, stream: TcpStream) -> Option<u64> {
+        let stream_id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut tokens = self.tokens.lock().ok()?;
+        let info = tokens.get_mut(token)?;
+        info.streams.insert(stream_id, stream);
+        Some(stream_id)
+    }
+
+    fn remove_stream(&self, token: &str, stream_id: u64) {
+        if let Ok(mut tokens) = self.tokens.lock() {
+            if let Some(info) = tokens.get_mut(token) {
+                info.streams.remove(&stream_id);
+            }
+        }
+    }
+
+    fn list(&self) -> Vec<PairingClient> {
+        let mut clients: Vec<PairingClient> = self
+            .tokens
+            .lock()
+            .map(|tokens| {
+                tokens
+                    .values()
+                    .map(|info| PairingClient {
+                        id: info.id,
+                        label: info.label.clone(),
+                        created_at: info.created_at,
+                        connections: info.streams.len(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        clients.sort_by_key(|client| client.created_at);
+        clients
+    }
+
+    fn revoke(&self, id: u64) -> bool {
+        let Ok(mut tokens) = self.tokens.lock() else {
+            return false;
+        };
+        let Some(token) = tokens
+            .iter()
+            .find(|(_, info)| info.id == id)
+            .map(|(token, _)| token.clone())
+        else {
+            return false;
+        };
+        if let Some(info) = tokens.remove(&token) {
+            for (_, stream) in info.streams {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        }
+        true
+    }
+
+    fn shutdown_all(&self) {
+        let Ok(mut tokens) = self.tokens.lock() else {
+            return;
+        };
+        let drained: Vec<ClientInfo> = tokens.drain().map(|(_, info)| info).collect();
+        drop(tokens);
+        for info in drained {
+            for (_, stream) in info.streams {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        }
+    }
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
 }
 
 impl PairingState {
@@ -38,6 +175,7 @@ impl PairingState {
     fn stop(&self) {
         if let Some(server) = self.server.lock().ok().and_then(|mut slot| slot.take()) {
             server.stop.store(true, Ordering::SeqCst);
+            server.tokens.shutdown_all();
             if let Ok(clients) = server.clients.lock() {
                 for client in clients.iter() {
                     let _ = client.shutdown(Shutdown::Both);
@@ -45,6 +183,32 @@ impl PairingState {
             }
         }
     }
+
+    fn clients(&self) -> Vec<PairingClient> {
+        self.server
+            .lock()
+            .ok()
+            .and_then(|server| server.as_ref().map(|server| server.tokens.list()))
+            .unwrap_or_default()
+    }
+
+    fn revoke(&self, id: u64) -> bool {
+        self.server
+            .lock()
+            .ok()
+            .and_then(|server| server.as_ref().map(|server| server.tokens.revoke(id)))
+            .unwrap_or(false)
+    }
+}
+
+#[derive(Clone)]
+struct Gateway {
+    acp_port: u16,
+    pair_port: u16,
+    pair_token: String,
+    goose_token: String,
+    lan_ip: String,
+    tokens: Arc<TokenStore>,
 }
 
 #[tauri::command]
@@ -69,12 +233,19 @@ pub fn start_pairing(
     let goose_token = goose.token.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let clients = Arc::new(Mutex::new(Vec::new()));
+    let tokens = Arc::new(TokenStore::default());
+    let gateway = Gateway {
+        acp_port,
+        pair_port: port,
+        pair_token: pair_token.clone(),
+        goose_token,
+        lan_ip: ip.clone(),
+        tokens: tokens.clone(),
+    };
 
     let handle = app.clone();
     let accept_stop = stop.clone();
     let accept_clients = clients.clone();
-    let accept_pair = pair_token.clone();
-    let accept_ip = ip.clone();
     thread::spawn(move || {
         while !accept_stop.load(Ordering::SeqCst) {
             match listener.accept() {
@@ -86,19 +257,9 @@ pub fn start_pairing(
                         }
                     }
                     let connection_app = handle.clone();
-                    let connection_pair = accept_pair.clone();
-                    let connection_goose = goose_token.clone();
-                    let connection_ip = accept_ip.clone();
+                    let connection_gateway = gateway.clone();
                     thread::spawn(move || {
-                        let _ = handle_connection(
-                            stream,
-                            &connection_app,
-                            acp_port,
-                            port,
-                            &connection_pair,
-                            &connection_goose,
-                            &connection_ip,
-                        );
+                        let _ = handle_connection(stream, &connection_app, &connection_gateway);
                     });
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -117,6 +278,7 @@ pub fn start_pairing(
         link: link.clone(),
         stop,
         clients,
+        tokens,
     });
     Ok(link)
 }
@@ -129,6 +291,16 @@ pub fn pairing_status(pairing: tauri::State<'_, PairingState>) -> Option<String>
 #[tauri::command]
 pub fn stop_pairing(pairing: tauri::State<'_, PairingState>) {
     pairing.stop();
+}
+
+#[tauri::command]
+pub fn pairing_clients(pairing: tauri::State<'_, PairingState>) -> Vec<PairingClient> {
+    pairing.clients()
+}
+
+#[tauri::command]
+pub fn revoke_pairing_client(pairing: tauri::State<'_, PairingState>, id: u64) -> bool {
+    pairing.revoke(id)
 }
 
 fn build_link(ip: &str, port: u16, token: &str, cwd: &str) -> String {
@@ -148,11 +320,7 @@ fn lan_ip() -> Option<String> {
 fn handle_connection(
     mut client: TcpStream,
     app: &AppHandle,
-    acp_port: u16,
-    pair_port: u16,
-    pair_token: &str,
-    goose_token: &str,
-    lan_ip: &str,
+    gateway: &Gateway,
 ) -> std::io::Result<()> {
     let head = read_head(&mut client)?;
     if head.is_empty() {
@@ -163,6 +331,11 @@ fn handle_connection(
     let mut parts = first_line.split_whitespace();
     let method = parts.next().unwrap_or_default();
     let target = parts.next().unwrap_or("/");
+    let path = target.split('?').next().unwrap_or("/");
+
+    if method == "POST" && path == "/pair" {
+        return handle_pair_request(client, &head, gateway);
+    }
 
     if method != "GET" {
         return write_response(&mut client, 405, "text/plain", b"Method Not Allowed");
@@ -170,18 +343,23 @@ fn handle_connection(
 
     let is_websocket = head.to_ascii_lowercase().contains("upgrade: websocket");
     if target.starts_with("/acp") && is_websocket {
-        if !origin_allowed(&head, lan_ip, pair_port) {
+        if !origin_allowed(&head, &gateway.lan_ip, gateway.pair_port) {
             return write_response(&mut client, 403, "text/plain", b"Forbidden");
         }
-        let Some(upstream_target) =
-            authorize_ws_target(target, pair_token, goose_token)
+        let Some((client_token, upstream_target)) =
+            authorize_ws_target(target, &gateway.tokens, &gateway.goose_token)
         else {
             return write_response(&mut client, 403, "text/plain", b"Forbidden");
         };
-        return proxy_websocket(client, &head, &upstream_target, acp_port, pair_port);
+        return proxy_websocket(
+            client,
+            &head,
+            &upstream_target,
+            &client_token,
+            gateway,
+        );
     }
 
-    let path = target.split('?').next().unwrap_or("/");
     let relative = path.trim_start_matches('/');
     let relative = if relative.is_empty() {
         "index.html"
@@ -202,6 +380,65 @@ fn handle_connection(
         Some(asset) => write_response(&mut client, 200, &asset.mime_type, &asset.bytes),
         None => write_response(&mut client, 404, "text/plain", b"Not Found"),
     }
+}
+
+fn handle_pair_request(
+    mut client: TcpStream,
+    head: &str,
+    gateway: &Gateway,
+) -> std::io::Result<()> {
+    let Ok(body) = read_body(&mut client, head) else {
+        return write_response(&mut client, 400, "text/plain", b"Bad Request");
+    };
+    let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+    let provided = parsed
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    if provided != gateway.pair_token {
+        return write_response(&mut client, 403, "text/plain", b"Forbidden");
+    }
+
+    let label = header_value(head, "user-agent")
+        .filter(|value| !value.is_empty())
+        .unwrap_or("browser")
+        .to_string();
+    let token = gateway.tokens.issue(&label);
+    let body = format!("{{\"token\":\"{token}\"}}");
+    write_json_response(&mut client, 200, body.as_bytes())
+}
+
+fn read_body(stream: &mut TcpStream, head: &str) -> std::io::Result<Vec<u8>> {
+    const MAX_BODY: usize = 8 * 1024;
+    let length = header_value(head, "content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if length == 0 {
+        return Ok(Vec::new());
+    }
+    if length > MAX_BODY {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "request body too large",
+        ));
+    }
+    let mut body = vec![0u8; length];
+    stream.read_exact(&mut body)?;
+    Ok(body)
+}
+
+fn write_json_response(
+    stream: &mut TcpStream,
+    status: u16,
+    body: &[u8],
+) -> std::io::Result<()> {
+    let head = format!(
+        "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()
 }
 
 fn read_head(stream: &mut TcpStream) -> std::io::Result<String> {
@@ -282,20 +519,27 @@ fn origin_allowed(head: &str, lan_ip: &str, pair_port: u16) -> bool {
 
 /// Browsers only ever see the pairing token; the goose token is injected
 /// here so a leaked pairing link cannot be replayed against the ACP port.
-fn authorize_ws_target(target: &str, pair_token: &str, goose_token: &str) -> Option<String> {
-    if query_param(target, "token") != Some(pair_token) {
+fn authorize_ws_target(
+    target: &str,
+    tokens: &TokenStore,
+    goose_token: &str,
+) -> Option<(String, String)> {
+    let token = query_param(target, "token")?;
+    if !tokens.contains(token) {
         return None;
     }
-    Some(format!("/acp?token={goose_token}"))
+    Some((token.to_string(), format!("/acp?token={goose_token}")))
 }
 
 fn proxy_websocket(
     mut client: TcpStream,
     head: &str,
     upstream_target: &str,
-    acp_port: u16,
-    pair_port: u16,
+    client_token: &str,
+    gateway: &Gateway,
 ) -> std::io::Result<()> {
+    let acp_port = gateway.acp_port;
+    let pair_port = gateway.pair_port;
     let mut upstream = TcpStream::connect(("127.0.0.1", acp_port))?;
 
     let mut rewritten = String::new();
@@ -336,6 +580,14 @@ fn proxy_websocket(
         return Ok(());
     }
 
+    let Some(stream_id) = gateway
+        .tokens
+        .add_stream(client_token, client.try_clone()?)
+    else {
+        let _ = client.shutdown(Shutdown::Both);
+        return Ok(());
+    };
+
     let mut client_reader = client.try_clone()?;
     let mut upstream_writer = upstream.try_clone()?;
     let client_to_upstream = thread::spawn(move || {
@@ -352,6 +604,7 @@ fn proxy_websocket(
 
     let _ = client_to_upstream.join();
     let _ = upstream_to_client.join();
+    gateway.tokens.remove_stream(client_token, stream_id);
     Ok(())
 }
 
@@ -382,21 +635,50 @@ mod tests {
     }
 
     #[test]
-    fn ws_target_requires_pair_token_and_injects_goose_token() {
+    fn ws_target_requires_an_issued_client_token() {
+        let tokens = TokenStore::default();
+        assert_eq!(authorize_ws_target("/acp?token=pair", &tokens, "goose"), None);
+        assert_eq!(authorize_ws_target("/acp", &tokens, "goose"), None);
+
+        let token = tokens.issue("test");
         assert_eq!(
-            authorize_ws_target("/acp?token=pair", "pair", "goose"),
-            Some("/acp?token=goose".to_string())
+            authorize_ws_target(&format!("/acp?foo=1&token={token}"), &tokens, "goose"),
+            Some((token, "/acp?token=goose".to_string()))
         );
-        assert_eq!(
-            authorize_ws_target("/acp?foo=1&token=pair", "pair", "goose"),
-            Some("/acp?token=goose".to_string())
-        );
-        assert_eq!(authorize_ws_target("/acp?token=goose", "pair", "goose"), None);
-        assert_eq!(authorize_ws_target("/acp", "pair", "goose"), None);
-        assert_eq!(
-            authorize_ws_target("/acp?token=pair&token=goose", "pair", "goose"),
-            Some("/acp?token=goose".to_string())
-        );
+    }
+
+    #[test]
+    fn token_store_lists_and_revokes_clients() {
+        let tokens = TokenStore::default();
+        let first = tokens.issue("phone");
+        let second = tokens.issue("tablet");
+
+        let clients = tokens.list();
+        assert_eq!(clients.len(), 2);
+        assert_eq!(clients[0].label, "phone");
+        assert_eq!(clients[1].label, "tablet");
+        let first_id = clients[0].id;
+
+        assert!(tokens.contains(&first));
+        assert!(tokens.revoke(first_id));
+        assert!(!tokens.contains(&first));
+        assert!(tokens.contains(&second));
+        assert_eq!(tokens.list().len(), 1);
+        assert!(!tokens.revoke(first_id));
+    }
+
+    #[test]
+    fn token_store_tracks_connections() {
+        let tokens = TokenStore::default();
+        let token = tokens.issue("phone");
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+
+        let stream_id = tokens.add_stream(&token, stream).unwrap();
+        assert_eq!(tokens.list()[0].connections, 1);
+
+        tokens.remove_stream(&token, stream_id);
+        assert_eq!(tokens.list()[0].connections, 0);
     }
 
     #[test]
