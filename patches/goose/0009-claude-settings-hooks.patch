@@ -118,10 +118,19 @@ index a61e368..79205cf 100644
          return;
      }
 diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
-index 08ac9bf..63c6888 100644
+index 08ac9bf..f3a760a 100644
 --- a/crates/goose/src/hooks/mod.rs
 +++ b/crates/goose/src/hooks/mod.rs
-@@ -133,9 +133,19 @@ struct RawCommandAction {
+@@ -128,14 +128,28 @@ struct RawHookRule {
+ struct RawCommandAction {
+     command: String,
+     #[serde(default)]
++    args: Vec<String>,
++    #[serde(default)]
+     timeout: Option<u64>,
++    #[serde(default, rename = "async")]
++    run_async: bool,
+     #[serde(default, deserialize_with = "deserialize_present_on_failure")]
      on_failure: Option<Value>,
  }
  
@@ -142,7 +151,7 @@ index 08ac9bf..63c6888 100644
      Ignored,
  }
  
-@@ -144,33 +154,48 @@ fn select_action(action: &Value, plugin_name: &str, path: &Path) -> Result<Actio
+@@ -144,33 +158,48 @@ fn select_action(action: &Value, plugin_name: &str, path: &Path) -> Result<Actio
          anyhow::bail!("hook action in {} must be an object", path.display());
      };
  
@@ -211,7 +220,7 @@ index 08ac9bf..63c6888 100644
      }
  }
  
-@@ -194,6 +219,7 @@ enum OnFailure {
+@@ -194,6 +223,7 @@ enum OnFailure {
  struct LoadedRule {
      plugin_name: String,
      plugin_root: PathBuf,
@@ -219,15 +228,20 @@ index 08ac9bf..63c6888 100644
      matcher: Option<Regex>,
      actions: Vec<LoadedAction>,
  }
-@@ -205,12 +231,26 @@ enum LoadedAction {
+@@ -202,15 +232,41 @@ struct LoadedRule {
+ enum LoadedAction {
+     Command {
+         command: String,
++        args: Vec<String>,
          timeout: Duration,
          on_failure: OnFailure,
-     },
++        run_async: bool,
++    },
 +    Http {
 +        url: String,
 +        headers: Vec<(String, String)>,
 +        timeout: Duration,
-+    },
+     },
  }
  
  impl LoadedAction {
@@ -245,10 +259,20 @@ index 08ac9bf..63c6888 100644
 +            LoadedAction::Command { command, .. } => command,
 +            LoadedAction::Http { url, .. } => url,
 +        }
++    }
++
++    fn is_async(&self) -> bool {
++        matches!(
++            self,
++            LoadedAction::Command {
++                run_async: true,
++                ..
++            }
++        )
      }
  }
  
-@@ -420,10 +460,44 @@ pub struct HookManager {
+@@ -420,10 +476,44 @@ pub struct HookManager {
  }
  
  impl HookManager {
@@ -295,7 +319,7 @@ index 08ac9bf..63c6888 100644
      }
  
      #[cfg(test)]
-@@ -479,9 +553,8 @@ impl HookManager {
+@@ -479,9 +569,8 @@ impl HookManager {
          event: HookEvent,
          session_id: &str,
          rule: &LoadedRule,
@@ -306,7 +330,7 @@ index 08ac9bf..63c6888 100644
      ) -> Result<HookRun> {
          let span = tracing::info_span!(
              target: "goose::hooks",
-@@ -492,11 +565,26 @@ impl HookManager {
+@@ -492,11 +581,30 @@ impl HookManager {
              "error.type" = tracing::field::Empty,
              session.id = %session_id,
          );
@@ -316,9 +340,13 @@ index 08ac9bf..63c6888 100644
 +        let future: std::pin::Pin<Box<dyn std::future::Future<Output = Result<HookRun>> + Send>> =
 +            match action {
 +                LoadedAction::Command {
-+                    command, timeout, ..
++                    command,
++                    args,
++                    timeout,
++                    ..
 +                } => Box::pin(run_command_hook(
 +                    command,
++                    args,
 +                    &rule.plugin_root,
 +                    rule.project_dir.as_deref(),
 +                    payload,
@@ -337,7 +365,7 @@ index 08ac9bf..63c6888 100644
                  span.record("error.type", "hook_exit");
              }
              Err(_) => {
-@@ -571,26 +659,24 @@ impl HookManager {
+@@ -571,26 +679,55 @@ impl HookManager {
              }
  
              for action in &rule.actions {
@@ -345,6 +373,37 @@ index 08ac9bf..63c6888 100644
 -                    command, timeout, ..
 -                } = action;
 +                let label = action.label();
++                if action.is_async() {
++                    let manager = self.clone();
++                    let rule = rule.clone();
++                    let action = action.clone();
++                    let session_id = session_id.to_string();
++                    let payload = payload.to_string();
++                    tokio::spawn(async move {
++                        match manager
++                            .run_action(event, &session_id, &rule, &action, &payload)
++                            .await
++                        {
++                            Ok(run) if !run.success => warn!(
++                                plugin = %rule.plugin_name,
++                                event = %event,
++                                action = %action.label(),
++                                "Async plugin hook exited with {:?}: {}",
++                                run.exit_code,
++                                String::from_utf8_lossy(&run.stderr).trim(),
++                            ),
++                            Ok(_) => {}
++                            Err(err) => warn!(
++                                plugin = %rule.plugin_name,
++                                event = %event,
++                                action = %action.label(),
++                                error = %err,
++                                "Async plugin hook failed",
++                            ),
++                        }
++                    });
++                    continue;
++                }
                  debug!(
                      plugin = %rule.plugin_name,
                      event = %event,
@@ -371,7 +430,7 @@ index 08ac9bf..63c6888 100644
                              )
                          }
                      });
-@@ -598,7 +684,7 @@ impl HookManager {
+@@ -598,7 +735,7 @@ impl HookManager {
                      warn!(
                          plugin = %rule.plugin_name,
                          event = %event,
@@ -380,7 +439,7 @@ index 08ac9bf..63c6888 100644
                          error = %err,
                          "Plugin hook failed",
                      );
-@@ -639,18 +725,19 @@ impl HookManager {
+@@ -639,18 +776,32 @@ impl HookManager {
              }
  
              for action in &rule.actions {
@@ -388,6 +447,19 @@ index 08ac9bf..63c6888 100644
 -                    command, timeout, ..
 -                } = action;
 +                let label = action.label();
++                if action.is_async() {
++                    let manager = self.clone();
++                    let rule = rule.clone();
++                    let action = action.clone();
++                    let session_id = ctx.session_id.clone();
++                    let payload = payload.clone();
++                    tokio::spawn(async move {
++                        let _ = manager
++                            .run_action(event, &session_id, &rule, &action, &payload)
++                            .await;
++                    });
++                    continue;
++                }
                  debug!(
                      plugin = %rule.plugin_name,
                      event = %event,
@@ -407,7 +479,7 @@ index 08ac9bf..63c6888 100644
                          if let Some(banner) = extract_banner(stdout.trim()) {
                              banners.push(banner);
                          }
-@@ -659,17 +746,17 @@ impl HookManager {
+@@ -659,17 +810,17 @@ impl HookManager {
                          warn!(
                              plugin = %rule.plugin_name,
                              event = %event,
@@ -429,7 +501,7 @@ index 08ac9bf..63c6888 100644
                              error = %err,
                              "Plugin hook failed",
                          );
-@@ -710,26 +797,23 @@ impl HookManager {
+@@ -710,26 +861,23 @@ impl HookManager {
          let mut failed = false;
  
          for (rule, action) in matched {
@@ -462,7 +534,7 @@ index 08ac9bf..63c6888 100644
                          error = %format!("{err:#}"),
                          "Plugin hook could not be executed",
                      );
-@@ -744,14 +828,14 @@ impl HookManager {
+@@ -744,14 +892,14 @@ impl HookManager {
              };
              policy_evaluated |= evaluated;
  
@@ -479,7 +551,7 @@ index 08ac9bf..63c6888 100644
                              reason = %reason,
                              "Plugin hook failed; continuing without it",
                          );
-@@ -762,7 +846,7 @@ impl HookManager {
+@@ -762,7 +910,7 @@ impl HookManager {
                      info!(
                          plugin = %rule.plugin_name,
                          event = %event,
@@ -488,7 +560,7 @@ index 08ac9bf..63c6888 100644
                          cause = cause.as_str(),
                          reason = %reason,
                          "Plugin hook denied tool call",
-@@ -830,7 +914,10 @@ fn serialization_failure_outcome(
+@@ -830,7 +978,10 @@ fn serialization_failure_outcome(
  
  #[derive(Debug)]
  struct HookRun {
@@ -500,7 +572,7 @@ index 08ac9bf..63c6888 100644
      stdin_delivered: bool,
  }
  
-@@ -888,7 +975,7 @@ fn extract_banner(stdout: &str) -> Option<String> {
+@@ -888,7 +1039,7 @@ fn extract_banner(stdout: &str) -> Option<String> {
  }
  
  fn classify_run(run: &HookRun) -> HookVerdict {
@@ -509,7 +581,7 @@ index 08ac9bf..63c6888 100644
      if run.stdin_delivered || matches!(verdict, HookVerdict::PolicyDeny { .. }) {
          return verdict;
      }
-@@ -897,11 +984,11 @@ fn classify_run(run: &HookRun) -> HookVerdict {
+@@ -897,11 +1048,11 @@ fn classify_run(run: &HookRun) -> HookVerdict {
      }
  }
  
@@ -523,7 +595,7 @@ index 08ac9bf..63c6888 100644
          let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
          return HookVerdict::PolicyDeny {
              reason: non_empty(stderr),
-@@ -934,14 +1021,12 @@ fn classify_output(output: &std::process::Output) -> HookVerdict {
+@@ -934,14 +1085,12 @@ fn classify_output(output: &std::process::Output) -> HookVerdict {
              reason: non_empty(reason.unwrap_or_default()),
          };
      }
@@ -540,7 +612,7 @@ index 08ac9bf..63c6888 100644
              Some(0) => "the hook exited 0 without an allow or block decision on stdout".to_string(),
              Some(code) => format!("the hook exited with status {code} and no usable decision"),
              None => "the hook was terminated by a signal".to_string(),
-@@ -953,6 +1038,176 @@ fn load_hooks_file(
+@@ -953,6 +1102,176 @@ fn load_hooks_file(
      path: &Path,
      plugin_name: &str,
      plugin_root: &Path,
@@ -717,7 +789,7 @@ index 08ac9bf..63c6888 100644
  ) -> Result<HashMap<HookEvent, Vec<LoadedRule>>> {
      let text =
          std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-@@ -962,7 +1217,7 @@ fn load_hooks_file(
+@@ -962,7 +1281,7 @@ fn load_hooks_file(
      let mut out: HashMap<HookEvent, Vec<LoadedRule>> = HashMap::new();
      for (event_name, raw_payload) in parsed.hooks {
          let Some(event) = HookEvent::from_name(&event_name) else {
@@ -726,7 +798,7 @@ index 08ac9bf..63c6888 100644
              continue;
          };
          let raw_rules: Vec<RawHookRule> = serde_json::from_value(raw_payload)
-@@ -971,20 +1226,26 @@ fn load_hooks_file(
+@@ -971,20 +1290,26 @@ fn load_hooks_file(
          for raw in raw_rules {
              let mut selected = Vec::new();
              for raw_action in raw.hooks {
@@ -761,7 +833,7 @@ index 08ac9bf..63c6888 100644
                              pattern,
                              error = %err,
                              "Invalid hook matcher regex; skipping rule",
-@@ -996,9 +1257,44 @@ fn load_hooks_file(
+@@ -996,9 +1321,44 @@ fn load_hooks_file(
              };
  
              let mut actions = Vec::new();
@@ -809,7 +881,7 @@ index 08ac9bf..63c6888 100644
                  let on_failure = if event == HookEvent::PreToolUse {
                      match action.on_failure {
                          None => OnFailure::Allow,
-@@ -1008,8 +1304,13 @@ fn load_hooks_file(
+@@ -1008,10 +1368,26 @@ fn load_hooks_file(
                  } else {
                      OnFailure::Allow
                  };
@@ -818,13 +890,26 @@ index 08ac9bf..63c6888 100644
 +                } else {
 +                    action.command
 +                };
++                let args = if claude_matcher_semantics {
++                    action
++                        .args
++                        .iter()
++                        .map(|arg| expand_claude_project_dir(arg, root))
++                        .collect()
++                } else {
++                    action.args
++                };
                  actions.push(LoadedAction::Command {
 -                    command: action.command,
 +                    command,
++                    args,
                      timeout,
                      on_failure,
++                    run_async: action.run_async,
                  });
-@@ -1020,8 +1321,9 @@ fn load_hooks_file(
+             }
+ 
+@@ -1020,8 +1396,9 @@ fn load_hooks_file(
              }
  
              out.entry(event).or_default().push(LoadedRule {
@@ -836,9 +921,11 @@ index 08ac9bf..63c6888 100644
                  matcher,
                  actions,
              });
-@@ -1034,12 +1336,13 @@ fn load_hooks_file(
+@@ -1033,13 +1410,15 @@ fn load_hooks_file(
+ 
  async fn run_command_hook(
      raw_command: &str,
++    args: &[String],
      plugin_root: &Path,
 +    project_dir: Option<&Path>,
      payload: &str,
@@ -847,24 +934,39 @@ index 08ac9bf..63c6888 100644
      match tokio::time::timeout(
          timeout,
 -        run_command_hook_inner(raw_command, plugin_root, payload),
-+        run_command_hook_inner(raw_command, plugin_root, project_dir, payload),
++        run_command_hook_inner(raw_command, args, plugin_root, project_dir, payload),
      )
      .await
      {
-@@ -1051,10 +1354,11 @@ async fn run_command_hook(
+@@ -1050,11 +1429,26 @@ async fn run_command_hook(
+ 
  async fn run_command_hook_inner(
      raw_command: &str,
++    args: &[String],
      plugin_root: &Path,
 +    project_dir: Option<&Path>,
      payload: &str,
  ) -> Result<HookRun> {
      let command = expand_plugin_root(raw_command, plugin_root);
 -    let mut process = hook_command(&command, plugin_root).await;
-+    let mut process = hook_command(&command, plugin_root, project_dir).await;
++    let mut process = if args.is_empty() {
++        hook_command(&command, plugin_root, project_dir).await
++    } else {
++        let mut process = Command::new(&command);
++        process.args(args);
++        process.env("PLUGIN_ROOT", plugin_root);
++        if let Some(project_dir) = project_dir {
++            process.env("CLAUDE_PROJECT_DIR", hook_path(project_dir));
++        }
++        process
++    };
++    if let Some(project_dir) = project_dir {
++        process.current_dir(project_dir);
++    }
      process
          .stdin(Stdio::piped())
          .stdout(Stdio::piped())
-@@ -1080,16 +1384,90 @@ async fn run_command_hook_inner(
+@@ -1080,16 +1474,90 @@ async fn run_command_hook_inner(
          .await
          .with_context(|| format!("waiting on hook `{command}`"))?;
      Ok(HookRun {
@@ -958,7 +1060,7 @@ index 08ac9bf..63c6888 100644
          }
      }
  
-@@ -1098,14 +1476,46 @@ async fn hook_command(command: &str, plugin_root: &Path) -> Command {
+@@ -1098,14 +1566,46 @@ async fn hook_command(command: &str, plugin_root: &Path) -> Command {
          .arg("-c")
          .arg(command)
          .env("PLUGIN_ROOT", plugin_root);
@@ -1006,7 +1108,7 @@ index 08ac9bf..63c6888 100644
      process.arg("sh").arg("-c").arg(command);
      process
  }
-@@ -1671,7 +2081,9 @@ mod tests {
+@@ -1671,7 +2171,9 @@ mod tests {
          let rules = &loaded[&HookEvent::PreToolUse];
          assert_eq!(rules.len(), 1);
          assert_eq!(rules[0].actions.len(), 1);
@@ -1017,7 +1119,7 @@ index 08ac9bf..63c6888 100644
          command.clone()
      }
  
-@@ -2034,6 +2446,7 @@ mod tests {
+@@ -2034,6 +2536,7 @@ mod tests {
          assert!(!mgr.has_hooks(HookEvent::PostToolUse));
      }
  
@@ -1025,7 +1127,7 @@ index 08ac9bf..63c6888 100644
      #[tokio::test]
      async fn emit_runs_command_with_plugin_root_substitution() {
          let tmp = tempfile::tempdir().unwrap();
-@@ -2104,13 +2517,16 @@ mod tests {
+@@ -2104,13 +2607,17 @@ mod tests {
          );
          let _guard = env_lock::lock_env([("PATH", Some(sentinel.as_str()))]);
  
@@ -1038,6 +1140,7 @@ index 08ac9bf..63c6888 100644
 -        );
 +        let hook = run_command_hook(
 +            "path-probe",
++            &[],
 +            tmp.path(),
 +            None,
 +            "{}",
@@ -1049,7 +1152,7 @@ index 08ac9bf..63c6888 100644
  
          let shell = ShellTool::new()
              .unwrap()
-@@ -2132,8 +2548,8 @@ mod tests {
+@@ -2132,8 +2639,8 @@ mod tests {
          let tmp = tempfile::tempdir().unwrap();
          let marker = tmp.path().join("ran.txt");
          let hooks = format!(
@@ -1060,7 +1163,7 @@ index 08ac9bf..63c6888 100644
          );
          let root = write_plugin(tmp.path(), "p", &hooks);
          let mgr = make_manager(vec![DiscoveredPlugin {
-@@ -2224,4 +2640,248 @@ mod tests {
+@@ -2224,4 +2731,345 @@ mod tests {
  
          assert!(banners.is_empty());
      }
@@ -1260,9 +1363,16 @@ index 08ac9bf..63c6888 100644
 +        let marker = tmp.path().join("direct-marker.txt");
 +        let command = format!("echo hit >> \"{}\"", marker.display());
 +
-+        let run = run_command_hook(&command, tmp.path(), None, "{}", Duration::from_secs(10))
-+            .await
-+            .unwrap();
++        let run = run_command_hook(
++            &command,
++            &[],
++            tmp.path(),
++            None,
++            "{}",
++            Duration::from_secs(10),
++        )
++        .await
++        .unwrap();
 +
 +        assert!(
 +            marker.exists(),
@@ -1270,6 +1380,96 @@ index 08ac9bf..63c6888 100644
 +            run.exit_code,
 +            String::from_utf8_lossy(&run.stderr)
 +        );
++    }
++
++    #[test]
++    fn loads_command_hook_args_and_async() {
++        let tmp = tempfile::tempdir().unwrap();
++        let project = tmp.path().canonicalize().unwrap();
++        write_claude_settings(
++            &project,
++            "settings.json",
++            r#"{"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo","args":["one","two"],"async":true,"timeout":5}]}]}}"#,
++        );
++
++        let manager = HookManager::load(Some(&project));
++        let rules = manager
++            .rules
++            .get(&HookEvent::PostToolUse)
++            .expect("post-tool rule");
++
++        let LoadedAction::Command {
++            command,
++            args,
++            timeout,
++            run_async,
++            ..
++        } = &rules[0].actions[0]
++        else {
++            panic!("expected command action");
++        };
++        assert_eq!(command, "echo");
++        assert_eq!(args, &["one".to_string(), "two".to_string()]);
++        assert!(*run_async);
++        assert_eq!(*timeout, Duration::from_secs(5));
++    }
++
++    #[cfg(windows)]
++    #[tokio::test]
++    async fn exec_form_command_hook_runs_without_shell() {
++        let tmp = tempfile::tempdir().unwrap();
++        let project = tmp.path().canonicalize().unwrap();
++        let marker = tmp.path().join("exec-marker.txt");
++        write_claude_settings(
++            &project,
++            "settings.json",
++            &format!(
++                r#"{{"hooks":{{"PostToolUse":[{{"matcher":"Bash","hooks":[{{"type":"command","command":"powershell","args":["-NoProfile","-Command","Set-Content -LiteralPath '{}' -Value hit"]}}]}}]}}}}"#,
++                hook_path(&marker).replace('\\', "\\\\")
++            ),
++        );
++
++        let manager = HookManager::load(Some(&project));
++        manager
++            .emit(
++                HookEvent::PostToolUse,
++                HookContext::new(HookEvent::PostToolUse, "s").with_tool("shell", None),
++            )
++            .await;
++
++        assert!(marker.exists());
++    }
++
++    #[cfg(windows)]
++    #[tokio::test]
++    async fn async_command_hook_runs_without_blocking() {
++        let tmp = tempfile::tempdir().unwrap();
++        let project = tmp.path().canonicalize().unwrap();
++        let marker = tmp.path().join("async-marker.txt");
++        write_claude_settings(
++            &project,
++            "settings.json",
++            &format!(
++                r#"{{"hooks":{{"PostToolUse":[{{"matcher":"Bash","hooks":[{{"type":"command","command":"powershell","args":["-NoProfile","-Command","Set-Content -LiteralPath '{}' -Value hit"],"async":true}}]}}]}}}}"#,
++                hook_path(&marker).replace('\\', "\\\\")
++            ),
++        );
++
++        let manager = HookManager::load(Some(&project));
++        manager
++            .emit(
++                HookEvent::PostToolUse,
++                HookContext::new(HookEvent::PostToolUse, "s").with_tool("shell", None),
++            )
++            .await;
++
++        for _ in 0..40 {
++            if marker.exists() {
++                break;
++            }
++            tokio::time::sleep(Duration::from_millis(50)).await;
++        }
++        assert!(marker.exists());
 +    }
 +
 +    #[cfg(windows)]

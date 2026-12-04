@@ -78,7 +78,9 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
 - 支持 `type: "command"` 与 `type: "http"`：http hook 以 JSON POST 事件负载，
   响应体按 command 的 stdout 规则解析（`{"decision":"block","reason":...}` 可拒绝）；
   headers 支持 `${ENV}` 与 `${CLAUDE_PROJECT_DIR}` 展开；
-- `mcp_tool`/`prompt`/`agent` 类型、`if`、`async` 等字段暂不支持，会被忽略；
+- command hook 支持 `args`（有 args 时走 exec 形式，不经 shell）与 `async`
+  （仅非阻塞事件后台执行；PreToolUse 仍同步执行以保证决策生效）；
+- `mcp_tool`/`prompt`/`agent` 类型与 `if` 字段暂不支持，会被忽略；
 - 事件名与 goose 相同的（`PreToolUse`、`PostToolUse`、`UserPromptSubmit`、
   `SessionStart`、`SessionEnd`、`Stop` 等）生效，其余事件忽略；
 - 简单 matcher（字母数字、`_`、`-`、`|`、`,`）按 Claude 语义锚定为精确匹配，
@@ -86,7 +88,8 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
   `developer__edit`/`edit`、`developer__write`/`write`、`Glob`/`Grep`→
   `developer__tree`/`tree`；含正则元字符的 matcher 原样使用；
 - 命令中的 `${CLAUDE_PROJECT_DIR}`/`$CLAUDE_PROJECT_DIR` 在加载时替换为项目目录，
-  同时作为环境变量传给 hook；command hooks 默认超时 600s；
+  同时作为环境变量传给 hook；Claude hooks 在会话项目目录下运行；command hooks
+  默认超时 600s；
 - Windows 上没有 `sh` 时改用 PowerShell 执行，避免 GUI 启动的 sidecar 无法运行
   hooks；传给 hook 的 Windows 路径会去掉 `\\?\` 前缀。
 
