@@ -215,17 +215,30 @@ pub fn spawn_goose(
 const CONTEXT_FILE_NAMES_LINE: &str =
     "CONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\", \"CLAUDE.md\"]\n";
 
+const PROVIDER_ID_RENAMES: &[(&str, &str)] = &[
+    ("rustcode-deepseek", "zoder-deepseek"),
+    ("rustcode-qwen", "zoder-qwen"),
+    ("rustcode-glm", "zoder-glm"),
+    ("rustcode-kimi", "zoder-kimi"),
+    ("rustcode-doubao", "zoder-doubao"),
+    ("rustcode-minimax", "zoder-minimax"),
+];
+
 fn migrate_config_provider(path: &Path) -> io::Result<()> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return Ok(());
     };
-    if !text.contains("GOOSE_PROVIDER: rustcode-") {
+    if !PROVIDER_ID_RENAMES
+        .iter()
+        .any(|(old, _)| text.contains(old))
+    {
         return Ok(());
     }
-    std::fs::write(
-        path,
-        text.replace("GOOSE_PROVIDER: rustcode-", "GOOSE_PROVIDER: zoder-"),
-    )
+    let mut migrated = text;
+    for (old, new) in PROVIDER_ID_RENAMES {
+        migrated = migrated.replace(old, new);
+    }
+    std::fs::write(path, migrated)
 }
 
 fn yaml_list_names(content: &str) -> Vec<String> {
@@ -722,6 +735,32 @@ mod tests {
         assert!(!config.contains("- .goosehints"));
         assert!(!config.contains("- AGENTS.md"));
         assert!(config.contains("extensions:"));
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn migrates_legacy_provider_ids_in_all_references() {
+        let root = temp_root();
+        let home = prepare_goose_home(&root).unwrap();
+        let config_path = home
+            .join("Block")
+            .join("goose")
+            .join("config")
+            .join("config.yaml");
+        fs::write(
+            &config_path,
+            "GOOSE_PROVIDER: rustcode-deepseek\nproviders:\n  rustcode-deepseek:\n    model: deepseek-chat\nactive_provider: rustcode-deepseek\ncustom_model: rustcode-custom\n",
+        )
+        .unwrap();
+
+        prepare_goose_home(&root).unwrap();
+
+        let config = fs::read_to_string(&config_path).unwrap();
+        assert!(config.contains("GOOSE_PROVIDER: zoder-deepseek"));
+        assert!(config.contains("  zoder-deepseek:"));
+        assert!(config.contains("active_provider: zoder-deepseek"));
+        assert!(config.contains("custom_model: rustcode-custom"));
 
         fs::remove_dir_all(root).ok();
     }
