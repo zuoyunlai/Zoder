@@ -33,13 +33,13 @@ pub fn pairing_link(state: State<'_, GooseState>) -> String {
 }
 
 #[tauri::command]
-pub fn set_deepseek_key(key: String) -> Result<(), String> {
-    secrets::set_deepseek_key(&key)
+pub fn set_provider_key(provider: String, key: String) -> Result<(), String> {
+    secrets::set_provider_key(&provider, &key)
 }
 
 #[tauri::command]
-pub fn has_deepseek_key() -> bool {
-    secrets::get_deepseek_key().is_some()
+pub fn has_provider_key(provider: String) -> bool {
+    secrets::get_provider_key(&provider).is_some()
 }
 
 fn encode(value: &str) -> String {

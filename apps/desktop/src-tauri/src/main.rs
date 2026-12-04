@@ -30,12 +30,8 @@ fn main() {
                     .into_owned(),
             };
 
-            let child = spawn_goose(
-                &home,
-                port,
-                &token,
-                secrets::get_deepseek_key().as_deref(),
-            )?;
+            let keys = secrets::all_provider_env_keys();
+            let child = spawn_goose(&home, port, &token, &keys)?;
 
             app.manage(GooseState {
                 port,
@@ -49,8 +45,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             bootstrap::bootstrap,
             bootstrap::pairing_link,
-            bootstrap::set_deepseek_key,
-            bootstrap::has_deepseek_key,
+            bootstrap::set_provider_key,
+            bootstrap::has_provider_key,
             workspace::validate_workspace,
             workspace::list_workspace_dir,
             workspace::read_workspace_file,

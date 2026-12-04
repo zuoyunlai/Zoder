@@ -68,7 +68,7 @@ pub fn spawn_goose(
     home: &Path,
     port: u16,
     token: &str,
-    api_key: Option<&str>,
+    keys: &[(&str, String)],
 ) -> io::Result<Child> {
     let mut command = Command::new(resolve_goose_binary());
     command
@@ -87,8 +87,8 @@ pub fn spawn_goose(
         command.env("GOOSE_SHELL", "powershell");
     }
 
-    if let Some(key) = api_key {
-        command.env("DEEPSEEK_API_KEY", key);
+    for (env_var, key) in keys {
+        command.env(env_var, key);
     }
 
     #[cfg(windows)]
