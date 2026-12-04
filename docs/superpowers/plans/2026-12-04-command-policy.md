@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- 补丁基准：goose tag `v1.61.1`（commit `66a0e6c`）；所有 goose 改动最终导出为 `patches/goose/0004-command-policy.patch`，按文件名顺序在 `0001..0003` 之后应用。
+- 补丁基准：goose tag `v1.61.1`（commit `66a0e6c`）；所有 goose 改动最终导出为 `patches/goose/0006-command-policy.patch`，按文件名顺序在 `0001..0005` 之后应用。
 - 工作目录：goose 改动在 `.build/goose` 内完成；该目录是 gitignored 的构建副本。**在导出补丁之前不要运行 `scripts/build-goose.ps1`**，它会 `reset --hard v1.61.1` 并丢弃未导出提交。
 - 决策强度：`Forbidden > Prompt > Allow`。多条规则命中时取最严格；同强度取最长 `pattern` 的 `justification`。
 - 显式工具级 `NeverAllow` 不可被命令级 `Allow` 覆盖；`Forbidden` / `Prompt` 始终可以收紧。
@@ -68,7 +68,7 @@ learned:
 ├── tool_inspection.rs             # 改：暴露 learn_command_rule
 └── agents/state_machine/tool_approval.rs  # 改：AlwaysAllow/AlwaysDeny 先尝试学习前缀
 
-patches/goose/0004-command-policy.patch   # 最终导出
+patches/goose/0006-command-policy.patch   # 最终导出
 ui/src/state/store.ts                      # 改：审批状态增加 description
 ui/src/components/PermissionDialog.tsx     # 改：显示策略原因
 ui/src/components/PermissionDialog.test.tsx
@@ -721,7 +721,7 @@ git commit -m "feat: show command policy reasons in approval dialog"
 ### Task 6: 导出补丁、更新说明、整体验证
 
 **Files:**
-- Create: `patches/goose/0004-command-policy.patch`
+- Create: `patches/goose/0006-command-policy.patch`
 - Modify: `patches/goose/README.md`
 - Modify: `README.md`
 - Test: 全量目标测试 + 构建脚本
@@ -744,13 +744,13 @@ git -C .build/goose status --short
 ```powershell
 git -C .build/goose add crates/goose/src/permission crates/goose/src/agents/services.rs crates/goose/src/tool_inspection.rs crates/goose/src/agents/state_machine/tool_approval.rs
 git -C .build/goose commit -m "chore: format command policy changes"
-git -C .build/goose diff v1.61.1..HEAD > patches/goose/0004-command-policy.patch
+git -C .build/goose diff v1.61.1..HEAD > patches/goose/0006-command-policy.patch
 ```
 
 检查补丁只包含预期文件：
 
 ```powershell
-Select-String -Path patches/goose/0004-command-policy.patch -Pattern '^diff --git'
+Select-String -Path patches/goose/0006-command-policy.patch -Pattern '^diff --git'
 ```
 
 Expected：`permission/command_policy.rs`、`permission/command_policy_manager.rs`、`permission/mod.rs`、`permission_inspector.rs`、`agents/services.rs`、`tool_inspection.rs`、`tool_approval.rs`。
@@ -761,7 +761,7 @@ Expected：`permission/command_policy.rs`、`permission/command_policy_manager.r
 powershell -File scripts/build-goose.ps1 -SkipBuild -SkipCopy
 ```
 
-Expected：依次打印 `Applying 0001...`、`0002...`、`0003...`、`0004...`，最后 `goose fork ready`。若 `0004` 冲突，回到 Task 1–4 修正后重新导出；不要修改 `0001..0003`。
+Expected：依次打印 `Applying 0001...`、`0002...`、`0003...`、`0004-capability...`、`0005...`、`0006...`，最后 `goose fork ready`。若 `0006` 冲突，回到 Task 1–4 修正后重新导出；不要修改 `0001..0005`。
 
 - [ ] **Step 3: 在全部补丁之上运行测试**
 
@@ -790,7 +790,7 @@ Expected：`fmt` 无输出；`clippy` 无 warning；构建成功并输出 `goose
 `patches/goose/README.md` 增加一段：
 
 ```markdown
-## 0004 命令级审批
+## 0006 命令级审批
 
 规则文件：
 - 用户级：`%APPDATA%\Block\goose\config\command_rules.yaml`
@@ -811,7 +811,7 @@ Expected：`fmt` 无输出；`clippy` 无 warning；构建成功并输出 `goose
 - [ ] **Step 6: 最终提交**
 
 ```powershell
-git add patches/goose/0004-command-policy.patch patches/goose/README.md README.md
+git add patches/goose/0006-command-policy.patch patches/goose/README.md README.md
 git commit -m "feat: add command-level approval policy to goose"
 ```
 

@@ -30,9 +30,9 @@ powershell -File scripts/build-goose.ps1 -SkipBuild -SkipCopy
 
 补丁必须保持上游 Apache-2.0 许可与版权声明；不要引入与发行版品牌相关的内容。
 
-## 0004 命令级审批
+## 0006 命令级审批
 
-`0004-command-policy.patch` 在 `PermissionInspector` 之前执行命令前缀策略。
+`0006-command-policy.patch` 在 `PermissionInspector` 之前执行命令前缀策略。
 
 规则文件：
 - 用户级：`%APPDATA%\Block\goose\config\command_rules.yaml`
