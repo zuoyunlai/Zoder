@@ -49,7 +49,16 @@ class SwitchConnection implements AcpConnection {
     value: string,
   ) {
     if (configId === "model") this.lastModel = value;
-    return {};
+    return {
+      configOptions: [
+        {
+          id: "model",
+          type: "select",
+          currentValue: value,
+          options: [{ value }],
+        },
+      ],
+    } as never;
   }
   onSessionUpdate() {}
   onPermissionRequest() {}

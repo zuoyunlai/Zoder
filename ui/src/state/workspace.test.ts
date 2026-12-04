@@ -35,7 +35,7 @@ class WorkspaceConnection implements AcpConnection {
     return {};
   }
   async setConfigOption() {
-    return {};
+    return { configOptions: [] };
   }
   onSessionUpdate(_handler: (notification: SessionNotification) => void) {}
   onPermissionRequest() {}

@@ -4,6 +4,7 @@ import type {
   NewSessionResponse,
   PromptResponse,
   SessionNotification,
+  SetSessionConfigOptionResponse,
 } from "@agentclientprotocol/sdk";
 import { createWebSocketStream, type AcpSocket } from "./stream";
 
@@ -22,7 +23,11 @@ export interface AcpConnection {
   prompt(sessionId: string, text: string): Promise<PromptResponse>;
   cancel(sessionId: string): Promise<void>;
   setMode(sessionId: string, modeId: string): Promise<unknown>;
-  setConfigOption(sessionId: string, configId: string, value: string): Promise<unknown>;
+  setConfigOption(
+    sessionId: string,
+    configId: string,
+    value: string,
+  ): Promise<SetSessionConfigOptionResponse>;
   onSessionUpdate(handler: (notification: SessionNotification) => void): void;
   onPermissionRequest(handler: (request: unknown) => Promise<unknown>): void;
   onClosed(handler: () => void): void;

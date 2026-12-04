@@ -44,6 +44,7 @@ export interface AppState {
   cancel(): Promise<void>;
   answerPermission(optionId: string): void;
   rejectPermission(): void;
+  setProvider(providerId: string): Promise<void>;
   setMode(modeId: string): Promise<void>;
   setModel(modelId: string): Promise<void>;
 }
@@ -65,6 +66,32 @@ function formatDetails(value: unknown): string | undefined {
   } catch {
     return String(value).slice(0, 2000);
   }
+}
+
+function configOptionsFrom(response: unknown): unknown | null {
+  if (
+    response &&
+    typeof response === "object" &&
+    Array.isArray((response as { configOptions?: unknown }).configOptions)
+  ) {
+    return (response as { configOptions: unknown }).configOptions;
+  }
+  return null;
+}
+
+function withConfigValue(
+  configOptions: unknown,
+  configId: string,
+  value: string,
+): unknown {
+  if (!Array.isArray(configOptions)) return configOptions;
+  return configOptions.map((option) =>
+    typeof option === "object" &&
+    option !== null &&
+    (option as { id?: string }).id === configId
+      ? { ...option, currentValue: value }
+      : option,
+  );
 }
 
 function createState(
@@ -121,6 +148,10 @@ function createState(
         closedSignal = closed;
 
         conn.onSessionUpdate((notification: SessionNotification) => {
+          if (notification.update.sessionUpdate === "config_option_update") {
+            set({ configOptions: notification.update.configOptions });
+            return;
+          }
           if (notification.update.sessionUpdate === "usage_update") {
             set({
               usage: {
@@ -332,22 +363,42 @@ function createState(
       }
     },
 
+    async setProvider(providerId: string) {
+      const sessionId = get().currentId;
+      if (!sessionId || !connection) return;
+      try {
+        const response = await connection.setConfigOption(
+          sessionId,
+          "provider",
+          providerId,
+        );
+        const options = configOptionsFrom(response);
+        set({
+          configOptions:
+            options ??
+            withConfigValue(get().configOptions, "provider", providerId),
+        });
+      } catch (error) {
+        set({ error: errorMessage(error) });
+      }
+    },
+
     async setModel(modelId: string) {
       const sessionId = get().currentId;
-      if (sessionId && connection) {
-        await connection.setConfigOption(sessionId, "model", modelId);
-        const options = get().configOptions;
-        if (Array.isArray(options)) {
-          set({
-            configOptions: options.map((option) =>
-              typeof option === "object" &&
-              option !== null &&
-              (option as { id?: string }).id === "model"
-                ? { ...option, currentValue: modelId }
-                : option,
-            ),
-          });
-        }
+      if (!sessionId || !connection) return;
+      try {
+        const response = await connection.setConfigOption(
+          sessionId,
+          "model",
+          modelId,
+        );
+        const options = configOptionsFrom(response);
+        set({
+          configOptions:
+            options ?? withConfigValue(get().configOptions, "model", modelId),
+        });
+      } catch (error) {
+        set({ error: errorMessage(error) });
       }
     },
   };

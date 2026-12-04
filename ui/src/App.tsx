@@ -10,6 +10,7 @@ import { StatusBar } from "./components/StatusBar";
 import { ThemeImportDialog } from "./components/ThemeImportDialog";
 import { WorkspaceBar } from "./components/WorkspaceBar";
 import { WorkspaceTree } from "./components/WorkspaceTree";
+import { PROVIDERS } from "./providers";
 import { restoreTheme } from "./theme/restore";
 import type { DirEntry } from "./workspace";
 import { useAppStore } from "./state/store";
@@ -48,6 +49,29 @@ function parseModels(value: unknown): ModelState | null {
   };
 }
 
+interface ProviderState {
+  currentValue?: string;
+  options: Array<{ value: string; name: string }>;
+}
+
+function parseProviders(value: unknown): ProviderState | null {
+  if (!Array.isArray(value)) return null;
+  const option = value.find(
+    (item) =>
+      typeof item === "object" &&
+      item !== null &&
+      (item as { id?: string }).id === "provider",
+  ) as { currentValue?: string; options?: Array<{ value: string; name?: string }> } | undefined;
+  if (!option?.options) return null;
+  return {
+    currentValue: option.currentValue,
+    options: option.options.map((item) => ({
+      value: item.value,
+      name: item.name ?? item.value,
+    })),
+  };
+}
+
 export default function App() {
   const status = useAppStore((state) => state.status);
   const sessions = useAppStore((state) => state.sessions);
@@ -69,6 +93,7 @@ export default function App() {
   const rejectPermission = useAppStore((state) => state.rejectPermission);
   const setMode = useAppStore((state) => state.setMode);
   const setModel = useAppStore((state) => state.setModel);
+  const setProvider = useAppStore((state) => state.setProvider);
 
   const [themeOpen, setThemeOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -85,6 +110,14 @@ export default function App() {
 
   const modeState = parseModes(modes);
   const modelState = parseModels(configOptions);
+  const providerState = parseProviders(configOptions);
+  const catalogIds = new Set(PROVIDERS.map((provider) => provider.id));
+  const providerOptions =
+    providerState?.options.filter(
+      (option) =>
+        catalogIds.has(option.value) ||
+        option.value === providerState.currentValue,
+    ) ?? [];
 
   useEffect(() => {
     restoreTheme(
@@ -194,6 +227,20 @@ export default function App() {
               onPick={() => void pickWorkspace()}
             />
             <div className="ml-auto flex items-center gap-2">
+            {providerState?.currentValue ? (
+              <select
+                aria-label="厂商"
+                value={providerState.currentValue}
+                onChange={(event) => void setProvider(event.target.value)}
+                className="rounded-md border border-input bg-background px-2 py-1 text-sm"
+              >
+                {providerOptions.map((provider) => (
+                  <option key={provider.value} value={provider.value}>
+                    {provider.name}
+                  </option>
+                ))}
+              </select>
+            ) : null}
             {modeState?.currentModeId ? (
               <select
                 aria-label="模式"

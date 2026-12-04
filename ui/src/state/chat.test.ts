@@ -61,7 +61,7 @@ class StreamingConnection implements AcpConnection {
     return {};
   }
   async setConfigOption() {
-    return {};
+    return { configOptions: [] };
   }
   onSessionUpdate(handler: (notification: SessionNotification) => void) {
     this.updateHandler = handler;

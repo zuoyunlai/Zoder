@@ -60,7 +60,7 @@ class FakeConnection implements AcpConnection {
     return {};
   }
   async setConfigOption() {
-    return {};
+    return { configOptions: [] };
   }
 
   onSessionUpdate(handler: (notification: SessionNotification) => void) {

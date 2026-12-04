@@ -51,7 +51,7 @@ class PermissionConnection implements AcpConnection {
     return {};
   }
   async setConfigOption() {
-    return {};
+    return { configOptions: [] };
   }
   onSessionUpdate() {}
   onPermissionRequest(
