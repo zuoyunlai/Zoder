@@ -224,10 +224,10 @@ index 2732d84..fce6f8e 100644
 +}
 diff --git a/crates/goose/src/permission/command_policy.rs b/crates/goose/src/permission/command_policy.rs
 new file mode 100644
-index 0000000..628d98e
+index 0000000..2f2e5bb
 --- /dev/null
 +++ b/crates/goose/src/permission/command_policy.rs
-@@ -0,0 +1,515 @@
+@@ -0,0 +1,549 @@
 +//! Prefix-based command policy used before tool approval.
 +//!
 +//! Decision strength is the enum variant order: Allow < Prompt < Forbidden.
@@ -741,6 +741,40 @@ index 0000000..628d98e
 +                "{command}"
 +            );
 +        }
++    }
++
++    #[test]
++    fn builtin_prompt_cannot_be_overridden_by_allow() {
++        let mut policy = CommandPolicy::with_builtin_rules();
++        policy.extend(CommandPolicy::from_rules(vec![rule(
++            &["rm"],
++            CommandDecision::Allow,
++            Some("user allow"),
++        )]));
++
++        assert_eq!(
++            policy
++                .evaluate(&parse_command("rm -rf /"))
++                .unwrap()
++                .decision,
++            CommandDecision::Prompt
++        );
++    }
++
++    #[test]
++    fn forbidden_beats_allow_for_the_same_pattern() {
++        let policy = CommandPolicy::from_rules(vec![
++            rule(&["git", "push"], CommandDecision::Allow, None),
++            rule(&["git", "push"], CommandDecision::Forbidden, None),
++        ]);
++
++        assert_eq!(
++            policy
++                .evaluate(&parse_command("git push"))
++                .unwrap()
++                .decision,
++            CommandDecision::Forbidden
++        );
 +    }
 +}
 diff --git a/crates/goose/src/permission/command_policy_manager.rs b/crates/goose/src/permission/command_policy_manager.rs
