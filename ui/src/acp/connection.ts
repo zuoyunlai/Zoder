@@ -1,6 +1,7 @@
 import { ClientSideConnection } from "@agentclientprotocol/sdk";
 import type {
   LoadSessionResponse,
+  McpServer,
   NewSessionResponse,
   PromptResponse,
   SessionNotification,
@@ -19,8 +20,12 @@ export interface AcpConnection {
   initialize(): Promise<unknown>;
   listSessions(cwd: string): Promise<unknown>;
   listAllSessions?: () => Promise<unknown>;
-  newSession(cwd: string): Promise<NewSessionResponse>;
-  loadSession(sessionId: string, cwd: string): Promise<LoadSessionResponse>;
+  newSession(cwd: string, mcpServers?: McpServer[]): Promise<NewSessionResponse>;
+  loadSession(
+    sessionId: string,
+    cwd: string,
+    mcpServers?: McpServer[],
+  ): Promise<LoadSessionResponse>;
   prompt(sessionId: string, text: string): Promise<PromptResponse>;
   cancel(sessionId: string): Promise<void>;
   setMode(sessionId: string, modeId: string): Promise<unknown>;
@@ -126,9 +131,10 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       }),
     listSessions: (cwd) => conn.listSessions({ cwd }),
     listAllSessions: () => conn.listSessions({}),
-    newSession: (cwd) => conn.newSession({ cwd, mcpServers: [] }),
-    loadSession: (sessionId, cwd) =>
-      conn.loadSession({ sessionId, cwd, mcpServers: [] }),
+    newSession: (cwd, mcpServers = []) =>
+      conn.newSession({ cwd, mcpServers }),
+    loadSession: (sessionId, cwd, mcpServers = []) =>
+      conn.loadSession({ sessionId, cwd, mcpServers }),
     prompt: (sessionId, text) =>
       conn.prompt({ sessionId, prompt: [{ type: "text", text }] }),
     cancel: async (sessionId) => {

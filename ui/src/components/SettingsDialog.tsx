@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Info, KeyRound, Palette, Smartphone, X } from "lucide-react";
+import { Info, KeyRound, Palette, Server, Smartphone, X } from "lucide-react";
 import { AccountSettings } from "./settings/AccountSettings";
+import { McpSettings } from "./settings/McpSettings";
 import { PairingSettings } from "./settings/PairingSettings";
 import { ThemeSettings } from "./settings/ThemeSettings";
 
@@ -9,10 +10,11 @@ export interface SettingsDialogProps {
   onClose: () => void;
 }
 
-type Section = "account" | "theme" | "pairing" | "about";
+type Section = "account" | "mcp" | "theme" | "pairing" | "about";
 
 const SECTIONS = [
   { id: "account", label: "账号与密钥", icon: KeyRound },
+  { id: "mcp", label: "MCP 服务器", icon: Server },
   { id: "theme", label: "主题", icon: Palette },
   { id: "pairing", label: "远程配对", icon: Smartphone },
   { id: "about", label: "关于", icon: Info },
@@ -81,6 +83,7 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto p-5">
             {section === "account" ? <AccountSettings /> : null}
+            {section === "mcp" ? <McpSettings /> : null}
             {section === "theme" ? <ThemeSettings /> : null}
             {section === "pairing" ? <PairingSettings /> : null}
             {section === "about" ? <AboutSettings /> : null}

@@ -1,0 +1,79 @@
+import type { McpServer } from "@agentclientprotocol/sdk";
+
+export interface McpServerConfig {
+  name: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+}
+
+const STORAGE_KEY = "rustcode.mcpServers";
+
+export function loadMcpServers(): McpServerConfig[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const value: unknown = JSON.parse(raw);
+    if (!Array.isArray(value)) return [];
+    return value.flatMap((item) => {
+      if (!item || typeof item !== "object") return [];
+      const server = item as Partial<McpServerConfig>;
+      if (typeof server.name !== "string" || typeof server.command !== "string") {
+        return [];
+      }
+      return [
+        {
+          name: server.name,
+          command: server.command,
+          args: Array.isArray(server.args)
+            ? server.args.filter((arg): arg is string => typeof arg === "string")
+            : [],
+          env:
+            server.env && typeof server.env === "object"
+              ? Object.fromEntries(
+                  Object.entries(server.env).filter(
+                    (entry): entry is [string, string] =>
+                      typeof entry[1] === "string",
+                  ),
+                )
+              : {},
+        },
+      ];
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function saveMcpServers(servers: McpServerConfig[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(servers));
+  } catch {
+    // Storage may be unavailable; the current session still gets the servers.
+  }
+}
+
+export function toAcpMcpServers(servers: McpServerConfig[]): McpServer[] {
+  return servers.map((server) => ({
+    name: server.name,
+    command: server.command,
+    args: server.args,
+    env: Object.entries(server.env).map(([name, value]) => ({ name, value })),
+  })) as McpServer[];
+}
+
+export function parseArgs(value: string): string[] {
+  return value.split(/\s+/).filter(Boolean);
+}
+
+export function parseEnv(value: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const line of value.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const index = trimmed.indexOf("=");
+    if (index <= 0) continue;
+    env[trimmed.slice(0, index).trim()] = trimmed.slice(index + 1).trim();
+  }
+  return env;
+}

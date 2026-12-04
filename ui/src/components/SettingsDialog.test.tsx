@@ -76,6 +76,11 @@ describe("SettingsDialog provider keys", () => {
   it("switches between settings sections", async () => {
     render(<SettingsDialog open onClose={() => {}} />);
 
+    fireEvent.click(screen.getByRole("button", { name: "MCP 服务器" }));
+    expect(
+      screen.getByText("还没有配置 MCP 服务器。"),
+    ).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: "主题" }));
     expect(screen.getByLabelText("主题 JSON")).toBeInTheDocument();
 
@@ -86,5 +91,33 @@ describe("SettingsDialog provider keys", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "关于" }));
     expect(screen.getByText(/数据目录/)).toBeInTheDocument();
+  });
+
+  it("adds and removes an MCP server", async () => {
+    render(<SettingsDialog open onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 服务器" }));
+
+    fireEvent.change(screen.getByPlaceholderText("filesystem"), {
+      target: { value: "fs" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("npx"), {
+      target: { value: "npx" },
+    });
+    fireEvent.change(
+      screen.getByPlaceholderText(
+        "-y @modelcontextprotocol/server-filesystem C:\\work",
+      ),
+      { target: { value: "-y server C:\\work" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+
+    expect(await screen.findByText("fs")).toBeInTheDocument();
+    expect(screen.getByText("npx -y server C:\\work")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "移除 fs" }));
+    expect(screen.queryByText("fs")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("还没有配置 MCP 服务器。"),
+    ).toBeInTheDocument();
   });
 });

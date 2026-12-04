@@ -9,6 +9,7 @@ import { createAppStore } from "./store";
 
 class FakeConnection implements AcpConnection {
   loads = 0;
+  createdServers: unknown[] = [];
   private updateHandler = (_notification: SessionNotification) => {};
   private customHandler = (_params: unknown) => {};
   private replay: SessionUpdate[] = [
@@ -35,7 +36,8 @@ class FakeConnection implements AcpConnection {
     } as never;
   }
 
-  async newSession() {
+  async newSession(_cwd?: string, mcpServers?: unknown[]) {
+    this.createdServers = mcpServers ?? [];
     return {
       sessionId: "s3",
       modes: {
@@ -131,6 +133,30 @@ describe("app store sessions", () => {
     expect(store.getState().currentId).toBe("s2");
     expect(store.getState().items).toHaveLength(2);
     expect(store.getState().status).toBe("ready");
+  });
+
+  it("passes configured MCP servers to new sessions", async () => {
+    localStorage.setItem(
+      "rustcode.mcpServers",
+      JSON.stringify([
+        { name: "fs", command: "npx", args: ["-y", "server"], env: { A: "1" } },
+      ]),
+    );
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    await store.getState().newSession();
+
+    expect(connection.createdServers).toEqual([
+      {
+        name: "fs",
+        command: "npx",
+        args: ["-y", "server"],
+        env: [{ name: "A", value: "1" }],
+      },
+    ]);
+    localStorage.clear();
   });
 
   it("shows goose status notices such as compaction", async () => {

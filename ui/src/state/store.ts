@@ -11,6 +11,7 @@ import type { AcpConnection } from "../acp/connection";
 import { connectAcp } from "../acp/connection";
 import { applyUpdate, type TranscriptItem } from "../acp/transcript";
 import { resolveBootstrap, type Bootstrap } from "../bootstrap";
+import { loadMcpServers, toAcpMcpServers } from "../mcp";
 import { loadLastProvider, saveLastProvider } from "../providers";
 import { loadWorkspace, saveWorkspace } from "../workspace";
 
@@ -297,7 +298,10 @@ function createState(
     async newSession() {
       try {
         const conn = await ensureConnection();
-        const created = await conn.newSession(get().workspace);
+        const created = await conn.newSession(
+          get().workspace,
+          toAcpMcpServers(loadMcpServers()),
+        );
         set({
           currentId: created.sessionId,
           items: [],
@@ -358,7 +362,11 @@ function createState(
       set({ currentId: id, items: [], usage: null, error: null, notice: null });
       try {
         const conn = await ensureConnection();
-        await conn.loadSession(id, get().workspace);
+        await conn.loadSession(
+          id,
+          get().workspace,
+          toAcpMcpServers(loadMcpServers()),
+        );
       } catch (error) {
         set({ status: "error", error: errorMessage(error) });
       }
