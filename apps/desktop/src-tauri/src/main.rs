@@ -4,6 +4,7 @@ mod bootstrap;
 mod goose;
 mod platform;
 mod secrets;
+mod session_db;
 mod workspace;
 
 use goose::{allocate_port, generate_token, prepare_goose_home, spawn_goose, GooseState};
@@ -22,6 +23,20 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         .map_err(|error| format!("无法清理旧 goose sidecar：{error}"))?;
 
     let home = prepare_goose_home(&root).map_err(|error| error.to_string())?;
+
+    let sessions_db = home
+        .join("Block")
+        .join("goose")
+        .join("data")
+        .join("sessions")
+        .join("sessions.db");
+    if let Ok(Some(backup)) = session_db::repair_truncated(&sessions_db) {
+        eprintln!(
+            "repaired sessions.db; backup at {}",
+            backup.display()
+        );
+    }
+
     let port = allocate_port().map_err(|error| error.to_string())?;
     let token = generate_token();
     let cwd = match std::env::var("RUSTCODE_WORKSPACE") {
