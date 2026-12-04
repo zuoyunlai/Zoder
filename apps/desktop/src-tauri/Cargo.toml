@@ -4,6 +4,10 @@ version = "0.1.0"
 description = "RustCode desktop shell"
 edition = "2021"
 
+[features]
+# Production builds must enable this so the app loads the embedded frontend.
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
