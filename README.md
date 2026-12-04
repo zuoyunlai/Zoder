@@ -152,22 +152,16 @@ powershell -File scripts/build-installer.ps1
 
 如果仓库不在 C 盘，脚本会把 `TEMP`/`TMP` 指向 `.build/tmp`，避免 Tauri 跨盘移动 NSIS 工具失败。安装包目前未签名，Windows SmartScreen 可能提示。
 
-## 浏览器模式
+## 浏览器/手机配对
 
-先生成前端并启动预览服务：
+桌面端“设置” → “开始局域网配对”，应用会启动内置静态前端服务并显示链接。手机与电脑连同一局域网，在手机浏览器打开链接即可使用同一 ACP 会话。
 
-```powershell
-npm --prefix ui run preview -- --host 127.0.0.1 --port 5183
-```
+- 链接包含一次性 ACP token，拿到链接的人可以操作当前工作区；用完点“停止配对”；
+- 首次使用可能需要在 Windows 防火墙中允许 RustCode 访问专用网络；
+- 配对服务监听局域网端口，ACP 仍绑定在 127.0.0.1，由应用内的 WebSocket 代理转发；
+- 应用退出后配对服务随之结束。
 
-启动桌面端前设置配对链接的基址（默认 `http://localhost:5199`）：
-
-```powershell
-$env:RUSTCODE_UI_URL='http://localhost:5183'
-cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml
-```
-
-在桌面端“设置”里点击“获取浏览器配对链接”，在浏览器打开该链接即可连接同一个 ACP 端点。
+开发调试仍可用 Vite（见“开发”）。
 
 ## 测试
 

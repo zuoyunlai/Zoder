@@ -2,6 +2,7 @@
 
 mod bootstrap;
 mod goose;
+mod pairing;
 mod platform;
 mod secrets;
 mod session_db;
@@ -80,6 +81,7 @@ fn main() {
     }
 
     tauri::Builder::default()
+        .manage(pairing::PairingState::new())
         .setup(|app| {
             if let Err(message) = initialize_backend(app) {
                 platform::show_error_dialog("RustCode 启动失败", &message);
@@ -89,9 +91,10 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             bootstrap::bootstrap,
-            bootstrap::pairing_link,
             bootstrap::set_provider_key,
             bootstrap::has_provider_key,
+            pairing::start_pairing,
+            pairing::stop_pairing,
             workspace::validate_workspace,
             workspace::list_workspace_dir,
             workspace::read_workspace_file

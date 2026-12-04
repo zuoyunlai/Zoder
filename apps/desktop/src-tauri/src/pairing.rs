@@ -1,0 +1,291 @@
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream, UdpSocket};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use tauri::AppHandle;
+
+use crate::goose::GooseState;
+
+pub struct PairingState {
+    server: Mutex<Option<PairingServer>>,
+}
+
+struct PairingServer {
+    stop: Arc<AtomicBool>,
+    clients: Arc<Mutex<Vec<TcpStream>>>,
+}
+
+impl PairingState {
+    pub fn new() -> Self {
+        Self {
+            server: Mutex::new(None),
+        }
+    }
+
+    fn stop(&self) {
+        if let Some(server) = self.server.lock().ok().and_then(|mut slot| slot.take()) {
+            server.stop.store(true, Ordering::SeqCst);
+            if let Ok(clients) = server.clients.lock() {
+                for client in clients.iter() {
+                    let _ = client.shutdown(Shutdown::Both);
+                }
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub fn start_pairing(
+    app: AppHandle,
+    goose: tauri::State<'_, GooseState>,
+    pairing: tauri::State<'_, PairingState>,
+) -> Result<String, String> {
+    pairing.stop();
+
+    let listener = TcpListener::bind("0.0.0.0:0").map_err(|error| error.to_string())?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|error| error.to_string())?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| error.to_string())?
+        .port();
+    let ip = lan_ip().unwrap_or_else(|| "127.0.0.1".to_string());
+    let acp_port = goose.port;
+    let stop = Arc::new(AtomicBool::new(false));
+    let clients = Arc::new(Mutex::new(Vec::new()));
+
+    let handle = app.clone();
+    let accept_stop = stop.clone();
+    let accept_clients = clients.clone();
+    thread::spawn(move || {
+        while !accept_stop.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    if let Ok(clone) = stream.try_clone() {
+                        if let Ok(mut list) = accept_clients.lock() {
+                            list.push(clone);
+                        }
+                    }
+                    let connection_app = handle.clone();
+                    thread::spawn(move || {
+                        let _ = handle_connection(stream, &connection_app, acp_port, port);
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(100));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let link = build_link(&ip, port, &goose.token, &goose.cwd);
+    *pairing
+        .server
+        .lock()
+        .map_err(|_| "配对状态不可用".to_string())? = Some(PairingServer { stop, clients });
+    Ok(link)
+}
+
+#[tauri::command]
+pub fn stop_pairing(pairing: tauri::State<'_, PairingState>) {
+    pairing.stop();
+}
+
+fn build_link(ip: &str, port: u16, token: &str, cwd: &str) -> String {
+    format!(
+        "http://{ip}:{port}/?acp=ws://{ip}:{port}/acp&token={}&cwd={}",
+        encode(token),
+        encode(cwd)
+    )
+}
+
+fn lan_ip() -> Option<String> {
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("8.8.8.8:80").ok()?;
+    Some(socket.local_addr().ok()?.ip().to_string())
+}
+
+fn handle_connection(
+    mut client: TcpStream,
+    app: &AppHandle,
+    acp_port: u16,
+    pair_port: u16,
+) -> std::io::Result<()> {
+    let head = read_head(&mut client)?;
+    if head.is_empty() {
+        return Ok(());
+    }
+
+    let first_line = head.lines().next().unwrap_or_default();
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or_default();
+    let target = parts.next().unwrap_or("/");
+
+    if method != "GET" {
+        return write_response(&mut client, 405, "text/plain", b"Method Not Allowed");
+    }
+
+    let is_websocket = head
+        .to_ascii_lowercase()
+        .contains("upgrade: websocket");
+    if target.starts_with("/acp") && is_websocket {
+        return proxy_websocket(client, &head, acp_port, pair_port);
+    }
+
+    let path = target.split('?').next().unwrap_or("/");
+    let relative = path.trim_start_matches('/');
+    let relative = if relative.is_empty() {
+        "index.html"
+    } else {
+        relative
+    };
+
+    let resolver = app.asset_resolver();
+    let asset = resolver.get(relative.to_string()).or_else(|| {
+        if Path::new(relative).extension().is_none() {
+            resolver.get("index.html".to_string())
+        } else {
+            None
+        }
+    });
+
+    match asset {
+        Some(asset) => write_response(&mut client, 200, &asset.mime_type, &asset.bytes),
+        None => write_response(&mut client, 404, "text/plain", b"Not Found"),
+    }
+}
+
+fn read_head(stream: &mut TcpStream) -> std::io::Result<String> {
+    let mut buffer = Vec::new();
+    let mut byte = [0u8; 1];
+    while buffer.len() < 64 * 1024 {
+        let read = stream.read(&mut byte)?;
+        if read == 0 {
+            break;
+        }
+        buffer.push(byte[0]);
+        if buffer.ends_with(b"\r\n\r\n") {
+            break;
+        }
+    }
+    Ok(String::from_utf8_lossy(&buffer).into_owned())
+}
+
+fn write_response(
+    stream: &mut TcpStream,
+    status: u16,
+    mime: &str,
+    body: &[u8],
+) -> std::io::Result<()> {
+    let reason = match status {
+        200 => "OK",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        _ => "Error",
+    };
+    let head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()
+}
+
+fn proxy_websocket(
+    mut client: TcpStream,
+    head: &str,
+    acp_port: u16,
+    pair_port: u16,
+) -> std::io::Result<()> {
+    let mut upstream = TcpStream::connect(("127.0.0.1", acp_port))?;
+
+    let mut rewritten = String::new();
+    for (index, line) in head.lines().enumerate() {
+        if index == 0 {
+            rewritten.push_str(line);
+            rewritten.push_str("\r\n");
+            continue;
+        }
+        if line.is_empty() {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        if lower.starts_with("origin:") {
+            rewritten.push_str(&format!("Origin: http://127.0.0.1:{pair_port}\r\n"));
+        } else if lower.starts_with("host:") {
+            rewritten.push_str(&format!("Host: 127.0.0.1:{acp_port}\r\n"));
+        } else {
+            rewritten.push_str(line);
+            rewritten.push_str("\r\n");
+        }
+    }
+    rewritten.push_str("\r\n");
+
+    upstream.write_all(rewritten.as_bytes())?;
+    upstream.flush()?;
+
+    let response = read_head(&mut upstream)?;
+    if response.is_empty() {
+        return Ok(());
+    }
+    client.write_all(response.as_bytes())?;
+    client.flush()?;
+
+    if !response.starts_with("HTTP/1.1 101") {
+        std::io::copy(&mut upstream, &mut client)?;
+        return Ok(());
+    }
+
+    let mut client_reader = client.try_clone()?;
+    let mut upstream_writer = upstream.try_clone()?;
+    let client_to_upstream = thread::spawn(move || {
+        let _ = std::io::copy(&mut client_reader, &mut upstream_writer);
+        let _ = upstream_writer.shutdown(Shutdown::Write);
+    });
+
+    let mut upstream_reader = upstream.try_clone()?;
+    let mut client_writer = client.try_clone()?;
+    let upstream_to_client = thread::spawn(move || {
+        let _ = std::io::copy(&mut upstream_reader, &mut client_writer);
+        let _ = client_writer.shutdown(Shutdown::Write);
+    });
+
+    let _ = client_to_upstream.join();
+    let _ = upstream_to_client.join();
+    Ok(())
+}
+
+fn encode(value: &str) -> String {
+    let mut encoded = String::new();
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(byte as char);
+            }
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    encoded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_lan_pairing_link() {
+        let link = build_link("192.168.0.5", 51789, "abc123", "G:\\work");
+        assert_eq!(
+            link,
+            "http://192.168.0.5:51789/?acp=ws://192.168.0.5:51789/acp&token=abc123&cwd=G%3A%5Cwork"
+        );
+    }
+}

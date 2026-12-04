@@ -133,28 +133,48 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
               <p className="mt-2 text-sm text-muted-foreground">{message}</p>
             ) : null}
 
-            <button
-              type="button"
-              onClick={() => {
-                void invoke<string>("pairing_link")
-                  .then(setPairingLink)
-                  .catch((error) =>
-                    setMessage(
-                      error instanceof Error ? error.message : String(error),
-                    ),
-                  );
-              }}
-              className="mt-4 rounded-md border border-border px-3 py-1.5 text-sm"
-            >
-              获取浏览器配对链接
-            </button>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMessage(null);
+                  void invoke<string>("start_pairing")
+                    .then(setPairingLink)
+                    .catch((error) =>
+                      setMessage(
+                        error instanceof Error ? error.message : String(error),
+                      ),
+                    );
+                }}
+                className="rounded-md border border-border px-3 py-1.5 text-sm"
+              >
+                开始局域网配对
+              </button>
+              {pairingLink ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void invoke("stop_pairing");
+                    setPairingLink("");
+                  }}
+                  className="rounded-md border border-border px-3 py-1.5 text-sm"
+                >
+                  停止配对
+                </button>
+              ) : null}
+            </div>
             {pairingLink ? (
-              <input
-                readOnly
-                value={pairingLink}
-                aria-label="浏览器配对链接"
-                className="mt-2 w-full rounded-md border border-input bg-background p-2 font-mono text-xs"
-              />
+              <>
+                <input
+                  readOnly
+                  value={pairingLink}
+                  aria-label="浏览器配对链接"
+                  className="mt-2 w-full rounded-md border border-input bg-background p-2 font-mono text-xs"
+                />
+                <p className="mt-2 text-xs text-muted-foreground">
+                  手机与电脑需在同一局域网；首次使用可能需要在 Windows 防火墙中允许 RustCode。拿到链接的人可以操作当前工作区，用完请停止配对。
+                </p>
+              </>
             ) : null}
           </>
         ) : (
