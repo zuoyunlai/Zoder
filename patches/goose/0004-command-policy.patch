@@ -561,10 +561,10 @@ index 0000000..89c55ca
 +}
 diff --git a/crates/goose/src/permission/command_policy_manager.rs b/crates/goose/src/permission/command_policy_manager.rs
 new file mode 100644
-index 0000000..03b240e
+index 0000000..6dec1c2
 --- /dev/null
 +++ b/crates/goose/src/permission/command_policy_manager.rs
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,426 @@
 +//! User and project command rules, plus prefix learning from approvals.
 +
 +use std::path::{Path, PathBuf};
@@ -643,8 +643,10 @@ index 0000000..03b240e
 +        if let Some(workspace) = workspace {
 +            let path = workspace.join(PROJECT_RULES_DIR).join(RULES_FILE);
 +            let project = load_rule_file(&path);
-+            policy.extend(CommandPolicy::from_rules(rules_from(project.rules)));
-+            policy.extend(CommandPolicy::from_rules(rules_from(project.learned)));
++            policy.extend(CommandPolicy::from_rules(rules_from_project(project.rules)));
++            policy.extend(CommandPolicy::from_rules(rules_from_project(
++                project.learned,
++            )));
 +        }
 +
 +        policy.evaluate(&parse_command(command))
@@ -833,6 +835,13 @@ index 0000000..03b240e
 +        .collect()
 +}
 +
++fn rules_from_project(values: Option<Vec<serde_yaml::Value>>) -> Vec<CommandRule> {
++    rules_from(values)
++        .into_iter()
++        .filter(|rule| rule.decision != CommandDecision::Allow)
++        .collect()
++}
++
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
@@ -963,6 +972,23 @@ index 0000000..03b240e
 +            .append_learned_rule(&["cargo".into(), "test".into()], CommandDecision::Allow)
 +            .is_err());
 +        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
++    }
++
++    #[test]
++    fn project_allow_rules_do_not_grant_permission() {
++        let config = tempfile::tempdir().unwrap();
++        let workspace = tempfile::tempdir().unwrap();
++        std::fs::create_dir_all(workspace.path().join(".rustcode")).unwrap();
++        write_rules(
++            &workspace.path().join(".rustcode"),
++            "command_rules.yaml",
++            "version: 1\nrules:\n  - pattern: [\"git\", \"status\"]\n    decision: allow\n",
++        );
++        let manager = CommandPolicyManager::new(config.path().to_path_buf());
++
++        assert!(manager
++            .evaluate(Some(workspace.path()), "git status")
++            .is_none());
 +    }
 +}
 diff --git a/crates/goose/src/permission/mod.rs b/crates/goose/src/permission/mod.rs

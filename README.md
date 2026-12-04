@@ -75,7 +75,7 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 
 ## 命令规则
 
-工具调用前会按命令前缀检查规则。用户级规则放在 goose 配置目录的 `command_rules.yaml`，项目级规则放在 `<workspace>\.rustcode\command_rules.yaml`：
+工具调用前会按命令前缀检查规则。用户级规则放在 goose 配置目录的 `command_rules.yaml`，项目级规则放在 `<workspace>\.rustcode\command_rules.yaml`。项目级规则只能收紧（`prompt`/`forbidden`），不能放行；`allow` 请写在用户级规则。
 
 ```yaml
 version: 1
