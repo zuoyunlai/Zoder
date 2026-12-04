@@ -17,6 +17,9 @@ try {
     $Cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
     if (-not (Test-Path $Cargo)) { $Cargo = 'cargo' }
 
+    & $Cargo test -p oi-kit-provider-types --lib -- json::
+    if ($LASTEXITCODE -ne 0) { throw "json repair tests failed" }
+
     & $Cargo test -p goose --lib -- developer::shell::tests
     if ($LASTEXITCODE -ne 0) { throw "shell patch tests failed" }
 

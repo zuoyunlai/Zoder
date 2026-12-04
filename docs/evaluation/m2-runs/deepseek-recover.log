@@ -1,0 +1,29 @@
+﻿
+    __( O)>  ● new session · rustcode-deepseek deepseek-chat
+   \____)    20261204_25 · G:\rustcode\.worktrees\m2b-reliability\.build\eval-tasks
+     L L     goose is ready
+I'll run the invalid command first, then recover.
+  ────────────────────────────────────────
+  ▸ shell
+    command: not-a-real-command-xyz
+
+not-a-real-command-xyz : 无法将“not-a-real-command-xyz”项识别为 cmdlet、函数、脚本文件或可运行程序的名称。请检查名称的拼写，如果包括路径，请确保路径正确，然后再试一次。
+所在位置 行:1 字符: 276
++ ... (); $OutputEncoding=[Console]::OutputEncoding; not-a-real-command-xyz
++                                                    ~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (not-a-real-command-xyz:String) [], CommandNotFoundException
+    + FullyQualifiedErrorId : CommandNotFoundException
+ 
+
+Command exited with code 1
+  ────────────────────────────────────────
+  ▸ shell
+    command: echo recovered
+
+recovered
+两步都按预期执行：
+
+1. **失败步骤** — `not-a-real-command-xyz` 被 PowerShell 拒绝，报 `CommandNotFoundException`，退出码 1。
+2. **恢复步骤** — `echo recovered` 正常输出 `recovered`，退出码 0。
+
+结论：命令失败是预期的（命令确实不存在），shell 本身工作正常，错误可恢复，不影响后续操作。

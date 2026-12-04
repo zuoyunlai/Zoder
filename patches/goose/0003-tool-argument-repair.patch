@@ -1,0 +1,136 @@
+diff --git a/crates/goose/src/agents/state_machine/ops_toolcalling.rs b/crates/goose/src/agents/state_machine/ops_toolcalling.rs
+index 998b3e1..c504c99 100644
+--- a/crates/goose/src/agents/state_machine/ops_toolcalling.rs
++++ b/crates/goose/src/agents/state_machine/ops_toolcalling.rs
+@@ -497,7 +497,7 @@ impl Operation<Session, GooseEffect> for ExpiredToolsOperation {
+                 }
+                 ToolDisposition::ParseError(parse_error) => {
+                     CallToolResult::error(vec![ContentBlock::text(format!(
+-                        "The tool call could not be parsed: {parse_error}. Correct the arguments and try again."
++                        "The tool call could not be parsed: {parse_error}. Reply with one strict JSON object for the arguments (no markdown fences, comments, or trailing commas). If no tool is needed, answer in plain text instead."
+                     ))])
+                 }
+             };
+diff --git a/crates/oi-kit-provider-types/src/json.rs b/crates/oi-kit-provider-types/src/json.rs
+index 93ba4cc..f696c25 100644
+--- a/crates/oi-kit-provider-types/src/json.rs
++++ b/crates/oi-kit-provider-types/src/json.rs
+@@ -11,9 +11,19 @@ pub fn safely_parse_json(s: &str) -> Result<serde_json::Value, serde_json::Error
+     match serde_json::from_str(s) {
+         Ok(value) => Ok(value),
+         Err(_) => {
++            let normalized = normalize_smart_quotes(s);
++            let repaired_commas = repair_trailing_commas(&normalized);
++            let unwrapped = strip_outer_quotes(&repaired_commas)
++                .unwrap_or(&repaired_commas)
++                .to_string();
+             for candidate in [
+                 repair_truncated_json(s),
+                 json_escape_control_chars_in_string(s),
++                repaired_commas.clone(),
++                repair_truncated_json(&repaired_commas),
++                json_escape_control_chars_in_string(&repaired_commas),
++                unwrapped.clone(),
++                repair_truncated_json(&unwrapped),
+             ] {
+                 if let Ok(value) = serde_json::from_str(&candidate) {
+                     return Ok(value);
+@@ -26,6 +36,65 @@ pub fn safely_parse_json(s: &str) -> Result<serde_json::Value, serde_json::Error
+     }
+ }
+ 
++fn normalize_smart_quotes(s: &str) -> String {
++    s.chars()
++        .map(|c| match c {
++            '\u{201c}' | '\u{201d}' => '"',
++            '\u{2018}' | '\u{2019}' => '\'',
++            _ => c,
++        })
++        .collect()
++}
++
++fn strip_outer_quotes(s: &str) -> Option<&str> {
++    let trimmed = s.trim();
++    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
++        Some(&trimmed[1..trimmed.len() - 1])
++    } else {
++        None
++    }
++}
++
++fn repair_trailing_commas(s: &str) -> String {
++    let chars: Vec<char> = s.chars().collect();
++    let mut repaired = String::with_capacity(s.len());
++    let mut in_string = false;
++    let mut escaped = false;
++
++    for (index, character) in chars.iter().enumerate() {
++        if in_string {
++            repaired.push(*character);
++            if escaped {
++                escaped = false;
++            } else if *character == '\\' {
++                escaped = true;
++            } else if *character == '"' {
++                in_string = false;
++            }
++            continue;
++        }
++
++        if *character == '"' {
++            in_string = true;
++            repaired.push(*character);
++            continue;
++        }
++
++        if *character == ',' {
++            let next = chars[index + 1..]
++                .iter()
++                .find(|candidate| !candidate.is_whitespace());
++            if matches!(next, Some('}') | Some(']')) {
++                continue;
++            }
++        }
++
++        repaired.push(*character);
++    }
++
++    repaired
++}
++
+ fn repair_truncated_json(s: &str) -> String {
+     let mut repaired = String::with_capacity(s.len() + 8);
+     let mut in_string = false;
+@@ -556,4 +625,32 @@ mod tests {
+             truncation_error_message(malformed).expect("malformed args should produce an error");
+         assert!(msg.contains("malformed"), "msg: {msg}");
+     }
++
++    #[test]
++    fn test_parse_tool_arguments_repairs_trailing_commas() {
++        assert_eq!(
++            parse_tool_arguments(r#"{"a": 1,}"#),
++            Some(json!({"a": 1}))
++        );
++        assert_eq!(
++            parse_tool_arguments(r#"{"a": [1, 2,],}"#),
++            Some(json!({"a": [1, 2]}))
++        );
++    }
++
++    #[test]
++    fn test_parse_tool_arguments_preserves_commas_inside_strings() {
++        assert_eq!(
++            parse_tool_arguments(r#"{"a": "x,}"}"#),
++            Some(json!({"a": "x,}"}))
++        );
++    }
++
++    #[test]
++    fn test_parse_tool_arguments_normalizes_smart_quotes() {
++        assert_eq!(
++            parse_tool_arguments("\u{201c}{\"a\": 1}\u{201d}"),
++            Some(json!({"a": 1}))
++        );
++    }
+ }

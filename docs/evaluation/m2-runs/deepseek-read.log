@@ -1,0 +1,20 @@
+﻿
+    __( O)>  ● new session · rustcode-deepseek deepseek-chat
+   \____)    20261204_23 · G:\rustcode\.worktrees\m2b-reliability\.build\eval-tasks
+     L L     goose is ready
+
+  ────────────────────────────────────────
+  ▸ shell
+    command: Get-Content README.md -TotalCount 10
+
+# 评测样例
+这是用于 M2 评测的中文 README。
+第二行：工具调用需要稳定。
+第三行：Windows 编码应为 UTF-8。
+第四行：diff 应显示文件路径与增删行。
+第五行：失败恢复需要明确提示。
+第六行：长上下文不应丢失任务目标。
+第七行：权限审批应展示命令参数。
+第八行：会话恢复应保留历史。
+第九行：项目树应只读展示。
+README.md 前 10 行表明，这是 M2 评测的样例文档，内容依次列出评测关注点：工具调用稳定性、Windows UTF-8 编码、diff 显示、失败恢复提示、长上下文任务目标保持、权限审批命令展示、会话历史恢复，以及项目树只读展示。
