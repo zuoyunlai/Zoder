@@ -1,5 +1,5 @@
 diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
-index 08ac9bf..e512f6b 100644
+index 08ac9bf..276e62c 100644
 --- a/crates/goose/src/hooks/mod.rs
 +++ b/crates/goose/src/hooks/mod.rs
 @@ -420,10 +420,26 @@ pub struct HookManager {
@@ -31,7 +31,7 @@ index 08ac9bf..e512f6b 100644
      }
  
      #[cfg(test)]
-@@ -953,6 +969,126 @@ fn load_hooks_file(
+@@ -953,6 +969,127 @@ fn load_hooks_file(
      path: &Path,
      plugin_name: &str,
      plugin_root: &Path,
@@ -105,7 +105,8 @@ index 08ac9bf..e512f6b 100644
 +    if !cfg!(test) {
 +        if let Some(home) = dirs::home_dir() {
 +            let settings = home.join(".claude").join("settings.json");
-+            paths.push((settings, home));
++            let project_dir = project_root.map(Path::to_path_buf).unwrap_or(home);
++            paths.push((settings, project_dir));
 +        }
 +    }
 +    if let Some(root) = project_root {
@@ -158,7 +159,7 @@ index 08ac9bf..e512f6b 100644
  ) -> Result<HashMap<HookEvent, Vec<LoadedRule>>> {
      let text =
          std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-@@ -962,7 +1098,7 @@ fn load_hooks_file(
+@@ -962,7 +1099,7 @@ fn load_hooks_file(
      let mut out: HashMap<HookEvent, Vec<LoadedRule>> = HashMap::new();
      for (event_name, raw_payload) in parsed.hooks {
          let Some(event) = HookEvent::from_name(&event_name) else {
@@ -167,7 +168,7 @@ index 08ac9bf..e512f6b 100644
              continue;
          };
          let raw_rules: Vec<RawHookRule> = serde_json::from_value(raw_payload)
-@@ -971,7 +1107,7 @@ fn load_hooks_file(
+@@ -971,7 +1108,7 @@ fn load_hooks_file(
          for raw in raw_rules {
              let mut selected = Vec::new();
              for raw_action in raw.hooks {
@@ -176,7 +177,7 @@ index 08ac9bf..e512f6b 100644
                      continue;
                  }
                  let action: RawCommandAction = serde_json::from_value(raw_action)
-@@ -979,12 +1115,18 @@ fn load_hooks_file(
+@@ -979,12 +1116,18 @@ fn load_hooks_file(
                  selected.push(action);
              }
  
@@ -198,7 +199,7 @@ index 08ac9bf..e512f6b 100644
                              pattern,
                              error = %err,
                              "Invalid hook matcher regex; skipping rule",
-@@ -997,8 +1139,7 @@ fn load_hooks_file(
+@@ -997,8 +1140,7 @@ fn load_hooks_file(
  
              let mut actions = Vec::new();
              for action in selected {
@@ -208,7 +209,7 @@ index 08ac9bf..e512f6b 100644
                  let on_failure = if event == HookEvent::PreToolUse {
                      match action.on_failure {
                          None => OnFailure::Allow,
-@@ -1008,8 +1149,13 @@ fn load_hooks_file(
+@@ -1008,8 +1150,13 @@ fn load_hooks_file(
                  } else {
                      OnFailure::Allow
                  };
@@ -223,7 +224,7 @@ index 08ac9bf..e512f6b 100644
                      timeout,
                      on_failure,
                  });
-@@ -1020,8 +1166,8 @@ fn load_hooks_file(
+@@ -1020,8 +1167,8 @@ fn load_hooks_file(
              }
  
              out.entry(event).or_default().push(LoadedRule {
@@ -234,7 +235,7 @@ index 08ac9bf..e512f6b 100644
                  matcher,
                  actions,
              });
-@@ -2224,4 +2370,88 @@ mod tests {
+@@ -2224,4 +2371,88 @@ mod tests {
  
          assert!(banners.is_empty());
      }
