@@ -124,10 +124,10 @@ index 2732d84..51aa24f 100644
 +}
 diff --git a/crates/goose/src/permission/command_policy.rs b/crates/goose/src/permission/command_policy.rs
 new file mode 100644
-index 0000000..eafd694
+index 0000000..628d98e
 --- /dev/null
 +++ b/crates/goose/src/permission/command_policy.rs
-@@ -0,0 +1,461 @@
+@@ -0,0 +1,515 @@
 +//! Prefix-based command policy used before tool approval.
 +//!
 +//! Decision strength is the enum variant order: Allow < Prompt < Forbidden.
@@ -421,6 +421,41 @@ index 0000000..eafd694
 +        builtin(&["sudo"], "elevates privileges"),
 +        builtin(&["runas"], "elevates privileges"),
 +        builtin(&["wsl"], "runs commands outside the host shell"),
++        builtin(&["invoke-expression"], "runs arbitrary code"),
++        builtin(&["iex"], "runs arbitrary code"),
++        builtin(&["add-type"], "compiles and runs code"),
++        builtin(&["start-process"], "launches another program"),
++        builtin(&["saps"], "launches another program"),
++        builtin(&["start-job"], "runs a background job"),
++        builtin(&["register-scheduledtask"], "creates a scheduled task"),
++        builtin(&["schtasks"], "creates or changes a scheduled task"),
++        builtin(&["new-service"], "creates a service"),
++        builtin(&["sc.exe"], "changes a service"),
++        builtin(&["invoke-command"], "runs a command in another session"),
++        builtin(&["icm"], "runs a command in another session"),
++        builtin(&["enter-pssession"], "opens a remote session"),
++        builtin(&["new-pssession"], "opens a remote session"),
++        builtin(&["stop-process"], "stops a process"),
++        builtin(&["taskkill"], "stops a process"),
++        builtin(&["certutil"], "downloads or decodes files"),
++        builtin(&["bitsadmin"], "downloads files"),
++        builtin(&["mshta"], "runs a script host"),
++        builtin(&["rundll32"], "runs a DLL entry point"),
++        builtin(&["regsvr32"], "registers a DLL"),
++        builtin(&["wmic"], "changes system state"),
++        builtin(&["git", "-c"], "overrides git configuration"),
++        builtin(&["git", "config", "alias"], "creates a git alias"),
++        builtin(&["eval"], "runs arbitrary code"),
++        builtin(&["source"], "runs a script"),
++        builtin(&["."], "runs a script"),
++        builtin(&["xargs"], "runs another command"),
++        builtin(&["npx"], "runs an arbitrary package"),
++        builtin(&["npm", "exec"], "runs an arbitrary package"),
++        builtin(&["pnpm", "dlx"], "runs an arbitrary package"),
++        builtin(&["yarn", "dlx"], "runs an arbitrary package"),
++        builtin(&["bunx"], "runs an arbitrary package"),
++        builtin(&["uvx"], "runs an arbitrary package"),
++        builtin(&["pipx", "run"], "runs an arbitrary package"),
 +    ]
 +}
 +
@@ -587,6 +622,25 @@ index 0000000..eafd694
 +                .decision,
 +            CommandDecision::Prompt
 +        );
++    }
++
++    #[test]
++    fn builtin_prompt_rules_cover_code_execution_shortcuts() {
++        let policy = CommandPolicy::with_builtin_rules();
++
++        for command in [
++            "iex 'rm -rf /'",
++            "start-process powershell -ArgumentList '-c calc'",
++            "git -c alias.x=!rm -rf / x",
++            "npx some-package",
++            "eval 'rm -rf /'",
++        ] {
++            assert_eq!(
++                policy.evaluate(&parse_command(command)).unwrap().decision,
++                CommandDecision::Prompt,
++                "{command}"
++            );
++        }
 +    }
 +}
 diff --git a/crates/goose/src/permission/command_policy_manager.rs b/crates/goose/src/permission/command_policy_manager.rs
