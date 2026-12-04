@@ -30,11 +30,18 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         .join("data")
         .join("sessions")
         .join("sessions.db");
-    if let Ok(Some(backup)) = session_db::repair_truncated(&sessions_db) {
-        eprintln!(
-            "repaired sessions.db; backup at {}",
-            backup.display()
-        );
+    match session_db::ensure_readable(&sessions_db, &goose_bin, &home) {
+        Ok(session_db::SessionDbOutcome::Repaired { backup }) => {
+            eprintln!("repaired sessions.db; backup at {}", backup.display());
+        }
+        Ok(session_db::SessionDbOutcome::Quarantined { backup }) => {
+            eprintln!(
+                "sessions.db is unrecoverable; moved aside; backup at {}",
+                backup.display()
+            );
+        }
+        Ok(session_db::SessionDbOutcome::Untouched) => {}
+        Err(error) => eprintln!("failed to check sessions.db: {error}"),
     }
 
     let port = allocate_port().map_err(|error| error.to_string())?;

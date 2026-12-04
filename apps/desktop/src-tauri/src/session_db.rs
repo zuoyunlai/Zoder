@@ -1,10 +1,51 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAGIC: &[u8] = b"SQLite format 3\0";
 const HEADER_SIZE: usize = 100;
+
+pub enum SessionDbOutcome {
+    Untouched,
+    Repaired { backup: PathBuf },
+    Quarantined { backup: PathBuf },
+}
+
+/// Repairs a truncated sessions.db when possible, then asks the sidecar's
+/// `session list` to read it. If it is still malformed, the damaged files are
+/// already backed up and are removed so goose can create a fresh database.
+pub fn ensure_readable(
+    db_path: &Path,
+    goose_bin: &Path,
+    home: &Path,
+) -> io::Result<SessionDbOutcome> {
+    let existed = db_path.exists();
+    let backup = repair_truncated(db_path)?;
+    if !existed || !db_path.exists() {
+        return Ok(SessionDbOutcome::Untouched);
+    }
+
+    match verify_sessions(goose_bin, home) {
+        Ok(()) => Ok(match backup {
+            Some(backup) => SessionDbOutcome::Repaired { backup },
+            None => SessionDbOutcome::Untouched,
+        }),
+        Err(message) if is_malformed(&message) => {
+            let backup = match backup {
+                Some(backup) => backup,
+                None => backup_files(db_path)?,
+            };
+            quarantine(db_path)?;
+            Ok(SessionDbOutcome::Quarantined { backup })
+        }
+        Err(_) => Ok(match backup {
+            Some(backup) => SessionDbOutcome::Repaired { backup },
+            None => SessionDbOutcome::Untouched,
+        }),
+    }
+}
 
 /// Repairs a sessions.db whose header page count is larger than the file's
 /// actual page count. That is the truncation shape that makes SQLite report
@@ -36,6 +77,15 @@ pub fn repair_truncated(db_path: &Path) -> io::Result<Option<PathBuf>> {
         return Ok(None);
     }
 
+    let backup_dir = backup_files(db_path)?;
+    let mut file = OpenOptions::new().write(true).open(db_path)?;
+    file.seek(SeekFrom::Start(28))?;
+    file.write_all(&actual_pages.to_be_bytes())?;
+    file.sync_all()?;
+    Ok(Some(backup_dir))
+}
+
+fn backup_files(db_path: &Path) -> io::Result<PathBuf> {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs())
@@ -53,12 +103,40 @@ pub fn repair_truncated(db_path: &Path) -> io::Result<Option<PathBuf>> {
             }
         }
     }
+    Ok(backup_dir)
+}
 
-    let mut file = OpenOptions::new().write(true).open(db_path)?;
-    file.seek(SeekFrom::Start(28))?;
-    file.write_all(&actual_pages.to_be_bytes())?;
-    file.sync_all()?;
-    Ok(Some(backup_dir))
+fn quarantine(db_path: &Path) -> io::Result<()> {
+    for suffix in ["", "-wal", "-shm"] {
+        let path = PathBuf::from(format!("{}{suffix}", db_path.display()));
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+fn verify_sessions(goose_bin: &Path, home: &Path) -> Result<(), String> {
+    let output = Command::new(goose_bin)
+        .args(["session", "list"])
+        .env("APPDATA", home)
+        .env("GOOSE_DISABLE_KEYRING", "1")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let mut message = String::from_utf8_lossy(&output.stdout).into_owned();
+    message.push_str(&String::from_utf8_lossy(&output.stderr));
+    Err(message)
+}
+
+fn is_malformed(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    message.contains("malformed") || message.contains("database disk image")
 }
 
 fn page_size(data: &[u8]) -> Option<usize> {
@@ -138,5 +216,25 @@ mod tests {
 
         assert!(repair_truncated(&db).unwrap().is_none());
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn quarantines_a_database_after_backup() {
+        let dir = temp_dir("quarantine");
+        let db = dir.join("sessions.db");
+        fs::write(&db, b"broken").unwrap();
+
+        let backup = backup_files(&db).unwrap();
+        quarantine(&db).unwrap();
+
+        assert!(!db.exists());
+        assert!(backup.join("sessions.db").exists());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn detects_malformed_messages() {
+        assert!(is_malformed("Error: database disk image is malformed"));
+        assert!(!is_malformed("No sessions found"));
     }
 }
