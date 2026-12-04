@@ -1,0 +1,1181 @@
+diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
+index 92b9dd8..5f8bac8 100644
+--- a/crates/goose/src/agents/services.rs
++++ b/crates/goose/src/agents/services.rs
+@@ -36,6 +36,7 @@ use crate::config::permission::PermissionManager;
+ use crate::config::{extensions::name_to_key, get_extension_by_name};
+ use crate::config::{Config, GooseMode};
+ use crate::conversation::message::{ActionRequiredData, Message, MessageContent};
++use crate::permission::command_policy_manager::CommandPolicyManager;
+ use crate::permission::permission_inspector::PermissionInspector;
+ use crate::permission::{Permission, PermissionConfirmation};
+ use crate::providers::base::{PermissionRouting, Provider};
+@@ -736,10 +737,16 @@ impl StateMachineServices {
+         )));
+ 
+         // Add permission inspector (medium-high priority)
++        let config_dir = permission_manager
++            .get_config_path()
++            .parent()
++            .map(std::path::Path::to_path_buf)
++            .unwrap_or_else(|| std::path::PathBuf::from("."));
+         tool_inspection_manager.add_inspector(Box::new(PermissionInspector::new(
+             permission_manager,
+             providers,
+             session_manager,
++            Arc::new(CommandPolicyManager::new(config_dir)),
+         )));
+ 
+         // Add repetition inspector (lower priority - basic repetition checking)
+diff --git a/crates/goose/src/agents/state_machine/tool_approval.rs b/crates/goose/src/agents/state_machine/tool_approval.rs
+index 2732d84..350d44c 100644
+--- a/crates/goose/src/agents/state_machine/tool_approval.rs
++++ b/crates/goose/src/agents/state_machine/tool_approval.rs
+@@ -11,13 +11,23 @@ use crate::conversation::Conversation;
+ use crate::permission::Permission;
+ use crate::session::Session;
+ use crate::tool_inspection::{
+-    get_security_finding_id_from_results, InspectionAction, ToolInspectionManager,
++    get_security_finding_id_from_results, InspectionAction, InspectionResult, ToolInspectionManager,
+ };
+ 
+ pub struct GooseToolApproval<'a> {
+     tool_inspection_manager: &'a ToolInspectionManager,
+ }
+ 
++fn deny_reason(request_id: &str, inspection_results: &[InspectionResult]) -> String {
++    inspection_results
++        .iter()
++        .find(|result| {
++            result.tool_request_id == request_id && matches!(result.action, InspectionAction::Deny)
++        })
++        .map(|result| result.reason.clone())
++        .unwrap_or_else(|| DECLINED_RESPONSE.to_string())
++}
++
+ impl<'a> GooseToolApproval<'a> {
+     pub fn new(tool_inspection_manager: &'a ToolInspectionManager) -> Self {
+         Self {
+@@ -71,7 +81,7 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
+             .map(|request| {
+                 if denied.contains(request.id.as_str()) {
+                     return ApprovalDecision::Deny {
+-                        reason: DECLINED_RESPONSE.to_string(),
++                        reason: deny_reason(request.id.as_str(), &inspection_results),
+                     };
+                 }
+                 if !needs_approval.contains(request.id.as_str()) {
+@@ -106,6 +116,13 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
+         request: &ToolRequest,
+         permission: &Permission,
+     ) -> Result<()> {
++        if self
++            .tool_inspection_manager
++            .learn_command_rule(request, permission)
++        {
++            return Ok(());
++        }
++
+         let level = match permission {
+             Permission::AlwaysAllow => PermissionLevel::AlwaysAllow,
+             Permission::AlwaysDeny => PermissionLevel::NeverAllow,
+@@ -120,3 +137,34 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
+         Ok(())
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::tool_inspection::{InspectionAction, InspectionResult};
++
++    fn denial(request_id: &str, reason: &str) -> InspectionResult {
++        InspectionResult {
++            tool_request_id: request_id.to_string(),
++            action: InspectionAction::Deny,
++            reason: reason.to_string(),
++            confidence: 1.0,
++            inspector_name: "permission".to_string(),
++            finding_id: None,
++        }
++    }
++
++    #[test]
++    fn deny_reason_uses_policy_reason() {
++        let results = vec![denial("req", "Command policy forbids this command")];
++        assert_eq!(
++            deny_reason("req", &results),
++            "Command policy forbids this command"
++        );
++    }
++
++    #[test]
++    fn deny_reason_falls_back_to_generic_decline() {
++        assert_eq!(deny_reason("req", &[]), DECLINED_RESPONSE);
++    }
++}
+diff --git a/crates/goose/src/permission/command_policy.rs b/crates/goose/src/permission/command_policy.rs
+new file mode 100644
+index 0000000..59600c1
+--- /dev/null
++++ b/crates/goose/src/permission/command_policy.rs
+@@ -0,0 +1,294 @@
++//! Prefix-based command policy used before tool approval.
++//!
++//! Decision strength is the enum variant order: Allow < Prompt < Forbidden.
++
++use std::path::Path;
++
++use serde::{Deserialize, Serialize};
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
++#[serde(rename_all = "snake_case")]
++pub enum CommandDecision {
++    Allow,
++    Prompt,
++    Forbidden,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
++pub struct CommandRule {
++    pub pattern: Vec<String>,
++    pub decision: CommandDecision,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub justification: Option<String>,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct PolicyMatch {
++    pub decision: CommandDecision,
++    pub justification: Option<String>,
++    pub matched_pattern: Vec<String>,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct ParsedCommand {
++    pub tokens: Vec<String>,
++    /// False when shell operators make a clean prefix ambiguous; matching then
++    /// searches every token position instead of only the start.
++    pub exact: bool,
++}
++
++#[derive(Debug, Clone, Default)]
++pub struct CommandPolicy {
++    rules: Vec<CommandRule>,
++}
++
++pub fn is_shell_tool(name: &str) -> bool {
++    matches!(name, "shell" | "developer__shell")
++}
++
++pub fn shell_command(
++    arguments: Option<&serde_json::Map<String, serde_json::Value>>,
++) -> Option<String> {
++    arguments?.get("command")?.as_str().map(str::to_string)
++}
++
++pub fn parse_command(command: &str) -> ParsedCommand {
++    let command = command.trim();
++    let exact = !command
++        .chars()
++        .any(|character| matches!(character, '|' | '&' | ';' | '\n' | '\r' | '`' | '>' | '<'))
++        && !command.contains("$(");
++
++    #[cfg(windows)]
++    let input = command.replace('\\', "/");
++    #[cfg(not(windows))]
++    let input = command.to_string();
++
++    ParsedCommand {
++        tokens: shell_words::split(&input).unwrap_or_default(),
++        exact,
++    }
++}
++
++fn token_eq(left: &str, right: &str) -> bool {
++    if cfg!(windows) {
++        left.eq_ignore_ascii_case(right)
++    } else {
++        left == right
++    }
++}
++
++fn basename(value: &str) -> &str {
++    Path::new(value)
++        .file_name()
++        .and_then(|name| name.to_str())
++        .unwrap_or(value)
++}
++
++fn program_matches(token: &str, pattern: &str) -> bool {
++    token_eq(token, pattern) || token_eq(basename(token), basename(pattern))
++}
++
++impl CommandRule {
++    pub fn matches(&self, parsed: &ParsedCommand) -> bool {
++        if self.pattern.is_empty() || self.pattern.len() > parsed.tokens.len() {
++            return false;
++        }
++
++        let starts: Vec<usize> = if parsed.exact {
++            vec![0]
++        } else {
++            (0..=parsed.tokens.len() - self.pattern.len()).collect()
++        };
++
++        starts.into_iter().any(|start| {
++            self.pattern.iter().enumerate().all(|(index, pattern)| {
++                let token = &parsed.tokens[start + index];
++                if index == 0 {
++                    program_matches(token, pattern)
++                } else {
++                    token_eq(token, pattern)
++                }
++            })
++        })
++    }
++}
++
++impl CommandPolicy {
++    pub fn from_rules(rules: Vec<CommandRule>) -> Self {
++        Self { rules }
++    }
++
++    pub fn with_builtin_rules() -> Self {
++        Self {
++            rules: builtin_rules(),
++        }
++    }
++
++    pub fn extend(&mut self, other: CommandPolicy) {
++        self.rules.extend(other.rules);
++    }
++
++    pub fn evaluate(&self, parsed: &ParsedCommand) -> Option<PolicyMatch> {
++        let best = self
++            .rules
++            .iter()
++            .filter(|rule| rule.matches(parsed))
++            .max_by_key(|rule| (rule.decision, rule.pattern.len()))?;
++
++        if best.decision == CommandDecision::Allow && !parsed.exact {
++            return Some(PolicyMatch {
++                decision: CommandDecision::Prompt,
++                justification: Some("complex shell commands cannot be auto-allowed".to_string()),
++                matched_pattern: best.pattern.clone(),
++            });
++        }
++
++        Some(PolicyMatch {
++            decision: best.decision,
++            justification: best.justification.clone(),
++            matched_pattern: best.pattern.clone(),
++        })
++    }
++}
++
++fn builtin(pattern: &[&str], justification: &str) -> CommandRule {
++    CommandRule {
++        pattern: pattern.iter().map(|token| token.to_string()).collect(),
++        decision: CommandDecision::Prompt,
++        justification: Some(justification.to_string()),
++    }
++}
++
++fn builtin_rules() -> Vec<CommandRule> {
++    vec![
++        builtin(&["rm"], "deletes files"),
++        builtin(&["del"], "deletes files"),
++        builtin(&["erase"], "deletes files"),
++        builtin(&["rmdir"], "deletes directories"),
++        builtin(&["rd"], "deletes directories"),
++        builtin(&["remove-item"], "deletes files"),
++        builtin(&["clear-content"], "overwrites files"),
++        builtin(&["set-content"], "overwrites files"),
++        builtin(&["out-file"], "overwrites files"),
++        builtin(&["format"], "destroys a disk"),
++        builtin(&["diskpart"], "changes disk partitions"),
++        builtin(&["shutdown"], "changes system power state"),
++        builtin(&["restart-computer"], "changes system power state"),
++        builtin(&["reg"], "changes the Windows registry"),
++        builtin(&["takeown"], "changes file ownership"),
++        builtin(&["icacls"], "changes file permissions"),
++        builtin(&["git", "reset", "--hard"], "destroys uncommitted work"),
++        builtin(&["git", "clean", "-fd"], "deletes untracked files"),
++        builtin(
++            &["git", "clean", "-fdx"],
++            "deletes ignored and untracked files",
++        ),
++        builtin(&["npm", "publish"], "publishes to a shared registry"),
++        builtin(&["cargo", "publish"], "publishes to a shared registry"),
++        builtin(&["powershell"], "runs a nested shell"),
++        builtin(&["pwsh"], "runs a nested shell"),
++        builtin(&["cmd"], "runs a nested shell"),
++        builtin(&["cmd.exe"], "runs a nested shell"),
++        builtin(&["sudo"], "elevates privileges"),
++        builtin(&["runas"], "elevates privileges"),
++        builtin(&["wsl"], "runs commands outside the host shell"),
++    ]
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn rule(
++        pattern: &[&str],
++        decision: CommandDecision,
++        justification: Option<&str>,
++    ) -> CommandRule {
++        CommandRule {
++            pattern: pattern.iter().map(|s| s.to_string()).collect(),
++            decision,
++            justification: justification.map(str::to_string),
++        }
++    }
++
++    #[test]
++    fn allow_rule_matches_prefix() {
++        let policy =
++            CommandPolicy::from_rules(vec![rule(&["git", "status"], CommandDecision::Allow, None)]);
++        let parsed = parse_command("git status --short");
++        assert_eq!(
++            policy.evaluate(&parsed).unwrap().decision,
++            CommandDecision::Allow
++        );
++    }
++
++    #[test]
++    fn strictest_decision_wins() {
++        let policy = CommandPolicy::from_rules(vec![
++            rule(&["git"], CommandDecision::Allow, None),
++            rule(
++                &["git", "push"],
++                CommandDecision::Forbidden,
++                Some("shared state"),
++            ),
++        ]);
++        let parsed = parse_command("git push origin main");
++        let matched = policy.evaluate(&parsed).unwrap();
++        assert_eq!(matched.decision, CommandDecision::Forbidden);
++        assert_eq!(matched.justification.as_deref(), Some("shared state"));
++    }
++
++    #[test]
++    fn composite_command_matches_embedded_rule() {
++        let policy =
++            CommandPolicy::from_rules(vec![rule(&["rm", "-rf"], CommandDecision::Forbidden, None)]);
++        let parsed = parse_command("echo hi && rm -rf /");
++        assert_eq!(
++            policy.evaluate(&parsed).unwrap().decision,
++            CommandDecision::Forbidden
++        );
++    }
++
++    #[test]
++    fn quoted_arguments_do_not_split_into_extra_tokens() {
++        let parsed = parse_command(r#"git commit -m "fix: a && b""#);
++        assert_eq!(parsed.tokens, vec!["git", "commit", "-m", "fix: a && b"]);
++    }
++
++    #[test]
++    fn non_shell_tool_is_not_affected() {
++        assert!(!is_shell_tool("developer__write"));
++        assert!(is_shell_tool("developer__shell"));
++        assert!(is_shell_tool("shell"));
++    }
++
++    #[cfg(windows)]
++    #[test]
++    fn windows_path_and_case_are_normalized() {
++        let policy =
++            CommandPolicy::from_rules(vec![rule(&["cmd.exe"], CommandDecision::Prompt, None)]);
++        let parsed = parse_command(r"C:\Windows\System32\CMD.EXE /c dir");
++        assert_eq!(
++            policy.evaluate(&parsed).unwrap().decision,
++            CommandDecision::Prompt
++        );
++    }
++
++    #[test]
++    fn allow_rule_does_not_auto_approve_composite_commands() {
++        let policy = CommandPolicy::from_rules(vec![rule(&["echo"], CommandDecision::Allow, None)]);
++
++        assert_eq!(
++            policy
++                .evaluate(&parse_command("echo hi > out.txt"))
++                .unwrap()
++                .decision,
++            CommandDecision::Prompt
++        );
++        assert_eq!(
++            policy.evaluate(&parse_command("echo hi")).unwrap().decision,
++            CommandDecision::Allow
++        );
++    }
++}
+diff --git a/crates/goose/src/permission/command_policy_manager.rs b/crates/goose/src/permission/command_policy_manager.rs
+new file mode 100644
+index 0000000..cd949d0
+--- /dev/null
++++ b/crates/goose/src/permission/command_policy_manager.rs
+@@ -0,0 +1,347 @@
++//! User and project command rules, plus prefix learning from approvals.
++
++use std::path::{Path, PathBuf};
++
++use fs2::FileExt;
++use tracing::warn;
++
++use super::command_policy::{
++    parse_command, CommandDecision, CommandPolicy, CommandRule, PolicyMatch,
++};
++
++const RULES_FILE: &str = "command_rules.yaml";
++const PROJECT_RULES_DIR: &str = ".rustcode";
++const MAX_RULES_BYTES: u64 = 64 * 1024;
++const MAX_LEARNED_PATTERN: usize = 4;
++
++pub const BANNED_LEARN_PREFIXES: &[&str] = &[
++    "bash",
++    "sh",
++    "zsh",
++    "fish",
++    "cmd",
++    "cmd.exe",
++    "powershell",
++    "powershell.exe",
++    "pwsh",
++    "python",
++    "python3",
++    "py",
++    "node",
++    "nodejs",
++    "deno",
++    "bun",
++    "ruby",
++    "perl",
++    "php",
++    "lua",
++    "env",
++    "sudo",
++    "runas",
++    "wsl",
++    "ssh",
++    "docker",
++    "kubectl",
++];
++
++#[derive(Debug, Default, serde::Deserialize, serde::Serialize)]
++struct RuleFileRaw {
++    #[serde(default)]
++    version: u32,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    rules: Option<Vec<serde_yaml::Value>>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    learned: Option<Vec<serde_yaml::Value>>,
++}
++
++#[derive(Debug)]
++pub struct CommandPolicyManager {
++    user_rules_path: PathBuf,
++}
++
++impl CommandPolicyManager {
++    pub fn new(config_dir: PathBuf) -> Self {
++        Self {
++            user_rules_path: config_dir.join(RULES_FILE),
++        }
++    }
++
++    pub fn evaluate(&self, workspace: Option<&Path>, command: &str) -> Option<PolicyMatch> {
++        let mut policy = CommandPolicy::with_builtin_rules();
++
++        let user = load_rule_file(&self.user_rules_path);
++        policy.extend(CommandPolicy::from_rules(rules_from(user.rules)));
++        policy.extend(CommandPolicy::from_rules(rules_from(user.learned)));
++
++        if let Some(workspace) = workspace {
++            let path = workspace.join(PROJECT_RULES_DIR).join(RULES_FILE);
++            let project = load_rule_file(&path);
++            policy.extend(CommandPolicy::from_rules(rules_from(project.rules)));
++            policy.extend(CommandPolicy::from_rules(rules_from(project.learned)));
++        }
++
++        policy.evaluate(&parse_command(command))
++    }
++
++    pub fn append_learned_rule(
++        &self,
++        pattern: &[String],
++        decision: CommandDecision,
++    ) -> Result<(), String> {
++        if pattern.is_empty() || pattern.len() > MAX_LEARNED_PATTERN {
++            return Err("learned command prefix has invalid length".to_string());
++        }
++
++        let parent = self
++            .user_rules_path
++            .parent()
++            .ok_or_else(|| "command rules path has no parent".to_string())?;
++        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
++
++        let lock_path = self.user_rules_path.with_extension("yaml.lock");
++        let lock = std::fs::OpenOptions::new()
++            .read(true)
++            .write(true)
++            .create(true)
++            .truncate(false)
++            .open(lock_path)
++            .map_err(|error| error.to_string())?;
++        lock.lock_exclusive().map_err(|error| error.to_string())?;
++
++        let mut raw = load_rule_file(&self.user_rules_path);
++        let mut learned: Vec<CommandRule> = rules_from(raw.learned.take());
++        if !learned
++            .iter()
++            .any(|rule| same_pattern(&rule.pattern, pattern) && rule.decision == decision)
++        {
++            learned.push(CommandRule {
++                pattern: pattern.to_vec(),
++                decision,
++                justification: Some("learned from approval".to_string()),
++            });
++        }
++
++        raw.version = raw.version.max(1);
++        raw.learned = Some(
++            learned
++                .into_iter()
++                .filter_map(|rule| serde_yaml::to_value(rule).ok())
++                .collect(),
++        );
++
++        let yaml = serde_yaml::to_string(&raw).map_err(|error| error.to_string())?;
++        let temporary =
++            tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
++        std::fs::write(temporary.path(), yaml).map_err(|error| error.to_string())?;
++        temporary
++            .persist(&self.user_rules_path)
++            .map_err(|error| error.to_string())?;
++        Ok(())
++    }
++}
++
++pub fn learn_prefix(command: &str, allow_single_token: bool) -> Option<Vec<String>> {
++    let parsed = parse_command(command);
++    if !parsed.exact || parsed.tokens.is_empty() {
++        return None;
++    }
++
++    let program = basename(&parsed.tokens[0]);
++    let normalized = program.to_ascii_lowercase();
++    if BANNED_LEARN_PREFIXES.contains(&normalized.as_str()) {
++        return None;
++    }
++
++    if !allow_single_token {
++        return Some(vec![program.to_string()]);
++    }
++
++    let mut prefix = vec![program.to_string()];
++    for token in parsed.tokens.iter().skip(1) {
++        if token.starts_with('-') {
++            break;
++        }
++        prefix.push(token.clone());
++        if prefix.len() == 3 {
++            break;
++        }
++    }
++
++    (prefix.len() >= 2).then_some(prefix)
++}
++
++fn basename(value: &str) -> &str {
++    Path::new(value)
++        .file_name()
++        .and_then(|name| name.to_str())
++        .unwrap_or(value)
++}
++
++fn same_pattern(left: &[String], right: &[String]) -> bool {
++    left.len() == right.len()
++        && left.iter().zip(right).all(|(left, right)| {
++            if cfg!(windows) {
++                left.eq_ignore_ascii_case(right)
++            } else {
++                left == right
++            }
++        })
++}
++
++fn load_rule_file(path: &Path) -> RuleFileRaw {
++    let metadata = match std::fs::metadata(path) {
++        Ok(metadata) => metadata,
++        Err(error) => {
++            if error.kind() != std::io::ErrorKind::NotFound {
++                warn!(path = %path.display(), %error, "failed to inspect command rules");
++            }
++            return RuleFileRaw::default();
++        }
++    };
++
++    if metadata.len() > MAX_RULES_BYTES {
++        warn!(
++            path = %path.display(),
++            size = metadata.len(),
++            "command rules file is too large; ignoring"
++        );
++        return RuleFileRaw::default();
++    }
++
++    let text = match std::fs::read_to_string(path) {
++        Ok(text) => text,
++        Err(error) => {
++            warn!(path = %path.display(), %error, "failed to read command rules");
++            return RuleFileRaw::default();
++        }
++    };
++
++    match serde_yaml::from_str(&text) {
++        Ok(raw) => raw,
++        Err(error) => {
++            warn!(path = %path.display(), %error, "failed to parse command rules");
++            RuleFileRaw::default()
++        }
++    }
++}
++
++fn rules_from(values: Option<Vec<serde_yaml::Value>>) -> Vec<CommandRule> {
++    values
++        .unwrap_or_default()
++        .into_iter()
++        .filter_map(|value| match serde_yaml::from_value::<CommandRule>(value) {
++            Ok(rule) if !rule.pattern.is_empty() => Some(rule),
++            Ok(_) => {
++                warn!("skipping command rule with empty pattern");
++                None
++            }
++            Err(error) => {
++                warn!(%error, "skipping invalid command rule");
++                None
++            }
++        })
++        .collect()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::permission::command_policy::CommandDecision;
++    use std::path::{Path, PathBuf};
++
++    fn write_rules(dir: &Path, name: &str, yaml: &str) -> PathBuf {
++        let path = dir.join(name);
++        std::fs::write(&path, yaml).unwrap();
++        path
++    }
++
++    #[test]
++    fn project_rule_can_tighten_user_allow() {
++        let config = tempfile::tempdir().unwrap();
++        let workspace = tempfile::tempdir().unwrap();
++        write_rules(
++            config.path(),
++            "command_rules.yaml",
++            "version: 1\nrules:\n  - pattern: [\"git\", \"status\"]\n    decision: allow\n",
++        );
++        std::fs::create_dir_all(workspace.path().join(".rustcode")).unwrap();
++        write_rules(
++            &workspace.path().join(".rustcode"),
++            "command_rules.yaml",
++            "version: 1\nrules:\n  - pattern: [\"git\", \"status\"]\n    decision: forbidden\n",
++        );
++        let manager = CommandPolicyManager::new(config.path().to_path_buf());
++        let matched = manager
++            .evaluate(Some(workspace.path()), "git status")
++            .unwrap();
++        assert_eq!(matched.decision, CommandDecision::Forbidden);
++    }
++
++    #[test]
++    fn invalid_rule_is_skipped_but_others_apply() {
++        let config = tempfile::tempdir().unwrap();
++        write_rules(
++            config.path(),
++            "command_rules.yaml",
++            "version: 1\nrules:\n  - pattern: [\"git\", \"push\"]\n    decision: bogus\n  - pattern: [\"git\", \"status\"]\n    decision: allow\n",
++        );
++        let manager = CommandPolicyManager::new(config.path().to_path_buf());
++        assert_eq!(
++            manager.evaluate(None, "git status").unwrap().decision,
++            CommandDecision::Allow
++        );
++        assert!(manager.evaluate(None, "git push").is_none());
++    }
++
++    #[test]
++    fn oversized_file_is_ignored() {
++        let config = tempfile::tempdir().unwrap();
++        write_rules(config.path(), "command_rules.yaml", &"#".repeat(70 * 1024));
++        let manager = CommandPolicyManager::new(config.path().to_path_buf());
++        assert!(manager.evaluate(None, "git status").is_none());
++    }
++
++    #[test]
++    fn learned_rule_is_persisted_and_deduplicated() {
++        let config = tempfile::tempdir().unwrap();
++        let manager = CommandPolicyManager::new(config.path().to_path_buf());
++        manager
++            .append_learned_rule(&["cargo".into(), "test".into()], CommandDecision::Allow)
++            .unwrap();
++        manager
++            .append_learned_rule(&["cargo".into(), "test".into()], CommandDecision::Allow)
++            .unwrap();
++        let matched = manager.evaluate(None, "cargo test --lib").unwrap();
++        assert_eq!(matched.matched_pattern, vec!["cargo", "test"]);
++        let text = std::fs::read_to_string(config.path().join("command_rules.yaml")).unwrap();
++        assert_eq!(text.matches("cargo").count(), 1);
++    }
++
++    #[test]
++    fn learn_prefix_stops_before_flags() {
++        assert_eq!(
++            learn_prefix("git status --short", true),
++            Some(vec!["git".into(), "status".into()])
++        );
++        assert_eq!(
++            learn_prefix("cargo test --lib", true),
++            Some(vec!["cargo".into(), "test".into()])
++        );
++    }
++
++    #[test]
++    fn learn_prefix_refuses_interpreters() {
++        assert_eq!(
++            learn_prefix("powershell -Command Get-ChildItem", true),
++            None
++        );
++        assert_eq!(learn_prefix("bash -c 'rm -rf /'", true), None);
++        assert_eq!(learn_prefix("node -e 'x'", true), None);
++    }
++
++    #[test]
++    fn learn_prefix_requires_two_tokens_for_allow() {
++        assert_eq!(learn_prefix("ls", true), None);
++        assert_eq!(learn_prefix("rm -rf /", false), Some(vec!["rm".into()]));
++    }
++}
+diff --git a/crates/goose/src/permission/mod.rs b/crates/goose/src/permission/mod.rs
+index 2067198..3410665 100644
+--- a/crates/goose/src/permission/mod.rs
++++ b/crates/goose/src/permission/mod.rs
+@@ -1,3 +1,5 @@
++pub mod command_policy;
++pub mod command_policy_manager;
+ pub mod permission_inspector;
+ pub mod permission_judge;
+ pub mod permission_store;
+diff --git a/crates/goose/src/permission/permission_inspector.rs b/crates/goose/src/permission/permission_inspector.rs
+index 8b7f84a..994661b 100644
+--- a/crates/goose/src/permission/permission_inspector.rs
++++ b/crates/goose/src/permission/permission_inspector.rs
+@@ -3,7 +3,12 @@ use crate::agents::provider_manager::ProviderManager;
+ use crate::config::permission::PermissionLevel;
+ use crate::config::{GooseMode, PermissionManager};
+ use crate::conversation::message::{Message, ToolRequest};
++use crate::permission::command_policy::{
++    is_shell_tool, parse_command, shell_command, CommandDecision, CommandPolicy,
++};
++use crate::permission::command_policy_manager::{learn_prefix, CommandPolicyManager};
+ use crate::permission::permission_judge::{detect_read_only_requests, PermissionCheckResult};
++use crate::permission::Permission;
+ use crate::tool_inspection::{InspectionAction, InspectionResult, ToolInspector};
+ use anyhow::Result;
+ use async_trait::async_trait;
+@@ -17,6 +22,7 @@ pub struct PermissionInspector {
+     providers: Arc<ProviderManager>,
+     session_manager: Arc<crate::session::SessionManager>,
+     readonly_tools: RwLock<HashSet<String>>,
++    pub(crate) command_policy: Arc<CommandPolicyManager>,
+ }
+ 
+ fn cache_non_readonly_decision(
+@@ -38,12 +44,54 @@ impl PermissionInspector {
+         permission_manager: Arc<PermissionManager>,
+         providers: Arc<ProviderManager>,
+         session_manager: Arc<crate::session::SessionManager>,
++        command_policy: Arc<CommandPolicyManager>,
+     ) -> Self {
+         Self {
+             permission_manager,
+             providers,
+             session_manager,
+             readonly_tools: RwLock::new(HashSet::new()),
++            command_policy,
++        }
++    }
++
++    pub fn learn_command_rule(&self, request: &ToolRequest, permission: &Permission) -> bool {
++        let Ok(tool_call) = &request.tool_call else {
++            return false;
++        };
++        if !is_shell_tool(&tool_call.name) {
++            return false;
++        }
++        let Some(command) = shell_command(tool_call.arguments.as_ref()) else {
++            return false;
++        };
++
++        let decision = match permission {
++            Permission::AlwaysAllow => CommandDecision::Allow,
++            Permission::AlwaysDeny => CommandDecision::Forbidden,
++            _ => return false,
++        };
++
++        if decision == CommandDecision::Allow
++            && CommandPolicy::with_builtin_rules()
++                .evaluate(&parse_command(&command))
++                .is_some()
++        {
++            tracing::warn!("not learning an allow prefix for a command covered by built-in policy");
++            return true;
++        }
++
++        let Some(pattern) = learn_prefix(&command, decision == CommandDecision::Allow) else {
++            tracing::warn!("not learning a command prefix for an unsafe or ambiguous command");
++            return decision == CommandDecision::Allow;
++        };
++
++        match self.command_policy.append_learned_rule(&pattern, decision) {
++            Ok(()) => true,
++            Err(error) => {
++                tracing::error!(%error, "failed to persist learned command rule");
++                decision == CommandDecision::Allow
++            }
+         }
+     }
+ 
+@@ -152,10 +200,96 @@ impl ToolInspector for PermissionInspector {
+         let permission_manager = &self.permission_manager;
+         let mut llm_detect_candidates: Vec<&ToolRequest> = Vec::new();
+ 
++        let workspace = if tool_requests.iter().any(|request| {
++            request
++                .tool_call
++                .as_ref()
++                .ok()
++                .is_some_and(|tool_call| is_shell_tool(&tool_call.name))
++        }) {
++            self.session_manager
++                .get_session(session_id, false)
++                .await
++                .ok()
++                .map(|session| session.working_dir)
++        } else {
++            None
++        };
++
+         for request in tool_requests {
+             if let Ok(tool_call) = &request.tool_call {
+                 let tool_name = &tool_call.name;
+ 
++                let policy_match = if is_shell_tool(tool_name) {
++                    shell_command(tool_call.arguments.as_ref()).and_then(|command| {
++                        self.command_policy.evaluate(workspace.as_deref(), &command)
++                    })
++                } else {
++                    None
++                };
++
++                if let Some(policy) = policy_match {
++                    let rule = policy.matched_pattern.join(" ");
++                    let (action, reason) = match policy.decision {
++                        CommandDecision::Forbidden => {
++                            let reason = match &policy.justification {
++                                Some(justification) => format!(
++                                    "Command policy forbids this command: {justification} (rule: {rule})"
++                                ),
++                                None => {
++                                    format!("Command policy forbids this command (rule: {rule})")
++                                }
++                            };
++                            (InspectionAction::Deny, reason)
++                        }
++                        CommandDecision::Prompt if goose_mode == GooseMode::Auto => (
++                            InspectionAction::Deny,
++                            format!(
++                                "Command policy requires approval, but auto mode cannot prompt; switch to approve mode or add an allow rule (rule: {rule})"
++                            ),
++                        ),
++                        CommandDecision::Prompt => {
++                            let reason = match &policy.justification {
++                                Some(justification) => {
++                                    format!("Command policy: {justification} (rule: {rule})")
++                                }
++                                None => {
++                                    format!("Command policy requires approval (rule: {rule})")
++                                }
++                            };
++                            (
++                                InspectionAction::RequireApproval(Some(reason.clone())),
++                                reason,
++                            )
++                        }
++                        CommandDecision::Allow => {
++                            if permission_manager.get_user_permission(tool_name)
++                                == Some(PermissionLevel::NeverAllow)
++                            {
++                                (
++                                    InspectionAction::Deny,
++                                    "User permission denies this tool".to_string(),
++                                )
++                            } else {
++                                (
++                                    InspectionAction::Allow,
++                                    "Command policy allows this command".to_string(),
++                                )
++                            }
++                        }
++                    };
++
++                    results.push(InspectionResult {
++                        tool_request_id: request.id.clone(),
++                        action,
++                        reason,
++                        confidence: 1.0,
++                        inspector_name: self.name().to_string(),
++                        finding_id: None,
++                    });
++                    continue;
++                }
++
+                 let action = match goose_mode {
+                     GooseMode::Auto => InspectionAction::Allow,
+                     GooseMode::Approve | GooseMode::SmartApprove => {
+@@ -275,6 +409,7 @@ impl ToolInspector for PermissionInspector {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use crate::permission::command_policy_manager::CommandPolicyManager;
+     use rmcp::model::CallToolRequestParams;
+     use rmcp::object;
+     use std::sync::Arc;
+@@ -296,8 +431,11 @@ mod tests {
+         let session_manager = Arc::new(crate::session::SessionManager::new(
+             tempfile::tempdir().unwrap().keep(),
+         ));
++        let policy = Arc::new(CommandPolicyManager::new(
++            pm.get_config_path().parent().unwrap().to_path_buf(),
++        ));
+         let inspector =
+-            PermissionInspector::new(Arc::clone(&pm), Default::default(), session_manager);
++            PermissionInspector::new(Arc::clone(&pm), Default::default(), session_manager, policy);
+         if smart_approved {
+             *inspector.readonly_tools.write().unwrap() = ["tool".to_string()].into_iter().collect();
+         }
+@@ -394,4 +532,179 @@ mod tests {
+             Some(PermissionLevel::AskBefore)
+         );
+     }
++
++    fn shell_request(command: &str) -> ToolRequest {
++        ToolRequest {
++            id: "req".into(),
++            tool_call: Ok(CallToolRequestParams::new("developer__shell")
++                .with_arguments(object!({ "command": command }))),
++            metadata: None,
++            tool_meta: None,
++        }
++    }
++
++    async fn inspect_shell(
++        mode: GooseMode,
++        user_permission: Option<PermissionLevel>,
++        rules: &str,
++        command: &str,
++    ) -> InspectionAction {
++        let dir = tempfile::tempdir().unwrap().keep();
++        std::fs::write(dir.join("command_rules.yaml"), rules).unwrap();
++        let pm = Arc::new(PermissionManager::new(dir));
++        if let Some(level) = user_permission {
++            pm.update_user_permission("developer__shell", level);
++        }
++        let session_manager = Arc::new(crate::session::SessionManager::new(
++            tempfile::tempdir().unwrap().keep(),
++        ));
++        let policy = Arc::new(CommandPolicyManager::new(
++            pm.get_config_path().parent().unwrap().to_path_buf(),
++        ));
++        let inspector =
++            PermissionInspector::new(Arc::clone(&pm), Default::default(), session_manager, policy);
++        let mut results = inspector
++            .inspect(
++                goose_test_support::TEST_SESSION_ID,
++                &[shell_request(command)],
++                &[],
++                mode,
++            )
++            .await
++            .unwrap();
++        results.remove(0).action
++    }
++
++    #[tokio::test]
++    async fn policy_prompt_becomes_require_approval_with_reason() {
++        let action = inspect_shell(
++            GooseMode::Approve,
++            None,
++            "version: 1\nrules:\n  - pattern: [\"git\", \"push\"]\n    decision: prompt\n    justification: shared state\n",
++            "git push origin main",
++        )
++        .await;
++        assert_eq!(
++            action,
++            InspectionAction::RequireApproval(Some(
++                "Command policy: shared state (rule: git push)".to_string()
++            ))
++        );
++    }
++
++    #[tokio::test]
++    async fn policy_forbidden_denies_even_when_tool_permission_allows() {
++        let action = inspect_shell(
++            GooseMode::Approve,
++            Some(PermissionLevel::AlwaysAllow),
++            "version: 1\nrules:\n  - pattern: [\"rm\"]\n    decision: forbidden\n",
++            "rm -rf target",
++        )
++        .await;
++        assert_eq!(action, InspectionAction::Deny);
++    }
++
++    #[tokio::test]
++    async fn never_allow_tool_is_not_overridden_by_allow_rule() {
++        let action = inspect_shell(
++            GooseMode::Approve,
++            Some(PermissionLevel::NeverAllow),
++            "version: 1\nrules:\n  - pattern: [\"git\", \"status\"]\n    decision: allow\n",
++            "git status",
++        )
++        .await;
++        assert_eq!(action, InspectionAction::Deny);
++    }
++
++    #[tokio::test]
++    async fn auto_mode_denies_prompt_rule() {
++        let action = inspect_shell(
++            GooseMode::Auto,
++            None,
++            "version: 1\nrules:\n  - pattern: [\"git\", \"push\"]\n    decision: prompt\n",
++            "git push",
++        )
++        .await;
++        assert!(matches!(action, InspectionAction::Deny));
++    }
++
++    fn inspector_for(
++        dir: std::path::PathBuf,
++    ) -> (
++        Arc<PermissionManager>,
++        Arc<CommandPolicyManager>,
++        PermissionInspector,
++    ) {
++        let pm = Arc::new(PermissionManager::new(dir.clone()));
++        let policy = Arc::new(CommandPolicyManager::new(dir));
++        let inspector = PermissionInspector::new(
++            Arc::clone(&pm),
++            Default::default(),
++            Arc::new(crate::session::SessionManager::new(
++                tempfile::tempdir().unwrap().keep(),
++            )),
++            Arc::clone(&policy),
++        );
++        (pm, policy, inspector)
++    }
++
++    #[test]
++    fn always_allow_shell_learns_prefix_not_tool_permission() {
++        let dir = tempfile::tempdir().unwrap().keep();
++        let (pm, policy, inspector) = inspector_for(dir);
++        let request = shell_request("git status --short");
++
++        assert!(inspector.learn_command_rule(&request, &Permission::AlwaysAllow));
++        assert_eq!(pm.get_user_permission("developer__shell"), None);
++        assert_eq!(
++            policy.evaluate(None, "git status -s").unwrap().decision,
++            CommandDecision::Allow
++        );
++    }
++
++    #[test]
++    fn always_allow_interpreter_learns_nothing_and_does_not_broaden() {
++        let dir = tempfile::tempdir().unwrap().keep();
++        let (pm, policy, inspector) = inspector_for(dir);
++        let request = shell_request("powershell -Command Get-ChildItem");
++
++        assert!(inspector.learn_command_rule(&request, &Permission::AlwaysAllow));
++        assert_eq!(pm.get_user_permission("developer__shell"), None);
++        assert_eq!(
++            policy
++                .evaluate(None, "powershell -Command Get-ChildItem")
++                .unwrap()
++                .decision,
++            CommandDecision::Prompt
++        );
++    }
++
++    #[test]
++    fn always_allow_builtin_prompt_command_learns_nothing() {
++        let dir = tempfile::tempdir().unwrap().keep();
++        let (_pm, policy, inspector) = inspector_for(dir);
++        let request = shell_request("git reset --hard");
++
++        assert!(inspector.learn_command_rule(&request, &Permission::AlwaysAllow));
++        assert_eq!(
++            policy.evaluate(None, "git reset --hard").unwrap().decision,
++            CommandDecision::Prompt
++        );
++        assert!(policy.evaluate(None, "git reset --soft").is_none());
++    }
++
++    #[test]
++    fn learn_command_rule_returns_false_for_non_shell_tools() {
++        let dir = tempfile::tempdir().unwrap().keep();
++        let (_pm, _policy, inspector) = inspector_for(dir);
++        let request = ToolRequest {
++            id: "req".into(),
++            tool_call: Ok(CallToolRequestParams::new("developer__write")
++                .with_arguments(object!({ "path": "a.txt", "content": "x" }))),
++            metadata: None,
++            tool_meta: None,
++        };
++
++        assert!(!inspector.learn_command_rule(&request, &Permission::AlwaysAllow));
++    }
+ }
+diff --git a/crates/goose/src/tool_inspection.rs b/crates/goose/src/tool_inspection.rs
+index d72fe64..547b4f5 100644
+--- a/crates/goose/src/tool_inspection.rs
++++ b/crates/goose/src/tool_inspection.rs
+@@ -6,6 +6,7 @@ use crate::config::GooseMode;
+ use crate::conversation::message::{Message, ToolRequest};
+ use crate::permission::permission_inspector::PermissionInspector;
+ use crate::permission::permission_judge::PermissionCheckResult;
++use crate::permission::Permission;
+ 
+ /// Result of inspecting a tool call
+ #[derive(Debug, Clone)]
+@@ -148,6 +149,11 @@ impl ToolInspectionManager {
+         }
+     }
+ 
++    pub fn learn_command_rule(&self, request: &ToolRequest, permission: &Permission) -> bool {
++        self.get_permission_inspector()
++            .is_some_and(|inspector| inspector.learn_command_rule(request, permission))
++    }
++
+     pub fn process_inspection_results_with_permission_inspector(
+         &self,
+         remaining_requests: &[ToolRequest],

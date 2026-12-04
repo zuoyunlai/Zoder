@@ -29,3 +29,16 @@ powershell -File scripts/build-goose.ps1 -SkipBuild -SkipCopy
 4. 提交补丁文件，不要提交 `.build/goose`。
 
 补丁必须保持上游 Apache-2.0 许可与版权声明；不要引入与发行版品牌相关的内容。
+
+## 0004 命令级审批
+
+`0004-command-policy.patch` 在 `PermissionInspector` 之前执行命令前缀策略。
+
+规则文件：
+- 用户级：`%APPDATA%\Block\goose\config\command_rules.yaml`
+- 项目级：`<workspace>\.rustcode\command_rules.yaml`
+
+决策：`allow` / `prompt` / `forbidden`；最严格者优先。内置规则只覆盖破坏性命令，是用户 `allow` 不能覆盖的硬底线。`auto` 模式下 `prompt` 规则转为拒绝（该模式没有审批界面）。
+
+“始终允许/拒绝”只学习安全前缀，不学习 shell/解释器前缀；对受内置 `prompt` 覆盖的命令也不学习 `allow` 前缀。
+

@@ -73,6 +73,27 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 
 文件只在缺失时创建，可直接编辑（支持 `*` 通配项），修改后重启应用生效。sidecar 会把启用的约束追加到系统提示；工具参数连续 3 次解析失败时，错误结果会要求模型停止调用工具、用纯文本说明剩余工作并询问用户。
 
+## 命令规则
+
+工具调用前会按命令前缀检查规则。用户级规则放在 goose 配置目录的 `command_rules.yaml`，项目级规则放在 `<workspace>\.rustcode\command_rules.yaml`：
+
+```yaml
+version: 1
+rules:
+  - pattern: ["git", "status"]
+    decision: allow
+    justification: "只读命令"
+  - pattern: ["git", "push"]
+    decision: prompt
+  - pattern: ["rm"]
+    decision: forbidden
+    justification: "使用文件工具或 git 回滚替代"
+```
+
+决策强度为 `forbidden > prompt > allow`。内置规则只覆盖破坏性命令（如 `rm`、`format`、`git reset --hard`），是用户 `allow` 不能覆盖的硬底线。`auto` 模式不弹审批，遇到 `prompt` 规则会直接拒绝；需要执行时切到 `approve` 或添加 `allow` 规则。
+
+审批框里的“始终允许/拒绝”只记住安全前缀（例如 `git status`），不会把整个 shell 工具设为永久放行；shell/解释器前缀（`bash -c`、`powershell -Command`、`node -e` 等）不会被记住。
+
 ## 开发
 
 调试构建会加载 `http://localhost:5199`（`tauri.conf.json` 的 `devUrl`），先启动 Vite：
