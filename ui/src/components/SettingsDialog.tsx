@@ -85,9 +85,7 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto p-5">
             {section === "account" ? <AccountSettings /> : null}
-            {section === "models" ? (
-              <ModelSettings onOpenAccount={() => setSection("account")} />
-            ) : null}
+            {section === "models" ? <ModelSettings /> : null}
             {section === "mcp" ? <McpSettings /> : null}
             {section === "theme" ? <ThemeSettings /> : null}
             {section === "pairing" ? <PairingSettings /> : null}

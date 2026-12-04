@@ -56,7 +56,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
             .into_owned(),
     };
 
-    let keys = secrets::all_provider_env_keys();
+    let keys = provider_models::all_env_keys();
     let mut started: Option<(std::process::Child, u16)> = None;
     let mut last_error = String::new();
     for _ in 0..3 {
@@ -133,8 +133,11 @@ fn main() {
             bootstrap::set_provider_key,
             bootstrap::has_provider_key,
             bootstrap::clear_provider_key,
-            provider_models::list_provider_models,
-            provider_models::save_provider_models,
+            provider_models::list_model_providers,
+            provider_models::save_model_provider,
+            provider_models::delete_model_provider,
+            provider_models::set_model_provider_key,
+            provider_models::clear_model_provider_key,
             pairing::start_pairing,
             pairing::stop_pairing,
             pairing::pairing_status,

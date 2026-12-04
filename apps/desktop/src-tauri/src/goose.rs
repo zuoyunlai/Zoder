@@ -138,7 +138,7 @@ pub fn spawn_goose(
     home: &Path,
     port: u16,
     token: &str,
-    keys: &[(&str, String)],
+    keys: &[(String, String)],
 ) -> io::Result<Child> {
     let stderr = match File::options()
         .create(true)
