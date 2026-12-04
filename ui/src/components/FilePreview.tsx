@@ -1,15 +1,61 @@
+import { useState } from "react";
+
 export interface FilePreviewProps {
   path: string;
   content: string;
   onClose: () => void;
+  onSave?: (content: string) => Promise<void>;
 }
 
 const MAX_PREVIEW_LINES = 500;
 
-export function FilePreview({ path, content, onClose }: FilePreviewProps) {
+export function FilePreview({
+  path,
+  content,
+  onClose,
+  onSave,
+}: FilePreviewProps) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(content);
+  const [usesCrlf, setUsesCrlf] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
   const allLines = content.split("\n");
   const visible = allLines.slice(0, MAX_PREVIEW_LINES).join("\n");
   const clipped = allLines.length > MAX_PREVIEW_LINES;
+
+  function startEditing() {
+    setDraft(content);
+    setUsesCrlf(content.includes("\r\n"));
+    setEditing(true);
+    setError(null);
+    setSaved(false);
+  }
+
+  function cancelEditing() {
+    setEditing(false);
+    setError(null);
+  }
+
+  async function save() {
+    if (!onSave) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const payload = usesCrlf ? draft.replace(/\r?\n/g, "\r\n") : draft;
+      await onSave(payload);
+      setEditing(false);
+      setSaved(true);
+    } catch (saveError) {
+      setError(
+        saveError instanceof Error ? saveError.message : String(saveError),
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -17,18 +63,74 @@ export function FilePreview({ path, content, onClose }: FilePreviewProps) {
         <span className="truncate" title={path}>
           {path}
         </span>
-        <button
-          type="button"
-          onClick={onClose}
-          className="shrink-0 rounded-md border border-border px-2 py-0.5"
-        >
-          关闭
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {editing ? (
+            <>
+              <button
+                type="button"
+                onClick={cancelEditing}
+                disabled={saving}
+                className="rounded-md border border-border px-2 py-0.5"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => void save()}
+                disabled={saving}
+                className="rounded-md bg-primary px-2 py-0.5 text-primary-foreground disabled:opacity-50"
+              >
+                {saving ? "保存中…" : "保存"}
+              </button>
+            </>
+          ) : (
+            <>
+              {onSave ? (
+                <button
+                  type="button"
+                  onClick={startEditing}
+                  className="rounded-md border border-border px-2 py-0.5"
+                >
+                  编辑
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-md border border-border px-2 py-0.5"
+              >
+                关闭
+              </button>
+            </>
+          )}
+        </div>
       </div>
-      <pre className="min-h-0 flex-1 overflow-auto p-3 font-mono text-xs">
-        {visible}
-      </pre>
-      {clipped ? (
+
+      {error ? (
+        <p role="alert" className="px-3 py-1 text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
+      {saved && !editing ? (
+        <p className="px-3 py-1 text-xs text-emerald-600 dark:text-emerald-400">
+          已保存
+        </p>
+      ) : null}
+
+      {editing ? (
+        <textarea
+          aria-label="文件内容"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          className="min-h-0 flex-1 resize-none p-3 font-mono text-xs"
+        />
+      ) : (
+        <pre className="min-h-0 flex-1 overflow-auto p-3 font-mono text-xs">
+          {visible}
+        </pre>
+      )}
+
+      {!editing && clipped ? (
         <p className="border-t border-border px-3 py-1 text-xs text-muted-foreground">
           仅显示前 500 行
         </p>

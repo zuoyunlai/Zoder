@@ -13,6 +13,7 @@ export interface RightPanelProps {
   onOpenFile: (path: string) => void;
   onCloseFile: () => void;
   onClosePanel: () => void;
+  onSaveFile?: (content: string) => Promise<void>;
   desktop: boolean;
 }
 
@@ -25,6 +26,7 @@ export function RightPanel({
   onOpenFile,
   onCloseFile,
   onClosePanel,
+  onSaveFile,
   desktop,
 }: RightPanelProps) {
   return (
@@ -66,6 +68,7 @@ export function RightPanel({
             path={selectedFile}
             content={fileContent}
             onClose={onCloseFile}
+            onSave={onSaveFile}
           />
         ) : (
           <p className="p-3 text-xs text-muted-foreground">加载中…</p>

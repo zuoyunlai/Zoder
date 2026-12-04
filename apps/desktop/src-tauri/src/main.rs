@@ -138,7 +138,8 @@ fn main() {
             workspace::validate_workspace,
             workspace::create_workspace,
             workspace::list_workspace_dir,
-            workspace::read_workspace_file
+            workspace::read_workspace_file,
+            workspace::write_workspace_file
         ])
         .build(tauri::generate_context!())
         .expect("error while building RustCode")

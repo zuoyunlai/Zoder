@@ -132,6 +132,20 @@ pub fn read_text_file(root: &Path, relative: &str) -> io::Result<String> {
     })
 }
 
+fn write_text_file(root: &Path, relative: &str, content: &str) -> io::Result<()> {
+    let path = resolve_within(root, relative)?;
+    if path.is_dir() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "目标是目录"));
+    }
+    if content.len() as u64 > MAX_FILE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "内容超过 200 KB",
+        ));
+    }
+    std::fs::write(path, content)
+}
+
 fn normalize_workspace_path(path: &str) -> String {
     if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
@@ -171,6 +185,15 @@ pub fn list_workspace_dir(workspace: String, relative: String) -> Result<Vec<Dir
 #[tauri::command]
 pub fn read_workspace_file(workspace: String, relative: String) -> Result<String, String> {
     read_text_file(Path::new(&workspace), &relative).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn write_workspace_file(
+    workspace: String,
+    relative: String,
+    content: String,
+) -> Result<(), String> {
+    write_text_file(Path::new(&workspace), &relative, &content).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -223,6 +246,32 @@ mod tests {
     fn reads_a_utf8_file() {
         let root = temp_workspace();
         assert_eq!(read_text_file(&root, "README.md").unwrap(), "hello");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn writes_a_utf8_file() {
+        let root = temp_workspace();
+        write_text_file(&root, "README.md", "updated").unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("README.md")).unwrap(),
+            "updated"
+        );
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rejects_writes_outside_the_workspace() {
+        let root = temp_workspace();
+        assert!(write_text_file(&root, "../outside.txt", "x").is_err());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rejects_oversized_writes() {
+        let root = temp_workspace();
+        let content = "x".repeat(300 * 1024);
+        assert!(write_text_file(&root, "big.txt", &content).is_err());
         fs::remove_dir_all(root).ok();
     }
 

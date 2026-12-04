@@ -221,6 +221,16 @@ export default function App() {
     saveProjects(next);
   }
 
+  async function saveFile(content: string) {
+    if (!selectedFile) return;
+    await invoke("write_workspace_file", {
+      workspace,
+      relative: selectedFile,
+      content,
+    });
+    setFileContent(content);
+  }
+
   async function openSessionInProject(session: SessionInfo) {
     const path = normalizeWorkspacePath(session.cwd);
     await setWorkspace(path);
@@ -307,6 +317,7 @@ export default function App() {
       onOpenFile={setSelectedFile}
       onCloseFile={() => setSelectedFile(null)}
       onClosePanel={() => setRightOpen(false)}
+      onSaveFile={isTauri() ? saveFile : undefined}
       desktop={isDesktop}
     />
   );
