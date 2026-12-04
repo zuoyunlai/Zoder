@@ -78,6 +78,29 @@ describe("SettingsDialog", () => {
     ).toBeInTheDocument();
   });
 
+  it("edits an MCP server", async () => {
+    render(<SettingsDialog open onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 服务器" }));
+
+    fireEvent.change(screen.getByPlaceholderText("filesystem"), {
+      target: { value: "fs" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("npx"), {
+      target: { value: "npx" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "编辑 fs" }));
+    expect(screen.getByText("正在编辑：fs")).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("npx"), {
+      target: { value: "uvx" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+
+    expect(await screen.findByText("uvx")).toBeInTheDocument();
+    expect(screen.queryByText("正在编辑：fs")).not.toBeInTheDocument();
+  });
+
   it("adds an http MCP server", async () => {
     render(<SettingsDialog open onClose={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "MCP 服务器" }));
