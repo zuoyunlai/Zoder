@@ -48,7 +48,7 @@ export function ResizeHandle({
       aria-orientation="vertical"
       aria-label={label}
       onMouseDown={handleMouseDown}
-      className={`w-1.5 shrink-0 cursor-col-resize transition-colors ${
+      className={`w-[3px] shrink-0 cursor-col-resize transition-colors ${
         dragging ? "bg-primary" : "bg-transparent hover:bg-primary/60"
       }`}
     />

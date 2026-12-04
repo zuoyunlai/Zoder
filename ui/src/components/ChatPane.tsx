@@ -13,6 +13,7 @@ export interface ChatPaneProps {
   streaming: boolean;
   draft?: string;
   toolbar?: ReactNode;
+  contentWidth?: number | null;
   onDraftChange?: (text: string) => void;
   onSend: (text: string) => void;
   onCancel: () => void;
@@ -42,6 +43,7 @@ export function ChatPane({
   streaming,
   draft,
   toolbar,
+  contentWidth,
   onDraftChange,
   onSend,
   onCancel,
@@ -101,7 +103,10 @@ export function ChatPane({
           ref={listRef}
           data-testid="message-list"
           onScroll={handleScroll}
-          className="flex h-full flex-col gap-3 overflow-y-auto p-4"
+          style={
+            contentWidth ? { maxWidth: `${contentWidth}px` } : undefined
+          }
+          className="mx-auto flex h-full w-full flex-col gap-3 overflow-y-auto p-4"
         >
           {items.map((item) =>
             item.kind === "tool" ? (
@@ -129,7 +134,12 @@ export function ChatPane({
         ) : null}
       </div>
       {turn.length ? (
-        <details className="mx-4 mb-2 rounded-md border border-border bg-card text-xs">
+        <details
+          style={
+            contentWidth ? { maxWidth: `${contentWidth}px` } : undefined
+          }
+          className="mx-auto mb-2 w-full rounded-md border border-border bg-card text-xs"
+        >
           <summary className="cursor-pointer px-3 py-2 font-medium">
             {t("本轮改动 {count} 个文件", { count: turn.length })}
           </summary>
@@ -144,6 +154,7 @@ export function ChatPane({
         streaming={streaming}
         value={draft ?? ""}
         toolbar={toolbar}
+        contentWidth={contentWidth}
         onChange={onDraftChange ?? (() => {})}
         onSend={send}
         onCancel={onCancel}

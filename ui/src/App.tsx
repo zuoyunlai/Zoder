@@ -21,6 +21,11 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { StatusBar } from "./components/StatusBar";
 import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useT } from "./i18n";
+import {
+  applyFontSize,
+  useChatWidth,
+  useFontSize,
+} from "./preferences";
 import { PROVIDERS } from "./providers";
 import {
   createProject,
@@ -127,6 +132,8 @@ function parseProviders(value: unknown): ProviderState | null {
 
 export default function App() {
   const t = useT();
+  const chatWidth = useChatWidth();
+  const fontSize = useFontSize();
   const status = useAppStore((state) => state.status);
   const sessions = useAppStore((state) => state.sessions);
   const workspace = useAppStore((state) => state.workspace);
@@ -229,6 +236,10 @@ export default function App() {
   );
   const currentTitle =
     currentSession?.title ?? (currentId ? t("新会话") : t("未选择会话"));
+
+  useEffect(() => {
+    applyFontSize(fontSize);
+  }, [fontSize]);
 
   useEffect(() => {
     applyThemeMode(loadThemeMode());
@@ -570,6 +581,7 @@ export default function App() {
                 streaming={status === "streaming"}
                 draft={drafts[currentId] ?? ""}
                 toolbar={composerToolbar}
+                contentWidth={chatWidth}
                 onDraftChange={(text) =>
                   setDrafts((previous) => ({
                     ...previous,

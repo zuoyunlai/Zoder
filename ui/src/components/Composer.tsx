@@ -6,6 +6,7 @@ export interface ComposerProps {
   streaming: boolean;
   value: string;
   toolbar?: ReactNode;
+  contentWidth?: number | null;
   onChange: (text: string) => void;
   onSend: (text: string) => void;
   onCancel: () => void;
@@ -15,6 +16,7 @@ export function Composer({
   streaming,
   value,
   toolbar,
+  contentWidth,
   onChange,
   onSend,
   onCancel,
@@ -38,6 +40,10 @@ export function Composer({
 
   return (
     <div className="border-t border-border p-3">
+      <div
+        className="mx-auto w-full"
+        style={contentWidth ? { maxWidth: `${contentWidth}px` } : undefined}
+      >
       <textarea
         ref={inputRef}
         value={value}
@@ -79,6 +85,7 @@ export function Composer({
           </button>
         )}
         </div>
+      </div>
       </div>
     </div>
   );
