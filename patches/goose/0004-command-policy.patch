@@ -124,10 +124,10 @@ index 2732d84..51aa24f 100644
 +}
 diff --git a/crates/goose/src/permission/command_policy.rs b/crates/goose/src/permission/command_policy.rs
 new file mode 100644
-index 0000000..89c55ca
+index 0000000..eafd694
 --- /dev/null
 +++ b/crates/goose/src/permission/command_policy.rs
-@@ -0,0 +1,431 @@
+@@ -0,0 +1,461 @@
 +//! Prefix-based command policy used before tool approval.
 +//!
 +//! Decision strength is the enum variant order: Allow < Prompt < Forbidden.
@@ -232,6 +232,16 @@ index 0000000..89c55ca
 +            output.push_str(" $( ");
 +            has_operator = true;
 +            continue;
++        }
++        if character == '>' && characters.peek() == Some(&'&') {
++            let mut lookahead = characters.clone();
++            lookahead.next();
++            if matches!(lookahead.next(), Some('1' | '2')) {
++                characters.next();
++                characters.next();
++                output.push(' ');
++                continue;
++            }
 +        }
 +        if character == '&' && characters.peek() == Some(&'&') {
 +            characters.next();
@@ -558,13 +568,33 @@ index 0000000..89c55ca
 +            );
 +        }
 +    }
++
++    #[test]
++    fn stream_merges_do_not_make_command_inexact() {
++        let policy = CommandPolicy::from_rules(vec![rule(&["echo"], CommandDecision::Allow, None)]);
++
++        assert_eq!(
++            policy
++                .evaluate(&parse_command("echo hi 2>&1"))
++                .unwrap()
++                .decision,
++            CommandDecision::Allow
++        );
++        assert_eq!(
++            policy
++                .evaluate(&parse_command("echo hi > out.txt"))
++                .unwrap()
++                .decision,
++            CommandDecision::Prompt
++        );
++    }
 +}
 diff --git a/crates/goose/src/permission/command_policy_manager.rs b/crates/goose/src/permission/command_policy_manager.rs
 new file mode 100644
-index 0000000..6dec1c2
+index 0000000..7bd5fd3
 --- /dev/null
 +++ b/crates/goose/src/permission/command_policy_manager.rs
-@@ -0,0 +1,426 @@
+@@ -0,0 +1,449 @@
 +//! User and project command rules, plus prefix learning from approvals.
 +
 +use std::path::{Path, PathBuf};
@@ -728,17 +758,13 @@ index 0000000..6dec1c2
 +
 +    let program = basename(&parsed.tokens[0]);
 +    let normalized = program.to_ascii_lowercase();
-+    if BANNED_LEARN_PREFIXES.contains(&normalized.as_str()) {
++    if allow_single_token && BANNED_LEARN_PREFIXES.contains(&normalized.as_str()) {
 +        return None;
-+    }
-+
-+    if !allow_single_token {
-+        return Some(vec![program.to_string()]);
 +    }
 +
 +    let mut prefix = vec![program.to_string()];
 +    for token in parsed.tokens.iter().skip(1) {
-+        if token.starts_with('-') {
++        if allow_single_token && token.starts_with('-') {
 +            break;
 +        }
 +        prefix.push(token.clone());
@@ -747,7 +773,11 @@ index 0000000..6dec1c2
 +        }
 +    }
 +
-+    (prefix.len() >= 2).then_some(prefix)
++    if allow_single_token {
++        (prefix.len() >= 2).then_some(prefix)
++    } else {
++        Some(prefix)
++    }
 +}
 +
 +fn basename(value: &str) -> &str {
@@ -941,7 +971,30 @@ index 0000000..6dec1c2
 +    #[test]
 +    fn learn_prefix_requires_two_tokens_for_allow() {
 +        assert_eq!(learn_prefix("ls", true), None);
-+        assert_eq!(learn_prefix("rm -rf /", false), Some(vec!["rm".into()]));
++        assert_eq!(
++            learn_prefix("rm -rf /", false),
++            Some(vec!["rm".into(), "-rf".into(), "/".into()])
++        );
++    }
++
++    #[test]
++    fn learn_prefix_keeps_flags_for_deny() {
++        assert_eq!(
++            learn_prefix("git push --force", false),
++            Some(vec!["git".into(), "push".into(), "--force".into()])
++        );
++    }
++
++    #[test]
++    fn learn_prefix_can_deny_interpreter_invocation_precisely() {
++        assert_eq!(
++            learn_prefix("powershell -Command Get-ChildItem", false),
++            Some(vec![
++                "powershell".into(),
++                "-Command".into(),
++                "Get-ChildItem".into()
++            ])
++        );
 +    }
 +
 +    #[test]

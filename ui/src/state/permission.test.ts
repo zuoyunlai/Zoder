@@ -45,6 +45,13 @@ class PermissionConnection implements AcpConnection {
               text: "Command policy: shared state (rule: git push)",
             },
           },
+          {
+            type: "content",
+            content: {
+              type: "text",
+              text: "second line",
+            },
+          },
         ],
       },
       options: [
@@ -95,7 +102,8 @@ describe("permission flow", () => {
       title: "rm -rf temp",
       kind: "execute",
       details: expect.stringContaining("rm -rf temp"),
-      description: "Command policy: shared state (rule: git push)",
+      description:
+        "Command policy: shared state (rule: git push)\nsecond line",
       options: [
         { optionId: "allow_once", kind: "allow_once" },
         { optionId: "reject_once", kind: "reject_once" },

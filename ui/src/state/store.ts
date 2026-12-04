@@ -83,7 +83,7 @@ function textFromToolCallContent(content: unknown): string | undefined {
         ? inner.text
         : "";
     })
-    .join("")
+    .join("\n")
     .trim();
   return text || undefined;
 }

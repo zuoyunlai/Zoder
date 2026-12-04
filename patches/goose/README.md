@@ -42,5 +42,5 @@ powershell -File scripts/build-goose.ps1 -SkipBuild -SkipCopy
 
 决策：`allow` / `prompt` / `forbidden`；最严格者优先。内置规则覆盖破坏性命令与 shell/解释器，是用户 `allow` 不能覆盖的硬底线。`auto` 模式下 `prompt` 规则转为拒绝（该模式没有审批界面）。
 
-“始终允许/拒绝”只学习安全前缀，不学习 shell/解释器前缀；对受内置 `prompt` 覆盖的命令也不学习 `allow` 前缀。显式 `prompt`/`forbidden` 规则优先于学习到的 `allow`。
+“始终允许/拒绝”只学习安全前缀，不学习 shell/解释器前缀；对受内置 `prompt` 覆盖的命令也不学习 `allow` 前缀。显式 `prompt`/`forbidden` 规则优先于学习到的 `allow`。“始终拒绝”会记住命令的前 3 个 token（含参数）。`2>&1`/`1>&2` 等流合并不会让 `allow` 降级；写入文件的重定向仍会要求审批。
 
