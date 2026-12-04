@@ -35,14 +35,16 @@ export function WorkspaceTree({
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
 
-  async function load(relative: string, force = false) {
+  async function load(relative: string, force = false, silent = false) {
     const existing = nodes[relative];
     if (!force && (existing?.entries || existing?.loading)) return;
 
-    setNodes((previous) => ({
-      ...previous,
-      [relative]: { ...previous[relative], loading: true, error: undefined },
-    }));
+    if (!silent) {
+      setNodes((previous) => ({
+        ...previous,
+        [relative]: { ...previous[relative], loading: true, error: undefined },
+      }));
+    }
     try {
       const entries = await listDirRef.current(relative);
       setNodes((previous) => ({
@@ -50,6 +52,7 @@ export function WorkspaceTree({
         [relative]: { entries, loading: false },
       }));
     } catch (error) {
+      if (silent) return;
       setNodes((previous) => ({
         ...previous,
         [relative]: {
@@ -71,7 +74,7 @@ export function WorkspaceTree({
       ),
     ];
     for (const path of paths) {
-      void loadRef.current(path, true);
+      void loadRef.current(path, true, true);
     }
   }
 
@@ -96,6 +99,14 @@ export function WorkspaceTree({
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, 5000);
+    return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [root]);
 
