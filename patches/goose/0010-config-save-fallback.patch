@@ -1,0 +1,26 @@
+diff --git a/crates/goose/src/config/base.rs b/crates/goose/src/config/base.rs
+index 1a498fe..b7c18cd 100644
+--- a/crates/goose/src/config/base.rs
++++ b/crates/goose/src/config/base.rs
+@@ -668,8 +668,19 @@ impl Config {
+             // Unlock is handled automatically when file is dropped
+         }
+ 
+-        // Atomically replace the original file
+-        std::fs::rename(&temp_path, &target_path)?;
++        // Atomically replace the original file. Windows can report
++        // ERROR_NOT_SAME_DEVICE for directories that are redirected or
++        // encrypted (EFS), even when both paths are on the same volume; fall
++        // back to copying so preferences can still be saved.
++        if let Err(rename_error) = std::fs::rename(&temp_path, &target_path) {
++            std::fs::copy(&temp_path, &target_path).map_err(|copy_error| {
++                ConfigError::FileError(std::io::Error::new(
++                    copy_error.kind(),
++                    format!("rename failed ({rename_error}); copy fallback failed: {copy_error}"),
++                ))
++            })?;
++            let _ = std::fs::remove_file(&temp_path);
++        }
+         self.generation.fetch_add(1, Ordering::Relaxed);
+ 
+         Ok(())

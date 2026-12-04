@@ -15,6 +15,7 @@
 | 0007 | 声明式 provider 的超时、重试与退避参数 |
 | 0008 | 客户端断线时保留待审批请求，重连后重放 |
 | 0009 | 加载 Claude Code `settings.json` 的 command hooks |
+| 0010 | 配置保存遇到跨设备 rename 失败时回退为复制 |
 
 ## 使用
 
@@ -55,6 +56,17 @@ powershell -File scripts/test-goose-patches.ps1
 4. 提交补丁文件，不要提交 `.build/goose`。
 
 补丁必须保持上游 Apache-2.0 许可与版权声明；不要引入与发行版品牌相关的内容。
+
+## 0010 配置保存回退
+
+`0010-config-save-fallback.patch` 修复 Windows 上保存偏好（`autoCompactThreshold`
+等）时报 `ERROR_NOT_SAME_DEVICE` 的问题：配置目录被重定向或启用 EFS 时，
+`rename` 临时文件会跨设备失败。现在 rename 失败后退回 `copy` 覆盖目标文件并删除
+临时文件；正常路径仍是原子 rename。
+
+已验证：把 `autoCompactThreshold` 设为 0.01 后触发自动压缩，客户端依次收到
+“Exceeded auto-compact threshold”“Compacting the conversation”“Compaction
+complete”“Context compacted — earlier messages archived”；随后恢复原配置。
 
 ## 0009 Claude 设置 hooks
 
