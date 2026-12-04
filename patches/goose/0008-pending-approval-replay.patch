@@ -1,18 +1,21 @@
 diff --git a/crates/goose/src/acp/server.rs b/crates/goose/src/acp/server.rs
-index 8f630cb..0d49452 100644
+index 8f630cb..964d8f4 100644
 --- a/crates/goose/src/acp/server.rs
 +++ b/crates/goose/src/acp/server.rs
-@@ -50,7 +50,8 @@ use agent_client_protocol::schema::v1::{
+@@ -50,9 +50,9 @@ use agent_client_protocol::schema::v1::{
      ListSessionsRequest, ListSessionsResponse, LoadSessionRequest, LoadSessionResponse,
      McpCapabilities, McpServer, Meta, NewSessionRequest, NewSessionResponse, PermissionOption,
      PermissionOptionKind, PromptCapabilities, PromptRequest, PromptResponse,
 -    RequestPermissionOutcome, RequestPermissionRequest, ResourceLink, SessionCapabilities,
+-    SessionCloseCapabilities, SessionConfigOption, SessionDeleteCapabilities, SessionId,
+-    SessionInfoUpdate, SessionListCapabilities, SessionNotification, SessionUpdate,
 +    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse, ResourceLink,
-+    SessionCapabilities,
-     SessionCloseCapabilities, SessionConfigOption, SessionDeleteCapabilities, SessionId,
-     SessionInfoUpdate, SessionListCapabilities, SessionNotification, SessionUpdate,
++    SessionCapabilities, SessionCloseCapabilities, SessionConfigOption, SessionDeleteCapabilities,
++    SessionId, SessionInfoUpdate, SessionListCapabilities, SessionNotification, SessionUpdate,
      SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
-@@ -1579,12 +1580,9 @@ impl AcpConnection {
+     SetSessionModeResponse, StopReason, TextContent, ToolCallId, ToolCallUpdate, Usage,
+     UsageUpdate,
+@@ -1579,12 +1579,8 @@ impl AcpConnection {
  
          cx.send_request(permission_request)
              .on_receiving_result(move |result| async move {
@@ -22,13 +25,12 @@ index 8f630cb..0d49452 100644
 -                        error!(error = ?e, "permission request failed");
 -                        Permission::Cancel
 -                    }
-+                let Some(permission) = permission_from_result(result, &target, &request_id)
-+                else {
++                let Some(permission) = permission_from_result(result, &target, &request_id) else {
 +                    return Ok(());
                  };
  
                  if let Err(error) = services
-@@ -1624,6 +1622,25 @@ fn extract_client_supports_recipe_param_requests(
+@@ -1624,6 +1620,25 @@ fn extract_client_supports_recipe_param_requests(
          .unwrap_or(false)
  }
  
@@ -54,7 +56,7 @@ index 8f630cb..0d49452 100644
  fn outcome_to_confirmation(outcome: &RequestPermissionOutcome) -> PermissionConfirmation {
      PermissionConfirmation {
          principal_type: PrincipalType::Tool,
-@@ -3477,6 +3494,37 @@ print(\"hello, world\")
+@@ -3477,6 +3492,37 @@ print(\"hello, world\")
          assert_eq!(outcome_to_confirmation(&input), expected);
      }
  
