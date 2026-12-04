@@ -154,15 +154,20 @@ fn verify_sessions(goose_bin: &Path, home: &Path) -> Result<(), String> {
     if !goose_bin.is_file() {
         return Err("sidecar binary is not a local file".to_string());
     }
-    let mut child = Command::new(goose_bin)
+    let mut command = Command::new(goose_bin);
+    command
         .args(["session", "list"])
         .env("APPDATA", home)
         .env("GOOSE_DISABLE_KEYRING", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| error.to_string())?;
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match child.try_wait() {
