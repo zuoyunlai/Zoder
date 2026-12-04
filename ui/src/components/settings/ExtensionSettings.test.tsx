@@ -112,6 +112,87 @@ describe("ExtensionSettings", () => {
     expect(await screen.findByText("扩展配置有误")).toBeInTheDocument();
   });
 
+  it("adds a custom stdio extension", async () => {
+    render(<ExtensionSettings />);
+    await screen.findByText("Developer");
+
+    fireEvent.click(screen.getByRole("button", { name: "添加扩展" }));
+    fireEvent.change(screen.getByLabelText("扩展名称"), {
+      target: { value: "my-ext" },
+    });
+    fireEvent.change(screen.getByLabelText("扩展描述"), {
+      target: { value: "my extension" },
+    });
+    fireEvent.change(screen.getByLabelText("命令"), {
+      target: { value: "npx -y @scope/server C:\\work" },
+    });
+    fireEvent.change(screen.getByLabelText("键 1"), {
+      target: { value: "TOKEN" },
+    });
+    fireEvent.change(screen.getByLabelText("值 1"), {
+      target: { value: "abc" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "添加扩展" }));
+
+    await waitFor(() =>
+      expect(storeState.addExtension).toHaveBeenCalledWith(
+        {
+          type: "mcp",
+          server: {
+            name: "my-ext",
+            command: "npx",
+            args: ["-y", "@scope/server", "C:\\work"],
+            env: [{ name: "TOKEN", value: "abc" }],
+          },
+          description: "my extension",
+          timeout: 300,
+        },
+        true,
+      ),
+    );
+    expect(await screen.findByText("已添加扩展“my-ext”")).toBeInTheDocument();
+  });
+
+  it("adds a custom HTTP extension", async () => {
+    render(<ExtensionSettings />);
+    await screen.findByText("Developer");
+
+    fireEvent.click(screen.getByRole("button", { name: "添加扩展" }));
+    fireEvent.change(screen.getByLabelText("扩展名称"), {
+      target: { value: "remote" },
+    });
+    fireEvent.change(screen.getByLabelText("类型"), {
+      target: { value: "http" },
+    });
+    fireEvent.change(screen.getByLabelText("HTTP 地址"), {
+      target: { value: "https://example.com/mcp" },
+    });
+    fireEvent.change(screen.getByLabelText("键 1"), {
+      target: { value: "Authorization" },
+    });
+    fireEvent.change(screen.getByLabelText("值 1"), {
+      target: { value: "Bearer x" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "添加扩展" }));
+
+    await waitFor(() =>
+      expect(storeState.addExtension).toHaveBeenCalledWith(
+        {
+          type: "mcp",
+          server: {
+            type: "http",
+            name: "remote",
+            url: "https://example.com/mcp",
+            headers: [{ name: "Authorization", value: "Bearer x" }],
+          },
+          description: undefined,
+          timeout: 300,
+        },
+        true,
+      ),
+    );
+  });
+
   it("toggles a configured extension", async () => {
     render(<ExtensionSettings />);
     await screen.findByText("Todo");

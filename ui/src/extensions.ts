@@ -19,6 +19,7 @@ export interface GooseExtension {
   display_name?: string;
   description?: string;
   bundled?: boolean;
+  timeout?: number;
   available_tools?: string[];
   server?: ExtensionServerLike;
 }
@@ -61,6 +62,32 @@ export function extensionKindLabel(kind: ExtensionKind): string {
 
 export function isOfficialExtension(entry: ExtensionEntry): boolean {
   return entry.extension.bundled === true;
+}
+
+export function splitCommandLine(value: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | null = null;
+  for (const character of value) {
+    if (quote) {
+      if (character === quote) {
+        quote = null;
+      } else {
+        current += character;
+      }
+    } else if (character === '"' || character === "'") {
+      quote = character;
+    } else if (/\s/.test(character)) {
+      if (current) {
+        parts.push(current);
+        current = "";
+      }
+    } else {
+      current += character;
+    }
+  }
+  if (current) parts.push(current);
+  return parts;
 }
 
 const OFFICIAL_DESCRIPTION_ZH: Record<string, string> = {

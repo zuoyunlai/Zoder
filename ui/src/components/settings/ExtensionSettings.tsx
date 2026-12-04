@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Puzzle, RefreshCw, Trash2 } from "lucide-react";
+import { Plus, Puzzle, RefreshCw, Trash2, X } from "lucide-react";
 import { useAppStore } from "../../state/store";
 import { useLanguage, useT } from "../../i18n";
 import {
@@ -7,8 +7,37 @@ import {
   extensionName,
   isOfficialExtension,
   localizedExtensionDescription,
+  splitCommandLine,
   type ExtensionEntry,
+  type GooseExtension,
 } from "../../extensions";
+
+interface PairDraft {
+  name: string;
+  value: string;
+}
+
+interface AddDraft {
+  name: string;
+  transport: "stdio" | "http";
+  description: string;
+  command: string;
+  url: string;
+  timeout: string;
+  pairs: PairDraft[];
+}
+
+function emptyAddDraft(): AddDraft {
+  return {
+    name: "",
+    transport: "stdio",
+    description: "",
+    command: "",
+    url: "",
+    timeout: "300",
+    pairs: [{ name: "", value: "" }],
+  };
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -33,6 +62,8 @@ export function ExtensionSettings() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [draft, setDraft] = useState<AddDraft | null>(null);
+  const [adding, setAdding] = useState(false);
 
   async function refresh() {
     setLoading(true);
@@ -90,6 +121,286 @@ export function ExtensionSettings() {
     } catch (removeError) {
       setError(errorMessage(removeError));
     }
+  }
+
+  function updatePair(index: number, patch: Partial<PairDraft>) {
+    setDraft((previous) =>
+      previous
+        ? {
+            ...previous,
+            pairs: previous.pairs.map((pair, current) =>
+              current === index ? { ...pair, ...patch } : pair,
+            ),
+          }
+        : previous,
+    );
+  }
+
+  function removePair(index: number) {
+    setDraft((previous) =>
+      previous
+        ? {
+            ...previous,
+            pairs: previous.pairs.filter((_, current) => current !== index),
+          }
+        : previous,
+    );
+  }
+
+  async function submitAdd() {
+    if (!draft) return;
+    const name = draft.name.trim();
+    if (!name) {
+      setError(t("扩展名称不能为空"));
+      return;
+    }
+    if (draft.transport === "stdio" && !draft.command.trim()) {
+      setError(t("命令不能为空"));
+      return;
+    }
+    if (draft.transport === "http" && !draft.url.trim()) {
+      setError(t("HTTP 地址不能为空"));
+      return;
+    }
+    const timeoutValue = draft.timeout.trim();
+    const timeout = timeoutValue ? Number(timeoutValue) : undefined;
+    if (
+      timeout !== undefined &&
+      (!Number.isFinite(timeout) || timeout <= 0)
+    ) {
+      setError(t("超时必须为正整数"));
+      return;
+    }
+    const pairs = draft.pairs
+      .map((pair) => ({ name: pair.name.trim(), value: pair.value }))
+      .filter((pair) => pair.name);
+
+    let extension: GooseExtension;
+    if (draft.transport === "stdio") {
+      const [command, ...args] = splitCommandLine(draft.command.trim());
+      extension = {
+        type: "mcp",
+        server: { name, command, args, env: pairs },
+        description: draft.description.trim() || undefined,
+        timeout,
+      };
+    } else {
+      extension = {
+        type: "mcp",
+        server: {
+          type: "http",
+          name,
+          url: draft.url.trim(),
+          headers: pairs,
+        },
+        description: draft.description.trim() || undefined,
+        timeout,
+      };
+    }
+
+    setAdding(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await addExtension(extension, true);
+      setDraft(null);
+      setMessage(t("已添加扩展“{name}”", { name }));
+      await refresh();
+    } catch (addError) {
+      setError(errorMessage(addError));
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  if (draft) {
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="flex items-center gap-2 text-sm font-medium">
+            <Plus className="h-4 w-4 text-muted-foreground" />
+            {t("添加自定义扩展")}
+          </h3>
+          <button
+            type="button"
+            aria-label={t("关闭")}
+            title={t("关闭")}
+            onClick={() => {
+              setDraft(null);
+              setError(null);
+            }}
+            className="rounded p-1 text-muted-foreground hover:text-foreground"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-2">
+          <label className="block text-sm">
+            <span>{t("扩展名称")}</span>
+            <input
+              aria-label={t("扩展名称")}
+              value={draft.name}
+              onChange={(event) =>
+                setDraft({ ...draft, name: event.target.value })
+              }
+              placeholder={t("输入扩展名称…")}
+              className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
+            />
+          </label>
+          <label className="block text-sm">
+            <span>{t("类型")}</span>
+            <select
+              aria-label={t("类型")}
+              value={draft.transport}
+              onChange={(event) =>
+                setDraft({
+                  ...draft,
+                  transport: event.target.value as "stdio" | "http",
+                })
+              }
+              className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
+            >
+              <option value="stdio">STDIO</option>
+              <option value="http">STREAMABLE HTTP</option>
+            </select>
+          </label>
+        </div>
+
+        <label className="block text-sm">
+          <span>{t("描述")}</span>
+          <input
+            aria-label={t("扩展描述")}
+            value={draft.description}
+            onChange={(event) =>
+              setDraft({ ...draft, description: event.target.value })
+            }
+            placeholder={t("可选描述…")}
+            className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
+          />
+        </label>
+
+        {draft.transport === "stdio" ? (
+          <label className="block text-sm">
+            <span>{t("命令")}</span>
+            <input
+              aria-label={t("命令")}
+              value={draft.command}
+              onChange={(event) =>
+                setDraft({ ...draft, command: event.target.value })
+              }
+              placeholder={t("例如：npx -y @modelcontextprotocol/my-extension")}
+              className="mt-1 w-full rounded-md border border-input bg-background p-2 font-mono text-xs"
+            />
+          </label>
+        ) : (
+          <label className="block text-sm">
+            <span>{t("HTTP 地址")}</span>
+            <input
+              aria-label={t("HTTP 地址")}
+              value={draft.url}
+              onChange={(event) =>
+                setDraft({ ...draft, url: event.target.value })
+              }
+              placeholder="https://example.com/mcp"
+              className="mt-1 w-full rounded-md border border-input bg-background p-2 font-mono text-xs"
+            />
+          </label>
+        )}
+
+        <label className="block text-sm">
+          <span>{t("超时")}</span>
+          <input
+            aria-label={t("超时")}
+            value={draft.timeout}
+            onChange={(event) =>
+              setDraft({ ...draft, timeout: event.target.value })
+            }
+            inputMode="numeric"
+            className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
+          />
+        </label>
+
+        <div className="space-y-2 rounded-md border border-border p-3">
+          <p className="text-sm font-medium">
+            {draft.transport === "stdio" ? t("环境变量") : t("请求头")}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {t("添加键值对；填写名称和值后自动保存。")}
+          </p>
+          {draft.pairs.map((pair, index) => (
+            <div key={index} className="flex gap-2">
+              <input
+                aria-label={t("键 {index}", { index: index + 1 })}
+                value={pair.name}
+                onChange={(event) =>
+                  updatePair(index, { name: event.target.value })
+                }
+                placeholder={t("变量名")}
+                className="w-full rounded-md border border-input bg-background p-2 text-sm"
+              />
+              <input
+                aria-label={t("值 {index}", { index: index + 1 })}
+                value={pair.value}
+                onChange={(event) =>
+                  updatePair(index, { value: event.target.value })
+                }
+                placeholder={t("值")}
+                className="w-full rounded-md border border-input bg-background p-2 text-sm"
+              />
+              <button
+                type="button"
+                aria-label={t("删除键值对 {index}", { index: index + 1 })}
+                onClick={() => removePair(index)}
+                className="shrink-0 rounded-md border border-border px-2 text-muted-foreground hover:text-destructive"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            onClick={() =>
+              setDraft({
+                ...draft,
+                pairs: [...draft.pairs, { name: "", value: "" }],
+              })
+            }
+            className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm"
+          >
+            <Plus className="h-4 w-4" />
+            {t("添加")}
+          </button>
+        </div>
+
+        {error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        ) : null}
+
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setDraft(null);
+              setError(null);
+            }}
+            className="rounded-md border border-border px-4 py-1.5 text-sm"
+          >
+            {t("取消")}
+          </button>
+          <button
+            type="button"
+            onClick={() => void submitAdd()}
+            disabled={adding}
+            className="rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
+          >
+            {t("添加扩展")}
+          </button>
+        </div>
+      </div>
+    );
   }
 
   const officialEnabled = entries.filter(
@@ -168,16 +479,30 @@ export function ExtensionSettings() {
             {t("官方扩展只能启用或停用；自行添加的扩展可以移除。")}
           </p>
         </div>
-        <button
-          type="button"
-          aria-label={t("刷新扩展")}
-          title={t("刷新")}
-          onClick={() => void refresh()}
-          disabled={loading}
-          className="shrink-0 rounded-md border border-border p-1.5 text-muted-foreground hover:text-foreground disabled:opacity-50"
-        >
-          <RefreshCw className="h-4 w-4" />
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setDraft(emptyAddDraft());
+              setError(null);
+              setMessage(null);
+            }}
+            className="flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground"
+          >
+            <Plus className="h-4 w-4" />
+            {t("添加扩展")}
+          </button>
+          <button
+            type="button"
+            aria-label={t("刷新扩展")}
+            title={t("刷新")}
+            onClick={() => void refresh()}
+            disabled={loading}
+            className="rounded-md border border-border p-1.5 text-muted-foreground hover:text-foreground disabled:opacity-50"
+          >
+            <RefreshCw className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       {warnings.length > 0 ? (
