@@ -1,5 +1,7 @@
 import type { TranscriptItem } from "../acp/transcript";
+import { turnDiffs } from "../acp/turnDiff";
 import { Composer } from "./Composer";
+import { DiffView } from "./DiffView";
 import { MessageBubble } from "./MessageBubble";
 import { ToolCallCard } from "./ToolCallCard";
 
@@ -36,6 +38,7 @@ export function ChatPane({
   onSwitchToApprove,
 }: ChatPaneProps) {
   const degraded = degradationReason(items);
+  const turn = turnDiffs(items);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {degraded ? (
@@ -62,6 +65,18 @@ export function ChatPane({
           ),
         )}
       </div>
+      {turn.length ? (
+        <details className="mx-4 mb-2 rounded-md border border-border bg-card text-xs">
+          <summary className="cursor-pointer px-3 py-2 font-medium">
+            本轮改动 {turn.length} 个文件
+          </summary>
+          <div className="border-t border-border px-3 py-2">
+            {turn.map((diff) => (
+              <DiffView key={diff.path} {...diff} />
+            ))}
+          </div>
+        </details>
+      ) : null}
       <Composer streaming={streaming} onSend={onSend} onCancel={onCancel} />
     </div>
   );

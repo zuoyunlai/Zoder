@@ -69,6 +69,30 @@ describe("ChatPane", () => {
     expect(onCancel).toHaveBeenCalled();
   });
 
+  it("summarizes this turn's file changes", () => {
+    render(
+      <ChatPane
+        items={[
+          { kind: "user", id: "1", text: "改文件" },
+          {
+            kind: "tool",
+            id: "2",
+            toolCallId: "t1",
+            title: "edit",
+            status: "completed",
+            diffs: [{ path: "src/a.ts", oldText: "one", newText: "two" }],
+          },
+        ]}
+        streaming={false}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    expect(screen.getByText("本轮改动 1 个文件")).toBeInTheDocument();
+    expect(screen.getAllByText("src/a.ts")).toHaveLength(2);
+  });
+
   it("shows the degradation reason after a parse failure", () => {
     render(
       <ChatPane

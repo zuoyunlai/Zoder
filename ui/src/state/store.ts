@@ -264,7 +264,13 @@ function createState(
         const conn = await ensureConnection();
         await conn.initialize();
         await loadSessions(conn);
-        set({ status: "ready" });
+        const currentId = get().currentId;
+        if (currentId) {
+          await get().openSession(currentId);
+        }
+        if (get().status !== "error") {
+          set({ status: "ready" });
+        }
       } catch (error) {
         set({ status: "error", error: errorMessage(error) });
       }

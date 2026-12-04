@@ -30,6 +30,18 @@ powershell -File scripts/build-goose.ps1 -SkipBuild -SkipCopy
 
 补丁必须保持上游 Apache-2.0 许可与版权声明；不要引入与发行版品牌相关的内容。
 
+## 0008 待审批请求重放
+
+`0008-pending-approval-replay.patch` 处理 ACP 客户端断线时的工具审批：
+
+- 之前：客户端在审批期间断开，审批请求发送失败会按 `Cancel` 提交，会话中的待审批
+  记录被当作已拒绝，重连后无法继续。
+- 现在：发送失败只记录日志并保留待审批请求；客户端重连后 `session/load` 会重新发送
+  待审批请求，用户作答后原轮次继续。若无人重连，请求保留在会话中，下次打开会话时
+  再次展示。
+
+桌面端 `init` 在重连后会重新加载当前会话，以接收重放的审批请求。
+
 ## 0007 Provider 可靠性与降级
 
 `0007-provider-reliability.patch` 让声明式（OpenAI 兼容）provider 支持可靠性参数：

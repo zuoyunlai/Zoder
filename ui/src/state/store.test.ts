@@ -8,6 +8,7 @@ import type { AcpConnection } from "../acp/connection";
 import { createAppStore } from "./store";
 
 class FakeConnection implements AcpConnection {
+  loads = 0;
   private updateHandler = (_notification: SessionNotification) => {};
   private replay: SessionUpdate[] = [
     {
@@ -45,6 +46,7 @@ class FakeConnection implements AcpConnection {
   }
 
   async loadSession() {
+    this.loads += 1;
     for (const update of this.replay) {
       this.updateHandler({ sessionId: "s2", update });
     }
@@ -71,8 +73,8 @@ class FakeConnection implements AcpConnection {
   close() {}
 }
 
-function makeStore() {
-  return createAppStore(async () => new FakeConnection(), {
+function makeStore(connection: FakeConnection = new FakeConnection()) {
+  return createAppStore(async () => connection, {
     acpUrl: "ws://127.0.0.1:1/acp",
     token: "token",
     cwd: "C:\\",
@@ -107,6 +109,21 @@ describe("app store sessions", () => {
 
     await store.getState().openSession("s2");
     expect(store.getState().items).toHaveLength(2);
+  });
+
+  it("reloads the current session on reconnect so pending approvals are replayed", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    expect(connection.loads).toBe(1);
+
+    await store.getState().init();
+
+    expect(connection.loads).toBe(2);
+    expect(store.getState().currentId).toBe("s2");
+    expect(store.getState().items).toHaveLength(2);
+    expect(store.getState().status).toBe("ready");
   });
 
   it("creates a new session and makes it current", async () => {

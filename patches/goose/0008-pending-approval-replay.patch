@@ -1,0 +1,94 @@
+diff --git a/crates/goose/src/acp/server.rs b/crates/goose/src/acp/server.rs
+index 8f630cb..0d49452 100644
+--- a/crates/goose/src/acp/server.rs
++++ b/crates/goose/src/acp/server.rs
+@@ -50,7 +50,8 @@ use agent_client_protocol::schema::v1::{
+     ListSessionsRequest, ListSessionsResponse, LoadSessionRequest, LoadSessionResponse,
+     McpCapabilities, McpServer, Meta, NewSessionRequest, NewSessionResponse, PermissionOption,
+     PermissionOptionKind, PromptCapabilities, PromptRequest, PromptResponse,
+-    RequestPermissionOutcome, RequestPermissionRequest, ResourceLink, SessionCapabilities,
++    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse, ResourceLink,
++    SessionCapabilities,
+     SessionCloseCapabilities, SessionConfigOption, SessionDeleteCapabilities, SessionId,
+     SessionInfoUpdate, SessionListCapabilities, SessionNotification, SessionUpdate,
+     SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
+@@ -1579,12 +1580,9 @@ impl AcpConnection {
+ 
+         cx.send_request(permission_request)
+             .on_receiving_result(move |result| async move {
+-                let permission = match result {
+-                    Ok(response) => outcome_to_confirmation(&response.outcome).permission,
+-                    Err(e) => {
+-                        error!(error = ?e, "permission request failed");
+-                        Permission::Cancel
+-                    }
++                let Some(permission) = permission_from_result(result, &target, &request_id)
++                else {
++                    return Ok(());
+                 };
+ 
+                 if let Err(error) = services
+@@ -1624,6 +1622,25 @@ fn extract_client_supports_recipe_param_requests(
+         .unwrap_or(false)
+ }
+ 
++fn permission_from_result(
++    result: Result<RequestPermissionResponse, agent_client_protocol::Error>,
++    target: &SessionTarget,
++    request_id: &str,
++) -> Option<Permission> {
++    match result {
++        Ok(response) => Some(outcome_to_confirmation(&response.outcome).permission),
++        Err(error) => {
++            warn!(
++                ?error,
++                session_id = %target.session_id,
++                request_id = %request_id,
++                "client disconnected before answering the permission request; leaving it pending for replay"
++            );
++            None
++        }
++    }
++}
++
+ fn outcome_to_confirmation(outcome: &RequestPermissionOutcome) -> PermissionConfirmation {
+     PermissionConfirmation {
+         principal_type: PrincipalType::Tool,
+@@ -3477,6 +3494,37 @@ print(\"hello, world\")
+         assert_eq!(outcome_to_confirmation(&input), expected);
+     }
+ 
++    #[test]
++    fn disconnected_permission_request_is_left_pending() {
++        let target = SessionTarget {
++            session_id: "session-1".to_string(),
++            cancel_token: None,
++        };
++
++        let permission = permission_from_result(
++            Err(agent_client_protocol::Error::internal_error()),
++            &target,
++            "request-1",
++        );
++
++        assert!(permission.is_none());
++    }
++
++    #[test]
++    fn answered_permission_request_maps_to_permission() {
++        let target = SessionTarget {
++            session_id: "session-1".to_string(),
++            cancel_token: None,
++        };
++        let response = RequestPermissionResponse::new(RequestPermissionOutcome::Selected(
++            SelectedPermissionOutcome::new(PermissionOptionId::from("allow_once".to_string())),
++        ));
++
++        let permission = permission_from_result(Ok(response), &target, "request-1");
++
++        assert_eq!(permission, Some(Permission::AllowOnce));
++    }
++
+     #[test]
+     fn test_credits_exhausted_system_notification_maps_to_prompt_error() {
+         let content = MessageContent::SystemNotification(SystemNotificationContent {
