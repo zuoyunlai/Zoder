@@ -24,6 +24,8 @@ function renderList(overrides: Partial<ComponentProps<typeof SessionList>> = {})
     onRename: () => {},
     onDelete: () => {},
     onExport: () => {},
+    onArchive: () => {},
+    onUnarchive: () => {},
     onNewProject: () => {},
     ...overrides,
   };
@@ -103,6 +105,33 @@ describe("SessionList", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "删除 Alpha" }));
     expect(onDelete).toHaveBeenCalledWith(sessions[0]);
+  });
+
+  it("archives a session from its row", () => {
+    const onArchive = vi.fn();
+    renderList({ onArchive });
+
+    fireEvent.click(screen.getByRole("button", { name: "归档 Alpha" }));
+
+    expect(onArchive).toHaveBeenCalledWith(sessions[0]);
+  });
+
+  it("lists archived sessions separately and restores them", () => {
+    const archived = {
+      ...sessions[0],
+      _meta: { archivedAt: "2026-12-04T00:00:00Z" },
+    } as SessionInfo;
+    const onUnarchive = vi.fn();
+    renderList({ sessions: [archived, sessions[1]], onUnarchive });
+
+    expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
+    expect(screen.getByText("Beta")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /已归档/ }));
+    expect(screen.getByText("Alpha")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "恢复 Alpha" }));
+    expect(onUnarchive).toHaveBeenCalledWith(archived);
   });
 
   it("shows an empty state without projects", () => {

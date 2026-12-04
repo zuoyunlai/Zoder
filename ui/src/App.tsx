@@ -112,6 +112,8 @@ export default function App() {
   const openSession = useAppStore((state) => state.openSession);
   const renameSession = useAppStore((state) => state.renameSession);
   const deleteSession = useAppStore((state) => state.deleteSession);
+  const archiveSession = useAppStore((state) => state.archiveSession);
+  const unarchiveSession = useAppStore((state) => state.unarchiveSession);
   const exportSession = useAppStore((state) => state.exportSession);
   const setWorkspace = useAppStore((state) => state.setWorkspace);
   const send = useAppStore((state) => state.send);
@@ -354,6 +356,8 @@ export default function App() {
         onRename={(session) => setRenameTarget(session)}
         onDelete={(session) => void confirmDelete(session)}
         onExport={(session) => void handleExport(session)}
+        onArchive={(session) => void archiveSession(session.sessionId)}
+        onUnarchive={(session) => void unarchiveSession(session.sessionId)}
         onNewProject={() => setNewProjectOpen(true)}
         canCreateProject={isTauri()}
       />

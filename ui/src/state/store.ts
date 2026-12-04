@@ -50,6 +50,8 @@ export interface AppState {
   openSession(id: string): Promise<void>;
   renameSession(id: string, title: string): Promise<void>;
   deleteSession(id: string): Promise<void>;
+  archiveSession(id: string): Promise<void>;
+  unarchiveSession(id: string): Promise<void>;
   exportSession(id: string, format: "markdown" | "json"): Promise<string>;
   setWorkspace(path: string): Promise<void>;
   send(text: string): Promise<void>;
@@ -402,6 +404,36 @@ function createState(
         if (removingCurrent) {
           set({ currentId: null, items: [], usage: null });
         }
+      } catch (error) {
+        set({ error: errorMessage(error) });
+      }
+    },
+
+    async archiveSession(id) {
+      try {
+        const conn = await ensureConnection();
+        if (!conn.archiveSession) {
+          throw new Error("当前后端不支持归档会话");
+        }
+        await conn.archiveSession(id);
+        const archivingCurrent = get().currentId === id;
+        await loadSessions(conn);
+        if (archivingCurrent) {
+          set({ currentId: null, items: [], usage: null });
+        }
+      } catch (error) {
+        set({ error: errorMessage(error) });
+      }
+    },
+
+    async unarchiveSession(id) {
+      try {
+        const conn = await ensureConnection();
+        if (!conn.unarchiveSession) {
+          throw new Error("当前后端不支持恢复会话");
+        }
+        await conn.unarchiveSession(id);
+        await loadSessions(conn);
       } catch (error) {
         set({ error: errorMessage(error) });
       }

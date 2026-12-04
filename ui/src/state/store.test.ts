@@ -9,6 +9,7 @@ import { createAppStore } from "./store";
 
 class FakeConnection implements AcpConnection {
   loads = 0;
+  archived: string[] = [];
   createdServers: unknown[] = [];
   private updateHandler = (_notification: SessionNotification) => {};
   private customHandler = (_params: unknown) => {};
@@ -61,6 +62,10 @@ class FakeConnection implements AcpConnection {
   }
 
   async cancel() {}
+  async archiveSession(sessionId: string) {
+    this.archived.push(sessionId);
+  }
+  async unarchiveSession() {}
   async setMode() {
     return {};
   }
@@ -118,6 +123,19 @@ describe("app store sessions", () => {
 
     await store.getState().openSession("s2");
     expect(store.getState().items).toHaveLength(2);
+  });
+
+  it("archives the current session and clears it from view", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    await store.getState().archiveSession("s2");
+
+    expect(connection.archived).toEqual(["s2"]);
+    expect(store.getState().currentId).toBeNull();
+    expect(store.getState().items).toHaveLength(0);
   });
 
   it("reloads the current session on reconnect so pending approvals are replayed", async () => {

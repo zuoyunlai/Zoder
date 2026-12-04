@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import {
+  Archive,
+  ArchiveRestore,
   ChevronRight,
   Download,
   Folder,
@@ -25,6 +27,8 @@ export interface SessionListProps {
   onRename: (session: SessionInfo) => void;
   onDelete: (session: SessionInfo) => void;
   onExport: (session: SessionInfo) => void;
+  onArchive: (session: SessionInfo) => void;
+  onUnarchive: (session: SessionInfo) => void;
   onNewProject: () => void;
   canCreateProject?: boolean;
 }
@@ -50,6 +54,11 @@ function formatTime(value?: string | null): string {
   });
 }
 
+function isArchived(session: SessionInfo): boolean {
+  const value = session._meta?.archivedAt;
+  return typeof value === "string" && value.length > 0;
+}
+
 export function SessionList({
   projects,
   sessions,
@@ -60,19 +69,28 @@ export function SessionList({
   onRename,
   onDelete,
   onExport,
+  onArchive,
+  onUnarchive,
   onNewProject,
   canCreateProject = true,
 }: SessionListProps) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [archivedOpen, setArchivedOpen] = useState(false);
   const [search, setSearch] = useState("");
   const normalizedActive = normalizeWorkspacePath(activePath);
   const query = search.trim().toLowerCase();
   const matches = (text: string) => text.toLowerCase().includes(query);
+  const activeSessions = sessions.filter((session) => !isArchived(session));
+  const archivedSessions = sessions.filter(
+    (session) =>
+      isArchived(session) &&
+      (!query || matches(session.title ?? session.sessionId)),
+  );
 
   const groups: SessionGroup[] = projects.map((project) => {
     const projectMatches = query.length > 0 && matches(project.name);
     const path = normalizeWorkspacePath(project.path);
-    const projectSessions = sessions.filter(
+    const projectSessions = activeSessions.filter(
       (session) =>
         normalizeWorkspacePath(session.cwd) === path &&
         (projectMatches ||
@@ -92,7 +110,7 @@ export function SessionList({
     groups.map((group) => [group.path, group]),
   );
   const extra: SessionGroup[] = [];
-  for (const session of sessions) {
+  for (const session of activeSessions) {
     const path = normalizeWorkspacePath(session.cwd);
     if (byPath.has(path)) continue;
     if (query && !matches(session.title ?? session.sessionId)) continue;
@@ -269,6 +287,15 @@ export function SessionList({
                               </button>
                               <button
                                 type="button"
+                                aria-label={`归档 ${title}`}
+                                title="归档"
+                                onClick={() => onArchive(session)}
+                                className="rounded p-1 text-muted-foreground hover:text-foreground"
+                              >
+                                <Archive className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
                                 aria-label={`删除 ${title}`}
                                 title="删除"
                                 onClick={() => onDelete(session)}
@@ -287,6 +314,76 @@ export function SessionList({
             </li>
           );
         })}
+        {archivedSessions.length > 0 ? (
+          <li className="mb-2 mt-2 border-t border-border pt-2">
+            <button
+              type="button"
+              onClick={() => setArchivedOpen((previous) => !previous)}
+              aria-expanded={archivedOpen}
+              className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-sm font-medium"
+            >
+              <ChevronRight
+                className={`h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform ${
+                  archivedOpen ? "rotate-90" : ""
+                }`}
+              />
+              <Archive className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <span className="truncate">已归档</span>
+              <span className="shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground">
+                {archivedSessions.length}
+              </span>
+            </button>
+            {archivedOpen ? (
+              <ul className="mt-1">
+                {archivedSessions.map((session) => {
+                  const title = session.title ?? session.sessionId;
+                  const time = formatTime(session.updatedAt);
+                  return (
+                    <li key={session.sessionId} className="mb-1">
+                      <div className="ml-2 flex items-center rounded-md hover:bg-muted">
+                        <button
+                          type="button"
+                          onClick={() => onOpen(session)}
+                          className="flex min-w-0 flex-1 items-center gap-1.5 px-3 py-1.5 text-left text-sm"
+                        >
+                          <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                          <span className="min-w-0">
+                            <span className="block truncate">{title}</span>
+                            {time ? (
+                              <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                                {time}
+                              </span>
+                            ) : null}
+                          </span>
+                        </button>
+                        <span className="flex shrink-0 items-center gap-1 pr-2">
+                          <button
+                            type="button"
+                            aria-label={`恢复 ${title}`}
+                            title="恢复"
+                            onClick={() => onUnarchive(session)}
+                            className="rounded p-1 text-muted-foreground hover:text-foreground"
+                          >
+                            <ArchiveRestore className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`删除 ${title}`}
+                            title="删除"
+                            onClick={() => onDelete(session)}
+                            className="rounded p-1 text-muted-foreground hover:text-destructive"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </span>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+          </li>
+        ) : null}
       </ul>
     </div>
   );

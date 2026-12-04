@@ -35,6 +35,8 @@ export interface AcpConnection {
     value: string,
   ): Promise<SetSessionConfigOptionResponse>;
   deleteSession?: (sessionId: string) => Promise<unknown>;
+  archiveSession?: (sessionId: string) => Promise<unknown>;
+  unarchiveSession?: (sessionId: string) => Promise<unknown>;
   renameSession?: (sessionId: string, title: string) => Promise<unknown>;
   exportSession?: (
     sessionId: string,
@@ -149,6 +151,10 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     setConfigOption: (sessionId, configId, value) =>
       conn.setSessionConfigOption({ sessionId, configId, value }),
     deleteSession: (sessionId) => conn.deleteSession({ sessionId }),
+    archiveSession: (sessionId) =>
+      conn.request("_goose/unstable/session/archive", { sessionId }),
+    unarchiveSession: (sessionId) =>
+      conn.request("_goose/unstable/session/unarchive", { sessionId }),
     renameSession: (sessionId, title) =>
       conn.request("_goose/unstable/session/rename", { sessionId, title }),
     exportSession: async (sessionId, format) => {
