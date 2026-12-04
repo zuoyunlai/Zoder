@@ -21,13 +21,20 @@ pub fn ensure_readable(
     goose_bin: &Path,
     home: &Path,
 ) -> io::Result<SessionDbOutcome> {
+    ensure_readable_with(db_path, || verify_sessions(goose_bin, home))
+}
+
+fn ensure_readable_with<F>(db_path: &Path, verify: F) -> io::Result<SessionDbOutcome>
+where
+    F: FnOnce() -> Result<(), String>,
+{
     let existed = db_path.exists();
     let backup = repair_truncated(db_path)?;
     if !existed || !db_path.exists() {
         return Ok(SessionDbOutcome::Untouched);
     }
 
-    match verify_sessions(goose_bin, home) {
+    match verify() {
         Ok(()) => Ok(match backup {
             Some(backup) => SessionDbOutcome::Repaired { backup },
             None => SessionDbOutcome::Untouched,
@@ -236,5 +243,60 @@ mod tests {
     fn detects_malformed_messages() {
         assert!(is_malformed("Error: database disk image is malformed"));
         assert!(!is_malformed("No sessions found"));
+    }
+
+    #[test]
+    fn quarantines_when_verification_reports_malformed() {
+        let dir = temp_dir("fallback-malformed");
+        let db = dir.join("sessions.db");
+        fs::write(&db, fake_db(145, 25)).unwrap();
+
+        let outcome =
+            ensure_readable_with(&db, || Err("database disk image is malformed".to_string()))
+                .unwrap();
+
+        assert!(matches!(outcome, SessionDbOutcome::Quarantined { .. }));
+        assert!(!db.exists());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn keeps_repair_when_verification_succeeds() {
+        let dir = temp_dir("fallback-ok");
+        let db = dir.join("sessions.db");
+        fs::write(&db, fake_db(145, 25)).unwrap();
+
+        let outcome = ensure_readable_with(&db, || Ok(())).unwrap();
+
+        assert!(matches!(outcome, SessionDbOutcome::Repaired { .. }));
+        assert!(db.exists());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn does_not_quarantine_on_unrelated_verification_error() {
+        let dir = temp_dir("fallback-other");
+        let db = dir.join("sessions.db");
+        fs::write(&db, fake_db(145, 25)).unwrap();
+
+        let outcome =
+            ensure_readable_with(&db, || Err("goose binary missing".to_string())).unwrap();
+
+        assert!(matches!(outcome, SessionDbOutcome::Repaired { .. }));
+        assert!(db.exists());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn quarantines_a_malformed_database_with_a_valid_header() {
+        let dir = temp_dir("fallback-valid-header");
+        let db = dir.join("sessions.db");
+        fs::write(&db, fake_db(25, 25)).unwrap();
+
+        let outcome = ensure_readable_with(&db, || Err("malformed".to_string())).unwrap();
+
+        assert!(matches!(outcome, SessionDbOutcome::Quarantined { .. }));
+        assert!(!db.exists());
+        fs::remove_dir_all(dir).ok();
     }
 }
