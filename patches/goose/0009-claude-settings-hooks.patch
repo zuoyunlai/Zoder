@@ -1,5 +1,124 @@
+diff --git a/crates/goose/src/agents/session_hooks.rs b/crates/goose/src/agents/session_hooks.rs
+index 90ed2e3..cb17e4d 100644
+--- a/crates/goose/src/agents/session_hooks.rs
++++ b/crates/goose/src/agents/session_hooks.rs
+@@ -37,10 +37,14 @@ impl StateMachineServices {
+     /// Emit a lifecycle hook event with no extra context. Useful for events
+     /// that have no matcher (e.g. `SessionStart`, `SessionEnd`).
+     pub async fn emit_hook(&self, event: HookEvent, session_id: &str) {
+-        if !self.hook_manager.has_hooks(event) {
++        let manager = match self.session_manager.get_session(session_id, false).await {
++            Ok(session) => self.hook_manager.for_project(&session.working_dir),
++            Err(_) => self.hook_manager.clone(),
++        };
++        if !manager.has_hooks(event) {
+             return;
+         }
+-        self.hook_manager
++        manager
+             .emit(event, HookContext::new(event, session_id))
+             .await;
+     }
+@@ -49,11 +53,12 @@ impl StateMachineServices {
+     /// banners, which the client shows before the first prompt.
+     pub async fn emit_session_start(&self, session_id: &str) -> Result<Vec<String>> {
+         let event = HookEvent::SessionStart;
+-        if !self.hook_manager.has_hooks(event) {
++        let session = self.session_manager.get_session(session_id, false).await?;
++        let manager = self.hook_manager.for_project(&session.working_dir);
++        if !manager.has_hooks(event) {
+             return Ok(Vec::new());
+         }
+-        let banners = self
+-            .hook_manager
++        let banners = manager
+             .emit_collecting_banners(event, HookContext::new(event, session_id))
+             .await;
+         self.session_manager
+@@ -63,12 +68,13 @@ impl StateMachineServices {
+     }
+ 
+     pub(crate) async fn emit_hooks_for_saved_prompt(&self, session_id: &str) -> Result<()> {
+-        if !self.hook_manager.has_hooks(HookEvent::SessionStart)
+-            && !self.hook_manager.has_hooks(HookEvent::UserPromptSubmit)
++        let session = self.session_manager.get_session(session_id, true).await?;
++        let manager = self.hook_manager.for_project(&session.working_dir);
++        if !manager.has_hooks(HookEvent::SessionStart)
++            && !manager.has_hooks(HookEvent::UserPromptSubmit)
+         {
+             return Ok(());
+         }
+-        let session = self.session_manager.get_session(session_id, true).await?;
+         let Some((prompt, earlier)) = session
+             .conversation
+             .as_ref()
+@@ -83,7 +89,7 @@ impl StateMachineServices {
+             is_session_start_message(message)
+                 || (is_user_prompt(message) && message.is_user_visible())
+         }) {
+-            self.hook_manager
++            manager
+                 .emit(
+                     HookEvent::SessionStart,
+                     HookContext::new(HookEvent::SessionStart, session_id)
+@@ -100,7 +106,8 @@ impl StateMachineServices {
+         if prompt.is_empty() {
+             return;
+         }
+-        self.hook_manager
++        let manager = self.hook_manager.for_project(&session.working_dir);
++        manager
+             .emit(
+                 HookEvent::UserPromptSubmit,
+                 HookContext::new(HookEvent::UserPromptSubmit, &session.id)
+diff --git a/crates/goose/src/agents/state_machine/ops_stop_hook.rs b/crates/goose/src/agents/state_machine/ops_stop_hook.rs
+index 53e8a8d..b740cce 100644
+--- a/crates/goose/src/agents/state_machine/ops_stop_hook.rs
++++ b/crates/goose/src/agents/state_machine/ops_stop_hook.rs
+@@ -87,11 +87,8 @@ impl Operation<Session, GooseEffect> for StopHookOperation {
+         let context = HookContext::new(HookEvent::Stop, &session.id)
+             .with_last_assistant_message(trailing_assistant_text(conversation.messages()))
+             .with_working_dir(session.working_dir.to_string_lossy().into_owned());
+-        let (reason, plugin) = match self
+-            .hook_manager
+-            .emit_blocking(HookEvent::Stop, context)
+-            .await
+-        {
++        let hook_manager = self.hook_manager.for_project(&session.working_dir);
++        let (reason, plugin) = match hook_manager.emit_blocking(HookEvent::Stop, context).await {
+             HookDecision::Allow => return yielded(),
+             HookDecision::Deny { reason, plugin } => (reason, plugin),
+         };
+diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
+index a61e368..79205cf 100644
+--- a/crates/goose/src/agents/state_machine/tool_hooks.rs
++++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
+@@ -112,6 +112,7 @@ async fn check_pre_tool_hooks(
+     working_dir: &Path,
+     request: &ToolRequest,
+ ) -> Option<HookDenial> {
++    let hook_manager = &hook_manager.for_project(working_dir);
+     let tool_call = request.tool_call.as_ref().ok()?;
+     let tool_input = tool_call
+         .arguments
+@@ -295,6 +296,7 @@ async fn emit_post_tool_use(
+     tool_input: Option<&serde_json::Value>,
+     result: &std::result::Result<CallToolResult, ErrorData>,
+ ) -> HookEvent {
++    let hook_manager = &hook_manager.for_project(Path::new(working_dir));
+     let event = match result {
+         Ok(result) if result.is_error != Some(true) => HookEvent::PostToolUse,
+         _ => HookEvent::PostToolUseFailure,
+@@ -346,6 +348,7 @@ async fn emit_with_matcher(
+     tool_name: &str,
+     tool_input: Option<serde_json::Value>,
+ ) {
++    let hook_manager = &hook_manager.for_project(working_dir);
+     if !hook_manager.has_hooks(event) {
+         return;
+     }
 diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
-index 08ac9bf..76f9d11 100644
+index 08ac9bf..393843d 100644
 --- a/crates/goose/src/hooks/mod.rs
 +++ b/crates/goose/src/hooks/mod.rs
 @@ -194,6 +194,7 @@ enum OnFailure {
@@ -10,7 +129,7 @@ index 08ac9bf..76f9d11 100644
      matcher: Option<Regex>,
      actions: Vec<LoadedAction>,
  }
-@@ -420,10 +421,26 @@ pub struct HookManager {
+@@ -420,10 +421,44 @@ pub struct HookManager {
  }
  
  impl HookManager {
@@ -36,10 +155,28 @@ index 08ac9bf..76f9d11 100644
 +        }
 +
 +        manager
++    }
++
++    /// Adds hooks from the session project's `.claude` settings. The base
++    /// manager is built from the sidecar's start directory, which is not the
++    /// working directory of every session.
++    pub fn for_project(&self, project_dir: &Path) -> HookManager {
++        let project_rules = load_project_claude_hooks(project_dir);
++        if project_rules.is_empty() {
++            return self.clone();
++        }
++
++        let mut rules = (*self.rules).clone();
++        for (event, loaded) in project_rules {
++            rules.entry(event).or_default().extend(loaded);
++        }
++        HookManager {
++            rules: Arc::new(rules),
++        }
      }
  
      #[cfg(test)]
-@@ -492,9 +509,15 @@ impl HookManager {
+@@ -492,9 +527,15 @@ impl HookManager {
              "error.type" = tracing::field::Empty,
              session.id = %session_id,
          );
@@ -58,7 +195,7 @@ index 08ac9bf..76f9d11 100644
          match &result {
              Ok(run) if !run.output.status.success() => {
                  span.record("error.type", "hook_exit");
-@@ -648,7 +671,15 @@ impl HookManager {
+@@ -648,7 +689,15 @@ impl HookManager {
                      command = %command,
                      "Running plugin hook (banner-collecting)",
                  );
@@ -75,7 +212,7 @@ index 08ac9bf..76f9d11 100644
                      Ok(run) if run.output.status.success() => {
                          let stdout = String::from_utf8_lossy(&run.output.stdout);
                          if let Some(banner) = extract_banner(stdout.trim()) {
-@@ -953,6 +984,142 @@ fn load_hooks_file(
+@@ -953,6 +1002,156 @@ fn load_hooks_file(
      path: &Path,
      plugin_name: &str,
      plugin_root: &Path,
@@ -93,11 +230,11 @@ index 08ac9bf..76f9d11 100644
 +const CLAUDE_HOOK_TIMEOUT_SECS: u64 = 600;
 +
 +const CLAUDE_TOOL_ALIASES: &[(&str, &str)] = &[
-+    ("Bash", "developer__shell"),
-+    ("Edit", "developer__edit"),
-+    ("Write", "developer__write"),
-+    ("Glob", "developer__tree"),
-+    ("Grep", "developer__tree"),
++    ("Bash", "developer__shell|shell"),
++    ("Edit", "developer__edit|edit"),
++    ("Write", "developer__write|write"),
++    ("Glob", "developer__tree|tree"),
++    ("Grep", "developer__tree|tree"),
 +];
 +
 +fn claude_tool_alias(name: &str) -> Option<&'static str> {
@@ -158,6 +295,19 @@ index 08ac9bf..76f9d11 100644
 +    }
 +}
 +
++fn claude_project_settings_paths(root: &Path) -> Vec<(PathBuf, PathBuf)> {
++    vec![
++        (
++            root.join(".claude").join("settings.json"),
++            root.to_path_buf(),
++        ),
++        (
++            root.join(".claude").join("settings.local.json"),
++            root.to_path_buf(),
++        ),
++    ]
++}
++
 +fn claude_settings_paths(project_root: Option<&Path>) -> Vec<(PathBuf, PathBuf)> {
 +    let mut paths = Vec::new();
 +    // Unit tests must not pick up the developer's real Claude settings.
@@ -169,21 +319,22 @@ index 08ac9bf..76f9d11 100644
 +        }
 +    }
 +    if let Some(root) = project_root {
-+        paths.push((
-+            root.join(".claude").join("settings.json"),
-+            root.to_path_buf(),
-+        ));
-+        paths.push((
-+            root.join(".claude").join("settings.local.json"),
-+            root.to_path_buf(),
-+        ));
++        paths.extend(claude_project_settings_paths(root));
 +    }
 +    paths
 +}
 +
 +fn load_claude_hooks(project_root: Option<&Path>) -> HashMap<HookEvent, Vec<LoadedRule>> {
++    load_claude_hook_paths(claude_settings_paths(project_root))
++}
++
++fn load_project_claude_hooks(root: &Path) -> HashMap<HookEvent, Vec<LoadedRule>> {
++    load_claude_hook_paths(claude_project_settings_paths(root))
++}
++
++fn load_claude_hook_paths(paths: Vec<(PathBuf, PathBuf)>) -> HashMap<HookEvent, Vec<LoadedRule>> {
 +    let mut out: HashMap<HookEvent, Vec<LoadedRule>> = HashMap::new();
-+    for (path, project_dir) in claude_settings_paths(project_root) {
++    for (path, project_dir) in paths {
 +        if !path.is_file() {
 +            continue;
 +        }
@@ -218,7 +369,7 @@ index 08ac9bf..76f9d11 100644
  ) -> Result<HashMap<HookEvent, Vec<LoadedRule>>> {
      let text =
          std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-@@ -962,7 +1129,7 @@ fn load_hooks_file(
+@@ -962,7 +1161,7 @@ fn load_hooks_file(
      let mut out: HashMap<HookEvent, Vec<LoadedRule>> = HashMap::new();
      for (event_name, raw_payload) in parsed.hooks {
          let Some(event) = HookEvent::from_name(&event_name) else {
@@ -227,7 +378,7 @@ index 08ac9bf..76f9d11 100644
              continue;
          };
          let raw_rules: Vec<RawHookRule> = serde_json::from_value(raw_payload)
-@@ -971,7 +1138,7 @@ fn load_hooks_file(
+@@ -971,7 +1170,7 @@ fn load_hooks_file(
          for raw in raw_rules {
              let mut selected = Vec::new();
              for raw_action in raw.hooks {
@@ -236,7 +387,7 @@ index 08ac9bf..76f9d11 100644
                      continue;
                  }
                  let action: RawCommandAction = serde_json::from_value(raw_action)
-@@ -979,12 +1146,18 @@ fn load_hooks_file(
+@@ -979,12 +1178,18 @@ fn load_hooks_file(
                  selected.push(action);
              }
  
@@ -258,7 +409,7 @@ index 08ac9bf..76f9d11 100644
                              pattern,
                              error = %err,
                              "Invalid hook matcher regex; skipping rule",
-@@ -997,8 +1170,7 @@ fn load_hooks_file(
+@@ -997,8 +1202,7 @@ fn load_hooks_file(
  
              let mut actions = Vec::new();
              for action in selected {
@@ -268,7 +419,7 @@ index 08ac9bf..76f9d11 100644
                  let on_failure = if event == HookEvent::PreToolUse {
                      match action.on_failure {
                          None => OnFailure::Allow,
-@@ -1008,8 +1180,13 @@ fn load_hooks_file(
+@@ -1008,8 +1212,13 @@ fn load_hooks_file(
                  } else {
                      OnFailure::Allow
                  };
@@ -283,7 +434,7 @@ index 08ac9bf..76f9d11 100644
                      timeout,
                      on_failure,
                  });
-@@ -1020,8 +1197,9 @@ fn load_hooks_file(
+@@ -1020,8 +1229,9 @@ fn load_hooks_file(
              }
  
              out.entry(event).or_default().push(LoadedRule {
@@ -295,7 +446,7 @@ index 08ac9bf..76f9d11 100644
                  matcher,
                  actions,
              });
-@@ -1034,12 +1212,13 @@ fn load_hooks_file(
+@@ -1034,12 +1244,13 @@ fn load_hooks_file(
  async fn run_command_hook(
      raw_command: &str,
      plugin_root: &Path,
@@ -310,7 +461,7 @@ index 08ac9bf..76f9d11 100644
      )
      .await
      {
-@@ -1051,10 +1230,11 @@ async fn run_command_hook(
+@@ -1051,10 +1262,11 @@ async fn run_command_hook(
  async fn run_command_hook_inner(
      raw_command: &str,
      plugin_root: &Path,
@@ -323,7 +474,7 @@ index 08ac9bf..76f9d11 100644
      process
          .stdin(Stdio::piped())
          .stdout(Stdio::piped())
-@@ -1085,11 +1265,32 @@ async fn run_command_hook_inner(
+@@ -1085,11 +1297,32 @@ async fn run_command_hook_inner(
      })
  }
  
@@ -358,7 +509,7 @@ index 08ac9bf..76f9d11 100644
          }
      }
  
-@@ -1098,14 +1299,46 @@ async fn hook_command(command: &str, plugin_root: &Path) -> Command {
+@@ -1098,14 +1331,46 @@ async fn hook_command(command: &str, plugin_root: &Path) -> Command {
          .arg("-c")
          .arg(command)
          .env("PLUGIN_ROOT", plugin_root);
@@ -406,7 +557,7 @@ index 08ac9bf..76f9d11 100644
      process.arg("sh").arg("-c").arg(command);
      process
  }
-@@ -2034,6 +2267,7 @@ mod tests {
+@@ -2034,6 +2299,7 @@ mod tests {
          assert!(!mgr.has_hooks(HookEvent::PostToolUse));
      }
  
@@ -414,7 +565,7 @@ index 08ac9bf..76f9d11 100644
      #[tokio::test]
      async fn emit_runs_command_with_plugin_root_substitution() {
          let tmp = tempfile::tempdir().unwrap();
-@@ -2104,9 +2338,15 @@ mod tests {
+@@ -2104,9 +2370,15 @@ mod tests {
          );
          let _guard = env_lock::lock_env([("PATH", Some(sentinel.as_str()))]);
  
@@ -433,7 +584,7 @@ index 08ac9bf..76f9d11 100644
          assert_eq!(
              String::from_utf8_lossy(&hook.output.stdout).trim(),
              sentinel
-@@ -2132,8 +2372,8 @@ mod tests {
+@@ -2132,8 +2404,8 @@ mod tests {
          let tmp = tempfile::tempdir().unwrap();
          let marker = tmp.path().join("ran.txt");
          let hooks = format!(
@@ -444,7 +595,7 @@ index 08ac9bf..76f9d11 100644
          );
          let root = write_plugin(tmp.path(), "p", &hooks);
          let mgr = make_manager(vec![DiscoveredPlugin {
-@@ -2224,4 +2464,129 @@ mod tests {
+@@ -2224,4 +2496,147 @@ mod tests {
  
          assert!(banners.is_empty());
      }
@@ -474,6 +625,7 @@ index 08ac9bf..76f9d11 100644
 +        assert_eq!(rules.len(), 1);
 +        let matcher = rules[0].matcher.as_ref().expect("matcher");
 +        assert!(matcher.is_match("developer__shell"));
++        assert!(matcher.is_match("shell"));
 +        assert!(!matcher.is_match("developer__shell_extra"));
 +        assert!(!matcher.is_match("developer__edit"));
 +
@@ -482,6 +634,23 @@ index 08ac9bf..76f9d11 100644
 +        } = &rules[0].actions[0];
 +        assert!(command.contains(&hook_path(&project)));
 +        assert_eq!(*timeout, Duration::from_secs(CLAUDE_HOOK_TIMEOUT_SECS));
++    }
++
++    #[test]
++    fn for_project_adds_project_claude_hooks() {
++        let base = HookManager::from_plugins_for_test(vec![]);
++        let tmp = tempfile::tempdir().unwrap();
++        let project = tmp.path().canonicalize().unwrap();
++        write_claude_settings(
++            &project,
++            "settings.json",
++            r#"{"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo project"}]}]}}"#,
++        );
++
++        let manager = base.for_project(&project);
++
++        assert!(manager.has_hooks(HookEvent::PostToolUse));
++        assert!(!base.has_hooks(HookEvent::PostToolUse));
 +    }
 +
 +    #[test]

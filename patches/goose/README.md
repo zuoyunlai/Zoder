@@ -61,17 +61,20 @@ powershell -File scripts/test-goose-patches.ps1
 `0009-claude-settings-hooks.patch` 让 goose 同时加载 Claude Code 的 command hooks：
 
 - 来源：`~/.claude/settings.json`、`<workspace>/.claude/settings.json`、
-  `<workspace>/.claude/settings.local.json`，按顺序追加到插件 hooks 之后；
+  `<workspace>/.claude/settings.local.json`；项目级设置按会话工作目录加载，
+  不同工作区的会话互不影响；
 - 只支持 `type: "command"`；`http`/`mcp_tool`/`prompt`/`agent`、`if`、`async`
   等字段暂不支持，会被忽略；
 - 事件名与 goose 相同的（`PreToolUse`、`PostToolUse`、`UserPromptSubmit`、
   `SessionStart`、`SessionEnd`、`Stop` 等）生效，其余事件忽略；
 - 简单 matcher（字母数字、`_`、`-`、`|`、`,`）按 Claude 语义锚定为精确匹配，
-  并映射常用工具名：`Bash`→`developer__shell`、`Edit`/`Write`→
-  `developer__edit`/`developer__write`、`Glob`/`Grep`→`developer__tree`；
-  含正则元字符的 matcher 原样使用；
-- 命令中的 `${CLAUDE_PROJECT_DIR}` 在加载时替换为项目目录；command hooks 默认
-  超时 600s。
+  并映射常用工具名：`Bash`→`developer__shell`/`shell`、`Edit`/`Write`→
+  `developer__edit`/`edit`、`developer__write`/`write`、`Glob`/`Grep`→
+  `developer__tree`/`tree`；含正则元字符的 matcher 原样使用；
+- 命令中的 `${CLAUDE_PROJECT_DIR}`/`$CLAUDE_PROJECT_DIR` 在加载时替换为项目目录，
+  同时作为环境变量传给 hook；command hooks 默认超时 600s；
+- Windows 上没有 `sh` 时改用 PowerShell 执行，避免 GUI 启动的 sidecar 无法运行
+  hooks；传给 hook 的 Windows 路径会去掉 `\\?\` 前缀。
 
 桌面端同时把 `CLAUDE.md` 补进已有配置的 `CONTEXT_FILE_NAMES`，与 `AGENTS.md`
 一起加载；UI 通过 `_goose/unstable/session/update` 的 `status_message` 显示
