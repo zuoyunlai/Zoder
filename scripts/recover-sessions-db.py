@@ -10,6 +10,7 @@ and optionally installs it in place.
 Usage:
     python scripts/recover-sessions-db.py
     python scripts/recover-sessions-db.py --db <path> --apply
+    python scripts/recover-sessions-db.py --db <path> --quarantine
 """
 
 from __future__ import annotations
@@ -50,7 +51,15 @@ def page_size(data: bytes) -> int:
     return size
 
 
-def recover(db_path: Path, apply: bool) -> int:
+def quarantine_active(db_path: Path) -> None:
+    for suffix in ("", "-wal", "-shm"):
+        target = Path(str(db_path) + suffix)
+        if target.exists():
+            target.unlink()
+    print(f"quarantined:   {db_path}")
+
+
+def recover(db_path: Path, apply: bool, quarantine: bool) -> int:
     if not db_path.is_file():
         raise SystemExit(f"database not found: {db_path}")
 
@@ -85,7 +94,10 @@ def recover(db_path: Path, apply: bool) -> int:
         check = con.execute("pragma quick_check").fetchone()
         print(f"quick_check:   {check}")
         if not check or check[0] != "ok":
-            raise SystemExit("quick_check failed; not applying")
+            if quarantine:
+                quarantine_active(db_path)
+                return 0
+            raise SystemExit("quick_check failed; pass --quarantine to move it aside")
         sessions = con.execute("select count(*) from sessions").fetchone()[0]
         messages = con.execute("select count(*) from messages").fetchone()[0]
         print(f"sessions:      {sessions}")
@@ -94,7 +106,12 @@ def recover(db_path: Path, apply: bool) -> int:
         con.execute("VACUUM INTO ?", (str(recovered),))
         con.close()
     except sqlite3.DatabaseError as error:
-        raise SystemExit(f"recovery failed: {error}") from error
+        if quarantine:
+            quarantine_active(db_path)
+            return 0
+        raise SystemExit(
+            f"recovery failed: {error}; pass --quarantine to move it aside"
+        ) from error
 
     verify = sqlite3.connect(recovered)
     integrity = verify.execute("pragma integrity_check").fetchone()
@@ -126,9 +143,14 @@ def main() -> int:
         action="store_true",
         help="replace the active database after a successful recovery",
     )
+    parser.add_argument(
+        "--quarantine",
+        action="store_true",
+        help="back up and move the active database aside if recovery fails",
+    )
     args = parser.parse_args()
     db_path = args.db or default_db_path()
-    return recover(db_path, args.apply)
+    return recover(db_path, args.apply, args.quarantine)
 
 
 if __name__ == "__main__":
