@@ -112,6 +112,7 @@ const EN: Record<string, string> = {
   "文件内容": "File content",
   "仅显示前 500 行": "Only the first 500 lines are shown",
   "共 {count} 行": "{count} lines",
+  "{count} 行": "{count} lines",
   "显示全部": "Show all",
   "收起": "Collapse",
   "文件过大，仅显示路径": "File is too large; only the path is shown",

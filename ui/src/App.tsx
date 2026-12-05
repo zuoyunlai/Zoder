@@ -263,6 +263,24 @@ export default function App() {
   }, [init]);
 
   useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.isComposing || event.altKey) return;
+      if (!(event.ctrlKey || event.metaKey)) return;
+      if (event.key === ",") {
+        event.preventDefault();
+        setSettingsOpen((open) => !open);
+        return;
+      }
+      if (!event.shiftKey && event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        void newSession();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [newSession]);
+
+  useEffect(() => {
     if (status !== "ready" && status !== "streaming") return;
     let cancelled = false;
     void listSlashCommands().then((commands) => {

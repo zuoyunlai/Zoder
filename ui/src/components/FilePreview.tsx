@@ -42,6 +42,13 @@ export function FilePreview({
     ? content
     : allLines.slice(0, MAX_PREVIEW_LINES).join("\n");
   const clipped = allLines.length > MAX_PREVIEW_LINES;
+  const bytes = new TextEncoder().encode(content).length;
+  const sizeLabel =
+    bytes >= 1024 * 1024
+      ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+      : bytes >= 1024
+        ? `${(bytes / 1024).toFixed(1)} KB`
+        : `${bytes} B`;
 
   function startEditing() {
     setDraft(content);
@@ -78,8 +85,13 @@ export function FilePreview({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2 text-sm">
-        <span className="truncate" title={path}>
-          {path}
+        <span className="min-w-0">
+          <span className="block truncate" title={path}>
+            {path}
+          </span>
+          <span className="block text-[11px] text-muted-foreground">
+            {t("{count} 行", { count: allLines.length })} · {sizeLabel}
+          </span>
         </span>
         <div className="flex shrink-0 items-center gap-1">
           {editing ? (

@@ -2,9 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
+  FileCode,
+  FileCog,
+  FileJson,
   FileText,
   Folder,
   FolderOpen,
+  Image,
   RefreshCw,
 } from "lucide-react";
 import type { DirEntry } from "../workspace";
@@ -118,7 +122,50 @@ export function WorkspaceTree({
     if (open) void load(relative);
   }
 
+  function fileIcon(name: string) {
+    const ext = name.split(".").pop()?.toLowerCase() ?? "";
+    if (
+      [
+        "ts",
+        "tsx",
+        "js",
+        "jsx",
+        "mjs",
+        "cjs",
+        "rs",
+        "py",
+        "go",
+        "java",
+        "c",
+        "h",
+        "cpp",
+        "cs",
+        "rb",
+        "php",
+        "sh",
+        "ps1",
+        "css",
+        "html",
+        "vue",
+        "svelte",
+      ].includes(ext)
+    ) {
+      return { Icon: FileCode, className: "text-sky-600 dark:text-sky-400" };
+    }
+    if (ext === "json" || ext === "jsonc") {
+      return { Icon: FileJson, className: "text-amber-600 dark:text-amber-400" };
+    }
+    if (["png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "bmp"].includes(ext)) {
+      return { Icon: Image, className: "text-emerald-600 dark:text-emerald-400" };
+    }
+    if (["yaml", "yml", "toml", "ini", "env", "lock", "cfg", "conf"].includes(ext)) {
+      return { Icon: FileCog, className: "text-violet-600 dark:text-violet-400" };
+    }
+    return { Icon: FileText, className: "text-muted-foreground" };
+  }
+
   function renderFile(entry: DirEntry, depth: number) {
+    const { Icon, className } = fileIcon(entry.name);
     return (
       <button
         key={entry.path}
@@ -127,7 +174,7 @@ export function WorkspaceTree({
         className="flex w-full items-center gap-1.5 truncate rounded px-2 py-1 text-left text-muted-foreground hover:bg-muted hover:text-foreground"
         style={{ paddingLeft: depth * 12 + 8 }}
       >
-        <FileText className="h-3.5 w-3.5 shrink-0" />
+        <Icon className={`h-3.5 w-3.5 shrink-0 ${className}`} />
         <span className="truncate">{entry.name}</span>
       </button>
     );

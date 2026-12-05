@@ -88,6 +88,7 @@ describe("FilePreview", () => {
     );
 
     expect(screen.getByText("仅显示前 500 行")).toBeInTheDocument();
+    expect(screen.getAllByText(/600 行/).length).toBeGreaterThan(0);
     expect(screen.queryByText("line 600")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "显示全部" }));
