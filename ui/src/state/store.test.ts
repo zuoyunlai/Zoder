@@ -9,6 +9,7 @@ import { createAppStore } from "./store";
 
 class FakeConnection implements AcpConnection {
   loads = 0;
+  failLoads = false;
   prompts = 0;
   lastPrompt: unknown = null;
   archived: string[] = [];
@@ -56,6 +57,7 @@ class FakeConnection implements AcpConnection {
 
   async loadSession() {
     this.loads += 1;
+    if (this.failLoads) throw new Error("load failed");
     for (const update of this.replay) {
       this.updateHandler({ sessionId: "s2", update });
     }
@@ -86,13 +88,24 @@ class FakeConnection implements AcpConnection {
   onSessionUpdate(handler: (notification: SessionNotification) => void) {
     this.updateHandler = handler;
   }
+  emitUpdate(sessionId: string, update: SessionUpdate) {
+    this.updateHandler({ sessionId, update });
+  }
   onCustomNotification(handler: (params: unknown) => void) {
     this.customHandler = handler;
   }
   emitCustom(params: unknown) {
     this.customHandler(params);
   }
-  onPermissionRequest() {}
+  private permissionHandler:
+    | ((request: unknown) => Promise<unknown>)
+    | null = null;
+  onPermissionRequest(handler: (request: unknown) => Promise<unknown>) {
+    this.permissionHandler = handler;
+  }
+  requestPermission(request: unknown) {
+    return this.permissionHandler?.(request);
+  }
   private closedHandler = () => {};
   onClosed(handler: () => void) {
     this.closedHandler = handler;
@@ -162,6 +175,86 @@ describe("app store sessions", () => {
     await store.getState().moveSession("s2", "C:\\work\\two");
 
     expect(connection.movedTo).toBe("C:\\work\\two");
+  });
+
+  it("ignores notifications from sessions that are not visible", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s1");
+    const before = store.getState().items.length;
+
+    connection.emitUpdate("s2", {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "别的会话" },
+    });
+    expect(store.getState().items).toHaveLength(before);
+
+    connection.emitUpdate("s1", {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "当前会话" },
+    });
+    expect(store.getState().items.at(-1)).toMatchObject({
+      kind: "assistant",
+      text: "当前会话",
+    });
+  });
+
+  it("cancels permission requests for sessions that are not visible", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s1");
+
+    const response = await connection.requestPermission({
+      sessionId: "s2",
+      toolCall: { toolCallId: "t1", title: "写文件" },
+      options: [{ optionId: "allow", name: "允许", kind: "allow_once" }],
+    });
+
+    expect(response).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(store.getState().permission).toBeNull();
+  });
+
+  it("shows permission requests for the visible session", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const pending = connection.requestPermission({
+      sessionId: "s2",
+      toolCall: { toolCallId: "t1", title: "写文件", kind: "edit" },
+      options: [{ optionId: "allow", name: "允许", kind: "allow_once" }],
+    });
+    expect(store.getState().permission?.title).toBe("写文件");
+
+    store.getState().rejectPermission();
+    await expect(pending).resolves.toEqual({
+      outcome: { outcome: "cancelled" },
+    });
+  });
+
+  it("loads a session with its own working directory", async () => {
+    class CwdConnection extends FakeConnection {
+      async listSessions() {
+        return {
+          sessions: [{ sessionId: "s1", cwd: "D:\\proj", title: "One" }],
+        } as never;
+      }
+    }
+    const connection = new CwdConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    const loadSpy = vi.spyOn(connection, "loadSession");
+
+    await store.getState().openSession("s1");
+
+    expect(loadSpy).toHaveBeenCalledWith(
+      "s1",
+      "D:\\proj",
+      expect.anything(),
+    );
   });
 
   it("restores the last session for the workspace", async () => {
@@ -374,6 +467,50 @@ describe("app store reconnection", () => {
     expect(second.loads).toBe(1);
     expect(store.getState().currentId).toBe("s2");
     expect(store.getState().items).toHaveLength(2);
+    vi.useRealTimers();
+  });
+
+  it("keeps the backend alive when only the session reload fails", async () => {
+    vi.useFakeTimers();
+    const first = new FakeConnection();
+    const second = new FakeConnection();
+    second.failLoads = true;
+    const store = makeReconnectStore(first, second);
+
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    first.emitClosed();
+    expect(store.getState().status).toBe("connecting");
+
+    await vi.advanceTimersByTimeAsync(1100);
+
+    expect(store.getState().status).toBe("ready");
+    expect(store.getState().error).toBe("load failed");
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(store.getState().status).toBe("ready");
+    vi.useRealTimers();
+  });
+
+  it("gives up after repeated connection failures", async () => {
+    vi.useFakeTimers();
+    class FailingInitConnection extends FakeConnection {
+      async initialize(): Promise<never> {
+        throw new Error("init failed");
+      }
+    }
+    const first = new FakeConnection();
+    const failing = new FailingInitConnection();
+    const store = makeReconnectStore(first, failing);
+
+    await store.getState().init();
+    first.emitClosed();
+
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    expect(store.getState().status).toBe("error");
+    expect(store.getState().error).toBe("连接已断开，请重连");
     vi.useRealTimers();
   });
 });

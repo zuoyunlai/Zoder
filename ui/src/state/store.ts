@@ -252,6 +252,11 @@ function createState(
     }
   }
 
+  function cwdForSession(id: string): string {
+    const info = get().sessions.find((session) => session.sessionId === id);
+    return info?.cwd || get().workspace;
+  }
+
   function scheduleReconnect() {
     if (reconnectTimer !== null) return;
     if (reconnectAttempt >= RECONNECT_DELAYS_MS.length) {
@@ -264,29 +269,39 @@ function createState(
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       void (async () => {
+        let conn: AcpConnection;
         try {
-          const conn = await ensureConnection();
+          conn = await ensureConnection();
           await conn.initialize();
-          await loadSessions(conn);
-          const currentId = get().currentId;
-          if (currentId) {
-            set({ items: [] });
-            await conn.loadSession(
-              currentId,
-              get().workspace,
-              toAcpMcpServers(loadMcpServers()),
-            );
-          }
-          reconnectAttempt = 0;
-          set({ status: "ready", error: null });
         } catch {
+          // Only connection-level failures restart the shared backend. A
+          // failing session reload below must not, or a deleted workspace or
+          // stale session would kill and respawn the sidecar forever.
           reconnectAttempt += 1;
-          if (!backendRestartAttempted && reconnectAttempt >= 1) {
+          if (!backendRestartAttempted) {
             backendRestartAttempted = true;
-            const restarted = await tryRestartBackend();
-            if (restarted) reconnectAttempt = 0;
+            await tryRestartBackend();
           }
           scheduleReconnect();
+          return;
+        }
+
+        reconnectAttempt = 0;
+        backendRestartAttempted = false;
+        set({ status: "ready", error: null });
+
+        await loadSessions(conn);
+        const currentId = get().currentId;
+        if (!currentId) return;
+        try {
+          set({ items: [] });
+          await conn.loadSession(
+            currentId,
+            cwdForSession(currentId),
+            toAcpMcpServers(loadMcpServers()),
+          );
+        } catch (error) {
+          set({ error: errorMessage(error) });
         }
       })();
     }, delay);
@@ -334,6 +349,7 @@ function createState(
         closedSignal = closed;
 
         conn.onSessionUpdate((notification: SessionNotification) => {
+          if (notification.sessionId !== get().currentId) return;
           if (notification.update.sessionUpdate === "config_option_update") {
             set({ configOptions: notification.update.configOptions });
             return;
@@ -387,11 +403,16 @@ function createState(
           }
           rejectClosed?.(new Error("连接已断开，请重连"));
           if (!connection) {
-            backendRestartAttempted = false;
             scheduleReconnect();
           }
         });
         conn.onPermissionRequest((request) => {
+          const target = (request as RequestPermissionRequest).sessionId;
+          if (target !== get().currentId) {
+            return Promise.resolve({
+              outcome: { outcome: "cancelled" },
+            } as RequestPermissionResponse);
+          }
           return new Promise<RequestPermissionResponse>((resolve) => {
             pendingPermissions.push({
               request: request as RequestPermissionRequest,
@@ -869,12 +890,20 @@ function createState(
     },
 
     async openSession(id: string) {
+      const previousId = get().currentId;
+      if (previousId !== id) {
+        resolveAllPermissions({ outcome: { outcome: "cancelled" } });
+      }
       set({ currentId: id, items: [], usage: null, error: null, notice: null });
+      if (previousId !== id && get().status === "streaming") {
+        set({ status: "ready" });
+      }
       try {
         const conn = await ensureConnection();
+        const cwd = cwdForSession(id);
         const loaded = await conn.loadSession(
           id,
-          get().workspace,
+          cwd,
           toAcpMcpServers(loadMcpServers()),
         );
         let configOptions = loaded.configOptions ?? get().configOptions;
@@ -906,7 +935,7 @@ function createState(
           modes: loaded.modes ?? get().modes,
           configOptions,
         });
-        saveLastSession(get().workspace, id);
+        saveLastSession(cwd, id);
       } catch (error) {
         set({ status: "error", error: errorMessage(error) });
       }
@@ -939,9 +968,10 @@ function createState(
         set({ status: "error", error: "请先选择工作区" });
         return;
       }
+      let sessionId: string | null = null;
       try {
         const conn = await ensureConnection();
-        let sessionId = get().currentId;
+        sessionId = get().currentId;
         if (!sessionId) {
           await get().newSession();
           sessionId = get().currentId;
@@ -975,12 +1005,14 @@ function createState(
           conn.prompt(sessionId, promptContent(text, attachments)),
           closedSignal ?? Promise.resolve(),
         ]);
-        if (get().status === "streaming") {
-          await loadSessions(conn);
+        await loadSessions(conn);
+        if (get().currentId === sessionId && get().status === "streaming") {
           set({ status: "ready" });
         }
       } catch (error) {
-        set({ status: "error", error: errorMessage(error) });
+        if (get().currentId === sessionId) {
+          set({ status: "error", error: errorMessage(error) });
+        }
       }
     },
 
