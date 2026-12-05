@@ -68,4 +68,33 @@ describe("MessageBubble", () => {
 
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("你好"));
   });
+
+  it("shows images and text files attached to a user message", () => {
+    render(
+      <MessageBubble
+        item={{
+          kind: "user",
+          id: "u2",
+          text: "",
+          attachments: [
+            {
+              name: "shot.png",
+              kind: "image",
+              mimeType: "image/png",
+              dataUrl: "data:image/png;base64,AAAA",
+            },
+            {
+              name: "notes.md",
+              kind: "text",
+              mimeType: "text/markdown",
+              text: "# hi",
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.getByRole("img", { name: "shot.png" })).toBeInTheDocument();
+    expect(screen.getByText("notes.md")).toBeInTheDocument();
+  });
 });

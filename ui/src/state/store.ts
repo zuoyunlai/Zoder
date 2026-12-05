@@ -10,6 +10,10 @@ import type {
 import type { AcpConnection } from "../acp/connection";
 import { connectAcp } from "../acp/connection";
 import { applyUpdate, type TranscriptItem } from "../acp/transcript";
+import {
+  promptContent,
+  type PromptAttachment,
+} from "../attachments";
 import { resolveBootstrap, type Bootstrap } from "../bootstrap";
 import { errorMessage } from "../errors";
 import { loadMcpServers, toAcpMcpServers } from "../mcp";
@@ -100,7 +104,7 @@ export interface AppState {
   deleteApp(name: string): Promise<void>;
   listSlashCommands(): Promise<SlashCommand[]>;
   setWorkspace(path: string): Promise<void>;
-  send(text: string): Promise<void>;
+  send(text: string, attachments?: PromptAttachment[]): Promise<void>;
   regenerate(): Promise<void>;
   cancel(): Promise<void>;
   answerPermission(optionId: string): void;
@@ -911,7 +915,7 @@ function createState(
       }
     },
 
-    async send(text: string) {
+    async send(text: string, attachments: PromptAttachment[] = []) {
       if (!get().workspace) {
         set({ status: "error", error: "请先选择工作区" });
         return;
@@ -930,12 +934,26 @@ function createState(
           notice: null,
           items: [
             ...state.items,
-            { kind: "user", id: `user-${Date.now()}`, text },
+            {
+              kind: "user",
+              id: `user-${Date.now()}`,
+              text,
+              attachments:
+                attachments.length > 0
+                  ? attachments.map((attachment) => ({
+                      name: attachment.name,
+                      kind: attachment.kind,
+                      mimeType: attachment.mimeType,
+                      dataUrl: attachment.dataUrl,
+                      text: attachment.text,
+                    }))
+                  : undefined,
+            },
           ],
         }));
 
         await Promise.race([
-          conn.prompt(sessionId, text),
+          conn.prompt(sessionId, promptContent(text, attachments)),
           closedSignal ?? Promise.resolve(),
         ]);
         if (get().status === "streaming") {
@@ -961,6 +979,7 @@ function createState(
       const userItem = items[lastUser];
       if (userItem.kind !== "user") return;
       const text = userItem.text;
+      const attachments = userItem.attachments ?? [];
       const sessionId = get().currentId;
       if (!sessionId) return;
 
@@ -974,7 +993,7 @@ function createState(
           permission: null,
         });
         await Promise.race([
-          conn.prompt(sessionId, text),
+          conn.prompt(sessionId, promptContent(text, attachments)),
           closedSignal ?? Promise.resolve(),
         ]);
         if (get().status === "streaming") {

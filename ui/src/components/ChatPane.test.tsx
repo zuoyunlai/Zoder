@@ -60,7 +60,7 @@ describe("ChatPane", () => {
     fireEvent.change(composer, { target: { value: "继续" } });
     fireEvent.keyDown(composer, { key: "Enter", shiftKey: false });
 
-    expect(onSend).toHaveBeenCalledWith("继续");
+    expect(onSend).toHaveBeenCalledWith("继续", []);
     expect(composer).toHaveValue("");
   });
 

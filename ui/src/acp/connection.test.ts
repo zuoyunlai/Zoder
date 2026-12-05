@@ -156,6 +156,35 @@ describe("connectAcp", () => {
     await pending;
   });
 
+  it("sends image blocks alongside text prompts", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.prompt("session-1", [
+      { type: "text", text: "看看这张图" },
+      {
+        type: "image",
+        data: "AAAA",
+        mimeType: "image/png",
+        uri: "zoder://attachment/shot.png",
+      },
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.params.prompt).toEqual([
+      { type: "text", text: "看看这张图" },
+      {
+        type: "image",
+        data: "AAAA",
+        mimeType: "image/png",
+        uri: "zoder://attachment/shot.png",
+      },
+    ]);
+
+    socket.respond(frame, { stopReason: "end_turn" });
+    await pending;
+  });
+
   it("creates a schedule with a recipe and cron", async () => {
     const { connection, socket } = await connect();
 

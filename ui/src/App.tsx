@@ -759,7 +759,9 @@ export default function App() {
                     [currentId]: text,
                   }))
                 }
-                onSend={(text) => void send(text)}
+                onSend={(text, attachments) =>
+                  void send(text, attachments)
+                }
                 onCancel={() => void cancel()}
                 onRegenerate={() => void regenerate()}
                 onSwitchToApprove={

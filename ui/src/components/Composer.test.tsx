@@ -1,14 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { useState } from "react";
 import { setLanguage } from "../i18n";
+import type { PromptAttachment } from "../attachments";
 import { Composer } from "./Composer";
 
 function Harness({
   onSend,
   streaming = false,
 }: {
-  onSend: (text: string) => void;
+  onSend: (text: string, attachments: PromptAttachment[]) => void;
   streaming?: boolean;
 }) {
   const [value, setValue] = useState("");
@@ -30,7 +38,11 @@ const commands = [
   { name: "prompt", description: "Execute a prompt", inputHint: "名称" },
 ];
 
-function SlashHarness({ onSend }: { onSend: (text: string) => void }) {
+function SlashHarness({
+  onSend,
+}: {
+  onSend: (text: string, attachments: PromptAttachment[]) => void;
+}) {
   const [value, setValue] = useState("");
   return (
     <Composer
@@ -59,7 +71,7 @@ describe("Composer", () => {
     fireEvent.change(composer, { target: { value: " 你好 " } });
     fireEvent.keyDown(composer, { key: "Enter" });
 
-    expect(onSend).toHaveBeenCalledWith("你好");
+    expect(onSend).toHaveBeenCalledWith("你好", []);
     expect(composer).toHaveValue("");
   });
 
@@ -170,5 +182,66 @@ describe("Composer", () => {
       screen.getByText("Compact the conversation history"),
     ).toBeInTheDocument();
     expect(screen.queryByText("压缩会话历史")).not.toBeInTheDocument();
+  });
+
+  it("attaches a text file and sends it with the message", async () => {
+    const onSend = vi.fn();
+    render(<Harness onSend={onSend} />);
+    fireEvent.change(screen.getByPlaceholderText("输入消息，Enter 发送"), {
+      target: { value: "看看" },
+    });
+
+    fireEvent.change(screen.getByTestId("composer-file-input"), {
+      target: {
+        files: [new File(["# hi"], "notes.md", { type: "text/markdown" })],
+      },
+    });
+    expect(await screen.findByText("notes.md")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+
+    await waitFor(() =>
+      expect(onSend).toHaveBeenCalledWith("看看", [
+        expect.objectContaining({
+          name: "notes.md",
+          kind: "text",
+          text: "# hi",
+        }),
+      ]),
+    );
+  });
+
+  it("sends attachments without any text", async () => {
+    const onSend = vi.fn();
+    render(<Harness onSend={onSend} />);
+
+    fireEvent.change(screen.getByTestId("composer-file-input"), {
+      target: {
+        files: [new File(["# hi"], "notes.md", { type: "text/markdown" })],
+      },
+    });
+    await screen.findByText("notes.md");
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+
+    await waitFor(() =>
+      expect(onSend).toHaveBeenCalledWith("", [
+        expect.objectContaining({ name: "notes.md" }),
+      ]),
+    );
+  });
+
+  it("reports unsupported attachments and keeps them out of the message", async () => {
+    const onSend = vi.fn();
+    render(<Harness onSend={onSend} />);
+
+    fireEvent.change(screen.getByTestId("composer-file-input"), {
+      target: { files: [new File(["x"], "tool.exe", { type: "" })] },
+    });
+
+    expect(
+      await screen.findByText("仅支持图片和文本文件"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    expect(onSend).not.toHaveBeenCalled();
   });
 });

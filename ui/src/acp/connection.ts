@@ -1,5 +1,6 @@
 import { ClientSideConnection } from "@agentclientprotocol/sdk";
 import type {
+  ContentBlock,
   LoadSessionResponse,
   McpServer,
   NewSessionResponse,
@@ -45,7 +46,10 @@ export interface AcpConnection {
     cwd: string,
     mcpServers?: McpServer[],
   ): Promise<LoadSessionResponse>;
-  prompt(sessionId: string, text: string): Promise<PromptResponse>;
+  prompt(
+    sessionId: string,
+    prompt: string | ContentBlock[],
+  ): Promise<PromptResponse>;
   cancel(sessionId: string): Promise<void>;
   setMode(sessionId: string, modeId: string): Promise<unknown>;
   setConfigOption(
@@ -221,8 +225,14 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       }),
     loadSession: (sessionId, cwd, mcpServers = []) =>
       conn.loadSession({ sessionId, cwd, mcpServers }),
-    prompt: (sessionId, text) =>
-      conn.prompt({ sessionId, prompt: [{ type: "text", text }] }),
+    prompt: (sessionId, content) =>
+      conn.prompt({
+        sessionId,
+        prompt:
+          typeof content === "string"
+            ? [{ type: "text", text: content }]
+            : content,
+      }),
     cancel: async (sessionId) => {
       await conn.cancel({ sessionId });
     },

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Copy, RotateCcw } from "lucide-react";
+import { Check, Copy, FileText, RotateCcw } from "lucide-react";
 import type { TranscriptItem } from "../acp/transcript";
 import { useT } from "../i18n";
 import { MarkdownMessage } from "./MarkdownMessage";
@@ -83,12 +83,38 @@ export function MessageBubble({
   const isUser = item.kind === "user";
 
   if (isUser) {
+    const attachments = item.attachments ?? [];
     return (
       <div className="group flex max-w-[80%] flex-col items-end gap-0.5 self-end">
-        <div className="whitespace-pre-wrap rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground">
-          {item.text}
-        </div>
-        <CopyButton text={item.text} dark />
+        {attachments.length > 0 ? (
+          <div className="flex max-w-full flex-wrap justify-end gap-1.5">
+            {attachments.map((attachment, index) =>
+              attachment.kind === "image" && attachment.dataUrl ? (
+                <img
+                  key={`${attachment.name}-${index}`}
+                  src={attachment.dataUrl}
+                  alt={attachment.name}
+                  title={attachment.name}
+                  className="max-h-48 max-w-full rounded-lg border border-border object-contain"
+                />
+              ) : (
+                <span
+                  key={`${attachment.name}-${index}`}
+                  className="flex items-center gap-1 rounded-md border border-border bg-muted px-2 py-1 text-xs text-foreground"
+                >
+                  <FileText className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span className="max-w-64 truncate">{attachment.name}</span>
+                </span>
+              ),
+            )}
+          </div>
+        ) : null}
+        {item.text ? (
+          <div className="whitespace-pre-wrap rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground">
+            {item.text}
+          </div>
+        ) : null}
+        {item.text ? <CopyButton text={item.text} dark /> : null}
       </div>
     );
   }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { translate, useT } from "../i18n";
 import type { SlashCommand } from "../slashCommands";
+import type { PromptAttachment } from "../attachments";
 import type { TranscriptItem } from "../acp/transcript";
 import { turnDiffs } from "../acp/turnDiff";
 import { Composer } from "./Composer";
@@ -19,7 +20,7 @@ export interface ChatPaneProps {
   lastMessage?: string | null;
   showThinking?: boolean;
   onDraftChange?: (text: string) => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, attachments: PromptAttachment[]) => void;
   onCancel: () => void;
   onSwitchToApprove?: () => void;
   onRegenerate?: () => void;
@@ -84,9 +85,9 @@ export function ChatPane({
     setPinned(distance < 48);
   }
 
-  function send(text: string) {
+  function send(text: string, attachments: PromptAttachment[]) {
     setPinned(true);
-    onSend(text);
+    onSend(text, attachments);
   }
 
   return (

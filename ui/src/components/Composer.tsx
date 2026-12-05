@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Send, Square } from "lucide-react";
+import {
+  FileText,
+  Image as ImageIcon,
+  Paperclip,
+  Send,
+  Square,
+  X,
+} from "lucide-react";
 import { useT, useLanguage } from "../i18n";
+import {
+  fileToAttachment,
+  type PromptAttachment,
+} from "../attachments";
 import {
   localizedCommandDescription,
   type SlashCommand,
@@ -14,7 +25,7 @@ export interface ComposerProps {
   commands?: SlashCommand[];
   lastMessage?: string | null;
   onChange: (text: string) => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, attachments: PromptAttachment[]) => void;
   onCancel: () => void;
 }
 
@@ -32,7 +43,10 @@ export function Composer({
   const t = useT();
   const language = useLanguage();
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState(0);
+  const [attachments, setAttachments] = useState<PromptAttachment[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
 
   const slash = value.startsWith("/") && !/\s/.test(value);
   const query = slash ? value.slice(1).toLowerCase() : "";
@@ -102,15 +116,59 @@ export function Composer({
     element.style.height = `${Math.min(element.scrollHeight, 200)}px`;
   }, [value]);
 
+  async function addFiles(files: FileList | File[]) {
+    const incoming = Array.from(files);
+    if (incoming.length === 0) return;
+    setAttachmentError(null);
+    const added: PromptAttachment[] = [];
+    for (const file of incoming) {
+      try {
+        added.push(await fileToAttachment(file));
+      } catch (error) {
+        setAttachmentError(
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    }
+    if (added.length > 0) {
+      setAttachments((previous) => [...previous, ...added]);
+    }
+  }
+
+  function removeAttachment(id: string) {
+    setAttachments((previous) => previous.filter((item) => item.id !== id));
+  }
+
+  function handlePaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const files = Array.from(event.clipboardData?.files ?? []);
+    if (files.length === 0) return;
+    event.preventDefault();
+    void addFiles(files);
+  }
+
   function submit() {
     const text = value.trim();
-    if (!text || streaming) return;
-    onSend(text);
+    if ((!text && attachments.length === 0) || streaming) return;
+    onSend(text, attachments);
     onChange("");
+    setAttachments([]);
+    setAttachmentError(null);
   }
 
   return (
-    <div className="border-t border-border p-3">
+    <div
+      className="border-t border-border p-3"
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes("Files")) {
+          event.preventDefault();
+        }
+      }}
+      onDrop={(event) => {
+        if (event.dataTransfer.files.length === 0) return;
+        event.preventDefault();
+        void addFiles(event.dataTransfer.files);
+      }}
+    >
       <div
         className="mx-auto w-full"
         style={contentWidth ? { maxWidth: `${contentWidth}px` } : undefined}
@@ -151,11 +209,42 @@ export function Composer({
           ))}
         </ul>
       ) : null}
+      {attachments.length > 0 || attachmentError ? (
+        <div className="mb-2 flex flex-wrap items-center gap-1.5">
+          {attachments.map((attachment) => (
+            <span
+              key={attachment.id}
+              className="flex items-center gap-1 rounded-md border border-border bg-muted px-2 py-1 text-xs"
+            >
+              {attachment.kind === "image" ? (
+                <ImageIcon className="h-3.5 w-3.5 text-muted-foreground" />
+              ) : (
+                <FileText className="h-3.5 w-3.5 text-muted-foreground" />
+              )}
+              <span className="max-w-48 truncate">{attachment.name}</span>
+              <button
+                type="button"
+                aria-label={t("移除附件 {name}", { name: attachment.name })}
+                onClick={() => removeAttachment(attachment.id)}
+                className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+          {attachmentError ? (
+            <span role="alert" className="text-xs text-destructive">
+              {t(attachmentError)}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       <textarea
         ref={inputRef}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={handleKeyDown}
+        onPaste={handlePaste}
         rows={3}
         placeholder={t("输入消息，Enter 发送")}
         className="max-h-52 w-full resize-none overflow-y-auto rounded-md border border-input bg-background p-3 text-sm"
@@ -163,6 +252,26 @@ export function Composer({
       </div>
       <div className="mt-2 flex items-end justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            aria-label={t("添加附件")}
+            title={t("添加附件")}
+            onClick={() => fileInputRef.current?.click()}
+            className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <Paperclip className="h-4 w-4" />
+          </button>
+          <input
+            ref={fileInputRef}
+            data-testid="composer-file-input"
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(event) => {
+              void addFiles(event.target.files ?? []);
+              event.target.value = "";
+            }}
+          />
           {toolbar}
         </div>
         <div className="flex shrink-0 items-center gap-1">
@@ -179,7 +288,7 @@ export function Composer({
           <button
             type="button"
             onClick={submit}
-            disabled={!value.trim()}
+            disabled={!value.trim() && attachments.length === 0}
             className="flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
           >
             <Send className="h-3.5 w-3.5" />

@@ -122,4 +122,46 @@ describe("applyUpdate", () => {
     });
     expect((items[0] as { output?: string }).output).toBeUndefined();
   });
+
+  it("keeps images and embedded resources on user messages", () => {
+    let items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "user_message_chunk",
+        content: {
+          type: "image",
+          data: "AAAA",
+          mimeType: "image/png",
+          uri: "zoder://attachment/shot.png",
+        },
+      }),
+    );
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "user_message_chunk",
+        content: {
+          type: "resource",
+          resource: {
+            uri: "zoder://attachment/notes.md",
+            mimeType: "text/markdown",
+            text: "# hi",
+          },
+        },
+      }),
+    );
+
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: "user",
+      attachments: [
+        {
+          name: "shot.png",
+          kind: "image",
+          dataUrl: "data:image/png;base64,AAAA",
+        },
+        { name: "notes.md", kind: "text", text: "# hi" },
+      ],
+    });
+  });
 });

@@ -10,8 +10,16 @@ export interface DiffFile {
   newText: string;
 }
 
+export interface UserAttachment {
+  name: string;
+  kind: "image" | "text";
+  mimeType: string;
+  dataUrl?: string;
+  text?: string;
+}
+
 export type TranscriptItem =
-  | { kind: "user"; id: string; text: string }
+  | { kind: "user"; id: string; text: string; attachments?: UserAttachment[] }
   | { kind: "assistant"; id: string; text: string }
   | { kind: "thought"; id: string; text: string }
   | {
@@ -47,6 +55,82 @@ function textFromContent(content: unknown): string {
     }
   }
   return "";
+}
+
+function attachmentsFromContent(content: unknown): UserAttachment[] {
+  if (!content) return [];
+  if (Array.isArray(content)) {
+    return content.flatMap(attachmentsFromContent);
+  }
+  if (typeof content !== "object") return [];
+
+  const block = content as Record<string, unknown>;
+  if (
+    block.type === "image" &&
+    typeof block.data === "string" &&
+    typeof block.mimeType === "string"
+  ) {
+    return [
+      {
+        name: attachmentName(block.uri, "图片"),
+        kind: "image",
+        mimeType: block.mimeType,
+        dataUrl: `data:${block.mimeType};base64,${block.data}`,
+      },
+    ];
+  }
+  if (
+    block.type === "resource" &&
+    block.resource &&
+    typeof block.resource === "object"
+  ) {
+    const resource = block.resource as Record<string, unknown>;
+    if (typeof resource.text === "string") {
+      return [
+        {
+          name: attachmentName(resource.uri, "附件"),
+          kind: "text",
+          mimeType:
+            typeof resource.mimeType === "string"
+              ? resource.mimeType
+              : "text/plain",
+          text: resource.text,
+        },
+      ];
+    }
+  }
+  if (block.type === "content") {
+    return attachmentsFromContent(block.content);
+  }
+  return [];
+}
+
+function attachmentName(uri: unknown, fallback: string): string {
+  if (typeof uri !== "string" || !uri) return fallback;
+  const segment = uri.split("/").pop() ?? "";
+  try {
+    return decodeURIComponent(segment) || fallback;
+  } catch {
+    return segment || fallback;
+  }
+}
+
+function mergeAttachments(
+  existing: UserAttachment[] | undefined,
+  incoming: UserAttachment[],
+): UserAttachment[] | undefined {
+  if (incoming.length === 0) return existing;
+  const merged = [...(existing ?? [])];
+  for (const attachment of incoming) {
+    const duplicate = merged.some(
+      (item) =>
+        item.name === attachment.name &&
+        item.kind === attachment.kind &&
+        (item.dataUrl ?? item.text) === (attachment.dataUrl ?? attachment.text),
+    );
+    if (!duplicate) merged.push(attachment);
+  }
+  return merged.length > 0 ? merged : undefined;
 }
 
 function diffsFromContent(content: unknown): DiffFile[] {
@@ -139,11 +223,29 @@ export function applyUpdate(
   switch (update.sessionUpdate) {
     case "user_message_chunk": {
       const text = textFromContent(update.content);
+      const attachments = attachmentsFromContent(update.content);
       const last = items[items.length - 1];
       if (last?.kind === "user") {
-        return [...items.slice(0, -1), { ...last, text: last.text + text }];
+        return [
+          ...items.slice(0, -1),
+          {
+            ...last,
+            text: last.text + text,
+            attachments: mergeAttachments(last.attachments, attachments),
+          },
+        ];
       }
-      return [...items, { kind: "user", id: nextId(), text }];
+      if (!text && attachments.length === 0) return items;
+      return [
+        ...items,
+        {
+          kind: "user",
+          id: nextId(),
+          text,
+          attachments:
+            attachments.length > 0 ? attachments : undefined,
+        },
+      ];
     }
     case "agent_message_chunk":
       return appendText(items, "assistant", textFromContent(update.content));

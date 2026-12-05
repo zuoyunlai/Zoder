@@ -90,6 +90,12 @@ const EN: Record<string, string> = {
   "本轮改动 {count} 个文件": "{count} files changed this turn",
 
   "输入消息，Enter 发送": "Message... Enter to send",
+  "添加附件": "Add attachment",
+  "移除附件 {name}": "Remove {name}",
+  "仅支持图片和文本文件": "Only images and text files are supported",
+  "图片不能超过 5 MB": "Images must be 5 MB or smaller",
+  "文本文件不能超过 512 KB": "Text files must be 512 KB or smaller",
+  "读取文件失败": "Could not read the file",
   "停止": "Stop",
   "发送": "Send",
 

@@ -10,6 +10,7 @@ import { createAppStore } from "./store";
 class FakeConnection implements AcpConnection {
   loads = 0;
   prompts = 0;
+  lastPrompt: unknown = null;
   archived: string[] = [];
   movedTo: string | null = null;
   recipeId: string | null = null;
@@ -61,8 +62,9 @@ class FakeConnection implements AcpConnection {
     return {} as never;
   }
 
-  async prompt(): Promise<PromptResponse> {
+  async prompt(_sessionId: string, prompt: unknown): Promise<PromptResponse> {
     this.prompts += 1;
+    this.lastPrompt = prompt;
     return { stopReason: "end_turn" } as never;
   }
 
@@ -169,6 +171,38 @@ describe("app store sessions", () => {
     expect(connection.archived).toEqual(["s2"]);
     expect(store.getState().currentId).toBeNull();
     expect(store.getState().items).toHaveLength(0);
+  });
+
+  it("sends attachments as content blocks and keeps them on the message", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    await store.getState().send("看看这张图", [
+      {
+        id: "a1",
+        name: "shot.png",
+        mimeType: "image/png",
+        kind: "image",
+        size: 3,
+        dataUrl: "data:image/png;base64,AAAA",
+      },
+    ]);
+
+    expect(connection.lastPrompt).toEqual([
+      { type: "text", text: "看看这张图" },
+      {
+        type: "image",
+        data: "AAAA",
+        mimeType: "image/png",
+        uri: "zoder://attachment/shot.png",
+      },
+    ]);
+    expect(store.getState().items.at(-1)).toMatchObject({
+      kind: "user",
+      attachments: [{ name: "shot.png", kind: "image" }],
+    });
   });
 
   it("regenerates the last answer without duplicating the question", async () => {
