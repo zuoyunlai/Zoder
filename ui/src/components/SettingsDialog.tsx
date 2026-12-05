@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 import { BookOpen, CalendarClock, Cpu, GraduationCap, Info, Languages, LayoutGrid, Palette, Puzzle, Server, Smartphone, Webhook, X } from "lucide-react";
 import { useT } from "../i18n";
+import {
+  fetchLatestRelease,
+  isNewerVersion,
+  type ReleaseInfo,
+} from "../update";
 import { AppSettings } from "./settings/AppSettings";
 import { ExtensionSettings } from "./settings/ExtensionSettings";
 import { GeneralSettings } from "./settings/GeneralSettings";
@@ -135,9 +141,81 @@ export function SettingsDialog({
 
 function AboutSettings() {
   const t = useT();
+  const [version, setVersion] = useState("0.1.0");
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState<
+    | { kind: "latest"; version: string }
+    | { kind: "available"; release: ReleaseInfo }
+    | { kind: "error"; message: string }
+    | null
+  >(null);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    void import("@tauri-apps/api/app")
+      .then(({ getVersion }) => getVersion())
+      .then((value) => setVersion(value))
+      .catch(() => {});
+  }, []);
+
+  async function checkForUpdates() {
+    setChecking(true);
+    setResult(null);
+    try {
+      const release = await fetchLatestRelease();
+      setResult(
+        isNewerVersion(release.version, version)
+          ? { kind: "available", release }
+          : { kind: "latest", version },
+      );
+    } catch (error) {
+      setResult({
+        kind: "error",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setChecking(false);
+    }
+  }
+
   return (
     <div className="space-y-4 text-sm">
-      <p className="font-medium">Zoder 0.1.0</p>
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="font-medium">Zoder {version}</p>
+        <button
+          type="button"
+          onClick={() => void checkForUpdates()}
+          disabled={checking}
+          className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+        >
+          {checking ? t("检查中…") : t("检查更新")}
+        </button>
+      </div>
+      {result?.kind === "latest" ? (
+        <p className="text-xs text-muted-foreground">
+          {t("已是最新版本（{version}）", { version: result.version })}
+        </p>
+      ) : null}
+      {result?.kind === "available" ? (
+        <div className="rounded-md border border-sky-500/40 bg-sky-500/10 p-3 text-xs">
+          <p className="text-sm font-medium text-sky-700 dark:text-sky-300">
+            {t("发现新版本 {version}", { version: result.release.version })}
+          </p>
+          <a
+            href={result.release.url}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-1 inline-block text-sky-600 underline underline-offset-2 dark:text-sky-400"
+          >
+            {t("查看并下载")}
+          </a>
+        </div>
+      ) : null}
+      {result?.kind === "error" ? (
+        <p role="alert" className="text-xs text-destructive">
+          {result.message}
+        </p>
+      ) : null}
       <div className="space-y-1 rounded-md border border-border p-3 text-xs text-muted-foreground">
         <p>{t("数据目录：%LOCALAPPDATA%\\Zoder\\goose-home")}</p>
         <p>{t("Provider Key 保存在 Windows 凭据管理器。")}</p>

@@ -55,6 +55,29 @@ describe("SettingsDialog", () => {
     expect(screen.getByText(/数据目录/)).toBeInTheDocument();
   });
 
+  it("checks for a newer release from the about section", async () => {
+    const fetcher = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        tag_name: "v0.9.0",
+        html_url: "https://github.com/zuoyunlai/Zoder/releases/tag/v0.9.0",
+      }),
+    }));
+    vi.stubGlobal("fetch", fetcher);
+    render(<SettingsDialog open onClose={() => {}} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "关于" }));
+    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+
+    expect(await screen.findByText("发现新版本 0.9.0")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "查看并下载" })).toHaveAttribute(
+      "href",
+      "https://github.com/zuoyunlai/Zoder/releases/tag/v0.9.0",
+    );
+    vi.unstubAllGlobals();
+  });
+
   it("adds and removes an MCP server", async () => {
     render(<SettingsDialog open onClose={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "MCP 服务器" }));
