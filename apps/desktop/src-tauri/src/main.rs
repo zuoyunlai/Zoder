@@ -156,6 +156,7 @@ fn main() {
             bootstrap::has_provider_key,
             bootstrap::clear_provider_key,
             bootstrap::restart_backend,
+            bootstrap::app_diagnostics,
             provider_models::list_model_providers,
             provider_models::save_model_provider,
             provider_models::delete_model_provider,

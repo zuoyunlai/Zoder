@@ -119,3 +119,27 @@ pub async fn restart_backend(state: State<'_, GooseState>) -> Result<(), String>
 
     Err(last_error)
 }
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Diagnostics {
+    pub version: String,
+    pub platform: String,
+    pub data_dir: String,
+    pub goose_home: String,
+    pub sidecar_log: String,
+}
+
+#[tauri::command]
+pub fn app_diagnostics(state: State<'_, GooseState>) -> Diagnostics {
+    Diagnostics {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        platform: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        data_dir: crate::data_root()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        goose_home: state.home.to_string_lossy().into_owned(),
+        sidecar_log: crate::goose::sidecar_log_path(&state.home)
+            .to_string_lossy()
+            .into_owned(),
+    }
+}

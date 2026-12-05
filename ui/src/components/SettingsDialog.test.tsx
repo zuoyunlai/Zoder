@@ -52,7 +52,30 @@ describe("SettingsDialog", () => {
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "关于" }));
-    expect(screen.getByText(/数据目录/)).toBeInTheDocument();
+    expect(screen.getAllByText(/数据目录/).length).toBeGreaterThan(0);
+  });
+
+  it("shows diagnostics paths from the backend", async () => {
+    invoke.mockImplementation(async (command: string) => {
+      if (command === "app_diagnostics") {
+        return {
+          version: "0.1.0",
+          platform: "windows x86_64",
+          dataDir: "C:\Data",
+          gooseHome: "C:\Goose",
+          sidecarLog: "C:\Log",
+        };
+      }
+      return undefined;
+    });
+    render(<SettingsDialog open onClose={() => {}} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "关于" }));
+
+    expect(await screen.findByText("C:\Data")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "打开数据目录" }),
+    ).toBeEnabled();
   });
 
   it("checks for a newer release from the about section", async () => {

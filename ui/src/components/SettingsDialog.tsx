@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { isTauri } from "@tauri-apps/api/core";
-import { BookOpen, CalendarClock, Cpu, GraduationCap, Info, Languages, LayoutGrid, Palette, Puzzle, Server, Smartphone, Webhook, X } from "lucide-react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { BookOpen, CalendarClock, Check, Copy, Cpu, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, Palette, Puzzle, Server, Smartphone, Webhook, X } from "lucide-react";
 import { useT } from "../i18n";
 import {
   fetchLatestRelease,
@@ -153,16 +153,64 @@ export function SettingsDialog({
   );
 }
 
+interface DiagnosticsInfo {
+  version: string;
+  platform: string;
+  dataDir: string;
+  gooseHome: string;
+  sidecarLog: string;
+}
+
 function AboutSettings() {
   const t = useT();
   const [version, setVersion] = useState("0.1.0");
   const [checking, setChecking] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<DiagnosticsInfo | null>(null);
+  const [copiedDiagnostics, setCopiedDiagnostics] = useState(false);
   const [result, setResult] = useState<
     | { kind: "latest"; version: string }
     | { kind: "available"; release: ReleaseInfo }
     | { kind: "error"; message: string }
     | null
   >(null);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let cancelled = false;
+    void invoke<DiagnosticsInfo>("app_diagnostics")
+      .then((info) => {
+        if (!cancelled) setDiagnostics(info);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function revealPath(path: string) {
+    try {
+      await invoke("reveal_path", { path });
+    } catch {
+      // The path may no longer exist.
+    }
+  }
+
+  async function copyDiagnostics() {
+    if (!diagnostics) return;
+    const text = [
+      `Zoder ${diagnostics.version} (${diagnostics.platform})`,
+      `${t("数据目录")}: ${diagnostics.dataDir}`,
+      `${t("后端目录")}: ${diagnostics.gooseHome}`,
+      `${t("后端日志")}: ${diagnostics.sidecarLog}`,
+    ].join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedDiagnostics(true);
+      window.setTimeout(() => setCopiedDiagnostics(false), 1500);
+    } catch {
+      // Clipboard access can be unavailable in some webviews.
+    }
+  }
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -237,8 +285,60 @@ function AboutSettings() {
           ) : null}
         </div>
       ) : null}
-      <div className="space-y-1 rounded-md border border-border p-3 text-xs text-muted-foreground">
-        <p>{t("数据目录：%LOCALAPPDATA%\\Zoder\\goose-home")}</p>
+      <div className="space-y-2 rounded-md border border-border p-3 text-xs text-muted-foreground">
+        <div className="flex items-center justify-between gap-2">
+          <span>{t("运行环境")}</span>
+          <span>
+            {diagnostics
+              ? `${diagnostics.version} · ${diagnostics.platform}`
+              : version}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="shrink-0">{t("数据目录")}</span>
+          <span className="truncate text-right" title={diagnostics?.dataDir}>
+            {diagnostics?.dataDir ?? "…"}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="shrink-0">{t("后端日志")}</span>
+          <span className="truncate text-right" title={diagnostics?.sidecarLog}>
+            {diagnostics?.sidecarLog ?? "…"}
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-2 pt-1">
+          <button
+            type="button"
+            disabled={!diagnostics}
+            onClick={() => void revealPath(diagnostics?.dataDir ?? "")}
+            className="flex items-center gap-1 rounded-md border border-border px-2 py-0.5 disabled:opacity-50"
+          >
+            <FolderOpen className="h-3 w-3" />
+            {t("打开数据目录")}
+          </button>
+          <button
+            type="button"
+            disabled={!diagnostics}
+            onClick={() => void revealPath(diagnostics?.sidecarLog ?? "")}
+            className="flex items-center gap-1 rounded-md border border-border px-2 py-0.5 disabled:opacity-50"
+          >
+            <FolderOpen className="h-3 w-3" />
+            {t("打开日志")}
+          </button>
+          <button
+            type="button"
+            disabled={!diagnostics}
+            onClick={() => void copyDiagnostics()}
+            className="flex items-center gap-1 rounded-md border border-border px-2 py-0.5 disabled:opacity-50"
+          >
+            {copiedDiagnostics ? (
+              <Check className="h-3 w-3" />
+            ) : (
+              <Copy className="h-3 w-3" />
+            )}
+            {copiedDiagnostics ? t("已复制") : t("复制诊断信息")}
+          </button>
+        </div>
         <p>{t("Provider Key 保存在 Windows 凭据管理器。")}</p>
         <p>{t("Key 变更后需要重启应用生效。")}</p>
       </div>
