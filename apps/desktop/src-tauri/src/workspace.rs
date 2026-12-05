@@ -265,6 +265,17 @@ fn search_files(root: &Path, query: &str) -> io::Result<Vec<String>> {
 
 fn write_text_file(root: &Path, relative: &str, content: &str) -> io::Result<()> {
     let path = resolve_for_write(root, relative)?;
+    // `fs::write` follows a symlink in the final component, which could
+    // redirect the write outside the workspace.
+    if std::fs::symlink_metadata(&path)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "目标是符号链接",
+        ));
+    }
     if path.is_dir() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "目标是目录"));
     }
@@ -583,6 +594,35 @@ mod tests {
             "findme.txt".to_string()
         ]);
 
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn refuses_to_write_through_a_symlink() {
+        let root = temp_workspace();
+        let outside = std::env::temp_dir().join(format!(
+            "zoder-outside-{}-{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::write(&outside, "original").unwrap();
+        let link = root.join("link.txt");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        #[cfg(windows)]
+        if std::os::windows::fs::symlink_file(&outside, &link).is_err() {
+            fs::remove_file(&outside).ok();
+            fs::remove_dir_all(root).ok();
+            return;
+        }
+
+        assert!(write_text_file(&root, "link.txt", "hacked").is_err());
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "original");
+
+        fs::remove_file(&outside).ok();
         fs::remove_dir_all(root).ok();
     }
 
