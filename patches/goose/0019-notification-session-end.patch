@@ -1,0 +1,164 @@
+diff --git a/crates/goose/src/acp/server.rs b/crates/goose/src/acp/server.rs
+index 964d8f4..714a3f3 100644
+--- a/crates/goose/src/acp/server.rs
++++ b/crates/goose/src/acp/server.rs
+@@ -1577,6 +1577,15 @@ impl AcpConnection {
+         let request_id = request.request_id;
+         let services = Arc::clone(&self.services);
+ 
++        let notify_services = Arc::clone(&self.services);
++        let notify_session = target.session_id.clone();
++        let notify_message = format!("需要审批：{}", request.tool_name);
++        tokio::spawn(async move {
++            notify_services
++                .emit_notification_hook(&notify_session, notify_message)
++                .await;
++        });
++
+         cx.send_request(permission_request)
+             .on_receiving_result(move |result| async move {
+                 let Some(permission) = permission_from_result(result, &target, &request_id) else {
+@@ -2643,6 +2652,9 @@ impl AcpConnection {
+         &self,
+         session_id: &str,
+     ) -> Result<CloseSessionResponse, agent_client_protocol::Error> {
++        self.services
++            .emit_hook(crate::hooks::HookEvent::SessionEnd, session_id)
++            .await;
+         self.closed_session_ids
+             .lock()
+             .await
+diff --git a/crates/goose/src/acp/server/manage_sessions.rs b/crates/goose/src/acp/server/manage_sessions.rs
+index a1f73c6..8971b53 100644
+--- a/crates/goose/src/acp/server/manage_sessions.rs
++++ b/crates/goose/src/acp/server/manage_sessions.rs
+@@ -97,6 +97,9 @@ impl AcpConnection {
+         let session_id = req.session_id.0.to_string();
+         self.runs().cancel_agent_run(&session_id);
+         self.live_voice.stop_session_interaction(&session_id).await;
++        self.services
++            .emit_hook(crate::hooks::HookEvent::SessionEnd, &session_id)
++            .await;
+         self.services
+             .session_manager
+             .delete_session(&session_id)
+diff --git a/crates/goose/src/agents/session_hooks.rs b/crates/goose/src/agents/session_hooks.rs
+index 7369c64..59c0767 100644
+--- a/crates/goose/src/agents/session_hooks.rs
++++ b/crates/goose/src/agents/session_hooks.rs
+@@ -58,6 +58,28 @@ impl StateMachineServices {
+ 
+     /// Fires `SessionStart` for a client opening the session and returns the hooks'
+     /// banners, which the client shows before the first prompt.
++    /// Fires `Notification` when the agent needs the user's attention, e.g.
++    /// a tool call waiting for approval.
++    pub async fn emit_notification_hook(&self, session_id: &str, message: String) {
++        let manager = match self.session_manager.get_session(session_id, false).await {
++            Ok(session) => self.hook_manager.for_project(&session.working_dir),
++            Err(_) => self.hook_manager.clone(),
++        };
++        if !manager.has_hooks(HookEvent::Notification) {
++            return;
++        }
++        let executor = self.mcp_executor(session_id);
++        manager
++            .emit_with_executor(
++                HookEvent::Notification,
++                HookContext::new(HookEvent::Notification, session_id).with_message(message),
++                executor
++                    .as_ref()
++                    .map(|executor| executor as &dyn crate::hooks::HookMcpExecutor),
++            )
++            .await;
++    }
++
+     pub async fn emit_session_start(&self, session_id: &str) -> Result<Vec<String>> {
+         let event = HookEvent::SessionStart;
+         let session = self.session_manager.get_session(session_id, false).await?;
+diff --git a/crates/goose/src/agents/state_machine/tests/agent_reply.rs b/crates/goose/src/agents/state_machine/tests/agent_reply.rs
+index 7790d98..b222c2f 100644
+--- a/crates/goose/src/agents/state_machine/tests/agent_reply.rs
++++ b/crates/goose/src/agents/state_machine/tests/agent_reply.rs
+@@ -1695,3 +1695,22 @@ async fn a_finished_turn_gives_its_place_to_the_session_opened_meanwhile() -> Re
+     assert!(!services.runtime.is_attached(&session_id, 1));
+     Ok(())
+ }
++
++#[tokio::test]
++async fn notification_hook_receives_the_attention_message() -> Result<()> {
++    let (hooks, _hook_dir, hook_log) = hook_log(&["Notification"], 0)?;
++    let (services, _api, session_id, _temp_dir) = agent_with_hooks(hooks).await?;
++
++    services
++        .emit_notification_hook(&session_id, "需要审批：shell".to_string())
++        .await;
++
++    let events = hook_events(&hook_log, &session_id);
++    assert!(
++        events
++            .iter()
++            .any(|event| event == "Notification: 需要审批：shell"),
++        "unexpected events: {events:?}"
++    );
++    Ok(())
++}
+diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
+index 65646d3..a091c67 100644
+--- a/crates/goose/src/hooks/mod.rs
++++ b/crates/goose/src/hooks/mod.rs
+@@ -62,6 +62,7 @@ pub enum HookEvent {
+     UserPromptSubmit,
+     PreCompact,
+     SubagentStop,
++    Notification,
+     BeforeReadFile,
+     AfterFileEdit,
+     BeforeShellExecution,
+@@ -81,6 +82,7 @@ impl HookEvent {
+             HookEvent::UserPromptSubmit => "UserPromptSubmit",
+             HookEvent::PreCompact => "PreCompact",
+             HookEvent::SubagentStop => "SubagentStop",
++            HookEvent::Notification => "Notification",
+             HookEvent::BeforeReadFile => "BeforeReadFile",
+             HookEvent::AfterFileEdit => "AfterFileEdit",
+             HookEvent::BeforeShellExecution => "BeforeShellExecution",
+@@ -100,6 +102,7 @@ impl HookEvent {
+             "UserPromptSubmit" => HookEvent::UserPromptSubmit,
+             "PreCompact" => HookEvent::PreCompact,
+             "SubagentStop" => HookEvent::SubagentStop,
++            "Notification" => HookEvent::Notification,
+             "BeforeReadFile" => HookEvent::BeforeReadFile,
+             "AfterFileEdit" => HookEvent::AfterFileEdit,
+             "BeforeShellExecution" => HookEvent::BeforeShellExecution,
+@@ -4047,19 +4050,20 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn loads_pre_compact_and_subagent_stop_events() {
++    fn loads_attention_and_lifecycle_events() {
+         let tmp = tempfile::tempdir().unwrap();
+         let project = tmp.path().canonicalize().unwrap();
+         write_claude_settings(
+             &project,
+             "settings.json",
+-            r#"{"hooks":{"PreCompact":[{"matcher":"auto","hooks":[{"type":"command","command":"echo compact"}]}],"SubagentStop":[{"hooks":[{"type":"command","command":"echo stop"}]}]}}"#,
++            r#"{"hooks":{"PreCompact":[{"matcher":"auto","hooks":[{"type":"command","command":"echo compact"}]}],"SubagentStop":[{"hooks":[{"type":"command","command":"echo stop"}]}],"Notification":[{"hooks":[{"type":"command","command":"echo notify"}]}]}}"#,
+         );
+ 
+         let manager = HookManager::load(Some(&project));
+ 
+         assert!(manager.has_hooks(HookEvent::PreCompact));
+         assert!(manager.has_hooks(HookEvent::SubagentStop));
++        assert!(manager.has_hooks(HookEvent::Notification));
+     }
+ 
+     #[test]
+@@ -4069,7 +4073,7 @@ mod tests {
+         write_claude_settings(
+             &project,
+             "settings.json",
+-            r#"{"hooks":{"Notification":[{"hooks":[{"type":"command","command":"echo n"}]}]}}"#,
++            r#"{"hooks":{"PreSkillShellCommand":[{"hooks":[{"type":"command","command":"echo n"}]}]}}"#,
+         );
+ 
+         let manager = HookManager::load(Some(&project));

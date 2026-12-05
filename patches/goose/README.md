@@ -24,6 +24,7 @@
 | 0016 | hook 命令在 Windows 上使用正斜杠路径 |
 | 0017 | hook 的 `statusMessage` 作为状态提示显示 |
 | 0018 | 支持 `PreCompact` 与 `SubagentStop` 事件 |
+| 0019 | 支持 `Notification` 事件，普通会话关闭/删除时触发 `SessionEnd` |
 
 ## 使用
 
@@ -71,6 +72,18 @@ powershell -File scripts/test-goose-patches.ps1
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0019 Notification 与普通会话 SessionEnd
+
+`0019-notification-session-end.patch`：
+
+- 新增 `Notification` 事件：工具有待审批请求时触发，`message` 为
+  “需要审批：<工具名>”，可用于桌面通知等；
+- 普通会话在 ACP `session/close` 与 `session/delete` 前触发 `SessionEnd`
+  （此前只有子代理会触发）。
+
+已验证：`Notification` hook 收到带工具名的 message；关闭/删除路径编译通过，
+`SessionEnd` 子代理路径仍由既有测试覆盖。
 
 ## 0018 PreCompact 与 SubagentStop
 
@@ -167,7 +180,7 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
 - `prompt` 使用会话 provider 执行模型判定，响应按 command stdout 规则解析，默认超时
   30s；`agent` 通过子代理执行判定（0015），默认超时 60s；
 - 事件名与 goose 相同的（`PreToolUse`、`PostToolUse`、`UserPromptSubmit`、
-  `SessionStart`、`SessionEnd`、`Stop`、`PreCompact`、`SubagentStop` 等）生效，其余事件忽略；
+  `SessionStart`、`SessionEnd`、`Stop`、`PreCompact`、`SubagentStop`、`Notification` 等）生效，其余事件忽略；
 - 简单 matcher（字母数字、`_`、`-`、`|`、`,`）按 Claude 语义锚定为精确匹配，
   并映射常用工具名：`Bash`→`developer__shell`/`shell`、`Edit`/`Write`→
   `developer__edit`/`edit`、`developer__write`/`write`、`Glob`/`Grep`→
