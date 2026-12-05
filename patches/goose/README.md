@@ -35,6 +35,7 @@
 | 0027 | 技能与子代理 frontmatter hooks：加载后按会话生效，子代理结束时释放 |
 | 0028 | hooks 生命周期修复：会话规则跨重连保留、子代理事件顺序、技能加载检测（含斜杠命令）、全局 hooks 项目目录、SessionEnd 并发 |
 | 0029 | 重生成支持：删除最后一条用户消息及其回复后再重新发送 |
+| 0030 | 加载已启用 Claude 插件的 hooks：解析 enabledPlugins/installed_plugins.json，展开 `${CLAUDE_PLUGIN_ROOT}`，按会话绑定项目目录 |
 
 ## 使用
 
@@ -82,6 +83,16 @@ powershell -File scripts/test-goose-patches.ps1
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0030 Claude 插件 hooks
+
+`0030-claude-plugin-hooks.patch`：
+
+- 读取 `~/.claude/settings.json`（及项目 `.claude/settings*.json`）的 `enabledPlugins`/`disabledPlugins`；
+- 通过 `~/.claude/plugins/installed_plugins.json` 解析已安装插件目录，缺失时回退到 `~/.claude/plugins/cache/<marketplace>/<plugin>/<version>`；
+- 加载插件 `hooks/hooks.json`，展开 `${CLAUDE_PLUGIN_ROOT}` 并注入 `CLAUDE_PLUGIN_ROOT` 环境变量；
+- `${CLAUDE_PROJECT_DIR}` 延迟到会话创建时按实际工作目录替换；
+- 支持 command hook 的 `powershell` 字段（Windows 优先使用）。
 
 ## 0029 重生成支持
 
