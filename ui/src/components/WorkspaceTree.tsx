@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 import {
   ChevronDown,
   ChevronRight,
@@ -113,6 +114,45 @@ export function WorkspaceTree({
       if (document.visibilityState === "visible") refresh();
     }, 5000);
     return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+
+    void (async () => {
+      try {
+        const core = await import("@tauri-apps/api/core");
+        if (typeof core.invoke !== "function") return;
+        const { listen } = await import("@tauri-apps/api/event");
+        if (disposed) return;
+        unlisten = await listen("workspace-changed", () => {
+          if (!disposed) refresh();
+        });
+        if (disposed) {
+          unlisten();
+          unlisten = undefined;
+          return;
+        }
+        await core.invoke("watch_workspace", { workspace: root });
+      } catch {
+        // Polling still refreshes the tree if the watcher is unavailable.
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+      void import("@tauri-apps/api/core")
+        .then(({ invoke }) => {
+          if (typeof invoke === "function") {
+            void invoke("unwatch_workspace").catch(() => {});
+          }
+        })
+        .catch(() => {});
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [root]);
 

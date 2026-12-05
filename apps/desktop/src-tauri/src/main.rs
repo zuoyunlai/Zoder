@@ -9,6 +9,7 @@ mod provider_models;
 mod secrets;
 mod session_db;
 mod workspace;
+mod workspace_watch;
 
 use goose::{allocate_port, generate_token, prepare_goose_home, spawn_goose, GooseState};
 use std::sync::Mutex;
@@ -137,6 +138,7 @@ fn main() {
 
     tauri::Builder::default()
         .manage(pairing::PairingState::new())
+        .manage(workspace_watch::WatchState::default())
         .setup(|app| {
             if let Err(message) = initialize_backend(app) {
                 platform::show_error_dialog("Zoder 启动失败", &message);
@@ -167,7 +169,9 @@ fn main() {
             workspace::search_workspace_files,
             workspace::read_workspace_file,
             workspace::write_workspace_file,
-            workspace::reveal_path
+            workspace::reveal_path,
+            workspace_watch::watch_workspace,
+            workspace_watch::unwatch_workspace
         ])
         .build(tauri::generate_context!())
         .expect("error while building Zoder")

@@ -1,0 +1,76 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import type { DirEntry } from "../workspace";
+
+const mocks = vi.hoisted(() => ({
+  invoke: vi.fn(async (_command: string, _args?: unknown) => undefined),
+  listeners: new Map<string, (event: unknown) => void>(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => true,
+  invoke: (...args: unknown[]) => mocks.invoke(...(args as [string, unknown?])),
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async (event: string, handler: (event: unknown) => void) => {
+    mocks.listeners.set(event, handler);
+    return () => {
+      mocks.listeners.delete(event);
+    };
+  },
+}));
+
+import { WorkspaceTree } from "./WorkspaceTree";
+
+describe("WorkspaceTree watcher", () => {
+  afterEach(() => {
+    cleanup();
+    mocks.invoke.mockClear();
+    mocks.listeners.clear();
+  });
+
+  it("watches the workspace and refreshes when a change event arrives", async () => {
+    let entries: DirEntry[] = [
+      { name: "src", path: "src", isDir: true },
+    ];
+    const listDir = vi.fn(async () => entries);
+
+    render(
+      <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
+    );
+
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("watch_workspace", {
+        workspace: "C:/proj",
+      }),
+    );
+    expect(await screen.findByText("src")).toBeInTheDocument();
+    expect(listDir).toHaveBeenCalledTimes(1);
+
+    entries = [...entries, { name: "new.txt", path: "new.txt", isDir: false }];
+    mocks.listeners.get("workspace-changed")?.({});
+
+    expect(await screen.findByText("new.txt")).toBeInTheDocument();
+    await waitFor(() => expect(listDir).toHaveBeenCalledTimes(2));
+  });
+
+  it("stops watching when the tree unmounts", async () => {
+    const listDir = vi.fn(async () => []);
+    const view = render(
+      <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
+    );
+
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("watch_workspace", {
+        workspace: "C:/proj",
+      }),
+    );
+    view.unmount();
+
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("unwatch_workspace"),
+    );
+    expect(mocks.listeners.has("workspace-changed")).toBe(false);
+  });
+});
