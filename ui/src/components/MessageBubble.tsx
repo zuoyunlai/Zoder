@@ -1,10 +1,45 @@
+import { useState } from "react";
+import { Check, Copy } from "lucide-react";
 import type { TranscriptItem } from "../acp/transcript";
+import { useT } from "../i18n";
 import { MarkdownMessage } from "./MarkdownMessage";
 
 type BubbleItem = Extract<
   TranscriptItem,
   { kind: "user" | "assistant" | "thought" | "error" }
 >;
+
+function CopyButton({ text, dark }: { text: string; dark?: boolean }) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard access can be unavailable in some webviews.
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      aria-label={copied ? t("已复制") : t("复制消息")}
+      title={copied ? t("已复制") : t("复制消息")}
+      onClick={() => void copy()}
+      className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 ${
+        dark
+          ? "text-primary-foreground/70 hover:text-primary-foreground"
+          : "text-muted-foreground hover:text-foreground"
+      }`}
+    >
+      {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+      {copied ? t("已复制") : t("复制")}
+    </button>
+  );
+}
 
 export function MessageBubble({ item }: { item: BubbleItem }) {
   if (item.kind === "error") {
@@ -30,15 +65,21 @@ export function MessageBubble({ item }: { item: BubbleItem }) {
 
   if (isUser) {
     return (
-      <div className="max-w-[80%] whitespace-pre-wrap self-end rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground">
-        {item.text}
+      <div className="group flex max-w-[80%] flex-col items-end gap-0.5 self-end">
+        <div className="whitespace-pre-wrap rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground">
+          {item.text}
+        </div>
+        <CopyButton text={item.text} dark />
       </div>
     );
   }
 
   return (
-    <div className="max-w-[85%] self-start rounded-lg bg-muted px-3 py-2 text-sm text-foreground">
-      <MarkdownMessage text={item.text} />
+    <div className="group flex max-w-[85%] flex-col items-start gap-0.5 self-start">
+      <div className="rounded-lg bg-muted px-3 py-2 text-sm text-foreground">
+        <MarkdownMessage text={item.text} />
+      </div>
+      <CopyButton text={item.text} />
     </div>
   );
 }
