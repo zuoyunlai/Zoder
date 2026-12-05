@@ -487,6 +487,35 @@ describe("app store reconnection", () => {
     vi.useRealTimers();
   });
 
+  it("keeps a prompt sent while a reconnect is pending", async () => {
+    vi.useFakeTimers();
+    const first = new FakeConnection();
+    const second = new FakeConnection();
+    const store = makeReconnectStore(first, second);
+    await store.getState().init();
+    first.emitClosed();
+    expect(store.getState().status).toBe("connecting");
+
+    const sending = store.getState().send("hello while reconnecting");
+    await vi.advanceTimersByTimeAsync(0);
+    await sending;
+
+    expect(second.prompts).toBe(1);
+    expect(
+      store
+        .getState()
+        .items.some((item) => item.kind === "user" && item.text.includes("hello")),
+    ).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(
+      store
+        .getState()
+        .items.some((item) => item.kind === "user" && item.text.includes("hello")),
+    ).toBe(true);
+    vi.useRealTimers();
+  });
+
   it("keeps the backend alive when only the session reload fails", async () => {
     vi.useFakeTimers();
     const first = new FakeConnection();

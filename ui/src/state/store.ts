@@ -230,6 +230,7 @@ function createState(
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectAttempt = 0;
   let backendRestartAttempted = false;
+  let actionEpoch = 0;
 
   const RECONNECT_DELAYS_MS = [1000, 3000, 6000, 12000, 20000];
 
@@ -240,6 +241,7 @@ function createState(
     }
     reconnectAttempt = 0;
     backendRestartAttempted = false;
+    actionEpoch += 1;
   }
 
   async function tryRestartBackend(): Promise<boolean> {
@@ -269,12 +271,14 @@ function createState(
     set({ status: "connecting", error: null });
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
+      const epoch = actionEpoch;
       void (async () => {
         let conn: AcpConnection;
         try {
           conn = await ensureConnection();
           await conn.initialize();
         } catch {
+          if (epoch !== actionEpoch) return;
           // Only connection-level failures restart the shared backend. A
           // failing session reload below must not, or a deleted workspace or
           // stale session would kill and respawn the sidecar forever.
@@ -286,6 +290,10 @@ function createState(
           scheduleReconnect();
           return;
         }
+
+        // A send or session switch happened while connecting; it owns the
+        // connection now, so do not reload over it or reset its status.
+        if (epoch !== actionEpoch) return;
 
         reconnectAttempt = 0;
         backendRestartAttempted = false;
@@ -490,6 +498,7 @@ function createState(
     },
 
     async newSession(recipeId) {
+      cancelReconnect();
       try {
         const conn = await ensureConnection();
         const created = await conn.newSession(
@@ -891,6 +900,7 @@ function createState(
     },
 
     async openSession(id: string) {
+      cancelReconnect();
       const previousId = get().currentId;
       if (previousId !== id) {
         resolveAllPermissions({ outcome: { outcome: "cancelled" } });
@@ -969,6 +979,7 @@ function createState(
         set({ status: "error", error: "请先选择工作区" });
         return;
       }
+      cancelReconnect();
       let sessionId: string | null = null;
       try {
         const conn = await ensureConnection();
@@ -1019,6 +1030,7 @@ function createState(
 
     async regenerate() {
       if (get().status === "streaming") return;
+      cancelReconnect();
       const items = get().items;
       let lastUser = -1;
       for (let index = items.length - 1; index >= 0; index -= 1) {
