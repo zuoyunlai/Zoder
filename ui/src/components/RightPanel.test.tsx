@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => true,
+  invoke: vi.fn(async () => undefined),
 }));
 
 import { RightPanel } from "./RightPanel";
