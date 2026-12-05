@@ -190,6 +190,7 @@ export default function App() {
   );
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
+  const [fileImage, setFileImage] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<SessionInfo | null>(null);
   const [workspaceRenameTarget, setWorkspaceRenameTarget] =
@@ -310,12 +311,37 @@ export default function App() {
   useEffect(() => {
     if (!selectedFile || !isTauri()) {
       setFileContent(null);
+      setFileImage(null);
       setFileError(null);
       return;
     }
     let cancelled = false;
     setFileContent(null);
+    setFileImage(null);
     setFileError(null);
+
+    if (/\.(png|jpe?g|gif|webp|bmp|svg|ico)$/i.test(selectedFile)) {
+      void invoke<string>("read_workspace_image", {
+        workspace,
+        relative: selectedFile,
+      })
+        .then((image) => {
+          if (!cancelled) setFileImage(image);
+        })
+        .catch((readError) => {
+          if (!cancelled) {
+            setFileError(
+              readError instanceof Error
+                ? readError.message
+                : String(readError),
+            );
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
     void invoke<string>("read_workspace_file", {
       workspace,
       relative: selectedFile,
@@ -604,6 +630,7 @@ export default function App() {
       listDir={listDir}
       selectedFile={selectedFile}
       fileContent={fileContent}
+      fileImage={fileImage}
       fileError={fileError}
       onOpenFile={setSelectedFile}
       onCloseFile={() => setSelectedFile(null)}

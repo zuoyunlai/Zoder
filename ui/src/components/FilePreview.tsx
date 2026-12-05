@@ -5,6 +5,7 @@ import { MarkdownMessage } from "./MarkdownMessage";
 export interface FilePreviewProps {
   path: string;
   content: string;
+  image?: string | null;
   onClose: () => void;
   onSave?: (content: string) => Promise<void>;
 }
@@ -14,6 +15,7 @@ const MAX_PREVIEW_LINES = 500;
 export function FilePreview({
   path,
   content,
+  image,
   onClose,
   onSave,
 }: FilePreviewProps) {
@@ -80,6 +82,34 @@ export function FilePreview({
     } finally {
       setSaving(false);
     }
+  }
+
+  if (image) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2 text-sm">
+          <span className="min-w-0 truncate" title={path}>
+            {path}
+          </span>
+          <span className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md border border-border px-2 py-0.5"
+            >
+              {t("关闭")}
+            </button>
+          </span>
+        </div>
+        <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-muted/30 p-4">
+          <img
+            src={image}
+            alt={path}
+            className="max-h-full max-w-full object-contain"
+          />
+        </div>
+      </div>
+    );
   }
 
   return (

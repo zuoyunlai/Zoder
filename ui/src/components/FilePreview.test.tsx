@@ -22,6 +22,26 @@ describe("FilePreview", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("renders images without editing controls", () => {
+    render(
+      <FilePreview
+        path="shot.png"
+        content=""
+        image="data:image/png;base64,AAAA"
+        onClose={() => {}}
+        onSave={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("img", { name: "shot.png" })).toHaveAttribute(
+      "src",
+      "data:image/png;base64,AAAA",
+    );
+    expect(
+      screen.queryByRole("button", { name: "编辑" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("edits and saves content", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(

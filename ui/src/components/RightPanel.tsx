@@ -11,6 +11,7 @@ export interface RightPanelProps {
   listDir: (relative: string) => Promise<DirEntry[]>;
   selectedFile: string | null;
   fileContent: string | null;
+  fileImage?: string | null;
   fileError: string | null;
   onOpenFile: (path: string) => void;
   onCloseFile: () => void;
@@ -25,6 +26,7 @@ export function RightPanel({
   listDir,
   selectedFile,
   fileContent,
+  fileImage,
   fileError,
   onOpenFile,
   onCloseFile,
@@ -119,10 +121,11 @@ export function RightPanel({
       {selectedFile ? (
         fileError ? (
           <p className="p-3 text-sm text-destructive">{fileError}</p>
-        ) : fileContent !== null ? (
+        ) : fileContent !== null || fileImage ? (
           <FilePreview
             path={selectedFile}
-            content={fileContent}
+            content={fileContent ?? ""}
+            image={fileImage}
             onClose={onCloseFile}
             onSave={onSaveFile}
           />

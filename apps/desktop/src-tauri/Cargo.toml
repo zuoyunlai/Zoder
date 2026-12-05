@@ -20,6 +20,7 @@ dirs = "5"
 keyring = { version = "3", features = ["windows-native"] }
 ignore = "0.4"
 tauri-plugin-window-state = "2"
+base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

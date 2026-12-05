@@ -1,3 +1,5 @@
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use ignore::{DirEntry as WalkEntry, WalkBuilder};
 use serde::Serialize;
 use std::io;
@@ -5,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 const MAX_ENTRIES: usize = 500;
 const MAX_FILE_BYTES: u64 = 200 * 1024;
+const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_SEARCH_RESULTS: usize = 100;
 const MAX_SEARCH_VISITED: usize = 5000;
 
@@ -165,6 +168,43 @@ pub fn read_text_file(root: &Path, relative: &str) -> io::Result<String> {
             format!("不是 UTF-8 文本: {error}"),
         )
     })
+}
+
+fn image_mime(path: &Path) -> Option<&'static str> {
+    match path
+        .extension()?
+        .to_string_lossy()
+        .to_lowercase()
+        .as_str()
+    {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        "svg" => Some("image/svg+xml"),
+        "ico" => Some("image/x-icon"),
+        _ => None,
+    }
+}
+
+fn read_image_data(root: &Path, relative: &str) -> io::Result<String> {
+    let path = resolve_within(root, relative)?;
+    let metadata = std::fs::metadata(&path)?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "目标不是文件"));
+    }
+    let mime = image_mime(&path).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "不支持的图片格式")
+    })?;
+    if metadata.len() > MAX_IMAGE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "图片超过 20 MB",
+        ));
+    }
+    let bytes = std::fs::read(&path)?;
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
 fn resolve_for_write(root: &Path, relative: &str) -> io::Result<PathBuf> {
@@ -374,6 +414,11 @@ pub fn list_workspace_dir(workspace: String, relative: String) -> Result<Vec<Dir
 #[tauri::command]
 pub fn read_workspace_file(workspace: String, relative: String) -> Result<String, String> {
     read_text_file(Path::new(&workspace), &relative).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn read_workspace_image(workspace: String, relative: String) -> Result<String, String> {
+    read_image_data(Path::new(&workspace), &relative).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -634,6 +679,23 @@ mod tests {
             r"\\server\share"
         );
         assert_eq!(normalize_workspace_path(r"C:\work"), r"C:\work");
+    }
+
+    #[test]
+    fn reads_images_as_data_urls() {
+        let root = temp_workspace();
+        fs::write(root.join("pixel.png"), [0x89, 0x50, 0x4e, 0x47]).unwrap();
+        fs::write(root.join("icon.svg"), "<svg/>").unwrap();
+
+        let png = read_image_data(&root, "pixel.png").unwrap();
+        assert!(png.starts_with("data:image/png;base64,"));
+        assert!(read_image_data(&root, "icon.svg")
+            .unwrap()
+            .starts_with("data:image/svg+xml;base64,"));
+        assert!(read_image_data(&root, "README.md").is_err());
+        assert!(read_image_data(&root, "../outside.png").is_err());
+
+        fs::remove_dir_all(root).ok();
     }
 
     #[test]
