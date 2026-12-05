@@ -42,6 +42,31 @@ describe("FilePreview", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("copies the full workspace path", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(
+      <FilePreview
+        path="src/a.ts"
+        content="x"
+        workspace="G:/proj"
+        onClose={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "复制路径" }));
+
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("G:/proj/src/a.ts"),
+    );
+    expect(
+      screen.getByRole("button", { name: "在文件夹显示" }),
+    ).toBeInTheDocument();
+  });
+
   it("edits and saves content", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(

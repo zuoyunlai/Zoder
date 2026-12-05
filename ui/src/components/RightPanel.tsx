@@ -126,6 +126,7 @@ export function RightPanel({
             path={selectedFile}
             content={fileContent ?? ""}
             image={fileImage}
+            workspace={workspace}
             onClose={onCloseFile}
             onSave={onSaveFile}
           />

@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { Check, Copy, FolderOpen } from "lucide-react";
 import { useT } from "../i18n";
 import { MarkdownMessage } from "./MarkdownMessage";
 
@@ -6,6 +8,7 @@ export interface FilePreviewProps {
   path: string;
   content: string;
   image?: string | null;
+  workspace?: string;
   onClose: () => void;
   onSave?: (content: string) => Promise<void>;
 }
@@ -16,6 +19,7 @@ export function FilePreview({
   path,
   content,
   image,
+  workspace,
   onClose,
   onSave,
 }: FilePreviewProps) {
@@ -28,6 +32,7 @@ export function FilePreview({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  const [pathCopied, setPathCopied] = useState(false);
 
   const isMarkdown = /\.(md|markdown)$/i.test(path);
 
@@ -51,6 +56,49 @@ export function FilePreview({
       : bytes >= 1024
         ? `${(bytes / 1024).toFixed(1)} KB`
         : `${bytes} B`;
+
+  const fullPath = workspace
+    ? `${workspace.replace(/[\/]+$/, "")}${workspace.includes("\\") ? "\\" : "/"}${path}`
+    : path;
+
+  async function copyPath() {
+    try {
+      await navigator.clipboard.writeText(fullPath);
+      setPathCopied(true);
+      window.setTimeout(() => setPathCopied(false), 1500);
+    } catch {
+      // Clipboard access can be unavailable in some webviews.
+    }
+  }
+
+  const locationActions = (
+    <>
+      <button
+        type="button"
+        aria-label={pathCopied ? t("已复制") : t("复制路径")}
+        onClick={() => void copyPath()}
+        className="flex items-center gap-1 rounded-md border border-border px-2 py-0.5"
+      >
+        {pathCopied ? (
+          <Check className="h-3 w-3" />
+        ) : (
+          <Copy className="h-3 w-3" />
+        )}
+        {pathCopied ? t("已复制") : t("复制路径")}
+      </button>
+      {workspace ? (
+        <button
+          type="button"
+          aria-label={t("在文件夹显示")}
+          onClick={() => void invoke("reveal_path", { path: fullPath })}
+          className="flex items-center gap-1 rounded-md border border-border px-2 py-0.5"
+        >
+          <FolderOpen className="h-3 w-3" />
+          {t("在文件夹显示")}
+        </button>
+      ) : null}
+    </>
+  );
 
   function startEditing() {
     setDraft(content);
@@ -92,6 +140,7 @@ export function FilePreview({
             {path}
           </span>
           <span className="flex shrink-0 items-center gap-1">
+            {locationActions}
             <button
               type="button"
               onClick={onClose}
@@ -145,6 +194,7 @@ export function FilePreview({
             </>
           ) : (
             <>
+              {locationActions}
               {onSave ? (
                 <button
                   type="button"

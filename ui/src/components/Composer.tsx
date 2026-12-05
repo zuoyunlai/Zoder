@@ -511,7 +511,13 @@ export function Composer({
                   key={attachment.id}
                   className="flex items-center gap-1 rounded-md border border-border bg-muted px-2 py-1 text-xs"
                 >
-                  {attachment.kind === "image" ? (
+                  {attachment.kind === "image" && attachment.dataUrl ? (
+                    <img
+                      src={attachment.dataUrl}
+                      alt={attachment.name}
+                      className="h-5 w-5 rounded object-cover"
+                    />
+                  ) : attachment.kind === "image" ? (
                     <ImageIcon className="h-3.5 w-3.5 text-muted-foreground" />
                   ) : (
                     <FileText className="h-3.5 w-3.5 text-muted-foreground" />

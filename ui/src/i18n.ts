@@ -151,6 +151,7 @@ const EN: Record<string, string> = {
   "上一个": "Previous",
   "下一个": "Next",
   "关闭查找": "Close find",
+  "复制路径": "Copy path",
   "加载中…": "Loading...",
   "搜索中…": "Searching...",
   "未找到文件": "No files found",
