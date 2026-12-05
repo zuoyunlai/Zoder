@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { CalendarClock, Pause, Play, Plus, Trash2 } from "lucide-react";
+import { CalendarClock, History, Pause, Play, Plus, Trash2 } from "lucide-react";
+import type { SessionInfo } from "@agentclientprotocol/sdk";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
 import type { ScheduledJob } from "../../schedules";
@@ -36,7 +37,11 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function ScheduleSettings() {
+export function ScheduleSettings({
+  onOpenSession,
+}: {
+  onOpenSession?: (sessionId: string) => void;
+}) {
   const t = useT();
   const listSchedules = useAppStore((state) => state.listSchedules);
   const createSchedule = useAppStore((state) => state.createSchedule);
@@ -44,8 +49,15 @@ export function ScheduleSettings() {
   const pauseSchedule = useAppStore((state) => state.pauseSchedule);
   const unpauseSchedule = useAppStore((state) => state.unpauseSchedule);
   const runScheduleNow = useAppStore((state) => state.runScheduleNow);
+  const listScheduleSessions = useAppStore(
+    (state) => state.listScheduleSessions,
+  );
 
   const [jobs, setJobs] = useState<ScheduledJob[]>([]);
+  const [runSessions, setRunSessions] = useState<
+    Record<string, SessionInfo[]>
+  >({});
+  const [loadingRuns, setLoadingRuns] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -103,6 +115,27 @@ export function ScheduleSettings() {
       await refresh();
     } catch (pauseError) {
       setError(errorMessage(pauseError));
+    }
+  }
+
+  async function toggleRuns(job: ScheduledJob) {
+    if (runSessions[job.id]) {
+      setRunSessions((previous) => {
+        const next = { ...previous };
+        delete next[job.id];
+        return next;
+      });
+      return;
+    }
+    setLoadingRuns(job.id);
+    setError(null);
+    try {
+      const sessions = await listScheduleSessions(job.id, 5);
+      setRunSessions((previous) => ({ ...previous, [job.id]: sessions }));
+    } catch (runError) {
+      setError(errorMessage(runError));
+    } finally {
+      setLoadingRuns(null);
     }
   }
 
@@ -293,6 +326,41 @@ export function ScheduleSettings() {
                   time: formatTime(job.lastRun, t("从未运行")),
                 })}
               </p>
+              <button
+                type="button"
+                aria-label={t("运行记录 {name}", { name: job.id })}
+                onClick={() => void toggleRuns(job)}
+                className="mt-1 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+              >
+                <History className="h-3 w-3" />
+                {loadingRuns === job.id ? t("加载中…") : t("运行记录")}
+              </button>
+              {runSessions[job.id] ? (
+                runSessions[job.id].length === 0 ? (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {t("还没有运行记录。")}
+                  </p>
+                ) : (
+                  <ul className="mt-1 space-y-1">
+                    {runSessions[job.id].map((run) => (
+                      <li key={run.sessionId}>
+                        <button
+                          type="button"
+                          onClick={() => onOpenSession?.(run.sessionId)}
+                          className="flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-xs hover:bg-muted"
+                        >
+                          <span className="truncate">
+                            {run.title ?? run.sessionId}
+                          </span>
+                          <span className="shrink-0 text-muted-foreground">
+                            {formatTime(run.updatedAt)}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )
+              ) : null}
             </li>
           ))}
         </ul>

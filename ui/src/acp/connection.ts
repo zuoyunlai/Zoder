@@ -68,9 +68,15 @@ export interface AcpConnection {
   pauseSchedule?: (scheduleId: string) => Promise<unknown>;
   unpauseSchedule?: (scheduleId: string) => Promise<unknown>;
   runScheduleNow?: (scheduleId: string) => Promise<RunScheduleResult>;
+  listScheduleSessions?: (
+    scheduleId: string,
+    limit: number,
+  ) => Promise<unknown>;
   listRecipes?: () => Promise<RecipeEntry[]>;
   saveRecipe?: (recipe: RecipeDefinition, id?: string) => Promise<{ id: string }>;
   decodeRecipe?: (deeplink: string) => Promise<RecipeDefinition>;
+  encodeRecipe?: (recipe: RecipeDefinition) => Promise<string>;
+  recipeToYaml?: (recipe: RecipeDefinition) => Promise<string>;
   parseRecipe?: (content: string) => Promise<RecipeDefinition>;
   deleteRecipe?: (id: string) => Promise<unknown>;
   listExtensions?: () => Promise<ExtensionList>;
@@ -264,6 +270,11 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       >("_goose/unstable/schedules/run-now", { scheduleId });
       return response;
     },
+    listScheduleSessions: (scheduleId, limit) =>
+      conn.request("_goose/unstable/schedules/sessions/list", {
+        scheduleId,
+        limit,
+      }),
     listRecipes: async () => {
       const response = await conn.request<
         { recipes: RecipeEntry[] },
@@ -287,6 +298,20 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         Record<string, unknown>
       >("_goose/unstable/recipes/decode", { deeplink });
       return response.recipe;
+    },
+    encodeRecipe: async (recipe) => {
+      const response = await conn.request<
+        { deeplink: string },
+        Record<string, unknown>
+      >("_goose/unstable/recipes/encode", { recipe });
+      return response.deeplink;
+    },
+    recipeToYaml: async (recipe) => {
+      const response = await conn.request<
+        { yaml: string },
+        Record<string, unknown>
+      >("_goose/unstable/recipes/to-yaml", { recipe });
+      return response.yaml;
     },
     parseRecipe: async (content) => {
       const response = await conn.request<

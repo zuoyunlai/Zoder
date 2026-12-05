@@ -701,6 +701,10 @@ export default function App() {
           setSettingsOpen(false);
           void newSession(recipeId);
         }}
+        onOpenSession={(sessionId) => {
+          setSettingsOpen(false);
+          void openSession(sessionId);
+        }}
       />
       <NewProjectDialog
         open={newProjectOpen}

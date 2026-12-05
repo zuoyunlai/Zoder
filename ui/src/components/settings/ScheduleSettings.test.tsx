@@ -15,6 +15,7 @@ const { storeState } = vi.hoisted(() => ({
     pauseSchedule: vi.fn(),
     unpauseSchedule: vi.fn(),
     runScheduleNow: vi.fn(),
+    listScheduleSessions: vi.fn(),
   },
 }));
 
@@ -45,6 +46,7 @@ describe("ScheduleSettings", () => {
     storeState.pauseSchedule.mockResolvedValue(undefined);
     storeState.unpauseSchedule.mockResolvedValue(undefined);
     storeState.runScheduleNow.mockResolvedValue({ status: "completed" });
+    storeState.listScheduleSessions.mockResolvedValue([]);
   });
 
   afterEach(cleanup);
@@ -106,6 +108,32 @@ describe("ScheduleSettings", () => {
       expect(storeState.runScheduleNow).toHaveBeenCalledWith("每日代码巡检"),
     );
     expect(await screen.findByText("“每日代码巡检”已运行完成")).toBeInTheDocument();
+  });
+
+  it("lists recent runs and opens one", async () => {
+    const onOpenSession = vi.fn();
+    storeState.listScheduleSessions.mockResolvedValue([
+      {
+        sessionId: "run-1",
+        cwd: "C:\\work",
+        title: "定时运行 1",
+        updatedAt: "2026-12-05T01:00:00Z",
+      },
+    ]);
+    render(<ScheduleSettings onOpenSession={onOpenSession} />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "运行记录 每日代码巡检" }),
+    );
+
+    expect(await screen.findByText("定时运行 1")).toBeInTheDocument();
+    expect(storeState.listScheduleSessions).toHaveBeenCalledWith(
+      "每日代码巡检",
+      5,
+    );
+
+    fireEvent.click(screen.getByText("定时运行 1"));
+    expect(onOpenSession).toHaveBeenCalledWith("run-1");
   });
 
   it("deletes a job after confirmation", async () => {

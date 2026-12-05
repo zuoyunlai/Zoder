@@ -401,6 +401,37 @@ describe("connectAcp", () => {
     });
   });
 
+  it("encodes recipes and lists schedule runs", async () => {
+    const { connection, socket } = await connect();
+
+    const recipe = {
+      version: "1.0.0",
+      title: "审查",
+      description: "说明",
+    };
+    const encoded = connection.encodeRecipe?.(recipe);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const encodeFrame = socket.lastFrame();
+
+    expect(encodeFrame.method).toBe("_goose/unstable/recipes/encode");
+    expect(encodeFrame.params).toEqual({ recipe });
+    socket.respond(encodeFrame, { deeplink: "goose://recipe?config=abc" });
+    await expect(encoded).resolves.toBe("goose://recipe?config=abc");
+
+    const runs = connection.listScheduleSessions?.("job", 5);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const runsFrame = socket.lastFrame();
+
+    expect(runsFrame.method).toBe("_goose/unstable/schedules/sessions/list");
+    expect(runsFrame.params).toEqual({ scheduleId: "job", limit: 5 });
+    socket.respond(runsFrame, {
+      sessions: [{ sessionId: "run-1", cwd: "C:\\work" }],
+    });
+    await expect(runs).resolves.toMatchObject({
+      sessions: [expect.objectContaining({ sessionId: "run-1" })],
+    });
+  });
+
   it("starts a session from a recipe id", async () => {
     const { connection, socket } = await connect();
 

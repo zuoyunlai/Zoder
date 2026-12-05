@@ -13,6 +13,9 @@ const { storeState } = vi.hoisted(() => ({
     saveRecipe: vi.fn(),
     deleteRecipe: vi.fn(),
     decodeRecipe: vi.fn(),
+    encodeRecipe: vi.fn(),
+    recipeToYaml: vi.fn(),
+    workspace: "G:\\work",
     parseRecipe: vi.fn(),
     listExtensions: vi.fn(),
     configOptions: [] as unknown,
@@ -335,6 +338,27 @@ describe("RecipeSettings", () => {
         "code-review",
       ),
     );
+  });
+
+  it("copies a recipe link", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    storeState.encodeRecipe.mockResolvedValue("goose://recipe?config=abc");
+
+    render(<RecipeSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "复制链接 代码审查" }),
+    );
+
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("goose://recipe?config=abc"),
+    );
+    expect(await screen.findByText("已复制配方链接")).toBeInTheDocument();
   });
 
   it("deletes a recipe after confirmation", async () => {

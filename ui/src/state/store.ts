@@ -71,9 +71,12 @@ export interface AppState {
   pauseSchedule(id: string): Promise<void>;
   unpauseSchedule(id: string): Promise<void>;
   runScheduleNow(id: string): Promise<RunScheduleResult>;
+  listScheduleSessions(id: string, limit?: number): Promise<SessionInfo[]>;
   listRecipes(): Promise<RecipeEntry[]>;
   saveRecipe(recipe: RecipeDefinition, id?: string): Promise<string>;
   decodeRecipe(deeplink: string): Promise<RecipeDefinition>;
+  encodeRecipe(recipe: RecipeDefinition): Promise<string>;
+  recipeToYaml(recipe: RecipeDefinition): Promise<string>;
   parseRecipe(content: string): Promise<RecipeDefinition>;
   deleteRecipe(id: string): Promise<void>;
   listExtensions(): Promise<ExtensionList>;
@@ -562,6 +565,18 @@ function createState(
       return conn.runScheduleNow(id);
     },
 
+    async listScheduleSessions(id, limit = 5) {
+      const conn = await ensureConnection();
+      if (!conn.listScheduleSessions) {
+        return [];
+      }
+      const result = (await conn.listScheduleSessions(
+        id,
+        limit,
+      )) as ListSessionsResponse;
+      return result.sessions ?? [];
+    },
+
     async listRecipes() {
       const conn = await ensureConnection();
       if (!conn.listRecipes) {
@@ -593,6 +608,22 @@ function createState(
         throw new Error("当前后端不支持配方");
       }
       return conn.parseRecipe(content);
+    },
+
+    async encodeRecipe(recipe) {
+      const conn = await ensureConnection();
+      if (!conn.encodeRecipe) {
+        throw new Error("当前后端不支持配方");
+      }
+      return conn.encodeRecipe(recipe);
+    },
+
+    async recipeToYaml(recipe) {
+      const conn = await ensureConnection();
+      if (!conn.recipeToYaml) {
+        throw new Error("当前后端不支持配方");
+      }
+      return conn.recipeToYaml(recipe);
     },
 
     async deleteRecipe(id) {

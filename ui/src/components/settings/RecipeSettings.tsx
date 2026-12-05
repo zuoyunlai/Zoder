@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
+import { isTauri, invoke } from "@tauri-apps/api/core";
 import {
   BookOpen,
   ChevronDown,
+  Download,
   FilePlus,
+  Link2,
   MessageSquarePlus,
   Pencil,
   Plus,
@@ -216,6 +219,9 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
   const deleteRecipe = useAppStore((state) => state.deleteRecipe);
   const decodeRecipe = useAppStore((state) => state.decodeRecipe);
   const parseRecipe = useAppStore((state) => state.parseRecipe);
+  const encodeRecipe = useAppStore((state) => state.encodeRecipe);
+  const recipeToYaml = useAppStore((state) => state.recipeToYaml);
+  const workspace = useAppStore((state) => state.workspace);
   const listExtensions = useAppStore((state) => state.listExtensions);
   const configOptions = useAppStore((state) => state.configOptions);
 
@@ -434,6 +440,38 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       setError(errorMessage(saveError));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function copyLink(entry: RecipeEntry) {
+    setError(null);
+    try {
+      const link = await encodeRecipe(entry.recipe);
+      await navigator.clipboard.writeText(link);
+      setMessage(t("已复制配方链接"));
+    } catch (linkError) {
+      setError(errorMessage(linkError));
+    }
+  }
+
+  async function exportYaml(entry: RecipeEntry) {
+    setError(null);
+    try {
+      const yaml = await recipeToYaml(entry.recipe);
+      if (isTauri() && workspace) {
+        const relative = `${entry.id}.yaml`;
+        await invoke("write_workspace_file", {
+          workspace,
+          relative,
+          content: yaml,
+        });
+        setMessage(t("已导出到 {path}", { path: relative }));
+      } else {
+        await navigator.clipboard.writeText(yaml);
+        setMessage(t("已复制配方 YAML"));
+      }
+    } catch (yamlError) {
+      setError(errorMessage(yamlError));
     }
   }
 
@@ -1555,6 +1593,28 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
                   ) : null}
                 </span>
                 <span className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label={t("复制链接 {name}", {
+                      name: entry.recipe.title,
+                    })}
+                    title={t("复制配方链接")}
+                    onClick={() => void copyLink(entry)}
+                    className="rounded-md border border-border px-2 py-1 text-xs"
+                  >
+                    <Link2 className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("导出 YAML {name}", {
+                      name: entry.recipe.title,
+                    })}
+                    title={t("导出 YAML")}
+                    onClick={() => void exportYaml(entry)}
+                    className="rounded-md border border-border px-2 py-1 text-xs"
+                  >
+                    <Download className="h-3 w-3" />
+                  </button>
                   {onStart ? (
                     <button
                       type="button"

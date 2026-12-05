@@ -17,6 +17,7 @@ export interface SettingsDialogProps {
   open: boolean;
   onClose: () => void;
   onStartRecipe?: (recipeId: string) => void;
+  onOpenSession?: (sessionId: string) => void;
 }
 
 type Section = "general" | "models" | "schedules" | "recipes" | "skills" | "extensions" | "mcp" | "hooks" | "apps" | "theme" | "pairing" | "about";
@@ -40,6 +41,7 @@ export function SettingsDialog({
   open,
   onClose,
   onStartRecipe,
+  onOpenSession,
 }: SettingsDialogProps) {
   const t = useT();
   const [section, setSection] = useState<Section>("models");
@@ -105,7 +107,9 @@ export function SettingsDialog({
           <div className="min-h-0 flex-1 overflow-y-auto p-5">
             {section === "general" ? <GeneralSettings /> : null}
             {section === "models" ? <ModelSettings /> : null}
-            {section === "schedules" ? <ScheduleSettings /> : null}
+            {section === "schedules" ? (
+              <ScheduleSettings onOpenSession={onOpenSession} />
+            ) : null}
             {section === "recipes" ? (
               <RecipeSettings onStart={onStartRecipe} />
             ) : null}
