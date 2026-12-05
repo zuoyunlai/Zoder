@@ -113,7 +113,7 @@ impl TokenStore {
                     .collect()
             })
             .unwrap_or_default();
-        clients.sort_by_key(|client| client.created_at);
+        clients.sort_by_key(|client| (client.created_at, client.id));
         clients
     }
 
