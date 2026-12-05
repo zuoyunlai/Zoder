@@ -1,0 +1,213 @@
+diff --git a/crates/goose/src/agents/state_machine/session.rs b/crates/goose/src/agents/state_machine/session.rs
+index 9514938..06611e8 100644
+--- a/crates/goose/src/agents/state_machine/session.rs
++++ b/crates/goose/src/agents/state_machine/session.rs
+@@ -4,7 +4,9 @@ use anyhow::Result;
+ use async_trait::async_trait;
+ 
+ use crate::agents::state_machine::effects::GooseEffect;
+-use crate::agents::state_machine::tool_hooks::{fire_post_tool_hooks, fire_pre_tool_hooks};
++use crate::agents::state_machine::tool_hooks::{
++    fire_post_tool_hooks, fire_pre_compact_hook, fire_pre_tool_hooks,
++};
+ use crate::agents::state_machine::usage;
+ use crate::agents::tool_snapshot::ToolSnapshot;
+ use crate::agents::AgentEvent;
+@@ -203,6 +205,12 @@ impl EffectHandler<Session, GooseEffect> for TurnRuntime<'_> {
+         effects: &mut [GooseEffect],
+         emit: &Emitter,
+     ) -> Result<()> {
++        if effects
++            .iter()
++            .any(|effect| matches!(effect, GooseEffect::CompactConversation(_)))
++        {
++            fire_pre_compact_hook(self.hook_manager, self.tool_snapshot, session).await;
++        }
+         self.session_manager
+             .apply_effects(session, effects, emit)
+             .await?;
+diff --git a/crates/goose/src/agents/state_machine/tests/agent_reply.rs b/crates/goose/src/agents/state_machine/tests/agent_reply.rs
+index 343cd80..7790d98 100644
+--- a/crates/goose/src/agents/state_machine/tests/agent_reply.rs
++++ b/crates/goose/src/agents/state_machine/tests/agent_reply.rs
+@@ -1356,7 +1356,7 @@ fn hook_sessions(log: &std::path::Path, event: &str) -> Vec<String> {
+ 
+ #[tokio::test]
+ async fn cancelling_the_parent_ends_a_waiting_subagent() -> Result<()> {
+-    let (hooks, _hook_dir, hook_log) = hook_log(&["SessionEnd"], 0)?;
++    let (hooks, _hook_dir, hook_log) = hook_log(&["SessionEnd", "SubagentStop"], 0)?;
+     let (services, api, session_id, _temp_dir) = agent_with_hooks(hooks).await?;
+     let _guard = openai_env_for(&api);
+     services
+@@ -1379,7 +1379,11 @@ async fn cancelling_the_parent_ends_a_waiting_subagent() -> Result<()> {
+     let subagent_id = tokio::time::timeout(Duration::from_secs(10), async {
+         loop {
+             if let [subagent_id] = hook_sessions(&hook_log, "SessionEnd").as_slice() {
+-                if !services.tracks_confirmations_for(subagent_id)
++                let stopped = hook_sessions(&hook_log, "SubagentStop")
++                    .iter()
++                    .any(|ended| ended == subagent_id);
++                if stopped
++                    && !services.tracks_confirmations_for(subagent_id)
+                     && services.scope_tools(subagent_id).await.configs().is_empty()
+                 {
+                     return subagent_id.clone();
+diff --git a/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs b/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
+index 7a9b341..71c8ed7 100644
+--- a/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
++++ b/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
+@@ -1363,3 +1363,32 @@ async fn a_call_that_finished_before_stop_still_gets_its_post_hook() -> Result<(
+     assert_eq!(posts[0]["tool_call_id"], "call_add");
+     Ok(())
+ }
++
++#[tokio::test]
++async fn pre_compact_hook_reports_manual_and_auto_triggers() -> Result<()> {
++    use crate::agents::state_machine::tool_hooks::fire_pre_compact_hook;
++    use std::sync::Mutex as StdMutex;
++
++    let compact = HookTestEnv::new("PreCompact", RECORD_AND_ALLOW_SCRIPT);
++    let (pipeline, api) = test_pipeline().await?;
++    api.on("hello").reply("hi");
++    let run = pipeline.run(["hello"]).await?;
++    let snapshot = StdMutex::new(None);
++    let manager = compact.hook_manager();
++
++    fire_pre_compact_hook(&manager, &snapshot, &run.session).await;
++    let payloads = compact.payloads();
++    assert_eq!(payloads.len(), 1);
++    assert_eq!(payloads[0]["event"], "PreCompact");
++    assert_eq!(payloads[0]["matcher_context"], "auto");
++
++    let mut manual_session = run.session.clone();
++    manual_session.conversation = Some(crate::conversation::Conversation::new_unvalidated(vec![
++        Message::user().with_text("/compact"),
++    ]));
++    fire_pre_compact_hook(&manager, &snapshot, &manual_session).await;
++    let payloads = compact.payloads();
++    assert_eq!(payloads.len(), 2);
++    assert_eq!(payloads[1]["matcher_context"], "manual");
++    Ok(())
++}
+diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
+index 5cbd4e9..507d1b5 100644
+--- a/crates/goose/src/agents/state_machine/tool_hooks.rs
++++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
+@@ -176,6 +176,40 @@ pub(crate) async fn fire_pre_tool_hooks(
+     }
+ }
+ 
++pub(crate) async fn fire_pre_compact_hook(
++    hook_manager: &HookManager,
++    tool_snapshot: &StdMutex<Option<Arc<ToolSnapshot>>>,
++    session: &Session,
++) {
++    let working_dir = advertised_working_dir(tool_snapshot, session);
++    let hook_manager = hook_manager.for_project(&working_dir);
++    if !hook_manager.has_hooks(HookEvent::PreCompact) {
++        return;
++    }
++    let executor = SnapshotMcpExecutor::new(tool_snapshot);
++    let manual = session
++        .conversation
++        .as_ref()
++        .and_then(|conversation| messages_since_kickoff(conversation).ok())
++        .and_then(|messages| {
++            messages
++                .iter()
++                .rev()
++                .find(|message| message.role == rmcp::model::Role::User)
++                .map(|message| message.user_visible_content().as_concat_text())
++        })
++        .is_some_and(|text| {
++            let first = text.trim_start();
++            first.starts_with("/compact") || first.starts_with("/summarize")
++        });
++    let mut context = HookContext::new(HookEvent::PreCompact, &session.id)
++        .with_working_dir(working_dir.to_string_lossy().to_string());
++    context.matcher_context = Some(if manual { "manual" } else { "auto" }.to_string());
++    hook_manager
++        .emit_with_executor(HookEvent::PreCompact, context, Some(&executor))
++        .await;
++}
++
+ pub(crate) struct PreToolHookResult {
+     pub denials: Option<Message>,
+     pub statuses: Vec<String>,
+diff --git a/crates/goose/src/agents/subagent_handler.rs b/crates/goose/src/agents/subagent_handler.rs
+index 4a906b0..085f4c2 100644
+--- a/crates/goose/src/agents/subagent_handler.rs
++++ b/crates/goose/src/agents/subagent_handler.rs
+@@ -244,6 +244,9 @@ async fn end_subagent(services: &StateMachineServices, subagent_id: &str) {
+     services
+         .emit_hook(crate::hooks::HookEvent::SessionEnd, subagent_id)
+         .await;
++    services
++        .emit_hook(crate::hooks::HookEvent::SubagentStop, subagent_id)
++        .await;
+ }
+ 
+ fn forwarded(
+diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
+index cc58245..65646d3 100644
+--- a/crates/goose/src/hooks/mod.rs
++++ b/crates/goose/src/hooks/mod.rs
+@@ -60,6 +60,8 @@ pub enum HookEvent {
+     SessionStart,
+     SessionEnd,
+     UserPromptSubmit,
++    PreCompact,
++    SubagentStop,
+     BeforeReadFile,
+     AfterFileEdit,
+     BeforeShellExecution,
+@@ -77,6 +79,8 @@ impl HookEvent {
+             HookEvent::SessionStart => "SessionStart",
+             HookEvent::SessionEnd => "SessionEnd",
+             HookEvent::UserPromptSubmit => "UserPromptSubmit",
++            HookEvent::PreCompact => "PreCompact",
++            HookEvent::SubagentStop => "SubagentStop",
+             HookEvent::BeforeReadFile => "BeforeReadFile",
+             HookEvent::AfterFileEdit => "AfterFileEdit",
+             HookEvent::BeforeShellExecution => "BeforeShellExecution",
+@@ -94,6 +98,8 @@ impl HookEvent {
+             "SessionStart" => HookEvent::SessionStart,
+             "SessionEnd" => HookEvent::SessionEnd,
+             "UserPromptSubmit" => HookEvent::UserPromptSubmit,
++            "PreCompact" => HookEvent::PreCompact,
++            "SubagentStop" => HookEvent::SubagentStop,
+             "BeforeReadFile" => HookEvent::BeforeReadFile,
+             "AfterFileEdit" => HookEvent::AfterFileEdit,
+             "BeforeShellExecution" => HookEvent::BeforeShellExecution,
+@@ -4040,6 +4046,22 @@ mod tests {
+         assert!(project.join("hook-marker.txt").exists());
+     }
+ 
++    #[test]
++    fn loads_pre_compact_and_subagent_stop_events() {
++        let tmp = tempfile::tempdir().unwrap();
++        let project = tmp.path().canonicalize().unwrap();
++        write_claude_settings(
++            &project,
++            "settings.json",
++            r#"{"hooks":{"PreCompact":[{"matcher":"auto","hooks":[{"type":"command","command":"echo compact"}]}],"SubagentStop":[{"hooks":[{"type":"command","command":"echo stop"}]}]}}"#,
++        );
++
++        let manager = HookManager::load(Some(&project));
++
++        assert!(manager.has_hooks(HookEvent::PreCompact));
++        assert!(manager.has_hooks(HookEvent::SubagentStop));
++    }
++
+     #[test]
+     fn ignores_unknown_claude_hook_events() {
+         let tmp = tempfile::tempdir().unwrap();
+@@ -4047,7 +4069,7 @@ mod tests {
+         write_claude_settings(
+             &project,
+             "settings.json",
+-            r#"{"hooks":{"PreCompact":[{"matcher":"*","hooks":[{"type":"command","command":"echo compact"}]}]}}"#,
++            r#"{"hooks":{"Notification":[{"hooks":[{"type":"command","command":"echo n"}]}]}}"#,
+         );
+ 
+         let manager = HookManager::load(Some(&project));

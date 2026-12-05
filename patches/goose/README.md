@@ -23,6 +23,7 @@
 | 0015 | `agent` hooks 通过子代理执行判定 |
 | 0016 | hook 命令在 Windows 上使用正斜杠路径 |
 | 0017 | hook 的 `statusMessage` 作为状态提示显示 |
+| 0018 | 支持 `PreCompact` 与 `SubagentStop` 事件 |
 
 ## 使用
 
@@ -70,6 +71,17 @@ powershell -File scripts/test-goose-patches.ps1
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0018 PreCompact 与 SubagentStop
+
+`0018-precompact-subagent-stop.patch` 新增两个 Claude 事件：
+
+- `PreCompact`：在应用压缩效果前触发，`matcher_context` 为 `manual`（当轮由
+  `/compact` 或 `/summarize` 触发）或 `auto`；hooks 在压缩前运行，不可阻塞。
+- `SubagentStop`：子代理结束时与 `SessionEnd` 一并触发。
+
+已验证：`/compact` 与普通轮次的 `PreCompact` payload 分别报告 manual/auto；
+取消父轮次时子代理同时收到 `SessionEnd` 与 `SubagentStop`。
 
 ## 0017 Hook statusMessage
 
@@ -155,7 +167,7 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
 - `prompt` 使用会话 provider 执行模型判定，响应按 command stdout 规则解析，默认超时
   30s；`agent` 通过子代理执行判定（0015），默认超时 60s；
 - 事件名与 goose 相同的（`PreToolUse`、`PostToolUse`、`UserPromptSubmit`、
-  `SessionStart`、`SessionEnd`、`Stop` 等）生效，其余事件忽略；
+  `SessionStart`、`SessionEnd`、`Stop`、`PreCompact`、`SubagentStop` 等）生效，其余事件忽略；
 - 简单 matcher（字母数字、`_`、`-`、`|`、`,`）按 Claude 语义锚定为精确匹配，
   并映射常用工具名：`Bash`→`developer__shell`/`shell`、`Edit`/`Write`→
   `developer__edit`/`edit`、`developer__write`/`write`、`Glob`/`Grep`→
