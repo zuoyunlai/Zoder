@@ -432,6 +432,36 @@ describe("connectAcp", () => {
     });
   });
 
+  it("exports a skill as JSON", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.exportSkill?.({
+      type: "skill",
+      name: "review",
+      description: "",
+      content: "",
+      path: "C:\\skills\\review",
+      global: true,
+      writable: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe("_goose/unstable/sources/export");
+    expect(frame.params).toEqual({
+      type: "skill",
+      path: "C:\\skills\\review",
+    });
+    socket.respond(frame, {
+      json: '{"name":"review"}',
+      filename: "review.json",
+    });
+    await expect(pending).resolves.toEqual({
+      json: '{"name":"review"}',
+      filename: "review.json",
+    });
+  });
+
   it("starts a session from a recipe id", async () => {
     const { connection, socket } = await connect();
 

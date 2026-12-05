@@ -90,6 +90,8 @@ export interface AppState {
     input: Omit<SkillInput, "global">,
   ): Promise<void>;
   deleteSkill(entry: SkillEntry): Promise<void>;
+  exportSkill(entry: SkillEntry): Promise<{ json: string; filename: string }>;
+  importSkill(data: string, global: boolean): Promise<number>;
   listApps(): Promise<GooseApp[]>;
   importApp(html: string): Promise<string>;
   exportApp(name: string): Promise<string>;
@@ -696,6 +698,23 @@ function createState(
         throw new Error("当前后端不支持技能");
       }
       await conn.deleteSkill(entry);
+    },
+
+    async exportSkill(entry) {
+      const conn = await ensureConnection();
+      if (!conn.exportSkill) {
+        throw new Error("当前后端不支持技能");
+      }
+      return conn.exportSkill(entry);
+    },
+
+    async importSkill(data, global) {
+      const conn = await ensureConnection();
+      if (!conn.importSkill) {
+        throw new Error("当前后端不支持技能");
+      }
+      const imported = await conn.importSkill(data, get().workspace, global);
+      return imported.length;
     },
 
     async listApps() {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BookOpen, CalendarClock, Cpu, GraduationCap, Info, Languages, LayoutGrid, Palette, Puzzle, Server, Smartphone, Webhook, X } from "lucide-react";
 import { useT } from "../i18n";
 import { AppSettings } from "./settings/AppSettings";
@@ -45,6 +45,11 @@ export function SettingsDialog({
 }: SettingsDialogProps) {
   const t = useT();
   const [section, setSection] = useState<Section>("models");
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+  }, [section]);
 
   useEffect(() => {
     if (open) setSection("models");
@@ -104,7 +109,7 @@ export function SettingsDialog({
               <X className="h-4 w-4" />
             </button>
           </header>
-          <div className="min-h-0 flex-1 overflow-y-auto p-5">
+          <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto p-5">
             {section === "general" ? <GeneralSettings /> : null}
             {section === "models" ? <ModelSettings /> : null}
             {section === "schedules" ? (

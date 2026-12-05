@@ -13,6 +13,8 @@ const { storeState } = vi.hoisted(() => ({
     createSkill: vi.fn(),
     updateSkill: vi.fn(),
     deleteSkill: vi.fn(),
+    exportSkill: vi.fn(),
+    importSkill: vi.fn(),
   },
 }));
 
@@ -52,6 +54,11 @@ describe("SkillSettings", () => {
     storeState.createSkill.mockResolvedValue(undefined);
     storeState.updateSkill.mockResolvedValue(undefined);
     storeState.deleteSkill.mockResolvedValue(undefined);
+    storeState.exportSkill.mockResolvedValue({
+      json: "{}",
+      filename: "review.json",
+    });
+    storeState.importSkill.mockResolvedValue(2);
   });
 
   afterEach(cleanup);
@@ -118,6 +125,25 @@ describe("SkillSettings", () => {
         content: "按清单审查",
       }),
     );
+  });
+
+  it("imports skills from JSON", async () => {
+    render(<SkillSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "导入技能" }));
+    fireEvent.change(screen.getByLabelText("技能 JSON"), {
+      target: { value: '{"name":"reviewer"}' },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "导入" }));
+
+    await waitFor(() =>
+      expect(storeState.importSkill).toHaveBeenCalledWith(
+        '{"name":"reviewer"}',
+        false,
+      ),
+    );
+    expect(await screen.findByText("已导入 2 个技能")).toBeInTheDocument();
   });
 
   it("deletes a writable skill after confirmation", async () => {

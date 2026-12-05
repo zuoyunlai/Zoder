@@ -96,6 +96,14 @@ export interface AcpConnection {
     input: Omit<SkillInput, "global">,
   ) => Promise<SkillEntry>;
   deleteSkill?: (entry: SkillEntry) => Promise<unknown>;
+  exportSkill?: (
+    entry: SkillEntry,
+  ) => Promise<{ json: string; filename: string }>;
+  importSkill?: (
+    data: string,
+    projectDir: string,
+    global: boolean,
+  ) => Promise<SkillEntry[]>;
   listApps?: () => Promise<GooseApp[]>;
   importApp?: (html: string) => Promise<{ name: string; message: string }>;
   exportApp?: (name: string) => Promise<string>;
@@ -389,6 +397,26 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         type: "skill",
         path: entry.path,
       }),
+    exportSkill: (entry) =>
+      conn.request<
+        { json: string; filename: string },
+        Record<string, unknown>
+      >("_goose/unstable/sources/export", {
+        type: "skill",
+        path: entry.path,
+      }),
+    importSkill: async (data, projectDir, global) => {
+      const response = await conn.request<
+        { sources: SkillEntry[] },
+        Record<string, unknown>
+      >("_goose/unstable/sources/import", {
+        data,
+        target: global
+          ? { scope: "global" }
+          : { scope: "projectDir", projectDir },
+      });
+      return response.sources ?? [];
+    },
     listApps: async () => {
       const response = await conn.request<
         { apps: GooseApp[] },

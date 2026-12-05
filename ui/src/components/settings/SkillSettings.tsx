@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
-import { GraduationCap, Pencil, Plus, Trash2 } from "lucide-react";
+import {
+  Download,
+  GraduationCap,
+  Pencil,
+  Plus,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
 import type { SkillEntry } from "../../skills";
@@ -42,8 +50,15 @@ export function SkillSettings() {
   const createSkill = useAppStore((state) => state.createSkill);
   const updateSkill = useAppStore((state) => state.updateSkill);
   const deleteSkill = useAppStore((state) => state.deleteSkill);
+  const exportSkill = useAppStore((state) => state.exportSkill);
+  const importSkill = useAppStore((state) => state.importSkill);
 
   const [skills, setSkills] = useState<SkillEntry[]>([]);
+  const [importing, setImporting] = useState<{
+    data: string;
+    global: boolean;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -112,6 +127,128 @@ export function SkillSettings() {
     } catch (deleteError) {
       setError(errorMessage(deleteError));
     }
+  }
+
+  async function exportOne(entry: SkillEntry) {
+    setError(null);
+    try {
+      const exported = await exportSkill(entry);
+      await navigator.clipboard.writeText(exported.json);
+      setMessage(t("已复制技能 JSON（{name}）", { name: exported.filename }));
+    } catch (exportError) {
+      setError(errorMessage(exportError));
+    }
+  }
+
+  async function runImport() {
+    if (!importing) return;
+    if (!importing.data.trim()) {
+      setError(t("请粘贴技能 JSON 或选择文件"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const count = await importSkill(importing.data, importing.global);
+      setImporting(null);
+      setMessage(t("已导入 {count} 个技能", { count }));
+      await refresh();
+    } catch (importError) {
+      setError(errorMessage(importError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (importing) {
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="flex items-center gap-2 text-sm font-medium">
+            <Upload className="h-4 w-4 text-muted-foreground" />
+            {t("导入技能")}
+          </h3>
+          <button
+            type="button"
+            aria-label={t("关闭")}
+            onClick={() => {
+              setImporting(null);
+              setError(null);
+            }}
+            className="rounded p-1 text-muted-foreground hover:text-foreground"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {t("选择技能 JSON 文件，或直接粘贴导出内容。")}
+        </p>
+        <input
+          type="file"
+          accept=".json,application/json"
+          aria-label={t("选择技能文件")}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            void file
+              .text()
+              .then((text) => setImporting({ ...importing, data: text }));
+          }}
+        />
+        <textarea
+          aria-label={t("技能 JSON")}
+          value={importing.data}
+          onChange={(event) =>
+            setImporting({ ...importing, data: event.target.value })
+          }
+          rows={8}
+          placeholder="{ … }"
+          className="w-full resize-y rounded-md border border-input bg-background p-2 font-mono text-xs"
+        />
+        <label className="block text-sm">
+          <span>{t("导入到")}</span>
+          <select
+            aria-label={t("导入到")}
+            value={importing.global ? "global" : "project"}
+            onChange={(event) =>
+              setImporting({
+                ...importing,
+                global: event.target.value === "global",
+              })
+            }
+            className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
+          >
+            <option value="project">{t("当前项目")}</option>
+            <option value="global">{t("全局")}</option>
+          </select>
+        </label>
+        {error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        ) : null}
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setImporting(null);
+              setError(null);
+            }}
+            className="rounded-md border border-border px-4 py-1.5 text-sm"
+          >
+            {t("取消")}
+          </button>
+          <button
+            type="button"
+            onClick={() => void runImport()}
+            disabled={busy}
+            className="rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
+          >
+            {busy ? t("导入中…") : t("导入")}
+          </button>
+        </div>
+      </div>
+    );
   }
 
   if (draft) {
@@ -218,18 +355,32 @@ export function SkillSettings() {
             {t("技能会在相关任务中作为提示词加载，可保存到当前项目或全局。")}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setDraft(emptyDraft());
-            setError(null);
-            setMessage(null);
-          }}
-          className="flex shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground"
-        >
-          <Plus className="h-4 w-4" />
-          {t("新建技能")}
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setImporting({ data: "", global: false });
+              setError(null);
+              setMessage(null);
+            }}
+            className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm"
+          >
+            <Upload className="h-4 w-4" />
+            {t("导入技能")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDraft(emptyDraft());
+              setError(null);
+              setMessage(null);
+            }}
+            className="flex shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground"
+          >
+            <Plus className="h-4 w-4" />
+            {t("新建技能")}
+          </button>
+        </div>
       </div>
 
       {loading ? (
@@ -259,6 +410,15 @@ export function SkillSettings() {
                 </span>
                 {skill.writable ? (
                   <span className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label={t("导出 {name}", { name: skill.name })}
+                      title={t("导出 JSON")}
+                      onClick={() => void exportOne(skill)}
+                      className="rounded-md border border-border px-2 py-1 text-xs"
+                    >
+                      <Download className="h-3 w-3" />
+                    </button>
                     <button
                       type="button"
                       aria-label={t("编辑 {name}", { name: skill.name })}
