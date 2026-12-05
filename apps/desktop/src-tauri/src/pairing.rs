@@ -375,7 +375,11 @@ fn safe_asset_path(path: &str) -> Option<String> {
     if relative.is_empty() {
         return Some("index.html".to_string());
     }
-    if relative.contains('\0') || relative.contains('\\') || relative.contains(':') {
+    if relative.contains('\0')
+        || relative.contains('\\')
+        || relative.contains(':')
+        || relative.contains('%')
+    {
         return None;
     }
     let components: Vec<Component<'_>> = Path::new(relative).components().collect();
@@ -737,5 +741,8 @@ mod tests {
         assert_eq!(safe_asset_path("/C:%5CWindows"), None);
         assert_eq!(safe_asset_path("/./app.js"), None);
         assert_eq!(safe_asset_path("/app.js\0.png"), None);
+        assert_eq!(safe_asset_path("/..%2FREADME.md"), None);
+        assert_eq!(safe_asset_path("/%2e%2e/README.md"), None);
+        assert_eq!(safe_asset_path("/C:%5CWindows"), None);
     }
 }
