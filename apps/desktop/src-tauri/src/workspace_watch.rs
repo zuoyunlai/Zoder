@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::Emitter;
@@ -59,6 +59,103 @@ pub fn unwatch_workspace(state: tauri::State<'_, WatchState>) {
 fn run_watch(_root: PathBuf, _stop: Arc<AtomicBool>, _on_change: impl Fn() + Send + 'static) {}
 
 #[cfg(windows)]
+const HEAVY_DIRS: &[&str] = &[
+    ".build",
+    ".git",
+    ".idea",
+    ".next",
+    ".remember",
+    ".superpowers",
+    ".turbo",
+    ".venv",
+    ".vscode",
+    ".worktrees",
+    "__pycache__",
+    "build",
+    "dist",
+    "eval",
+    "node_modules",
+    "target",
+    "venv",
+];
+
+/// Drops change batches that only touch build output or ignored trees, which
+/// would otherwise trigger a tree refresh on every file a build writes.
+#[cfg(windows)]
+struct ChangeFilter {
+    matchers: Option<ignore::gitignore::Gitignore>,
+}
+
+#[cfg(windows)]
+impl ChangeFilter {
+    fn new(root: &Path) -> Self {
+        let mut builder = ignore::gitignore::GitignoreBuilder::new(root);
+        for name in [".gitignore", ".ignore"] {
+            let path = root.join(name);
+            if path.is_file() {
+                let _ = builder.add(path);
+            }
+        }
+        Self {
+            matchers: builder.build().ok(),
+        }
+    }
+
+    fn is_interesting(&self, name: &str) -> bool {
+        let relative = name.replace('\\', "/");
+        if relative
+            .split('/')
+            .any(|part| HEAVY_DIRS.iter().any(|heavy| part.eq_ignore_ascii_case(heavy)))
+        {
+            return false;
+        }
+        if let Some(matchers) = &self.matchers {
+            if matchers
+                .matched_path_or_any_parents(Path::new(&relative), false)
+                .is_ignore()
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn interesting_batch(&self, buffer: &[u8], transferred: usize) -> bool {
+        if transferred < 12 {
+            return true;
+        }
+        let mut offset = 0usize;
+        loop {
+            if offset + 12 > transferred {
+                return true;
+            }
+            let next =
+                u32::from_ne_bytes(buffer[offset..offset + 4].try_into().unwrap()) as usize;
+            let name_len =
+                u32::from_ne_bytes(buffer[offset + 8..offset + 12].try_into().unwrap()) as usize;
+            if name_len % 2 != 0 || offset + 12 + name_len > transferred {
+                return true;
+            }
+            let units: Vec<u16> = buffer[offset + 12..offset + 12 + name_len]
+                .chunks_exact(2)
+                .map(|chunk| u16::from_ne_bytes([chunk[0], chunk[1]]))
+                .collect();
+            let name = String::from_utf16_lossy(&units);
+            if self.is_interesting(&name) {
+                return true;
+            }
+            if next == 0 {
+                return false;
+            }
+            if next < 12 {
+                return true;
+            }
+            offset += next;
+        }
+    }
+}
+
+#[cfg(windows)]
 fn run_watch(root: PathBuf, stop: Arc<AtomicBool>, on_change: impl Fn() + Send + 'static) {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{
@@ -104,6 +201,7 @@ fn run_watch(root: PathBuf, stop: Arc<AtomicBool>, on_change: impl Fn() + Send +
         | FILE_NOTIFY_CHANGE_DIR_NAME
         | FILE_NOTIFY_CHANGE_LAST_WRITE
         | FILE_NOTIFY_CHANGE_SIZE;
+    let change_filter = ChangeFilter::new(&root);
 
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -162,6 +260,10 @@ fn run_watch(root: PathBuf, stop: Arc<AtomicBool>, on_change: impl Fn() + Send +
             continue;
         }
 
+        if !change_filter.interesting_batch(&buffer, transferred as usize) {
+            continue;
+        }
+
         std::thread::sleep(std::time::Duration::from_millis(150));
         if stop.load(Ordering::Relaxed) {
             break;
@@ -213,6 +315,30 @@ mod tests {
 
         stop.store(true, Ordering::Relaxed);
         assert_eq!(hits, 1);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn change_filter_skips_ignored_trees() {
+        let root = std::env::temp_dir().join(format!(
+            "zoder-watch-filter-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join(".gitignore"), "eval/\n*.log\n").unwrap();
+        let filter = ChangeFilter::new(&root);
+
+        assert!(!filter.is_interesting("target/debug/app.exe"));
+        assert!(!filter.is_interesting("node_modules/pkg/index.js"));
+        assert!(!filter.is_interesting(".git/index"));
+        assert!(!filter.is_interesting("eval/report.md"));
+        assert!(!filter.is_interesting("logs/app.log"));
+        assert!(filter.is_interesting("src/main.rs"));
+
         fs::remove_dir_all(root).ok();
     }
 
