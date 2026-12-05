@@ -28,6 +28,7 @@
 | 0020 | command hook 支持显式 `shell`（bash / powershell） |
 | 0021 | hooks 兼容批：onFailure、Claude 负载字段、SubagentStart、Stop 状态、去重 |
 | 0022 | `hookSpecificOutput` 决策与 `additionalContext`；SessionEnd 超时预算 |
+| 0023 | SessionStart/Notification 的 matcher 上下文 |
 
 ## 使用
 
@@ -75,6 +76,16 @@ powershell -File scripts/test-goose-patches.ps1
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0023 matcher 上下文
+
+`0023-hook-matcher-contexts.patch` 为带 matcher 的规则补上上下文：
+
+- `SessionStart` 的 matcher 上下文为 `startup`（首个提示时触发）；
+- `Notification` 的 matcher 上下文为 `permission_request`；
+- `PreCompact` 已有 `manual`/`auto`。
+
+此前这些事件未设置 matcher 上下文，`matcher: "startup"` 之类的规则会被静默跳过。
 
 ## 0022 hookSpecificOutput 与超时预算
 
