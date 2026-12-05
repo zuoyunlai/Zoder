@@ -4,8 +4,10 @@ import {
   CHAT_WIDTH_OPTIONS,
   FONT_SIZE_OPTIONS,
   setChatWidth,
+  setExportFormat,
   setFontSize,
   useChatWidth,
+  useExportFormat,
   useFontSize,
 } from "../../preferences";
 
@@ -14,6 +16,7 @@ export function GeneralSettings() {
   const language = useLanguage();
   const chatWidth = useChatWidth();
   const fontSize = useFontSize();
+  const exportFormat = useExportFormat();
 
   return (
     <div className="space-y-6">
@@ -100,6 +103,23 @@ export function GeneralSettings() {
             </button>
           ))}
         </div>
+      </div>
+      <div className="space-y-2">
+        <p className="text-sm font-medium">{t("导出格式")}</p>
+        <p className="text-xs text-muted-foreground">
+          {t("会话导出为 Markdown 或 JSON 文件。")}
+        </p>
+        <select
+          aria-label={t("导出格式")}
+          value={exportFormat}
+          onChange={(event) =>
+            setExportFormat(event.target.value as "markdown" | "json")
+          }
+          className="w-full max-w-xs rounded-md border border-input bg-background p-2 text-sm"
+        >
+          <option value="markdown">Markdown</option>
+          <option value="json">JSON</option>
+        </select>
       </div>
     </div>
   );

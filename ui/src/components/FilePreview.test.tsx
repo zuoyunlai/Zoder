@@ -77,6 +77,29 @@ describe("FilePreview", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("saves with Ctrl+S while editing", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(
+      <FilePreview
+        path="a.txt"
+        content="old"
+        onClose={() => {}}
+        onSave={onSave}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    fireEvent.change(screen.getByLabelText("文件内容"), {
+      target: { value: "new" },
+    });
+    fireEvent.keyDown(screen.getByLabelText("文件内容"), {
+      key: "s",
+      ctrlKey: true,
+    });
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith("new"));
+  });
+
   it("expands a long file beyond the preview limit", () => {
     const lines = Array.from({ length: 600 }, (_, index) => `line ${index + 1}`);
     render(

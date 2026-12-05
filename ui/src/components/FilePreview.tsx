@@ -161,6 +161,15 @@ export function FilePreview({
           aria-label={t("文件内容")}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (
+              (event.ctrlKey || event.metaKey) &&
+              event.key.toLowerCase() === "s"
+            ) {
+              event.preventDefault();
+              if (!saving) void save();
+            }
+          }}
           className="min-h-0 flex-1 resize-none p-3 font-mono text-xs"
         />
       ) : preview && isMarkdown ? (

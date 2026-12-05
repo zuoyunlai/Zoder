@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   getChatWidth,
+  getExportFormat,
   getFontSize,
   setChatWidth,
+  setExportFormat,
   setFontSize,
 } from "./preferences";
 
@@ -10,6 +12,7 @@ describe("preferences", () => {
   afterEach(() => {
     setChatWidth(900);
     setFontSize("default");
+    setExportFormat("markdown");
     window.localStorage.clear();
   });
 
@@ -32,5 +35,12 @@ describe("preferences", () => {
   it("supports full-width chat", () => {
     setChatWidth(null);
     expect(getChatWidth()).toBeNull();
+  });
+
+  it("persists the export format", () => {
+    expect(getExportFormat()).toBe("markdown");
+    setExportFormat("json");
+    expect(getExportFormat()).toBe("json");
+    expect(window.localStorage.getItem("zoder.exportFormat")).toBe("json");
   });
 });

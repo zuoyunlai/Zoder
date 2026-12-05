@@ -113,6 +113,9 @@ const EN: Record<string, string> = {
   "仅显示前 500 行": "Only the first 500 lines are shown",
   "共 {count} 行": "{count} lines",
   "{count} 行": "{count} lines",
+  "导出格式": "Export format",
+  "会话导出为 Markdown 或 JSON 文件。":
+    "Chats are exported as Markdown or JSON files.",
   "显示全部": "Show all",
   "收起": "Collapse",
   "文件过大，仅显示路径": "File is too large; only the path is shown",

@@ -23,6 +23,7 @@ import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useT } from "./i18n";
 import {
   applyFontSize,
+  getExportFormat,
   useChatWidth,
   useFontSize,
 } from "./preferences";
@@ -379,9 +380,10 @@ export default function App() {
   }
 
   async function handleExport(session: SessionInfo) {
+    const format = getExportFormat();
     let data: string;
     try {
-      data = await exportSession(session.sessionId, "markdown");
+      data = await exportSession(session.sessionId, format);
     } catch (error) {
       useAppStore.setState({
         error: t("读取会话导出失败：{message}", {
@@ -396,7 +398,9 @@ export default function App() {
       title
         .replace(/[\\/:*?"<>|\s]+/g, "-")
         .replace(/^-+|-+$/g, "") || "session";
-    const relative = `${safe}-${session.sessionId}.md`;
+    const relative = `${safe}-${session.sessionId}.${
+      format === "json" ? "json" : "md"
+    }`;
     try {
       await invoke("write_workspace_file", {
         workspace,

@@ -1,9 +1,11 @@
 import { useSyncExternalStore } from "react";
 
 export type FontSize = "small" | "default" | "large" | "xlarge";
+export type ExportFormat = "markdown" | "json";
 
 const WIDTH_KEY = "zoder.chatWidth";
 const FONT_KEY = "zoder.fontSize";
+const EXPORT_KEY = "zoder.exportFormat";
 const DEFAULT_WIDTH = 900;
 
 const FONT_PX: Record<FontSize, string> = {
@@ -39,6 +41,35 @@ function loadFontSize(): FontSize {
 
 let chatWidth: number | null = loadWidth();
 let fontSize: FontSize = loadFontSize();
+let exportFormat: ExportFormat = loadExportFormat();
+
+function loadExportFormat(): ExportFormat {
+  try {
+    const value = window.localStorage.getItem(EXPORT_KEY);
+    if (value === "json") return "json";
+  } catch {
+    // ignore
+  }
+  return "markdown";
+}
+
+export function getExportFormat(): ExportFormat {
+  return exportFormat;
+}
+
+export function setExportFormat(value: ExportFormat): void {
+  exportFormat = value;
+  try {
+    window.localStorage.setItem(EXPORT_KEY, value);
+  } catch {
+    // ignore
+  }
+  emit();
+}
+
+export function useExportFormat(): ExportFormat {
+  return useSyncExternalStore(subscribe, getExportFormat, getExportFormat);
+}
 
 function emit() {
   for (const listener of listeners) listener();
