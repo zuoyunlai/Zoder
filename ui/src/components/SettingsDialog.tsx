@@ -212,9 +212,16 @@ function AboutSettings() {
         </div>
       ) : null}
       {result?.kind === "error" ? (
-        <p role="alert" className="text-xs text-destructive">
-          {result.message}
-        </p>
+        <div className="space-y-1 text-xs">
+          <p role="alert" className="text-destructive">
+            {result.message}
+          </p>
+          {result.message.includes("404") ? (
+            <p className="text-muted-foreground">
+              {t("仓库当前为私有，无法在线检查更新；可打开「版本发布」手动查看。")}
+            </p>
+          ) : null}
+        </div>
       ) : null}
       <div className="space-y-1 rounded-md border border-border p-3 text-xs text-muted-foreground">
         <p>{t("数据目录：%LOCALAPPDATA%\\Zoder\\goose-home")}</p>
