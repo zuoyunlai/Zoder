@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type {
   PromptResponse,
   SessionNotification,
@@ -91,12 +91,27 @@ class FakeConnection implements AcpConnection {
     this.customHandler(params);
   }
   onPermissionRequest() {}
-  onClosed() {}
+  private closedHandler = () => {};
+  onClosed(handler: () => void) {
+    this.closedHandler = handler;
+  }
+  emitClosed() {
+    this.closedHandler();
+  }
   close() {}
 }
 
 function makeStore(connection: FakeConnection = new FakeConnection()) {
   return createAppStore(async () => connection, {
+    acpUrl: "ws://127.0.0.1:1/acp",
+    token: "token",
+    cwd: "C:\\",
+  });
+}
+
+function makeReconnectStore(first: FakeConnection, second: FakeConnection) {
+  let calls = 0;
+  return createAppStore(async () => (calls++ === 0 ? first : second), {
     acpUrl: "ws://127.0.0.1:1/acp",
     token: "token",
     cwd: "C:\\",
@@ -250,5 +265,29 @@ describe("app store sessions", () => {
 
     expect(store.getState().currentId).toBe("s3");
     expect(store.getState().items).toHaveLength(0);
+  });
+});
+
+describe("app store reconnection", () => {
+  it("reconnects automatically and reloads the current session", async () => {
+    vi.useFakeTimers();
+    const first = new FakeConnection();
+    const second = new FakeConnection();
+    const store = makeReconnectStore(first, second);
+
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    expect(store.getState().currentId).toBe("s2");
+
+    first.emitClosed();
+    expect(store.getState().status).toBe("connecting");
+
+    await vi.advanceTimersByTimeAsync(1100);
+
+    expect(store.getState().status).toBe("ready");
+    expect(second.loads).toBe(1);
+    expect(store.getState().currentId).toBe("s2");
+    expect(store.getState().items).toHaveLength(2);
+    vi.useRealTimers();
   });
 });

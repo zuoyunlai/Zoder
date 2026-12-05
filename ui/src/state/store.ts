@@ -216,6 +216,53 @@ function createState(
     request: RequestPermissionRequest;
     resolve: (response: RequestPermissionResponse) => void;
   }> = [];
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let reconnectAttempt = 0;
+
+  const RECONNECT_DELAYS_MS = [1000, 3000, 6000, 12000, 20000];
+
+  function cancelReconnect() {
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    reconnectAttempt = 0;
+  }
+
+  function scheduleReconnect() {
+    if (reconnectTimer !== null) return;
+    if (reconnectAttempt >= RECONNECT_DELAYS_MS.length) {
+      set({ status: "error", error: "连接已断开，请重连" });
+      return;
+    }
+    const delay =
+      RECONNECT_DELAYS_MS[Math.min(reconnectAttempt, RECONNECT_DELAYS_MS.length - 1)];
+    set({ status: "connecting", error: null });
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      void (async () => {
+        try {
+          const conn = await ensureConnection();
+          await conn.initialize();
+          await loadSessions(conn);
+          const currentId = get().currentId;
+          if (currentId) {
+            set({ items: [] });
+            await conn.loadSession(
+              currentId,
+              get().workspace,
+              toAcpMcpServers(loadMcpServers()),
+            );
+          }
+          reconnectAttempt = 0;
+          set({ status: "ready", error: null });
+        } catch {
+          reconnectAttempt += 1;
+          scheduleReconnect();
+        }
+      })();
+    }, delay);
+  }
 
   function syncPermissionState() {
     const first = pendingPermissions[0];
@@ -298,7 +345,6 @@ function createState(
           }
           const wasStreaming = get().status === "streaming";
           resolveAllPermissions({ outcome: { outcome: "cancelled" } });
-          set({ status: "error", error: "连接已断开，请重连" });
           if (wasStreaming) {
             set((state) => ({
               items: [
@@ -306,12 +352,15 @@ function createState(
                 {
                   kind: "error",
                   id: `error-${Date.now()}`,
-                  text: "连接已断开，请重连",
+                  text: "连接已断开，正在重连…",
                 },
               ],
             }));
           }
           rejectClosed?.(new Error("连接已断开，请重连"));
+          if (!connection) {
+            scheduleReconnect();
+          }
         });
         conn.onPermissionRequest((request) => {
           return new Promise<RequestPermissionResponse>((resolve) => {
@@ -362,6 +411,7 @@ function createState(
     permission: null,
 
     async init() {
+      cancelReconnect();
       set({ status: "connecting", error: null });
       try {
         const conn = await ensureConnection();
@@ -869,7 +919,7 @@ function createState(
           conn.prompt(sessionId, text),
           closedSignal ?? Promise.resolve(),
         ]);
-        if (get().status !== "error") {
+        if (get().status === "streaming") {
           await loadSessions(conn);
           set({ status: "ready" });
         }
@@ -908,7 +958,7 @@ function createState(
           conn.prompt(sessionId, text),
           closedSignal ?? Promise.resolve(),
         ]);
-        if (get().status !== "error") {
+        if (get().status === "streaming") {
           await loadSessions(conn);
           set({ status: "ready" });
         }
