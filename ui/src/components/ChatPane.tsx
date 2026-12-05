@@ -85,8 +85,6 @@ export function ChatPane({
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [findIndex, setFindIndex] = useState(0);
-  const composerRef = useRef<HTMLDivElement>(null);
-  const [composerHeight, setComposerHeight] = useState(0);
   const findMatches = useMemo(() => {
     const query = findQuery.trim().toLowerCase();
     if (!query) return [];
@@ -113,17 +111,6 @@ export function ChatPane({
     const element = listRef.current;
     if (element) element.scrollTop = element.scrollHeight;
   }, [items, pinned, streaming]);
-
-  useEffect(() => {
-    const element = composerRef.current;
-    if (!element) return;
-    const update = () => setComposerHeight(element.offsetHeight);
-    update();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -263,8 +250,7 @@ export function ChatPane({
           ref={listRef}
           data-testid="message-list"
           onScroll={handleScroll}
-          className="chat-scroll absolute inset-0 w-full overflow-x-hidden overflow-y-auto"
-          style={{ paddingBottom: composerHeight + 8 }}
+          className="chat-scroll h-full w-full overflow-x-hidden overflow-y-auto"
         >
           <div
             className="mx-auto flex w-full flex-col gap-3 p-4"
@@ -298,20 +284,6 @@ export function ChatPane({
               />
             ),
           )}
-            {turn.length ? (
-              <details
-                className="mb-2 w-full rounded-md border border-border bg-card text-xs"
-              >
-                <summary className="cursor-pointer px-3 py-2 font-medium">
-                  {t("本轮改动 {count} 个文件", { count: turn.length })}
-                </summary>
-                <div className="border-t border-border px-3 py-2">
-                  {turn.map((diff) => (
-                    <DiffView key={diff.path} {...diff} />
-                  ))}
-                </div>
-              </details>
-            ) : null}
           </div>
         </div>
         {!pinned ? (
@@ -320,31 +292,45 @@ export function ChatPane({
             aria-label={t("回到底部")}
             title={t("回到底部")}
             onClick={scrollToBottom}
-            style={{ bottom: composerHeight + 8 }}
-            className="absolute right-3 flex h-8 w-8 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-md hover:text-foreground"
+            className="absolute bottom-2 right-3 flex h-8 w-8 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-md hover:text-foreground"
           >
             <ArrowDown className="h-4 w-4" />
           </button>
         ) : null}
-        <div ref={composerRef} className="absolute inset-x-0 bottom-0 bg-background">
-          <Composer
-            streaming={streaming}
-            value={draft ?? ""}
-            chips={chips}
-            mode={mode}
-            model={model}
-            menuActions={menuActions}
-            searchMentions={searchMentions}
-            contentWidth={contentWidth}
-            commands={commands}
-            lastMessage={lastMessage}
-            history={history}
-            onChange={onDraftChange ?? (() => {})}
-            onSend={send}
-            onCancel={onCancel}
-          />
-        </div>
       </div>
+      {turn.length ? (
+        <details
+          style={
+            contentWidth ? { maxWidth: `${contentWidth}px` } : undefined
+          }
+          className="mx-auto mb-2 w-full rounded-md border border-border bg-card text-xs"
+        >
+          <summary className="cursor-pointer px-3 py-2 font-medium">
+            {t("本轮改动 {count} 个文件", { count: turn.length })}
+          </summary>
+          <div className="border-t border-border px-3 py-2">
+            {turn.map((diff) => (
+              <DiffView key={diff.path} {...diff} />
+            ))}
+          </div>
+        </details>
+      ) : null}
+      <Composer
+        streaming={streaming}
+        value={draft ?? ""}
+        chips={chips}
+        mode={mode}
+        model={model}
+        menuActions={menuActions}
+        searchMentions={searchMentions}
+        contentWidth={contentWidth}
+        commands={commands}
+        lastMessage={lastMessage}
+        history={history}
+        onChange={onDraftChange ?? (() => {})}
+        onSend={send}
+        onCancel={onCancel}
+      />
     </div>
   );
 }
