@@ -12,7 +12,7 @@ const BUILTIN_ZH: Record<string, string> = {
   compact: "压缩会话历史",
   clear: "清空会话历史",
   skills: "列出已安装的技能与其他可用来源",
-  doctor: "检查 Goose 配置是否正常",
+  doctor: "检查 Zoder 配置是否正常",
   goal: "设定完成前必须达成的目标，用 /goal off 清除",
   grind: "设定持续追求的目标，直到达到最大轮数，用 /grind off 清除",
   status: "显示会话状态：会话 ID、模型、提供商、模式和 token 用量",
