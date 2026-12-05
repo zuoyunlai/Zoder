@@ -573,6 +573,7 @@ export default function App() {
         onDeleteWorkspace={deleteWorkspace}
         archivedWorkspaces={archivedWorkspaces}
         onUnarchiveWorkspace={unarchiveWorkspace}
+        streamingId={status === "streaming" ? currentId : null}
         canCreateProject={isTauri()}
       />
       {isTauri() ? (

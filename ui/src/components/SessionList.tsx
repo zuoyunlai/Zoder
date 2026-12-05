@@ -14,8 +14,10 @@ import {
   MessageSquarePlus,
   MoreHorizontal,
   Pencil,
+  Pin,
   Plus,
   Search,
+  Star,
   Trash2,
 } from "lucide-react";
 import { createProject, type Project } from "../projects";
@@ -44,6 +46,7 @@ export interface SessionListProps {
   onDeleteWorkspace?: (path: string) => void;
   archivedWorkspaces?: string[];
   onUnarchiveWorkspace?: (path: string) => void;
+  streamingId?: string | null;
   canCreateProject?: boolean;
 }
 
@@ -79,6 +82,45 @@ function messageCount(session: SessionInfo): number | null {
 }
 
 const COLLAPSED_KEY = "zoder.collapsedProjects";
+const PINNED_KEY = "zoder.pinnedSessions";
+
+function loadPinned(): Set<string> {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(PINNED_KEY) ?? "[]");
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.filter((id) => typeof id === "string"));
+    }
+  } catch {
+    // ignore unreadable state
+  }
+  return new Set();
+}
+
+function savePinned(pinned: Set<string>): void {
+  try {
+    window.localStorage.setItem(PINNED_KEY, JSON.stringify([...pinned]));
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function relativeTime(
+  value: string | null | undefined,
+  t: (text: string, params?: Record<string, string | number>) => string,
+): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const diff = Date.now() - date.getTime();
+  const minutes = Math.floor(diff / 60000);
+  if (minutes < 1) return t("刚刚");
+  if (minutes < 60) return t("{count} 分钟前", { count: minutes });
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return t("{count} 小时前", { count: hours });
+  const days = Math.floor(hours / 24);
+  if (days < 30) return t("{count} 天前", { count: days });
+  return date.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
+}
 
 function loadCollapsed(): Set<string> {
   try {
@@ -123,12 +165,47 @@ export function SessionList({
   onDeleteWorkspace,
   archivedWorkspaces = [],
   onUnarchiveWorkspace,
+  streamingId = null,
   canCreateProject = true,
 }: SessionListProps) {
   const t = useT();
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
   const [archivedWorkspacesOpen, setArchivedWorkspacesOpen] = useState(false);
   const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [sessionMenu, setSessionMenu] = useState<string | null>(null);
+  const [pinned, setPinned] = useState<Set<string>>(loadPinned);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [hoverInfo, setHoverInfo] = useState<{
+    session: SessionInfo;
+    top: number;
+    left: number;
+  } | null>(null);
+
+  function togglePin(id: string) {
+    setPinned((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      savePinned(next);
+      return next;
+    });
+  }
+
+  async function copySessionId(id: string) {
+    try {
+      await navigator.clipboard.writeText(id);
+      setCopiedId(id);
+      window.setTimeout(
+        () => setCopiedId((current) => (current === id ? null : current)),
+        1500,
+      );
+    } catch {
+      // Clipboard access can be unavailable in some webviews.
+    }
+  }
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [remote, setRemote] = useState<{
@@ -430,52 +507,79 @@ export function SessionList({
                   </p>
                 ) : (
                   <ul className="mt-1">
-                    {group.sessions.map((session) => {
+                    {[...group.sessions]
+                      .sort(
+                        (a, b) =>
+                          Number(pinned.has(b.sessionId)) -
+                          Number(pinned.has(a.sessionId)),
+                      )
+                      .map((session) => {
                       const title = session.title ?? session.sessionId;
-                      const time = formatTime(session.updatedAt);
+                      const time = relativeTime(session.updatedAt, t);
+                      const isPinned = pinned.has(session.sessionId);
                       return (
                         <li key={session.sessionId} className="mb-1">
                           <div
-                            className={`ml-2 flex items-center rounded-md ${
+                            className={`group relative ml-2 flex items-center rounded-md ${
                               currentId === session.sessionId
                                 ? "bg-accent text-accent-foreground"
                                 : "hover:bg-muted"
                             }`}
+                            onMouseEnter={(event) => {
+                              const rect =
+                                event.currentTarget.getBoundingClientRect();
+                              setHoverInfo({
+                                session,
+                                top: rect.top,
+                                left: rect.right + 8,
+                              });
+                            }}
+                            onMouseLeave={() => setHoverInfo(null)}
                           >
                             <button
                               type="button"
                               onClick={() => onOpen(session)}
-                              className="flex min-w-0 flex-1 items-center gap-1.5 px-3 py-1.5 text-left text-sm"
+                              className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left text-sm"
                             >
                               <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                              <span className="min-w-0">
-                                <span className="block truncate">{title}</span>
-                                {metaLine(session, time)}
+                              <span className="min-w-0 flex-1 truncate">
+                                {title}
+                              </span>
+                              {copiedId === session.sessionId ? (
+                                <span className="shrink-0 text-xs text-emerald-600 dark:text-emerald-400">
+                                  {t("已复制")}
+                                </span>
+                              ) : null}
+                              {isPinned ? (
+                                <Star
+                                  className="h-3 w-3 shrink-0 text-amber-500"
+                                  fill="currentColor"
+                                />
+                              ) : null}
+                              <span className="shrink-0 text-xs text-muted-foreground">
+                                {time}
                               </span>
                             </button>
-                            <span className="flex shrink-0 items-center gap-1 pr-2">
+                            <span className="flex shrink-0 items-center gap-0.5 pr-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
                               <button
                                 type="button"
-                                aria-label={t("导出 {title}", { title })}
-                                title={t("导出为 Markdown")}
-                                onClick={() => onExport(session)}
+                                aria-label={t("会话操作 {title}", { title })}
+                                title={t("会话操作")}
+                                onClick={() =>
+                                  setSessionMenu((previous) =>
+                                    previous === session.sessionId
+                                      ? null
+                                      : session.sessionId,
+                                  )
+                                }
                                 className="rounded p-1 text-muted-foreground hover:text-foreground"
                               >
-                                <Download className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={t("重命名 {title}", { title })}
-                                title={t("重命名")}
-                                onClick={() => onRename(session)}
-                                className="rounded p-1 text-muted-foreground hover:text-foreground"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
+                                <MoreHorizontal className="h-3.5 w-3.5" />
                               </button>
                               <button
                                 type="button"
                                 aria-label={t("归档 {title}", { title })}
-                                title={t("归档")}
+                                title={t("归档会话")}
                                 onClick={() => onArchive(session)}
                                 className="rounded p-1 text-muted-foreground hover:text-foreground"
                               >
@@ -483,14 +587,100 @@ export function SessionList({
                               </button>
                               <button
                                 type="button"
-                                aria-label={t("删除 {title}", { title })}
-                                title={t("删除")}
-                                onClick={() => onDelete(session)}
-                                className="rounded p-1 text-muted-foreground hover:text-destructive"
+                                aria-label={
+                                  isPinned
+                                    ? t("取消置顶 {title}", { title })
+                                    : t("置顶 {title}", { title })
+                                }
+                                title={isPinned ? t("取消置顶") : t("置顶会话")}
+                                onClick={() => togglePin(session.sessionId)}
+                                className={`rounded p-1 hover:text-foreground ${
+                                  isPinned
+                                    ? "text-amber-500"
+                                    : "text-muted-foreground"
+                                }`}
                               >
-                                <Trash2 className="h-3.5 w-3.5" />
+                                <Pin className="h-3.5 w-3.5" />
                               </button>
                             </span>
+
+                            {sessionMenu === session.sessionId ? (
+                              <>
+                                <div
+                                  className="fixed inset-0 z-20"
+                                  onClick={() => setSessionMenu(null)}
+                                />
+                                <div className="absolute right-1 top-full z-30 mt-1 w-52 rounded-lg border border-border bg-card py-1 text-sm shadow-xl">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSessionMenu(null);
+                                      togglePin(session.sessionId);
+                                    }}
+                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+                                  >
+                                    <Pin className="h-3.5 w-3.5" />
+                                    {isPinned ? t("取消置顶") : t("置顶会话")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSessionMenu(null);
+                                      onRename(session);
+                                    }}
+                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                    {t("重命名")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSessionMenu(null);
+                                      void copySessionId(session.sessionId);
+                                    }}
+                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+                                  >
+                                    <Copy className="h-3.5 w-3.5" />
+                                    {t("复制 Session ID")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSessionMenu(null);
+                                      onExport(session);
+                                    }}
+                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+                                  >
+                                    <Download className="h-3.5 w-3.5" />
+                                    {t("导出 Markdown")}
+                                  </button>
+                                  <div className="my-1 border-t border-border" />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSessionMenu(null);
+                                      onArchive(session);
+                                    }}
+                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+                                  >
+                                    <Archive className="h-3.5 w-3.5" />
+                                    {t("归档会话")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSessionMenu(null);
+                                      onDelete(session);
+                                    }}
+                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-muted"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    {t("删除会话")}
+                                  </button>
+                                </div>
+                              </>
+                            ) : null}
                           </div>
                         </li>
                       );
@@ -621,6 +811,39 @@ export function SessionList({
           </li>
         ) : null}
       </ul>
+      {hoverInfo ? (
+        <div
+          className="pointer-events-none fixed z-40 w-64 rounded-xl border border-border bg-card p-3 text-sm shadow-xl"
+          style={{ top: hoverInfo.top, left: hoverInfo.left }}
+        >
+          <p className="truncate font-medium">
+            {hoverInfo.session.title ?? hoverInfo.session.sessionId}
+          </p>
+          <p className="mt-1 break-all text-xs text-muted-foreground">
+            {hoverInfo.session.cwd}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {relativeTime(hoverInfo.session.updatedAt, t)}
+            {messageCount(hoverInfo.session) !== null
+              ? ` · ${t("{count} 条消息", {
+                  count: messageCount(hoverInfo.session) as number,
+                })}`
+              : ""}
+          </p>
+          <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                hoverInfo.session.sessionId === streamingId
+                  ? "bg-sky-500"
+                  : "bg-muted-foreground/50"
+              }`}
+            />
+            {hoverInfo.session.sessionId === streamingId
+              ? t("生成中")
+              : t("空闲")}
+          </p>
+        </div>
+      ) : null}
     </div>
   );
 }

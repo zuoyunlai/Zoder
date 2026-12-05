@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import { createProject } from "../projects";
@@ -91,20 +91,76 @@ describe("SessionList", () => {
     expect(onNewProject).toHaveBeenCalled();
   });
 
-  it("offers rename and delete actions", () => {
+  it("offers rename, export, and delete actions in the session menu", () => {
     const onRename = vi.fn();
     const onDelete = vi.fn();
     const onExport = vi.fn();
     renderList({ onRename, onDelete, onExport });
 
-    fireEvent.click(screen.getByRole("button", { name: "导出 Alpha" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "会话操作 Alpha" }),
+    );
+    fireEvent.click(screen.getByText("导出 Markdown"));
     expect(onExport).toHaveBeenCalledWith(sessions[0]);
 
-    fireEvent.click(screen.getByRole("button", { name: "重命名 Alpha" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "会话操作 Alpha" }),
+    );
+    fireEvent.click(screen.getByText("重命名"));
     expect(onRename).toHaveBeenCalledWith(sessions[0]);
 
-    fireEvent.click(screen.getByRole("button", { name: "删除 Alpha" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "会话操作 Alpha" }),
+    );
+    fireEvent.click(screen.getByText("删除会话"));
     expect(onDelete).toHaveBeenCalledWith(sessions[0]);
+  });
+
+  it("pins a session and keeps it above the others", () => {
+    window.localStorage.clear();
+    const view = renderList();
+
+    fireEvent.click(screen.getByRole("button", { name: "置顶 Alpha" }));
+    const titles = screen
+      .getAllByText(/^(Alpha|Beta|Extra)$/)
+      .map((element) => element.textContent);
+    expect(titles[0]).toBe("Alpha");
+    expect(
+      screen.getByRole("button", { name: "取消置顶 Alpha" }),
+    ).toBeInTheDocument();
+
+    view.unmount();
+    window.localStorage.clear();
+  });
+
+  it("shows a summary card on hover", () => {
+    renderList();
+    const row = screen.getByText("Alpha").closest("div.group");
+    expect(row).not.toBeNull();
+    fireEvent.mouseEnter(row as Element);
+
+    expect(screen.getByText("C:\\work\\one")).toBeInTheDocument();
+    expect(screen.getByText("空闲")).toBeInTheDocument();
+
+    fireEvent.mouseLeave(row as Element);
+    expect(screen.queryByText("C:\\work\\one")).not.toBeInTheDocument();
+  });
+
+  it("copies the session id from the menu", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    renderList();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "会话操作 Alpha" }),
+    );
+    fireEvent.click(screen.getByText("复制 Session ID"));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("s1"));
+    expect(screen.getByText("已复制")).toBeInTheDocument();
   });
 
   it("archives a session from its row", () => {
@@ -154,6 +210,8 @@ describe("SessionList", () => {
     } as SessionInfo;
     renderList({ sessions: [counted] });
 
+    const row = screen.getByText("Alpha").closest("div.group");
+    fireEvent.mouseEnter(row as Element);
     expect(screen.getByText(/12 条消息/)).toBeInTheDocument();
   });
 
