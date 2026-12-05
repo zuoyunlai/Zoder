@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 const MAX_ENTRIES: usize = 500;
 const MAX_FILE_BYTES: u64 = 200 * 1024;
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_MENTION_RESULTS: usize = 300;
 const MAX_SEARCH_RESULTS: usize = 100;
 const MAX_SEARCH_VISITED: usize = 5000;
 
@@ -682,6 +683,33 @@ mod tests {
     }
 
     #[test]
+    fn validates_branch_names() {
+        assert!(valid_branch_name("main"));
+        assert!(valid_branch_name("feat/ui"));
+        assert!(!valid_branch_name(""));
+        assert!(!valid_branch_name("-x"));
+        assert!(!valid_branch_name("a b"));
+    }
+
+    #[test]
+    fn searches_files_and_directories_for_mentions() {
+        let root = temp_workspace();
+        fs::create_dir_all(root.join("src/components")).unwrap();
+        fs::write(root.join("src/components/Button.tsx"), "").unwrap();
+
+        let all = search_entries(&root, "src", 10).unwrap();
+        assert!(all.iter().any(|entry| entry.is_dir && entry.path == "src"));
+        assert!(all.iter().any(|entry| !entry.is_dir && entry.path == "src/main.rs"));
+
+        let filtered = search_entries(&root, "button", 10).unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].path, "src/components/Button.tsx");
+        assert!(!filtered[0].is_dir);
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn reads_the_git_branch_from_nested_directories() {
         let root = temp_workspace();
         fs::create_dir_all(root.join(".git")).unwrap();
@@ -837,6 +865,136 @@ fn read_git_branch(workspace: &Path) -> Option<String> {
 #[tauri::command]
 pub fn workspace_git_branch(workspace: String) -> Option<String> {
     read_git_branch(Path::new(&workspace))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranches {
+    pub current: String,
+    pub branches: Vec<String>,
+}
+
+fn run_git(workspace: &Path, args: &[&str]) -> io::Result<String> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(workspace)
+        .args(args)
+        .output()?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(io::Error::other(if message.is_empty() {
+            "git 命令失败".to_string()
+        } else {
+            message
+        }));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn valid_branch_name(branch: &str) -> bool {
+    !branch.is_empty()
+        && !branch.starts_with('-')
+        && !branch.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+#[tauri::command]
+pub fn workspace_git_branches(workspace: String) -> Result<GitBranches, String> {
+    let root = Path::new(&workspace);
+    let current = run_git(root, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .map_err(|error| error.to_string())?;
+    let list = run_git(
+        root,
+        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+    )
+    .map_err(|error| error.to_string())?;
+
+    Ok(GitBranches {
+        current: current.trim().to_string(),
+        branches: list
+            .lines()
+            .map(str::trim)
+            .filter(|branch| !branch.is_empty())
+            .map(str::to_string)
+            .collect(),
+    })
+}
+
+#[tauri::command]
+pub fn workspace_git_checkout(workspace: String, branch: String) -> Result<(), String> {
+    if !valid_branch_name(&branch) {
+        return Err("分支名称无效".to_string());
+    }
+    run_git(Path::new(&workspace), &["checkout", &branch])
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+fn search_entries(
+    root: &Path,
+    query: &str,
+    limit: usize,
+) -> io::Result<Vec<DirEntry>> {
+    let root = root.canonicalize()?;
+    if !root.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "工作区不是目录",
+        ));
+    }
+    let needle = query.trim().to_lowercase();
+    let mut entries = Vec::new();
+
+    for result in workspace_walker(&root).build() {
+        if entries.len() >= limit {
+            break;
+        }
+        let Ok(entry) = result else {
+            continue;
+        };
+        if entry.depth() == 0 {
+            continue;
+        }
+        let Some(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let Ok(relative) = entry.path().strip_prefix(&root) else {
+            continue;
+        };
+        let path = relative.to_string_lossy().replace('\\', "/");
+        if path.is_empty() {
+            continue;
+        }
+        if !needle.is_empty() && !path.to_lowercase().contains(&needle) {
+            continue;
+        }
+        entries.push(DirEntry {
+            name: entry.file_name().to_string_lossy().into_owned(),
+            path,
+            is_dir: file_type.is_dir(),
+        });
+    }
+
+    entries.sort_by(|left, right| {
+        right
+            .is_dir
+            .cmp(&left.is_dir)
+            .then(left.path.cmp(&right.path))
+    });
+    Ok(entries)
+}
+
+#[tauri::command]
+pub fn search_workspace_entries(
+    workspace: String,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<DirEntry>, String> {
+    let limit = limit.unwrap_or(MAX_MENTION_RESULTS).clamp(1, MAX_MENTION_RESULTS);
+    search_entries(Path::new(&workspace), &query, limit)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

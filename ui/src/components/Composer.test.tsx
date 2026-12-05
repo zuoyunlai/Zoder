@@ -105,6 +105,26 @@ function ToolbarHarness({
   );
 }
 
+function MentionHarness({
+  searchMentions,
+}: {
+  searchMentions: (
+    query: string,
+  ) => Promise<Array<{ name: string; path: string; isDir: boolean }>>;
+}) {
+  const [value, setValue] = useState("");
+  return (
+    <Composer
+      streaming={false}
+      value={value}
+      onChange={setValue}
+      onSend={() => {}}
+      onCancel={() => {}}
+      searchMentions={searchMentions}
+    />
+  );
+}
+
 const commands = [
   { name: "review", description: "审查当前改动" },
   { name: "compact", description: "Compact the conversation history" },
@@ -363,5 +383,41 @@ describe("Composer", () => {
     fireEvent.click(screen.getByText("审批"));
 
     expect(onSelectMode).toHaveBeenCalledWith("approve");
+  });
+
+  it("inserts a workspace file from the @ menu", async () => {
+    const searchMentions = vi.fn(async (query: string) =>
+      query
+        ? [{ name: "Button.tsx", path: "src/Button.tsx", isDir: false }]
+        : [
+            { name: "src", path: "src", isDir: true },
+            { name: "Button.tsx", path: "src/Button.tsx", isDir: false },
+          ],
+    );
+    render(<MentionHarness searchMentions={searchMentions} />);
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@but" } });
+    const item = await screen.findByText("Button.tsx");
+    fireEvent.mouseDown(item);
+
+    await waitFor(() => expect(composer).toHaveValue("@src/Button.tsx "));
+  });
+
+  it("selects the first @ result with Enter", async () => {
+    const searchMentions = vi.fn(async () => [
+      { name: "README.md", path: "README.md", isDir: false },
+    ]);
+    render(<MentionHarness searchMentions={searchMentions} />);
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@rea" } });
+    await waitFor(() =>
+      expect(searchMentions).toHaveBeenCalledWith("rea"),
+    );
+    await screen.findAllByText("README.md");
+    fireEvent.keyDown(composer, { key: "Enter" });
+
+    await waitFor(() => expect(composer).toHaveValue("@README.md "));
   });
 });

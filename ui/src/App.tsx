@@ -5,7 +5,6 @@ import {
   Cpu,
   Download,
   FolderKanban,
-  GitBranch,
   MessageSquare,
   Minimize2,
   PanelLeft,
@@ -16,7 +15,11 @@ import {
   Stethoscope,
 } from "lucide-react";
 import { ChatPane } from "./components/ChatPane";
-import type { ComposerMenuAction } from "./components/Composer";
+import type {
+  ComposerMenuAction,
+  MentionEntry,
+} from "./components/Composer";
+import { BranchChip } from "./components/BranchChip";
 import { ExtensionChip } from "./components/ExtensionChip";
 import { ConnectionBanner } from "./components/ConnectionBanner";
 import { NewProjectDialog } from "./components/NewProjectDialog";
@@ -192,6 +195,10 @@ export default function App() {
   const deleteSession = useAppStore((state) => state.deleteSession);
   const archiveSession = useAppStore((state) => state.archiveSession);
   const listExtensions = useAppStore((state) => state.listExtensions);
+  const setExtensionEnabled = useAppStore(
+    (state) => state.setExtensionEnabled,
+  );
+  const addExtension = useAppStore((state) => state.addExtension);
   const unarchiveSession = useAppStore((state) => state.unarchiveSession);
   const exportSession = useAppStore((state) => state.exportSession);
   const searchSessions = useAppStore((state) => state.searchSessions);
@@ -227,7 +234,7 @@ export default function App() {
   );
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [gitBranch, setGitBranch] = useState<string | null>(null);
-  const [enabledExtensions, setEnabledExtensions] = useState<ExtensionEntry[]>(
+  const [extensionEntries, setExtensionEntries] = useState<ExtensionEntry[]>(
     [],
   );
   const [fileContent, setFileContent] = useState<string | null>(null);
@@ -283,6 +290,16 @@ export default function App() {
     [workspace],
   );
 
+  const searchMentions = useCallback(
+    async (query: string) =>
+      invoke<MentionEntry[]>("search_workspace_entries", {
+        workspace,
+        query,
+        limit: 300,
+      }),
+    [workspace],
+  );
+
   useEffect(() => {
     if (!isTauri() || !workspace) {
       setGitBranch(null);
@@ -307,9 +324,7 @@ export default function App() {
     void listExtensions()
       .then((list) => {
         if (!cancelled) {
-          setEnabledExtensions(
-            list.extensions.filter((entry) => entry.enabled),
-          );
+          setExtensionEntries([...list.extensions, ...list.available]);
         }
       })
       .catch(() => {});
@@ -317,6 +332,25 @@ export default function App() {
       cancelled = true;
     };
   }, [status, listExtensions]);
+
+  const refreshExtensions = useCallback(async () => {
+    const list = await listExtensions();
+    setExtensionEntries([...list.extensions, ...list.available]);
+  }, [listExtensions]);
+
+  async function toggleExtension(entry: ExtensionEntry, enabled: boolean) {
+    try {
+      if (entry.configKey) {
+        await setExtensionEnabled(entry.configKey, enabled);
+      } else if (enabled) {
+        await addExtension(entry.extension, true);
+      }
+      await refreshExtensions();
+      showToast(t("扩展变更在新会话中生效"));
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error));
+    }
+  }
 
   const modeState = parseModes(modes);
   const modelState = parseModels(configOptions);
@@ -734,17 +768,22 @@ export default function App() {
         </span>
       </span>
       {gitBranch ? (
-        <span
-          className="hidden min-w-0 items-center gap-1 px-1 text-xs text-muted-foreground min-[1100px]:flex"
-          title={gitBranch}
-        >
-          <GitBranch className="h-3.5 w-3.5 shrink-0" />
-          <span className="max-w-32 truncate">{gitBranch}</span>
+        <span className="hidden min-w-0 min-[1100px]:flex">
+          <BranchChip
+            workspace={workspace}
+            branch={gitBranch}
+            onSwitched={(next) => {
+              setGitBranch(next);
+              showToast(t("已切换到分支 {branch}", { branch: next }));
+            }}
+            onError={(message) => showToast(message)}
+          />
         </span>
       ) : null}
-      {enabledExtensions.length > 0 ? (
+      {extensionEntries.length > 0 ? (
         <ExtensionChip
-          extensions={enabledExtensions}
+          entries={extensionEntries}
+          onToggle={toggleExtension}
           onManage={() => {
             setSettingsSection("extensions");
             setSettingsOpen(true);
@@ -946,6 +985,7 @@ export default function App() {
                 showThinking={showThinking}
                 commands={slashCommands}
                 lastMessage={lastUserMessage}
+                searchMentions={isTauri() ? searchMentions : undefined}
                 onDraftChange={(text) =>
                   setDrafts((previous) => ({
                     ...previous,

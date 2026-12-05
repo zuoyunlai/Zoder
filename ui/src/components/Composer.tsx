@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   Cpu,
   FileText,
+  Folder,
   Image as ImageIcon,
   Paperclip,
   Search,
@@ -63,6 +64,12 @@ export interface ComposerMenuAction {
   onSelect?: () => void;
 }
 
+export interface MentionEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+}
+
 export interface ComposerProps {
   streaming: boolean;
   value: string;
@@ -73,6 +80,7 @@ export interface ComposerProps {
   mode?: ComposerMode;
   model?: ComposerModel;
   menuActions?: ComposerMenuAction[];
+  searchMentions?: (query: string) => Promise<MentionEntry[]>;
   onChange: (text: string) => void;
   onSend: (text: string, attachments: PromptAttachment[]) => void;
   onCancel: () => void;
@@ -88,6 +96,7 @@ export function Composer({
   mode,
   model,
   menuActions = [],
+  searchMentions,
   onChange,
   onSend,
   onCancel,
@@ -107,6 +116,15 @@ export function Composer({
     "root" | "models" | "providers" | "efforts"
   >("root");
   const [modelSearch, setModelSearch] = useState("");
+  const mentionSeq = useRef(0);
+  const [mention, setMention] = useState<{
+    query: string;
+    start: number;
+    end: number;
+    items: MentionEntry[];
+    loading: boolean;
+    selected: number;
+  } | null>(null);
 
   const slash = value.startsWith("/") && !/\s/.test(value);
   const query = slash ? value.slice(1).toLowerCase() : "";
@@ -140,7 +158,33 @@ export function Composer({
     setModelSearch("");
   }, [modelOpen]);
 
+  useEffect(() => {
+    if (!mention || !searchMentions) return;
+    const seq = ++mentionSeq.current;
+    const timer = window.setTimeout(() => {
+      void searchMentions(mention.query)
+        .then((items) => {
+          if (mentionSeq.current !== seq) return;
+          setMention((previous) =>
+            previous && previous.start === mention.start
+              ? { ...previous, items, loading: false }
+              : previous,
+          );
+        })
+        .catch(() => {
+          if (mentionSeq.current !== seq) return;
+          setMention((previous) =>
+            previous && previous.start === mention.start
+              ? { ...previous, items: [], loading: false }
+              : previous,
+          );
+        });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [mention?.query, mention?.start, searchMentions]);
+
   function apply(command: SlashCommand) {
+    setMention(null);
     onChange(`/${command.name} `);
     inputRef.current?.focus();
   }
@@ -159,6 +203,46 @@ export function Composer({
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (mention) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMention(null);
+        return;
+      }
+      if (mention.items.length > 0) {
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          setMention((previous) =>
+            previous
+              ? {
+                  ...previous,
+                  selected: (previous.selected + 1) % previous.items.length,
+                }
+              : previous,
+          );
+          return;
+        }
+        if (event.key === "ArrowUp") {
+          event.preventDefault();
+          setMention((previous) =>
+            previous
+              ? {
+                  ...previous,
+                  selected:
+                    (previous.selected - 1 + previous.items.length) %
+                    previous.items.length,
+                }
+              : previous,
+          );
+          return;
+        }
+        if (event.key === "Enter" || event.key === "Tab") {
+          event.preventDefault();
+          selectMention(mention.items[mention.selected]);
+          return;
+        }
+      }
+    }
     if (
       event.key === "ArrowUp" &&
       !value &&
@@ -231,6 +315,52 @@ export function Composer({
     setAttachments((previous) => previous.filter((item) => item.id !== id));
   }
 
+  function updateMention(text: string, caret: number) {
+    if (!searchMentions) {
+      setMention(null);
+      return;
+    }
+    const before = text.slice(0, caret);
+    const match = /(^|\s)@([^\s]*)$/.exec(before);
+    if (!match) {
+      setMention(null);
+      return;
+    }
+    const query = match[2];
+    const start = caret - query.length - 1;
+    setMention((previous) => {
+      if (
+        previous &&
+        previous.start === start &&
+        previous.query === query
+      ) {
+        return previous.end === caret ? previous : { ...previous, end: caret };
+      }
+      return {
+        query,
+        start,
+        end: caret,
+        items: previous && previous.start === start ? previous.items : [],
+        loading: true,
+        selected: 0,
+      };
+    });
+  }
+
+  function selectMention(entry: MentionEntry) {
+    if (!mention) return;
+    const before = value.slice(0, mention.start);
+    const after = value.slice(mention.end);
+    const insert = `@${entry.path}${entry.isDir ? "/" : ""} `;
+    onChange(`${before}${insert}${after}`);
+    setMention(null);
+    requestAnimationFrame(() => {
+      const caret = before.length + insert.length;
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(caret, caret);
+    });
+  }
+
   function handlePaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
     const files = Array.from(event.clipboardData?.files ?? []);
     if (files.length === 0) return;
@@ -241,6 +371,7 @@ export function Composer({
   function submit() {
     const text = value.trim();
     if ((!text && attachments.length === 0) || streaming) return;
+    setMention(null);
     onSend(text, attachments);
     onChange("");
     setAttachments([]);
@@ -324,6 +455,54 @@ export function Composer({
             </ul>
           ) : null}
 
+          {mention ? (
+            <div className="absolute bottom-full left-0 z-30 mb-2 w-[min(560px,100%)] overflow-hidden rounded-xl border border-border bg-card shadow-xl">
+              <p className="px-3 pb-1 pt-2 text-[11px] text-muted-foreground">
+                {mention.loading
+                  ? t("搜索中…")
+                  : t("找到 {count} 项", { count: mention.items.length })}
+              </p>
+              <div className="max-h-72 overflow-y-auto py-1">
+                {!mention.loading && mention.items.length === 0 ? (
+                  <p className="px-3 py-2 text-xs text-muted-foreground">
+                    {t("未找到文件")}
+                  </p>
+                ) : (
+                  mention.items.map((item, index) => (
+                    <button
+                      key={`${item.path}-${item.isDir}`}
+                      type="button"
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        selectMention(item);
+                      }}
+                      onMouseEnter={() =>
+                        setMention((previous) =>
+                          previous ? { ...previous, selected: index } : previous,
+                        )
+                      }
+                      className={`flex w-full items-center gap-2 px-3 py-1.5 text-left ${
+                        index === mention.selected ? "bg-accent" : "hover:bg-muted"
+                      }`}
+                    >
+                      {item.isDir ? (
+                        <Folder className="h-4 w-4 shrink-0 text-amber-500" />
+                      ) : (
+                        <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      )}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm">{item.name}</span>
+                        <span className="block truncate text-[11px] text-muted-foreground">
+                          {item.path}
+                        </span>
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          ) : null}
+
           {attachments.length > 0 || attachmentError ? (
             <div className="flex flex-wrap items-center gap-1.5 px-3 pt-3">
               {attachments.map((attachment) => (
@@ -360,9 +539,16 @@ export function Composer({
           <textarea
             ref={inputRef}
             value={value}
-            onChange={(event) => onChange(event.target.value)}
+            onChange={(event) => {
+              onChange(event.target.value);
+              updateMention(
+                event.target.value,
+                event.target.selectionStart ?? event.target.value.length,
+              );
+            }}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
+            onBlur={() => setMention(null)}
             rows={3}
             placeholder={t("发送消息，/ 调用指令")}
             className="max-h-52 w-full resize-none bg-transparent px-3 py-3 text-sm outline-none placeholder:text-muted-foreground/70"

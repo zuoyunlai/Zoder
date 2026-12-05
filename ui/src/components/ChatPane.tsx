@@ -9,6 +9,7 @@ import type {
   ComposerMenuAction,
   ComposerMode,
   ComposerModel,
+  MentionEntry,
 } from "./Composer";
 import { DiffView } from "./DiffView";
 import { MessageBubble } from "./MessageBubble";
@@ -23,6 +24,7 @@ export interface ChatPaneProps {
   mode?: ComposerMode;
   model?: ComposerModel;
   menuActions?: ComposerMenuAction[];
+  searchMentions?: (query: string) => Promise<MentionEntry[]>;
   contentWidth?: number | null;
   commands?: SlashCommand[];
   lastMessage?: string | null;
@@ -60,6 +62,7 @@ export function ChatPane({
   mode,
   model,
   menuActions,
+  searchMentions,
   contentWidth,
   commands,
   lastMessage,
@@ -189,6 +192,7 @@ export function ChatPane({
         mode={mode}
         model={model}
         menuActions={menuActions}
+        searchMentions={searchMentions}
         contentWidth={contentWidth}
         commands={commands}
         lastMessage={lastMessage}
