@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream, UdpSocket};
-use std::path::Path;
+use std::path::{Component, Path};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -19,7 +19,6 @@ pub struct PairingState {
 struct PairingServer {
     link: String,
     stop: Arc<AtomicBool>,
-    clients: Arc<Mutex<Vec<TcpStream>>>,
     tokens: Arc<TokenStore>,
 }
 
@@ -176,11 +175,6 @@ impl PairingState {
         if let Some(server) = self.server.lock().ok().and_then(|mut slot| slot.take()) {
             server.stop.store(true, Ordering::SeqCst);
             server.tokens.shutdown_all();
-            if let Ok(clients) = server.clients.lock() {
-                for client in clients.iter() {
-                    let _ = client.shutdown(Shutdown::Both);
-                }
-            }
         }
     }
 
@@ -232,7 +226,6 @@ pub fn start_pairing(
     let pair_token = crate::goose::generate_token();
     let goose_token = goose.token.clone();
     let stop = Arc::new(AtomicBool::new(false));
-    let clients = Arc::new(Mutex::new(Vec::new()));
     let tokens = Arc::new(TokenStore::default());
     let gateway = Gateway {
         acp_port,
@@ -245,17 +238,11 @@ pub fn start_pairing(
 
     let handle = app.clone();
     let accept_stop = stop.clone();
-    let accept_clients = clients.clone();
     thread::spawn(move || {
         while !accept_stop.load(Ordering::SeqCst) {
             match listener.accept() {
                 Ok((stream, _)) => {
                     let _ = stream.set_nonblocking(false);
-                    if let Ok(clone) = stream.try_clone() {
-                        if let Ok(mut list) = accept_clients.lock() {
-                            list.push(clone);
-                        }
-                    }
                     let connection_app = handle.clone();
                     let connection_gateway = gateway.clone();
                     thread::spawn(move || {
@@ -277,7 +264,6 @@ pub fn start_pairing(
         .map_err(|_| "配对状态不可用".to_string())? = Some(PairingServer {
         link: link.clone(),
         stop,
-        clients,
         tokens,
     });
     Ok(link)
@@ -322,10 +308,12 @@ fn handle_connection(
     app: &AppHandle,
     gateway: &Gateway,
 ) -> std::io::Result<()> {
+    client.set_read_timeout(Some(Duration::from_secs(10)))?;
     let head = read_head(&mut client)?;
     if head.is_empty() {
         return Ok(());
     }
+    client.set_read_timeout(None)?;
 
     let first_line = head.lines().next().unwrap_or_default();
     let mut parts = first_line.split_whitespace();
@@ -360,16 +348,13 @@ fn handle_connection(
         );
     }
 
-    let relative = path.trim_start_matches('/');
-    let relative = if relative.is_empty() {
-        "index.html"
-    } else {
-        relative
+    let Some(relative) = safe_asset_path(path) else {
+        return write_response(&mut client, 404, "text/plain", b"Not Found");
     };
 
     let resolver = app.asset_resolver();
-    let asset = resolver.get(relative.to_string()).or_else(|| {
-        if Path::new(relative).extension().is_none() {
+    let asset = resolver.get(relative.clone()).or_else(|| {
+        if Path::new(&relative).extension().is_none() {
             resolver.get("index.html".to_string())
         } else {
             None
@@ -380,6 +365,28 @@ fn handle_connection(
         Some(asset) => write_response(&mut client, 200, &asset.mime_type, &asset.bytes),
         None => write_response(&mut client, 404, "text/plain", b"Not Found"),
     }
+}
+
+/// Only plain relative paths may reach the asset resolver. Tauri's dev-mode
+/// resolver joins the request path onto the frontend directory, so `..`,
+/// rooted paths and Windows prefixes would escape it.
+fn safe_asset_path(path: &str) -> Option<String> {
+    let relative = path.trim_start_matches('/');
+    if relative.is_empty() {
+        return Some("index.html".to_string());
+    }
+    if relative.contains('\0') || relative.contains('\\') || relative.contains(':') {
+        return None;
+    }
+    let components: Vec<Component<'_>> = Path::new(relative).components().collect();
+    if components.is_empty()
+        || !components
+            .iter()
+            .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return None;
+    }
+    Some(relative.to_string())
 }
 
 fn handle_pair_request(
@@ -717,5 +724,18 @@ mod tests {
     #[test]
     fn pairing_state_starts_idle() {
         assert!(PairingState::new().status().is_none());
+    }
+
+    #[test]
+    fn rejects_asset_paths_that_escape_the_bundle() {
+        assert_eq!(safe_asset_path("/"), Some("index.html".to_string()));
+        assert_eq!(safe_asset_path("/assets/app.js"), Some("assets/app.js".to_string()));
+        assert_eq!(safe_asset_path("/../main.rs"), None);
+        assert_eq!(safe_asset_path("/assets/../main.rs"), None);
+        assert_eq!(safe_asset_path(r"/..\main.rs"), None);
+        assert_eq!(safe_asset_path("/C:/Windows/win.ini"), None);
+        assert_eq!(safe_asset_path("/C:%5CWindows"), None);
+        assert_eq!(safe_asset_path("/./app.js"), None);
+        assert_eq!(safe_asset_path("/app.js\0.png"), None);
     }
 }
