@@ -275,8 +275,13 @@ export default function App() {
       setRightOpen(false);
       return;
     }
-    setLeftOpen(window.innerWidth >= 1000);
-    setRightOpen(window.innerWidth >= 600);
+    const closePanelsWhenNarrow = () => {
+      if (window.innerWidth < 1000) setLeftOpen(false);
+      if (window.innerWidth < 600) setRightOpen(false);
+    };
+    closePanelsWhenNarrow();
+    window.addEventListener("resize", closePanelsWhenNarrow);
+    return () => window.removeEventListener("resize", closePanelsWhenNarrow);
   }, [isDesktop]);
 
   function toggleLeft() {
