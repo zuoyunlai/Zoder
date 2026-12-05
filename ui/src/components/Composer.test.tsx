@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
+import { setLanguage } from "../i18n";
 import { Composer } from "./Composer";
 
 function Harness({
@@ -24,8 +25,8 @@ function Harness({
 
 const commands = [
   { name: "review", description: "审查当前改动" },
-  { name: "compact", description: "压缩上下文" },
-  { name: "prompts", description: "列出提示词" },
+  { name: "compact", description: "Compact the conversation history" },
+  { name: "prompts", description: "List available prompts" },
 ];
 
 function SlashHarness({ onSend }: { onSend: (text: string) => void }) {
@@ -43,7 +44,10 @@ function SlashHarness({ onSend }: { onSend: (text: string) => void }) {
 }
 
 describe("Composer", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    setLanguage("zh");
+  });
 
   it("sends trimmed text on Enter and clears the box", () => {
     const onSend = vi.fn();
@@ -118,5 +122,23 @@ describe("Composer", () => {
     expect(
       screen.queryByRole("listbox", { name: "斜杠命令" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("localizes builtin command descriptions", () => {
+    render(<SlashHarness onSend={() => {}} />);
+
+    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    fireEvent.change(composer, { target: { value: "/" } });
+
+    expect(screen.getByText("压缩会话历史")).toBeInTheDocument();
+    expect(
+      screen.getByText("列出可用提示词，可按扩展过滤"),
+    ).toBeInTheDocument();
+
+    act(() => setLanguage("en"));
+    expect(
+      screen.getByText("Compact the conversation history"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("压缩会话历史")).not.toBeInTheDocument();
   });
 });

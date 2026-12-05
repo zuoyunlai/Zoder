@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Send, Square } from "lucide-react";
-import { useT } from "../i18n";
-import type { SlashCommand } from "../slashCommands";
+import { useT, useLanguage } from "../i18n";
+import {
+  localizedCommandDescription,
+  type SlashCommand,
+} from "../slashCommands";
 
 export interface ComposerProps {
   streaming: boolean;
@@ -25,6 +28,7 @@ export function Composer({
   onCancel,
 }: ComposerProps) {
   const t = useT();
+  const language = useLanguage();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [selected, setSelected] = useState(0);
 
@@ -122,7 +126,7 @@ export function Composer({
                   /{command.name}
                 </code>
                 <span className="min-w-0 truncate text-xs text-muted-foreground">
-                  {command.description}
+                  {localizedCommandDescription(command, language)}
                 </span>
               </button>
             </li>
