@@ -164,4 +164,24 @@ describe("applyUpdate", () => {
       ],
     });
   });
+
+  it("restores an attachment that was replayed as a resource header", () => {
+    const items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "user_message_chunk",
+        content: {
+          type: "text",
+          text: "--- Resource: zoder://attachment/notes.md ---\n# hi\n---\n",
+        },
+      }),
+    );
+
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: "user",
+      text: "",
+      attachments: [{ name: "notes.md", kind: "text", text: "# hi" }],
+    });
+  });
 });

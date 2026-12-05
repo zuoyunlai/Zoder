@@ -1049,6 +1049,9 @@ function createState(
 
       try {
         const conn = await ensureConnection();
+        // Drop the stored user message and the reply after it; the prompt
+        // below writes the message again exactly once.
+        await conn.truncateLastUser?.(sessionId);
         resolveAllPermissions({ outcome: { outcome: "cancelled" } });
         set({
           items: items.slice(0, lastUser + 1),

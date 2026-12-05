@@ -115,6 +115,17 @@ function attachmentName(uri: unknown, fallback: string): string {
   }
 }
 
+function replayResourceAttachment(text: string): UserAttachment | null {
+  const match = /^--- Resource: (.+) ---\n([\s\S]*)\n---\n$/.exec(text);
+  if (!match) return null;
+  return {
+    name: attachmentName(match[1], "附件"),
+    kind: "text",
+    mimeType: "text/plain",
+    text: match[2],
+  };
+}
+
 function mergeAttachments(
   existing: UserAttachment[] | undefined,
   incoming: UserAttachment[],
@@ -222,8 +233,12 @@ export function applyUpdate(
 
   switch (update.sessionUpdate) {
     case "user_message_chunk": {
-      const text = textFromContent(update.content);
-      const attachments = attachmentsFromContent(update.content);
+      const rawText = textFromContent(update.content);
+      const replayed = replayResourceAttachment(rawText);
+      const text = replayed ? "" : rawText;
+      const attachments = replayed
+        ? [replayed]
+        : attachmentsFromContent(update.content);
       const last = items[items.length - 1];
       if (last?.kind === "user") {
         return [

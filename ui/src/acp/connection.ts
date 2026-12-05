@@ -58,6 +58,7 @@ export interface AcpConnection {
     value: string,
   ): Promise<SetSessionConfigOptionResponse>;
   deleteSession?: (sessionId: string) => Promise<unknown>;
+  truncateLastUser?: (sessionId: string) => Promise<unknown>;
   archiveSession?: (sessionId: string) => Promise<unknown>;
   unarchiveSession?: (sessionId: string) => Promise<unknown>;
   renameSession?: (sessionId: string, title: string) => Promise<unknown>;
@@ -241,6 +242,10 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     setConfigOption: (sessionId, configId, value) =>
       conn.setSessionConfigOption({ sessionId, configId, value }),
     deleteSession: (sessionId) => conn.deleteSession({ sessionId }),
+    truncateLastUser: (sessionId) =>
+      conn.request("_goose/unstable/session/conversation/truncate_last_user", {
+        sessionId,
+      }),
     archiveSession: (sessionId) =>
       conn.request("_goose/unstable/session/archive", { sessionId }),
     unarchiveSession: (sessionId) =>

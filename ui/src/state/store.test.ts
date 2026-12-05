@@ -13,6 +13,7 @@ class FakeConnection implements AcpConnection {
   prompts = 0;
   lastPrompt: unknown = null;
   archived: string[] = [];
+  truncated: string[] = [];
   movedTo: string | null = null;
   recipeId: string | null = null;
   createdServers: unknown[] = [];
@@ -68,6 +69,10 @@ class FakeConnection implements AcpConnection {
     this.prompts += 1;
     this.lastPrompt = prompt;
     return { stopReason: "end_turn" } as never;
+  }
+
+  async truncateLastUser(sessionId: string) {
+    this.truncated.push(sessionId);
   }
 
   async cancel() {}
@@ -177,6 +182,18 @@ describe("app store sessions", () => {
     await store.getState().moveSession("s2", "C:\\work\\two");
 
     expect(connection.movedTo).toBe("C:\\work\\two");
+  });
+
+  it("truncates the stored prompt before regenerating", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    await store.getState().regenerate();
+
+    expect(connection.truncated).toEqual(["s2"]);
+    expect(connection.prompts).toBe(1);
   });
 
   it("ignores notifications from sessions that are not visible", async () => {
