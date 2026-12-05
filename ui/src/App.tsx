@@ -238,9 +238,13 @@ export default function App() {
     useState<ReleaseInfo | null>(null);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [projects, setProjects] = useState<Project[]>(() => loadProjects());
-  const isDesktop = useMediaQuery("(min-width: 800px)");
-  const [leftOpen, setLeftOpen] = useState(true);
-  const [rightOpen, setRightOpen] = useState(true);
+  const isDesktop = useMediaQuery("(min-width: 800px)") || isTauri();
+  const [leftOpen, setLeftOpen] = useState(
+    () => typeof window !== "undefined" && window.innerWidth >= 1000,
+  );
+  const [rightOpen, setRightOpen] = useState(
+    () => typeof window !== "undefined" && window.innerWidth >= 600,
+  );
   const [leftWidth, setLeftWidth] = useState(() =>
     loadWidth(LEFT_WIDTH_KEY, 256, 200, 420),
   );
@@ -266,13 +270,13 @@ export default function App() {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (isDesktop) {
-      setLeftOpen(true);
-      setRightOpen(true);
-    } else {
+    if (!isDesktop) {
       setLeftOpen(false);
       setRightOpen(false);
+      return;
     }
+    setLeftOpen(window.innerWidth >= 1000);
+    setRightOpen(window.innerWidth >= 600);
   }, [isDesktop]);
 
   function toggleLeft() {
