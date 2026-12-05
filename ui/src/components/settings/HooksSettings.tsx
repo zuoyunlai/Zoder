@@ -10,6 +10,25 @@ interface HookInfo {
   detail: string;
 }
 
+const SUPPORTED_EVENTS = new Set([
+  "PreToolUse",
+  "PreToolUseResult",
+  "PostToolUse",
+  "PostToolUseFailure",
+  "SessionStart",
+  "SessionEnd",
+  "UserPromptSubmit",
+  "PreCompact",
+  "SubagentStart",
+  "SubagentStop",
+  "Notification",
+  "BeforeReadFile",
+  "AfterFileEdit",
+  "BeforeShellExecution",
+  "AfterShellExecution",
+  "Stop",
+]);
+
 export function HooksSettings() {
   const workspace = useAppStore((state) => state.workspace);
   const [hooks, setHooks] = useState<HookInfo[]>([]);
@@ -72,6 +91,11 @@ export function HooksSettings() {
                   {hook.source}
                 </span>
                 <span className="font-medium">{hook.event}</span>
+                {!SUPPORTED_EVENTS.has(hook.event) ? (
+                  <span className="rounded border border-amber-500/40 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400">
+                    不支持
+                  </span>
+                ) : null}
                 <span className="rounded border border-border px-1.5 py-0.5 text-xs">
                   {hook.kind}
                 </span>
