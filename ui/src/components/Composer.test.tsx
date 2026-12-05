@@ -31,6 +31,69 @@ function Harness({
   );
 }
 
+function ToolbarHarness({
+  onSelectMode = () => {},
+  onSelectModel = () => {},
+  permission = false,
+}: {
+  onSelectMode?: (id: string) => void;
+  onSelectModel?: (value: string) => void;
+  permission?: boolean;
+}) {
+  const [value, setValue] = useState("");
+  return (
+    <Composer
+      streaming={false}
+      value={value}
+      onChange={setValue}
+      onSend={() => {}}
+      onCancel={() => {}}
+      mode={{
+        label: "自动",
+        options: [
+          { value: "auto", label: "自动" },
+          { value: "approve", label: "审批" },
+        ],
+        onSelect: onSelectMode,
+      }}
+      model={{
+        providerLabel: "zai-coding-cn",
+        modelLabel: "GLM-5.3-Flash",
+        providers: [{ value: "zai", label: "zai-coding-cn" }],
+        models: [
+          { value: "glm-flash", label: "GLM-5.3-Flash" },
+          { value: "glm-4.6v", label: "GLM-4.6V" },
+        ],
+        onSelectProvider: () => {},
+        onSelectModel,
+      }}
+      menuActions={[
+        {
+          id: "compact",
+          group: "command",
+          icon: <span />,
+          label: "压缩",
+          hint: "compact",
+          description: "压缩以上对话内容",
+          onSelect: () => {},
+        },
+        ...(permission
+          ? [
+              {
+                id: "permission",
+                group: "command" as const,
+                icon: <span />,
+                label: "权限",
+                hint: "permission",
+                description: "切换权限预设",
+              },
+            ]
+          : []),
+      ]}
+    />
+  );
+}
+
 const commands = [
   { name: "review", description: "审查当前改动" },
   { name: "compact", description: "Compact the conversation history" },
@@ -67,7 +130,7 @@ describe("Composer", () => {
     const onSend = vi.fn();
     render(<Harness onSend={onSend} />);
 
-    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    const composer = screen.getByPlaceholderText(/发送消息/);
     fireEvent.change(composer, { target: { value: " 你好 " } });
     fireEvent.keyDown(composer, { key: "Enter" });
 
@@ -79,7 +142,7 @@ describe("Composer", () => {
     const onSend = vi.fn();
     render(<Harness onSend={onSend} />);
 
-    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    const composer = screen.getByPlaceholderText(/发送消息/);
     fireEvent.change(composer, { target: { value: "你好" } });
     fireEvent.keyDown(composer, { key: "Enter", isComposing: true });
 
@@ -91,7 +154,7 @@ describe("Composer", () => {
     const onSend = vi.fn();
     render(<Harness onSend={onSend} />);
 
-    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    const composer = screen.getByPlaceholderText(/发送消息/);
     fireEvent.change(composer, { target: { value: "第一行" } });
     fireEvent.keyDown(composer, { key: "Enter", shiftKey: true });
 
@@ -103,7 +166,7 @@ describe("Composer", () => {
     const onSend = vi.fn();
     render(<SlashHarness onSend={onSend} />);
 
-    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    const composer = screen.getByPlaceholderText(/发送消息/);
     fireEvent.change(composer, { target: { value: "/" } });
 
     expect(screen.getByRole("listbox", { name: "斜杠命令" })).toBeInTheDocument();
@@ -120,7 +183,7 @@ describe("Composer", () => {
   it("filters slash commands by the typed prefix", () => {
     render(<SlashHarness onSend={() => {}} />);
 
-    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    const composer = screen.getByPlaceholderText(/发送消息/);
     fireEvent.change(composer, { target: { value: "/re" } });
 
     expect(screen.getByText("/review")).toBeInTheDocument();
@@ -130,7 +193,7 @@ describe("Composer", () => {
   it("hides the slash menu once arguments are typed", () => {
     render(<SlashHarness onSend={() => {}} />);
 
-    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    const composer = screen.getByPlaceholderText(/发送消息/);
     fireEvent.change(composer, { target: { value: "/review now" } });
 
     expect(
@@ -141,7 +204,7 @@ describe("Composer", () => {
   it("shows the argument hint for a command", () => {
     render(<SlashHarness onSend={() => {}} />);
 
-    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    const composer = screen.getByPlaceholderText(/发送消息/);
     fireEvent.change(composer, { target: { value: "/prompt" } });
 
     expect(screen.getByText("名称")).toBeInTheDocument();
@@ -150,7 +213,7 @@ describe("Composer", () => {
   it("recalls the last message with ArrowUp on an empty box", () => {
     render(<SlashHarness onSend={() => {}} />);
 
-    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    const composer = screen.getByPlaceholderText(/发送消息/);
     fireEvent.keyDown(composer, { key: "ArrowUp" });
 
     expect(composer).toHaveValue("上一条问题");
@@ -159,7 +222,7 @@ describe("Composer", () => {
   it("does not recall history when the box already has text", () => {
     render(<SlashHarness onSend={() => {}} />);
 
-    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    const composer = screen.getByPlaceholderText(/发送消息/);
     fireEvent.change(composer, { target: { value: "新内容" } });
     fireEvent.keyDown(composer, { key: "ArrowUp" });
 
@@ -169,7 +232,7 @@ describe("Composer", () => {
   it("localizes builtin command descriptions", () => {
     render(<SlashHarness onSend={() => {}} />);
 
-    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    const composer = screen.getByPlaceholderText(/发送消息/);
     fireEvent.change(composer, { target: { value: "/" } });
 
     expect(screen.getByText("压缩会话历史")).toBeInTheDocument();
@@ -187,7 +250,7 @@ describe("Composer", () => {
   it("attaches a text file and sends it with the message", async () => {
     const onSend = vi.fn();
     render(<Harness onSend={onSend} />);
-    fireEvent.change(screen.getByPlaceholderText("输入消息，Enter 发送"), {
+    fireEvent.change(screen.getByPlaceholderText(/发送消息/), {
       target: { value: "看看" },
     });
 
@@ -243,5 +306,40 @@ describe("Composer", () => {
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
     expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("opens the add menu with file and command actions", () => {
+    render(<ToolbarHarness />);
+
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+
+    expect(screen.getByText("文件")).toBeInTheDocument();
+    expect(screen.getByText("压缩")).toBeInTheDocument();
+    expect(screen.getByText("压缩以上对话内容")).toBeInTheDocument();
+  });
+
+  it("picks a model from the searchable model menu", () => {
+    const onSelectModel = vi.fn();
+    render(<ToolbarHarness onSelectModel={onSelectModel} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "模型" }));
+    fireEvent.click(screen.getByText("模型", { selector: "span.text-sm" }));
+    fireEvent.change(screen.getByLabelText("搜索模型…"), {
+      target: { value: "4.6" },
+    });
+    fireEvent.click(screen.getByText("GLM-4.6V"));
+
+    expect(onSelectModel).toHaveBeenCalledWith("glm-4.6v");
+  });
+
+  it("switches the permission preset from the add menu", () => {
+    const onSelectMode = vi.fn();
+    render(<ToolbarHarness onSelectMode={onSelectMode} permission />);
+
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    fireEvent.click(screen.getByText("权限"));
+    fireEvent.click(screen.getByText("审批"));
+
+    expect(onSelectMode).toHaveBeenCalledWith("approve");
   });
 });

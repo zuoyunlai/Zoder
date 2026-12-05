@@ -1,9 +1,20 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  Cpu,
   FileText,
   Image as ImageIcon,
   Paperclip,
-  Send,
+  Search,
+  ShieldCheck,
   Square,
   X,
 } from "lucide-react";
@@ -17,13 +28,46 @@ import {
   type SlashCommand,
 } from "../slashCommands";
 
+export interface ComposerOption {
+  value: string;
+  label: string;
+}
+
+export interface ComposerMode {
+  label: string;
+  options: ComposerOption[];
+  onSelect: (id: string) => void;
+}
+
+export interface ComposerModel {
+  providerLabel: string;
+  modelLabel: string;
+  providers: ComposerOption[];
+  models: ComposerOption[];
+  onSelectProvider: (value: string) => void;
+  onSelectModel: (value: string) => void;
+}
+
+export interface ComposerMenuAction {
+  id: string;
+  group: "add" | "command";
+  icon: ReactNode;
+  label: string;
+  hint?: string;
+  description?: string;
+  onSelect?: () => void;
+}
+
 export interface ComposerProps {
   streaming: boolean;
   value: string;
-  toolbar?: ReactNode;
+  chips?: ReactNode;
   contentWidth?: number | null;
   commands?: SlashCommand[];
   lastMessage?: string | null;
+  mode?: ComposerMode;
+  model?: ComposerModel;
+  menuActions?: ComposerMenuAction[];
   onChange: (text: string) => void;
   onSend: (text: string, attachments: PromptAttachment[]) => void;
   onCancel: () => void;
@@ -32,10 +76,13 @@ export interface ComposerProps {
 export function Composer({
   streaming,
   value,
-  toolbar,
+  chips,
   contentWidth,
   commands = [],
   lastMessage,
+  mode,
+  model,
+  menuActions = [],
   onChange,
   onSend,
   onCancel,
@@ -44,9 +91,17 @@ export function Composer({
   const language = useLanguage();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const menuRootRef = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState(0);
   const [attachments, setAttachments] = useState<PromptAttachment[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [modeOpen, setModeOpen] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
+  const [modelView, setModelView] = useState<"root" | "models" | "providers">(
+    "root",
+  );
+  const [modelSearch, setModelSearch] = useState("");
 
   const slash = value.startsWith("/") && !/\s/.test(value);
   const query = slash ? value.slice(1).toLowerCase() : "";
@@ -56,14 +111,46 @@ export function Composer({
         .slice(0, 8)
     : [];
   const showMenu = matches.length > 0;
+  const menusOpen = plusOpen || modeOpen || modelOpen;
 
   useEffect(() => {
     setSelected(0);
   }, [query]);
 
+  useEffect(() => {
+    if (!menusOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (!menuRootRef.current?.contains(event.target as Node)) {
+        setPlusOpen(false);
+        setModeOpen(false);
+        setModelOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [menusOpen]);
+
+  useEffect(() => {
+    setModelView("root");
+    setModelSearch("");
+  }, [modelOpen]);
+
   function apply(command: SlashCommand) {
     onChange(`/${command.name} `);
     inputRef.current?.focus();
+  }
+
+  function runAction(action: ComposerMenuAction) {
+    setPlusOpen(false);
+    if (action.id === "permission") {
+      setModeOpen(true);
+      return;
+    }
+    if (action.id === "model") {
+      setModelOpen(true);
+      return;
+    }
+    action.onSelect?.();
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -155,9 +242,24 @@ export function Composer({
     setAttachmentError(null);
   }
 
+  const addActions = menuActions.filter((item) => item.group === "add");
+  const commandActions = menuActions.filter(
+    (item) => item.group === "command",
+  );
+  const filteredModels = model
+    ? model.models.filter((item) =>
+        item.label.toLowerCase().includes(modelSearch.trim().toLowerCase()),
+      )
+    : [];
+  const filteredProviders = model
+    ? model.providers.filter((item) =>
+        item.label.toLowerCase().includes(modelSearch.trim().toLowerCase()),
+      )
+    : [];
+
   return (
     <div
-      className="border-t border-border p-3"
+      className="px-3 pb-3 pt-1"
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes("Files")) {
           event.preventDefault();
@@ -173,130 +275,417 @@ export function Composer({
         className="mx-auto w-full"
         style={contentWidth ? { maxWidth: `${contentWidth}px` } : undefined}
       >
-      <div className="relative">
-      {showMenu ? (
-        <ul
-          role="listbox"
-          aria-label={t("斜杠命令")}
-          className="absolute bottom-full left-0 z-20 mb-1 max-h-64 w-full overflow-y-auto rounded-md border border-border bg-card py-1 shadow-lg"
+        <div
+          ref={menuRootRef}
+          className="relative rounded-2xl border border-border bg-card shadow-sm transition-colors focus-within:border-primary/40"
         >
-          {matches.map((command, index) => (
-            <li key={command.name} role="option" aria-selected={index === selected}>
-              <button
-                type="button"
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  apply(command);
-                }}
-                onMouseEnter={() => setSelected(index)}
-                className={`flex w-full items-start gap-2 px-3 py-1.5 text-left text-sm ${
-                  index === selected ? "bg-accent" : "hover:bg-muted"
-                }`}
-              >
-                <code className="shrink-0 font-mono text-xs">
-                  /{command.name}
-                </code>
-                <span className="min-w-0 truncate text-xs text-muted-foreground">
-                  {localizedCommandDescription(command, language)}
-                </span>
-                {command.inputHint ? (
-                  <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
-                    {command.inputHint}
-                  </span>
-                ) : null}
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {attachments.length > 0 || attachmentError ? (
-        <div className="mb-2 flex flex-wrap items-center gap-1.5">
-          {attachments.map((attachment) => (
-            <span
-              key={attachment.id}
-              className="flex items-center gap-1 rounded-md border border-border bg-muted px-2 py-1 text-xs"
+          {showMenu ? (
+            <ul
+              role="listbox"
+              aria-label={t("斜杠命令")}
+              className="absolute bottom-full left-0 z-30 mb-2 max-h-64 w-full overflow-y-auto rounded-xl border border-border bg-card py-1 shadow-lg"
             >
-              {attachment.kind === "image" ? (
-                <ImageIcon className="h-3.5 w-3.5 text-muted-foreground" />
-              ) : (
-                <FileText className="h-3.5 w-3.5 text-muted-foreground" />
-              )}
-              <span className="max-w-48 truncate">{attachment.name}</span>
+              {matches.map((command, index) => (
+                <li
+                  key={command.name}
+                  role="option"
+                  aria-selected={index === selected}
+                >
+                  <button
+                    type="button"
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                      apply(command);
+                    }}
+                    onMouseEnter={() => setSelected(index)}
+                    className={`flex w-full items-start gap-2 px-3 py-1.5 text-left text-sm ${
+                      index === selected ? "bg-accent" : "hover:bg-muted"
+                    }`}
+                  >
+                    <code className="shrink-0 font-mono text-xs">
+                      /{command.name}
+                    </code>
+                    <span className="min-w-0 truncate text-xs text-muted-foreground">
+                      {localizedCommandDescription(command, language)}
+                    </span>
+                    {command.inputHint ? (
+                      <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
+                        {command.inputHint}
+                      </span>
+                    ) : null}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+
+          {attachments.length > 0 || attachmentError ? (
+            <div className="flex flex-wrap items-center gap-1.5 px-3 pt-3">
+              {attachments.map((attachment) => (
+                <span
+                  key={attachment.id}
+                  className="flex items-center gap-1 rounded-md border border-border bg-muted px-2 py-1 text-xs"
+                >
+                  {attachment.kind === "image" ? (
+                    <ImageIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                  ) : (
+                    <FileText className="h-3.5 w-3.5 text-muted-foreground" />
+                  )}
+                  <span className="max-w-48 truncate">{attachment.name}</span>
+                  <button
+                    type="button"
+                    aria-label={t("移除附件 {name}", {
+                      name: attachment.name,
+                    })}
+                    onClick={() => removeAttachment(attachment.id)}
+                    className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+              {attachmentError ? (
+                <span role="alert" className="text-xs text-destructive">
+                  {t(attachmentError)}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+
+          <textarea
+            ref={inputRef}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
+            rows={3}
+            placeholder={t("发送消息，/ 调用指令")}
+            className="max-h-52 w-full resize-none bg-transparent px-3 py-3 text-sm outline-none placeholder:text-muted-foreground/70"
+          />
+
+          <div className="flex items-center gap-1 border-t border-border px-2 py-1.5">
+            <div className="relative">
               <button
                 type="button"
-                aria-label={t("移除附件 {name}", { name: attachment.name })}
-                onClick={() => removeAttachment(attachment.id)}
-                className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+                aria-label={t("添加")}
+                title={t("添加")}
+                onClick={() => {
+                  setPlusOpen((open) => !open);
+                  setModeOpen(false);
+                  setModelOpen(false);
+                }}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-background text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
               >
-                <X className="h-3 w-3" />
+                <span className="text-lg leading-none">+</span>
               </button>
-            </span>
-          ))}
-          {attachmentError ? (
-            <span role="alert" className="text-xs text-destructive">
-              {t(attachmentError)}
-            </span>
-          ) : null}
+              {plusOpen ? (
+                <div className="absolute bottom-full left-0 z-30 mb-2 w-[min(380px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-card shadow-xl">
+                  <div className="max-h-[22rem] overflow-y-auto py-1">
+                    <p className="px-3 pb-1 pt-2 text-[11px] font-medium text-muted-foreground">
+                      {t("添加")}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlusOpen(false);
+                        fileInputRef.current?.click();
+                      }}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted"
+                    >
+                      <Paperclip className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <span className="flex min-w-0 items-baseline gap-2">
+                        <span className="text-sm">{t("文件")}</span>
+                        <span className="text-xs text-muted-foreground">
+                          file
+                        </span>
+                      </span>
+                      <span className="ml-auto max-w-[55%] truncate text-right text-xs text-muted-foreground">
+                        {t("添加图片或文本文件")}
+                      </span>
+                    </button>
+                    {addActions.map((action) => (
+                      <button
+                        key={action.id}
+                        type="button"
+                        onClick={() => runAction(action)}
+                        className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted"
+                      >
+                        <span className="shrink-0 text-muted-foreground">
+                          {action.icon}
+                        </span>
+                        <span className="flex min-w-0 items-baseline gap-2">
+                          <span className="text-sm">{action.label}</span>
+                          {action.hint ? (
+                            <span className="text-xs text-muted-foreground">
+                              {action.hint}
+                            </span>
+                          ) : null}
+                        </span>
+                        {action.description ? (
+                          <span className="ml-auto max-w-[55%] truncate text-right text-xs text-muted-foreground">
+                            {action.description}
+                          </span>
+                        ) : null}
+                      </button>
+                    ))}
+                    <p className="px-3 pb-1 pt-2 text-[11px] font-medium text-muted-foreground">
+                      {t("命令")}
+                    </p>
+                    {commandActions.map((action) => (
+                      <button
+                        key={action.id}
+                        type="button"
+                        onClick={() => runAction(action)}
+                        className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted"
+                      >
+                        <span className="shrink-0 text-muted-foreground">
+                          {action.icon}
+                        </span>
+                        <span className="flex min-w-0 items-baseline gap-2">
+                          <span className="text-sm">{action.label}</span>
+                          {action.hint ? (
+                            <span className="text-xs text-muted-foreground">
+                              {action.hint}
+                            </span>
+                          ) : null}
+                        </span>
+                        {action.description ? (
+                          <span className="ml-auto max-w-[55%] truncate text-right text-xs text-muted-foreground">
+                            {action.description}
+                          </span>
+                        ) : null}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
+            <input
+              ref={fileInputRef}
+              data-testid="composer-file-input"
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(event) => {
+                void addFiles(event.target.files ?? []);
+                event.target.value = "";
+              }}
+            />
+
+            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+              {chips}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1">
+              {mode ? (
+                <div className="relative">
+                  <button
+                    type="button"
+                    aria-label={t("模式")}
+                    onClick={() => {
+                      setModeOpen((open) => !open);
+                      setPlusOpen(false);
+                      setModelOpen(false);
+                    }}
+                    className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    <span className="max-w-24 truncate">{mode.label}</span>
+                    <ChevronDown className="h-3 w-3" />
+                  </button>
+                  {modeOpen ? (
+                    <div className="absolute bottom-full right-0 z-30 mb-2 w-40 rounded-lg border border-border bg-card p-1 shadow-lg">
+                      {mode.options.map((option) => (
+                        <button
+                          key={option.value}
+                          type="button"
+                          onClick={() => {
+                            mode.onSelect(option.value);
+                            setModeOpen(false);
+                          }}
+                          className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-muted"
+                        >
+                          <span className="flex-1 truncate">{option.label}</span>
+                          {option.label === mode.label ? (
+                            <Check className="h-3.5 w-3.5" />
+                          ) : null}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {model ? (
+                <div className="relative">
+                  <button
+                    type="button"
+                    aria-label={t("模型")}
+                    title={`${model.providerLabel}/${model.modelLabel}`}
+                    onClick={() => {
+                      setModelOpen((open) => !open);
+                      setPlusOpen(false);
+                      setModeOpen(false);
+                    }}
+                    className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    <Cpu className="h-3.5 w-3.5" />
+                    <span className="max-w-44 truncate">
+                      {model.providerLabel}/{model.modelLabel}
+                    </span>
+                    <ChevronDown className="h-3 w-3" />
+                  </button>
+                  {modelOpen ? (
+                    <div className="absolute bottom-full right-0 z-30 mb-2 w-72 overflow-hidden rounded-xl border border-border bg-card shadow-xl">
+                      {modelView === "root" ? (
+                        <div className="py-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModelView("models");
+                              setModelSearch("");
+                            }}
+                            className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted"
+                          >
+                            <span className="text-sm">{t("模型")}</span>
+                            <span className="ml-auto max-w-44 truncate text-xs text-muted-foreground">
+                              {model.modelLabel}
+                            </span>
+                            <ChevronDown className="h-3.5 w-3.5 -rotate-90 text-muted-foreground" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModelView("providers");
+                              setModelSearch("");
+                            }}
+                            className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted"
+                          >
+                            <span className="text-sm">{t("厂商")}</span>
+                            <span className="ml-auto max-w-44 truncate text-xs text-muted-foreground">
+                              {model.providerLabel}
+                            </span>
+                            <ChevronDown className="h-3.5 w-3.5 -rotate-90 text-muted-foreground" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div>
+                          <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
+                            <button
+                              type="button"
+                              aria-label={t("返回")}
+                              onClick={() => setModelView("root")}
+                              className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                            >
+                              <ChevronLeft className="h-3.5 w-3.5" />
+                            </button>
+                            <div className="relative flex-1">
+                              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                              <input
+                                autoFocus
+                                value={modelSearch}
+                                onChange={(event) =>
+                                  setModelSearch(event.target.value)
+                                }
+                                placeholder={
+                                  modelView === "models"
+                                    ? t("搜索模型…")
+                                    : t("搜索厂商…")
+                                }
+                                aria-label={
+                                  modelView === "models"
+                                    ? t("搜索模型…")
+                                    : t("搜索厂商…")
+                                }
+                                className="w-full rounded-md border border-input bg-background py-1 pl-7 pr-2 text-xs outline-none"
+                              />
+                            </div>
+                          </div>
+                          <div className="max-h-64 overflow-y-auto py-1">
+                            {modelView === "models" ? (
+                              filteredModels.length > 0 ? (
+                                filteredModels.map((option) => (
+                                  <button
+                                    key={option.value}
+                                    type="button"
+                                    onClick={() => {
+                                      model.onSelectModel(option.value);
+                                      setModelOpen(false);
+                                    }}
+                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-muted"
+                                  >
+                                    <span className="flex-1 truncate">
+                                      {option.label}
+                                    </span>
+                                    {option.label === model.modelLabel ? (
+                                      <Check className="h-3.5 w-3.5" />
+                                    ) : null}
+                                  </button>
+                                ))
+                              ) : (
+                                <p className="px-3 py-2 text-xs text-muted-foreground">
+                                  {t("未找到模型")}
+                                </p>
+                              )
+                            ) : filteredProviders.length > 0 ? (
+                              filteredProviders.map((option) => (
+                                <button
+                                  key={option.value}
+                                  type="button"
+                                  onClick={() => {
+                                    model.onSelectProvider(option.value);
+                                    setModelView("models");
+                                    setModelSearch("");
+                                  }}
+                                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-muted"
+                                >
+                                  <span className="flex-1 truncate">
+                                    {option.label}
+                                  </span>
+                                  {option.label === model.providerLabel ? (
+                                    <Check className="h-3.5 w-3.5" />
+                                  ) : null}
+                                </button>
+                              ))
+                            ) : (
+                              <p className="px-3 py-2 text-xs text-muted-foreground">
+                                {t("未找到厂商")}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {streaming ? (
+                <button
+                  type="button"
+                  aria-label={t("停止")}
+                  title={t("停止")}
+                  onClick={onCancel}
+                  className="ml-1 flex h-8 w-8 items-center justify-center rounded-full bg-muted text-foreground hover:bg-muted/80"
+                >
+                  <Square className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  aria-label={t("发送")}
+                  title={t("发送")}
+                  onClick={submit}
+                  disabled={!value.trim() && attachments.length === 0}
+                  className="ml-1 flex h-8 w-8 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40"
+                >
+                  <ArrowUp className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
         </div>
-      ) : null}
-      <textarea
-        ref={inputRef}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={handleKeyDown}
-        onPaste={handlePaste}
-        rows={3}
-        placeholder={t("输入消息，Enter 发送")}
-        className="max-h-52 w-full resize-none overflow-y-auto rounded-md border border-input bg-background p-3 text-sm"
-      />
-      </div>
-      <div className="mt-2 flex items-end justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            aria-label={t("添加附件")}
-            title={t("添加附件")}
-            onClick={() => fileInputRef.current?.click()}
-            className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <Paperclip className="h-4 w-4" />
-          </button>
-          <input
-            ref={fileInputRef}
-            data-testid="composer-file-input"
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(event) => {
-              void addFiles(event.target.files ?? []);
-              event.target.value = "";
-            }}
-          />
-          {toolbar}
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-        {streaming ? (
-          <button
-            type="button"
-            onClick={onCancel}
-            className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm"
-          >
-            <Square className="h-3.5 w-3.5" />
-            {t("停止")}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={submit}
-            disabled={!value.trim() && attachments.length === 0}
-            className="flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
-          >
-            <Send className="h-3.5 w-3.5" />
-            {t("发送")}
-          </button>
-        )}
-        </div>
-      </div>
       </div>
     </div>
   );

@@ -2,14 +2,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import {
+  Cpu,
+  Download,
   FolderKanban,
+  GitBranch,
   MessageSquare,
+  Minimize2,
   PanelLeft,
   PanelLeftClose,
   PanelRight,
+  Puzzle,
   Settings,
+  ShieldCheck,
+  Stethoscope,
 } from "lucide-react";
 import { ChatPane } from "./components/ChatPane";
+import type { ComposerMenuAction } from "./components/Composer";
 import { ConnectionBanner } from "./components/ConnectionBanner";
 import { NewProjectDialog } from "./components/NewProjectDialog";
 import { PermissionDialog } from "./components/PermissionDialog";
@@ -159,6 +167,7 @@ export default function App() {
   const moveSession = useAppStore((state) => state.moveSession);
   const deleteSession = useAppStore((state) => state.deleteSession);
   const archiveSession = useAppStore((state) => state.archiveSession);
+  const listExtensions = useAppStore((state) => state.listExtensions);
   const unarchiveSession = useAppStore((state) => state.unarchiveSession);
   const exportSession = useAppStore((state) => state.exportSession);
   const searchSessions = useAppStore((state) => state.searchSessions);
@@ -189,6 +198,8 @@ export default function App() {
     loadWidth(RIGHT_WIDTH_KEY, 288, 220, 480),
   );
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [gitBranch, setGitBranch] = useState<string | null>(null);
+  const [extensionCount, setExtensionCount] = useState(0);
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [fileImage, setFileImage] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -242,11 +253,45 @@ export default function App() {
     [workspace],
   );
 
+  useEffect(() => {
+    if (!isTauri() || !workspace) {
+      setGitBranch(null);
+      return;
+    }
+    let cancelled = false;
+    void invoke<string | null>("workspace_git_branch", { workspace })
+      .then((branch) => {
+        if (!cancelled) setGitBranch(branch);
+      })
+      .catch(() => {
+        if (!cancelled) setGitBranch(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspace]);
+
+  useEffect(() => {
+    if (status !== "ready") return;
+    let cancelled = false;
+    void listExtensions()
+      .then((list) => {
+        if (!cancelled) {
+          setExtensionCount(
+            list.extensions.filter((entry) => entry.enabled).length,
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [status, listExtensions]);
+
   const modeState = parseModes(modes);
   const modelState = parseModels(configOptions);
   const providerState = parseProviders(configOptions);
   const providerOptions = providerState?.options ?? [];
-  const activeProject = projectForPath(projects, workspace);
   const currentSession = sessions.find(
     (session) => session.sessionId === currentId,
   );
@@ -641,62 +686,137 @@ export default function App() {
     />
   );
 
-  const composerToolbar = (
+  const currentProviderName =
+    providerState?.options.find(
+      (provider) => provider.value === providerState.currentValue,
+    )?.name ?? providerState?.currentValue;
+
+  const composerChips = (
     <>
       <span
-        className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground"
+        className="flex min-w-0 items-center gap-1 px-1 text-xs text-muted-foreground"
         title={workspace}
       >
         <FolderKanban className="h-3.5 w-3.5 shrink-0 text-primary" />
-        <span className="max-w-28 truncate">
-          {activeProject?.name ??
-            (workspaceName(workspace) || t("未选择工作区"))}
+        <span className="max-w-40 truncate">
+          {workspace || t("未选择工作区")}
         </span>
       </span>
-      {providerState?.currentValue ? (
-        <select
-          aria-label={t("厂商")}
-          value={providerState.currentValue}
-          onChange={(event) => void setProvider(event.target.value)}
-          className="max-w-28 rounded-md border border-input bg-background px-1.5 py-0.5 text-xs"
+      {gitBranch ? (
+        <span
+          className="flex min-w-0 items-center gap-1 px-1 text-xs text-muted-foreground"
+          title={gitBranch}
         >
-          {providerOptions.map((provider) => (
-            <option key={provider.value} value={provider.value}>
-              {provider.name}
-            </option>
-          ))}
-        </select>
+          <GitBranch className="h-3.5 w-3.5 shrink-0" />
+          <span className="max-w-32 truncate">{gitBranch}</span>
+        </span>
       ) : null}
-      {modeState?.currentModeId ? (
-        <select
-          aria-label={t("模式")}
-          value={modeState.currentModeId}
-          onChange={(event) => void setMode(event.target.value)}
-          className="rounded-md border border-input bg-background px-1.5 py-0.5 text-xs"
+      {extensionCount > 0 ? (
+        <span
+          className="flex items-center gap-1 px-1 text-xs text-muted-foreground"
+          title={t("已启用扩展")}
         >
-          {modeState.availableModes?.map((mode) => (
-            <option key={mode.id} value={mode.id}>
-              {t(MODE_LABELS[mode.id] ?? mode.name)}
-            </option>
-          ))}
-        </select>
-      ) : null}
-      {modelState ? (
-        <select
-          aria-label={t("模型")}
-          value={modelState.current ?? ""}
-          onChange={(event) => void setModel(event.target.value)}
-          className="max-w-32 rounded-md border border-input bg-background px-1.5 py-0.5 text-xs"
-        >
-          {modelState.options.map((model) => (
-            <option key={model.value} value={model.value}>
-              {model.name}
-            </option>
-          ))}
-        </select>
+          <Puzzle className="h-3.5 w-3.5" />
+          {extensionCount}
+        </span>
       ) : null}
     </>
   );
+
+  const composerMode = modeState?.currentModeId
+    ? {
+        label: t(
+          MODE_LABELS[modeState.currentModeId] ??
+            modeState.availableModes?.find(
+              (mode) => mode.id === modeState.currentModeId,
+            )?.name ??
+            modeState.currentModeId,
+        ),
+        options: (modeState.availableModes ?? []).map((mode) => ({
+          value: mode.id,
+          label: t(MODE_LABELS[mode.id] ?? mode.name),
+        })),
+        onSelect: (id: string) => void setMode(id),
+      }
+    : undefined;
+
+  const composerModel =
+    providerState && modelState
+      ? {
+          providerLabel: currentProviderName ?? "",
+          modelLabel:
+            modelState.options.find(
+              (item) => item.value === modelState.current,
+            )?.name ??
+            modelState.current ??
+            "",
+          providers: providerOptions.map((provider) => ({
+            value: provider.value,
+            label: provider.name,
+          })),
+          models: modelState.options.map((item) => ({
+            value: item.value,
+            label: item.name,
+          })),
+          onSelectProvider: (value: string) => void setProvider(value),
+          onSelectModel: (value: string) => void setModel(value),
+        }
+      : undefined;
+
+  function insertCommand(name: string) {
+    if (!currentId) return;
+    setDrafts((previous) => ({
+      ...previous,
+      [currentId]: `/${name} `,
+    }));
+  }
+
+  const composerMenuActions: ComposerMenuAction[] = [
+    {
+      id: "compact",
+      group: "command",
+      icon: <Minimize2 className="h-4 w-4" />,
+      label: t("压缩"),
+      hint: "compact",
+      description: t("压缩以上对话内容"),
+      onSelect: () => insertCommand("compact"),
+    },
+    {
+      id: "permission",
+      group: "command",
+      icon: <ShieldCheck className="h-4 w-4" />,
+      label: t("权限"),
+      hint: "permission",
+      description: t("切换权限预设"),
+    },
+    {
+      id: "model",
+      group: "command",
+      icon: <Cpu className="h-4 w-4" />,
+      label: t("模型"),
+      hint: "model",
+      description: t("选择本会话使用的模型"),
+    },
+    {
+      id: "export",
+      group: "command",
+      icon: <Download className="h-4 w-4" />,
+      label: t("下载日志"),
+      hint: "export",
+      description: t("将当前会话导出到工作区"),
+      onSelect: () => {
+        if (currentSession) void handleExport(currentSession);
+      },
+    },
+    {
+      id: "doctor",
+      group: "command",
+      icon: <Stethoscope className="h-4 w-4" />,
+      label: "doctor",
+      description: t("对插件运行 doctor 检查"),
+      onSelect: () => insertCommand("doctor"),
+    },
+  ];
 
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
@@ -775,7 +895,10 @@ export default function App() {
                 notice={notice}
                 streaming={status === "streaming"}
                 draft={drafts[currentId] ?? ""}
-                toolbar={composerToolbar}
+                chips={composerChips}
+                mode={composerMode}
+                model={composerModel}
+                menuActions={composerMenuActions}
                 contentWidth={chatWidth}
                 showThinking={showThinking}
                 commands={slashCommands}

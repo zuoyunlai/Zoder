@@ -56,7 +56,7 @@ describe("ChatPane", () => {
       />,
     );
 
-    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    const composer = screen.getByPlaceholderText(/发送消息/);
     fireEvent.change(composer, { target: { value: "继续" } });
     fireEvent.keyDown(composer, { key: "Enter", shiftKey: false });
 
@@ -77,7 +77,7 @@ describe("ChatPane", () => {
       />,
     );
 
-    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    const composer = screen.getByPlaceholderText(/发送消息/);
     expect(composer).toHaveValue("未发送的草稿");
 
     fireEvent.change(composer, { target: { value: "继续编辑" } });

@@ -5,6 +5,11 @@ import type { PromptAttachment } from "../attachments";
 import type { TranscriptItem } from "../acp/transcript";
 import { turnDiffs } from "../acp/turnDiff";
 import { Composer } from "./Composer";
+import type {
+  ComposerMenuAction,
+  ComposerMode,
+  ComposerModel,
+} from "./Composer";
 import { DiffView } from "./DiffView";
 import { MessageBubble } from "./MessageBubble";
 import { ToolCallCard } from "./ToolCallCard";
@@ -14,7 +19,10 @@ export interface ChatPaneProps {
   notice?: string | null;
   streaming: boolean;
   draft?: string;
-  toolbar?: ReactNode;
+  chips?: ReactNode;
+  mode?: ComposerMode;
+  model?: ComposerModel;
+  menuActions?: ComposerMenuAction[];
   contentWidth?: number | null;
   commands?: SlashCommand[];
   lastMessage?: string | null;
@@ -48,7 +56,10 @@ export function ChatPane({
   notice,
   streaming,
   draft,
-  toolbar,
+  chips,
+  mode,
+  model,
+  menuActions,
   contentWidth,
   commands,
   lastMessage,
@@ -174,7 +185,10 @@ export function ChatPane({
       <Composer
         streaming={streaming}
         value={draft ?? ""}
-        toolbar={toolbar}
+        chips={chips}
+        mode={mode}
+        model={model}
+        menuActions={menuActions}
         contentWidth={contentWidth}
         commands={commands}
         lastMessage={lastMessage}

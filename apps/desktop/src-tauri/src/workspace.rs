@@ -682,6 +682,21 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_git_branch_from_nested_directories() {
+        let root = temp_workspace();
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::write(root.join(".git/HEAD"), "ref: refs/heads/feat/ui\n").unwrap();
+
+        assert_eq!(read_git_branch(&root), Some("feat/ui".to_string()));
+        assert_eq!(
+            read_git_branch(&root.join("src")),
+            Some("feat/ui".to_string())
+        );
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn reads_images_as_data_urls() {
         let root = temp_workspace();
         fs::write(root.join("pixel.png"), [0x89, 0x50, 0x4e, 0x47]).unwrap();
@@ -787,6 +802,41 @@ pub fn rename_workspace_entry(
 #[tauri::command]
 pub fn delete_workspace_entry(workspace: String, relative: String) -> Result<(), String> {
     delete_entry(Path::new(&workspace), &relative).map_err(|error| error.to_string())
+}
+
+fn read_head_branch(head: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(head).ok()?;
+    text.trim()
+        .strip_prefix("ref: refs/heads/")
+        .map(str::to_string)
+        .filter(|branch| !branch.is_empty())
+}
+
+fn read_git_branch(workspace: &Path) -> Option<String> {
+    let mut current = Some(workspace);
+    while let Some(dir) = current {
+        let dot_git = dir.join(".git");
+        if dot_git.is_dir() {
+            return read_head_branch(&dot_git.join("HEAD"));
+        }
+        if dot_git.is_file() {
+            let text = std::fs::read_to_string(&dot_git).ok()?;
+            let path = text.trim().strip_prefix("gitdir:")?.trim();
+            let git_dir = if Path::new(path).is_absolute() {
+                PathBuf::from(path)
+            } else {
+                dir.join(path)
+            };
+            return read_head_branch(&git_dir.join("HEAD"));
+        }
+        current = dir.parent();
+    }
+    None
+}
+
+#[tauri::command]
+pub fn workspace_git_branch(workspace: String) -> Option<String> {
+    read_git_branch(Path::new(&workspace))
 }
 
 #[tauri::command]

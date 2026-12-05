@@ -175,6 +175,7 @@ fn main() {
             workspace::create_workspace_entry,
             workspace::rename_workspace_entry,
             workspace::delete_workspace_entry,
+            workspace::workspace_git_branch,
             workspace::reveal_path,
             workspace_watch::watch_workspace,
             workspace_watch::unwatch_workspace
