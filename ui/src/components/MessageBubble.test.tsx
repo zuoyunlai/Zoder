@@ -30,6 +30,29 @@ describe("MessageBubble", () => {
     expect(screen.getByText("已复制")).toBeInTheDocument();
   });
 
+  it("collapses thinking by default and expands it on request", () => {
+    const { container, rerender } = render(
+      <MessageBubble
+        item={{ kind: "thought", id: "t1", text: "先分析需求" }}
+      />,
+    );
+
+    const details = container.querySelector("details");
+    expect(details).not.toBeNull();
+    expect(details?.open).toBe(false);
+    expect(screen.getByText("思考过程")).toBeInTheDocument();
+
+    rerender(
+      <MessageBubble
+        item={{ kind: "thought", id: "t1", text: "先分析需求" }}
+        showThinking
+      />,
+    );
+
+    expect(container.querySelector("details")).toBeNull();
+    expect(screen.getByText("先分析需求")).toBeInTheDocument();
+  });
+
   it("copies a user message", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {

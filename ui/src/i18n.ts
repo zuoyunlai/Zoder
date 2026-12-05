@@ -114,6 +114,10 @@ const EN: Record<string, string> = {
   "共 {count} 行": "{count} lines",
   "{count} 行": "{count} lines",
   "导出格式": "Export format",
+  "默认展开思考过程": "Expand thinking by default",
+  "关闭时思考内容折叠显示，点击「思考过程」展开。":
+    "When off, thinking is collapsed behind a summary you can expand.",
+  "思考过程": "Thinking",
   "会话导出为 Markdown 或 JSON 文件。":
     "Chats are exported as Markdown or JSON files.",
   "显示全部": "Show all",

@@ -3,9 +3,11 @@ import {
   getChatWidth,
   getExportFormat,
   getFontSize,
+  getShowThinking,
   setChatWidth,
   setExportFormat,
   setFontSize,
+  setShowThinking,
 } from "./preferences";
 
 describe("preferences", () => {
@@ -13,6 +15,7 @@ describe("preferences", () => {
     setChatWidth(900);
     setFontSize("default");
     setExportFormat("markdown");
+    setShowThinking(false);
     window.localStorage.clear();
   });
 
@@ -35,6 +38,13 @@ describe("preferences", () => {
   it("supports full-width chat", () => {
     setChatWidth(null);
     expect(getChatWidth()).toBeNull();
+  });
+
+  it("persists the thinking preference", () => {
+    expect(getShowThinking()).toBe(false);
+    setShowThinking(true);
+    expect(getShowThinking()).toBe(true);
+    expect(window.localStorage.getItem("zoder.showThinking")).toBe("true");
   });
 
   it("persists the export format", () => {

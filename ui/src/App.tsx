@@ -26,6 +26,7 @@ import {
   getExportFormat,
   useChatWidth,
   useFontSize,
+  useShowThinking,
 } from "./preferences";
 import {
   createProject,
@@ -134,6 +135,7 @@ export default function App() {
   const t = useT();
   const chatWidth = useChatWidth();
   const fontSize = useFontSize();
+  const showThinking = useShowThinking();
   const status = useAppStore((state) => state.status);
   const sessions = useAppStore((state) => state.sessions);
   const workspace = useAppStore((state) => state.workspace);
@@ -620,6 +622,7 @@ export default function App() {
                 draft={drafts[currentId] ?? ""}
                 toolbar={composerToolbar}
                 contentWidth={chatWidth}
+                showThinking={showThinking}
                 commands={slashCommands}
                 lastMessage={lastUserMessage}
                 onDraftChange={(text) =>

@@ -27,6 +27,7 @@ const commands = [
   { name: "review", description: "审查当前改动" },
   { name: "compact", description: "Compact the conversation history" },
   { name: "prompts", description: "List available prompts" },
+  { name: "prompt", description: "Execute a prompt", inputHint: "名称" },
 ];
 
 function SlashHarness({ onSend }: { onSend: (text: string) => void }) {
@@ -123,6 +124,15 @@ describe("Composer", () => {
     expect(
       screen.queryByRole("listbox", { name: "斜杠命令" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows the argument hint for a command", () => {
+    render(<SlashHarness onSend={() => {}} />);
+
+    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    fireEvent.change(composer, { target: { value: "/prompt" } });
+
+    expect(screen.getByText("名称")).toBeInTheDocument();
   });
 
   it("recalls the last message with ArrowUp on an empty box", () => {

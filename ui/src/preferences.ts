@@ -6,6 +6,7 @@ export type ExportFormat = "markdown" | "json";
 const WIDTH_KEY = "zoder.chatWidth";
 const FONT_KEY = "zoder.fontSize";
 const EXPORT_KEY = "zoder.exportFormat";
+const THINKING_KEY = "zoder.showThinking";
 const DEFAULT_WIDTH = 900;
 
 const FONT_PX: Record<FontSize, string> = {
@@ -42,6 +43,33 @@ function loadFontSize(): FontSize {
 let chatWidth: number | null = loadWidth();
 let fontSize: FontSize = loadFontSize();
 let exportFormat: ExportFormat = loadExportFormat();
+let showThinking = loadShowThinking();
+
+function loadShowThinking(): boolean {
+  try {
+    return window.localStorage.getItem(THINKING_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function getShowThinking(): boolean {
+  return showThinking;
+}
+
+export function setShowThinking(value: boolean): void {
+  showThinking = value;
+  try {
+    window.localStorage.setItem(THINKING_KEY, String(value));
+  } catch {
+    // ignore
+  }
+  emit();
+}
+
+export function useShowThinking(): boolean {
+  return useSyncExternalStore(subscribe, getShowThinking, getShowThinking);
+}
 
 function loadExportFormat(): ExportFormat {
   try {

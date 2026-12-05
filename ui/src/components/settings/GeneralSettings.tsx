@@ -6,9 +6,11 @@ import {
   setChatWidth,
   setExportFormat,
   setFontSize,
+  setShowThinking,
   useChatWidth,
   useExportFormat,
   useFontSize,
+  useShowThinking,
 } from "../../preferences";
 
 export function GeneralSettings() {
@@ -17,6 +19,7 @@ export function GeneralSettings() {
   const chatWidth = useChatWidth();
   const fontSize = useFontSize();
   const exportFormat = useExportFormat();
+  const showThinking = useShowThinking();
 
   return (
     <div className="space-y-6">
@@ -104,6 +107,20 @@ export function GeneralSettings() {
           ))}
         </div>
       </div>
+      <div className="space-y-2">
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={showThinking}
+            onChange={(event) => setShowThinking(event.target.checked)}
+          />
+          {t("默认展开思考过程")}
+        </label>
+        <p className="text-xs text-muted-foreground">
+          {t("关闭时思考内容折叠显示，点击「思考过程」展开。")}
+        </p>
+      </div>
+
       <div className="space-y-2">
         <p className="text-sm font-medium">{t("导出格式")}</p>
         <p className="text-xs text-muted-foreground">

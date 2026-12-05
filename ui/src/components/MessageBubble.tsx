@@ -43,11 +43,14 @@ function CopyButton({ text, dark }: { text: string; dark?: boolean }) {
 
 export function MessageBubble({
   item,
+  showThinking = false,
   onRegenerate,
 }: {
   item: BubbleItem;
+  showThinking?: boolean;
   onRegenerate?: () => void;
 }) {
+  const t = useT();
   if (item.kind === "error") {
     return (
       <div
@@ -60,15 +63,24 @@ export function MessageBubble({
   }
 
   if (item.kind === "thought") {
+    if (showThinking) {
+      return (
+        <div className="whitespace-pre-wrap text-xs italic text-muted-foreground">
+          {item.text}
+        </div>
+      );
+    }
     return (
-      <div className="whitespace-pre-wrap text-xs italic text-muted-foreground">
-        {item.text}
-      </div>
+      <details className="text-xs text-muted-foreground">
+        <summary className="cursor-pointer select-none italic">
+          {t("思考过程")}
+        </summary>
+        <div className="mt-1 whitespace-pre-wrap italic">{item.text}</div>
+      </details>
     );
   }
 
   const isUser = item.kind === "user";
-  const t = useT();
 
   if (isUser) {
     return (

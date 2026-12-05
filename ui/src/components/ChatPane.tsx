@@ -17,6 +17,7 @@ export interface ChatPaneProps {
   contentWidth?: number | null;
   commands?: SlashCommand[];
   lastMessage?: string | null;
+  showThinking?: boolean;
   onDraftChange?: (text: string) => void;
   onSend: (text: string) => void;
   onCancel: () => void;
@@ -50,6 +51,7 @@ export function ChatPane({
   contentWidth,
   commands,
   lastMessage,
+  showThinking = false,
   onDraftChange,
   onSend,
   onCancel,
@@ -129,6 +131,7 @@ export function ChatPane({
               <MessageBubble
                 key={item.id}
                 item={item}
+                showThinking={showThinking}
                 onRegenerate={
                   onRegenerate &&
                   item.id === items[items.length - 1]?.id &&

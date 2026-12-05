@@ -141,6 +141,11 @@ export function Composer({
                 <span className="min-w-0 truncate text-xs text-muted-foreground">
                   {localizedCommandDescription(command, language)}
                 </span>
+                {command.inputHint ? (
+                  <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
+                    {command.inputHint}
+                  </span>
+                ) : null}
               </button>
             </li>
           ))}
