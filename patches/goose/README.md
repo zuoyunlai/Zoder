@@ -33,6 +33,7 @@
 | 0025 | Windows 测试兼容（路径分隔符、CRLF、feature 相关断言） |
 | 0026 | Claude hooks 兼容修复：MCP matcher 别名、阻塞事件上的 async、`tool_response`/`tool_use_id`、`additionalContext` 进入模型上下文 |
 | 0027 | 技能与子代理 frontmatter hooks：加载后按会话生效，子代理结束时释放 |
+| 0028 | hooks 生命周期修复：会话规则跨重连保留、子代理事件顺序、技能加载检测（含斜杠命令）、全局 hooks 项目目录、SessionEnd 并发 |
 
 ## 使用
 
@@ -80,6 +81,20 @@ powershell -File scripts/test-goose-patches.ps1
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0028 hooks 生命周期修复
+
+`0028-hook-lifecycle-fixes.patch`：
+
+- 会话级 hooks 不再在 `release`（断线重连、LRU 驱逐、归档）时清除，只在删除会话或子代理结束时清除，技能 guards 重新打开会话后仍然有效；
+- `SubagentStart` 在代理 hooks 注册后触发；子代理的 `SessionEnd`/`SubagentStop` 在其规则清除前触发，同一结束流程不会重复发事件；
+- 技能 hooks 改为在加载结果出现后注册，覆盖 `load_skill` 与斜杠命令两条路径，被拒绝的加载不会安装 hooks；
+- 全局 `~/.claude/settings.json` 的 `${CLAUDE_PROJECT_DIR}` 按实际会话工作目录重绑定；
+- 同一来源重新加载时替换旧规则（不再残留旧动作），规则指纹包含参数与提示词内容；
+- `SessionEnd` hooks 并发执行，多个 1 秒上限的 hook 不再串行拖慢关闭；
+- `SessionEnd`/`Notification`/`SubagentStart`/`SubagentStop` 负载包含 `cwd`；
+- 加载会话时补发 `SessionStart`（matcher=`resume`）；
+- 技能编辑器保存时保留顶层 `hooks` 字段。
 
 ## 0027 技能与子代理 frontmatter hooks
 
