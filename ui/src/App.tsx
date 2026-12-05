@@ -26,7 +26,6 @@ import {
   useChatWidth,
   useFontSize,
 } from "./preferences";
-import { PROVIDERS } from "./providers";
 import {
   createProject,
   loadProjects,
@@ -227,13 +226,7 @@ export default function App() {
   const modeState = parseModes(modes);
   const modelState = parseModels(configOptions);
   const providerState = parseProviders(configOptions);
-  const catalogIds = new Set(PROVIDERS.map((provider) => provider.id));
-  const providerOptions =
-    providerState?.options.filter(
-      (option) =>
-        catalogIds.has(option.value) ||
-        option.value === providerState.currentValue,
-    ) ?? [];
+  const providerOptions = providerState?.options ?? [];
   const activeProject = projectForPath(projects, workspace);
   const currentSession = sessions.find(
     (session) => session.sessionId === currentId,
