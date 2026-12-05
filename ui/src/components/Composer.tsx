@@ -462,7 +462,7 @@ export function Composer({
                   ? t("搜索中…")
                   : t("找到 {count} 项", { count: mention.items.length })}
               </p>
-              <div className="max-h-72 overflow-y-auto py-1">
+              <div className="max-h-40 overflow-y-auto py-1">
                 {!mention.loading && mention.items.length === 0 ? (
                   <p className="px-3 py-2 text-xs text-muted-foreground">
                     {t("未找到文件")}

@@ -99,7 +99,7 @@ export function BranchChip({
         className="flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
       >
         <GitBranch className="h-3.5 w-3.5 shrink-0" />
-        <span className="max-w-32 truncate">{current}</span>
+        <span className="max-w-24 truncate">{current}</span>
       </button>
       {open ? (
         <div className="absolute bottom-full left-0 z-30 mb-2 w-64 overflow-hidden rounded-xl border border-border bg-card shadow-xl">

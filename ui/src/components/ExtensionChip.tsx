@@ -85,7 +85,7 @@ export function ExtensionChip({
           <p className="px-3 pb-1 pt-2 text-[11px] text-muted-foreground">
             {t("当前聊天会话使用的扩展")}
           </p>
-          <div className="max-h-72 overflow-y-auto py-1">
+          <div className="max-h-48 overflow-y-auto py-1">
             {filtered.length === 0 ? (
               <p className="px-3 py-2 text-xs text-muted-foreground">
                 {t("未找到扩展")}

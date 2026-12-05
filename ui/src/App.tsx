@@ -768,17 +768,15 @@ export default function App() {
         </span>
       </span>
       {gitBranch ? (
-        <span className="hidden min-w-0 min-[1100px]:flex">
-          <BranchChip
-            workspace={workspace}
-            branch={gitBranch}
-            onSwitched={(next) => {
-              setGitBranch(next);
-              showToast(t("已切换到分支 {branch}", { branch: next }));
-            }}
-            onError={(message) => showToast(message)}
-          />
-        </span>
+        <BranchChip
+          workspace={workspace}
+          branch={gitBranch}
+          onSwitched={(next) => {
+            setGitBranch(next);
+            showToast(t("已切换到分支 {branch}", { branch: next }));
+          }}
+          onError={(message) => showToast(message)}
+        />
       ) : null}
       {extensionEntries.length > 0 ? (
         <ExtensionChip
