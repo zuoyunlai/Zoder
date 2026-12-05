@@ -1,5 +1,5 @@
 use std::fs::{self, OpenOptions};
-use std::io::{self, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -168,29 +168,48 @@ fn verify_sessions(goose_bin: &Path, home: &Path) -> Result<(), String> {
         command.creation_flags(0x0800_0000);
     }
     let mut child = command.spawn().map_err(|error| error.to_string())?;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => {
-                let output = child
-                    .wait_with_output()
-                    .map_err(|error| error.to_string())?;
-                if output.status.success() {
-                    return Ok(());
-                }
-                let mut message = String::from_utf8_lossy(&output.stdout).into_owned();
-                message.push_str(&String::from_utf8_lossy(&output.stderr));
-                return Err(message);
+    // Drain both pipes while the child runs. `session list` prints a line per
+    // session; leaving the pipes unread fills the OS buffer and blocks the
+    // child, which then looks like a timeout.
+    fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut buffer = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut buffer);
             }
+            buffer
+        })
+    }
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
             Ok(None) if Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("session list timed out".to_string());
+                break Err("session list timed out".to_string());
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(100)),
-            Err(error) => return Err(error.to_string()),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(error.to_string());
+            }
         }
+    };
+
+    let stdout = stdout.join().unwrap_or_default();
+    let stderr = stderr.join().unwrap_or_default();
+    let status = status?;
+    if status.success() {
+        return Ok(());
     }
+    let mut message = String::from_utf8_lossy(&stdout).into_owned();
+    message.push_str(&String::from_utf8_lossy(&stderr));
+    Err(message)
 }
 
 fn is_malformed(message: &str) -> bool {

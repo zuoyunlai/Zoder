@@ -90,6 +90,27 @@ mod windows {
         Some(String::from_utf16_lossy(&buffer[..length as usize]))
     }
 
+    pub(super) fn image_matches(image: &str, expected: &Path) -> bool {
+        if expected
+            .parent()
+            .is_some_and(|parent| !parent.as_os_str().is_empty())
+        {
+            // A recorded absolute path must match exactly; falling back to
+            // the file name could kill an unrelated recycled PID.
+            return image.eq_ignore_ascii_case(expected.to_string_lossy().as_ref());
+        }
+        let expected_name = expected
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        let image_name = Path::new(image)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        image_name.eq_ignore_ascii_case(expected_name)
+            || image_name.eq_ignore_ascii_case(&format!("{expected_name}.exe"))
+    }
+
     fn kill_matching_process(pid: u32, expected: &Path) {
         if pid == std::process::id() {
             return;
@@ -100,24 +121,8 @@ mod windows {
             return;
         }
 
-        let matches = process_image_path(handle).is_some_and(|image| {
-            let expected_text = expected.to_string_lossy();
-            if (expected_text.contains('\\') || expected_text.contains('/'))
-                && image.eq_ignore_ascii_case(expected_text.as_ref())
-            {
-                return true;
-            }
-            let expected_name = expected
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default();
-            let image_name = Path::new(&image)
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default();
-            image_name.eq_ignore_ascii_case(expected_name)
-                || image_name.eq_ignore_ascii_case(&format!("{expected_name}.exe"))
-        });
+        let matches =
+            process_image_path(handle).is_some_and(|image| image_matches(&image, expected));
 
         if matches {
             unsafe {
@@ -268,6 +273,27 @@ mod tests {
         );
         assert_eq!(parse_pid_file("nope\n"), None);
         assert_eq!(parse_pid_file(""), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn matches_only_the_recorded_executable_path() {
+        use std::path::Path;
+
+        let expected = PathBuf::from(r"C:\Tools\zoder-engine.exe");
+        assert!(windows::image_matches(r"C:\TOOLS\ZODER-ENGINE.EXE", &expected));
+        assert!(!windows::image_matches(
+            r"D:\Other\zoder-engine.exe",
+            &expected
+        ));
+        assert!(windows::image_matches(
+            r"C:\Tools\goose.exe",
+            Path::new("goose")
+        ));
+        assert!(!windows::image_matches(
+            r"C:\Tools\other.exe",
+            Path::new("goose")
+        ));
     }
 
     #[cfg(windows)]

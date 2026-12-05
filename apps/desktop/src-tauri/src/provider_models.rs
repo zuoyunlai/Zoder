@@ -225,6 +225,18 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
     std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
 
     let id = input.id.trim();
+    if preset_for_name(id).is_none() {
+        let stem = id.trim_end_matches(".json");
+        let collides = PRESETS.iter().any(|(short, file, _)| {
+            stem.eq_ignore_ascii_case(short)
+                || file
+                    .trim_end_matches(".json")
+                    .eq_ignore_ascii_case(stem)
+        });
+        if collides {
+            return Err(format!("供应商 ID 与内置供应商冲突：{stem}"));
+        }
+    }
     let path = provider_path(directory, id);
     let mut value: Value = if path.exists() {
         let text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
@@ -406,5 +418,14 @@ mod tests {
     fn refuses_to_delete_builtin_providers() {
         let dir = temp_dir();
         assert!(delete_from_dir(&dir, "zoder-deepseek").is_err());
+    }
+
+    #[test]
+    fn rejects_custom_ids_that_collide_with_builtin_files() {
+        let dir = temp_dir();
+        assert!(save_to_dir(&dir, &input("deepseek")).is_err());
+        assert!(save_to_dir(&dir, &input("DeepSeek")).is_err());
+        assert!(!dir.join("deepseek.json").exists());
+        std::fs::remove_dir_all(dir).ok();
     }
 }
