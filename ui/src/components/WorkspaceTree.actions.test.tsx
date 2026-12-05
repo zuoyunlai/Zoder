@@ -146,6 +146,35 @@ describe("WorkspaceTree file actions", () => {
     );
   });
 
+  it("opens a context menu with entry actions and copies the full path", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    renderTree();
+    const file = await screen.findByText("README.md");
+
+    fireEvent.contextMenu(file);
+    expect(screen.getByText("复制路径")).toBeInTheDocument();
+    expect(screen.getByText("在文件夹显示")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("复制路径"));
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("C:/proj/README.md"),
+    );
+  });
+
+  it("offers create actions for a directory in the context menu", async () => {
+    renderTree();
+    const directory = await screen.findByText("src");
+
+    fireEvent.contextMenu(directory);
+
+    expect(screen.getByText("新建文件")).toBeInTheDocument();
+    expect(screen.getByText("新建文件夹")).toBeInTheDocument();
+  });
+
   it("keeps rename and delete disabled without a selection", async () => {
     renderTree();
     await screen.findByText("README.md");

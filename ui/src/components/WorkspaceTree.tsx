@@ -15,6 +15,7 @@ import {
   Pencil,
   RefreshCw,
   Trash2,
+  Copy,
 } from "lucide-react";
 import type { DirEntry } from "../workspace";
 import { useT } from "../i18n";
@@ -54,6 +55,12 @@ export function WorkspaceTree({
     initial: string;
   } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    entry: DirEntry;
+  } | null>(null);
+  const contextRef = useRef<HTMLDivElement>(null);
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
 
@@ -241,6 +248,59 @@ export function WorkspaceTree({
     if (mode === "file") onOpenFile(relative);
   }
 
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (!contextRef.current?.contains(event.target as Node)) {
+        setContextMenu(null);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setContextMenu(null);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [contextMenu]);
+
+  function absolutePath(relative: string) {
+    const separator = root.includes("\\") ? "\\" : "/";
+    return `${root.replace(/[\/]+$/, "")}${separator}${relative}`;
+  }
+
+  async function copyEntryPath(entry: DirEntry) {
+    try {
+      await navigator.clipboard.writeText(absolutePath(entry.path));
+    } catch {
+      // Clipboard access can be unavailable in some webviews.
+    }
+  }
+
+  async function revealEntry(entry: DirEntry) {
+    try {
+      await invoke("reveal_path", { path: absolutePath(entry.path) });
+    } catch (error) {
+      setActionError(actionMessage(error));
+    }
+  }
+
+  function openContextMenu(
+    event: React.MouseEvent,
+    entry: DirEntry,
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    setSelection({ path: entry.path, isDir: entry.isDir });
+    setContextMenu({
+      x: Math.min(event.clientX, window.innerWidth - 220),
+      y: Math.min(event.clientY, window.innerHeight - 280),
+      entry,
+    });
+  }
+
   async function confirmDelete() {
     if (!deleteTarget) return;
     setActionError(null);
@@ -306,6 +366,7 @@ export function WorkspaceTree({
       <button
         key={entry.path}
         type="button"
+        onContextMenu={(event) => openContextMenu(event, entry)}
         onClick={() => {
           setSelection({ path: entry.path, isDir: false });
           onOpenFile(entry.path);
@@ -331,6 +392,7 @@ export function WorkspaceTree({
       <div key={entry.path}>
         <button
           type="button"
+          onContextMenu={(event) => openContextMenu(event, entry)}
           onClick={() => {
             setSelection({ path: entry.path, isDir: true });
             toggle(entry.path);
@@ -460,6 +522,86 @@ export function WorkspaceTree({
       {rootNode.entries?.map((entry) =>
         entry.isDir ? renderDirectory(entry, 1) : renderFile(entry, 1),
       )}
+      {contextMenu ? (
+        <div
+          ref={contextRef}
+          className="fixed z-50 w-52 overflow-hidden rounded-lg border border-border bg-card py-1 text-sm shadow-xl"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+        >
+          {contextMenu.entry.isDir ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setContextMenu(null);
+                  startCreate(false);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+              >
+                <FilePlus className="h-3.5 w-3.5 text-muted-foreground" />
+                {t("新建文件")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setContextMenu(null);
+                  startCreate(true);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+              >
+                <FolderPlus className="h-3.5 w-3.5 text-muted-foreground" />
+                {t("新建文件夹")}
+              </button>
+              <div className="my-1 border-t border-border" />
+            </>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenu(null);
+              startRename();
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+          >
+            <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
+            {t("重命名")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenu(null);
+              setDeleteTarget(contextMenu.entry.path);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-muted"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {t("删除")}
+          </button>
+          <div className="my-1 border-t border-border" />
+          <button
+            type="button"
+            onClick={() => {
+              void copyEntryPath(contextMenu.entry);
+              setContextMenu(null);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+          >
+            <Copy className="h-3.5 w-3.5 text-muted-foreground" />
+            {t("复制路径")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void revealEntry(contextMenu.entry);
+              setContextMenu(null);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+          >
+            <FolderOpen className="h-3.5 w-3.5 text-muted-foreground" />
+            {t("在文件夹显示")}
+          </button>
+        </div>
+      ) : null}
       <SessionRenameDialog
         open={nameDialog !== null}
         initialTitle={nameDialog?.initial ?? ""}
