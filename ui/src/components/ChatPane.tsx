@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
+import { ArrowDown, ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { translate, useT } from "../i18n";
 import type { SlashCommand } from "../slashCommands";
 import type { PromptAttachment } from "../attachments";
@@ -250,11 +250,14 @@ export function ChatPane({
           ref={listRef}
           data-testid="message-list"
           onScroll={handleScroll}
-          style={
-            contentWidth ? { maxWidth: `${contentWidth}px` } : undefined
-          }
-          className="mx-auto flex h-full w-full flex-col gap-3 overflow-x-hidden overflow-y-auto p-4"
+          className="h-full w-full overflow-x-hidden overflow-y-auto"
         >
+          <div
+            className="mx-auto flex w-full flex-col gap-3 p-4"
+            style={
+              contentWidth ? { maxWidth: `${contentWidth}px` } : undefined
+            }
+          >
           {items.map((item) =>
             item.kind === "tool" ? (
               <ToolCallCard
@@ -281,14 +284,17 @@ export function ChatPane({
               />
             ),
           )}
+          </div>
         </div>
         {!pinned ? (
           <button
             type="button"
+            aria-label={t("回到底部")}
+            title={t("回到底部")}
             onClick={scrollToBottom}
-            className="absolute bottom-3 right-3 rounded-full border border-border bg-card px-3 py-1 text-xs text-muted-foreground shadow-md hover:text-foreground"
+            className="absolute bottom-2 right-3 flex h-8 w-8 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-md hover:text-foreground"
           >
-            {t("回到底部")}
+            <ArrowDown className="h-4 w-4" />
           </button>
         ) : null}
       </div>

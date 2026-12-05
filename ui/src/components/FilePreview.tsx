@@ -150,7 +150,7 @@ export function FilePreview({
             </button>
           </span>
         </div>
-        <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-muted/30 p-4">
+        <div className="scrollbar-none flex min-h-0 flex-1 items-center justify-center overflow-auto bg-muted/30 p-4">
           <img
             src={image}
             alt={path}
@@ -253,11 +253,11 @@ export function FilePreview({
           className="min-h-0 flex-1 resize-none p-3 font-mono text-xs"
         />
       ) : preview && isMarkdown ? (
-        <div className="min-h-0 flex-1 overflow-auto p-4">
+        <div className="scrollbar-none min-h-0 flex-1 overflow-auto p-4">
           <MarkdownMessage text={content} />
         </div>
       ) : (
-        <pre className="min-h-0 flex-1 overflow-auto p-3 font-mono text-xs">
+        <pre className="scrollbar-none min-h-0 flex-1 overflow-auto p-3 font-mono text-xs">
           {visible}
         </pre>
       )}

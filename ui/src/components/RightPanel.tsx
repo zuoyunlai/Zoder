@@ -134,7 +134,7 @@ export function RightPanel({
           <p className="p-3 text-xs text-muted-foreground">{t("加载中…")}</p>
         )
       ) : search.trim() ? (
-        <div className="min-h-0 flex-1 overflow-auto p-2 text-sm">
+        <div className="scrollbar-none min-h-0 flex-1 overflow-auto p-2 text-sm">
           {searching ? (
             <p className="px-2 py-1 text-xs text-muted-foreground">{t("搜索中…")}</p>
           ) : searchError ? (

@@ -27,8 +27,9 @@ export function ResizeHandle({
     setDragging(true);
 
     const move = (moveEvent: MouseEvent) => {
+      const upper = Math.min(max, window.innerWidth - 16);
       const next = Math.min(
-        max,
+        upper,
         Math.max(min, startWidth + direction * (moveEvent.clientX - startX)),
       );
       onChange(next);

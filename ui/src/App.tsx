@@ -245,7 +245,7 @@ export default function App() {
     loadWidth(LEFT_WIDTH_KEY, 256, 200, 420),
   );
   const [rightWidth, setRightWidth] = useState(() =>
-    loadWidth(RIGHT_WIDTH_KEY, 288, 220, 480),
+    loadWidth(RIGHT_WIDTH_KEY, 288, 220, 4096),
   );
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [gitBranch, setGitBranch] = useState<string | null>(null);
@@ -1121,7 +1121,7 @@ export default function App() {
               side="right"
               width={rightWidth}
               min={220}
-              max={480}
+              max={Number.POSITIVE_INFINITY}
               label={t("调整右侧栏宽度")}
               onChange={(value) => {
                 setRightWidth(value);
