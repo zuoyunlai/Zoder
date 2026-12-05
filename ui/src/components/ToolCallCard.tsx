@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { Check, Copy } from "lucide-react";
 import type { DiffFile } from "../acp/transcript";
 import { useT } from "../i18n";
 import { DiffView } from "./DiffView";
@@ -27,7 +29,19 @@ export function ToolCallCard({
   onSwitchToApprove,
 }: ToolCallCardProps) {
   const t = useT();
+  const [copied, setCopied] = useState(false);
   const autoDenied = output?.includes(AUTO_DENIED_MARKER) ?? false;
+
+  async function copyOutput() {
+    if (!output) return;
+    try {
+      await navigator.clipboard.writeText(output);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard access can be unavailable in some webviews.
+    }
+  }
 
   return (
     <details
@@ -55,9 +69,25 @@ export function ToolCallCard({
         </div>
       ) : null}
       {output ? (
-        <pre className="max-h-64 overflow-auto border-t border-border px-3 py-2 font-mono text-xs whitespace-pre-wrap">
-          {output}
-        </pre>
+        <div className="relative border-t border-border">
+          <button
+            type="button"
+            aria-label={copied ? t("已复制") : t("复制输出")}
+            title={copied ? t("已复制") : t("复制输出")}
+            onClick={() => void copyOutput()}
+            className="absolute right-2 top-2 flex items-center gap-1 rounded border border-border bg-card px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+          >
+            {copied ? (
+              <Check className="h-3 w-3" />
+            ) : (
+              <Copy className="h-3 w-3" />
+            )}
+            {copied ? t("已复制") : t("复制")}
+          </button>
+          <pre className="max-h-64 overflow-auto px-3 py-2 pr-20 font-mono text-xs whitespace-pre-wrap">
+            {output}
+          </pre>
+        </div>
       ) : null}
       {diffs?.length ? (
         <div className="border-t border-border px-3 py-2">

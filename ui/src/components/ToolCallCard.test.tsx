@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+﻿import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ToolCallCard } from "./ToolCallCard";
 
 describe("ToolCallCard", () => {
@@ -24,6 +24,28 @@ describe("ToolCallCard", () => {
     expect(onSwitchToApprove).toHaveBeenCalled();
   });
 
+  it("copies the tool output", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    render(
+      <ToolCallCard
+        title="shell · ls"
+        status="completed"
+        output={"file-a\nfile-b"}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "复制输出" }));
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("file-a\nfile-b"),
+    );
+    expect(screen.getByText("已复制")).toBeInTheDocument();
+  });
+
   it("does not show the hint for other failures", () => {
     render(
       <ToolCallCard
@@ -39,3 +61,4 @@ describe("ToolCallCard", () => {
     ).not.toBeInTheDocument();
   });
 });
+
