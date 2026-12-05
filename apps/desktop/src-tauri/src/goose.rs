@@ -16,6 +16,8 @@ pub struct GooseState {
     pub home: PathBuf,
     pub pid_file: PathBuf,
     pub child: Mutex<Option<Child>>,
+    /// Set when the app starts shutting down; in-flight restarts abort.
+    pub exiting: std::sync::atomic::AtomicBool,
     /// Keeps the Job Object handle alive so the sidecar dies with the app.
     pub job: Mutex<Option<usize>>,
 }

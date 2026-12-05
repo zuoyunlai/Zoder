@@ -125,6 +125,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         home,
         pid_file,
         child: Mutex::new(Some(child)),
+        exiting: std::sync::atomic::AtomicBool::new(false),
         job: Mutex::new(job),
     });
 
@@ -182,14 +183,20 @@ fn main() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = app.try_state::<GooseState>() {
+                    state
+                        .exiting
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
                     if let Some(mut child) =
                         state.child.lock().ok().and_then(|mut guard| guard.take())
                     {
                         let _ = child.kill();
                         let _ = child.wait();
                     }
-                }
-                if let Ok(root) = data_root() {
+                    // A restart may have spawned a replacement that is not in
+                    // `child` yet; its pid file is the only handle to it.
+                    let _ = platform::kill_stale_sidecar(&state.pid_file);
+                    platform::clear_sidecar_pid(&state.pid_file);
+                } else if let Ok(root) = data_root() {
                     platform::clear_sidecar_pid(&root.join("goose-sidecar.pid"));
                 }
             }
