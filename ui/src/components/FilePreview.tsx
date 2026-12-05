@@ -25,6 +25,7 @@ export function FilePreview({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [showAll, setShowAll] = useState(false);
 
   const isMarkdown = /\.(md|markdown)$/i.test(path);
 
@@ -33,10 +34,13 @@ export function FilePreview({
     setPreview(false);
     setError(null);
     setSaved(false);
+    setShowAll(false);
   }, [path]);
 
   const allLines = content.split("\n");
-  const visible = allLines.slice(0, MAX_PREVIEW_LINES).join("\n");
+  const visible = showAll
+    ? content
+    : allLines.slice(0, MAX_PREVIEW_LINES).join("\n");
   const clipped = allLines.length > MAX_PREVIEW_LINES;
 
   function startEditing() {
@@ -158,9 +162,20 @@ export function FilePreview({
       )}
 
       {!editing && !preview && clipped ? (
-        <p className="border-t border-border px-3 py-1 text-xs text-muted-foreground">
-          {t("仅显示前 500 行")}
-        </p>
+        <div className="flex items-center justify-between gap-2 border-t border-border px-3 py-1 text-xs text-muted-foreground">
+          <span>
+            {showAll
+              ? t("共 {count} 行", { count: allLines.length })
+              : t("仅显示前 500 行")}
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowAll((previous) => !previous)}
+            className="rounded-md border border-border px-2 py-0.5 text-foreground"
+          >
+            {showAll ? t("收起") : t("显示全部")}
+          </button>
+        </div>
       ) : null}
     </div>
   );

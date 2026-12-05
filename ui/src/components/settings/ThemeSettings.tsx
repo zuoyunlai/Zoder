@@ -10,7 +10,7 @@ import {
   saveThemeMode,
   type ThemeMode,
 } from "../../theme/mode";
-import { saveTheme } from "../../theme/storage";
+import { loadTheme, saveTheme } from "../../theme/storage";
 import { ThemeValidationError, validateTheme } from "../../theme/validate";
 
 const MODES = [
@@ -34,6 +34,20 @@ export function ThemeSettings() {
     applyThemeMode(next);
   }
 
+  async function copyTheme() {
+    const theme = loadTheme();
+    if (!theme) {
+      setMessage(t("还没有保存的主题"));
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(theme, null, 2));
+      setMessage(t("已复制当前主题"));
+    } catch {
+      setMessage(t("复制失败"));
+    }
+  }
+
   function apply() {
     try {
       const theme = validateTheme(JSON.parse(json));
@@ -51,8 +65,7 @@ export function ThemeSettings() {
     }
   }
 
-  async function readFile(file: File | undefined) {
-    if (!file) return;
+  async function readFile(file: File | undefined) {    if (!file) return;
     setJson(await file.text());
     setIssues([]);
     setMessage(null);
@@ -118,6 +131,13 @@ export function ThemeSettings() {
           className="rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground"
         >
           {t("应用主题")}
+        </button>
+        <button
+          type="button"
+          onClick={() => void copyTheme()}
+          className="rounded-md border border-border px-4 py-1.5 text-sm"
+        >
+          {t("复制当前主题")}
         </button>
       </div>
 

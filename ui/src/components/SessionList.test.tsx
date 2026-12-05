@@ -134,6 +134,19 @@ describe("SessionList", () => {
     expect(onUnarchive).toHaveBeenCalledWith(archived);
   });
 
+  it("remembers collapsed projects across mounts", () => {
+    window.localStorage.clear();
+    const { unmount } = renderList();
+
+    fireEvent.click(screen.getByText("Two"));
+    expect(screen.queryByText("Beta")).not.toBeInTheDocument();
+    unmount();
+
+    renderList();
+    expect(screen.queryByText("Beta")).not.toBeInTheDocument();
+    window.localStorage.clear();
+  });
+
   it("shows message counts from session metadata", () => {
     const counted = {
       ...sessions[0],

@@ -66,6 +66,29 @@ function messageCount(session: SessionInfo): number | null {
   return typeof value === "number" ? value : null;
 }
 
+const COLLAPSED_KEY = "zoder.collapsedProjects";
+
+function loadCollapsed(): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(COLLAPSED_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.filter((key) => typeof key === "string"));
+    }
+  } catch {
+    // ignore unreadable state
+  }
+  return new Set();
+}
+
+function saveCollapsed(collapsed: Set<string>): void {
+  try {
+    window.localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
+  } catch {
+    // ignore storage failures
+  }
+}
+
 export function SessionList({
   projects,
   sessions,
@@ -83,7 +106,7 @@ export function SessionList({
   canCreateProject = true,
 }: SessionListProps) {
   const t = useT();
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [remote, setRemote] = useState<{
@@ -193,6 +216,7 @@ export function SessionList({
       } else {
         next.add(key);
       }
+      saveCollapsed(next);
       return next;
     });
   }

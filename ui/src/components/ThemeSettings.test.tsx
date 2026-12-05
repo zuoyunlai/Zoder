@@ -74,4 +74,12 @@ describe("ThemeSettings", () => {
       document.documentElement.style.getPropertyValue("--primary"),
     ).toBe("oklch(0.3 0.1 260)");
   });
+
+  it("reports when there is no saved theme to copy", () => {
+    window.localStorage.removeItem("zoder.ztheme");
+    render(<ThemeSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "复制当前主题" }));
+    expect(screen.getByText("还没有保存的主题")).toBeInTheDocument();
+  });
 });

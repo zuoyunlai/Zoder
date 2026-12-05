@@ -111,6 +111,9 @@ const EN: Record<string, string> = {
   "已保存": "Saved",
   "文件内容": "File content",
   "仅显示前 500 行": "Only the first 500 lines are shown",
+  "共 {count} 行": "{count} lines",
+  "显示全部": "Show all",
+  "收起": "Collapse",
   "文件过大，仅显示路径": "File is too large; only the path is shown",
 
   "文件": "Files",
@@ -265,6 +268,10 @@ const EN: Record<string, string> = {
   "主题 JSON": "Theme JSON",
   "选择主题文件": "Choose theme file",
   "应用主题": "Apply theme",
+  "复制当前主题": "Copy current theme",
+  "还没有保存的主题": "No saved theme yet",
+  "已复制当前主题": "Current theme copied",
+  "复制失败": "Copy failed",
   "已断开 {name}": "Disconnected {name}",
   "浏览器模式不支持发起局域网配对，请在桌面端操作。":
     "LAN pairing is only available in the desktop app.",

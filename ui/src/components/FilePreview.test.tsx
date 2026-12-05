@@ -77,6 +77,28 @@ describe("FilePreview", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("expands a long file beyond the preview limit", () => {
+    const lines = Array.from({ length: 600 }, (_, index) => `line ${index + 1}`);
+    render(
+      <FilePreview
+        path="long.txt"
+        content={lines.join("\n")}
+        onClose={() => {}}
+      />,
+    );
+
+    expect(screen.getByText("仅显示前 500 行")).toBeInTheDocument();
+    expect(screen.queryByText("line 600")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "显示全部" }));
+
+    expect(screen.getByText("共 600 行")).toBeInTheDocument();
+    expect(screen.getByText(/line 600/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "收起" }));
+    expect(screen.queryByText(/line 600/)).not.toBeInTheDocument();
+  });
+
   it("preserves CRLF line endings", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(
