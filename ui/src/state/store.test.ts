@@ -81,7 +81,9 @@ class FakeConnection implements AcpConnection {
   async setMode() {
     return {};
   }
-  async setConfigOption() {
+  configChanges: Array<[string, string, string]> = [];
+  async setConfigOption(sessionId: string, configId: string, value: string) {
+    this.configChanges.push([sessionId, configId, value]);
     return { configOptions: [] };
   }
 
@@ -348,6 +350,21 @@ describe("app store sessions", () => {
       kind: "user",
       attachments: [{ name: "shot.png", kind: "image" }],
     });
+  });
+
+  it("sets the reasoning effort through a config option", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    await store.getState().setThinkingEffort("high");
+
+    expect(connection.configChanges).toContainEqual([
+      "s2",
+      "thinking_effort",
+      "high",
+    ]);
   });
 
   it("regenerates the last answer without duplicating the question", async () => {

@@ -118,6 +118,7 @@ export interface AppState {
   setProvider(providerId: string): Promise<void>;
   setMode(modeId: string): Promise<void>;
   setModel(modelId: string): Promise<void>;
+  setThinkingEffort(value: string): Promise<void>;
 }
 
 type SetState = (
@@ -1164,6 +1165,26 @@ function createState(
         });
         const providerId = configValue(get().configOptions, "provider");
         if (providerId) saveLastModel(providerId, modelId);
+      } catch (error) {
+        set({ error: errorMessage(error) });
+      }
+    },
+
+    async setThinkingEffort(value: string) {
+      const sessionId = get().currentId;
+      if (!sessionId || !connection) return;
+      try {
+        const response = await connection.setConfigOption(
+          sessionId,
+          "thinking_effort",
+          value,
+        );
+        const options = configOptionsFrom(response);
+        set({
+          configOptions:
+            options ??
+            withConfigValue(get().configOptions, "thinking_effort", value),
+        });
       } catch (error) {
         set({ error: errorMessage(error) });
       }

@@ -34,10 +34,12 @@ function Harness({
 function ToolbarHarness({
   onSelectMode = () => {},
   onSelectModel = () => {},
+  onSelectEffort = () => {},
   permission = false,
 }: {
   onSelectMode?: (id: string) => void;
   onSelectModel?: (value: string) => void;
+  onSelectEffort?: (value: string) => void;
   permission?: boolean;
 }) {
   const [value, setValue] = useState("");
@@ -66,6 +68,15 @@ function ToolbarHarness({
         ],
         onSelectProvider: () => {},
         onSelectModel,
+        effort: {
+          label: "Default",
+          options: [
+            { value: "default", label: "Default" },
+            { value: "low", label: "Low" },
+            { value: "high", label: "High" },
+          ],
+          onSelect: onSelectEffort,
+        },
       }}
       menuActions={[
         {
@@ -330,6 +341,17 @@ describe("Composer", () => {
     fireEvent.click(screen.getByText("GLM-4.6V"));
 
     expect(onSelectModel).toHaveBeenCalledWith("glm-4.6v");
+  });
+
+  it("picks a reasoning effort from the model menu", () => {
+    const onSelectEffort = vi.fn();
+    render(<ToolbarHarness onSelectEffort={onSelectEffort} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "模型" }));
+    fireEvent.click(screen.getByText("推理等级"));
+    fireEvent.click(screen.getByText("Low"));
+
+    expect(onSelectEffort).toHaveBeenCalledWith("low");
   });
 
   it("switches the permission preset from the add menu", () => {

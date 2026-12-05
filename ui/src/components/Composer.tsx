@@ -46,6 +46,11 @@ export interface ComposerModel {
   models: ComposerOption[];
   onSelectProvider: (value: string) => void;
   onSelectModel: (value: string) => void;
+  effort?: {
+    label: string;
+    options: ComposerOption[];
+    onSelect: (value: string) => void;
+  };
 }
 
 export interface ComposerMenuAction {
@@ -98,9 +103,9 @@ export function Composer({
   const [plusOpen, setPlusOpen] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
-  const [modelView, setModelView] = useState<"root" | "models" | "providers">(
-    "root",
-  );
+  const [modelView, setModelView] = useState<
+    "root" | "models" | "providers" | "efforts"
+  >("root");
   const [modelSearch, setModelSearch] = useState("");
 
   const slash = value.startsWith("/") && !/\s/.test(value);
@@ -554,6 +559,22 @@ export function Composer({
                             </span>
                             <ChevronDown className="h-3.5 w-3.5 -rotate-90 text-muted-foreground" />
                           </button>
+                          {model.effort ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setModelView("efforts");
+                                setModelSearch("");
+                              }}
+                              className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted"
+                            >
+                              <span className="text-sm">{t("推理等级")}</span>
+                              <span className="ml-auto max-w-44 truncate text-xs text-muted-foreground">
+                                {model.effort.label}
+                              </span>
+                              <ChevronDown className="h-3.5 w-3.5 -rotate-90 text-muted-foreground" />
+                            </button>
+                          ) : null}
                           <button
                             type="button"
                             onClick={() => {
@@ -580,30 +601,57 @@ export function Composer({
                             >
                               <ChevronLeft className="h-3.5 w-3.5" />
                             </button>
-                            <div className="relative flex-1">
-                              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                              <input
-                                autoFocus
-                                value={modelSearch}
-                                onChange={(event) =>
-                                  setModelSearch(event.target.value)
-                                }
-                                placeholder={
-                                  modelView === "models"
-                                    ? t("搜索模型…")
-                                    : t("搜索厂商…")
-                                }
-                                aria-label={
-                                  modelView === "models"
-                                    ? t("搜索模型…")
-                                    : t("搜索厂商…")
-                                }
-                                className="w-full rounded-md border border-input bg-background py-1 pl-7 pr-2 text-xs outline-none"
-                              />
-                            </div>
+                            {modelView === "efforts" ? (
+                              <span className="flex-1 px-1 text-xs font-medium">
+                                {t("推理等级")}
+                              </span>
+                            ) : (
+                              <div className="relative flex-1">
+                                <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                                <input
+                                  autoFocus
+                                  value={modelSearch}
+                                  onChange={(event) =>
+                                    setModelSearch(event.target.value)
+                                  }
+                                  placeholder={
+                                    modelView === "models"
+                                      ? t("搜索模型…")
+                                      : t("搜索厂商…")
+                                  }
+                                  aria-label={
+                                    modelView === "models"
+                                      ? t("搜索模型…")
+                                      : t("搜索厂商…")
+                                  }
+                                  className="w-full rounded-md border border-input bg-background py-1 pl-7 pr-2 text-xs outline-none"
+                                />
+                              </div>
+                            )}
                           </div>
                           <div className="max-h-64 overflow-y-auto py-1">
-                            {modelView === "models" ? (
+                            {modelView === "efforts" ? (
+                              model.effort
+                                ? model.effort.options.map((option) => (
+                                    <button
+                                      key={option.value}
+                                      type="button"
+                                      onClick={() => {
+                                        model.effort?.onSelect(option.value);
+                                        setModelOpen(false);
+                                      }}
+                                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-muted"
+                                    >
+                                      <span className="flex-1 truncate">
+                                        {option.label}
+                                      </span>
+                                      {option.label === model.effort?.label ? (
+                                        <Check className="h-3.5 w-3.5" />
+                                      ) : null}
+                                    </button>
+                                  ))
+                                : null
+                            ) : modelView === "models" ? (
                               filteredModels.length > 0 ? (
                                 <>
                                   <p className="px-3 pb-1 pt-2 text-[11px] font-semibold text-muted-foreground">

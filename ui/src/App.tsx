@@ -11,13 +11,13 @@ import {
   PanelLeft,
   PanelLeftClose,
   PanelRight,
-  Puzzle,
   Settings,
   ShieldCheck,
   Stethoscope,
 } from "lucide-react";
 import { ChatPane } from "./components/ChatPane";
 import type { ComposerMenuAction } from "./components/Composer";
+import { ExtensionChip } from "./components/ExtensionChip";
 import { ConnectionBanner } from "./components/ConnectionBanner";
 import { NewProjectDialog } from "./components/NewProjectDialog";
 import { PermissionDialog } from "./components/PermissionDialog";
@@ -27,6 +27,7 @@ import { SessionList } from "./components/SessionList";
 import { SessionRenameDialog } from "./components/SessionRenameDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { StatusBar } from "./components/StatusBar";
+import type { ExtensionEntry } from "./extensions";
 import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useT } from "./i18n";
 import {
@@ -121,6 +122,29 @@ function parseModels(value: unknown): ModelState | null {
   };
 }
 
+function parseThinkingEffort(value: unknown): {
+  current?: string;
+  options: Array<{ value: string; label: string }>;
+} | null {
+  if (!Array.isArray(value)) return null;
+  const option = value.find(
+    (item) =>
+      typeof item === "object" &&
+      item !== null &&
+      (item as { id?: string }).id === "thinking_effort",
+  ) as
+    | { currentValue?: string; options?: Array<{ value: string; name?: string }> }
+    | undefined;
+  if (!option?.options?.length) return null;
+  return {
+    current: option.currentValue,
+    options: option.options.map((item) => ({
+      value: item.value,
+      label: item.name ?? item.value,
+    })),
+  };
+}
+
 interface ProviderState {
   currentValue?: string;
   options: Array<{ value: string; name: string }>;
@@ -179,6 +203,7 @@ export default function App() {
   const rejectPermission = useAppStore((state) => state.rejectPermission);
   const setMode = useAppStore((state) => state.setMode);
   const setModel = useAppStore((state) => state.setModel);
+  const setThinkingEffort = useAppStore((state) => state.setThinkingEffort);
   const setProvider = useAppStore((state) => state.setProvider);
   const listSlashCommands = useAppStore((state) => state.listSlashCommands);
   const [slashCommands, setSlashCommands] = useState<
@@ -186,6 +211,9 @@ export default function App() {
   >([]);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<
+    "extensions" | undefined
+  >(undefined);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [projects, setProjects] = useState<Project[]>(() => loadProjects());
   const isDesktop = useMediaQuery("(min-width: 800px)");
@@ -199,7 +227,9 @@ export default function App() {
   );
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [gitBranch, setGitBranch] = useState<string | null>(null);
-  const [extensionCount, setExtensionCount] = useState(0);
+  const [enabledExtensions, setEnabledExtensions] = useState<ExtensionEntry[]>(
+    [],
+  );
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [fileImage, setFileImage] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -277,8 +307,8 @@ export default function App() {
     void listExtensions()
       .then((list) => {
         if (!cancelled) {
-          setExtensionCount(
-            list.extensions.filter((entry) => entry.enabled).length,
+          setEnabledExtensions(
+            list.extensions.filter((entry) => entry.enabled),
           );
         }
       })
@@ -291,6 +321,7 @@ export default function App() {
   const modeState = parseModes(modes);
   const modelState = parseModels(configOptions);
   const providerState = parseProviders(configOptions);
+  const thinkingState = parseThinkingEffort(configOptions);
   const providerOptions = providerState?.options ?? [];
   const currentSession = sessions.find(
     (session) => session.sessionId === currentId,
@@ -711,14 +742,14 @@ export default function App() {
           <span className="max-w-32 truncate">{gitBranch}</span>
         </span>
       ) : null}
-      {extensionCount > 0 ? (
-        <span
-          className="flex items-center gap-1 px-1 text-xs text-muted-foreground"
-          title={t("已启用扩展")}
-        >
-          <Puzzle className="h-3.5 w-3.5" />
-          {extensionCount}
-        </span>
+      {enabledExtensions.length > 0 ? (
+        <ExtensionChip
+          extensions={enabledExtensions}
+          onManage={() => {
+            setSettingsSection("extensions");
+            setSettingsOpen(true);
+          }}
+        />
       ) : null}
     </>
   );
@@ -760,6 +791,18 @@ export default function App() {
           })),
           onSelectProvider: (value: string) => void setProvider(value),
           onSelectModel: (value: string) => void setModel(value),
+          effort: thinkingState
+            ? {
+                label:
+                  thinkingState.options.find(
+                    (item) => item.value === thinkingState.current,
+                  )?.label ??
+                  thinkingState.current ??
+                  "",
+                options: thinkingState.options,
+                onSelect: (value: string) => void setThinkingEffort(value),
+              }
+            : undefined,
         }
       : undefined;
 
@@ -979,7 +1022,11 @@ export default function App() {
 
       <SettingsDialog
         open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+        initialSection={settingsSection}
+        onClose={() => {
+          setSettingsOpen(false);
+          setSettingsSection(undefined);
+        }}
         onStartRecipe={(recipeId) => {
           setSettingsOpen(false);
           void newSession(recipeId);

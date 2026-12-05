@@ -24,9 +24,22 @@ export interface SettingsDialogProps {
   onClose: () => void;
   onStartRecipe?: (recipeId: string) => void;
   onOpenSession?: (sessionId: string) => void;
+  initialSection?: Section;
 }
 
-type Section = "general" | "models" | "schedules" | "recipes" | "skills" | "extensions" | "mcp" | "hooks" | "apps" | "theme" | "pairing" | "about";
+export type Section =
+  | "general"
+  | "models"
+  | "schedules"
+  | "recipes"
+  | "skills"
+  | "extensions"
+  | "mcp"
+  | "hooks"
+  | "apps"
+  | "theme"
+  | "pairing"
+  | "about";
 
 const SECTIONS = [
   { id: "general", label: "通用", icon: Languages },
@@ -48,6 +61,7 @@ export function SettingsDialog({
   onClose,
   onStartRecipe,
   onOpenSession,
+  initialSection,
 }: SettingsDialogProps) {
   const t = useT();
   const [section, setSection] = useState<Section>("models");
@@ -58,8 +72,8 @@ export function SettingsDialog({
   }, [section]);
 
   useEffect(() => {
-    if (open) setSection("models");
-  }, [open]);
+    if (open) setSection(initialSection ?? "models");
+  }, [open, initialSection]);
 
   if (!open) return null;
 
