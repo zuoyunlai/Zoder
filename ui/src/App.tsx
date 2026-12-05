@@ -70,7 +70,7 @@ function parseModes(value: unknown): ModeState | null {
 }
 
 const MODE_LABELS: Record<string, string> = {
-  auto: "自动",
+  auto: "完全权限",
   approve: "审批",
   smart_approve: "智能审批",
 };

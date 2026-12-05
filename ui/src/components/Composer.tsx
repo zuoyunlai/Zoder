@@ -605,7 +605,11 @@ export function Composer({
                           <div className="max-h-64 overflow-y-auto py-1">
                             {modelView === "models" ? (
                               filteredModels.length > 0 ? (
-                                filteredModels.map((option) => (
+                                <>
+                                  <p className="px-3 pb-1 pt-2 text-[11px] font-semibold text-muted-foreground">
+                                    {model.providerLabel}
+                                  </p>
+                                  {filteredModels.map((option) => (
                                   <button
                                     key={option.value}
                                     type="button"
@@ -622,7 +626,8 @@ export function Composer({
                                       <Check className="h-3.5 w-3.5" />
                                     ) : null}
                                   </button>
-                                ))
+                                  ))}
+                                </>
                               ) : (
                                 <p className="px-3 py-2 text-xs text-muted-foreground">
                                   {t("未找到模型")}
