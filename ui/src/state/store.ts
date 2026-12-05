@@ -23,7 +23,13 @@ import {
   saveLastModel,
   saveLastProvider,
 } from "../providers";
-import { loadWorkspace, saveWorkspace } from "../workspace";
+import {
+  forgetLastSession,
+  loadLastSession,
+  loadWorkspace,
+  saveLastSession,
+  saveWorkspace,
+} from "../workspace";
 import type {
   CreateScheduleInput,
   RunScheduleResult,
@@ -440,7 +446,16 @@ function createState(
         const conn = await ensureConnection();
         await conn.initialize();
         await loadSessions(conn);
-        const currentId = get().currentId;
+        let currentId = get().currentId;
+        if (!currentId) {
+          const saved = loadLastSession(get().workspace);
+          const session = get().sessions.find(
+            (item) => item.sessionId === saved,
+          ) as { _meta?: { archivedAt?: string } } | undefined;
+          if (session && !session._meta?.archivedAt) {
+            currentId = saved;
+          }
+        }
         if (currentId) {
           await get().openSession(currentId);
         }
@@ -516,6 +531,7 @@ function createState(
           throw new Error("当前后端不支持移动会话");
         }
         await conn.updateSessionWorkingDir(id, workingDir);
+        forgetLastSession(id);
         await loadSessions(conn);
       } catch (error) {
         set({ error: errorMessage(error) });
@@ -530,6 +546,7 @@ function createState(
           throw new Error("当前后端不支持删除会话");
         }
         await conn.deleteSession(id);
+        forgetLastSession(id);
         const removingCurrent = get().currentId === id;
         await loadSessions(conn);
         if (removingCurrent) {
@@ -547,6 +564,7 @@ function createState(
           throw new Error("当前后端不支持归档会话");
         }
         await conn.archiveSession(id);
+        forgetLastSession(id);
         const archivingCurrent = get().currentId === id;
         await loadSessions(conn);
         if (archivingCurrent) {
@@ -888,6 +906,7 @@ function createState(
           modes: loaded.modes ?? get().modes,
           configOptions,
         });
+        saveLastSession(get().workspace, id);
       } catch (error) {
         set({ status: "error", error: errorMessage(error) });
       }

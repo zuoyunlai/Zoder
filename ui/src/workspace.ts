@@ -6,6 +6,7 @@ export interface DirEntry {
 
 const STORAGE_KEY = "zoder.workspace";
 const ARCHIVED_KEY = "zoder.archivedWorkspaces";
+const LAST_SESSIONS_KEY = "zoder.lastSessions";
 
 export function normalizeWorkspacePath(path: string): string {
   if (path.startsWith("\\\\?\\UNC\\")) {
@@ -59,4 +60,48 @@ export function saveWorkspace(path: string): void {
 export function workspaceName(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? path;
+}
+
+function loadLastSessions(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(LAST_SESSIONS_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    return parsed as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
+function saveLastSessions(map: Record<string, string>): void {
+  try {
+    localStorage.setItem(LAST_SESSIONS_KEY, JSON.stringify(map));
+  } catch {
+    // Storage may be unavailable; session restore simply stops working.
+  }
+}
+
+export function loadLastSession(workspace: string): string | null {
+  const map = loadLastSessions();
+  return map[normalizeWorkspacePath(workspace)] ?? null;
+}
+
+export function saveLastSession(workspace: string, sessionId: string): void {
+  const map = loadLastSessions();
+  map[normalizeWorkspacePath(workspace)] = sessionId;
+  saveLastSessions(map);
+}
+
+export function forgetLastSession(sessionId: string): void {
+  const map = loadLastSessions();
+  let changed = false;
+  for (const key of Object.keys(map)) {
+    if (map[key] === sessionId) {
+      delete map[key];
+      changed = true;
+    }
+  }
+  if (changed) saveLastSessions(map);
 }

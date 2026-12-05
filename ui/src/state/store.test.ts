@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   PromptResponse,
   SessionNotification,
@@ -121,6 +121,10 @@ function makeReconnectStore(first: FakeConnection, second: FakeConnection) {
 }
 
 describe("app store sessions", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
   it("loads the session list on init", async () => {
     const store = makeStore();
 
@@ -158,6 +162,54 @@ describe("app store sessions", () => {
     await store.getState().moveSession("s2", "C:\\work\\two");
 
     expect(connection.movedTo).toBe("C:\\work\\two");
+  });
+
+  it("restores the last session for the workspace", async () => {
+    localStorage.clear();
+    localStorage.setItem(
+      "zoder.lastSessions",
+      JSON.stringify({ "C:\\": "s2" }),
+    );
+    const store = makeStore();
+
+    await store.getState().init();
+
+    expect(store.getState().currentId).toBe("s2");
+    expect(store.getState().items).toHaveLength(2);
+    localStorage.clear();
+  });
+
+  it("ignores a saved session that no longer exists", async () => {
+    localStorage.clear();
+    localStorage.setItem(
+      "zoder.lastSessions",
+      JSON.stringify({ "C:\\": "gone" }),
+    );
+    const store = makeStore();
+
+    await store.getState().init();
+
+    expect(store.getState().currentId).toBeNull();
+    localStorage.clear();
+  });
+
+  it("remembers the opened session and forgets it when archived", async () => {
+    localStorage.clear();
+    const store = makeStore();
+    await store.getState().init();
+
+    await store.getState().openSession("s2");
+    const saved = JSON.parse(
+      localStorage.getItem("zoder.lastSessions") ?? "{}",
+    );
+    expect(saved["C:\\"]).toBe("s2");
+
+    await store.getState().archiveSession("s2");
+    const cleared = JSON.parse(
+      localStorage.getItem("zoder.lastSessions") ?? "{}",
+    );
+    expect(cleared["C:\\"]).toBeUndefined();
+    localStorage.clear();
   });
 
   it("archives the current session and clears it from view", async () => {
