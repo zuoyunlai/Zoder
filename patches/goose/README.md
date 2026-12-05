@@ -25,6 +25,7 @@
 | 0017 | hook 的 `statusMessage` 作为状态提示显示 |
 | 0018 | 支持 `PreCompact` 与 `SubagentStop` 事件 |
 | 0019 | 支持 `Notification` 事件，普通会话关闭/删除时触发 `SessionEnd` |
+| 0020 | command hook 支持显式 `shell`（bash / powershell） |
 
 ## 使用
 
@@ -72,6 +73,16 @@ powershell -File scripts/test-goose-patches.ps1
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0020 Hook shell 字段
+
+`0020-hook-shell-field.patch` 支持 command hook 的 `shell` 字段：`bash`/`sh` 走
+`sh -c`，`powershell`/`pwsh` 走 PowerShell（即使系统有 `sh`）；未知值忽略并回退到
+默认行为（Windows 无 `sh` 时自动使用 PowerShell）。`args` 非空时仍走 exec 形式，
+不受 `shell` 影响。
+
+已验证：`shell: "powershell"` 的 hook 使用 PowerShell 语法（`if (1 -eq 1) {...}`）
+写入标记文件；shell 名称归一化有单元测试。
 
 ## 0019 Notification 与普通会话 SessionEnd
 
@@ -169,7 +180,8 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
   响应体按 command 的 stdout 规则解析（`{"decision":"block","reason":...}` 可拒绝）；
   headers 支持 `${ENV}` 与 `${CLAUDE_PROJECT_DIR}` 展开；本机地址不走系统代理，
   响应体上限 1 MB；
-- command hook 支持 `args`（有 args 时走 exec 形式，不经 shell）与 `async`
+- command hook 支持 `shell`（`bash`/`sh`、`powershell`/`pwsh`）、`args`（有 args 时
+  走 exec 形式，不经 shell）与 `async`
   （仅非阻塞事件后台执行；PreToolUse 仍同步执行以保证决策生效）；
 - `if` 支持常用子集：`Bash(前缀:*)`、`Bash(精确命令)`、含 `*` 的命令 glob，
   以及 `Edit`/`Write` 等文件工具的路径 glob（`*`、`**`，相对路径按任意深度匹配）；

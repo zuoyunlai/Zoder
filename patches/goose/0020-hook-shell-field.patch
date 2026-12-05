@@ -1,0 +1,215 @@
+diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
+index a091c67..83d73b3 100644
+--- a/crates/goose/src/hooks/mod.rs
++++ b/crates/goose/src/hooks/mod.rs
+@@ -139,6 +139,8 @@ struct RawHookRule {
+ struct RawCommandAction {
+     command: String,
+     #[serde(default)]
++    shell: Option<String>,
++    #[serde(default)]
+     args: Vec<String>,
+     #[serde(default)]
+     timeout: Option<u64>,
+@@ -325,6 +327,7 @@ struct LoadedRule {
+ enum LoadedAction {
+     Command {
+         command: String,
++        shell: Option<String>,
+         args: Vec<String>,
+         timeout: Duration,
+         on_failure: OnFailure,
+@@ -758,11 +761,13 @@ impl HookManager {
+             match action {
+                 LoadedAction::Command {
+                     command,
++                    shell,
+                     args,
+                     timeout,
+                     ..
+                 } => Box::pin(run_command_hook(
+                     command,
++                    shell.as_deref(),
+                     args,
+                     &rule.plugin_root,
+                     rule.project_dir.as_deref(),
+@@ -1877,8 +1882,10 @@ fn load_hooks_file_with(
+                 } else {
+                     action.args
+                 };
++                let shell = normalize_hook_shell(action.shell.as_deref());
+                 actions.push(LoadedAction::Command {
+                     command,
++                    shell,
+                     args,
+                     timeout,
+                     on_failure,
+@@ -1908,6 +1915,7 @@ fn load_hooks_file_with(
+ 
+ async fn run_command_hook(
+     raw_command: &str,
++    shell: Option<&str>,
+     args: &[String],
+     plugin_root: &Path,
+     project_dir: Option<&Path>,
+@@ -1916,7 +1924,7 @@ async fn run_command_hook(
+ ) -> Result<HookRun> {
+     match tokio::time::timeout(
+         timeout,
+-        run_command_hook_inner(raw_command, args, plugin_root, project_dir, payload),
++        run_command_hook_inner(raw_command, shell, args, plugin_root, project_dir, payload),
+     )
+     .await
+     {
+@@ -1927,6 +1935,7 @@ async fn run_command_hook(
+ 
+ async fn run_command_hook_inner(
+     raw_command: &str,
++    shell: Option<&str>,
+     args: &[String],
+     plugin_root: &Path,
+     project_dir: Option<&Path>,
+@@ -1934,7 +1943,7 @@ async fn run_command_hook_inner(
+ ) -> Result<HookRun> {
+     let command = expand_plugin_root(raw_command, plugin_root);
+     let mut process = if args.is_empty() {
+-        hook_command(&command, plugin_root, project_dir).await
++        hook_command(&command, shell, plugin_root, project_dir).await
+     } else {
+         let mut process = Command::new(&command);
+         process.args(args);
+@@ -2138,32 +2147,60 @@ fn normalize_agent_output(output: &str) -> String {
+     trimmed.to_string()
+ }
+ 
+-async fn hook_command(command: &str, plugin_root: &Path, project_dir: Option<&Path>) -> Command {
++fn normalize_hook_shell(shell: Option<&str>) -> Option<String> {
++    match shell.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
++        Some("powershell") | Some("pwsh") => Some("powershell".to_string()),
++        Some("bash") | Some("sh") => Some("sh".to_string()),
++        Some("") | None => None,
++        Some(other) => {
++            warn!(shell = other, "Ignoring unsupported hook shell");
++            None
++        }
++    }
++}
++
++fn powershell_hook_command(
++    command: &str,
++    plugin_root: &Path,
++    project_dir: Option<&Path>,
++) -> Command {
++    let mut process = Command::new("powershell");
++    process
++        .args([
++            "-NoProfile",
++            "-NonInteractive",
++            "-ExecutionPolicy",
++            "Bypass",
++            "-Command",
++            command,
++        ])
++        .env("PLUGIN_ROOT", plugin_root);
++    if let Some(project_dir) = project_dir {
++        process.env("CLAUDE_PROJECT_DIR", hook_path(project_dir));
++    }
++    process
++}
++
++async fn hook_command(
++    command: &str,
++    shell: Option<&str>,
++    plugin_root: &Path,
++    project_dir: Option<&Path>,
++) -> Command {
+     #[cfg(not(windows))]
+     {
+         if crate::agents::platform_extensions::developer::shell::is_flatpak() {
+             return flatpak_hook_command(command, plugin_root, project_dir).await;
+         }
++        if shell == Some("powershell") {
++            return powershell_hook_command(command, plugin_root, project_dir);
++        }
+     }
+ 
+     #[cfg(windows)]
+     {
+-        if !sh_available() {
+-            let mut process = Command::new("powershell");
+-            process
+-                .args([
+-                    "-NoProfile",
+-                    "-NonInteractive",
+-                    "-ExecutionPolicy",
+-                    "Bypass",
+-                    "-Command",
+-                    command,
+-                ])
+-                .env("PLUGIN_ROOT", plugin_root);
+-            if let Some(project_dir) = project_dir {
+-                process.env("CLAUDE_PROJECT_DIR", hook_path(project_dir));
+-            }
+-            return process;
++        if shell == Some("powershell") || (shell.is_none() && !sh_available()) {
++            return powershell_hook_command(command, plugin_root, project_dir);
+         }
+     }
+ 
+@@ -3872,6 +3909,48 @@ mod tests {
+             .is_match("developer__write"));
+     }
+ 
++    #[test]
++    fn normalizes_hook_shell_names() {
++        assert_eq!(
++            normalize_hook_shell(Some("powershell")),
++            Some("powershell".to_string())
++        );
++        assert_eq!(
++            normalize_hook_shell(Some("pwsh")),
++            Some("powershell".to_string())
++        );
++        assert_eq!(normalize_hook_shell(Some("bash")), Some("sh".to_string()));
++        assert_eq!(normalize_hook_shell(Some("sh")), Some("sh".to_string()));
++        assert_eq!(normalize_hook_shell(Some("fish")), None);
++        assert_eq!(normalize_hook_shell(None), None);
++    }
++
++    #[cfg(windows)]
++    #[tokio::test]
++    async fn explicit_powershell_shell_runs_powershell_syntax() {
++        let tmp = tempfile::tempdir().unwrap();
++        let project = tmp.path().canonicalize().unwrap();
++        let marker = tmp.path().join("ps-marker.txt");
++        write_claude_settings(
++            &project,
++            "settings.json",
++            &format!(
++                r#"{{"hooks":{{"PostToolUse":[{{"matcher":"Bash","hooks":[{{"type":"command","shell":"powershell","command":"if (1 -eq 1) {{ Set-Content -LiteralPath '{}' -Value hit }}"}}]}}]}}}}"#,
++                hook_path(&marker)
++            ),
++        );
++
++        let manager = HookManager::load(Some(&project));
++        manager
++            .emit(
++                HookEvent::PostToolUse,
++                HookContext::new(HookEvent::PostToolUse, "s").with_tool("shell", None),
++            )
++            .await;
++
++        assert!(marker.exists());
++    }
++
+     #[cfg(windows)]
+     #[tokio::test]
+     async fn hook_command_creates_a_file() {
+@@ -3881,6 +3960,7 @@ mod tests {
+ 
+         let run = run_command_hook(
+             &command,
++            None,
+             &[],
+             tmp.path(),
+             None,
