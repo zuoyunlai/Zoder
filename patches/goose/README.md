@@ -34,6 +34,7 @@
 | 0026 | Claude hooks 兼容修复：MCP matcher 别名、阻塞事件上的 async、`tool_response`/`tool_use_id`、`additionalContext` 进入模型上下文 |
 | 0027 | 技能与子代理 frontmatter hooks：加载后按会话生效，子代理结束时释放 |
 | 0028 | hooks 生命周期修复：会话规则跨重连保留、子代理事件顺序、技能加载检测（含斜杠命令）、全局 hooks 项目目录、SessionEnd 并发 |
+| 0029 | 重生成支持：删除最后一条用户消息及其回复后再重新发送 |
 
 ## 使用
 
@@ -81,6 +82,13 @@ powershell -File scripts/test-goose-patches.ps1
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0029 重生成支持
+
+`0029-regenerate-truncate.patch`：
+
+- 新增 ACP 自定义请求 `_goose/unstable/session/conversation/truncate_last_user`，删除最后一条可见用户消息及其之后的回复；
+- UI 的“重新生成”先调用该请求，再重新发送原消息，避免在会话历史中重复同一条用户消息。
 
 ## 0028 hooks 生命周期修复
 

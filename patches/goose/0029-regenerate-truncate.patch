@@ -1,0 +1,102 @@
+diff --git a/crates/goose-acp-types/src/custom_requests.rs b/crates/goose-acp-types/src/custom_requests.rs
+index c3c38a1..5befa52 100644
+--- a/crates/goose-acp-types/src/custom_requests.rs
++++ b/crates/goose-acp-types/src/custom_requests.rs
+@@ -579,8 +579,6 @@ pub struct GetConfigExtensionsResponse {
+     pub extensions: Vec<GooseExtensionEntry>,
+     #[serde(default)]
+     pub warnings: Vec<String>,
+-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+-    pub available: Vec<GooseExtensionEntry>,
+ }
+ 
+ pub type GetExtensionsRequest = GetConfigExtensionsRequest;
+@@ -856,6 +854,18 @@ pub struct TruncateSessionConversationRequest {
+     pub truncate_from: i64,
+ }
+ 
++/// Delete the last visible user message and everything after it, so the
++/// client can resend that message and regenerate the assistant reply.
++#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
++#[request(
++    method = "_goose/unstable/session/conversation/truncate_last_user",
++    response = EmptyResponse
++)]
++#[serde(rename_all = "camelCase")]
++pub struct TruncateLastUserMessageRequest {
++    pub session_id: String,
++}
++
+ /// Update the project association for a session.
+ #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
+ #[request(method = "_goose/unstable/session/project/update", response = EmptyResponse)]
+diff --git a/crates/goose/src/acp/server/custom_dispatch.rs b/crates/goose/src/acp/server/custom_dispatch.rs
+index 4a91752..3b60eb9 100644
+--- a/crates/goose/src/acp/server/custom_dispatch.rs
++++ b/crates/goose/src/acp/server/custom_dispatch.rs
+@@ -678,6 +678,14 @@ impl AcpConnection {
+         self.on_truncate_session_conversation(req).await
+     }
+ 
++    #[custom_method(TruncateLastUserMessageRequest)]
++    async fn dispatch_truncate_last_user_message(
++        &self,
++        req: TruncateLastUserMessageRequest,
++    ) -> Result<EmptyResponse, agent_client_protocol::Error> {
++        self.on_truncate_last_user_message(req).await
++    }
++
+     #[custom_method(UpdateSessionProjectRequest)]
+     async fn dispatch_update_session_project(
+         &self,
+diff --git a/crates/goose/src/acp/server/manage_sessions.rs b/crates/goose/src/acp/server/manage_sessions.rs
+index 05151c6..005602f 100644
+--- a/crates/goose/src/acp/server/manage_sessions.rs
++++ b/crates/goose/src/acp/server/manage_sessions.rs
+@@ -198,6 +198,46 @@ impl AcpConnection {
+         Ok(EmptyResponse {})
+     }
+ 
++    pub(super) async fn on_truncate_last_user_message(
++        &self,
++        req: TruncateLastUserMessageRequest,
++    ) -> Result<EmptyResponse, agent_client_protocol::Error> {
++        let session_id = req.session_id.trim();
++        if session_id.is_empty() {
++            return Err(
++                agent_client_protocol::Error::invalid_params().data("sessionId cannot be empty")
++            );
++        }
++        let session = self
++            .services
++            .session_manager
++            .get_session(session_id, true)
++            .await
++            .map_err(|_| {
++                agent_client_protocol::Error::resource_not_found(Some(session_id.to_string()))
++                    .data(format!("Session not found: {}", session_id))
++            })?;
++        let last_user = session
++            .conversation
++            .as_ref()
++            .and_then(|conversation| {
++                conversation.messages().iter().rev().find(|message| {
++                    message.role == Role::User
++                        && !message.is_tool_response()
++                        && message.is_user_visible()
++                })
++            })
++            .and_then(|message| message.id.clone());
++        if let Some(message_id) = last_user {
++            self.services
++                .session_manager
++                .truncate_conversation_from_message(session_id, &message_id)
++                .await
++                .internal_err()?;
++        }
++        Ok(EmptyResponse {})
++    }
++
+     pub(super) async fn on_update_session_project(
+         &self,
+         req: UpdateSessionProjectRequest,
