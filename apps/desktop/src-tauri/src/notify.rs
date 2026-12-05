@@ -22,3 +22,10 @@ pub fn notify_turn_done(
     }
     shown
 }
+
+#[tauri::command]
+pub fn set_window_title(app: tauri::AppHandle, title: String) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_title(&title);
+    }
+}

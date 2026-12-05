@@ -105,6 +105,20 @@ function ToolbarHarness({
   );
 }
 
+function HistoryHarness() {
+  const [value, setValue] = useState("");
+  return (
+    <Composer
+      streaming={false}
+      value={value}
+      onChange={setValue}
+      onSend={() => {}}
+      onCancel={() => {}}
+      history={["一", "二"]}
+    />
+  );
+}
+
 function MentionHarness({
   searchMentions,
 }: {
@@ -402,6 +416,20 @@ describe("Composer", () => {
     fireEvent.mouseDown(item);
 
     await waitFor(() => expect(composer).toHaveValue("@src/Button.tsx "));
+  });
+
+  it("cycles through sent messages with ArrowUp and ArrowDown", () => {
+    render(<HistoryHarness />);
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.keyDown(composer, { key: "ArrowUp" });
+    expect(composer).toHaveValue("二");
+    fireEvent.keyDown(composer, { key: "ArrowUp" });
+    expect(composer).toHaveValue("一");
+    fireEvent.keyDown(composer, { key: "ArrowDown" });
+    expect(composer).toHaveValue("二");
+    fireEvent.keyDown(composer, { key: "ArrowDown" });
+    expect(composer).toHaveValue("");
   });
 
   it("selects the first @ result with Enter", async () => {

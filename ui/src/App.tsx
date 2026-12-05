@@ -32,6 +32,11 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { StatusBar } from "./components/StatusBar";
 import type { ExtensionEntry } from "./extensions";
 import { useMediaQuery } from "./hooks/useMediaQuery";
+import {
+  fetchLatestRelease,
+  isNewerVersion,
+  type ReleaseInfo,
+} from "./update";
 import { useT } from "./i18n";
 import {
   applyFontSize,
@@ -227,8 +232,10 @@ export default function App() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<
-    "extensions" | undefined
+    "extensions" | "about" | undefined
   >(undefined);
+  const [availableRelease, setAvailableRelease] =
+    useState<ReleaseInfo | null>(null);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [projects, setProjects] = useState<Project[]>(() => loadProjects());
   const isDesktop = useMediaQuery("(min-width: 800px)");
@@ -370,6 +377,52 @@ export default function App() {
   );
   const currentTitle =
     currentSession?.title ?? (currentId ? t("新会话") : t("未选择会话"));
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    void invoke("set_window_title", {
+      title: currentId ? `${currentTitle} — Zoder` : "Zoder",
+    }).catch(() => {});
+  }, [currentId, currentTitle]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    const CHECK_KEY = "zoder.updateCheckedAt";
+    try {
+      const last = Number(localStorage.getItem(CHECK_KEY));
+      if (Number.isFinite(last) && Date.now() - last < 24 * 60 * 60 * 1000) {
+        return;
+      }
+    } catch {
+      // Storage may be unavailable; still check once per launch.
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const release = await fetchLatestRelease();
+          if (cancelled) return;
+          const version = await import("@tauri-apps/api/app")
+            .then(({ getVersion }) => getVersion())
+            .catch(() => "0.1.0");
+          if (isNewerVersion(release.version, version)) {
+            setAvailableRelease(release);
+          }
+          try {
+            localStorage.setItem(CHECK_KEY, String(Date.now()));
+          } catch {
+            // ignore
+          }
+        } catch {
+          // Offline or the repository is not reachable.
+        }
+      })();
+    }, 3000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   const previousStatus = useRef(status);
   useEffect(() => {
@@ -981,6 +1034,20 @@ export default function App() {
             >
               {currentTitle}
             </h1>
+            {availableRelease ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsSection("about");
+                  setSettingsOpen(true);
+                }}
+                className="shrink-0 rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[11px] text-sky-700 dark:text-sky-300"
+              >
+                {t("新版本 {version}", {
+                  version: availableRelease.version,
+                })}
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={toggleRight}
@@ -1013,6 +1080,11 @@ export default function App() {
                 showThinking={showThinking}
                 commands={slashCommands}
                 lastMessage={lastUserMessage}
+                history={items
+                  .filter(
+                    (item) => item.kind === "user" && item.text.trim(),
+                  )
+                  .map((item) => (item.kind === "user" ? item.text : ""))}
                 searchMentions={isTauri() ? searchMentions : undefined}
                 onDraftChange={(text) =>
                   setDrafts((previous) => ({

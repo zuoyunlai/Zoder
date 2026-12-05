@@ -78,6 +78,7 @@ export interface ComposerProps {
   contentWidth?: number | null;
   commands?: SlashCommand[];
   lastMessage?: string | null;
+  history?: string[];
   mode?: ComposerMode;
   model?: ComposerModel;
   menuActions?: ComposerMenuAction[];
@@ -94,6 +95,7 @@ export function Composer({
   contentWidth,
   commands = [],
   lastMessage,
+  history = [],
   mode,
   model,
   menuActions = [],
@@ -118,6 +120,7 @@ export function Composer({
   >("root");
   const [modelSearch, setModelSearch] = useState("");
   const mentionSeq = useRef(0);
+  const [historyIndex, setHistoryIndex] = useState<number | null>(null);
   const [mention, setMention] = useState<{
     query: string;
     start: number;
@@ -246,13 +249,35 @@ export function Composer({
     }
     if (
       event.key === "ArrowUp" &&
-      !value &&
-      lastMessage &&
+      (!value || historyIndex !== null) &&
       !event.shiftKey &&
       !event.nativeEvent.isComposing
     ) {
+      const entries =
+        history.length > 0 ? history : lastMessage ? [lastMessage] : [];
+      if (entries.length > 0) {
+        event.preventDefault();
+        const next =
+          historyIndex === null
+            ? entries.length - 1
+            : Math.max(0, historyIndex - 1);
+        setHistoryIndex(next);
+        onChange(entries[next]);
+        return;
+      }
+    }
+    if (event.key === "ArrowDown" && historyIndex !== null) {
+      const entries =
+        history.length > 0 ? history : lastMessage ? [lastMessage] : [];
       event.preventDefault();
-      onChange(lastMessage);
+      const next = historyIndex + 1;
+      if (next >= entries.length) {
+        setHistoryIndex(null);
+        onChange("");
+      } else {
+        setHistoryIndex(next);
+        onChange(entries[next]);
+      }
       return;
     }
     if (showMenu) {
@@ -371,6 +396,7 @@ export function Composer({
 
   function submit() {
     const text = value.trim();
+    setHistoryIndex(null);
     if ((!text && attachments.length === 0) || streaming) return;
     setMention(null);
     onSend(text, attachments);
@@ -547,6 +573,7 @@ export function Composer({
             ref={inputRef}
             value={value}
             onChange={(event) => {
+              setHistoryIndex(null);
               onChange(event.target.value);
               updateMention(
                 event.target.value,

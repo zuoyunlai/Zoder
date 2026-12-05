@@ -186,7 +186,8 @@ fn main() {
             workspace::reveal_path,
             workspace_watch::watch_workspace,
             workspace_watch::unwatch_workspace,
-            notify::notify_turn_done
+            notify::notify_turn_done,
+            notify::set_window_title
         ])
         .build(tauri::generate_context!())
         .expect("error while building Zoder")

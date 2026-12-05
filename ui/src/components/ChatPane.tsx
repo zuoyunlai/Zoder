@@ -29,6 +29,7 @@ export interface ChatPaneProps {
   contentWidth?: number | null;
   commands?: SlashCommand[];
   lastMessage?: string | null;
+  history?: string[];
   showThinking?: boolean;
   onDraftChange?: (text: string) => void;
   onSend: (text: string, attachments: PromptAttachment[]) => void;
@@ -67,6 +68,7 @@ export function ChatPane({
   contentWidth,
   commands,
   lastMessage,
+  history,
   showThinking = false,
   onDraftChange,
   onSend,
@@ -318,6 +320,7 @@ export function ChatPane({
         contentWidth={contentWidth}
         commands={commands}
         lastMessage={lastMessage}
+        history={history}
         onChange={onDraftChange ?? (() => {})}
         onSend={send}
         onCancel={onCancel}
