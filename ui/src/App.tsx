@@ -735,7 +735,7 @@ export default function App() {
       </span>
       {gitBranch ? (
         <span
-          className="flex min-w-0 items-center gap-1 px-1 text-xs text-muted-foreground"
+          className="hidden min-w-0 items-center gap-1 px-1 text-xs text-muted-foreground min-[1100px]:flex"
           title={gitBranch}
         >
           <GitBranch className="h-3.5 w-3.5 shrink-0" />

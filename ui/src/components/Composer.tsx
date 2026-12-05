@@ -478,7 +478,7 @@ export function Composer({
               }}
             />
 
-            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+            <div className="flex min-w-0 flex-1 items-center gap-1">
               {chips}
             </div>
 
@@ -496,7 +496,7 @@ export function Composer({
                     className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
                     <ShieldCheck className="h-3.5 w-3.5" />
-                    <span className="max-w-24 truncate">{mode.label}</span>
+                    <span className="max-w-20 truncate">{mode.label}</span>
                     <ChevronDown className="h-3 w-3" />
                   </button>
                   {modeOpen ? (
@@ -536,7 +536,7 @@ export function Composer({
                     className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
                     <Cpu className="h-3.5 w-3.5" />
-                    <span className="max-w-44 truncate">
+                    <span className="max-w-36 truncate">
                       {model.providerLabel}/{model.modelLabel}
                     </span>
                     <ChevronDown className="h-3 w-3" />
