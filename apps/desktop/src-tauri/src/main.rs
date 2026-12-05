@@ -8,7 +8,6 @@ mod platform;
 mod provider_models;
 mod secrets;
 mod session_db;
-mod window_state;
 mod workspace;
 mod workspace_watch;
 
@@ -132,88 +131,19 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     Ok(())
 }
 
-fn window_state_path() -> Option<std::path::PathBuf> {
-    data_root()
-        .ok()
-        .map(|root| root.join("window-state.json"))
-}
-
-fn restore_window(app: &tauri::App) {
-    let Some(window) = app.get_webview_window("main") else {
-        return;
-    };
-    let Some(path) = window_state_path() else {
-        return;
-    };
-    let Some(state) = window_state::load(&path) else {
-        return;
-    };
-
-    let _ = window.set_size(tauri::PhysicalSize::new(state.width, state.height));
-    let on_screen = window
-        .available_monitors()
-        .map(|monitors| {
-            monitors.iter().any(|monitor| {
-                let position = monitor.position();
-                let size = monitor.size();
-                state.x >= position.x - 64
-                    && state.y >= position.y - 64
-                    && state.x < position.x + size.width as i32
-                    && state.y < position.y + size.height as i32
-            })
-        })
-        .unwrap_or(true);
-    if on_screen {
-        let _ = window.set_position(tauri::PhysicalPosition::new(state.x, state.y));
-    }
-    if state.maximized {
-        let _ = window.maximize();
-    }
-}
-
-fn persist_window(window: &tauri::WebviewWindow) {
-    let Some(path) = window_state_path() else {
-        return;
-    };
-    let Ok(size) = window.outer_size() else {
-        return;
-    };
-    let Ok(position) = window.outer_position() else {
-        return;
-    };
-    let _ = window_state::save(
-        &path,
-        window_state::WindowState {
-            x: position.x,
-            y: position.y,
-            width: size.width,
-            height: size.height,
-            maximized: window.is_maximized().unwrap_or(false),
-        },
-    );
-}
-
 fn main() {
     if !platform::ensure_single_instance() {
         return;
     }
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(pairing::PairingState::new())
         .manage(workspace_watch::WatchState::default())
         .setup(|app| {
             if let Err(message) = initialize_backend(app) {
                 platform::show_error_dialog("Zoder 启动失败", &message);
                 return Err(std::io::Error::other(message).into());
-            }
-            restore_window(app);
-            if let Some(window) = app.get_webview_window("main") {
-                let tracked = window.clone();
-                window.on_window_event(move |event| {
-                    if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
-                        persist_window(&tracked);
-                    }
-                });
             }
             Ok(())
         })
