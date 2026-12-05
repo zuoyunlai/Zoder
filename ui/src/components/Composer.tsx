@@ -440,7 +440,7 @@ export function Composer({
       >
         <div
           ref={menuRootRef}
-          className="relative rounded-2xl border border-border bg-card shadow-sm transition-colors focus-within:border-primary/40"
+          className="@container relative rounded-2xl border border-border bg-card shadow-sm transition-colors focus-within:border-primary/40"
         >
           {showMenu ? (
             <ul
@@ -698,7 +698,7 @@ export function Composer({
               }}
             />
 
-            <div className="flex min-w-[120px] flex-1 items-center gap-1">
+            <div className="flex min-w-[90px] flex-1 items-center gap-1">
               {chips}
             </div>
 
@@ -756,7 +756,7 @@ export function Composer({
                     className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
                     <Cpu className="h-3.5 w-3.5" />
-                    <span className="max-w-24 truncate min-[560px]:max-w-36">
+                    <span className="max-w-24 truncate @min-[560px]:max-w-36">
                       {model.providerLabel}/{model.modelLabel}
                     </span>
                     <ChevronDown className="h-3 w-3" />

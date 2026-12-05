@@ -842,7 +842,7 @@ export default function App() {
         onError={showToast}
       />
       {gitBranch ? (
-        <span className="hidden min-[560px]:flex">
+        <span className="hidden @min-[560px]:flex">
           <BranchChip
             workspace={workspace}
             branch={gitBranch}
@@ -855,7 +855,7 @@ export default function App() {
         </span>
       ) : null}
       {extensionEntries.length > 0 ? (
-        <span className="hidden min-[560px]:flex">
+        <span className="hidden @min-[560px]:flex">
           <ExtensionChip
             entries={extensionEntries}
             onToggle={toggleExtension}

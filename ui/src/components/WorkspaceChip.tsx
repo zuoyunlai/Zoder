@@ -150,7 +150,7 @@ export function WorkspaceChip({
         className="flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
       >
         <Folder className="h-3.5 w-3.5 shrink-0 text-primary" />
-        <span className="max-w-28 truncate min-[560px]:max-w-40">
+        <span className="max-w-28 truncate @min-[560px]:max-w-40">
           {workspace || t("未选择工作区")}
         </span>
       </button>
