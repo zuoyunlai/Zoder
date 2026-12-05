@@ -284,7 +284,7 @@ export function ChatPane({
           <button
             type="button"
             onClick={scrollToBottom}
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-border bg-card px-3 py-1 text-xs text-muted-foreground shadow-md hover:text-foreground"
+            className="absolute bottom-3 right-3 rounded-full border border-border bg-card px-3 py-1 text-xs text-muted-foreground shadow-md hover:text-foreground"
           >
             {t("回到底部")}
           </button>

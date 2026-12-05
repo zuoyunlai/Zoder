@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 const MAX_ENTRIES: usize = 500;
 const MAX_FILE_BYTES: u64 = 200 * 1024;
+const MAX_WRITE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_MENTION_RESULTS: usize = 300;
 const MAX_SEARCH_RESULTS: usize = 100;
@@ -320,10 +321,10 @@ fn write_text_file(root: &Path, relative: &str, content: &str) -> io::Result<()>
     if path.is_dir() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "目标是目录"));
     }
-    if content.len() as u64 > MAX_FILE_BYTES {
+    if content.len() as u64 > MAX_WRITE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "内容超过 200 KB",
+            "内容超过 8 MB",
         ));
     }
     std::fs::write(path, content)
@@ -541,8 +542,21 @@ mod tests {
     #[test]
     fn rejects_oversized_writes() {
         let root = temp_workspace();
-        let content = "x".repeat(300 * 1024);
+        let content = "x".repeat(9 * 1024 * 1024);
         assert!(write_text_file(&root, "big.txt", &content).is_err());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn writes_exports_larger_than_the_read_limit() {
+        let root = temp_workspace();
+        let content = "x".repeat(300 * 1024);
+        write_text_file(&root, "export.md", &content).unwrap();
+        assert_eq!(
+            fs::metadata(root.join("export.md")).unwrap().len(),
+            content.len() as u64
+        );
+        assert!(read_text_file(&root, "export.md").is_err());
         fs::remove_dir_all(root).ok();
     }
 

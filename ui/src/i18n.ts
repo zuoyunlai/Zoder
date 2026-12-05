@@ -144,6 +144,8 @@ const EN: Record<string, string> = {
   "关闭文件面板": "Close file panel",
   "搜索文件": "Search files",
   "在会话中查找": "Find in conversation",
+  "回复已完成": "Reply finished",
+  "会话出错，请查看窗口": "The session ran into an error. Check the window.",
   "没有结果": "No results",
   "第 {current} / {total} 个": "{current} / {total}",
   "上一个": "Previous",

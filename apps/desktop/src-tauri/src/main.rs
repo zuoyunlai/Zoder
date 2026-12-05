@@ -3,6 +3,7 @@
 mod bootstrap;
 mod goose;
 mod hooks_info;
+mod notify;
 mod pairing;
 mod platform;
 mod provider_models;
@@ -139,6 +140,7 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_notification::init())
         .manage(pairing::PairingState::new())
         .manage(workspace_watch::WatchState::default())
         .setup(|app| {
@@ -183,7 +185,8 @@ fn main() {
             workspace::search_workspace_entries,
             workspace::reveal_path,
             workspace_watch::watch_workspace,
-            workspace_watch::unwatch_workspace
+            workspace_watch::unwatch_workspace,
+            notify::notify_turn_done
         ])
         .build(tauri::generate_context!())
         .expect("error while building Zoder")

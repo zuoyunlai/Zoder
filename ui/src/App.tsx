@@ -370,6 +370,19 @@ export default function App() {
   );
   const currentTitle =
     currentSession?.title ?? (currentId ? t("新会话") : t("未选择会话"));
+
+  const previousStatus = useRef(status);
+  useEffect(() => {
+    const previous = previousStatus.current;
+    previousStatus.current = status;
+    if (previous !== "streaming") return;
+    if (status !== "ready" && status !== "error") return;
+    if (!isTauri() || document.hasFocus()) return;
+    void invoke("notify_turn_done", {
+      title: currentTitle,
+      body: status === "error" ? t("会话出错，请查看窗口") : t("回复已完成"),
+    }).catch(() => {});
+  }, [status, currentTitle, t]);
   const lastUserItem = [...items]
     .reverse()
     .find((item) => item.kind === "user");
