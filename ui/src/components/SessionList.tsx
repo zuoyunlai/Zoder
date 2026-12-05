@@ -539,7 +539,7 @@ export function SessionList({
                             <button
                               type="button"
                               onClick={() => onOpen(session)}
-                              className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left text-sm"
+                              className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left text-sm transition-[padding] group-hover:pr-16"
                             >
                               <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                               <span className="min-w-0 flex-1 truncate">
@@ -552,15 +552,15 @@ export function SessionList({
                               ) : null}
                               {isPinned ? (
                                 <Star
-                                  className="h-3 w-3 shrink-0 text-amber-500"
+                                  className="h-3 w-3 shrink-0 text-amber-500 transition-opacity group-hover:opacity-0"
                                   fill="currentColor"
                                 />
                               ) : null}
-                              <span className="shrink-0 text-xs text-muted-foreground">
+                              <span className="shrink-0 text-xs text-muted-foreground transition-opacity group-hover:opacity-0">
                                 {time}
                               </span>
                             </button>
-                            <span className="flex shrink-0 items-center gap-0.5 pr-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                            <span className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
                               <button
                                 type="button"
                                 aria-label={t("会话操作 {title}", { title })}
