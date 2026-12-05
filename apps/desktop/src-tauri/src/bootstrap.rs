@@ -34,3 +34,65 @@ pub fn has_provider_key(provider: String) -> bool {
 pub fn clear_provider_key(provider: String) -> Result<(), String> {
     secrets::clear_provider_key(&provider)
 }
+
+#[tauri::command]
+pub async fn restart_backend(state: State<'_, GooseState>) -> Result<(), String> {
+    let previous = {
+        let mut guard = state
+            .child
+            .lock()
+            .map_err(|_| "后端进程状态不可用".to_string())?;
+        guard.take()
+    };
+    if let Some(mut child) = previous {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    crate::platform::kill_stale_sidecar(&state.pid_file).map_err(|error| error.to_string())?;
+
+    let goose_bin = crate::goose::resolve_goose_binary();
+    let keys = crate::provider_models::all_env_keys();
+    let mut last_error = String::from("Zoder 后端未能重新启动");
+    for _ in 0..3 {
+        let mut child =
+            match crate::goose::spawn_goose(&state.home, state.port, &state.token, &keys) {
+                Ok(child) => child,
+                Err(error) => {
+                    last_error = format!("无法启动 Zoder 后端：{error}");
+                    continue;
+                }
+            };
+        if let Err(error) = crate::platform::record_sidecar_pid(&state.pid_file, &child, &goose_bin)
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            last_error = format!("无法记录 Zoder 后端进程：{error}");
+            continue;
+        }
+        if !crate::goose::wait_for_ready_sidecar(&mut child, state.port, std::time::Duration::from_secs(6))
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            last_error = format!("Zoder 后端未在端口 {} 上就绪", state.port);
+            continue;
+        }
+
+        let job = crate::platform::keep_sidecar_alive_with_app(&child);
+        let old_job = {
+            let mut guard = state
+                .job
+                .lock()
+                .map_err(|_| "后端进程状态不可用".to_string())?;
+            std::mem::replace(&mut *guard, job)
+        };
+        crate::platform::close_sidecar_job(old_job);
+        let mut guard = state
+            .child
+            .lock()
+            .map_err(|_| "后端进程状态不可用".to_string())?;
+        *guard = Some(child);
+        return Ok(());
+    }
+
+    Err(last_error)
+}

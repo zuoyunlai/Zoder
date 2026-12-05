@@ -121,8 +121,10 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         port,
         token,
         cwd,
+        home,
+        pid_file,
         child: Mutex::new(Some(child)),
-        job,
+        job: Mutex::new(job),
     });
 
     Ok(())
@@ -147,6 +149,7 @@ fn main() {
             bootstrap::set_provider_key,
             bootstrap::has_provider_key,
             bootstrap::clear_provider_key,
+            bootstrap::restart_backend,
             provider_models::list_model_providers,
             provider_models::save_model_provider,
             provider_models::delete_model_provider,

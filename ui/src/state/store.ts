@@ -218,6 +218,7 @@ function createState(
   }> = [];
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectAttempt = 0;
+  let backendRestartAttempted = false;
 
   const RECONNECT_DELAYS_MS = [1000, 3000, 6000, 12000, 20000];
 
@@ -227,6 +228,18 @@ function createState(
       reconnectTimer = null;
     }
     reconnectAttempt = 0;
+    backendRestartAttempted = false;
+  }
+
+  async function tryRestartBackend(): Promise<boolean> {
+    try {
+      const core = await import("@tauri-apps/api/core");
+      if (!core.isTauri()) return false;
+      await core.invoke("restart_backend");
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   function scheduleReconnect() {
@@ -258,6 +271,11 @@ function createState(
           set({ status: "ready", error: null });
         } catch {
           reconnectAttempt += 1;
+          if (!backendRestartAttempted && reconnectAttempt >= 2) {
+            backendRestartAttempted = true;
+            const restarted = await tryRestartBackend();
+            if (restarted) reconnectAttempt = 0;
+          }
           scheduleReconnect();
         }
       })();
@@ -359,6 +377,7 @@ function createState(
           }
           rejectClosed?.(new Error("连接已断开，请重连"));
           if (!connection) {
+            backendRestartAttempted = false;
             scheduleReconnect();
           }
         });

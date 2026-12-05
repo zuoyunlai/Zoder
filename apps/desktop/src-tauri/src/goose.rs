@@ -13,10 +13,11 @@ pub struct GooseState {
     pub port: u16,
     pub token: String,
     pub cwd: String,
+    pub home: PathBuf,
+    pub pid_file: PathBuf,
     pub child: Mutex<Option<Child>>,
     /// Keeps the Job Object handle alive so the sidecar dies with the app.
-    #[allow(dead_code)]
-    pub job: Option<usize>,
+    pub job: Mutex<Option<usize>>,
 }
 
 pub fn allocate_port() -> io::Result<u16> {

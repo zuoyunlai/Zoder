@@ -191,6 +191,12 @@ mod windows {
 
         Some(job as usize)
     }
+
+    pub fn close_sidecar_job(job: Option<usize>) {
+        if let Some(job) = job {
+            unsafe { CloseHandle(job as HANDLE) };
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -240,6 +246,8 @@ mod fallback {
     pub fn keep_sidecar_alive_with_app(_child: &Child) -> Option<usize> {
         None
     }
+
+    pub fn close_sidecar_job(_job: Option<usize>) {}
 }
 
 #[cfg(windows)]
