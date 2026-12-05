@@ -63,6 +63,7 @@ export interface AppState {
   archiveSession(id: string): Promise<void>;
   unarchiveSession(id: string): Promise<void>;
   exportSession(id: string, format: "markdown" | "json"): Promise<string>;
+  searchSessions(query: string): Promise<SessionInfo[]>;
   listSchedules(): Promise<ScheduledJob[]>;
   createSchedule(input: CreateScheduleInput): Promise<void>;
   updateSchedule(id: string, cron: string): Promise<void>;
@@ -490,6 +491,19 @@ function createState(
         set({ error: errorMessage(error) });
         throw error;
       }
+    },
+
+    async searchSessions(query) {
+      const conn = await ensureConnection();
+      if (conn.searchSessions) {
+        const result = (await conn.searchSessions(query)) as ListSessionsResponse;
+        return result.sessions ?? [];
+      }
+      const keyword = query.trim().toLowerCase();
+      if (!keyword) return get().sessions;
+      return get().sessions.filter((session) =>
+        (session.title ?? session.sessionId).toLowerCase().includes(keyword),
+      );
     },
 
     async listSchedules() {

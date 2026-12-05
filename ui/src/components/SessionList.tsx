@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import {
   Archive,
@@ -31,6 +31,7 @@ export interface SessionListProps {
   onArchive: (session: SessionInfo) => void;
   onUnarchive: (session: SessionInfo) => void;
   onNewProject: () => void;
+  onSearchSessions?: (query: string) => Promise<SessionInfo[]>;
   canCreateProject?: boolean;
 }
 
@@ -73,20 +74,49 @@ export function SessionList({
   onArchive,
   onUnarchive,
   onNewProject,
+  onSearchSessions,
   canCreateProject = true,
 }: SessionListProps) {
   const t = useT();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [remote, setRemote] = useState<{
+    query: string;
+    sessions: SessionInfo[];
+  } | null>(null);
   const normalizedActive = normalizeWorkspacePath(activePath);
   const query = search.trim().toLowerCase();
   const matches = (text: string) => text.toLowerCase().includes(query);
-  const activeSessions = sessions.filter((session) => !isArchived(session));
-  const archivedSessions = sessions.filter(
+
+  useEffect(() => {
+    if (!query || !onSearchSessions) {
+      setRemote(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      onSearchSessions(query)
+        .then((result) => {
+          if (!cancelled) setRemote({ query, sessions: result });
+        })
+        .catch(() => {
+          if (!cancelled) setRemote(null);
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [query, onSearchSessions]);
+
+  const usingRemote = Boolean(query) && remote?.query === query;
+  const sourceSessions = usingRemote && remote ? remote.sessions : sessions;
+  const activeSessions = sourceSessions.filter((session) => !isArchived(session));
+  const archivedSessions = sourceSessions.filter(
     (session) =>
       isArchived(session) &&
-      (!query || matches(session.title ?? session.sessionId)),
+      (!query || usingRemote || matches(session.title ?? session.sessionId)),
   );
 
   const groups: SessionGroup[] = projects.map((project) => {
@@ -95,7 +125,8 @@ export function SessionList({
     const projectSessions = activeSessions.filter(
       (session) =>
         normalizeWorkspacePath(session.cwd) === path &&
-        (projectMatches ||
+        (usingRemote ||
+          projectMatches ||
           !query ||
           matches(session.title ?? session.sessionId)),
     );
@@ -115,7 +146,8 @@ export function SessionList({
   for (const session of activeSessions) {
     const path = normalizeWorkspacePath(session.cwd);
     if (byPath.has(path)) continue;
-    if (query && !matches(session.title ?? session.sessionId)) continue;
+    if (query && !usingRemote && !matches(session.title ?? session.sessionId))
+      continue;
     let group = byPath.get(path);
     if (!group) {
       group = {

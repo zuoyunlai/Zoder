@@ -34,6 +34,7 @@ export interface AcpConnection {
   initialize(): Promise<unknown>;
   listSessions(cwd: string): Promise<unknown>;
   listAllSessions?: () => Promise<unknown>;
+  searchSessions?: (query: string) => Promise<unknown>;
   newSession(
     cwd: string,
     mcpServers?: McpServer[],
@@ -192,6 +193,8 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       }),
     listSessions: (cwd) => conn.listSessions({ cwd }),
     listAllSessions: () => conn.listSessions({}),
+    searchSessions: (query) =>
+      conn.listSessions({ _meta: { query } }),
     newSession: (cwd, mcpServers = [], recipeId) =>
       conn.newSession({
         cwd,

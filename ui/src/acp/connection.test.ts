@@ -383,6 +383,24 @@ describe("connectAcp", () => {
     ]);
   });
 
+  it("searches sessions through the list meta query", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.searchSessions?.("部署");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe("session/list");
+    expect(frame.params).toEqual({ _meta: { query: "部署" } });
+
+    socket.respond(frame, {
+      sessions: [{ sessionId: "s1", cwd: "C:\\work", title: "部署记录" }],
+    });
+    await expect(pending).resolves.toMatchObject({
+      sessions: [expect.objectContaining({ sessionId: "s1" })],
+    });
+  });
+
   it("starts a session from a recipe id", async () => {
     const { connection, socket } = await connect();
 

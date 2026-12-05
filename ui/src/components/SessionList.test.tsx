@@ -134,6 +134,19 @@ describe("SessionList", () => {
     expect(onUnarchive).toHaveBeenCalledWith(archived);
   });
 
+  it("uses backend results when the search matches message content", async () => {
+    const onSearchSessions = vi.fn().mockResolvedValue([sessions[2]]);
+    renderList({ onSearchSessions });
+
+    fireEvent.change(screen.getByLabelText("搜索会话"), {
+      target: { value: "needle" },
+    });
+
+    expect(await screen.findByText("Extra")).toBeInTheDocument();
+    expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
+    expect(onSearchSessions).toHaveBeenCalledWith("needle");
+  });
+
   it("shows an empty state without projects", () => {
     renderList({ projects: [], sessions: [] });
     expect(screen.getByText(/还没有项目/)).toBeInTheDocument();

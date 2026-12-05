@@ -152,6 +152,7 @@ export default function App() {
   const archiveSession = useAppStore((state) => state.archiveSession);
   const unarchiveSession = useAppStore((state) => state.unarchiveSession);
   const exportSession = useAppStore((state) => state.exportSession);
+  const searchSessions = useAppStore((state) => state.searchSessions);
   const setWorkspace = useAppStore((state) => state.setWorkspace);
   const send = useAppStore((state) => state.send);
   const cancel = useAppStore((state) => state.cancel);
@@ -421,6 +422,7 @@ export default function App() {
         onArchive={(session) => void archiveSession(session.sessionId)}
         onUnarchive={(session) => void unarchiveSession(session.sessionId)}
         onNewProject={() => setNewProjectOpen(true)}
+        onSearchSessions={(query) => searchSessions(query)}
         canCreateProject={isTauri()}
       />
       {isTauri() ? (
