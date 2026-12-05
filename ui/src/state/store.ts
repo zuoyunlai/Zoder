@@ -27,6 +27,7 @@ import type {
 import type { RecipeDefinition, RecipeEntry } from "../recipes";
 import type { ExtensionList, GooseExtension } from "../extensions";
 import type { SkillEntry, SkillInput } from "../skills";
+import type { GooseApp } from "../apps";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
@@ -84,6 +85,10 @@ export interface AppState {
     input: Omit<SkillInput, "global">,
   ): Promise<void>;
   deleteSkill(entry: SkillEntry): Promise<void>;
+  listApps(): Promise<GooseApp[]>;
+  importApp(html: string): Promise<string>;
+  exportApp(name: string): Promise<string>;
+  deleteApp(name: string): Promise<void>;
   setWorkspace(path: string): Promise<void>;
   send(text: string): Promise<void>;
   cancel(): Promise<void>;
@@ -643,6 +648,39 @@ function createState(
         throw new Error("当前后端不支持技能");
       }
       await conn.deleteSkill(entry);
+    },
+
+    async listApps() {
+      const conn = await ensureConnection();
+      if (!conn.listApps) {
+        throw new Error("当前后端不支持应用");
+      }
+      return conn.listApps();
+    },
+
+    async importApp(html) {
+      const conn = await ensureConnection();
+      if (!conn.importApp) {
+        throw new Error("当前后端不支持应用");
+      }
+      const result = await conn.importApp(html);
+      return result.name;
+    },
+
+    async exportApp(name) {
+      const conn = await ensureConnection();
+      if (!conn.exportApp) {
+        throw new Error("当前后端不支持应用");
+      }
+      return conn.exportApp(name);
+    },
+
+    async deleteApp(name) {
+      const conn = await ensureConnection();
+      if (!conn.deleteApp) {
+        throw new Error("当前后端不支持应用");
+      }
+      await conn.deleteApp(name);
     },
 
     async openSession(id: string) {

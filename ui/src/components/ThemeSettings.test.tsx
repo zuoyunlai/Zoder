@@ -19,7 +19,7 @@ describe("ThemeSettings", () => {
     fireEvent.change(screen.getByLabelText("主题 JSON"), {
       target: { value: JSON.stringify({ cssVars: {}, css: "body{}" }) },
     });
-    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    fireEvent.click(screen.getByRole("button", { name: "应用主题" }));
 
     expect(
       document.documentElement.style.getPropertyValue("--primary"),
@@ -38,7 +38,7 @@ describe("ThemeSettings", () => {
         }),
       },
     });
-    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    fireEvent.click(screen.getByRole("button", { name: "应用主题" }));
 
     expect(
       document.documentElement.style.getPropertyValue("--primary"),
@@ -68,7 +68,7 @@ describe("ThemeSettings", () => {
         }),
       },
     });
-    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    fireEvent.click(screen.getByRole("button", { name: "应用主题" }));
 
     expect(
       document.documentElement.style.getPropertyValue("--primary"),

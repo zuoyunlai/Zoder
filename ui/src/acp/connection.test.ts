@@ -339,6 +339,28 @@ describe("connectAcp", () => {
     await expect(decoded).resolves.toMatchObject({ title: "linked" });
   });
 
+  it("imports and exports goose apps", async () => {
+    const { connection, socket } = await connect();
+
+    const imported = connection.importApp?.("<html>app</html>");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const importFrame = socket.lastFrame();
+
+    expect(importFrame.method).toBe("_goose/unstable/apps/import");
+    expect(importFrame.params).toEqual({ html: "<html>app</html>" });
+    socket.respond(importFrame, { name: "Notes", message: "ok" });
+    await expect(imported).resolves.toEqual({ name: "Notes", message: "ok" });
+
+    const exported = connection.exportApp?.("Notes");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const exportFrame = socket.lastFrame();
+
+    expect(exportFrame.method).toBe("_goose/unstable/apps/export");
+    expect(exportFrame.params).toEqual({ name: "Notes" });
+    socket.respond(exportFrame, { html: "<html>exported</html>" });
+    await expect(exported).resolves.toBe("<html>exported</html>");
+  });
+
   it("starts a session from a recipe id", async () => {
     const { connection, socket } = await connect();
 

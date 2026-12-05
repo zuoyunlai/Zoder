@@ -1,0 +1,133 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+
+const { storeState, invokeMock } = vi.hoisted(() => ({
+  storeState: {
+    listApps: vi.fn(),
+    importApp: vi.fn(),
+    exportApp: vi.fn(),
+    deleteApp: vi.fn(),
+    workspace: "G:\\work",
+  },
+  invokeMock: vi.fn(),
+}));
+
+vi.mock("../../state/store", () => ({
+  useAppStore: (selector: (state: typeof storeState) => unknown) =>
+    selector(storeState),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => true,
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+
+import { AppSettings } from "./AppSettings";
+
+const clock = {
+  uri: "ui://apps/clock",
+  name: "Clock",
+  description: "A simple clock",
+  deletable: false,
+};
+
+const notes = {
+  uri: "ui://apps/notes",
+  name: "Notes",
+  description: "Quick notes",
+  deletable: true,
+};
+
+describe("AppSettings", () => {
+  beforeEach(() => {
+    for (const fn of [storeState.listApps, storeState.importApp, storeState.exportApp, storeState.deleteApp, invokeMock]) {
+      fn.mockReset();
+    }
+    storeState.listApps.mockResolvedValue([clock, notes]);
+    storeState.importApp.mockResolvedValue("Notes");
+    storeState.exportApp.mockResolvedValue("<html>app</html>");
+    storeState.deleteApp.mockResolvedValue(undefined);
+    invokeMock.mockResolvedValue(undefined);
+  });
+
+  afterEach(cleanup);
+
+  it("lists apps and only offers delete for deletable ones", async () => {
+    render(<AppSettings />);
+
+    expect(await screen.findByText("Clock")).toBeInTheDocument();
+    expect(screen.getByText("Notes")).toBeInTheDocument();
+    expect(screen.getByText("可删除")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "删除 Clock" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "删除 Notes" }),
+    ).toBeInTheDocument();
+  });
+
+  it("imports app HTML", async () => {
+    render(<AppSettings />);
+    await screen.findByText("Clock");
+
+    fireEvent.click(screen.getByRole("button", { name: "导入应用" }));
+    fireEvent.change(screen.getByLabelText("应用 HTML"), {
+      target: { value: "<html>new app</html>" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "导入" }));
+
+    await waitFor(() =>
+      expect(storeState.importApp).toHaveBeenCalledWith(
+        "<html>new app</html>",
+      ),
+    );
+    expect(await screen.findByText("已导入应用“Notes”")).toBeInTheDocument();
+  });
+
+  it("exports an app to the workspace", async () => {
+    render(<AppSettings />);
+    await screen.findByText("Clock");
+
+    fireEvent.click(screen.getByRole("button", { name: "导出 Clock" }));
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("write_workspace_file", {
+        workspace: "G:\\work",
+        relative: "Clock.html",
+        content: "<html>app</html>",
+      }),
+    );
+    expect(await screen.findByText("已导出到 Clock.html")).toBeInTheDocument();
+  });
+
+  it("previews an app in a sandboxed frame", async () => {
+    render(<AppSettings />);
+    await screen.findByText("Clock");
+
+    fireEvent.click(screen.getByRole("button", { name: "预览 Clock" }));
+
+    const frame = await screen.findByTitle("Clock");
+    expect(frame.tagName).toBe("IFRAME");
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.getAttribute("srcdoc")).toBe("<html>app</html>");
+  });
+
+  it("deletes a deletable app after confirmation", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<AppSettings />);
+    await screen.findByText("Notes");
+
+    fireEvent.click(screen.getByRole("button", { name: "删除 Notes" }));
+
+    await waitFor(() =>
+      expect(storeState.deleteApp).toHaveBeenCalledWith("Notes"),
+    );
+    confirm.mockRestore();
+  });
+});

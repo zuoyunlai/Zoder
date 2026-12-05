@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { BookOpen, CalendarClock, Cpu, GraduationCap, Info, Languages, Palette, Puzzle, Server, Smartphone, Webhook, X } from "lucide-react";
+import { BookOpen, CalendarClock, Cpu, GraduationCap, Info, Languages, LayoutGrid, Palette, Puzzle, Server, Smartphone, Webhook, X } from "lucide-react";
 import { useT } from "../i18n";
+import { AppSettings } from "./settings/AppSettings";
 import { ExtensionSettings } from "./settings/ExtensionSettings";
 import { GeneralSettings } from "./settings/GeneralSettings";
 import { HooksSettings } from "./settings/HooksSettings";
@@ -18,7 +19,7 @@ export interface SettingsDialogProps {
   onStartRecipe?: (recipeId: string) => void;
 }
 
-type Section = "general" | "models" | "schedules" | "recipes" | "skills" | "extensions" | "mcp" | "hooks" | "theme" | "pairing" | "about";
+type Section = "general" | "models" | "schedules" | "recipes" | "skills" | "extensions" | "mcp" | "hooks" | "apps" | "theme" | "pairing" | "about";
 
 const SECTIONS = [
   { id: "general", label: "通用", icon: Languages },
@@ -29,6 +30,7 @@ const SECTIONS = [
   { id: "extensions", label: "扩展", icon: Puzzle },
   { id: "mcp", label: "MCP 服务器", icon: Server },
   { id: "hooks", label: "Hooks", icon: Webhook },
+  { id: "apps", label: "应用", icon: LayoutGrid },
   { id: "theme", label: "主题", icon: Palette },
   { id: "pairing", label: "远程配对", icon: Smartphone },
   { id: "about", label: "关于", icon: Info },
@@ -109,6 +111,7 @@ export function SettingsDialog({
             ) : null}
             {section === "skills" ? <SkillSettings /> : null}
             {section === "extensions" ? <ExtensionSettings /> : null}
+            {section === "apps" ? <AppSettings /> : null}
             {section === "mcp" ? <McpSettings /> : null}
             {section === "hooks" ? <HooksSettings /> : null}
             {section === "theme" ? <ThemeSettings /> : null}

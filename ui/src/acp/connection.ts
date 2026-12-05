@@ -20,6 +20,7 @@ import {
 } from "../recipes";
 import type { ExtensionList, GooseExtension } from "../extensions";
 import type { SkillEntry, SkillInput } from "../skills";
+import type { GooseApp } from "../apps";
 
 export interface ConnectOptions {
   acpUrl: string;
@@ -87,6 +88,10 @@ export interface AcpConnection {
     input: Omit<SkillInput, "global">,
   ) => Promise<SkillEntry>;
   deleteSkill?: (entry: SkillEntry) => Promise<unknown>;
+  listApps?: () => Promise<GooseApp[]>;
+  importApp?: (html: string) => Promise<{ name: string; message: string }>;
+  exportApp?: (name: string) => Promise<string>;
+  deleteApp?: (name: string) => Promise<{ name: string; message: string }>;
   onSessionUpdate(handler: (notification: SessionNotification) => void): void;
   onCustomNotification?(handler: (params: unknown) => void): void;
   onPermissionRequest(handler: (request: unknown) => Promise<unknown>): void;
@@ -351,6 +356,30 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         type: "skill",
         path: entry.path,
       }),
+    listApps: async () => {
+      const response = await conn.request<
+        { apps: GooseApp[] },
+        Record<string, unknown>
+      >("_goose/unstable/apps/list", {});
+      return response.apps;
+    },
+    importApp: (html) =>
+      conn.request<
+        { name: string; message: string },
+        Record<string, unknown>
+      >("_goose/unstable/apps/import", { html }),
+    exportApp: async (name) => {
+      const response = await conn.request<
+        { html: string },
+        Record<string, unknown>
+      >("_goose/unstable/apps/export", { name });
+      return response.html;
+    },
+    deleteApp: (name) =>
+      conn.request<
+        { name: string; message: string },
+        Record<string, unknown>
+      >("_goose/unstable/apps/delete", { name }),
     onSessionUpdate: (handler) => {
       updateHandler = handler;
     },

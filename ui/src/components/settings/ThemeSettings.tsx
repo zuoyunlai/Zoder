@@ -115,7 +115,7 @@ export function ThemeSettings() {
           onClick={apply}
           className="rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground"
         >
-          {t("应用")}
+          {t("应用主题")}
         </button>
       </div>
 
