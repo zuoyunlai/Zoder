@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { CalendarClock, History, Pause, Play, Plus, Trash2 } from "lucide-react";
+import { CalendarClock, History, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
 import { errorMessage } from "../../errors";
-import type { ScheduledJob } from "../../schedules";
+import { scheduleNameError, type ScheduledJob } from "../../schedules";
 
 const CRON_PRESETS = [
   { label: "每小时", cron: "0 * * * *" },
@@ -42,6 +42,7 @@ export function ScheduleSettings({
   const t = useT();
   const listSchedules = useAppStore((state) => state.listSchedules);
   const createSchedule = useAppStore((state) => state.createSchedule);
+  const updateSchedule = useAppStore((state) => state.updateSchedule);
   const deleteSchedule = useAppStore((state) => state.deleteSchedule);
   const pauseSchedule = useAppStore((state) => state.pauseSchedule);
   const unpauseSchedule = useAppStore((state) => state.unpauseSchedule);
@@ -61,6 +62,10 @@ export function ScheduleSettings({
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [saving, setSaving] = useState(false);
   const [runId, setRunId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ id: string; cron: string } | null>(
+    null,
+  );
+  const [savingCron, setSavingCron] = useState(false);
 
   async function refresh() {
     setLoading(true);
@@ -86,6 +91,11 @@ export function ScheduleSettings({
       setError(t("任务名称、提示词和执行频率不能为空"));
       return;
     }
+    const nameIssue = scheduleNameError(id);
+    if (nameIssue) {
+      setError(t(nameIssue));
+      return;
+    }
     setSaving(true);
     setError(null);
     setMessage(null);
@@ -98,6 +108,28 @@ export function ScheduleSettings({
       setError(errorMessage(createError));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function saveCron(job: ScheduledJob) {
+    if (editing?.id !== job.id) return;
+    const cron = editing.cron.trim();
+    if (!cron) {
+      setError(t("执行频率不能为空"));
+      return;
+    }
+    setSavingCron(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await updateSchedule(job.id, cron);
+      setEditing(null);
+      setMessage(t("已更新定时任务“{name}”的执行频率", { name: job.id }));
+      await refresh();
+    } catch (updateError) {
+      setError(errorMessage(updateError));
+    } finally {
+      setSavingCron(false);
     }
   }
 
@@ -281,6 +313,22 @@ export function ScheduleSettings({
                 <span className="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
+                    aria-label={t("修改频率 {name}", { name: job.id })}
+                    title={t("修改频率")}
+                    onClick={() =>
+                      setEditing((previous) =>
+                        previous?.id === job.id
+                          ? null
+                          : { id: job.id, cron: job.cron },
+                      )
+                    }
+                    className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs"
+                  >
+                    <Pencil className="h-3 w-3" />
+                    {t("修改频率")}
+                  </button>
+                  <button
+                    type="button"
                     aria-label={t("立即运行 {name}", { name: job.id })}
                     title={t("立即运行")}
                     onClick={() => void runNow(job)}
@@ -318,6 +366,57 @@ export function ScheduleSettings({
                   </button>
                 </span>
               </div>
+              {editing?.id === job.id ? (
+                <div className="mt-2 space-y-2 rounded-md border border-border p-2">
+                  <input
+                    aria-label={t("新的 CRON 表达式")}
+                    value={editing.cron}
+                    onChange={(event) =>
+                      setEditing((previous) =>
+                        previous
+                          ? { ...previous, cron: event.target.value }
+                          : previous,
+                      )
+                    }
+                    className="w-full rounded-md border border-input bg-background p-2 font-mono text-sm"
+                  />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {CRON_PRESETS.map((preset) => (
+                      <button
+                        key={preset.cron}
+                        type="button"
+                        onClick={() =>
+                          setEditing((previous) =>
+                            previous
+                              ? { ...previous, cron: preset.cron }
+                              : previous,
+                          )
+                        }
+                        className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+                      >
+                        {t(preset.label)}
+                      </button>
+                    ))}
+                    <span className="flex-1" />
+                    <button
+                      type="button"
+                      aria-label={t("保存频率 {name}", { name: job.id })}
+                      onClick={() => void saveCron(job)}
+                      disabled={savingCron}
+                      className="rounded-md bg-primary px-2 py-1 text-xs text-primary-foreground disabled:opacity-50"
+                    >
+                      {t("保存")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditing(null)}
+                      className="rounded-md border border-border px-2 py-1 text-xs"
+                    >
+                      {t("取消")}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
               <p className="mt-1 text-xs text-muted-foreground">
                 {t("上次运行：{time}", {
                   time: formatTime(job.lastRun, t("从未运行")),

@@ -1,17 +1,40 @@
-Allow non-ASCII (for example Chinese) names for scheduled jobs.
+Allow any file-name-safe characters (including non-ASCII) in scheduled job names.
 
-The ACP schedule name is used directly as the recipe file name; restricting
-it to ASCII rejected perfectly valid names from Chinese-first clients.
+The ACP schedule name is used directly as the recipe file name. Restricting
+it to ASCII alphanumerics rejected valid names from Chinese-first clients, so
+only characters that cannot appear in a Windows file name are rejected now,
+along with reserved device names and names ending in a dot or space.
 
 diff --git a/crates/goose/src/acp/server/schedule.rs b/crates/goose/src/acp/server/schedule.rs
+index 1d54209..0915436 100644
 --- a/crates/goose/src/acp/server/schedule.rs
 +++ b/crates/goose/src/acp/server/schedule.rs
-@@ -17,7 +17,7 @@ fn validate_schedule_id(id: &str) -> Result<(), agent_client_protocol::Error> {
+@@ -14,15 +14,26 @@ use crate::scheduler::{ScheduledJob, SchedulerError, ValidatedScheduleRecipe};
+ use crate::scheduler_trait::SchedulerTrait;
+ use std::sync::Arc;
+ 
++const INVALID_NAME_CHARS: [char; 9] = ['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
++
++const RESERVED_NAMES: [&str; 22] = [
++    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
++    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
++];
++
+ fn validate_schedule_id(id: &str) -> Result<(), agent_client_protocol::Error> {
++    let reserved = RESERVED_NAMES.iter().any(|name| id.eq_ignore_ascii_case(name));
      let is_valid = !id.is_empty()
++        && !reserved
++        && !id.ends_with('.')
++        && !id.ends_with(' ')
          && id
              .chars()
 -            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ' ');
-+            .all(|c| c.is_alphanumeric() || c == '-' || c == '_' || c == ' ');
-
++            .all(|c| !c.is_control() && !INVALID_NAME_CHARS.contains(&c));
+ 
      if !is_valid {
          return Err(agent_client_protocol::Error::invalid_params().data(
+-            "Schedule name must use only alphanumeric characters, hyphens, underscores, or spaces",
++            r#"Schedule name must not be empty, cannot end with a dot or space, and cannot contain < > : " / \ | ? * or control characters; Windows reserved names such as CON are not allowed"#,
+         ));
+     }
+ 

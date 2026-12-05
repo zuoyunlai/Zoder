@@ -305,6 +305,20 @@ const EN: Record<string, string> = {
   "任务名称、提示词和执行频率不能为空":
     "Task name, prompt, and schedule are required",
   "已创建定时任务“{name}”": "Created scheduled task \"{name}\"",
+  "任务名称不能为空": "Task name is required",
+  '任务名称不能包含 < > : " / \\ | ? * 或控制字符':
+    'Task name cannot contain < > : " / \\ | ? * or control characters',
+  "任务名称不能以句点或空格结尾":
+    "Task name cannot end with a dot or space",
+  "任务名称不能使用 CON、PRN、AUX、NUL、COM1–COM9、LPT1–LPT9 等保留名称":
+    "Task name cannot use reserved names such as CON, PRN, AUX, NUL, COM1-COM9, or LPT1-LPT9",
+  "修改频率": "Change schedule",
+  "修改频率 {name}": "Change schedule for {name}",
+  "新的 CRON 表达式": "New CRON expression",
+  "保存频率 {name}": "Save schedule for {name}",
+  "已更新定时任务“{name}”的执行频率":
+    "Updated the schedule for \"{name}\"",
+  "执行频率不能为空": "Schedule is required",
   "删除定时任务“{name}”？": "Delete scheduled task \"{name}\"?",
   "已删除定时任务“{name}”": "Deleted scheduled task \"{name}\"",
   "“{name}”本次运行已取消": "\"{name}\" run cancelled",

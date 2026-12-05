@@ -16,7 +16,7 @@
 | 0008 | 客户端断线时保留待审批请求，重连后重放 |
 | 0009 | 加载 Claude Code `settings.json` 的 command hooks |
 | 0010 | 配置保存遇到跨设备 rename 失败时回退为复制 |
-| 0011 | 允许定时任务使用中文等非 ASCII 名称 |
+| 0011 | 放宽定时任务名称校验，支持中文等文件名合法字符 |
 | 0012 | 扩展列表同时返回未配置的官方可用扩展 |
 | 0013 | `mcp_tool` hooks 通过会话服务调用 MCP 工具，覆盖生命周期事件 |
 | 0014 | `prompt` hooks 使用会话 provider 执行模型判定 |
@@ -220,9 +220,13 @@ JSON 交给会话当前 provider/模型判定，模型输出按 command stdout �
 
 ## 0011 定时任务中文名称
 
-`0011-schedule-unicode-names.patch` 把定时任务的名称校验从
-`is_ascii_alphanumeric` 放宽到 Unicode 的 `is_alphanumeric`，允许中文等非 ASCII
-名称。名称会直接用作调度 recipe 的文件名，仍只允许字母、数字、空格、`-` 和 `_`。
+`0011-schedule-unicode-names.patch` 放宽定时任务的名称校验：名称会直接用作调度
+recipe 的文件名，因此只拒绝文件名非法字符（`< > : " / \ | ? *` 与控制字符）、
+Windows 保留设备名（`CON`、`PRN`、`AUX`、`NUL`、`COM1`–`COM9`、`LPT1`–`LPT9`）
+以及以句点或空格结尾的名称；中文、全角标点等均可使用。
+
+已验证：用 ACP 请求创建「每日巡检」「巡检（每日）」均成功；「a/b」「CON」
+「巡检.」被拒绝并返回 `Invalid params`。
 
 ## 0010 配置保存回退
 

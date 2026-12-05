@@ -11,6 +11,7 @@ const { storeState } = vi.hoisted(() => ({
   storeState: {
     listSchedules: vi.fn(),
     createSchedule: vi.fn(),
+    updateSchedule: vi.fn(),
     deleteSchedule: vi.fn(),
     pauseSchedule: vi.fn(),
     unpauseSchedule: vi.fn(),
@@ -42,6 +43,7 @@ describe("ScheduleSettings", () => {
     }
     storeState.listSchedules.mockResolvedValue([job]);
     storeState.createSchedule.mockResolvedValue(undefined);
+    storeState.updateSchedule.mockResolvedValue(undefined);
     storeState.deleteSchedule.mockResolvedValue(undefined);
     storeState.pauseSchedule.mockResolvedValue(undefined);
     storeState.unpauseSchedule.mockResolvedValue(undefined);
@@ -82,6 +84,47 @@ describe("ScheduleSettings", () => {
       }),
     );
     expect(await screen.findByText("已创建定时任务“夜间构建”")).toBeInTheDocument();
+  });
+
+  it("rejects invalid names before calling the backend", async () => {
+    render(<ScheduleSettings />);
+    await screen.findByText("每日代码巡检");
+
+    fireEvent.change(screen.getByLabelText("任务名称"), {
+      target: { value: "a/b" },
+    });
+    fireEvent.change(screen.getByLabelText("任务提示词"), {
+      target: { value: "检查构建" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "创建定时任务" }));
+
+    expect(await screen.findByText(/不能包含/)).toBeInTheDocument();
+    expect(storeState.createSchedule).not.toHaveBeenCalled();
+  });
+
+  it("updates a job's cron expression", async () => {
+    render(<ScheduleSettings />);
+    await screen.findByText("每日代码巡检");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "修改频率 每日代码巡检" }),
+    );
+    fireEvent.change(screen.getByLabelText("新的 CRON 表达式"), {
+      target: { value: "0 22 * * *" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "保存频率 每日代码巡检" }),
+    );
+
+    await waitFor(() =>
+      expect(storeState.updateSchedule).toHaveBeenCalledWith(
+        "每日代码巡检",
+        "0 22 * * *",
+      ),
+    );
+    expect(
+      await screen.findByText("已更新定时任务“每日代码巡检”的执行频率"),
+    ).toBeInTheDocument();
   });
 
   it("pauses and resumes a job", async () => {
