@@ -271,7 +271,7 @@ function createState(
           set({ status: "ready", error: null });
         } catch {
           reconnectAttempt += 1;
-          if (!backendRestartAttempted && reconnectAttempt >= 2) {
+          if (!backendRestartAttempted && reconnectAttempt >= 1) {
             backendRestartAttempted = true;
             const restarted = await tryRestartBackend();
             if (restarted) reconnectAttempt = 0;
