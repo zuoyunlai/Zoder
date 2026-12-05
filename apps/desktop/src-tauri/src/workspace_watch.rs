@@ -18,11 +18,14 @@ impl WatchState {
     }
 }
 
-fn watch(root: PathBuf, on_change: impl Fn() + Send + 'static) -> Arc<AtomicBool> {
+fn watch(
+    root: PathBuf,
+    on_change: impl Fn() + Send + 'static,
+) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
     let stop = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&stop);
-    std::thread::spawn(move || run_watch(root, flag, on_change));
-    stop
+    let handle = std::thread::spawn(move || run_watch(root, flag, on_change));
+    (stop, handle)
 }
 
 #[tauri::command]
@@ -38,7 +41,7 @@ pub fn watch_workspace(
         return Err("工作区不是目录".into());
     }
     state.stop_current();
-    let flag = watch(root, move || {
+    let (flag, _handle) = watch(root, move || {
         let _ = app.emit("workspace-changed", ());
     });
     if let Ok(mut guard) = state.stop.lock() {
@@ -63,10 +66,10 @@ fn run_watch(root: PathBuf, stop: Arc<AtomicBool>, on_change: impl Fn() + Send +
         WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY,
-        FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
-        FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        OPEN_EXISTING,
+        CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
+        FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
+        FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
     use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
@@ -83,7 +86,7 @@ fn run_watch(root: PathBuf, stop: Arc<AtomicBool>, on_change: impl Fn() + Send +
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             std::ptr::null(),
             OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
             std::ptr::null_mut(),
         )
     };
@@ -194,7 +197,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
 
         let (tx, rx) = mpsc::channel();
-        let stop = watch(root.clone(), move || {
+        let (stop, _handle) = watch(root.clone(), move || {
             let _ = tx.send(());
         });
 
@@ -210,6 +213,35 @@ mod tests {
 
         stop.store(true, Ordering::Relaxed);
         assert_eq!(hits, 1);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn stops_while_the_workspace_is_idle() {
+        let root = std::env::temp_dir().join(format!(
+            "zoder-watch-stop-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+
+        let (stop, handle) = watch(root.clone(), || {});
+        std::thread::sleep(Duration::from_millis(300));
+        stop.store(true, Ordering::Relaxed);
+
+        let (exited, done) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = handle.join();
+            let _ = exited.send(());
+        });
+        assert!(
+            done.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "watcher did not stop within 5s while idle"
+        );
+
         fs::remove_dir_all(root).ok();
     }
 }
