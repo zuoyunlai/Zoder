@@ -69,7 +69,7 @@ describe("SkillSettings", () => {
     expect(await screen.findByText("代码审查")).toBeInTheDocument();
     expect(screen.getByText("项目约定")).toBeInTheDocument();
     expect(screen.getByText("全局")).toBeInTheDocument();
-    expect(screen.getByText("项目")).toBeInTheDocument();
+    expect(screen.getByText("工作区")).toBeInTheDocument();
     expect(screen.getByText("只读")).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "删除 项目约定" }),

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import {
@@ -37,7 +37,12 @@ import {
 } from "./projects";
 import { applyThemeMode, loadThemeMode } from "./theme/mode";
 import type { DirEntry } from "./workspace";
-import { normalizeWorkspacePath, workspaceName } from "./workspace";
+import {
+  loadArchivedWorkspaces,
+  normalizeWorkspacePath,
+  saveArchivedWorkspaces,
+  workspaceName,
+} from "./workspace";
 import { useAppStore } from "./state/store";
 
 interface ModeState {
@@ -186,6 +191,13 @@ export default function App() {
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<SessionInfo | null>(null);
+  const [workspaceRenameTarget, setWorkspaceRenameTarget] =
+    useState<Project | null>(null);
+  const [archivedWorkspaces, setArchivedWorkspaces] = useState<string[]>(
+    loadArchivedWorkspaces,
+  );
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<number | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -421,6 +433,107 @@ export default function App() {
     setRightOpen(true);
   }
 
+  function showToast(message: string) {
+    setToast(message);
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2500);
+  }
+
+  async function submitWorkspaceRename(title: string) {
+    if (!workspaceRenameTarget) return;
+    updateProjects(
+      projects.map((project) =>
+        project.id === workspaceRenameTarget.id
+          ? { ...project, name: title }
+          : project,
+      ),
+    );
+    setWorkspaceRenameTarget(null);
+  }
+
+  async function revealWorkspace(path: string) {
+    try {
+      await invoke("reveal_path", { path });
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function copyWorkspacePath(path: string) {
+    try {
+      await navigator.clipboard.writeText(path);
+      showToast(t("已复制目录路径"));
+    } catch {
+      showToast(t("复制失败"));
+    }
+  }
+
+  function archiveWorkspace(path: string) {
+    if (
+      normalizeWorkspacePath(path) === normalizeWorkspacePath(workspace)
+    ) {
+      showToast(t("请先切换到其他工作区再归档或删除"));
+      return;
+    }
+    const next = Array.from(
+      new Set([...archivedWorkspaces, normalizeWorkspacePath(path)]),
+    );
+    setArchivedWorkspaces(next);
+    saveArchivedWorkspaces(next);
+    showToast(t("工作区已归档"));
+  }
+
+  function deleteWorkspace(path: string) {
+    const project = projects.find(
+      (item) =>
+        normalizeWorkspacePath(item.path) === normalizeWorkspacePath(path),
+    );
+    const name = project?.name ?? workspaceName(path);
+    if (
+      !window.confirm(
+        t("删除工作区“{name}”？不会删除磁盘文件，会话会一并归档。", {
+          name,
+        }),
+      )
+    ) {
+      return;
+    }
+    updateProjects(
+      projects.filter(
+        (item) =>
+          normalizeWorkspacePath(item.path) !== normalizeWorkspacePath(path),
+      ),
+    );
+    archiveWorkspace(path);
+  }
+
+  function unarchiveWorkspace(path: string) {
+    const normalized = normalizeWorkspacePath(path);
+    const next = archivedWorkspaces.filter(
+      (item) => normalizeWorkspacePath(item) !== normalized,
+    );
+    setArchivedWorkspaces(next);
+    saveArchivedWorkspaces(next);
+    if (
+      !projects.some(
+        (item) => normalizeWorkspacePath(item.path) === normalized,
+      )
+    ) {
+      updateProjects([...projects, createProject(normalized)]);
+    }
+  }
+
+  const archivedSet = new Set(
+    archivedWorkspaces.map((path) => normalizeWorkspacePath(path)),
+  );
+  const visibleProjects = projects.filter(
+    (project) =>
+      !archivedSet.has(normalizeWorkspacePath(project.path)),
+  );
+  const visibleSessions = sessions.filter(
+    (session) => !archivedSet.has(normalizeWorkspacePath(session.cwd)),
+  );
+
   const leftPanel = (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
@@ -439,8 +552,8 @@ export default function App() {
         </button>
       </div>
       <SessionList
-        projects={projects}
-        sessions={sessions}
+        projects={visibleProjects}
+        sessions={visibleSessions}
         currentId={currentId}
         activePath={workspace}
         onOpen={(session) => void openSessionInProject(session)}
@@ -452,6 +565,14 @@ export default function App() {
         onUnarchive={(session) => void unarchiveSession(session.sessionId)}
         onNewProject={() => setNewProjectOpen(true)}
         onSearchSessions={(query) => searchSessions(query)}
+        onRenameWorkspace={(project) => setWorkspaceRenameTarget(project)}
+        onRevealWorkspace={(path) => void revealWorkspace(path)}
+        onCopyWorkspace={(path) => void copyWorkspacePath(path)}
+        onOpenWorkspace={(path) => void setWorkspace(path)}
+        onArchiveWorkspace={archiveWorkspace}
+        onDeleteWorkspace={deleteWorkspace}
+        archivedWorkspaces={archivedWorkspaces}
+        onUnarchiveWorkspace={unarchiveWorkspace}
         canCreateProject={isTauri()}
       />
       {isTauri() ? (
@@ -495,7 +616,7 @@ export default function App() {
         <FolderKanban className="h-3.5 w-3.5 shrink-0 text-primary" />
         <span className="max-w-28 truncate">
           {activeProject?.name ??
-            (workspaceName(workspace) || t("未选择项目"))}
+            (workspaceName(workspace) || t("未选择工作区"))}
         </span>
       </span>
       {providerState?.currentValue ? (
@@ -646,7 +767,7 @@ export default function App() {
               <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
                 <MessageSquare className="h-10 w-10 text-muted-foreground/40" />
                 <span>{t("选择或新建会话开始")}</span>
-                <span className="text-xs">{t("在左侧选择项目并新建会话")}</span>
+                <span className="text-xs">{t("在左侧选择工作区并新建会话")}</span>
               </div>
             )}
           </div>
@@ -720,6 +841,23 @@ export default function App() {
         onClose={() => setRenameTarget(null)}
         onSubmit={submitRename}
       />
+      <SessionRenameDialog
+        open={workspaceRenameTarget !== null}
+        initialTitle={workspaceRenameTarget?.name ?? ""}
+        heading={t("重命名工作区")}
+        label={t("工作区名称")}
+        emptyError={t("请输入工作区名称")}
+        onClose={() => setWorkspaceRenameTarget(null)}
+        onSubmit={submitWorkspaceRename}
+      />
+      {toast ? (
+        <div
+          role="status"
+          className="fixed bottom-10 left-1/2 z-50 -translate-x-1/2 rounded-md border border-border bg-card px-3 py-1.5 text-sm shadow-lg"
+        >
+          {toast}
+        </div>
+      ) : null}
       {permission ? (
         <PermissionDialog
           permission={permission}

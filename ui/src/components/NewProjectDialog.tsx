@@ -37,7 +37,7 @@ export function NewProjectDialog({
     const trimmedPath = path.trim();
     const trimmedName = name.trim() || workspaceName(trimmedPath);
     if (!trimmedPath) {
-      setError(t("请输入项目目录"));
+      setError(t("请输入工作区目录"));
       return;
     }
     setBusy(true);
@@ -66,17 +66,17 @@ export function NewProjectDialog({
         className="w-full max-w-md rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xl"
       >
         <h2 id="new-project-title" className="text-lg font-semibold">
-          {t("新建项目")}
+          {t("新建工作区")}
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          {t("为项目起一个名称，并选择或输入项目目录；目录不存在时会自动创建。")}
+          {t("为工作区起一个名称，并选择或输入工作区目录；目录不存在时会自动创建。")}
         </p>
 
         <label
           htmlFor="project-name"
           className="mt-4 block text-sm font-medium"
         >
-          {t("项目名称")}
+          {t("工作区名称")}
         </label>
         <input
           id="project-name"
@@ -94,7 +94,7 @@ export function NewProjectDialog({
           htmlFor="project-path"
           className="mt-4 block text-sm font-medium"
         >
-          {t("项目目录")}
+          {t("工作区目录")}
         </label>
         <input
           id="project-path"
@@ -134,7 +134,7 @@ export function NewProjectDialog({
             disabled={busy}
             className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
           >
-            {busy ? t("创建中…") : t("创建项目")}
+            {busy ? t("创建中…") : t("创建工作区")}
           </button>
         </div>
       </section>

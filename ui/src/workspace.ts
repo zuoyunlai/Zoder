@@ -5,6 +5,7 @@ export interface DirEntry {
 }
 
 const STORAGE_KEY = "zoder.workspace";
+const ARCHIVED_KEY = "zoder.archivedWorkspaces";
 
 export function normalizeWorkspacePath(path: string): string {
   if (path.startsWith("\\\\?\\UNC\\")) {
@@ -14,6 +15,27 @@ export function normalizeWorkspacePath(path: string): string {
     return path.slice(4);
   }
   return path;
+}
+
+export function loadArchivedWorkspaces(): string[] {
+  try {
+    const raw = localStorage.getItem(ARCHIVED_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((path): path is string => typeof path === "string")
+      .map(normalizeWorkspacePath);
+  } catch {
+    return [];
+  }
+}
+
+export function saveArchivedWorkspaces(paths: string[]): void {
+  try {
+    localStorage.setItem(ARCHIVED_KEY, JSON.stringify(paths));
+  } catch {
+    // Storage may be unavailable; the in-memory list still works.
+  }
 }
 
 export function loadWorkspace(fallback: string): string {

@@ -4,6 +4,9 @@ import { useT } from "../i18n";
 export interface SessionRenameDialogProps {
   open: boolean;
   initialTitle: string;
+  heading?: string;
+  label?: string;
+  emptyError?: string;
   onClose: () => void;
   onSubmit: (title: string) => Promise<void>;
 }
@@ -11,6 +14,9 @@ export interface SessionRenameDialogProps {
 export function SessionRenameDialog({
   open,
   initialTitle,
+  heading,
+  label,
+  emptyError,
   onClose,
   onSubmit,
 }: SessionRenameDialogProps) {
@@ -34,7 +40,7 @@ export function SessionRenameDialog({
   async function submit() {
     const value = title.trim();
     if (!value) {
-      setError(t("请输入会话名称"));
+      setError(t(emptyError ?? "请输入会话名称"));
       return;
     }
     setBusy(true);
@@ -63,13 +69,13 @@ export function SessionRenameDialog({
         className="w-full max-w-sm rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xl"
       >
         <h2 id="session-rename-title" className="text-lg font-semibold">
-          {t("重命名会话")}
+          {t(heading ?? "重命名会话")}
         </h2>
         <label
           htmlFor="session-title"
           className="mt-4 block text-sm font-medium"
         >
-          {t("会话名称")}
+          {t(label ?? "会话名称")}
         </label>
         <input
           id="session-title"

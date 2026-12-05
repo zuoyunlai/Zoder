@@ -87,7 +87,7 @@ describe("SessionList", () => {
     fireEvent.click(screen.getByRole("button", { name: "在 One 新建会话" }));
     expect(onNewSession).toHaveBeenCalledWith(one);
 
-    fireEvent.click(screen.getByRole("button", { name: "新建项目" }));
+    fireEvent.click(screen.getByRole("button", { name: "新建工作区" }));
     expect(onNewProject).toHaveBeenCalled();
   });
 
@@ -170,8 +170,52 @@ describe("SessionList", () => {
     expect(onSearchSessions).toHaveBeenCalledWith("needle");
   });
 
+  it("offers a workspace menu with management actions", () => {
+    const onCopyWorkspace = vi.fn();
+    const onDeleteWorkspace = vi.fn();
+    renderList({
+      onCopyWorkspace,
+      onDeleteWorkspace,
+      onRenameWorkspace: () => {},
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "工作区操作 One" }),
+    );
+    expect(screen.getByText("重命名")).toBeInTheDocument();
+    expect(screen.getByText("在文件夹显示")).toBeInTheDocument();
+    expect(screen.getByText("打开目录")).toBeInTheDocument();
+    expect(screen.getByText("归档工作区")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("复制目录"));
+    expect(onCopyWorkspace).toHaveBeenCalledWith("C:\\work\\one");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "工作区操作 One" }),
+    );
+    fireEvent.click(screen.getByText("删除工作区"));
+    expect(onDeleteWorkspace).toHaveBeenCalledWith("C:\\work\\one");
+  });
+
+  it("restores an archived workspace", () => {
+    const onUnarchiveWorkspace = vi.fn();
+    renderList({
+      archivedWorkspaces: ["C:\\work\\old"],
+      onUnarchiveWorkspace,
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /已归档工作区/ }),
+    );
+    expect(screen.getByText("old")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "恢复工作区 old" }),
+    );
+    expect(onUnarchiveWorkspace).toHaveBeenCalledWith("C:\\work\\old");
+  });
+
   it("shows an empty state without projects", () => {
     renderList({ projects: [], sessions: [] });
-    expect(screen.getByText(/还没有项目/)).toBeInTheDocument();
+    expect(screen.getByText(/还没有工作区/)).toBeInTheDocument();
   });
 });

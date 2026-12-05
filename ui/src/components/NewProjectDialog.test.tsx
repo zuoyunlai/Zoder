@@ -18,12 +18,12 @@ describe("NewProjectDialog", () => {
       <NewProjectDialog open onClose={onClose} onSubmit={onSubmit} />,
     );
 
-    fireEvent.change(screen.getByLabelText("项目目录"), {
+    fireEvent.change(screen.getByLabelText("工作区目录"), {
       target: { value: "G:\\projects\\demo" },
     });
-    expect(screen.getByLabelText("项目名称")).toHaveValue("demo");
+    expect(screen.getByLabelText("工作区名称")).toHaveValue("demo");
 
-    fireEvent.click(screen.getByRole("button", { name: "创建项目" }));
+    fireEvent.click(screen.getByRole("button", { name: "创建工作区" }));
 
     await waitFor(() =>
       expect(onSubmit).toHaveBeenCalledWith("demo", "G:\\projects\\demo"),
@@ -37,13 +37,13 @@ describe("NewProjectDialog", () => {
       <NewProjectDialog open onClose={() => {}} onSubmit={onSubmit} />,
     );
 
-    fireEvent.change(screen.getByLabelText("项目名称"), {
+    fireEvent.change(screen.getByLabelText("工作区名称"), {
       target: { value: "自定义项目" },
     });
-    fireEvent.change(screen.getByLabelText("项目目录"), {
+    fireEvent.change(screen.getByLabelText("工作区目录"), {
       target: { value: "G:\\projects\\demo" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "创建项目" }));
+    fireEvent.click(screen.getByRole("button", { name: "创建工作区" }));
 
     await waitFor(() =>
       expect(onSubmit).toHaveBeenCalledWith("自定义项目", "G:\\projects\\demo"),
@@ -56,9 +56,9 @@ describe("NewProjectDialog", () => {
       <NewProjectDialog open onClose={() => {}} onSubmit={onSubmit} />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "创建项目" }));
+    fireEvent.click(screen.getByRole("button", { name: "创建工作区" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("请输入项目目录");
+    expect(await screen.findByRole("alert")).toHaveTextContent("请输入工作区目录");
     expect(onSubmit).not.toHaveBeenCalled();
   });
 });

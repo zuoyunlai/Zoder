@@ -165,7 +165,7 @@ export function RightPanel({
           onOpenFile={onOpenFile}
         />
       ) : (
-        <p className="p-3 text-xs text-muted-foreground">{t("项目树仅桌面端可用")}</p>
+        <p className="p-3 text-xs text-muted-foreground">{t("文件树仅桌面端可用")}</p>
       )}
     </div>
   );

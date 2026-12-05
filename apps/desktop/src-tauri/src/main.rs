@@ -163,7 +163,8 @@ fn main() {
             workspace::list_workspace_dir,
             workspace::search_workspace_files,
             workspace::read_workspace_file,
-            workspace::write_workspace_file
+            workspace::write_workspace_file,
+            workspace::reveal_path
         ])
         .build(tauri::generate_context!())
         .expect("error while building Zoder")

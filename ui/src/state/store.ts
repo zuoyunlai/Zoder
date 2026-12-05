@@ -832,7 +832,7 @@ function createState(
 
     async send(text: string) {
       if (!get().workspace) {
-        set({ status: "error", error: "请先选择项目" });
+        set({ status: "error", error: "请先选择工作区" });
         return;
       }
       try {

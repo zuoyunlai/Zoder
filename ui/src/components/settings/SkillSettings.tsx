@@ -218,7 +218,7 @@ export function SkillSettings() {
             }
             className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
           >
-            <option value="project">{t("当前项目")}</option>
+            <option value="project">{t("当前工作区")}</option>
             <option value="global">{t("全局")}</option>
           </select>
         </label>
@@ -307,7 +307,7 @@ export function SkillSettings() {
               }
               className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
             >
-              <option value="project">{t("当前项目")}</option>
+              <option value="project">{t("当前工作区")}</option>
               <option value="global">{t("全局")}</option>
             </select>
           </label>
@@ -352,7 +352,7 @@ export function SkillSettings() {
             {t("技能")}
           </h3>
           <p className="mt-1 text-xs text-muted-foreground">
-            {t("技能会在相关任务中作为提示词加载，可保存到当前项目或全局。")}
+            {t("技能会在相关任务中作为提示词加载，可保存到当前工作区或全局。")}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -400,7 +400,7 @@ export function SkillSettings() {
                     {skill.name}
                   </span>
                   <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                    {skill.global ? t("全局") : t("项目")}
+                    {skill.global ? t("全局") : t("工作区")}
                   </span>
                   {!skill.writable ? (
                     <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">

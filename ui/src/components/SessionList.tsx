@@ -4,11 +4,15 @@ import {
   Archive,
   ArchiveRestore,
   ChevronRight,
+  Copy,
   Download,
+  ExternalLink,
   Folder,
+  FolderOpen,
   FolderPlus,
   MessageSquare,
   MessageSquarePlus,
+  MoreHorizontal,
   Pencil,
   Plus,
   Search,
@@ -32,6 +36,14 @@ export interface SessionListProps {
   onUnarchive: (session: SessionInfo) => void;
   onNewProject: () => void;
   onSearchSessions?: (query: string) => Promise<SessionInfo[]>;
+  onRenameWorkspace?: (project: Project) => void;
+  onRevealWorkspace?: (path: string) => void;
+  onCopyWorkspace?: (path: string) => void;
+  onOpenWorkspace?: (path: string) => void;
+  onArchiveWorkspace?: (path: string) => void;
+  onDeleteWorkspace?: (path: string) => void;
+  archivedWorkspaces?: string[];
+  onUnarchiveWorkspace?: (path: string) => void;
   canCreateProject?: boolean;
 }
 
@@ -103,10 +115,20 @@ export function SessionList({
   onUnarchive,
   onNewProject,
   onSearchSessions,
+  onRenameWorkspace,
+  onRevealWorkspace,
+  onCopyWorkspace,
+  onOpenWorkspace,
+  onArchiveWorkspace,
+  onDeleteWorkspace,
+  archivedWorkspaces = [],
+  onUnarchiveWorkspace,
   canCreateProject = true,
 }: SessionListProps) {
   const t = useT();
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
+  const [archivedWorkspacesOpen, setArchivedWorkspacesOpen] = useState(false);
+  const [menuFor, setMenuFor] = useState<string | null>(null);
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [remote, setRemote] = useState<{
@@ -244,7 +266,7 @@ export function SessionList({
             className="flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-sm"
           >
             <FolderPlus className="h-4 w-4 text-muted-foreground" />
-            {t("新建项目")}
+            {t("新建工作区")}
           </button>
         ) : null}
       </div>
@@ -265,7 +287,7 @@ export function SessionList({
       <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {allGroups.length === 0 ? (
           <li className="px-3 py-6 text-center text-xs text-muted-foreground">
-            {query ? t("未找到匹配的会话") : t("还没有项目，点击“新建项目”开始")}
+            {query ? t("未找到匹配的会话") : t("还没有工作区，点击“新建工作区”开始")}
           </li>
         ) : null}
         {allGroups.map((group) => {
@@ -274,7 +296,7 @@ export function SessionList({
           return (
             <li key={group.key} className="mb-2">
               <div
-                className={`flex items-center rounded-md ${
+                className={`relative flex items-center rounded-md ${
                   isActive ? "bg-accent/60" : ""
                 }`}
               >
@@ -297,8 +319,21 @@ export function SessionList({
                 </button>
                 <button
                   type="button"
+                  aria-label={t("工作区操作 {name}", { name: group.name })}
+                  title={t("工作区操作")}
+                  onClick={() =>
+                    setMenuFor((previous) =>
+                      previous === group.key ? null : group.key,
+                    )
+                  }
+                  className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
                   aria-label={t("在 {name} 新建会话", { name: group.name })}
-                  title={t("在此项目新建会话")}
+                  title={t("在此工作区新建会话")}
                   onClick={() =>
                     onNewSession(group.project ?? createProject(group.path))
                   }
@@ -306,6 +341,86 @@ export function SessionList({
                 >
                   <Plus className="h-4 w-4" />
                 </button>
+
+                {menuFor === group.key ? (
+                  <>
+                    <div
+                      className="fixed inset-0 z-20"
+                      onClick={() => setMenuFor(null)}
+                    />
+                    <div className="absolute right-0 top-full z-30 mt-1 w-48 rounded-lg border border-border bg-card py-1 text-sm shadow-xl">
+                      {group.project && onRenameWorkspace ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuFor(null);
+                            onRenameWorkspace(group.project as Project);
+                          }}
+                          className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          {t("重命名")}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuFor(null);
+                          onRevealWorkspace?.(group.path);
+                        }}
+                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        {t("在文件夹显示")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuFor(null);
+                          onCopyWorkspace?.(group.path);
+                        }}
+                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        {t("复制目录")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuFor(null);
+                          onOpenWorkspace?.(group.path);
+                        }}
+                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" />
+                        {t("打开目录")}
+                      </button>
+                      <div className="my-1 border-t border-border" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuFor(null);
+                          onArchiveWorkspace?.(group.path);
+                        }}
+                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+                      >
+                        <Archive className="h-3.5 w-3.5" />
+                        {t("归档工作区")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuFor(null);
+                          onDeleteWorkspace?.(group.path);
+                        }}
+                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-muted"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        {t("删除工作区")}
+                      </button>
+                    </div>
+                  </>
+                ) : null}
               </div>
 
               {isOpen ? (
@@ -448,6 +563,59 @@ export function SessionList({
                     </li>
                   );
                 })}
+              </ul>
+            ) : null}
+          </li>
+        ) : null}
+        {archivedWorkspaces.length > 0 ? (
+          <li className="mb-2 mt-2 border-t border-border pt-2">
+            <button
+              type="button"
+              onClick={() =>
+                setArchivedWorkspacesOpen((previous) => !previous)
+              }
+              aria-expanded={archivedWorkspacesOpen}
+              className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-sm font-medium"
+            >
+              <ChevronRight
+                className={`h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform ${
+                  archivedWorkspacesOpen ? "rotate-90" : ""
+                }`}
+              />
+              <Archive className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <span className="truncate">{t("已归档工作区")}</span>
+              <span className="shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground">
+                {archivedWorkspaces.length}
+              </span>
+            </button>
+            {archivedWorkspacesOpen ? (
+              <ul className="mt-1 space-y-1">
+                {archivedWorkspaces.map((path) => (
+                  <li
+                    key={path}
+                    className="flex items-center gap-2 rounded-md px-3 py-1 text-sm"
+                  >
+                    <span className="min-w-0 flex-1" title={path}>
+                      <span className="block truncate">
+                        {workspaceName(path)}
+                      </span>
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {path}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={t("恢复工作区 {name}", {
+                        name: workspaceName(path),
+                      })}
+                      title={t("恢复工作区")}
+                      onClick={() => onUnarchiveWorkspace?.(path)}
+                      className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+                    >
+                      <ArchiveRestore className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                ))}
               </ul>
             ) : null}
           </li>
