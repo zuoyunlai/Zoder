@@ -326,7 +326,7 @@ export function ChatPane({
             <ArrowDown className="h-4 w-4" />
           </button>
         ) : null}
-        <div ref={composerRef} className="absolute inset-x-0 bottom-0">
+        <div ref={composerRef} className="absolute inset-x-0 bottom-0 bg-background">
           <Composer
             streaming={streaming}
             value={draft ?? ""}

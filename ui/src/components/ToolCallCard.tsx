@@ -52,10 +52,30 @@ export function ToolCallCard({
       open={autoDenied ? true : undefined}
     >
       <summary className="flex cursor-pointer items-center gap-2 px-3 py-2">
-        <span className="font-medium">{title}</span>
-        <span className="text-xs text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">
           {t(STATUS_LABEL[status] ?? status)}
         </span>
+        {output ? (
+          <button
+            type="button"
+            aria-label={copied ? t("已复制") : t("复制输出")}
+            title={copied ? t("已复制") : t("复制输出")}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              void copyOutput();
+            }}
+            className="flex shrink-0 items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+          >
+            {copied ? (
+              <Check className="h-3 w-3" />
+            ) : (
+              <Copy className="h-3 w-3" />
+            )}
+            {copied ? t("已复制") : t("复制")}
+          </button>
+        ) : null}
       </summary>
       {autoDenied ? (
         <div className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2 text-xs text-muted-foreground">
@@ -72,22 +92,8 @@ export function ToolCallCard({
         </div>
       ) : null}
       {output ? (
-        <div className="relative border-t border-border">
-          <button
-            type="button"
-            aria-label={copied ? t("已复制") : t("复制输出")}
-            title={copied ? t("已复制") : t("复制输出")}
-            onClick={() => void copyOutput()}
-            className="absolute right-2 top-2 flex items-center gap-1 rounded border border-border bg-card px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
-          >
-            {copied ? (
-              <Check className="h-3 w-3" />
-            ) : (
-              <Copy className="h-3 w-3" />
-            )}
-            {copied ? t("已复制") : t("复制")}
-          </button>
-          <pre className="max-h-64 overflow-auto px-3 py-2 pr-20 font-mono text-xs whitespace-pre-wrap">
+        <div className="border-t border-border">
+          <pre className="max-h-64 overflow-auto px-3 py-2 font-mono text-xs whitespace-pre-wrap">
             {output}
           </pre>
         </div>
