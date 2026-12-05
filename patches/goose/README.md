@@ -31,6 +31,7 @@
 | 0023 | SessionStart/Notification 的 matcher 上下文 |
 | 0024 | async hook 语义、UserPromptSubmit/PostToolUse 阻断反馈、`asyncRewake` |
 | 0025 | Windows 测试兼容（路径分隔符、CRLF、feature 相关断言） |
+| 0026 | Claude hooks 兼容修复：MCP matcher 别名、阻塞事件上的 async、`tool_response`/`tool_use_id`、`additionalContext` 进入模型上下文 |
 
 ## 使用
 
@@ -78,6 +79,16 @@ powershell -File scripts/test-goose-patches.ps1
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0026 Claude hooks 兼容修复
+
+`0026-hook-compat-fixes.patch`：
+
+- Claude 设置中的 MCP matcher（如 `mcp__github__.*`）同时匹配 goose 的 `server__tool` 名称，`if` 条件里的 `mcp__` 前缀也会被剥离，避免复制的 deny hook 静默失效；
+- 阻塞事件（PreToolUse、Stop、UserPromptSubmit、PostToolUse 等）不再丢弃 `async`/`asyncRewake` command hook，而是在后台执行；
+- PostToolUse/PostToolUseFailure 的 hook 负载包含 Claude 的 `tool_response` 与 `tool_use_id`，同时保留 `tool_output`/`tool_call_id`；
+- `hookSpecificOutput.additionalContext` 不再当作 UI 状态提示，而是作为隐藏用户消息进入模型上下文（PreToolUse、PostToolUse、UserPromptSubmit、SessionStart、steer）；
+- UserPromptSubmit 在保存用户消息前评估，被拒绝的提示词不再留在会话里；子代理任务只触发非阻塞 hook，不会因 deny 中止委派。
 
 ## 0025 Windows 测试兼容
 
