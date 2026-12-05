@@ -6,15 +6,20 @@ import {
   FileCode,
   FileCog,
   FileJson,
+  FilePlus,
   FileText,
   Folder,
   FolderOpen,
+  FolderPlus,
   Image,
+  Pencil,
   RefreshCw,
+  Trash2,
 } from "lucide-react";
 import type { DirEntry } from "../workspace";
 import { useT } from "../i18n";
 import { workspaceName } from "../workspace";
+import { SessionRenameDialog } from "./SessionRenameDialog";
 
 interface NodeState {
   entries?: DirEntry[];
@@ -39,6 +44,16 @@ export function WorkspaceTree({
 
   const [nodes, setNodes] = useState<Record<string, NodeState>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [selection, setSelection] = useState<{
+    path: string;
+    isDir: boolean;
+  } | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [nameDialog, setNameDialog] = useState<{
+    mode: "file" | "folder" | "rename";
+    initial: string;
+  } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
 
@@ -156,6 +171,91 @@ export function WorkspaceTree({
     if (open) void load(relative);
   }
 
+  function parentOf(path: string) {
+    const index = path.lastIndexOf("/");
+    return index >= 0 ? path.slice(0, index) : "";
+  }
+
+  function baseName(path: string) {
+    const index = path.lastIndexOf("/");
+    return index >= 0 ? path.slice(index + 1) : path;
+  }
+
+  function targetDir() {
+    if (!selection) return "";
+    return selection.isDir ? selection.path : parentOf(selection.path);
+  }
+
+  function actionMessage(error: unknown) {
+    return error instanceof Error ? error.message : String(error);
+  }
+
+  function startCreate(isDir: boolean) {
+    setActionError(null);
+    setNameDialog({ mode: isDir ? "folder" : "file", initial: "" });
+  }
+
+  function startRename() {
+    if (!selection) return;
+    setActionError(null);
+    setNameDialog({
+      mode: "rename",
+      initial: baseName(selection.path),
+    });
+  }
+
+  async function submitName(name: string) {
+    const mode = nameDialog?.mode;
+    if (!mode) return;
+
+    if (mode === "rename") {
+      if (!selection) return;
+      const parent = parentOf(selection.path);
+      const to = parent ? `${parent}/${name}` : name;
+      await invoke("rename_workspace_entry", {
+        workspace: root,
+        from: selection.path,
+        to,
+      });
+      setSelection({ path: to, isDir: selection.isDir });
+      setNodes({});
+      setExpanded({});
+      await load("", true);
+      return;
+    }
+
+    const dir = targetDir();
+    const relative = dir ? `${dir}/${name}` : name;
+    await invoke("create_workspace_entry", {
+      workspace: root,
+      relative,
+      isDir: mode === "folder",
+    });
+    if (dir) {
+      setExpanded((previous) => ({ ...previous, [dir]: true }));
+      await load(dir, true, true);
+    }
+    refresh();
+    if (mode === "file") onOpenFile(relative);
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setActionError(null);
+    try {
+      await invoke("delete_workspace_entry", {
+        workspace: root,
+        relative: deleteTarget,
+      });
+      setDeleteTarget(null);
+      setSelection(null);
+      refresh();
+    } catch (error) {
+      setDeleteTarget(null);
+      setActionError(actionMessage(error));
+    }
+  }
+
   function fileIcon(name: string) {
     const ext = name.split(".").pop()?.toLowerCase() ?? "";
     if (
@@ -204,8 +304,15 @@ export function WorkspaceTree({
       <button
         key={entry.path}
         type="button"
-        onClick={() => onOpenFile(entry.path)}
-        className="flex w-full items-center gap-1.5 truncate rounded px-2 py-1 text-left text-muted-foreground hover:bg-muted hover:text-foreground"
+        onClick={() => {
+          setSelection({ path: entry.path, isDir: false });
+          onOpenFile(entry.path);
+        }}
+        className={`flex w-full items-center gap-1.5 truncate rounded px-2 py-1 text-left hover:bg-muted hover:text-foreground ${
+          selection?.path === entry.path
+            ? "bg-accent text-foreground"
+            : "text-muted-foreground"
+        }`}
         style={{ paddingLeft: depth * 12 + 8 }}
       >
         <Icon className={`h-3.5 w-3.5 shrink-0 ${className}`} />
@@ -222,8 +329,13 @@ export function WorkspaceTree({
       <div key={entry.path}>
         <button
           type="button"
-          onClick={() => toggle(entry.path)}
-          className="flex w-full items-center gap-1 rounded px-2 py-1 text-left hover:bg-muted"
+          onClick={() => {
+            setSelection({ path: entry.path, isDir: true });
+            toggle(entry.path);
+          }}
+          className={`flex w-full items-center gap-1 rounded px-2 py-1 text-left hover:bg-muted ${
+            selection?.path === entry.path ? "bg-accent" : ""
+          }`}
           style={{ paddingLeft: depth * 12 }}
         >
           <span className="flex w-3.5 shrink-0 items-center text-muted-foreground">
@@ -278,6 +390,46 @@ export function WorkspaceTree({
         <span className="flex-1 truncate">{workspaceName(root)}</span>
         <button
           type="button"
+          onClick={() => startCreate(false)}
+          aria-label={t("新建文件")}
+          title={t("新建文件")}
+          className="rounded p-1 text-muted-foreground hover:text-foreground"
+        >
+          <FilePlus className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => startCreate(true)}
+          aria-label={t("新建文件夹")}
+          title={t("新建文件夹")}
+          className="rounded p-1 text-muted-foreground hover:text-foreground"
+        >
+          <FolderPlus className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={startRename}
+          disabled={!selection}
+          aria-label={t("重命名")}
+          title={t("重命名")}
+          className="rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40"
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (selection) setDeleteTarget(selection.path);
+          }}
+          disabled={!selection}
+          aria-label={t("删除")}
+          title={t("删除")}
+          className="rounded p-1 text-muted-foreground hover:text-destructive disabled:opacity-40"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
           onClick={refresh}
           aria-label={t("刷新文件树")}
           title={t("刷新文件树")}
@@ -286,6 +438,11 @@ export function WorkspaceTree({
           <RefreshCw className="h-3.5 w-3.5" />
         </button>
       </div>
+      {actionError ? (
+        <p role="alert" className="mb-2 px-2 text-xs text-destructive">
+          {actionError}
+        </p>
+      ) : null}
       {rootNode.loading ? (
         <p className="px-2 text-xs text-muted-foreground">{t("加载中…")}</p>
       ) : null}
@@ -301,6 +458,53 @@ export function WorkspaceTree({
       {rootNode.entries?.map((entry) =>
         entry.isDir ? renderDirectory(entry, 1) : renderFile(entry, 1),
       )}
+      <SessionRenameDialog
+        open={nameDialog !== null}
+        initialTitle={nameDialog?.initial ?? ""}
+        heading={
+          nameDialog?.mode === "file"
+            ? t("新建文件")
+            : nameDialog?.mode === "folder"
+              ? t("新建文件夹")
+              : t("重命名")
+        }
+        label={t("名称")}
+        emptyError={t("请输入名称")}
+        onClose={() => setNameDialog(null)}
+        onSubmit={submitName}
+      />
+      {deleteTarget ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6">
+          <section
+            role="dialog"
+            aria-modal="true"
+            className="w-full max-w-sm rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xl"
+          >
+            <h2 className="text-lg font-semibold">
+              {t("删除“{name}”？", { name: baseName(deleteTarget) })}
+            </h2>
+            <p className="mt-2 text-sm text-muted-foreground">
+              {t("删除后无法恢复。")}
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-md border border-border px-3 py-1.5 text-sm"
+              >
+                {t("取消")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmDelete()}
+                className="rounded-md bg-destructive px-3 py-1.5 text-sm text-destructive-foreground"
+              >
+                {t("删除")}
+              </button>
+            </div>
+          </section>
+        </div>
+      ) : null}
     </div>
   );
 }

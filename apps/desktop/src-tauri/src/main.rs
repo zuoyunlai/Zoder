@@ -169,6 +169,9 @@ fn main() {
             workspace::search_workspace_files,
             workspace::read_workspace_file,
             workspace::write_workspace_file,
+            workspace::create_workspace_entry,
+            workspace::rename_workspace_entry,
+            workspace::delete_workspace_entry,
             workspace::reveal_path,
             workspace_watch::watch_workspace,
             workspace_watch::unwatch_workspace

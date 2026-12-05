@@ -277,6 +277,53 @@ fn write_text_file(root: &Path, relative: &str, content: &str) -> io::Result<()>
     std::fs::write(path, content)
 }
 
+fn create_entry(root: &Path, relative: &str, is_dir: bool) -> io::Result<PathBuf> {
+    let path = resolve_for_write(root, relative)?;
+    if path.exists() {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "目标已存在"));
+    }
+    if is_dir {
+        std::fs::create_dir(&path)?;
+    } else {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+    }
+    Ok(path)
+}
+
+fn rename_entry(root: &Path, from: &str, to: &str) -> io::Result<PathBuf> {
+    if from.trim().is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "不能重命名工作区根目录",
+        ));
+    }
+    let source = resolve_within(root, from)?;
+    let target = resolve_for_write(root, to)?;
+    if target.exists() {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "目标已存在"));
+    }
+    std::fs::rename(source, &target)?;
+    Ok(target)
+}
+
+fn delete_entry(root: &Path, relative: &str) -> io::Result<()> {
+    if relative.trim().is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "不能删除工作区根目录",
+        ));
+    }
+    let target = resolve_within(root, relative)?;
+    if std::fs::symlink_metadata(&target)?.is_dir() {
+        std::fs::remove_dir_all(target)
+    } else {
+        std::fs::remove_file(target)
+    }
+}
+
 fn normalize_workspace_path(path: &str) -> String {
     if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
@@ -567,8 +614,78 @@ mod tests {
 
         fs::remove_dir_all(root).ok();
     }
+
+    #[test]
+    fn creates_files_and_directories() {
+        let root = temp_workspace();
+
+        create_entry(&root, "docs", true).unwrap();
+        create_entry(&root, "docs/notes.md", false).unwrap();
+
+        assert!(root.join("docs").is_dir());
+        assert!(root.join("docs/notes.md").is_file());
+        assert!(create_entry(&root, "docs", true).is_err());
+        assert!(create_entry(&root, "docs/notes.md", false).is_err());
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn renames_and_deletes_entries() {
+        let root = temp_workspace();
+
+        rename_entry(&root, "README.md", "GUIDE.md").unwrap();
+        assert!(!root.join("README.md").exists());
+        assert_eq!(fs::read_to_string(root.join("GUIDE.md")).unwrap(), "hello");
+        assert!(rename_entry(&root, "GUIDE.md", "src/main.rs").is_err());
+
+        delete_entry(&root, "src").unwrap();
+        assert!(!root.join("src").exists());
+        assert!(delete_entry(&root, "").is_err());
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rejects_entry_paths_outside_the_workspace() {
+        let root = temp_workspace();
+
+        assert!(create_entry(&root, "../new.txt", false).is_err());
+        assert!(rename_entry(&root, "README.md", "../stolen.md").is_err());
+        assert!(rename_entry(&root, "", "renamed").is_err());
+        assert!(delete_entry(&root, "../outside").is_err());
+
+        fs::remove_dir_all(root).ok();
+    }
 }
 
+
+#[tauri::command]
+pub fn create_workspace_entry(
+    workspace: String,
+    relative: String,
+    is_dir: bool,
+) -> Result<String, String> {
+    create_entry(Path::new(&workspace), &relative, is_dir)
+        .map(|path| normalize_workspace_path(&path.to_string_lossy()))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn rename_workspace_entry(
+    workspace: String,
+    from: String,
+    to: String,
+) -> Result<String, String> {
+    rename_entry(Path::new(&workspace), &from, &to)
+        .map(|path| normalize_workspace_path(&path.to_string_lossy()))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn delete_workspace_entry(workspace: String, relative: String) -> Result<(), String> {
+    delete_entry(Path::new(&workspace), &relative).map_err(|error| error.to_string())
+}
 
 #[tauri::command]
 pub fn reveal_path(path: String) -> Result<(), String> {

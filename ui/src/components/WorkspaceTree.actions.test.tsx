@@ -1,0 +1,129 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import type { DirEntry } from "../workspace";
+
+const mocks = vi.hoisted(() => ({
+  invoke: vi.fn(async (_command: string, _args?: unknown) => ""),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => true,
+  invoke: (...args: unknown[]) => mocks.invoke(...(args as [string, unknown?])),
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async () => () => {},
+}));
+
+import { WorkspaceTree } from "./WorkspaceTree";
+
+const rootEntries: DirEntry[] = [
+  { name: "src", path: "src", isDir: true },
+  { name: "README.md", path: "README.md", isDir: false },
+];
+
+function renderTree(onOpenFile = vi.fn()) {
+  const listDir = vi.fn(async (relative: string) =>
+    relative === "" ? rootEntries : [],
+  );
+  render(
+    <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={onOpenFile} />,
+  );
+  return { listDir, onOpenFile };
+}
+
+function submitName(name: string) {
+  fireEvent.change(screen.getByLabelText("名称"), {
+    target: { value: name },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+}
+
+describe("WorkspaceTree file actions", () => {
+  afterEach(() => {
+    cleanup();
+    mocks.invoke.mockClear();
+    vi.restoreAllMocks();
+  });
+
+  it("creates a file at the workspace root and opens it", async () => {
+    const { onOpenFile } = renderTree();
+    await screen.findByText("README.md");
+
+    fireEvent.click(screen.getByRole("button", { name: "新建文件" }));
+    submitName("new.txt");
+
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("create_workspace_entry", {
+        workspace: "C:/proj",
+        relative: "new.txt",
+        isDir: false,
+      }),
+    );
+    expect(onOpenFile).toHaveBeenCalledWith("new.txt");
+  });
+
+  it("creates entries inside the selected directory", async () => {
+    renderTree();
+    await screen.findByText("src");
+
+    fireEvent.click(screen.getByText("src"));
+    fireEvent.click(screen.getByRole("button", { name: "新建文件" }));
+    submitName("main.ts");
+
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("create_workspace_entry", {
+        workspace: "C:/proj",
+        relative: "src/main.ts",
+        isDir: false,
+      }),
+    );
+  });
+
+  it("renames the selected entry", async () => {
+    renderTree();
+    fireEvent.click(await screen.findByText("README.md"));
+
+    fireEvent.click(screen.getByRole("button", { name: "重命名" }));
+    submitName("GUIDE.md");
+
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("rename_workspace_entry", {
+        workspace: "C:/proj",
+        from: "README.md",
+        to: "GUIDE.md",
+      }),
+    );
+  });
+
+  it("deletes the selected entry after confirmation", async () => {
+    renderTree();
+    fireEvent.click(await screen.findByText("src"));
+
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("delete_workspace_entry", {
+        workspace: "C:/proj",
+        relative: "src",
+      }),
+    );
+  });
+
+  it("keeps rename and delete disabled without a selection", async () => {
+    renderTree();
+    await screen.findByText("README.md");
+
+    expect(screen.getByRole("button", { name: "重命名" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "删除" })).toBeDisabled();
+  });
+});
