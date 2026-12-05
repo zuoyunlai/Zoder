@@ -1,0 +1,308 @@
+diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
+index 34d21b1..79344f8 100644
+--- a/crates/goose/src/hooks/mod.rs
++++ b/crates/goose/src/hooks/mod.rs
+@@ -782,6 +782,7 @@ impl HookManager {
+         payload: &str,
+         executor: Option<&dyn HookMcpExecutor>,
+     ) -> Result<HookRun> {
++        let action = &clamp_action_timeout(event, action);
+         let span = tracing::info_span!(
+             target: "goose::hooks",
+             "execute_hook",
+@@ -1203,6 +1204,11 @@ impl HookManager {
+                 .await
+             {
+                 Ok(run) => {
++                    for context in additional_context_from_run(&run) {
++                        if !statuses.contains(&context) {
++                            statuses.push(context);
++                        }
++                    }
+                     let verdict = classify_run(&run);
+                     let evaluated =
+                         run.success || matches!(verdict, HookVerdict::PolicyDeny { .. });
+@@ -1363,6 +1369,36 @@ fn apply_verdict(verdict: HookVerdict, on_failure: OnFailure, event: HookEvent)
+     }
+ }
+ 
++fn additional_context_from_run(run: &HookRun) -> Vec<String> {
++    #[derive(Deserialize)]
++    struct Specific {
++        #[serde(rename = "additionalContext")]
++        additional_context: Option<String>,
++    }
++    #[derive(Deserialize)]
++    struct Resp {
++        #[serde(rename = "hookSpecificOutput")]
++        hook_specific_output: Option<Specific>,
++    }
++
++    let Ok(stdout) = std::str::from_utf8(&run.stdout) else {
++        return Vec::new();
++    };
++    let trimmed = stdout.trim();
++    if !trimmed.starts_with('{') {
++        return Vec::new();
++    }
++    let Ok(parsed) = serde_json::from_str::<Resp>(trimmed) else {
++        return Vec::new();
++    };
++    parsed
++        .hook_specific_output
++        .and_then(|specific| specific.additional_context)
++        .filter(|context| !context.trim().is_empty())
++        .into_iter()
++        .collect()
++}
++
+ fn extract_banner(stdout: &str) -> Option<String> {
+     if !stdout.starts_with('{') {
+         return None;
+@@ -1398,10 +1434,22 @@ fn classify_output(output: &HookRun) -> HookVerdict {
+         };
+     }
+ 
++    #[derive(Deserialize)]
++    struct HookSpecificOutput {
++        #[serde(rename = "permissionDecision")]
++        permission_decision: Option<String>,
++        #[serde(rename = "permissionDecisionReason")]
++        permission_decision_reason: Option<String>,
++        #[serde(rename = "additionalContext")]
++        additional_context: Option<String>,
++    }
++
+     #[derive(Deserialize)]
+     struct Resp {
+         decision: Option<String>,
+         reason: Option<String>,
++        #[serde(rename = "hookSpecificOutput")]
++        hook_specific_output: Option<HookSpecificOutput>,
+     }
+ 
+     let Ok(stdout) = std::str::from_utf8(&output.stdout) else {
+@@ -1414,10 +1462,41 @@ fn classify_output(output: &HookRun) -> HookVerdict {
+         .starts_with('{')
+         .then(|| serde_json::from_str::<Resp>(trimmed).ok())
+         .flatten();
+-    let (decision, reason) = match parsed {
+-        Some(resp) => (resp.decision, resp.reason),
+-        None => (None, None),
++    let (decision, reason, specific) = match parsed {
++        Some(resp) => (
++            resp.decision,
++            resp.reason,
++            resp.hook_specific_output.map(|specific| {
++                (
++                    specific.permission_decision,
++                    specific.permission_decision_reason,
++                )
++            }),
++        ),
++        None => (None, None, None),
+     };
++    if let Some((permission_decision, specific_reason)) = &specific {
++        let reason = specific_reason
++            .clone()
++            .or_else(|| reason.clone())
++            .unwrap_or_default();
++        match permission_decision.as_deref() {
++            Some("deny") => {
++                return HookVerdict::PolicyDeny {
++                    reason: non_empty(reason),
++                };
++            }
++            Some("ask") => {
++                return HookVerdict::PolicyDeny {
++                    reason: non_empty(format!(
++                        "hook requires approval before running this tool: {reason}"
++                    )),
++                };
++            }
++            Some("allow") => return HookVerdict::Allow,
++            _ => {}
++        }
++    }
+ 
+     if decision.as_deref() == Some("approve") {
+         return HookVerdict::Allow;
+@@ -2181,6 +2260,83 @@ async fn run_agent_hook(
+     }
+ }
+ 
++/// Claude gives `SessionEnd` hooks a shared 1.5s budget, so no single
++/// action may run longer than that.
++const SESSION_END_ACTION_TIMEOUT_MS: u64 = 1000;
++
++fn clamp_action_timeout(event: HookEvent, action: &LoadedAction) -> LoadedAction {
++    let clamp = |timeout: Duration| {
++        if event == HookEvent::SessionEnd {
++            timeout.min(Duration::from_millis(SESSION_END_ACTION_TIMEOUT_MS))
++        } else {
++            timeout
++        }
++    };
++    match action {
++        LoadedAction::Command {
++            command,
++            shell,
++            args,
++            timeout,
++            on_failure,
++            run_async,
++            condition,
++        } => LoadedAction::Command {
++            command: command.clone(),
++            shell: shell.clone(),
++            args: args.clone(),
++            timeout: clamp(*timeout),
++            on_failure: *on_failure,
++            run_async: *run_async,
++            condition: condition.clone(),
++        },
++        LoadedAction::Http {
++            url,
++            headers,
++            timeout,
++            condition,
++        } => LoadedAction::Http {
++            url: url.clone(),
++            headers: headers.clone(),
++            timeout: clamp(*timeout),
++            condition: condition.clone(),
++        },
++        LoadedAction::McpTool {
++            server,
++            tool,
++            arguments,
++            timeout,
++            condition,
++        } => LoadedAction::McpTool {
++            server: server.clone(),
++            tool: tool.clone(),
++            arguments: arguments.clone(),
++            timeout: clamp(*timeout),
++            condition: condition.clone(),
++        },
++        LoadedAction::Prompt {
++            prompt,
++            timeout,
++            condition,
++        } => LoadedAction::Prompt {
++            prompt: prompt.clone(),
++            timeout: clamp(*timeout),
++            condition: condition.clone(),
++        },
++        LoadedAction::Agent {
++            agent,
++            prompt,
++            timeout,
++            condition,
++        } => LoadedAction::Agent {
++            agent: agent.clone(),
++            prompt: prompt.clone(),
++            timeout: clamp(*timeout),
++            condition: condition.clone(),
++        },
++    }
++}
++
+ fn normalize_agent_output(output: &str) -> String {
+     let trimmed = output.trim();
+     let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
+@@ -3581,6 +3737,94 @@ mod tests {
+         manager
+     }
+ 
++    #[tokio::test]
++    async fn hook_specific_output_permission_decision_deny() {
++        let outcome = run_chain(
++            HookEvent::PreToolUse,
++            vec![action(
++                r#"echo '{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"specific deny"}}'"#,
++            )],
++        )
++        .await;
++
++        match outcome.decision {
++            HookDecision::Deny { reason, .. } => assert_eq!(reason, "specific deny"),
++            other => panic!("expected deny, got {other:?}"),
++        }
++    }
++
++    #[tokio::test]
++    async fn hook_specific_output_allow_is_allow() {
++        let outcome = run_chain(
++            HookEvent::PreToolUse,
++            vec![action(
++                r#"echo '{"hookSpecificOutput":{"permissionDecision":"allow"}}'"#,
++            )],
++        )
++        .await;
++
++        assert_eq!(outcome.decision, HookDecision::Allow);
++    }
++
++    #[tokio::test]
++    async fn hook_specific_output_ask_denies_with_reason() {
++        let outcome = run_chain(
++            HookEvent::PreToolUse,
++            vec![action(
++                r#"echo '{"hookSpecificOutput":{"permissionDecision":"ask"}}'"#,
++            )],
++        )
++        .await;
++
++        match outcome.decision {
++            HookDecision::Deny { reason, .. } => {
++                assert!(
++                    reason.contains("requires approval"),
++                    "unexpected reason: {reason}"
++                );
++            }
++            other => panic!("expected deny, got {other:?}"),
++        }
++    }
++
++    #[tokio::test]
++    async fn hook_specific_output_additional_context_becomes_status() {
++        let outcome = run_chain(
++            HookEvent::PreToolUse,
++            vec![action(
++                r#"echo '{"hookSpecificOutput":{"permissionDecision":"allow","additionalContext":"context note"}}'"#,
++            )],
++        )
++        .await;
++
++        assert_eq!(outcome.statuses, vec!["context note".to_string()]);
++    }
++
++    #[test]
++    fn session_end_clamps_action_timeouts() {
++        let action = LoadedAction::Command {
++            command: "true".to_string(),
++            shell: None,
++            args: Vec::new(),
++            timeout: Duration::from_secs(600),
++            on_failure: OnFailure::Allow,
++            run_async: false,
++            condition: None,
++        };
++
++        let clamped = clamp_action_timeout(HookEvent::SessionEnd, &action);
++        let LoadedAction::Command { timeout, .. } = clamped else {
++            panic!("expected command action");
++        };
++        assert_eq!(timeout, Duration::from_secs(1));
++
++        let unchanged = clamp_action_timeout(HookEvent::Stop, &action);
++        let LoadedAction::Command { timeout, .. } = unchanged else {
++            panic!("expected command action");
++        };
++        assert_eq!(timeout, Duration::from_secs(600));
++    }
++
+     #[tokio::test]
+     async fn mcp_tool_hook_can_deny_with_an_executor() {
+         let manager = mcp_tool_manager();

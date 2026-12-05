@@ -27,6 +27,7 @@
 | 0019 | 支持 `Notification` 事件，普通会话关闭/删除时触发 `SessionEnd` |
 | 0020 | command hook 支持显式 `shell`（bash / powershell） |
 | 0021 | hooks 兼容批：onFailure、Claude 负载字段、SubagentStart、Stop 状态、去重 |
+| 0022 | `hookSpecificOutput` 决策与 `additionalContext`；SessionEnd 超时预算 |
 
 ## 使用
 
@@ -74,6 +75,17 @@ powershell -File scripts/test-goose-patches.ps1
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0022 hookSpecificOutput 与超时预算
+
+`0022-hook-specific-output-timeouts.patch`：
+
+- 解析 `hookSpecificOutput`：`permissionDecision` 的 `deny`（含
+  `permissionDecisionReason`）、`allow`、`ask`；`ask` 在当前架构下以拒绝处理并在
+  原因中说明，避免绕过审批模型；
+- `additionalContext` 在 PreToolUse 链结束后作为状态提示（`statusMessage` 通道）
+  展示，同时进入模型上下文；
+- SessionEnd 的每个 hook 动作超时收敛到 1 秒，模拟 Claude 的共享 1.5 秒预算。
 
 ## 0021 hooks 兼容批次
 
@@ -189,6 +201,8 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
 - 来源：`~/.claude/settings.json`、`<workspace>/.claude/settings.json`、
   `<workspace>/.claude/settings.local.json`；项目级设置按会话工作目录加载，
   不同工作区的会话互不影响；
+- 决策支持顶层 `decision`/`reason` 与 Claude `hookSpecificOutput.permissionDecision`
+  （allow/deny/ask）；`additionalContext` 作为状态提示展示并进入模型上下文；
 - 支持 `type: "command"` 与 `type: "http"`：http hook 以 JSON POST 事件负载，
   响应体按 command 的 stdout 规则解析（`{"decision":"block","reason":...}` 可拒绝）；
   headers 支持 `${ENV}` 与 `${CLAUDE_PROJECT_DIR}` 展开；本机地址不走系统代理，
