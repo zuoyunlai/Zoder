@@ -58,6 +58,15 @@ try {
 
     & $Cargo test -p goose --lib -- merges_project_and_local_claude_settings
     if ($LASTEXITCODE -ne 0) { throw "Claude settings merge tests failed" }
+
+    & $Cargo test -p goose --lib -- hooks::
+    if ($LASTEXITCODE -ne 0) { throw "hook runtime tests failed" }
+
+    & $Cargo test -p goose --lib -- hooks_lifecycle
+    if ($LASTEXITCODE -ne 0) { throw "hook lifecycle tests failed" }
+
+    & $Cargo test -p goose --lib -- frontmatter
+    if ($LASTEXITCODE -ne 0) { throw "frontmatter hook tests failed" }
 }
 finally {
     Pop-Location
