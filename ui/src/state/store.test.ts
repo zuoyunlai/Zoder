@@ -12,6 +12,7 @@ class FakeConnection implements AcpConnection {
   failLoads = false;
   prompts = 0;
   lastPrompt: unknown = null;
+  stopReason = "end_turn";
   archived: string[] = [];
   truncated: string[] = [];
   movedTo: string | null = null;
@@ -68,7 +69,7 @@ class FakeConnection implements AcpConnection {
   async prompt(_sessionId: string, prompt: unknown): Promise<PromptResponse> {
     this.prompts += 1;
     this.lastPrompt = prompt;
-    return { stopReason: "end_turn" } as never;
+    return { stopReason: this.stopReason } as never;
   }
 
   async truncateLastUser(sessionId: string) {
@@ -182,6 +183,20 @@ describe("app store sessions", () => {
     await store.getState().moveSession("s2", "C:\\work\\two");
 
     expect(connection.movedTo).toBe("C:\\work\\two");
+  });
+
+  it("reports when the reply hit the output limit", async () => {
+    const connection = new FakeConnection();
+    connection.stopReason = "max_tokens";
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    await store.getState().send("hello");
+
+    expect(store.getState().notice).toBe(
+      "已达到输出上限，回复可能不完整",
+    );
   });
 
   it("truncates the stored prompt before regenerating", async () => {

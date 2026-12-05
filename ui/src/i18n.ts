@@ -248,6 +248,12 @@ const EN: Record<string, string> = {
   "环境变量名": "Environment variable",
   "超时（秒）": "Timeout (s)",
   "重试次数": "Retries",
+  "重试退避初始值（毫秒）": "Initial retry interval (ms)",
+  "重试退避上限（毫秒）": "Max retry interval (ms)",
+  "已达到输出上限，回复可能不完整": "Output limit reached; the reply may be incomplete",
+  "已停止生成": "Generation stopped",
+  "上一轮回复因连接中断而停止":
+    "The previous reply stopped when the connection dropped",
   "模型目录": "Model catalog",
   "模型名称 {index}": "Model name {index}",
   "模型名称": "Model name",

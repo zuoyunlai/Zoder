@@ -19,6 +19,8 @@ interface ProviderSummary {
   models: ModelEntry[];
   timeoutSeconds?: number | null;
   maxRetries?: number | null;
+  initialRetryIntervalMs?: number | null;
+  maxRetryIntervalMs?: number | null;
 }
 
 interface DraftModel {
@@ -34,6 +36,8 @@ interface Draft {
   models: DraftModel[];
   timeout: string;
   retries: string;
+  initialInterval: string;
+  maxInterval: string;
 }
 
 function emptyDraft(): Draft {
@@ -45,6 +49,8 @@ function emptyDraft(): Draft {
     models: [{ name: "", contextLimit: "" }],
     timeout: "600",
     retries: "3",
+    initialInterval: "1000",
+    maxInterval: "30000",
   };
 }
 
@@ -62,6 +68,12 @@ function draftFrom(provider: ProviderSummary): Draft {
     })),
     timeout: provider.timeoutSeconds ? String(provider.timeoutSeconds) : "",
     retries: provider.maxRetries ? String(provider.maxRetries) : "",
+    initialInterval: provider.initialRetryIntervalMs
+      ? String(provider.initialRetryIntervalMs)
+      : "",
+    maxInterval: provider.maxRetryIntervalMs
+      ? String(provider.maxRetryIntervalMs)
+      : "",
   };
 }
 
@@ -206,6 +218,12 @@ export function ModelSettings() {
             : null,
           maxRetries: editing.draft.retries.trim()
             ? Number(editing.draft.retries)
+            : null,
+          initialRetryIntervalMs: editing.draft.initialInterval.trim()
+            ? Number(editing.draft.initialInterval)
+            : null,
+          maxRetryIntervalMs: editing.draft.maxInterval.trim()
+            ? Number(editing.draft.maxInterval)
             : null,
         },
       });
@@ -370,6 +388,28 @@ export function ModelSettings() {
                 value={draft.retries}
                 onChange={(event) =>
                   updateDraft({ retries: event.target.value })
+                }
+                inputMode="numeric"
+                className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
+              />
+            </label>
+            <label className="text-sm">
+              <span>{t("重试退避初始值（毫秒）")}</span>
+              <input
+                value={draft.initialInterval}
+                onChange={(event) =>
+                  updateDraft({ initialInterval: event.target.value })
+                }
+                inputMode="numeric"
+                className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
+              />
+            </label>
+            <label className="text-sm">
+              <span>{t("重试退避上限（毫秒）")}</span>
+              <input
+                value={draft.maxInterval}
+                onChange={(event) =>
+                  updateDraft({ maxInterval: event.target.value })
                 }
                 inputMode="numeric"
                 className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"

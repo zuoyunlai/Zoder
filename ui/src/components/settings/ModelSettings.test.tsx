@@ -102,6 +102,8 @@ describe("ModelSettings", () => {
           models: [{ name: "openai/gpt-4o", context_limit: 128000 }],
           timeoutSeconds: 600,
           maxRetries: 3,
+          initialRetryIntervalMs: null,
+          maxRetryIntervalMs: null,
         },
       }),
     );
@@ -144,6 +146,8 @@ describe("ModelSettings", () => {
           models: [{ name: "m1", context_limit: null }],
           timeoutSeconds: 600,
           maxRetries: 3,
+          initialRetryIntervalMs: 1000,
+          maxRetryIntervalMs: 30000,
         },
       }),
     );

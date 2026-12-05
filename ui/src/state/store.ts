@@ -231,6 +231,14 @@ function createState(
   let reconnectAttempt = 0;
   let backendRestartAttempted = false;
   let actionEpoch = 0;
+  let reconnectInterrupted = false;
+
+  function stopNotice(response: unknown): string | null {
+    const reason = (response as { stopReason?: string } | undefined)?.stopReason;
+    if (reason === "max_tokens") return "已达到输出上限，回复可能不完整";
+    if (reason === "cancelled") return "已停止生成";
+    return null;
+  }
 
   const RECONNECT_DELAYS_MS = [1000, 3000, 6000, 12000, 20000];
 
@@ -242,6 +250,7 @@ function createState(
     reconnectAttempt = 0;
     backendRestartAttempted = false;
     actionEpoch += 1;
+    reconnectInterrupted = false;
   }
 
   async function tryRestartBackend(): Promise<boolean> {
@@ -311,6 +320,10 @@ function createState(
           );
         } catch (error) {
           set({ error: errorMessage(error) });
+        }
+        if (reconnectInterrupted) {
+          reconnectInterrupted = false;
+          set({ notice: "上一轮回复因连接中断而停止" });
         }
       })();
     }, delay);
@@ -412,6 +425,7 @@ function createState(
           }
           rejectClosed?.(new Error("连接已断开，请重连"));
           if (!connection) {
+            if (wasStreaming) reconnectInterrupted = true;
             scheduleReconnect();
           }
         });
@@ -1013,13 +1027,17 @@ function createState(
           ],
         }));
 
-        await Promise.race([
+        const response = await Promise.race([
           conn.prompt(sessionId, promptContent(text, attachments)),
           closedSignal ?? Promise.resolve(),
         ]);
         await loadSessions(conn);
-        if (get().currentId === sessionId && get().status === "streaming") {
-          set({ status: "ready" });
+        if (get().currentId === sessionId) {
+          if (get().status === "streaming") {
+            set({ status: "ready" });
+          }
+          const notice = stopNotice(response);
+          if (notice) set({ notice });
         }
       } catch (error) {
         if (get().currentId === sessionId) {
@@ -1059,16 +1077,22 @@ function createState(
           notice: null,
           permission: null,
         });
-        await Promise.race([
+        const response = await Promise.race([
           conn.prompt(sessionId, promptContent(text, attachments)),
           closedSignal ?? Promise.resolve(),
         ]);
-        if (get().status === "streaming") {
-          await loadSessions(conn);
-          set({ status: "ready" });
+        if (get().currentId === sessionId) {
+          if (get().status === "streaming") {
+            await loadSessions(conn);
+            set({ status: "ready" });
+          }
+          const notice = stopNotice(response);
+          if (notice) set({ notice });
         }
       } catch (error) {
-        set({ status: "error", error: errorMessage(error) });
+        if (get().currentId === sessionId) {
+          set({ status: "error", error: errorMessage(error) });
+        }
       }
     },
 

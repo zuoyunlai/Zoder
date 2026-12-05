@@ -22,6 +22,8 @@ pub struct ProviderSummary {
     pub models: Vec<ModelEntry>,
     pub timeout_seconds: Option<u64>,
     pub max_retries: Option<u64>,
+    pub initial_retry_interval_ms: Option<u64>,
+    pub max_retry_interval_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -36,6 +38,10 @@ pub struct ProviderInput {
     pub timeout_seconds: Option<u64>,
     #[serde(default)]
     pub max_retries: Option<u64>,
+    #[serde(default)]
+    pub initial_retry_interval_ms: Option<u64>,
+    #[serde(default)]
+    pub max_retry_interval_ms: Option<u64>,
 }
 
 const PRESETS: &[(&str, &str, &str)] = &[
@@ -129,6 +135,12 @@ fn summary_from_value(value: &Value, short: Option<&str>) -> Option<ProviderSumm
         models: parse_models(value).unwrap_or_default(),
         timeout_seconds: value.get("timeout_seconds").and_then(|v| v.as_u64()),
         max_retries: value.get("max_retries").and_then(|v| v.as_u64()),
+        initial_retry_interval_ms: value
+            .get("initial_retry_interval_ms")
+            .and_then(|v| v.as_u64()),
+        max_retry_interval_ms: value
+            .get("max_retry_interval_ms")
+            .and_then(|v| v.as_u64()),
     })
 }
 
@@ -261,6 +273,12 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
     if let Some(retries) = input.max_retries {
         value["max_retries"] = json!(retries);
     }
+    if let Some(interval) = input.initial_retry_interval_ms {
+        value["initial_retry_interval_ms"] = json!(interval);
+    }
+    if let Some(interval) = input.max_retry_interval_ms {
+        value["max_retry_interval_ms"] = json!(interval);
+    }
 
     let output = serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?;
     std::fs::write(path, format!("{output}\n")).map_err(|error| error.to_string())
@@ -359,6 +377,8 @@ mod tests {
             }],
             timeout_seconds: Some(600),
             max_retries: Some(3),
+            initial_retry_interval_ms: Some(1500),
+            max_retry_interval_ms: Some(45000),
         }
     }
 
@@ -375,6 +395,11 @@ mod tests {
         assert_eq!(summary.display_name, "Demo");
         assert_eq!(summary.models[0].name, "demo-1");
         assert_eq!(summary.timeout_seconds, Some(600));
+        assert_eq!(summary.max_retries, Some(3));
+        assert_eq!(summary.initial_retry_interval_ms, Some(1500));
+        assert_eq!(summary.max_retry_interval_ms, Some(45000));
+        assert_eq!(value["initial_retry_interval_ms"], 1500);
+        assert_eq!(value["max_retry_interval_ms"], 45000);
         assert!(!summary.builtin);
 
         std::fs::remove_dir_all(dir).ok();
