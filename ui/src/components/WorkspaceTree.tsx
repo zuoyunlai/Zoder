@@ -103,6 +103,8 @@ export function WorkspaceTree({
   useEffect(() => {
     setNodes({});
     setExpanded({});
+    setSelection(null);
+    setActionError(null);
     const timer = setTimeout(() => {
       void load("", true);
     }, 0);

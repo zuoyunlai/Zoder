@@ -119,6 +119,33 @@ describe("WorkspaceTree file actions", () => {
     );
   });
 
+  it("clears the selection when the workspace changes", async () => {
+    const listDir = vi.fn(async (relative: string) =>
+      relative === "" ? rootEntries : [],
+    );
+    const view = render(
+      <WorkspaceTree
+        root="C:/proj"
+        listDir={listDir}
+        onOpenFile={() => {}}
+      />,
+    );
+    fireEvent.click(await screen.findByText("src"));
+    expect(screen.getByRole("button", { name: "删除" })).not.toBeDisabled();
+
+    view.rerender(
+      <WorkspaceTree
+        root="C:/other"
+        listDir={listDir}
+        onOpenFile={() => {}}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "删除" })).toBeDisabled(),
+    );
+  });
+
   it("keeps rename and delete disabled without a selection", async () => {
     renderTree();
     await screen.findByText("README.md");
