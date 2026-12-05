@@ -134,6 +134,24 @@ function AboutSettings() {
         <p>{t("Provider Key 保存在 Windows 凭据管理器。")}</p>
         <p>{t("Key 变更后需要重启应用生效。")}</p>
       </div>
+      <div className="flex flex-wrap gap-4 text-sm">
+        <a
+          href="https://github.com/zuoyunlai/Zoder"
+          target="_blank"
+          rel="noreferrer"
+          className="text-sky-600 underline underline-offset-2 dark:text-sky-400"
+        >
+          {t("GitHub 仓库")}
+        </a>
+        <a
+          href="https://github.com/zuoyunlai/Zoder/releases"
+          target="_blank"
+          rel="noreferrer"
+          className="text-sky-600 underline underline-offset-2 dark:text-sky-400"
+        >
+          {t("版本发布")}
+        </a>
+      </div>
     </div>
   );
 }

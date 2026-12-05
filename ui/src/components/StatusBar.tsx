@@ -3,6 +3,7 @@ import type { ConnectionStatus, Usage } from "../state/store";
 
 export interface StatusBarProps {
   status: ConnectionStatus;
+  provider?: string;
   model?: string;
   usage: Usage | null;
 }
@@ -21,7 +22,7 @@ const STATUS_DOT: Record<ConnectionStatus, string> = {
   error: "bg-destructive",
 };
 
-export function StatusBar({ status, model, usage }: StatusBarProps) {
+export function StatusBar({ status, provider, model, usage }: StatusBarProps) {
   const t = useT();
   const percent =
     usage && usage.size > 0
@@ -42,6 +43,7 @@ export function StatusBar({ status, model, usage }: StatusBarProps) {
         {t(STATUS_LABEL[status])}
       </span>
       <span className="flex items-center gap-4">
+        {provider ? <span>{provider}</span> : null}
         {model ? <span>{model}</span> : null}
         {usage ? (
           <span

@@ -504,6 +504,8 @@ const EN: Record<string, string> = {
   "复制消息": "Copy message",
   "重新生成": "Regenerate",
   "上下文用量": "Context usage",
+  "GitHub 仓库": "GitHub repository",
+  "版本发布": "Releases",
   "已复制": "Copied",
   "复制": "Copy",
   "定时计划": "Schedules",

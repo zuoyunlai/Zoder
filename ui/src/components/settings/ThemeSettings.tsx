@@ -1,7 +1,8 @@
 import { useId, useState } from "react";
 import { Monitor, Moon, Palette, Sun } from "lucide-react";
-import { useT } from "../../i18n";
+import { useT, useLanguage } from "../../i18n";
 import { applyTheme } from "../../theme/apply";
+import { localizeThemeIssue } from "../../theme/issues";
 import {
   applyThemeMode,
   loadThemeMode,
@@ -20,6 +21,7 @@ const MODES = [
 
 export function ThemeSettings() {
   const t = useT();
+  const language = useLanguage();
   const textareaId = useId();
   const [json, setJson] = useState("");
   const [issues, setIssues] = useState<string[]>([]);
@@ -125,7 +127,7 @@ export function ThemeSettings() {
           className="list-disc space-y-1 rounded-md border border-destructive/40 bg-destructive/10 p-3 pl-6 text-sm text-destructive"
         >
           {issues.map((issue) => (
-            <li key={issue}>{issue}</li>
+            <li key={issue}>{localizeThemeIssue(issue, language)}</li>
           ))}
         </ul>
       )}

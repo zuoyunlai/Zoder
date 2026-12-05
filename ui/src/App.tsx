@@ -657,6 +657,11 @@ export default function App() {
 
       <StatusBar
         status={status}
+        provider={
+          providerOptions.find(
+            (option) => option.value === providerState?.currentValue,
+          )?.name ?? providerState?.currentValue
+        }
         model={modelState?.current}
         usage={usage}
       />
