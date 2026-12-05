@@ -1,3 +1,4 @@
+use ignore::{DirEntry as WalkEntry, WalkBuilder};
 use serde::Serialize;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -72,27 +73,59 @@ pub fn resolve_within(root: &Path, relative: &str) -> io::Result<PathBuf> {
     Ok(resolved)
 }
 
+fn keep_walk_entry(entry: &WalkEntry) -> bool {
+    if entry.depth() == 0 {
+        return true;
+    }
+    let name = entry.file_name().to_string_lossy();
+    if entry.file_type().is_some_and(|file_type| file_type.is_dir()) {
+        !IGNORED_DIRS.contains(&name.as_ref())
+    } else {
+        !IGNORED_FILES.contains(&name.as_ref())
+    }
+}
+
+fn workspace_walker(root: &Path) -> WalkBuilder {
+    let mut builder = WalkBuilder::new(root);
+    builder
+        .hidden(false)
+        .follow_links(false)
+        .require_git(false)
+        .git_global(false);
+    builder.filter_entry(keep_walk_entry);
+    builder
+}
+
 pub fn list_dir(root: &Path, relative: &str) -> io::Result<Vec<DirEntry>> {
     let target = resolve_within(root, relative)?;
     let prefix = relative.trim_end_matches('/');
     let mut entries = Vec::new();
 
-    for entry in std::fs::read_dir(&target)? {
+    let mut builder = workspace_walker(&target);
+    builder.max_depth(Some(1));
+    for result in builder.build() {
+        let entry = match result {
+            Ok(entry) => entry,
+            Err(error) => {
+                if error.depth() == Some(0) {
+                    return Err(io::Error::other(error));
+                }
+                continue;
+            }
+        };
+        if entry.depth() == 0 {
+            continue;
+        }
         if entries.len() >= MAX_ENTRIES {
             break;
         }
-        let entry = entry?;
-        let file_type = entry.file_type()?;
+        let Some(file_type) = entry.file_type() else {
+            continue;
+        };
         if file_type.is_symlink() {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        if file_type.is_dir() && IGNORED_DIRS.contains(&name.as_str()) {
-            continue;
-        }
-        if file_type.is_file() && IGNORED_FILES.contains(&name.as_str()) {
-            continue;
-        }
         let path = if prefix.is_empty() {
             name.clone()
         } else {
@@ -198,43 +231,31 @@ fn search_files(root: &Path, query: &str) -> io::Result<Vec<String>> {
 
     let mut results = Vec::new();
     let mut visited = 0usize;
-    let mut pending = vec![root.clone()];
-    while let Some(directory) = pending.pop() {
+    for result in workspace_walker(&root).build() {
         if results.len() >= MAX_SEARCH_RESULTS || visited >= MAX_SEARCH_VISITED {
             break;
         }
-        let Ok(entries) = std::fs::read_dir(&directory) else {
+        visited += 1;
+        let Ok(entry) = result else {
             continue;
         };
-        for entry in entries.flatten() {
-            visited += 1;
-            if visited >= MAX_SEARCH_VISITED {
+        if entry.depth() == 0 {
+            continue;
+        }
+        let Some(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() || file_type.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.to_lowercase().contains(&needle) {
+            continue;
+        }
+        if let Ok(relative) = entry.path().strip_prefix(&root) {
+            results.push(relative.to_string_lossy().replace('\\', "/"));
+            if results.len() >= MAX_SEARCH_RESULTS {
                 break;
-            }
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            if file_type.is_symlink() {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if file_type.is_dir() {
-                if !IGNORED_DIRS.contains(&name.as_str()) {
-                    pending.push(entry.path());
-                }
-                continue;
-            }
-            if !file_type.is_file() || IGNORED_FILES.contains(&name.as_str()) {
-                continue;
-            }
-            if !name.to_lowercase().contains(&needle) {
-                continue;
-            }
-            if let Ok(relative) = entry.path().strip_prefix(&root) {
-                results.push(relative.to_string_lossy().replace('\\', "/"));
-                if results.len() >= MAX_SEARCH_RESULTS {
-                    break;
-                }
             }
         }
     }
@@ -464,6 +485,56 @@ mod tests {
         assert!(!names.contains(&"node_modules".to_string()));
         assert!(!names.contains(&".git".to_string()));
         assert!(!names.contains(&"Thumbs.db".to_string()));
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn respects_gitignore_in_the_file_tree() {
+        let root = temp_workspace();
+        fs::write(root.join(".gitignore"), "ignored.txt\nlogs/\n").unwrap();
+        fs::write(root.join("ignored.txt"), "x").unwrap();
+        fs::create_dir_all(root.join("logs")).unwrap();
+        fs::write(root.join("logs/app.log"), "x").unwrap();
+        fs::create_dir_all(root.join("src/generated")).unwrap();
+        fs::write(root.join("src/.gitignore"), "generated/\n*.tmp\n").unwrap();
+        fs::write(root.join("src/generated/out.rs"), "x").unwrap();
+        fs::write(root.join("src/cache.tmp"), "x").unwrap();
+
+        let names: Vec<String> = list_dir(&root, "")
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+        assert!(names.contains(&"README.md".to_string()));
+        assert!(names.contains(&"src".to_string()));
+        assert!(!names.contains(&"ignored.txt".to_string()));
+        assert!(!names.contains(&"logs".to_string()));
+
+        let nested: Vec<String> = list_dir(&root, "src")
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+        assert!(nested.contains(&"main.rs".to_string()));
+        assert!(!nested.contains(&"generated".to_string()));
+        assert!(!nested.contains(&"cache.tmp".to_string()));
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn search_respects_gitignore() {
+        let root = temp_workspace();
+        fs::write(root.join(".gitignore"), "vendor/\n*.log\n").unwrap();
+        fs::create_dir_all(root.join("vendor")).unwrap();
+        fs::write(root.join("vendor/findme.txt"), "x").unwrap();
+        fs::write(root.join("findme.log"), "x").unwrap();
+        fs::write(root.join("findme.txt"), "x").unwrap();
+
+        assert_eq!(search_files(&root, "findme").unwrap(), vec![
+            "findme.txt".to_string()
+        ]);
 
         fs::remove_dir_all(root).ok();
     }
