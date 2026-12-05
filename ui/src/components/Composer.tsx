@@ -14,6 +14,7 @@ import {
   Folder,
   Image as ImageIcon,
   Paperclip,
+  Plus,
   Search,
   ShieldCheck,
   Square,
@@ -408,7 +409,7 @@ export function Composer({
       }}
     >
       <div
-        className="mx-auto w-full"
+        className="mx-auto w-full min-w-0 max-w-full"
         style={contentWidth ? { maxWidth: `${contentWidth}px` } : undefined}
       >
         <div
@@ -554,7 +555,7 @@ export function Composer({
             className="max-h-52 w-full resize-none bg-transparent px-3 py-3 text-sm outline-none placeholder:text-muted-foreground/70"
           />
 
-          <div className="flex items-center gap-1 border-t border-border px-2 py-1.5">
+          <div className="flex flex-wrap items-center gap-1 border-t border-border px-2 py-1.5">
             <div className="relative">
               <button
                 type="button"
@@ -567,7 +568,7 @@ export function Composer({
                 }}
                 className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-background text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
               >
-                <span className="text-lg leading-none">+</span>
+                <Plus className="h-4 w-4" />
               </button>
               {plusOpen ? (
                 <div className="absolute bottom-full left-0 z-30 mb-2 w-[min(380px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-card shadow-xl">
@@ -664,11 +665,11 @@ export function Composer({
               }}
             />
 
-            <div className="flex min-w-0 flex-1 items-center gap-1">
+            <div className="flex min-w-[120px] flex-1 items-center gap-1">
               {chips}
             </div>
 
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="ml-auto flex shrink-0 items-center gap-1">
               {mode ? (
                 <div className="relative">
                   <button
@@ -722,7 +723,7 @@ export function Composer({
                     className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
                     <Cpu className="h-3.5 w-3.5" />
-                    <span className="max-w-36 truncate">
+                    <span className="max-w-24 truncate min-[560px]:max-w-36">
                       {model.providerLabel}/{model.modelLabel}
                     </span>
                     <ChevronDown className="h-3 w-3" />

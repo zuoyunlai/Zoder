@@ -4,7 +4,6 @@ import type { SessionInfo } from "@agentclientprotocol/sdk";
 import {
   Cpu,
   Download,
-  FolderKanban,
   MessageSquare,
   Minimize2,
   PanelLeft,
@@ -21,6 +20,7 @@ import type {
 } from "./components/Composer";
 import { BranchChip } from "./components/BranchChip";
 import { ExtensionChip } from "./components/ExtensionChip";
+import { WorkspaceChip } from "./components/WorkspaceChip";
 import { ConnectionBanner } from "./components/ConnectionBanner";
 import { NewProjectDialog } from "./components/NewProjectDialog";
 import { PermissionDialog } from "./components/PermissionDialog";
@@ -72,6 +72,14 @@ function parseModes(value: unknown): ModeState | null {
   const modes = value as ModeState;
   return Array.isArray(modes.availableModes) ? modes : null;
 }
+
+const EFFORT_LABELS: Record<string, string> = {
+  off: "默认",
+  low: "低",
+  medium: "中",
+  high: "高",
+  max: "最高",
+};
 
 const MODE_LABELS: Record<string, string> = {
   auto: "完全权限",
@@ -758,35 +766,39 @@ export default function App() {
 
   const composerChips = (
     <>
-      <span
-        className="flex min-w-0 items-center gap-1 px-1 text-xs text-muted-foreground"
-        title={workspace}
-      >
-        <FolderKanban className="h-3.5 w-3.5 shrink-0 text-primary" />
-        <span className="max-w-40 truncate">
-          {workspace || t("未选择工作区")}
-        </span>
-      </span>
+      <WorkspaceChip
+        workspace={workspace}
+        recent={projects.map((project) => project.path)}
+        onSelect={async (path) => {
+          await setWorkspace(path);
+          setSelectedFile(null);
+        }}
+        onError={showToast}
+      />
       {gitBranch ? (
-        <BranchChip
-          workspace={workspace}
-          branch={gitBranch}
-          onSwitched={(next) => {
-            setGitBranch(next);
-            showToast(t("已切换到分支 {branch}", { branch: next }));
-          }}
-          onError={(message) => showToast(message)}
-        />
+        <span className="hidden min-[560px]:flex">
+          <BranchChip
+            workspace={workspace}
+            branch={gitBranch}
+            onSwitched={(next) => {
+              setGitBranch(next);
+              showToast(t("已切换到分支 {branch}", { branch: next }));
+            }}
+            onError={(message) => showToast(message)}
+          />
+        </span>
       ) : null}
       {extensionEntries.length > 0 ? (
-        <ExtensionChip
-          entries={extensionEntries}
-          onToggle={toggleExtension}
-          onManage={() => {
-            setSettingsSection("extensions");
-            setSettingsOpen(true);
-          }}
-        />
+        <span className="hidden min-[560px]:flex">
+          <ExtensionChip
+            entries={extensionEntries}
+            onToggle={toggleExtension}
+            onManage={() => {
+              setSettingsSection("extensions");
+              setSettingsOpen(true);
+            }}
+          />
+        </span>
       ) : null}
     </>
   );
@@ -830,13 +842,18 @@ export default function App() {
           onSelectModel: (value: string) => void setModel(value),
           effort: thinkingState
             ? {
-                label:
-                  thinkingState.options.find(
-                    (item) => item.value === thinkingState.current,
-                  )?.label ??
-                  thinkingState.current ??
-                  "",
-                options: thinkingState.options,
+                label: t(
+                  EFFORT_LABELS[thinkingState.current ?? ""] ??
+                    thinkingState.options.find(
+                      (item) => item.value === thinkingState.current,
+                    )?.label ??
+                    thinkingState.current ??
+                    "",
+                ),
+                options: thinkingState.options.map((item) => ({
+                  value: item.value,
+                  label: t(EFFORT_LABELS[item.value] ?? item.label),
+                })),
                 onSelect: (value: string) => void setThinkingEffort(value),
               }
             : undefined,

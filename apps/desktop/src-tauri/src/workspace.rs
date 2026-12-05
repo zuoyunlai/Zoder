@@ -683,6 +683,15 @@ mod tests {
     }
 
     #[test]
+    fn parses_git_worktree_output() {
+        let output = "worktree G:/proj\nHEAD abc\nbranch refs/heads/main\n\nworktree G:/proj-wt\nHEAD def\ndetached\n";
+        assert_eq!(
+            parse_worktrees(output),
+            vec!["G:/proj".to_string(), "G:/proj-wt".to_string()]
+        );
+    }
+
+    #[test]
     fn validates_branch_names() {
         assert!(valid_branch_name("main"));
         assert!(valid_branch_name("feat/ui"));
@@ -917,6 +926,33 @@ pub fn workspace_git_branches(workspace: String) -> Result<GitBranches, String> 
             .map(str::to_string)
             .collect(),
     })
+}
+
+fn parse_worktrees(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+#[tauri::command]
+pub fn workspace_git_worktrees(workspace: String) -> Result<Vec<String>, String> {
+    run_git(
+        Path::new(&workspace),
+        &["worktree", "list", "--porcelain"],
+    )
+    .map(|output| parse_worktrees(&output))
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn pick_workspace_folder() -> Option<String> {
+    rfd::FileDialog::new()
+        .pick_folder()
+        .map(|path| normalize_workspace_path(&path.to_string_lossy()))
 }
 
 #[tauri::command]

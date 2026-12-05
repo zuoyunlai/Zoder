@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { translate, useT } from "../i18n";
 import type { SlashCommand } from "../slashCommands";
 import type { PromptAttachment } from "../attachments";
@@ -77,13 +78,70 @@ export function ChatPane({
   const degraded = degradationReason(items);
   const turn = turnDiffs(items);
   const listRef = useRef<HTMLDivElement>(null);
+  const findInputRef = useRef<HTMLInputElement>(null);
   const [pinned, setPinned] = useState(true);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findIndex, setFindIndex] = useState(0);
+  const findMatches = useMemo(() => {
+    const query = findQuery.trim().toLowerCase();
+    if (!query) return [];
+    const matches: string[] = [];
+    for (const item of items) {
+      const text =
+        item.kind === "tool"
+          ? [item.title, item.output ?? "", ...(item.diffs ?? []).map((diff) => diff.path)].join("\n")
+          : item.text;
+      const haystack = text.toLowerCase();
+      let from = 0;
+      while (from <= haystack.length) {
+        const at = haystack.indexOf(query, from);
+        if (at < 0) break;
+        matches.push(item.id);
+        from = at + query.length;
+      }
+    }
+    return matches;
+  }, [items, findQuery]);
 
   useEffect(() => {
     if (!pinned) return;
     const element = listRef.current;
     if (element) element.scrollTop = element.scrollHeight;
   }, [items, pinned, streaming]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      if (event.key.toLowerCase() !== "f") return;
+      event.preventDefault();
+      setFindOpen(true);
+      requestAnimationFrame(() => findInputRef.current?.select());
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
+    if (!findOpen || findMatches.length === 0) return;
+    setFindIndex(0);
+    const target = listRef.current?.querySelector(
+      `[data-item-id="${findMatches[0]}"]`,
+    );
+    target?.scrollIntoView?.({ block: "center" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [findQuery, findOpen]);
+
+  function jumpTo(index: number) {
+    if (findMatches.length === 0) return;
+    const normalized =
+      ((index % findMatches.length) + findMatches.length) % findMatches.length;
+    setFindIndex(normalized);
+    const target = listRef.current?.querySelector(
+      `[data-item-id="${findMatches[normalized]}"]`,
+    );
+    target?.scrollIntoView?.({ block: "center" });
+  }
 
   function scrollToBottom() {
     setPinned(true);
@@ -105,7 +163,7 @@ export function ChatPane({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col">
       {notice ? (
         <div
           role="status"
@@ -122,7 +180,70 @@ export function ChatPane({
           {degraded}
         </div>
       ) : null}
-      <div className="relative min-h-0 flex-1">
+      {findOpen ? (
+        <div className="mx-4 mt-3 flex items-center gap-2 rounded-md border border-border bg-card px-2 py-1.5">
+          <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <input
+            ref={findInputRef}
+            autoFocus
+            value={findQuery}
+            onChange={(event) => {
+              setFindQuery(event.target.value);
+              setFindIndex(0);
+            }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Escape") {
+                setFindOpen(false);
+              } else if (event.key === "Enter") {
+                event.preventDefault();
+                jumpTo(findIndex + (event.shiftKey ? -1 : 1));
+              }
+            }}
+            placeholder={t("在会话中查找")}
+            aria-label={t("在会话中查找")}
+            className="min-w-0 flex-1 bg-transparent text-xs outline-none"
+          />
+          <span className="shrink-0 text-[11px] text-muted-foreground">
+            {findMatches.length === 0
+              ? findQuery.trim()
+                ? t("没有结果")
+                : ""
+              : t("第 {current} / {total} 个", {
+                  current: Math.min(findIndex + 1, findMatches.length),
+                  total: findMatches.length,
+                })}
+          </span>
+          <button
+            type="button"
+            aria-label={t("上一个")}
+            onClick={() => jumpTo(findIndex - 1)}
+            className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+          >
+            <ChevronUp className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label={t("下一个")}
+            onClick={() => jumpTo(findIndex + 1)}
+            className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label={t("关闭查找")}
+            onClick={() => {
+              setFindOpen(false);
+              setFindQuery("");
+            }}
+            className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ) : null}
+      <div className="relative min-h-0 min-w-0 flex-1">
         <div
           ref={listRef}
           data-testid="message-list"
@@ -130,12 +251,13 @@ export function ChatPane({
           style={
             contentWidth ? { maxWidth: `${contentWidth}px` } : undefined
           }
-          className="mx-auto flex h-full w-full flex-col gap-3 overflow-y-auto p-4"
+          className="mx-auto flex h-full w-full flex-col gap-3 overflow-x-hidden overflow-y-auto p-4"
         >
           {items.map((item) =>
             item.kind === "tool" ? (
               <ToolCallCard
                 key={item.id}
+                itemId={item.id}
                 title={item.title}
                 status={item.status}
                 output={item.output}

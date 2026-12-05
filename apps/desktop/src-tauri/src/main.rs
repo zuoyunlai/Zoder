@@ -177,6 +177,8 @@ fn main() {
             workspace::delete_workspace_entry,
             workspace::workspace_git_branch,
             workspace::workspace_git_branches,
+            workspace::workspace_git_worktrees,
+            workspace::pick_workspace_folder,
             workspace::workspace_git_checkout,
             workspace::search_workspace_entries,
             workspace::reveal_path,

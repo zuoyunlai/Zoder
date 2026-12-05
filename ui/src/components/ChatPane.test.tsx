@@ -45,6 +45,26 @@ describe("ChatPane", () => {
     expect(screen.getByText("已完成")).toBeInTheDocument();
   });
 
+  it("finds text in the conversation with Ctrl+F", () => {
+    render(
+      <ChatPane
+        items={items}
+        streaming={false}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+    const input = screen.getByLabelText("在会话中查找");
+    fireEvent.change(input, { target: { value: "回答" } });
+
+    expect(screen.getByText("第 1 / 1 个")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "关闭查找" }));
+    expect(screen.queryByLabelText("在会话中查找")).not.toBeInTheDocument();
+  });
+
   it("sends on Enter and clears the composer", () => {
     const onSend = vi.fn();
     render(

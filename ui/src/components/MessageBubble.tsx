@@ -55,6 +55,7 @@ export function MessageBubble({
     return (
       <div
         role="alert"
+        data-item-id={item.id}
         className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
       >
         {item.text}
@@ -65,13 +66,16 @@ export function MessageBubble({
   if (item.kind === "thought") {
     if (showThinking) {
       return (
-        <div className="whitespace-pre-wrap text-xs italic text-muted-foreground">
+        <div
+          data-item-id={item.id}
+          className="whitespace-pre-wrap text-xs italic text-muted-foreground"
+        >
           {item.text}
         </div>
       );
     }
     return (
-      <details className="text-xs text-muted-foreground">
+      <details data-item-id={item.id} className="text-xs text-muted-foreground">
         <summary className="cursor-pointer select-none italic">
           {t("思考过程")}
         </summary>
@@ -85,7 +89,10 @@ export function MessageBubble({
   if (isUser) {
     const attachments = item.attachments ?? [];
     return (
-      <div className="group flex max-w-[80%] flex-col items-end gap-0.5 self-end">
+      <div
+        data-item-id={item.id}
+        className="group flex max-w-[80%] flex-col items-end gap-0.5 self-end"
+      >
         {attachments.length > 0 ? (
           <div className="flex max-w-full flex-wrap justify-end gap-1.5">
             {attachments.map((attachment, index) =>
@@ -110,7 +117,7 @@ export function MessageBubble({
           </div>
         ) : null}
         {item.text ? (
-          <div className="whitespace-pre-wrap rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground">
+          <div className="min-w-0 break-words whitespace-pre-wrap rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground">
             {item.text}
           </div>
         ) : null}
@@ -120,8 +127,11 @@ export function MessageBubble({
   }
 
   return (
-    <div className="group flex max-w-[85%] flex-col items-start gap-0.5 self-start">
-      <div className="rounded-lg bg-muted px-3 py-2 text-sm text-foreground">
+    <div
+      data-item-id={item.id}
+      className="group flex max-w-[85%] flex-col items-start gap-0.5 self-start"
+    >
+      <div className="min-w-0 break-words rounded-lg bg-muted px-3 py-2 text-sm text-foreground">
         <MarkdownMessage text={item.text} />
       </div>
       <div className="flex items-center gap-1">
