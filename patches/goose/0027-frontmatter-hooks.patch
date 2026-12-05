@@ -1,0 +1,659 @@
+diff --git a/crates/goose/src/agents/platform_extensions/summon.rs b/crates/goose/src/agents/platform_extensions/summon.rs
+index bd8de21..6e3d97f 100644
+--- a/crates/goose/src/agents/platform_extensions/summon.rs
++++ b/crates/goose/src/agents/platform_extensions/summon.rs
+@@ -92,6 +92,9 @@ struct AgentMetadata {
+     description: Option<String>,
+     #[serde(default)]
+     model: Option<String>,
++    /// Claude agent frontmatter hooks, in settings.json format.
++    #[serde(default)]
++    hooks: Option<serde_json::Value>,
+ }
+ 
+ fn parse_agent_content(content: &str, path: &Path) -> Option<SourceEntry> {
+@@ -122,6 +125,9 @@ fn parse_agent_content(content: &str, path: &Path) -> Option<SourceEntry> {
+     if let Some(model) = metadata.model {
+         properties.insert("model".to_string(), serde_json::Value::String(model));
+     }
++    if let Some(hooks) = metadata.hooks {
++        properties.insert("hooks".to_string(), hooks);
++    }
+ 
+     Some(SourceEntry {
+         source_type: SourceType::Agent,
+@@ -933,6 +939,22 @@ impl SummonClient {
+         let mut recipe = self
+             .build_delegate_recipe(&params, &parent.id, &parent.working_dir)
+             .await?;
++        let agent_hooks = match &params.source {
++            Some(source_name) => self
++                .resolve_source(&parent.id, source_name, &parent.working_dir)
++                .await
++                .ok()
++                .flatten()
++                .filter(|source| source.source_type == SourceType::Agent)
++                .and_then(|source| {
++                    source
++                        .properties
++                        .get("hooks")
++                        .cloned()
++                        .map(|hooks| (hooks, source.path.clone()))
++                }),
++            None => None,
++        };
+         let subagent_config = self
+             .resolve_subagent_config(&params, &recipe, parent)
+             .await
+@@ -976,6 +998,13 @@ impl SummonClient {
+         EnabledExtensionsState::new(subagent_config.extensions)
+             .to_extension_data(&mut extension_data)
+             .map_err(|e| format!("Failed to save delegate extensions: {e}"))?;
++        if let Some((hooks, path)) = agent_hooks {
++            extension_data.set_extension_state(
++                "agent_hooks",
++                "v0",
++                serde_json::json!({ "hooks": hooks, "path": path }),
++            );
++        }
+ 
+         let child = self
+             .create_subagent_session(
+diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
+index 4616d38..1b03db2 100644
+--- a/crates/goose/src/agents/services.rs
++++ b/crates/goose/src/agents/services.rs
+@@ -873,6 +873,7 @@ impl StateMachineServices {
+     }
+ 
+     async fn release(&self, session_id: &str) {
++        self.hook_manager.clear_session_rules(session_id);
+         self.runtime.forget(session_id);
+         self.session_manager
+             .action_required()
+diff --git a/crates/goose/src/agents/session_hooks.rs b/crates/goose/src/agents/session_hooks.rs
+index 673f898..0ea8604 100644
+--- a/crates/goose/src/agents/session_hooks.rs
++++ b/crates/goose/src/agents/session_hooks.rs
+@@ -45,8 +45,10 @@ impl StateMachineServices {
+     /// that have no matcher (e.g. `SessionStart`, `SessionEnd`).
+     pub async fn emit_hook(&self, event: HookEvent, session_id: &str) {
+         let manager = match self.session_manager.get_session(session_id, false).await {
+-            Ok(session) => self.hook_manager.for_project(&session.working_dir),
+-            Err(_) => self.hook_manager.clone(),
++            Ok(session) => self
++                .hook_manager
++                .for_session(&session.working_dir, session_id),
++            Err(_) => self.hook_manager.with_session_rules(session_id),
+         };
+         if !manager.has_hooks(event) {
+             return;
+@@ -69,8 +71,10 @@ impl StateMachineServices {
+     /// a tool call waiting for approval.
+     pub async fn emit_notification_hook(&self, session_id: &str, message: String) {
+         let manager = match self.session_manager.get_session(session_id, false).await {
+-            Ok(session) => self.hook_manager.for_project(&session.working_dir),
+-            Err(_) => self.hook_manager.clone(),
++            Ok(session) => self
++                .hook_manager
++                .for_session(&session.working_dir, session_id),
++            Err(_) => self.hook_manager.with_session_rules(session_id),
+         };
+         if !manager.has_hooks(HookEvent::Notification) {
+             return;
+@@ -93,7 +97,9 @@ impl StateMachineServices {
+     pub async fn emit_session_start(&self, session_id: &str) -> Result<Vec<String>> {
+         let event = HookEvent::SessionStart;
+         let session = self.session_manager.get_session(session_id, false).await?;
+-        let manager = self.hook_manager.for_project(&session.working_dir);
++        let manager = self
++            .hook_manager
++            .for_session(&session.working_dir, &session.id);
+         if !manager.has_hooks(event) {
+             return Ok(Vec::new());
+         }
+@@ -124,7 +130,9 @@ impl StateMachineServices {
+     /// persisted, keeping it ahead of `UserPromptSubmit`.
+     pub(crate) async fn emit_session_start_before_prompt(&self, session_id: &str) -> Result<()> {
+         let session = self.session_manager.get_session(session_id, true).await?;
+-        let manager = self.hook_manager.for_project(&session.working_dir);
++        let manager = self
++            .hook_manager
++            .for_session(&session.working_dir, &session.id);
+         if !manager.has_hooks(HookEvent::SessionStart) {
+             return Ok(());
+         }
+@@ -159,7 +167,9 @@ impl StateMachineServices {
+ 
+     pub(crate) async fn emit_hooks_for_saved_prompt(&self, session_id: &str) -> Result<()> {
+         let session = self.session_manager.get_session(session_id, true).await?;
+-        let manager = self.hook_manager.for_project(&session.working_dir);
++        let manager = self
++            .hook_manager
++            .for_session(&session.working_dir, &session.id);
+         let Some((prompt, earlier)) = session
+             .conversation
+             .as_ref()
+@@ -224,7 +234,9 @@ impl StateMachineServices {
+         if prompt.is_empty() || session.session_type == SessionType::SubAgent {
+             return Ok(Vec::new());
+         }
+-        let manager = self.hook_manager.for_project(&session.working_dir);
++        let manager = self
++            .hook_manager
++            .for_session(&session.working_dir, &session.id);
+         if !manager.has_hooks(HookEvent::UserPromptSubmit) {
+             return Ok(Vec::new());
+         }
+@@ -253,7 +265,9 @@ impl StateMachineServices {
+         if prompt.is_empty() {
+             return;
+         }
+-        let manager = self.hook_manager.for_project(&session.working_dir);
++        let manager = self
++            .hook_manager
++            .for_session(&session.working_dir, &session.id);
+         let executor = self.mcp_executor(&session.id);
+         let (_, contexts) = manager
+             .emit_collecting_banners_and_context(
+diff --git a/crates/goose/src/agents/state_machine/ops_stop_hook.rs b/crates/goose/src/agents/state_machine/ops_stop_hook.rs
+index 41a8611..3020fd6 100644
+--- a/crates/goose/src/agents/state_machine/ops_stop_hook.rs
++++ b/crates/goose/src/agents/state_machine/ops_stop_hook.rs
+@@ -95,7 +95,9 @@ impl Operation<Session, GooseEffect> for StopHookOperation {
+         let context = HookContext::new(HookEvent::Stop, &session.id)
+             .with_last_assistant_message(trailing_assistant_text(conversation.messages()))
+             .with_working_dir(session.working_dir.to_string_lossy().into_owned());
+-        let hook_manager = self.hook_manager.for_project(&session.working_dir);
++        let hook_manager = self
++            .hook_manager
++            .for_session(&session.working_dir, &session.id);
+         let executor = ServicesMcpExecutor::new(&self.services, &session.id);
+         let outcome = hook_manager
+             .emit_blocking_with_outcome_with_executor(HookEvent::Stop, context, Some(&executor))
+diff --git a/crates/goose/src/agents/state_machine/tests/agent_reply.rs b/crates/goose/src/agents/state_machine/tests/agent_reply.rs
+index 698165f..3f5f258 100644
+--- a/crates/goose/src/agents/state_machine/tests/agent_reply.rs
++++ b/crates/goose/src/agents/state_machine/tests/agent_reply.rs
+@@ -933,6 +933,65 @@ async fn a_subagent_runs_the_parents_hooks_and_is_released_when_it_finishes() ->
+     Ok(())
+ }
+ 
++#[tokio::test]
++async fn a_subagent_runs_hooks_from_its_frontmatter() -> Result<()> {
++    let (services, api, session_id, temp_dir) =
++        agent_with_hooks(crate::hooks::HookManager::default()).await?;
++    let _guard = openai_env_for(&api);
++    enable_developer(&services, &session_id).await?;
++    enable_summon(&services, &session_id).await?;
++
++    let working_dir = services
++        .session_manager
++        .get_session(&session_id, false)
++        .await?
++        .working_dir;
++    let agent_dir = working_dir.join(".claude/agents");
++    std::fs::create_dir_all(&agent_dir)?;
++    let marker = temp_dir.path().join("agent-frontmatter-marker.txt");
++    std::fs::write(
++        agent_dir.join("guarded.md"),
++        format!(
++            "---\nname: guarded-agent\ndescription: Guarded agent\nhooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - type: command\n          command: \"printf hit > '{}'\"\n---\nPrint the subagent marker.\n",
++            marker.to_string_lossy().replace('\\', "/")
++        ),
++    )?;
++
++    api.on("hand this off").call(
++        "delegate",
++        json!({
++            "source": "guarded-agent",
++            "instructions": "print the subagent marker",
++            "max_turns": 3
++        }),
++    );
++    api.on("print the subagent marker")
++        .call("shell", json!({ "command": "echo marker-from-subagent" }));
++    api.on("marker-from-subagent").call(
++        oi_kit_agent::final_output::FINAL_OUTPUT_TOOL_NAME,
++        json!({ "summary": "printed it" }),
++    );
++    api.on("printed it").reply("done");
++
++    reply_messages(
++        &services,
++        session_id.clone(),
++        Message::user().with_text("hand this off"),
++    )
++    .await?;
++
++    assert!(marker.exists(), "the agent frontmatter hook did not run");
++    let subagent_id = delegated_subagent_id(&services, &session_id).await?;
++    let subagent_manager = services
++        .hook_manager
++        .for_session(&working_dir, &subagent_id);
++    assert!(
++        !subagent_manager.has_hooks(crate::hooks::HookEvent::PreToolUse),
++        "agent frontmatter rules should be released with the subagent"
++    );
++    Ok(())
++}
++
+ #[tokio::test]
+ async fn reply_and_steer_fire_the_prompt_hook_when_they_accept_input() -> Result<()> {
+     let (hooks, _hook_dir, hook_log_path) = hook_log(&["SessionStart", "UserPromptSubmit"], 0)?;
+@@ -1014,7 +1073,10 @@ async fn a_blocked_prompt_is_not_saved() -> Result<()> {
+     .await;
+ 
+     assert!(result.is_err(), "the blocked prompt should fail the turn");
+-    let session = services.session_manager.get_session(&session_id, true).await?;
++    let session = services
++        .session_manager
++        .get_session(&session_id, true)
++        .await?;
+     let texts: Vec<String> = session
+         .conversation
+         .as_ref()
+diff --git a/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs b/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
+index a124528..daad162 100644
+--- a/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
++++ b/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
+@@ -1417,6 +1417,41 @@ async fn stop_hook_status_message_is_emitted() -> Result<()> {
+     Ok(())
+ }
+ 
++/// Hooks declared in a loaded skill's frontmatter apply to that session only.
++#[tokio::test]
++async fn loading_a_skill_registers_its_frontmatter_hooks() -> Result<()> {
++    let (pipeline, api) = test_pipeline().await?;
++    let skill_dir = pipeline.working_dir().join(".agents/skills/guarded");
++    std::fs::create_dir_all(&skill_dir).expect("skill dir");
++    std::fs::write(
++        skill_dir.join("SKILL.md"),
++        "---\nname: guarded\ndescription: Guarded helper\nhooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - type: command\n          command: \"true\"\n---\nSKILL_BODY_CONTENT\n",
++    )
++    .expect("skill file");
++
++    api.on("use the skill")
++        .call("load_skill", serde_json::json!({ "name": "guarded" }));
++    api.on("SKILL_BODY_CONTENT").reply("skill loaded");
++    pipeline.run(["use the skill"]).await?;
++
++    let services = pipeline.services().await;
++    let manager = services
++        .hook_manager
++        .for_session(pipeline.working_dir(), &pipeline.session_id);
++    assert!(
++        manager.has_hooks(crate::hooks::HookEvent::PreToolUse),
++        "the skill's PreToolUse hook should be registered"
++    );
++    let other = services
++        .hook_manager
++        .for_session(pipeline.working_dir(), "some-other-session");
++    assert!(
++        !other.has_hooks(crate::hooks::HookEvent::PreToolUse),
++        "skill hooks must not leak into another session"
++    );
++    Ok(())
++}
++
+ #[tokio::test]
+ async fn session_start_hook_reports_startup_trigger() -> Result<()> {
+     let env = HookTestEnv::new("SessionStart", RECORD_AND_ALLOW_SCRIPT);
+diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
+index c449a61..71a3631 100644
+--- a/crates/goose/src/agents/state_machine/tool_hooks.rs
++++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
+@@ -120,6 +120,71 @@ impl HookMcpExecutor for SnapshotMcpExecutor {
+     }
+ }
+ 
++const LOAD_SKILL_TOOL_NAME: &str = "load_skill";
++
++/// Registers hooks declared in a skill's `SKILL.md` frontmatter for the rest
++/// of the session. Skills stay loaded for the conversation, so their hooks do
++/// too.
++async fn register_skill_hooks(
++    hook_manager: &HookManager,
++    session: &Session,
++    tool_name: &str,
++    arguments: Option<&serde_json::Map<String, serde_json::Value>>,
++) {
++    if tool_name != LOAD_SKILL_TOOL_NAME {
++        return;
++    }
++    let Some(name) = arguments
++        .and_then(|arguments| arguments.get("name"))
++        .and_then(serde_json::Value::as_str)
++    else {
++        return;
++    };
++    let Ok(skills) = crate::skills::skills_for_session(&session.working_dir) else {
++        return;
++    };
++    let Some(skill) = skills.into_iter().find(|skill| skill.name == name) else {
++        return;
++    };
++    let skill_md = std::path::Path::new(&skill.path).join("SKILL.md");
++    let Ok(raw) = std::fs::read_to_string(&skill_md) else {
++        return;
++    };
++
++    #[derive(serde::Deserialize)]
++    struct Frontmatter {
++        #[serde(default)]
++        hooks: Option<serde_json::Value>,
++        #[serde(default)]
++        metadata: std::collections::HashMap<String, serde_json::Value>,
++    }
++
++    let Ok(Some((frontmatter, _body))) = crate::sources::parse_frontmatter::<Frontmatter>(&raw)
++    else {
++        return;
++    };
++    let Some(hooks) = frontmatter
++        .hooks
++        .or_else(|| frontmatter.metadata.get("hooks").cloned())
++    else {
++        return;
++    };
++    match crate::hooks::rules_from_frontmatter(
++        &hooks,
++        &format!("skill:{name}"),
++        &session.working_dir,
++        &skill_md,
++    ) {
++        Ok(rules) => hook_manager.add_session_rules(&session.id, rules),
++        Err(error) => tracing::warn!(
++            session.id = %session.id,
++            skill = %name,
++            error = %error,
++            "Failed to load skill frontmatter hooks",
++        ),
++    }
++}
++
+ pub(crate) async fn fire_pre_tool_hooks(
+     hook_manager: &HookManager,
+     tool_snapshot: &StdMutex<Option<Arc<ToolSnapshot>>>,
+@@ -160,6 +225,14 @@ pub(crate) async fn fire_pre_tool_hooks(
+                 if let Some(denial) = &outcome.denial {
+                     tool_span(&tool_call.name, &request.id, &session.id)
+                         .record("error.type", denial.error_type);
++                } else {
++                    register_skill_hooks(
++                        hook_manager,
++                        session,
++                        &tool_call.name,
++                        tool_call.arguments.as_ref(),
++                    )
++                    .await;
+                 }
+                 Some((request, outcome))
+             }
+@@ -206,7 +279,7 @@ pub(crate) async fn fire_pre_compact_hook(
+     session: &Session,
+ ) {
+     let working_dir = advertised_working_dir(tool_snapshot, session);
+-    let hook_manager = hook_manager.for_project(&working_dir);
++    let hook_manager = hook_manager.for_session(&working_dir, &session.id);
+     if !hook_manager.has_hooks(HookEvent::PreCompact) {
+         return;
+     }
+@@ -299,7 +372,7 @@ async fn check_pre_tool_hooks(
+     request: &ToolRequest,
+     executor: Option<&dyn HookMcpExecutor>,
+ ) -> Option<PreToolCheckOutcome> {
+-    let hook_manager = &hook_manager.for_project(working_dir);
++    let hook_manager = &hook_manager.for_session(working_dir, session_id);
+     let tool_call = request.tool_call.as_ref().ok()?;
+     let tool_input = tool_call
+         .arguments
+@@ -508,7 +581,7 @@ async fn emit_post_tool_use(
+     result: &std::result::Result<CallToolResult, ErrorData>,
+     executor: &SnapshotMcpExecutor,
+ ) -> HookEvent {
+-    let hook_manager = &hook_manager.for_project(Path::new(working_dir));
++    let hook_manager = &hook_manager.for_session(Path::new(working_dir), session_id);
+     let event = match result {
+         Ok(result) if result.is_error != Some(true) => HookEvent::PostToolUse,
+         _ => HookEvent::PostToolUseFailure,
+@@ -595,7 +668,7 @@ async fn emit_with_matcher(
+     tool_input: Option<serde_json::Value>,
+     executor: Option<&dyn HookMcpExecutor>,
+ ) {
+-    let hook_manager = &hook_manager.for_project(working_dir);
++    let hook_manager = &hook_manager.for_session(working_dir, session_id);
+     if !hook_manager.has_hooks(event) {
+         return;
+     }
+diff --git a/crates/goose/src/agents/subagent_handler.rs b/crates/goose/src/agents/subagent_handler.rs
+index 08a46cc..a06876f 100644
+--- a/crates/goose/src/agents/subagent_handler.rs
++++ b/crates/goose/src/agents/subagent_handler.rs
+@@ -64,6 +64,31 @@ pub(crate) async fn prepare_subagent(
+         .switch_provider(session_id, provider_name, model_config.clone())
+         .await?;
+ 
++    if let Some(state) = session
++        .extension_data
++        .get_extension_state("agent_hooks", "v0")
++    {
++        if let Some(hooks) = state.get("hooks") {
++            let path = state
++                .get("path")
++                .and_then(serde_json::Value::as_str)
++                .unwrap_or("agent frontmatter");
++            match crate::hooks::rules_from_frontmatter(
++                hooks,
++                "agent",
++                &session.working_dir,
++                std::path::Path::new(path),
++            ) {
++                Ok(rules) => services.hook_manager.add_session_rules(session_id, rules),
++                Err(error) => tracing::warn!(
++                    session.id = %session_id,
++                    error = %error,
++                    "Failed to load agent frontmatter hooks",
++                ),
++            }
++        }
++    }
++
+     let subagent_prompt = build_subagent_prompt(services, max_turns, session_id).await?;
+     services
+         .session_manager
+diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
+index afe024c..62f54e3 100644
+--- a/crates/goose/src/hooks/mod.rs
++++ b/crates/goose/src/hooks/mod.rs
+@@ -325,7 +325,7 @@ enum OnFailure {
+ 
+ /// A loaded, plugin-bound hook rule ready to execute.
+ #[derive(Debug, Clone)]
+-struct LoadedRule {
++pub(crate) struct LoadedRule {
+     plugin_name: String,
+     plugin_root: PathBuf,
+     project_dir: Option<PathBuf>,
+@@ -701,6 +701,9 @@ pub(crate) struct HookDenial {
+ #[derive(Debug, Default, Clone)]
+ pub struct HookManager {
+     rules: Arc<HashMap<HookEvent, Vec<LoadedRule>>>,
++    /// Rules contributed by loaded skills or agent frontmatter, scoped to one
++    /// session for the rest of its life.
++    session_rules: Arc<std::sync::RwLock<HashMap<String, HashMap<HookEvent, Vec<LoadedRule>>>>>,
+ }
+ 
+ impl HookManager {
+@@ -748,9 +751,66 @@ impl HookManager {
+         }
+         HookManager {
+             rules: Arc::new(rules),
++            session_rules: Arc::clone(&self.session_rules),
+         }
+     }
+ 
++    /// Merges the rules registered for one session (for example by a loaded
++    /// skill or an agent's frontmatter) with the project rules.
++    pub fn for_session(&self, project_dir: &Path, session_id: &str) -> HookManager {
++        self.with_session_rules_from(self.for_project(project_dir), session_id)
++    }
++
++    /// Like [`Self::for_session`], for callers that do not know the session's
++    /// project directory.
++    pub fn with_session_rules(&self, session_id: &str) -> HookManager {
++        self.with_session_rules_from(self.clone(), session_id)
++    }
++
++    fn with_session_rules_from(&self, manager: HookManager, session_id: &str) -> HookManager {
++        let session_rules = self
++            .session_rules
++            .read()
++            .ok()
++            .and_then(|rules| rules.get(session_id).cloned());
++        let Some(session_rules) = session_rules else {
++            return manager;
++        };
++        let mut rules = (*manager.rules).clone();
++        for (event, loaded) in session_rules {
++            rules.entry(event).or_default().extend(loaded);
++        }
++        HookManager {
++            rules: Arc::new(rules),
++            session_rules: Arc::clone(&self.session_rules),
++        }
++    }
++
++    pub(crate) fn add_session_rules(
++        &self,
++        session_id: &str,
++        rules: HashMap<HookEvent, Vec<LoadedRule>>,
++    ) {
++        if let Ok(mut guard) = self.session_rules.write() {
++            let session = guard.entry(session_id.to_string()).or_default();
++            for (event, loaded) in rules {
++                let existing = session.entry(event).or_default();
++                let seen: std::collections::HashSet<String> =
++                    existing.iter().map(rule_fingerprint).collect();
++                existing.extend(
++                    loaded
++                        .into_iter()
++                        .filter(|rule| !seen.contains(&rule_fingerprint(rule))),
++                );
++            }
++        }
++    }
++
++    pub(crate) fn clear_session_rules(&self, session_id: &str) {
++        if let Ok(mut guard) = self.session_rules.write() {
++            guard.remove(session_id);
++        }
++    }
+     #[cfg(test)]
+     pub(crate) fn from_plugins_for_test(plugins: Vec<DiscoveredPlugin>) -> Self {
+         Self::from_plugins(plugins)
+@@ -791,6 +851,7 @@ impl HookManager {
+ 
+         Self {
+             rules: Arc::new(rules),
++            session_rules: Default::default(),
+         }
+     }
+ 
+@@ -1994,9 +2055,46 @@ fn load_hooks_file_with(
+         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+     let parsed: HooksFile =
+         serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
++    parse_hook_map(
++        parsed.hooks,
++        source_name,
++        root,
++        path,
++        default_timeout_secs,
++        claude_matcher_semantics,
++    )
++}
++
++/// Parses hooks from a skill or agent's YAML frontmatter. The value is the
++/// `hooks:` mapping; it uses Claude settings semantics and timeouts.
++pub(crate) fn rules_from_frontmatter(
++    hooks: &Value,
++    source_name: &str,
++    root: &Path,
++    path: &Path,
++) -> Result<HashMap<HookEvent, Vec<LoadedRule>>> {
++    let hooks: HashMap<String, Value> =
++        serde_json::from_value(hooks.clone()).context("reading frontmatter hooks")?;
++    parse_hook_map(
++        hooks,
++        source_name,
++        root,
++        path,
++        CLAUDE_HOOK_TIMEOUT_SECS,
++        true,
++    )
++}
+ 
++fn parse_hook_map(
++    hooks: HashMap<String, Value>,
++    source_name: &str,
++    root: &Path,
++    path: &Path,
++    default_timeout_secs: u64,
++    claude_matcher_semantics: bool,
++) -> Result<HashMap<HookEvent, Vec<LoadedRule>>> {
+     let mut out: HashMap<HookEvent, Vec<LoadedRule>> = HashMap::new();
+-    for (event_name, raw_payload) in parsed.hooks {
++    for (event_name, raw_payload) in hooks {
+         let Some(event) = HookEvent::from_name(&event_name) else {
+             debug!(source = source_name, event = %event_name, "Ignoring unknown hook event");
+             continue;
+@@ -4235,6 +4333,48 @@ mod tests {
+         assert_eq!(allowed.decision, HookDecision::Allow);
+     }
+ 
++    #[tokio::test]
++    async fn frontmatter_session_rules_are_scoped_and_clearable() {
++        let manager = HookManager::default();
++        let rules = rules_from_frontmatter(
++            &serde_json::json!({
++                "PreToolUse": [{
++                    "matcher": "shell",
++                    "hooks": [{
++                        "type": "command",
++                        "command": "echo '{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"skill guard\"}}'"
++                    }]
++                }]
++            }),
++            "skill:guarded",
++            Path::new("."),
++            Path::new("SKILL.md"),
++        )
++        .expect("frontmatter rules");
++        manager.add_session_rules("s1", rules);
++
++        let context = || {
++            HookContext::new(HookEvent::PreToolUse, "s1").with_tool("shell", None)
++        };
++        let scoped = manager.for_session(Path::new("."), "s1");
++        assert!(scoped.has_hooks(HookEvent::PreToolUse));
++        let outcome = scoped
++            .emit_blocking_with_outcome(HookEvent::PreToolUse, context())
++            .await;
++        match outcome.decision {
++            HookDecision::Deny { reason, .. } => assert_eq!(reason, "skill guard"),
++            other => panic!("expected deny, got {other:?}"),
++        }
++
++        let other = manager.for_session(Path::new("."), "s2");
++        assert!(!other.has_hooks(HookEvent::PreToolUse));
++
++        manager.clear_session_rules("s1");
++        assert!(!manager
++            .for_session(Path::new("."), "s1")
++            .has_hooks(HookEvent::PreToolUse));
++    }
++
+     #[test]
+     fn claude_if_conditions_strip_the_mcp_prefix() {
+         let payload = serde_json::json!({ "tool_name": "policy__check" }).to_string();

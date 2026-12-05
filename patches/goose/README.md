@@ -32,6 +32,7 @@
 | 0024 | async hook 语义、UserPromptSubmit/PostToolUse 阻断反馈、`asyncRewake` |
 | 0025 | Windows 测试兼容（路径分隔符、CRLF、feature 相关断言） |
 | 0026 | Claude hooks 兼容修复：MCP matcher 别名、阻塞事件上的 async、`tool_response`/`tool_use_id`、`additionalContext` 进入模型上下文 |
+| 0027 | 技能与子代理 frontmatter hooks：加载后按会话生效，子代理结束时释放 |
 
 ## 使用
 
@@ -79,6 +80,14 @@ powershell -File scripts/test-goose-patches.ps1
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0027 技能与子代理 frontmatter hooks
+
+`0027-frontmatter-hooks.patch`：
+
+- `SKILL.md` 与代理 `.md` 的 frontmatter 支持顶层 `hooks:`（技能也可写在 `metadata.hooks`），格式与 Claude `settings.json` 相同；
+- 加载技能（`load_skill`）后，其 hooks 注册到当前会话并作用于后续工具调用；子代理在 `prepare_subagent` 时注册其代理文件的 hooks；
+- hooks 规则按会话隔离，其他会话不可见；子代理结束（会话释放）时自动清除，重复加载会按规则指纹去重。
 
 ## 0026 Claude hooks 兼容修复
 
