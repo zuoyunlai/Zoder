@@ -134,6 +134,16 @@ describe("SessionList", () => {
     expect(onUnarchive).toHaveBeenCalledWith(archived);
   });
 
+  it("shows message counts from session metadata", () => {
+    const counted = {
+      ...sessions[0],
+      _meta: { messageCount: 12 },
+    } as SessionInfo;
+    renderList({ sessions: [counted] });
+
+    expect(screen.getByText(/12 条消息/)).toBeInTheDocument();
+  });
+
   it("uses backend results when the search matches message content", async () => {
     const onSearchSessions = vi.fn().mockResolvedValue([sessions[2]]);
     renderList({ onSearchSessions });

@@ -235,6 +235,11 @@ export default function App() {
   );
   const currentTitle =
     currentSession?.title ?? (currentId ? t("新会话") : t("未选择会话"));
+  const lastUserItem = [...items]
+    .reverse()
+    .find((item) => item.kind === "user");
+  const lastUserMessage =
+    lastUserItem && lastUserItem.kind === "user" ? lastUserItem.text : null;
 
   useEffect(() => {
     applyFontSize(fontSize);
@@ -594,6 +599,7 @@ export default function App() {
                 toolbar={composerToolbar}
                 contentWidth={chatWidth}
                 commands={slashCommands}
+                lastMessage={lastUserMessage}
                 onDraftChange={(text) =>
                   setDrafts((previous) => ({
                     ...previous,

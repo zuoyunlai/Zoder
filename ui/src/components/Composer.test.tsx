@@ -36,6 +36,7 @@ function SlashHarness({ onSend }: { onSend: (text: string) => void }) {
       streaming={false}
       value={value}
       commands={commands}
+      lastMessage="上一条问题"
       onChange={setValue}
       onSend={onSend}
       onCancel={() => {}}
@@ -122,6 +123,25 @@ describe("Composer", () => {
     expect(
       screen.queryByRole("listbox", { name: "斜杠命令" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("recalls the last message with ArrowUp on an empty box", () => {
+    render(<SlashHarness onSend={() => {}} />);
+
+    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    fireEvent.keyDown(composer, { key: "ArrowUp" });
+
+    expect(composer).toHaveValue("上一条问题");
+  });
+
+  it("does not recall history when the box already has text", () => {
+    render(<SlashHarness onSend={() => {}} />);
+
+    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    fireEvent.change(composer, { target: { value: "新内容" } });
+    fireEvent.keyDown(composer, { key: "ArrowUp" });
+
+    expect(composer).toHaveValue("新内容");
   });
 
   it("localizes builtin command descriptions", () => {

@@ -16,6 +16,7 @@ export interface ChatPaneProps {
   toolbar?: ReactNode;
   contentWidth?: number | null;
   commands?: SlashCommand[];
+  lastMessage?: string | null;
   onDraftChange?: (text: string) => void;
   onSend: (text: string) => void;
   onCancel: () => void;
@@ -48,6 +49,7 @@ export function ChatPane({
   toolbar,
   contentWidth,
   commands,
+  lastMessage,
   onDraftChange,
   onSend,
   onCancel,
@@ -171,6 +173,7 @@ export function ChatPane({
         toolbar={toolbar}
         contentWidth={contentWidth}
         commands={commands}
+        lastMessage={lastMessage}
         onChange={onDraftChange ?? (() => {})}
         onSend={send}
         onCancel={onCancel}

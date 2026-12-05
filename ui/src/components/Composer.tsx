@@ -12,6 +12,7 @@ export interface ComposerProps {
   toolbar?: ReactNode;
   contentWidth?: number | null;
   commands?: SlashCommand[];
+  lastMessage?: string | null;
   onChange: (text: string) => void;
   onSend: (text: string) => void;
   onCancel: () => void;
@@ -23,6 +24,7 @@ export function Composer({
   toolbar,
   contentWidth,
   commands = [],
+  lastMessage,
   onChange,
   onSend,
   onCancel,
@@ -51,6 +53,17 @@ export function Composer({
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (
+      event.key === "ArrowUp" &&
+      !value &&
+      lastMessage &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing
+    ) {
+      event.preventDefault();
+      onChange(lastMessage);
+      return;
+    }
     if (showMenu) {
       if (event.key === "ArrowDown") {
         event.preventDefault();

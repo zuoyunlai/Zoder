@@ -61,6 +61,11 @@ function isArchived(session: SessionInfo): boolean {
   return typeof value === "string" && value.length > 0;
 }
 
+function messageCount(session: SessionInfo): number | null {
+  const value = session._meta?.messageCount;
+  return typeof value === "number" ? value : null;
+}
+
 export function SessionList({
   projects,
   sessions,
@@ -166,6 +171,19 @@ export function SessionList({
   const allGroups = [...groups.filter((group) => group.visible), ...extra];
   const activeGroup =
     allGroups.find((group) => group.path === normalizedActive) ?? allGroups[0];
+
+  function metaLine(session: SessionInfo, time: string) {
+    const count = messageCount(session);
+    if (!time && count === null) return null;
+    return (
+      <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+        {time}
+        {count !== null
+          ? `${time ? " · " : ""}${t("{count} 条消息", { count })}`
+          : ""}
+      </span>
+    );
+  }
 
   function toggle(key: string) {
     setCollapsed((previous) => {
@@ -293,11 +311,7 @@ export function SessionList({
                               <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                               <span className="min-w-0">
                                 <span className="block truncate">{title}</span>
-                                {time ? (
-                                  <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                                    {time}
-                                  </span>
-                                ) : null}
+                                {metaLine(session, time)}
                               </span>
                             </button>
                             <span className="flex shrink-0 items-center gap-1 pr-2">
@@ -383,11 +397,7 @@ export function SessionList({
                           <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                           <span className="min-w-0">
                             <span className="block truncate">{title}</span>
-                            {time ? (
-                              <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                                {time}
-                              </span>
-                            ) : null}
+                            {metaLine(session, time)}
                           </span>
                         </button>
                         <span className="flex shrink-0 items-center gap-1 pr-2">
