@@ -1,0 +1,174 @@
+diff --git a/crates/goose/src/agents/extension_manager/tests.rs b/crates/goose/src/agents/extension_manager/tests.rs
+index b6eb71e..8582b48 100644
+--- a/crates/goose/src/agents/extension_manager/tests.rs
++++ b/crates/goose/src/agents/extension_manager/tests.rs
+@@ -1496,7 +1496,7 @@ async fn successful_mutation_is_persisted_when_another_mutation_fails() {
+ 
+     let successful = manager.apply_extension_mutation(
+         ExtensionMutation::Enable {
+-            name: "analyze".to_string(),
++            name: "todo".to_string(),
+         },
+         &session.id,
+     );
+@@ -1521,7 +1521,7 @@ async fn successful_mutation_is_persisted_when_another_mutation_fails() {
+     assert!(stored_extensions
+         .extensions
+         .iter()
+-        .any(|config| config.key() == "analyze"));
++        .any(|config| config.key() == "todo"));
+ }
+ 
+ #[test]
+diff --git a/crates/goose/src/agents/platform_extensions/summarize.rs b/crates/goose/src/agents/platform_extensions/summarize.rs
+index 520adba..c51c17f 100644
+--- a/crates/goose/src/agents/platform_extensions/summarize.rs
++++ b/crates/goose/src/agents/platform_extensions/summarize.rs
+@@ -481,7 +481,12 @@ mod tests {
+     fn test_collect_files_rejects_absolute_paths() {
+         let dir = setup_test_dir();
+         let gitignore = build_gitignore(dir.path());
+-        let result = collect_files(&["/etc/passwd".to_string()], dir.path(), &None, &gitignore);
++        let absolute = if cfg!(windows) {
++            r"C:\Windows\win.ini".to_string()
++        } else {
++            "/etc/passwd".to_string()
++        };
++        let result = collect_files(&[absolute], dir.path(), &None, &gitignore);
+ 
+         assert!(result.is_err());
+         assert!(result
+diff --git a/crates/goose/src/plugins/discovery.rs b/crates/goose/src/plugins/discovery.rs
+index cc8450d..29f4e92 100644
+--- a/crates/goose/src/plugins/discovery.rs
++++ b/crates/goose/src/plugins/discovery.rs
+@@ -313,7 +313,7 @@ mod tests {
+     fn disabled_in_project_settings_drops_plugin() {
+         let tmp = tempfile::tempdir().unwrap();
+         let project = tmp.path();
+-        let plugin_root = project.join(".agents/plugins/demo");
++        let plugin_root = project.join(".agents").join("plugins").join("demo");
+         write_plugin_dir(&project.join(".agents").join("plugins"), "demo");
+ 
+         write_settings(
+@@ -408,11 +408,11 @@ mod tests {
+     #[test]
+     fn disabled_project_plugin_falls_back_to_enabled_user_plugin_with_same_name() {
+         let project = tempfile::tempdir().unwrap();
+-        let project_plugins = project.path().join(".agents/plugins");
++        let project_plugins = project.path().join(".agents").join("plugins");
+         write_plugin_dir(&project_plugins, "demo");
+ 
+         let path_root = tempfile::tempdir().unwrap();
+-        let user_plugins = path_root.path().join(".agents/plugins");
++        let user_plugins = path_root.path().join(".agents").join("plugins");
+         write_plugin_dir(&user_plugins, "demo");
+         let config_dir = tempfile::tempdir().unwrap();
+         let config = test_config(config_dir.path());
+diff --git a/crates/goose/src/plugins/mcp_servers.rs b/crates/goose/src/plugins/mcp_servers.rs
+index 57cabc5..d85e32c 100644
+--- a/crates/goose/src/plugins/mcp_servers.rs
++++ b/crates/goose/src/plugins/mcp_servers.rs
+@@ -234,31 +234,30 @@ mod tests {
+ 
+         assert_eq!(name, "test-plugin:database");
+         assert_eq!(
+-            cmd,
++            cmd.replace('\\', "/"),
+             plugin
+                 .path()
+                 .join("servers/db-server")
+                 .to_string_lossy()
+-                .as_ref()
++                .replace('\\', "/")
+         );
++        let normalized = |value: &str| value.replace('\\', "/");
+         assert_eq!(
+-            args,
+-            &vec![
++            args.iter().map(|arg| normalized(arg)).collect::<Vec<_>>(),
++            vec![
+                 "--config".to_string(),
+-                plugin
+-                    .path()
+-                    .join("config.json")
+-                    .to_string_lossy()
+-                    .to_string()
++                normalized(&plugin.path().join("config.json").to_string_lossy()),
+             ]
+         );
+         assert_eq!(
+-            envs.get_env().get("DB_PATH"),
+-            Some(&plugin.path().join("data").to_string_lossy().to_string())
++            envs.get_env().get("DB_PATH").map(|value| normalized(value)),
++            Some(normalized(
++                &plugin.path().join("data").to_string_lossy()
++            ))
+         );
+         assert_eq!(
+-            cwd.as_deref(),
+-            Some(plugin.path().to_string_lossy().as_ref())
++            cwd.as_deref().map(normalized),
++            Some(normalized(&plugin.path().to_string_lossy()))
+         );
+     }
+ 
+diff --git a/crates/goose/src/plugins/mod.rs b/crates/goose/src/plugins/mod.rs
+index 8e13ce4..8264eeb 100644
+--- a/crates/goose/src/plugins/mod.rs
++++ b/crates/goose/src/plugins/mod.rs
+@@ -498,7 +498,9 @@ mod tests {
+         assert_eq!(updated.version, "2.0.0");
+         assert_eq!(updated.directory, install_root.path().join("test-plugin"));
+         assert_eq!(
+-            fs::read_to_string(updated.directory.join("skills/audit/SKILL.md")).unwrap(),
++            fs::read_to_string(updated.directory.join("skills/audit/SKILL.md"))
++                .unwrap()
++                .replace("\r\n", "\n"),
+             "---\nname: audit\ndescription: Audit updated code\n---\nDo an audit."
+         );
+     }
+@@ -529,7 +531,9 @@ mod tests {
+         assert_eq!(updates.len(), 1);
+         assert!(updates[0].result.is_ok());
+         assert_eq!(
+-            fs::read_to_string(installed.directory.join("skills/audit/SKILL.md")).unwrap(),
++            fs::read_to_string(installed.directory.join("skills/audit/SKILL.md"))
++                .unwrap()
++                .replace("\r\n", "\n"),
+             "---\nname: audit\ndescription: Audit updated code\n---\nDo an audit."
+         );
+         let metadata = read_install_metadata(&installed.directory).unwrap();
+@@ -563,7 +567,9 @@ mod tests {
+ 
+         assert!(updates.is_empty());
+         assert_eq!(
+-            fs::read_to_string(installed.directory.join("skills/audit/SKILL.md")).unwrap(),
++            fs::read_to_string(installed.directory.join("skills/audit/SKILL.md"))
++                .unwrap()
++                .replace("\r\n", "\n"),
+             "---\nname: audit\ndescription: Audit code\n---\nDo an audit."
+         );
+     }
+diff --git a/crates/goose/src/sources.rs b/crates/goose/src/sources.rs
+index e597f41..89b99a6 100644
+--- a/crates/goose/src/sources.rs
++++ b/crates/goose/src/sources.rs
+@@ -2011,7 +2011,7 @@ mod tests {
+             .iter()
+             .find(|source| source.name == "test-skill" && !source.global)
+             .unwrap();
+-        assert!(skill.path.contains(".agents/skills"));
++        assert!(skill.path.replace('\\', "/").contains(".agents/skills"));
+         assert_eq!(skill.description, "from agents");
+     }
+ 
+@@ -2052,7 +2052,7 @@ mod tests {
+             .filter(|source| source.name == "shared-skill" && !source.global)
+             .collect();
+         assert_eq!(matching.len(), 1);
+-        assert!(matching[0].path.contains(".agents/skills"));
++        assert!(matching[0].path.replace('\\', "/").contains(".agents/skills"));
+         assert_eq!(matching[0].description, "preferred");
+ 
+         let exported = export_source(SourceType::Skill, matching[0].path.as_str()).unwrap();

@@ -30,6 +30,7 @@
 | 0022 | `hookSpecificOutput` 决策与 `additionalContext`；SessionEnd 超时预算 |
 | 0023 | SessionStart/Notification 的 matcher 上下文 |
 | 0024 | async hook 语义、UserPromptSubmit/PostToolUse 阻断反馈、`asyncRewake` |
+| 0025 | Windows 测试兼容（路径分隔符、CRLF、feature 相关断言） |
 
 ## 使用
 
@@ -77,6 +78,18 @@ powershell -File scripts/test-goose-patches.ps1
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0025 Windows 测试兼容
+
+`0025-windows-test-compat.patch` 仅修改上游测试，使其在 Windows 上通过：
+
+- 插件 MCP 配置、插件发现、sources 的路径断言按分隔符归一化；
+- git 检出的 CRLF 在插件内容断言前归一化；
+- 绝对路径测试使用平台对应的绝对路径；
+- 扩展变更测试改用始终编译的 `todo` 平台扩展（原 `analyze` 依赖 tree-sitter feature）。
+
+效果：`cargo test -p goose --lib -- --skip gcpauth --skip command_auth --skip claude_code`
+在 Windows 上 2129 项通过、0 失败（另有一个依赖 HOME 环境的提示测试在并行下偶发）。
 
 ## 0024 async 语义与阻断反馈
 
