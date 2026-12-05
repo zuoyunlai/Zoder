@@ -462,6 +462,25 @@ describe("connectAcp", () => {
     });
   });
 
+  it("moves a session to another working directory", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.updateSessionWorkingDir?.(
+      "s1",
+      "C:\\work\\two",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe("_goose/unstable/session/working-dir/update");
+    expect(frame.params).toEqual({
+      sessionId: "s1",
+      workingDir: "C:\\work\\two",
+    });
+    socket.respond(frame, {});
+    await pending;
+  });
+
   it("starts a session from a recipe id", async () => {
     const { connection, socket } = await connect();
 

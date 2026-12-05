@@ -57,6 +57,10 @@ export interface AcpConnection {
   archiveSession?: (sessionId: string) => Promise<unknown>;
   unarchiveSession?: (sessionId: string) => Promise<unknown>;
   renameSession?: (sessionId: string, title: string) => Promise<unknown>;
+  updateSessionWorkingDir?: (
+    sessionId: string,
+    workingDir: string,
+  ) => Promise<unknown>;
   exportSession?: (
     sessionId: string,
     format: "markdown" | "json",
@@ -233,6 +237,11 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       conn.request("_goose/unstable/session/unarchive", { sessionId }),
     renameSession: (sessionId, title) =>
       conn.request("_goose/unstable/session/rename", { sessionId, title }),
+    updateSessionWorkingDir: (sessionId, workingDir) =>
+      conn.request("_goose/unstable/session/working-dir/update", {
+        sessionId,
+        workingDir,
+      }),
     exportSession: async (sessionId, format) => {
       const response = await conn.request<{ data: string }, Record<string, unknown>>(
         "_goose/unstable/session/export",

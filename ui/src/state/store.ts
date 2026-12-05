@@ -59,6 +59,7 @@ export interface AppState {
   newSession(recipeId?: string): Promise<void>;
   openSession(id: string): Promise<void>;
   renameSession(id: string, title: string): Promise<void>;
+  moveSession(id: string, workingDir: string): Promise<void>;
   deleteSession(id: string): Promise<void>;
   archiveSession(id: string): Promise<void>;
   unarchiveSession(id: string): Promise<void>;
@@ -431,6 +432,20 @@ function createState(
           throw new Error("当前后端不支持重命名会话");
         }
         await conn.renameSession(id, title);
+        await loadSessions(conn);
+      } catch (error) {
+        set({ error: errorMessage(error) });
+        throw error;
+      }
+    },
+
+    async moveSession(id, workingDir) {
+      try {
+        const conn = await ensureConnection();
+        if (!conn.updateSessionWorkingDir) {
+          throw new Error("当前后端不支持移动会话");
+        }
+        await conn.updateSessionWorkingDir(id, workingDir);
         await loadSessions(conn);
       } catch (error) {
         set({ error: errorMessage(error) });

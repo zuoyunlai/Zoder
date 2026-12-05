@@ -156,6 +156,7 @@ export default function App() {
   const newSession = useAppStore((state) => state.newSession);
   const openSession = useAppStore((state) => state.openSession);
   const renameSession = useAppStore((state) => state.renameSession);
+  const moveSession = useAppStore((state) => state.moveSession);
   const deleteSession = useAppStore((state) => state.deleteSession);
   const archiveSession = useAppStore((state) => state.archiveSession);
   const unarchiveSession = useAppStore((state) => state.unarchiveSession);
@@ -573,6 +574,11 @@ export default function App() {
         onDeleteWorkspace={deleteWorkspace}
         archivedWorkspaces={archivedWorkspaces}
         onUnarchiveWorkspace={unarchiveWorkspace}
+        workspaces={visibleProjects.map((project) => ({
+          name: project.name,
+          path: project.path,
+        }))}
+        onMoveSession={(sessionId, path) => void moveSession(sessionId, path)}
         streamingId={status === "streaming" ? currentId : null}
         canCreateProject={isTauri()}
       />

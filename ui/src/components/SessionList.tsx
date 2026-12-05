@@ -46,6 +46,8 @@ export interface SessionListProps {
   onDeleteWorkspace?: (path: string) => void;
   archivedWorkspaces?: string[];
   onUnarchiveWorkspace?: (path: string) => void;
+  workspaces?: Array<{ name: string; path: string }>;
+  onMoveSession?: (sessionId: string, path: string) => void;
   streamingId?: string | null;
   canCreateProject?: boolean;
 }
@@ -165,6 +167,8 @@ export function SessionList({
   onDeleteWorkspace,
   archivedWorkspaces = [],
   onUnarchiveWorkspace,
+  workspaces = [],
+  onMoveSession,
   streamingId = null,
   canCreateProject = true,
 }: SessionListProps) {
@@ -173,6 +177,7 @@ export function SessionList({
   const [archivedWorkspacesOpen, setArchivedWorkspacesOpen] = useState(false);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [sessionMenu, setSessionMenu] = useState<string | null>(null);
+  const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const [pinned, setPinned] = useState<Set<string>>(loadPinned);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [hoverInfo, setHoverInfo] = useState<{
@@ -567,6 +572,7 @@ export function SessionList({
                                 title={t("会话操作")}
                                 onClick={() => {
                                   setHoverInfo(null);
+                                  setMoveMenuOpen(false);
                                   setSessionMenu((previous) =>
                                     previous === session.sessionId
                                       ? null
@@ -611,7 +617,10 @@ export function SessionList({
                                   className="fixed inset-0 z-20"
                                   onClick={() => setSessionMenu(null)}
                                 />
-                                <div className="absolute right-1 top-full z-30 mt-1 w-52 rounded-lg border border-border bg-card py-1 text-sm shadow-xl">
+                                <div
+                                  data-testid="session-menu"
+                                  className="absolute right-1 top-full z-30 mt-1 w-52 rounded-lg border border-border bg-card py-1 text-sm shadow-xl"
+                                >
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -656,6 +665,60 @@ export function SessionList({
                                     <Download className="h-3.5 w-3.5" />
                                     {t("导出 Markdown")}
                                   </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setMoveMenuOpen((open) => !open)}
+                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+                                  >
+                                    <FolderOpen className="h-3.5 w-3.5" />
+                                    <span className="flex-1">
+                                      {t("移动到工作区")}
+                                    </span>
+                                    <ChevronRight className="h-3 w-3 text-muted-foreground" />
+                                  </button>
+                                  {moveMenuOpen ? (
+                                    <div className="ml-6 border-l border-border pl-1">
+                                      {workspaces.filter(
+                                        (workspace) =>
+                                          normalizeWorkspacePath(
+                                            workspace.path,
+                                          ) !==
+                                          normalizeWorkspacePath(session.cwd),
+                                      ).length === 0 ? (
+                                        <p className="px-3 py-1 text-xs text-muted-foreground">
+                                          {t("没有其他工作区")}
+                                        </p>
+                                      ) : (
+                                        workspaces
+                                          .filter(
+                                            (workspace) =>
+                                              normalizeWorkspacePath(
+                                                workspace.path,
+                                              ) !==
+                                              normalizeWorkspacePath(
+                                                session.cwd,
+                                              ),
+                                          )
+                                          .map((workspace) => (
+                                            <button
+                                              key={workspace.path}
+                                              type="button"
+                                              onClick={() => {
+                                                setSessionMenu(null);
+                                                setMoveMenuOpen(false);
+                                                onMoveSession?.(
+                                                  session.sessionId,
+                                                  workspace.path,
+                                                );
+                                              }}
+                                              className="flex w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-muted"
+                                            >
+                                              {workspace.name}
+                                            </button>
+                                          ))
+                                      )}
+                                    </div>
+                                  ) : null}
                                   <div className="my-1 border-t border-border" />
                                   <button
                                     type="button"

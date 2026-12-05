@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type { ComponentProps } from "react";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import { createProject } from "../projects";
@@ -144,6 +151,27 @@ describe("SessionList", () => {
 
     fireEvent.mouseLeave(row as Element);
     expect(screen.queryByText("C:\\work\\one")).not.toBeInTheDocument();
+  });
+
+  it("moves a session to another workspace", () => {
+    const onMoveSession = vi.fn();
+    renderList({
+      onMoveSession,
+      workspaces: [
+        { name: "One", path: "C:\\work\\one" },
+        { name: "Two", path: "C:\\work\\two" },
+      ],
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "会话操作 Alpha" }),
+    );
+    fireEvent.click(screen.getByText("移动到工作区"));
+
+    const menu = screen.getByTestId("session-menu");
+    expect(within(menu).queryByText("One")).not.toBeInTheDocument();
+    fireEvent.click(within(menu).getByText("Two"));
+    expect(onMoveSession).toHaveBeenCalledWith("s1", "C:\\work\\two");
   });
 
   it("copies the session id from the menu", async () => {

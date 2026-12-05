@@ -358,6 +358,8 @@ const EN: Record<string, string> = {
   "导出 Markdown": "Export Markdown",
   "归档会话": "Archive chat",
   "删除会话": "Delete chat",
+  "移动到工作区": "Move to workspace",
+  "没有其他工作区": "No other workspaces",
   "空闲": "Idle",
   "刚刚": "just now",
   "{count} 分钟前": "{count} min ago",

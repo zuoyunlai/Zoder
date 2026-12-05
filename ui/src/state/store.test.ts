@@ -11,6 +11,7 @@ class FakeConnection implements AcpConnection {
   loads = 0;
   prompts = 0;
   archived: string[] = [];
+  movedTo: string | null = null;
   recipeId: string | null = null;
   createdServers: unknown[] = [];
   private updateHandler = (_notification: SessionNotification) => {};
@@ -68,6 +69,9 @@ class FakeConnection implements AcpConnection {
   async cancel() {}
   async archiveSession(sessionId: string) {
     this.archived.push(sessionId);
+  }
+  async updateSessionWorkingDir(_sessionId: string, workingDir: string) {
+    this.movedTo = workingDir;
   }
   async unarchiveSession() {}
   async setMode() {
@@ -127,6 +131,16 @@ describe("app store sessions", () => {
 
     await store.getState().openSession("s2");
     expect(store.getState().items).toHaveLength(2);
+  });
+
+  it("moves a session to another working directory", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    await store.getState().moveSession("s2", "C:\\work\\two");
+
+    expect(connection.movedTo).toBe("C:\\work\\two");
   });
 
   it("archives the current session and clears it from view", async () => {
