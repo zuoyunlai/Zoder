@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bootstrap;
+mod engine_settings;
 mod goose;
 mod hooks_info;
 mod notify;
@@ -157,6 +158,11 @@ fn main() {
             bootstrap::clear_provider_key,
             bootstrap::restart_backend,
             bootstrap::app_diagnostics,
+            engine_settings::read_engine_settings,
+            engine_settings::save_engine_setting,
+            engine_settings::list_prompts,
+            engine_settings::save_prompt,
+            engine_settings::reset_prompt,
             provider_models::list_model_providers,
             provider_models::save_model_provider,
             provider_models::delete_model_provider,

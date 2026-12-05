@@ -15,6 +15,7 @@ import {
   type PromptAttachment,
 } from "../attachments";
 import { resolveBootstrap, type Bootstrap } from "../bootstrap";
+import { getDefaultMode } from "../preferences";
 import { errorMessage } from "../errors";
 import { loadMcpServers, toAcpMcpServers } from "../mcp";
 import {
@@ -529,6 +530,23 @@ function createState(
           error: null,
           notice: null,
         });
+
+        const preferredMode = getDefaultMode();
+        const availableModes = created.modes?.availableModes ?? [];
+        if (
+          created.modes &&
+          created.modes.currentModeId !== preferredMode &&
+          availableModes.some((mode) => mode.id === preferredMode)
+        ) {
+          try {
+            await conn.setMode(created.sessionId, preferredMode);
+            set({
+              modes: { ...created.modes, currentModeId: preferredMode },
+            });
+          } catch {
+            // Keep the backend default mode.
+          }
+        }
 
         const savedProvider = loadLastProvider();
         const configOptions = created.configOptions as

@@ -2,11 +2,16 @@ import { useSyncExternalStore } from "react";
 
 export type FontSize = "small" | "default" | "large" | "xlarge";
 export type ExportFormat = "markdown" | "json";
+export type DefaultMode = "auto" | "approve" | "smart_approve";
+export type ReplyStyle = "detailed" | "compact";
 
 const WIDTH_KEY = "zoder.chatWidth";
 const FONT_KEY = "zoder.fontSize";
 const EXPORT_KEY = "zoder.exportFormat";
 const THINKING_KEY = "zoder.showThinking";
+const DEFAULT_MODE_KEY = "zoder.defaultMode";
+const REPLY_STYLE_KEY = "zoder.replyStyle";
+const SLASH_COMMANDS_KEY = "zoder.slashCommands";
 const DEFAULT_WIDTH = 900;
 
 const FONT_PX: Record<FontSize, string> = {
@@ -44,6 +49,97 @@ let chatWidth: number | null = loadWidth();
 let fontSize: FontSize = loadFontSize();
 let exportFormat: ExportFormat = loadExportFormat();
 let showThinking = loadShowThinking();
+let defaultMode = loadDefaultMode();
+let replyStyle = loadReplyStyle();
+let slashCommandsEnabled = loadSlashCommandsEnabled();
+
+function loadDefaultMode(): DefaultMode {
+  try {
+    const value = window.localStorage.getItem(DEFAULT_MODE_KEY);
+    if (value === "auto" || value === "approve" || value === "smart_approve") {
+      return value;
+    }
+  } catch {
+    // ignore
+  }
+  return "smart_approve";
+}
+
+function loadReplyStyle(): ReplyStyle {
+  try {
+    return window.localStorage.getItem(REPLY_STYLE_KEY) === "detailed"
+      ? "detailed"
+      : "compact";
+  } catch {
+    return "compact";
+  }
+}
+
+function loadSlashCommandsEnabled(): boolean {
+  try {
+    return window.localStorage.getItem(SLASH_COMMANDS_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+export function getDefaultMode(): DefaultMode {
+  return defaultMode;
+}
+
+export function setDefaultMode(value: DefaultMode): void {
+  defaultMode = value;
+  try {
+    window.localStorage.setItem(DEFAULT_MODE_KEY, value);
+  } catch {
+    // ignore
+  }
+  emit();
+}
+
+export function useDefaultMode(): DefaultMode {
+  return useSyncExternalStore(subscribe, getDefaultMode, getDefaultMode);
+}
+
+export function getReplyStyle(): ReplyStyle {
+  return replyStyle;
+}
+
+export function setReplyStyle(value: ReplyStyle): void {
+  replyStyle = value;
+  try {
+    window.localStorage.setItem(REPLY_STYLE_KEY, value);
+  } catch {
+    // ignore
+  }
+  emit();
+}
+
+export function useReplyStyle(): ReplyStyle {
+  return useSyncExternalStore(subscribe, getReplyStyle, getReplyStyle);
+}
+
+export function getSlashCommandsEnabled(): boolean {
+  return slashCommandsEnabled;
+}
+
+export function setSlashCommandsEnabled(value: boolean): void {
+  slashCommandsEnabled = value;
+  try {
+    window.localStorage.setItem(SLASH_COMMANDS_KEY, String(value));
+  } catch {
+    // ignore
+  }
+  emit();
+}
+
+export function useSlashCommandsEnabled(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    getSlashCommandsEnabled,
+    getSlashCommandsEnabled,
+  );
+}
 
 function loadShowThinking(): boolean {
   try {

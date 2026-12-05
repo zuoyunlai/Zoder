@@ -43,7 +43,9 @@ import {
   getExportFormat,
   useChatWidth,
   useFontSize,
+  useReplyStyle,
   useShowThinking,
+  useSlashCommandsEnabled,
 } from "./preferences";
 import {
   createProject,
@@ -189,6 +191,8 @@ export default function App() {
   const chatWidth = useChatWidth();
   const fontSize = useFontSize();
   const showThinking = useShowThinking();
+  const replyStyle = useReplyStyle();
+  const slashCommandsEnabled = useSlashCommandsEnabled();
   const status = useAppStore((state) => state.status);
   const sessions = useAppStore((state) => state.sessions);
   const workspace = useAppStore((state) => state.workspace);
@@ -839,6 +843,32 @@ export default function App() {
       (provider) => provider.value === providerState.currentValue,
     )?.name ?? providerState?.currentValue;
 
+  async function configureHints() {
+    if (!workspace) return;
+    try {
+      try {
+        await invoke("read_workspace_file", {
+          workspace,
+          relative: ".goosehints",
+        });
+      } catch {
+        await invoke("write_workspace_file", {
+          workspace,
+          relative: ".goosehints",
+          content: "# 项目提示\n",
+        });
+      }
+    } catch (error) {
+      useAppStore.setState({
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+    setSettingsOpen(false);
+    setSelectedFile(".goosehints");
+    setRightOpen(true);
+  }
+
   const composerChips = (
     <>
       <WorkspaceChip
@@ -1087,7 +1117,8 @@ export default function App() {
                 menuActions={composerMenuActions}
                 contentWidth={chatWidth}
                 showThinking={showThinking}
-                commands={slashCommands}
+                commands={slashCommandsEnabled ? slashCommands : []}
+                detailedTools={replyStyle === "detailed"}
                 lastMessage={lastUserMessage}
                 history={items
                   .filter(
@@ -1172,6 +1203,8 @@ export default function App() {
       <SettingsDialog
         open={settingsOpen}
         initialSection={settingsSection}
+        workspace={workspace}
+        onConfigureHints={() => void configureHints()}
         onClose={() => {
           setSettingsOpen(false);
           setSettingsSection(undefined);

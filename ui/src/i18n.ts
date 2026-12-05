@@ -666,6 +666,55 @@ const EN: Record<string, string> = {
   "打开数据目录": "Open data folder",
   "打开日志": "Open log",
   "复制诊断信息": "Copy diagnostics",
+  "聊天": "Chat",
+  "默认模式": "Default mode",
+  "选择新会话使用的默认模式；已有会话保持当前模式。":
+    "Choose the default mode for new sessions. Existing sessions keep their mode.",
+  "自主": "Autonomous",
+  "完整文件修改能力，可自由编辑、创建和删除文件。":
+    "Full file editing, including creating and deleting files.",
+  "手动": "Manual",
+  "所有工具、扩展和文件修改都需要人工批准。":
+    "Every tool, extension, and file change needs approval.",
+  "智能": "Smart",
+  "根据风险级别智能判断哪些操作需要批准。":
+    "Approvals are chosen by risk level.",
+  "项目提示（.goosehints）": "Project hints (.goosehints)",
+  "配置当前工作区的 .goosehints，为模型提供额外上下文。":
+    "Edit .goosehints in this workspace to give the model extra context.",
+  "请先选择工作区。": "Choose a workspace first.",
+  "配置": "Configure",
+  "回复风格": "Reply style",
+  "选择工具调用和回复的展示方式。":
+    "Choose how tool calls and replies are displayed.",
+  "详细": "Detailed",
+  "工具调用默认展开，显示详细信息。":
+    "Tool calls are expanded with full details by default.",
+  "精简": "Compact",
+  "工具调用默认折叠，只显示所用工具。":
+    "Tool calls stay collapsed and show only which tools ran.",
+  "折叠": "Collapse",
+  "展开": "Expand",
+  "Agent 循环": "Agent loop",
+  "控制智能体的轮次、上下文压缩与命令识别。":
+    "Control turns, context compaction, and command recognition.",
+  "识别斜杠命令": "Recognize slash commands",
+  "最大轮次": "Max turns",
+  "上下文窗口上限（Token）": "Context window limit (tokens)",
+  "上下文压缩阈值 %": "Context compaction threshold %",
+  "压缩词元上限": "Compaction token limit",
+  "语音、提示注入检测与外部后端等选项当前内置后端暂不支持。":
+    "Voice, prompt-injection detection, and external backends are not supported by the bundled backend yet.",
+  "自定义提示词用于覆盖内置模板（Jinja2 语法）。修改模板变量时请小心，错误的更改可能导致功能失效。":
+    "Custom prompts override built-in templates (Jinja2). Be careful when editing template variables; a wrong change can break features.",
+  "已自定义": "Customized",
+  "提示词内容": "Prompt content",
+  "当前使用内置提示词。输入自定义内容并保存后将覆盖内置模板。":
+    "The built-in prompt is in use. Enter custom content and save to override it.",
+  "恢复默认": "Reset to default",
+  "自定义提示词不能为空": "A custom prompt cannot be empty",
+  "已恢复内置提示词，重启应用后生效":
+    "Restored the built-in prompt. Restart the app to apply.",
   "GitHub 仓库": "GitHub repository",
   "版本发布": "Releases",
   "已复制": "Copied",

@@ -13,6 +13,7 @@ const STATUS_LABEL: Record<string, string> = {
 
 export interface ToolCallCardProps {
   itemId?: string;
+  defaultOpen?: boolean;
   title: string;
   status: string;
   output?: string;
@@ -24,6 +25,7 @@ const AUTO_DENIED_MARKER = "Command policy requires approval";
 
 export function ToolCallCard({
   itemId,
+  defaultOpen = false,
   title,
   status,
   output,
@@ -49,7 +51,7 @@ export function ToolCallCard({
     <details
       data-item-id={itemId}
       className="rounded-md border border-border bg-card text-sm"
-      open={autoDenied ? true : undefined}
+      open={autoDenied || defaultOpen ? true : undefined}
     >
       <summary className="flex cursor-pointer items-center gap-2 px-3 py-2">
         <span className="min-w-0 flex-1 truncate font-medium">{title}</span>

@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { BookOpen, CalendarClock, Check, Copy, Cpu, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, Palette, Puzzle, Server, Smartphone, Webhook, X } from "lucide-react";
+import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, MessageSquare, Palette, Puzzle, Server, Smartphone, Webhook, X } from "lucide-react";
 import { useT } from "../i18n";
 import {
   fetchLatestRelease,
   isNewerVersion,
   type ReleaseInfo,
 } from "../update";
+import { AgentSettings } from "./settings/AgentSettings";
 import { AppSettings } from "./settings/AppSettings";
+import { ChatSettings } from "./settings/ChatSettings";
 import { ExtensionSettings } from "./settings/ExtensionSettings";
 import { GeneralSettings } from "./settings/GeneralSettings";
 import { HooksSettings } from "./settings/HooksSettings";
 import { McpSettings } from "./settings/McpSettings";
 import { ModelSettings } from "./settings/ModelSettings";
 import { PairingSettings } from "./settings/PairingSettings";
+import { PromptSettings } from "./settings/PromptSettings";
 import { RecipeSettings } from "./settings/RecipeSettings";
 import { ScheduleSettings } from "./settings/ScheduleSettings";
 import { SkillSettings } from "./settings/SkillSettings";
@@ -24,11 +27,16 @@ export interface SettingsDialogProps {
   onClose: () => void;
   onStartRecipe?: (recipeId: string) => void;
   onOpenSession?: (sessionId: string) => void;
+  workspace?: string;
+  onConfigureHints?: () => void;
   initialSection?: Section;
 }
 
 export type Section =
   | "general"
+  | "chat"
+  | "agent"
+  | "prompts"
   | "models"
   | "schedules"
   | "recipes"
@@ -43,6 +51,9 @@ export type Section =
 
 const SECTIONS = [
   { id: "general", label: "通用", icon: Languages },
+  { id: "chat", label: "聊天", icon: MessageSquare },
+  { id: "agent", label: "Agent", icon: Bot },
+  { id: "prompts", label: "提示词", icon: FileText },
   { id: "models", label: "模型", icon: Cpu },
   { id: "schedules", label: "定时计划", icon: CalendarClock },
   { id: "recipes", label: "配方", icon: BookOpen },
@@ -61,6 +72,8 @@ export function SettingsDialog({
   onClose,
   onStartRecipe,
   onOpenSession,
+  workspace,
+  onConfigureHints,
   initialSection,
 }: SettingsDialogProps) {
   const t = useT();
@@ -131,6 +144,14 @@ export function SettingsDialog({
           </header>
           <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto p-5">
             {section === "general" ? <GeneralSettings /> : null}
+            {section === "chat" ? (
+              <ChatSettings
+                workspace={workspace}
+                onConfigureHints={onConfigureHints}
+              />
+            ) : null}
+            {section === "agent" ? <AgentSettings /> : null}
+            {section === "prompts" ? <PromptSettings /> : null}
             {section === "models" ? <ModelSettings /> : null}
             {section === "schedules" ? (
               <ScheduleSettings onOpenSession={onOpenSession} />

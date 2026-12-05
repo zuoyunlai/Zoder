@@ -33,6 +33,15 @@ describe("SettingsDialog", () => {
 
     expect(await screen.findByText("模型供应商")).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole("button", { name: "聊天" }));
+    expect(screen.getByText("默认模式")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Agent" }));
+    expect(await screen.findByText("Agent 循环")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "提示词" }));
+    expect(await screen.findByText(/自定义提示词/)).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: "MCP 服务器" }));
     expect(
       screen.getByText("还没有配置 MCP 服务器。"),

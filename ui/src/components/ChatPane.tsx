@@ -26,6 +26,7 @@ export interface ChatPaneProps {
   model?: ComposerModel;
   menuActions?: ComposerMenuAction[];
   searchMentions?: (query: string) => Promise<MentionEntry[]>;
+  detailedTools?: boolean;
   contentWidth?: number | null;
   commands?: SlashCommand[];
   lastMessage?: string | null;
@@ -65,6 +66,7 @@ export function ChatPane({
   model,
   menuActions,
   searchMentions,
+  detailedTools = false,
   contentWidth,
   commands,
   lastMessage,
@@ -263,6 +265,7 @@ export function ChatPane({
               <ToolCallCard
                 key={item.id}
                 itemId={item.id}
+                defaultOpen={detailedTools}
                 title={item.title}
                 status={item.status}
                 output={item.output}
