@@ -372,7 +372,7 @@ describe("connectAcp", () => {
     expect(frame.params).toEqual({ cwd: "C:\\work", sessionId: "s1" });
 
     socket.respond(frame, {
-      available_commands: [
+      availableCommands: [
         { name: "review", description: "Review", input: { hint: "文本" } },
         { name: "compact", description: "Compact" },
       ],

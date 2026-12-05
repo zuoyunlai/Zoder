@@ -388,7 +388,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     listSlashCommands: async (cwd, sessionId) => {
       const response = await conn.request<
         {
-          available_commands?: Array<{
+          availableCommands?: Array<{
             name: string;
             description: string;
             input?: { hint?: string } | null;
@@ -399,7 +399,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         cwd,
         ...(sessionId ? { sessionId } : {}),
       });
-      return (response.available_commands ?? []).map((command) => ({
+      return (response.availableCommands ?? []).map((command) => ({
         name: command.name,
         description: command.description,
         inputHint: command.input?.hint ?? null,
