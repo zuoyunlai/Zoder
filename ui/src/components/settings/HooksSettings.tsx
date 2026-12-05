@@ -49,7 +49,9 @@ export function HooksSettings() {
       <p className="text-xs text-muted-foreground">
         Hooks 来自项目的
         <code className="mx-1 rounded bg-muted px-1">.claude/settings.json</code>
-        与用户目录的 Claude 设置；修改后新建或重新打开会话生效。
+        与用户目录的 Claude 设置，以及已启用 Claude 插件的
+        <code className="mx-1 rounded bg-muted px-1">hooks/hooks.json</code>
+        。项目与用户设置修改后新建或重新打开会话生效；插件 hooks 在应用启动时加载，修改后需重启应用。
       </p>
 
       {!loaded ? (

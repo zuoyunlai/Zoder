@@ -259,7 +259,7 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 - 精简 sidecar 不含本地推理、语音、AWS/云厂商、code-mode、tree-sitter；需要时恢复默认 features 并安装 libclang；
 - 工具参数修复、能力画像、Windows UTF-8、ACP diff、审批重放与 hooks 由打过补丁的内置智能体后端提供，需先运行 `scripts/build-goose.ps1`；
 - 能力画像属于提示级约束，模型仍可能不遵守；真实模型对比评测待更多 Key/余额可用后进行；
-- 项目提示读取 `.goosehints`、`AGENTS.md`、`CLAUDE.md`；支持 Claude `settings.json` 的 command/http/mcp_tool/prompt/agent hooks（args、async、`if`、`shell`、`statusMessage`、`hookSpecificOutput`、`additionalContext`、`asyncRewake` 等）；`SKILL.md` 与子代理 frontmatter 的 `hooks` 在加载后按会话生效；
+- 项目提示读取 `.goosehints`、`AGENTS.md`、`CLAUDE.md`；支持 Claude `settings.json` 的 command/http/mcp_tool/prompt/agent hooks（args、async、`if`、`shell`、`statusMessage`、`hookSpecificOutput`、`additionalContext`、`asyncRewake` 等），并加载已启用 Claude 插件的 `hooks/hooks.json`；`SKILL.md` 与子代理 frontmatter 的 `hooks` 在加载后按会话生效；
 - 这些 hooks（包括项目 `settings.json`、技能与子代理 frontmatter）以本机权限执行命令且不弹审批，只应在可信工作区使用；
 - MCP 服务器在设置中按会话配置（stdio/http）并保存在本机，新建或重新打开会话后生效；
 - 浏览器用配对链接换取每客户端独立令牌，可在设置中查看连接并逐个断开；校验 Origin，goose 令牌不会暴露给浏览器；停止配对后全部失效；局域网内无 TLS；
