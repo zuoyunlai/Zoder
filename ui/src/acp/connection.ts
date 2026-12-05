@@ -21,6 +21,7 @@ import {
 import type { ExtensionList, GooseExtension } from "../extensions";
 import type { SkillEntry, SkillInput } from "../skills";
 import type { GooseApp } from "../apps";
+import type { SlashCommand } from "../slashCommands";
 
 export interface ConnectOptions {
   acpUrl: string;
@@ -92,6 +93,10 @@ export interface AcpConnection {
   importApp?: (html: string) => Promise<{ name: string; message: string }>;
   exportApp?: (name: string) => Promise<string>;
   deleteApp?: (name: string) => Promise<{ name: string; message: string }>;
+  listSlashCommands?: (
+    cwd: string,
+    sessionId?: string,
+  ) => Promise<SlashCommand[]>;
   onSessionUpdate(handler: (notification: SessionNotification) => void): void;
   onCustomNotification?(handler: (params: unknown) => void): void;
   onPermissionRequest(handler: (request: unknown) => Promise<unknown>): void;
@@ -380,6 +385,26 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         { name: string; message: string },
         Record<string, unknown>
       >("_goose/unstable/apps/delete", { name }),
+    listSlashCommands: async (cwd, sessionId) => {
+      const response = await conn.request<
+        {
+          available_commands?: Array<{
+            name: string;
+            description: string;
+            input?: { hint?: string } | null;
+          }>;
+        },
+        Record<string, unknown>
+      >("_goose/unstable/slash-commands/list", {
+        cwd,
+        ...(sessionId ? { sessionId } : {}),
+      });
+      return (response.available_commands ?? []).map((command) => ({
+        name: command.name,
+        description: command.description,
+        inputHint: command.input?.hint ?? null,
+      }));
+    },
     onSessionUpdate: (handler) => {
       updateHandler = handler;
     },

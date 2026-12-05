@@ -28,6 +28,7 @@ import type { RecipeDefinition, RecipeEntry } from "../recipes";
 import type { ExtensionList, GooseExtension } from "../extensions";
 import type { SkillEntry, SkillInput } from "../skills";
 import type { GooseApp } from "../apps";
+import type { SlashCommand } from "../slashCommands";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
@@ -89,6 +90,7 @@ export interface AppState {
   importApp(html: string): Promise<string>;
   exportApp(name: string): Promise<string>;
   deleteApp(name: string): Promise<void>;
+  listSlashCommands(): Promise<SlashCommand[]>;
   setWorkspace(path: string): Promise<void>;
   send(text: string): Promise<void>;
   cancel(): Promise<void>;
@@ -681,6 +683,21 @@ function createState(
         throw new Error("当前后端不支持应用");
       }
       await conn.deleteApp(name);
+    },
+
+    async listSlashCommands() {
+      const conn = await ensureConnection();
+      if (!conn.listSlashCommands) {
+        return [];
+      }
+      try {
+        return await conn.listSlashCommands(
+          get().workspace,
+          get().currentId ?? undefined,
+        );
+      } catch {
+        return [];
+      }
     },
 
     async openSession(id: string) {

@@ -161,6 +161,10 @@ export default function App() {
   const setMode = useAppStore((state) => state.setMode);
   const setModel = useAppStore((state) => state.setModel);
   const setProvider = useAppStore((state) => state.setProvider);
+  const listSlashCommands = useAppStore((state) => state.listSlashCommands);
+  const [slashCommands, setSlashCommands] = useState<
+    Awaited<ReturnType<typeof listSlashCommands>>
+  >([]);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
@@ -257,6 +261,17 @@ export default function App() {
   useEffect(() => {
     void init();
   }, [init]);
+
+  useEffect(() => {
+    if (status !== "ready" && status !== "streaming") return;
+    let cancelled = false;
+    void listSlashCommands().then((commands) => {
+      if (!cancelled) setSlashCommands(commands);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [status, currentId, workspace, listSlashCommands]);
 
   useEffect(() => {
     if (!selectedFile || !isTauri()) {
@@ -582,6 +597,7 @@ export default function App() {
                 draft={drafts[currentId] ?? ""}
                 toolbar={composerToolbar}
                 contentWidth={chatWidth}
+                commands={slashCommands}
                 onDraftChange={(text) =>
                   setDrafts((previous) => ({
                     ...previous,

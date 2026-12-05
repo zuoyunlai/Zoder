@@ -22,6 +22,26 @@ function Harness({
   );
 }
 
+const commands = [
+  { name: "review", description: "审查当前改动" },
+  { name: "compact", description: "压缩上下文" },
+  { name: "prompts", description: "列出提示词" },
+];
+
+function SlashHarness({ onSend }: { onSend: (text: string) => void }) {
+  const [value, setValue] = useState("");
+  return (
+    <Composer
+      streaming={false}
+      value={value}
+      commands={commands}
+      onChange={setValue}
+      onSend={onSend}
+      onCancel={() => {}}
+    />
+  );
+}
+
 describe("Composer", () => {
   afterEach(cleanup);
 
@@ -59,5 +79,44 @@ describe("Composer", () => {
 
     expect(onSend).not.toHaveBeenCalled();
     expect(composer).toHaveValue("第一行");
+  });
+
+  it("shows slash commands and applies the selected one", () => {
+    const onSend = vi.fn();
+    render(<SlashHarness onSend={onSend} />);
+
+    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    fireEvent.change(composer, { target: { value: "/" } });
+
+    expect(screen.getByRole("listbox", { name: "斜杠命令" })).toBeInTheDocument();
+    expect(screen.getByText("/review")).toBeInTheDocument();
+    expect(screen.getByText("/compact")).toBeInTheDocument();
+
+    fireEvent.keyDown(composer, { key: "ArrowDown" });
+    fireEvent.keyDown(composer, { key: "Enter" });
+
+    expect(composer).toHaveValue("/compact ");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("filters slash commands by the typed prefix", () => {
+    render(<SlashHarness onSend={() => {}} />);
+
+    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    fireEvent.change(composer, { target: { value: "/re" } });
+
+    expect(screen.getByText("/review")).toBeInTheDocument();
+    expect(screen.queryByText("/compact")).not.toBeInTheDocument();
+  });
+
+  it("hides the slash menu once arguments are typed", () => {
+    render(<SlashHarness onSend={() => {}} />);
+
+    const composer = screen.getByPlaceholderText("输入消息，Enter 发送");
+    fireEvent.change(composer, { target: { value: "/review now" } });
+
+    expect(
+      screen.queryByRole("listbox", { name: "斜杠命令" }),
+    ).not.toBeInTheDocument();
   });
 });

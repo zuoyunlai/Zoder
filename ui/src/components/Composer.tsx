@@ -1,12 +1,14 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Send, Square } from "lucide-react";
 import { useT } from "../i18n";
+import type { SlashCommand } from "../slashCommands";
 
 export interface ComposerProps {
   streaming: boolean;
   value: string;
   toolbar?: ReactNode;
   contentWidth?: number | null;
+  commands?: SlashCommand[];
   onChange: (text: string) => void;
   onSend: (text: string) => void;
   onCancel: () => void;
@@ -17,12 +19,64 @@ export function Composer({
   value,
   toolbar,
   contentWidth,
+  commands = [],
   onChange,
   onSend,
   onCancel,
 }: ComposerProps) {
   const t = useT();
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [selected, setSelected] = useState(0);
+
+  const slash = value.startsWith("/") && !/\s/.test(value);
+  const query = slash ? value.slice(1).toLowerCase() : "";
+  const matches = slash
+    ? commands
+        .filter((command) => command.name.toLowerCase().startsWith(query))
+        .slice(0, 8)
+    : [];
+  const showMenu = matches.length > 0;
+
+  useEffect(() => {
+    setSelected(0);
+  }, [query]);
+
+  function apply(command: SlashCommand) {
+    onChange(`/${command.name} `);
+    inputRef.current?.focus();
+  }
+
+  function handleKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (showMenu) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setSelected((previous) => (previous + 1) % matches.length);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setSelected(
+          (previous) => (previous - 1 + matches.length) % matches.length,
+        );
+        return;
+      }
+      if (event.key === "Enter" || event.key === "Tab") {
+        event.preventDefault();
+        apply(matches[selected]);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onChange("");
+        return;
+      }
+    }
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      submit();
+    }
+  }
 
   useEffect(() => {
     const element = inputRef.current;
@@ -44,21 +98,47 @@ export function Composer({
         className="mx-auto w-full"
         style={contentWidth ? { maxWidth: `${contentWidth}px` } : undefined}
       >
+      <div className="relative">
+      {showMenu ? (
+        <ul
+          role="listbox"
+          aria-label={t("斜杠命令")}
+          className="absolute bottom-full left-0 z-20 mb-1 max-h-64 w-full overflow-y-auto rounded-md border border-border bg-card py-1 shadow-lg"
+        >
+          {matches.map((command, index) => (
+            <li key={command.name} role="option" aria-selected={index === selected}>
+              <button
+                type="button"
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  apply(command);
+                }}
+                onMouseEnter={() => setSelected(index)}
+                className={`flex w-full items-start gap-2 px-3 py-1.5 text-left text-sm ${
+                  index === selected ? "bg-accent" : "hover:bg-muted"
+                }`}
+              >
+                <code className="shrink-0 font-mono text-xs">
+                  /{command.name}
+                </code>
+                <span className="min-w-0 truncate text-xs text-muted-foreground">
+                  {command.description}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <textarea
         ref={inputRef}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (event.key === "Enter" && !event.shiftKey) {
-            event.preventDefault();
-            submit();
-          }
-        }}
+        onKeyDown={handleKeyDown}
         rows={3}
         placeholder={t("输入消息，Enter 发送")}
         className="max-h-52 w-full resize-none overflow-y-auto rounded-md border border-input bg-background p-3 text-sm"
       />
+      </div>
       <div className="mt-2 flex items-end justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {toolbar}

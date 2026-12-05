@@ -361,6 +361,28 @@ describe("connectAcp", () => {
     await expect(exported).resolves.toBe("<html>exported</html>");
   });
 
+  it("lists slash commands for a workspace", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.listSlashCommands?.("C:\\work", "s1");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe("_goose/unstable/slash-commands/list");
+    expect(frame.params).toEqual({ cwd: "C:\\work", sessionId: "s1" });
+
+    socket.respond(frame, {
+      available_commands: [
+        { name: "review", description: "Review", input: { hint: "文本" } },
+        { name: "compact", description: "Compact" },
+      ],
+    });
+    await expect(pending).resolves.toEqual([
+      { name: "review", description: "Review", inputHint: "文本" },
+      { name: "compact", description: "Compact", inputHint: null },
+    ]);
+  });
+
   it("starts a session from a recipe id", async () => {
     const { connection, socket } = await connect();
 

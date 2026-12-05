@@ -51,6 +51,7 @@ const EN: Record<string, string> = {
   "导出为 HTML": "Export as HTML",
   "导出": "Export",
   "关闭预览": "Close preview",
+  "斜杠命令": "Slash commands",
   "厂商": "Provider",
   "模式": "Mode",
   "模型": "Models",
