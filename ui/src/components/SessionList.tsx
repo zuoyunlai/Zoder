@@ -565,13 +565,14 @@ export function SessionList({
                                 type="button"
                                 aria-label={t("会话操作 {title}", { title })}
                                 title={t("会话操作")}
-                                onClick={() =>
+                                onClick={() => {
+                                  setHoverInfo(null);
                                   setSessionMenu((previous) =>
                                     previous === session.sessionId
                                       ? null
                                       : session.sessionId,
-                                  )
-                                }
+                                  );
+                                }}
                                 className="rounded p-1 text-muted-foreground hover:text-foreground"
                               >
                                 <MoreHorizontal className="h-3.5 w-3.5" />
