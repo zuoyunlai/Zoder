@@ -155,6 +155,7 @@ export default function App() {
   const setWorkspace = useAppStore((state) => state.setWorkspace);
   const send = useAppStore((state) => state.send);
   const cancel = useAppStore((state) => state.cancel);
+  const regenerate = useAppStore((state) => state.regenerate);
   const answerPermission = useAppStore((state) => state.answerPermission);
   const rejectPermission = useAppStore((state) => state.rejectPermission);
   const setMode = useAppStore((state) => state.setMode);
@@ -599,6 +600,7 @@ export default function App() {
                 }
                 onSend={(text) => void send(text)}
                 onCancel={() => void cancel()}
+                onRegenerate={() => void regenerate()}
                 onSwitchToApprove={
                   modeState?.availableModes?.some(
                     (mode) => mode.id === "approve",

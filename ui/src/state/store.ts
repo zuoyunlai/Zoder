@@ -93,6 +93,7 @@ export interface AppState {
   listSlashCommands(): Promise<SlashCommand[]>;
   setWorkspace(path: string): Promise<void>;
   send(text: string): Promise<void>;
+  regenerate(): Promise<void>;
   cancel(): Promise<void>;
   answerPermission(optionId: string): void;
   rejectPermission(): void;
@@ -788,6 +789,45 @@ function createState(
           ],
         }));
 
+        await Promise.race([
+          conn.prompt(sessionId, text),
+          closedSignal ?? Promise.resolve(),
+        ]);
+        if (get().status !== "error") {
+          await loadSessions(conn);
+          set({ status: "ready" });
+        }
+      } catch (error) {
+        set({ status: "error", error: errorMessage(error) });
+      }
+    },
+
+    async regenerate() {
+      if (get().status === "streaming") return;
+      const items = get().items;
+      let lastUser = -1;
+      for (let index = items.length - 1; index >= 0; index -= 1) {
+        if (items[index].kind === "user") {
+          lastUser = index;
+          break;
+        }
+      }
+      if (lastUser < 0) return;
+      const userItem = items[lastUser];
+      if (userItem.kind !== "user") return;
+      const text = userItem.text;
+      const sessionId = get().currentId;
+      if (!sessionId) return;
+
+      try {
+        const conn = await ensureConnection();
+        resolveAllPermissions({ outcome: { outcome: "cancelled" } });
+        set({
+          items: items.slice(0, lastUser + 1),
+          status: "streaming",
+          notice: null,
+          permission: null,
+        });
         await Promise.race([
           conn.prompt(sessionId, text),
           closedSignal ?? Promise.resolve(),

@@ -177,6 +177,45 @@ describe("ChatPane", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("offers regenerate on the last assistant reply", () => {
+    const onRegenerate = vi.fn();
+    render(
+      <ChatPane
+        items={[
+          { kind: "user", id: "1", text: "问题" },
+          { kind: "assistant", id: "2", text: "回答" },
+        ]}
+        streaming={false}
+        onRegenerate={onRegenerate}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "重新生成" }));
+    expect(onRegenerate).toHaveBeenCalled();
+  });
+
+  it("hides regenerate while a new turn is pending", () => {
+    render(
+      <ChatPane
+        items={[
+          { kind: "user", id: "1", text: "问题" },
+          { kind: "assistant", id: "2", text: "回答" },
+          { kind: "user", id: "3", text: "继续" },
+        ]}
+        streaming
+        onRegenerate={() => {}}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: "重新生成" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("renders goose status notices", () => {
     render(
       <ChatPane

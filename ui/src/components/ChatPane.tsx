@@ -20,6 +20,7 @@ export interface ChatPaneProps {
   onSend: (text: string) => void;
   onCancel: () => void;
   onSwitchToApprove?: () => void;
+  onRegenerate?: () => void;
 }
 
 const PARSE_ERROR_MARKER = "The tool call could not be parsed";
@@ -51,6 +52,7 @@ export function ChatPane({
   onSend,
   onCancel,
   onSwitchToApprove,
+  onRegenerate,
 }: ChatPaneProps) {
   const t = useT();
   const degraded = degradationReason(items);
@@ -122,7 +124,17 @@ export function ChatPane({
                 onSwitchToApprove={onSwitchToApprove}
               />
             ) : (
-              <MessageBubble key={item.id} item={item} />
+              <MessageBubble
+                key={item.id}
+                item={item}
+                onRegenerate={
+                  onRegenerate &&
+                  item.id === items[items.length - 1]?.id &&
+                  items[items.length - 1]?.kind === "assistant"
+                    ? onRegenerate
+                    : undefined
+                }
+              />
             ),
           )}
         </div>

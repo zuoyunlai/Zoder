@@ -9,6 +9,7 @@ import { createAppStore } from "./store";
 
 class FakeConnection implements AcpConnection {
   loads = 0;
+  prompts = 0;
   archived: string[] = [];
   recipeId: string | null = null;
   createdServers: unknown[] = [];
@@ -60,6 +61,7 @@ class FakeConnection implements AcpConnection {
   }
 
   async prompt(): Promise<PromptResponse> {
+    this.prompts += 1;
     return { stopReason: "end_turn" } as never;
   }
 
@@ -138,6 +140,22 @@ describe("app store sessions", () => {
     expect(connection.archived).toEqual(["s2"]);
     expect(store.getState().currentId).toBeNull();
     expect(store.getState().items).toHaveLength(0);
+  });
+
+  it("regenerates the last answer without duplicating the question", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    await store.getState().regenerate();
+
+    expect(connection.prompts).toBe(1);
+    expect(store.getState().items).toHaveLength(1);
+    expect(store.getState().items[0]).toMatchObject({
+      kind: "user",
+      text: "历史问题",
+    });
   });
 
   it("reloads the current session on reconnect so pending approvals are replayed", async () => {

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, RotateCcw } from "lucide-react";
 import type { TranscriptItem } from "../acp/transcript";
 import { useT } from "../i18n";
 import { MarkdownMessage } from "./MarkdownMessage";
@@ -41,7 +41,13 @@ function CopyButton({ text, dark }: { text: string; dark?: boolean }) {
   );
 }
 
-export function MessageBubble({ item }: { item: BubbleItem }) {
+export function MessageBubble({
+  item,
+  onRegenerate,
+}: {
+  item: BubbleItem;
+  onRegenerate?: () => void;
+}) {
   if (item.kind === "error") {
     return (
       <div
@@ -62,6 +68,7 @@ export function MessageBubble({ item }: { item: BubbleItem }) {
   }
 
   const isUser = item.kind === "user";
+  const t = useT();
 
   if (isUser) {
     return (
@@ -79,7 +86,21 @@ export function MessageBubble({ item }: { item: BubbleItem }) {
       <div className="rounded-lg bg-muted px-3 py-2 text-sm text-foreground">
         <MarkdownMessage text={item.text} />
       </div>
-      <CopyButton text={item.text} />
+      <div className="flex items-center gap-1">
+        <CopyButton text={item.text} />
+        {onRegenerate ? (
+          <button
+            type="button"
+            aria-label={t("重新生成")}
+            title={t("重新生成")}
+            onClick={onRegenerate}
+            className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+          >
+            <RotateCcw className="h-3 w-3" />
+            {t("重新生成")}
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }
