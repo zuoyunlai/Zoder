@@ -1,17 +1,8 @@
 diff --git a/crates/goose-acp-types/src/custom_requests.rs b/crates/goose-acp-types/src/custom_requests.rs
-index c3c38a1..5befa52 100644
+index c3c38a1..5a3fb11 100644
 --- a/crates/goose-acp-types/src/custom_requests.rs
 +++ b/crates/goose-acp-types/src/custom_requests.rs
-@@ -579,8 +579,6 @@ pub struct GetConfigExtensionsResponse {
-     pub extensions: Vec<GooseExtensionEntry>,
-     #[serde(default)]
-     pub warnings: Vec<String>,
--    #[serde(default, skip_serializing_if = "Vec::is_empty")]
--    pub available: Vec<GooseExtensionEntry>,
- }
- 
- pub type GetExtensionsRequest = GetConfigExtensionsRequest;
-@@ -856,6 +854,18 @@ pub struct TruncateSessionConversationRequest {
+@@ -856,6 +856,18 @@ pub struct TruncateSessionConversationRequest {
      pub truncate_from: i64,
  }
  
