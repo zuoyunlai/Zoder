@@ -11,6 +11,7 @@ import type { AcpConnection } from "../acp/connection";
 import { connectAcp } from "../acp/connection";
 import { applyUpdate, type TranscriptItem } from "../acp/transcript";
 import { resolveBootstrap, type Bootstrap } from "../bootstrap";
+import { errorMessage } from "../errors";
 import { loadMcpServers, toAcpMcpServers } from "../mcp";
 import {
   loadLastModel,
@@ -113,10 +114,6 @@ type SetState = (
   partial: Partial<AppState> | ((state: AppState) => Partial<AppState>),
 ) => void;
 type GetState = () => AppState;
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function formatDetails(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;

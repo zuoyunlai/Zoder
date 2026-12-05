@@ -3,6 +3,7 @@ import { CalendarClock, History, Pause, Play, Plus, Trash2 } from "lucide-react"
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
+import { errorMessage } from "../../errors";
 import type { ScheduledJob } from "../../schedules";
 
 const CRON_PRESETS = [
@@ -31,10 +32,6 @@ function formatTime(value?: string | null, never = "从未运行"): string {
     hour: "2-digit",
     minute: "2-digit",
   });
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export function ScheduleSettings({
