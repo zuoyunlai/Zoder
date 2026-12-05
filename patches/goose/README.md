@@ -29,6 +29,7 @@
 | 0021 | hooks 兼容批：onFailure、Claude 负载字段、SubagentStart、Stop 状态、去重 |
 | 0022 | `hookSpecificOutput` 决策与 `additionalContext`；SessionEnd 超时预算 |
 | 0023 | SessionStart/Notification 的 matcher 上下文 |
+| 0024 | async hook 语义、UserPromptSubmit/PostToolUse 阻断反馈、`asyncRewake` |
 
 ## 使用
 
@@ -76,6 +77,22 @@ powershell -File scripts/test-goose-patches.ps1
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0024 async 语义与阻断反馈
+
+`0024-hook-async-block-feedback.patch`：
+
+- 阻塞事件（PreToolUse/Stop）不再执行 `async` action（与 Claude 一致：async
+  hook 不参与判定）；需要执行器的 async action 改为内联执行，不再因缺少 executor 失败；
+- `UserPromptSubmit` 的拒绝会中止本轮提示，错误信息带 hook 原因；
+- `PostToolUse` 的 `decision:"block"` 会作为隐藏反馈消息写入会话，模型下一轮可见；
+- `asyncRewake`：异步 command hook 以退出码 2 结束时，把输出写入会话（隐藏用户
+  消息），实现对模型的“唤醒”；
+- matcher 的简单名允许空格，`mcp__server__tool` 会映射到 goose 的
+  `server__tool`。
+
+仍未支持：技能/子代理 frontmatter 中的 hooks（需要在技能激活的回合动态挂载，
+超出当前静态加载范围）。
 
 ## 0023 matcher 上下文
 
