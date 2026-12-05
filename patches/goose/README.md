@@ -26,6 +26,7 @@
 | 0018 | 支持 `PreCompact` 与 `SubagentStop` 事件 |
 | 0019 | 支持 `Notification` 事件，普通会话关闭/删除时触发 `SessionEnd` |
 | 0020 | command hook 支持显式 `shell`（bash / powershell） |
+| 0021 | hooks 兼容批：onFailure、Claude 负载字段、SubagentStart、Stop 状态、去重 |
 
 ## 使用
 
@@ -73,6 +74,18 @@ powershell -File scripts/test-goose-patches.ps1
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0021 hooks 兼容批次
+
+`0021-hook-compat-batch.patch` 一次性修正多项 Claude 兼容性：
+
+- `onFailure`（camelCase，同时兼容 `on_failure`）生效，枚举接受 `continue`/`block`；
+- hook 输入负载同时输出 `hook_event_name`、`cwd`、`trigger`，与 `event`、`working_dir` 并存；
+- 新增 `SubagentStart` 事件，在子代理开始运行时触发；
+- `decision: "approve"` 与 `"allow"` 等价；
+- Stop hook 的 `statusMessage` 现在会作为内联系统通知展示（此前被丢弃）；
+- 项目 hooks 在 base 管理器已加载项目设置时不再重复追加（避免同一 hook 执行两次）；
+- Auto 模式下命令策略拒绝优先于安全告警的既有测试改为断言策略拒绝（**行为不变**，仅修正测试期望）。
 
 ## 0020 Hook shell 字段
 

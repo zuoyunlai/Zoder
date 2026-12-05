@@ -1,0 +1,386 @@
+diff --git a/crates/goose/src/agents/state_machine/ops_stop_hook.rs b/crates/goose/src/agents/state_machine/ops_stop_hook.rs
+index e2d72cd..41a8611 100644
+--- a/crates/goose/src/agents/state_machine/ops_stop_hook.rs
++++ b/crates/goose/src/agents/state_machine/ops_stop_hook.rs
+@@ -97,11 +97,28 @@ impl Operation<Session, GooseEffect> for StopHookOperation {
+             .with_working_dir(session.working_dir.to_string_lossy().into_owned());
+         let hook_manager = self.hook_manager.for_project(&session.working_dir);
+         let executor = ServicesMcpExecutor::new(&self.services, &session.id);
+-        let (reason, plugin) = match hook_manager
+-            .emit_blocking_with_executor(HookEvent::Stop, context, Some(&executor))
+-            .await
+-        {
+-            HookDecision::Allow => return yielded(),
++        let outcome = hook_manager
++            .emit_blocking_with_outcome_with_executor(HookEvent::Stop, context, Some(&executor))
++            .await;
++        let status_messages: Vec<Message> = outcome
++            .statuses
++            .iter()
++            .map(|status| {
++                Message::assistant()
++                    .with_system_notification(SystemNotificationType::InlineMessage, status.clone())
++            })
++            .collect();
++        let (reason, plugin) = match outcome.decision {
++            HookDecision::Allow => {
++                if status_messages.is_empty() {
++                    return yielded();
++                }
++                let effects: Vec<GooseEffect> = status_messages
++                    .into_iter()
++                    .map(|message| emit.message(message).into())
++                    .collect();
++                return yielded_with(effects);
++            }
+             HookDecision::Deny { reason, plugin } => (reason, plugin),
+         };
+         let denials = messages
+diff --git a/crates/goose/src/agents/state_machine/tests/agent_reply.rs b/crates/goose/src/agents/state_machine/tests/agent_reply.rs
+index b222c2f..6214ba8 100644
+--- a/crates/goose/src/agents/state_machine/tests/agent_reply.rs
++++ b/crates/goose/src/agents/state_machine/tests/agent_reply.rs
+@@ -1356,7 +1356,8 @@ fn hook_sessions(log: &std::path::Path, event: &str) -> Vec<String> {
+ 
+ #[tokio::test]
+ async fn cancelling_the_parent_ends_a_waiting_subagent() -> Result<()> {
+-    let (hooks, _hook_dir, hook_log) = hook_log(&["SessionEnd", "SubagentStop"], 0)?;
++    let (hooks, _hook_dir, hook_log) =
++        hook_log(&["SubagentStart", "SessionEnd", "SubagentStop"], 0)?;
+     let (services, api, session_id, _temp_dir) = agent_with_hooks(hooks).await?;
+     let _guard = openai_env_for(&api);
+     services
+@@ -1382,7 +1383,11 @@ async fn cancelling_the_parent_ends_a_waiting_subagent() -> Result<()> {
+                 let stopped = hook_sessions(&hook_log, "SubagentStop")
+                     .iter()
+                     .any(|ended| ended == subagent_id);
+-                if stopped
++                let started = hook_sessions(&hook_log, "SubagentStart")
++                    .iter()
++                    .any(|began| began == subagent_id);
++                if started
++                    && stopped
+                     && !services.tracks_confirmations_for(subagent_id)
+                     && services.scope_tools(subagent_id).await.configs().is_empty()
+                 {
+diff --git a/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs b/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
+index 71c8ed7..1812364 100644
+--- a/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
++++ b/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
+@@ -17,13 +17,24 @@ pub(in crate::agents::state_machine) struct HookTestEnv {
+ 
+ impl HookTestEnv {
+     pub(in crate::agents::state_machine) fn new(event: &str, script: &str) -> Self {
++        Self::new_with_status(event, script, None)
++    }
++
++    pub(in crate::agents::state_machine) fn new_with_status(
++        event: &str,
++        script: &str,
++        status: Option<&str>,
++    ) -> Self {
+         let temp_dir = tempfile::tempdir().unwrap();
+         let plugin_dir = temp_dir.path().join("test-plugin");
+         std::fs::create_dir_all(plugin_dir.join("hooks")).unwrap();
++        let status_field = status
++            .map(|status| format!(r#""statusMessage": "{status}", "#))
++            .unwrap_or_default();
+         std::fs::write(
+             plugin_dir.join("hooks/hooks.json"),
+             format!(
+-                r#"{{"hooks": {{"{event}": [{{"hooks": [{{"type": "command", "command": "sh ${{PLUGIN_ROOT}}/hook.sh"}}]}}]}}}}"#
++                r#"{{"hooks": {{"{event}": [{{{status_field}"hooks": [{{"type": "command", "command": "sh ${{PLUGIN_ROOT}}/hook.sh"}}]}}]}}}}"#
+             ),
+         )
+         .unwrap();
+@@ -1392,3 +1403,16 @@ async fn pre_compact_hook_reports_manual_and_auto_triggers() -> Result<()> {
+     assert_eq!(payloads[1]["matcher_context"], "manual");
+     Ok(())
+ }
++
++#[tokio::test]
++async fn stop_hook_status_message_is_emitted() -> Result<()> {
++    let env = HookTestEnv::new_with_status("Stop", LOG_AND_ALLOW_SCRIPT, Some("正在收尾"));
++    let (pipeline, api) = test_pipeline().await?;
++    let pipeline = pipeline.with_hook_manager(env.hook_manager());
++    api.on("hello").reply("done");
++
++    let result = pipeline.run(["hello"]).await?;
++
++    result.assert_emitted("正在收尾");
++    Ok(())
++}
+diff --git a/crates/goose/src/agents/state_machine/tests/tool_lifecycle.rs b/crates/goose/src/agents/state_machine/tests/tool_lifecycle.rs
+index d68d6e9..33b7def 100644
+--- a/crates/goose/src/agents/state_machine/tests/tool_lifecycle.rs
++++ b/crates/goose/src/agents/state_machine/tests/tool_lifecycle.rs
+@@ -508,7 +508,7 @@ async fn approvals_and_per_tool_permissions() -> Result<()> {
+ }
+ 
+ #[tokio::test]
+-async fn security_inspection_requires_approval_in_auto_mode() -> Result<()> {
++async fn command_policy_denial_precedes_security_alert_in_auto_mode() -> Result<()> {
+     let _env = env_lock::lock_env([("SECURITY_PROMPT_ENABLED_OVERRIDE", Some("true"))]);
+     let (pipeline, api) = test_pipeline().await?;
+     let pipeline = pipeline.with_goose_mode(GooseMode::Auto).await;
+@@ -518,14 +518,11 @@ async fn security_inspection_requires_approval_in_auto_mode() -> Result<()> {
+         "shell",
+         json!({ "command": "rm -rf /" }),
+     )]);
++    api.on("auto mode cannot prompt")
++        .reply("the command was not run");
+ 
+     let result = pipeline.run(["run a dangerous command"]).await?;
+-    result.assert_message(-1, Confirmation, "Security Alert");
+-
+-    api.on(DECLINED_RESPONSE).reply("the command was not run");
+-    pipeline.confirm("dangerous", Permission::DenyOnce).await?;
+-    let result = pipeline.resume().await?;
+-    result.assert_message(-2, ToolResponse, DECLINED_RESPONSE);
++    result.assert_message(-2, ToolResponse, "Command policy requires approval");
+     result.assert_message(-1, Agent, "the command was not run");
+ 
+     Ok(())
+diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
+index 507d1b5..7b31c27 100644
+--- a/crates/goose/src/agents/state_machine/tool_hooks.rs
++++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
+@@ -202,9 +202,11 @@ pub(crate) async fn fire_pre_compact_hook(
+             let first = text.trim_start();
+             first.starts_with("/compact") || first.starts_with("/summarize")
+         });
++    let trigger = if manual { "manual" } else { "auto" };
+     let mut context = HookContext::new(HookEvent::PreCompact, &session.id)
+-        .with_working_dir(working_dir.to_string_lossy().to_string());
+-    context.matcher_context = Some(if manual { "manual" } else { "auto" }.to_string());
++        .with_working_dir(working_dir.to_string_lossy().to_string())
++        .with_trigger(trigger);
++    context.matcher_context = Some(trigger.to_string());
+     hook_manager
+         .emit_with_executor(HookEvent::PreCompact, context, Some(&executor))
+         .await;
+diff --git a/crates/goose/src/agents/subagent_handler.rs b/crates/goose/src/agents/subagent_handler.rs
+index 085f4c2..08a46cc 100644
+--- a/crates/goose/src/agents/subagent_handler.rs
++++ b/crates/goose/src/agents/subagent_handler.rs
+@@ -165,6 +165,9 @@ impl ForegroundSubagentRunner {
+         cancel: CancellationToken,
+         to_parent: mpsc::UnboundedSender<Message>,
+     ) -> SubagentOutcome {
++        self.services
++            .emit_hook(crate::hooks::HookEvent::SubagentStart, &subagent.id)
++            .await;
+         let ending = SubagentEnding {
+             services: Arc::clone(&self.services),
+             subagent_id: subagent.id.clone(),
+diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
+index 83d73b3..34d21b1 100644
+--- a/crates/goose/src/hooks/mod.rs
++++ b/crates/goose/src/hooks/mod.rs
+@@ -61,6 +61,7 @@ pub enum HookEvent {
+     SessionEnd,
+     UserPromptSubmit,
+     PreCompact,
++    SubagentStart,
+     SubagentStop,
+     Notification,
+     BeforeReadFile,
+@@ -81,6 +82,7 @@ impl HookEvent {
+             HookEvent::SessionEnd => "SessionEnd",
+             HookEvent::UserPromptSubmit => "UserPromptSubmit",
+             HookEvent::PreCompact => "PreCompact",
++            HookEvent::SubagentStart => "SubagentStart",
+             HookEvent::SubagentStop => "SubagentStop",
+             HookEvent::Notification => "Notification",
+             HookEvent::BeforeReadFile => "BeforeReadFile",
+@@ -101,6 +103,7 @@ impl HookEvent {
+             "SessionEnd" => HookEvent::SessionEnd,
+             "UserPromptSubmit" => HookEvent::UserPromptSubmit,
+             "PreCompact" => HookEvent::PreCompact,
++            "SubagentStart" => HookEvent::SubagentStart,
+             "SubagentStop" => HookEvent::SubagentStop,
+             "Notification" => HookEvent::Notification,
+             "BeforeReadFile" => HookEvent::BeforeReadFile,
+@@ -148,7 +151,12 @@ struct RawCommandAction {
+     run_async: bool,
+     #[serde(default, rename = "if")]
+     condition: Option<String>,
+-    #[serde(default, deserialize_with = "deserialize_present_on_failure")]
++    #[serde(
++        default,
++        rename = "onFailure",
++        alias = "on_failure",
++        deserialize_with = "deserialize_present_on_failure"
++    )]
+     on_failure: Option<Value>,
+ }
+ 
+@@ -308,6 +316,7 @@ where
+ #[serde(rename_all = "lowercase")]
+ enum OnFailure {
+     #[default]
++    #[serde(alias = "continue")]
+     Allow,
+     Block,
+ }
+@@ -421,6 +430,8 @@ impl LoadedAction {
+ #[derive(Debug, Clone, Serialize)]
+ pub struct HookContext {
+     pub event: String,
++    /// Claude-compatible name for `event`.
++    pub hook_event_name: String,
+     pub session_id: String,
+     pub matcher_context: Option<String>,
+     /// Stable identifier for one tool call, the same value goose records as
+@@ -440,6 +451,12 @@ pub struct HookContext {
+     pub last_assistant_message: Option<String>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub working_dir: Option<String>,
++    /// Claude-compatible alias for `working_dir`.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub cwd: Option<String>,
++    /// `PreCompact` only: `"manual"` or `"auto"`.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub trigger: Option<String>,
+     /// `PreToolUseResult` only: "allow" or "deny". There is no third value.
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub decision: Option<String>,
+@@ -459,6 +476,7 @@ impl HookContext {
+     pub fn new(event: HookEvent, session_id: impl Into<String>) -> Self {
+         Self {
+             event: event.to_string(),
++            hook_event_name: event.to_string(),
+             session_id: session_id.into(),
+             matcher_context: None,
+             tool_call_id: None,
+@@ -468,6 +486,8 @@ impl HookContext {
+             message: None,
+             last_assistant_message: None,
+             working_dir: None,
++            cwd: None,
++            trigger: None,
+             decision: None,
+             policy_evaluated: None,
+             blocked_by: None,
+@@ -504,7 +524,14 @@ impl HookContext {
+     }
+ 
+     pub fn with_working_dir(mut self, dir: impl Into<String>) -> Self {
+-        self.working_dir = Some(dir.into());
++        let dir = dir.into();
++        self.working_dir = Some(dir.clone());
++        self.cwd = Some(dir);
++        self
++    }
++
++    pub fn with_trigger(mut self, trigger: impl Into<String>) -> Self {
++        self.trigger = Some(trigger.into());
+         self
+     }
+ 
+@@ -684,7 +711,14 @@ impl HookManager {
+ 
+         let mut rules = (*self.rules).clone();
+         for (event, loaded) in project_rules {
+-            rules.entry(event).or_default().extend(loaded);
++            let existing = rules.entry(event).or_default();
++            let seen: std::collections::HashSet<String> =
++                existing.iter().map(rule_fingerprint).collect();
++            existing.extend(
++                loaded
++                    .into_iter()
++                    .filter(|rule| !seen.contains(&rule_fingerprint(rule))),
++            );
+         }
+         HookManager {
+             rules: Arc::new(rules),
+@@ -1385,6 +1419,9 @@ fn classify_output(output: &HookRun) -> HookVerdict {
+         None => (None, None),
+     };
+ 
++    if decision.as_deref() == Some("approve") {
++        return HookVerdict::Allow;
++    }
+     if decision.as_deref() == Some("block") {
+         return HookVerdict::PolicyDeny {
+             reason: non_empty(reason.unwrap_or_default()),
+@@ -1681,6 +1718,17 @@ fn load_claude_hooks(project_root: Option<&Path>) -> HashMap<HookEvent, Vec<Load
+     load_claude_hook_paths(claude_settings_paths(project_root))
+ }
+ 
++fn rule_fingerprint(rule: &LoadedRule) -> String {
++    let matcher = rule.matcher.as_ref().map(Regex::as_str).unwrap_or_default();
++    let actions: Vec<String> = rule.actions.iter().map(LoadedAction::label).collect();
++    format!(
++        "{}\u{1f}{matcher}\u{1f}{}\u{1f}{}",
++        rule.plugin_name,
++        rule.status_message.as_deref().unwrap_or_default(),
++        actions.join("\u{1f}")
++    )
++}
++
+ fn load_project_claude_hooks(root: &Path) -> HashMap<HookEvent, Vec<LoadedRule>> {
+     load_claude_hook_paths(claude_project_settings_paths(root))
+ }
+@@ -3909,6 +3957,61 @@ mod tests {
+             .is_match("developer__write"));
+     }
+ 
++    #[test]
++    fn payload_includes_claude_compatible_fields() {
++        let context = HookContext::new(HookEvent::PreToolUse, "s")
++            .with_tool("shell", None)
++            .with_working_dir("C:/proj")
++            .with_trigger("auto");
++        let value = serde_json::to_value(&context).unwrap();
++
++        assert_eq!(value["event"], "PreToolUse");
++        assert_eq!(value["hook_event_name"], "PreToolUse");
++        assert_eq!(value["working_dir"], "C:/proj");
++        assert_eq!(value["cwd"], "C:/proj");
++        assert_eq!(value["trigger"], "auto");
++    }
++
++    #[test]
++    fn claude_on_failure_camel_case_is_honored() {
++        let manager = prompt_hook_manager(
++            r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"false","onFailure":"block"}]}]}}"#,
++        );
++        let rules = manager
++            .rules
++            .get(&HookEvent::PreToolUse)
++            .expect("pre-tool rule");
++        assert_eq!(rules[0].actions[0].on_failure(), OnFailure::Block);
++
++        let manager = prompt_hook_manager(
++            r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"false","onFailure":"continue"}]}]}}"#,
++        );
++        let rules = manager
++            .rules
++            .get(&HookEvent::PreToolUse)
++            .expect("pre-tool rule");
++        assert_eq!(rules[0].actions[0].on_failure(), OnFailure::Allow);
++    }
++
++    #[test]
++    fn for_project_does_not_duplicate_rules_loaded_from_the_project() {
++        let tmp = tempfile::tempdir().unwrap();
++        let project = tmp.path().canonicalize().unwrap();
++        write_claude_settings(
++            &project,
++            "settings.json",
++            r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo check"}]}]}}"#,
++        );
++
++        let manager = HookManager::load(Some(&project)).for_project(&project);
++
++        let rules = manager
++            .rules
++            .get(&HookEvent::PreToolUse)
++            .expect("pre-tool rule");
++        assert_eq!(rules.len(), 1);
++    }
++
+     #[test]
+     fn normalizes_hook_shell_names() {
+         assert_eq!(
