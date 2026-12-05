@@ -22,6 +22,7 @@
 | 0014 | `prompt` hooks 使用会话 provider 执行模型判定 |
 | 0015 | `agent` hooks 通过子代理执行判定 |
 | 0016 | hook 命令在 Windows 上使用正斜杠路径 |
+| 0017 | hook 的 `statusMessage` 作为状态提示显示 |
 
 ## 使用
 
@@ -69,6 +70,15 @@ powershell -File scripts/test-goose-patches.ps1
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0017 Hook statusMessage
+
+`0017-hook-status-messages.patch` 支持 Claude rule 级的 `statusMessage`：命中的规则
+在 PreToolUse 链执行后把状态文本带回，轮次循环以 `InlineMessage` 系统通知发送；
+ACP 客户端声明 customNotifications 时显示为 `status_message` 提示。
+
+已验证：项目配置带 `statusMessage: "正在检查策略"` 的 PreToolUse hook，真实模型执行
+shell 时客户端收到该状态提示，命令正常执行。
 
 ## 0016 Windows hook 路径
 

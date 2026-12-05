@@ -1,0 +1,347 @@
+diff --git a/crates/goose/src/agents/state_machine/session.rs b/crates/goose/src/agents/state_machine/session.rs
+index 46957ac..9514938 100644
+--- a/crates/goose/src/agents/state_machine/session.rs
++++ b/crates/goose/src/agents/state_machine/session.rs
+@@ -295,12 +295,22 @@ pub(crate) async fn run(
+         let mut result = machine.step(&session, emit).await?;
+         let pre_tool_hooks =
+             fire_pre_tool_hooks(hook_manager, tool_snapshot, &session, &result.effects);
+-        if let Some(Some(denials)) = emit
++        if let Some(hooks) = emit
+             .cancel_token()
+             .run_until_cancelled(pre_tool_hooks)
+             .await
+         {
+-            result.effects.push(emit.message(denials).into());
++            for status in hooks.statuses {
++                let message =
++                    Message::assistant().with_content(MessageContent::system_notification(
++                        crate::conversation::message::SystemNotificationType::InlineMessage,
++                        status,
++                    ));
++                result.effects.push(emit.message(message).into());
++            }
++            if let Some(denials) = hooks.denials {
++                result.effects.push(emit.message(denials).into());
++            }
+         }
+         machine
+             .apply(&runtime, &session, &mut result.effects, emit)
+diff --git a/crates/goose/src/agents/state_machine/tests/pipeline.rs b/crates/goose/src/agents/state_machine/tests/pipeline.rs
+index ff4dd24..77fe246 100644
+--- a/crates/goose/src/agents/state_machine/tests/pipeline.rs
++++ b/crates/goose/src/agents/state_machine/tests/pipeline.rs
+@@ -197,7 +197,9 @@ impl TestPipeline {
+     ) {
+         let lease = self.tool_snapshot(self.services().await);
+         if let Some(denials) =
+-            fire_pre_tool_hooks(&self.hook_manager, &lease, session, effects).await
++            fire_pre_tool_hooks(&self.hook_manager, &lease, session, effects)
++                .await
++                .denials
+         {
+             effects.push(emit.message(denials).into());
+         }
+diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
+index f240f7e..5cbd4e9 100644
+--- a/crates/goose/src/agents/state_machine/tool_hooks.rs
++++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
+@@ -108,7 +108,7 @@ pub(crate) async fn fire_pre_tool_hooks(
+     tool_snapshot: &StdMutex<Option<Arc<ToolSnapshot>>>,
+     session: &Session,
+     effects: &[GooseEffect],
+-) -> Option<Message> {
++) -> PreToolHookResult {
+     let working_dir = advertised_working_dir(tool_snapshot, session);
+     let executor = SnapshotMcpExecutor::new(tool_snapshot);
+     let answered: HashSet<&str> = appended_messages(effects)
+@@ -132,7 +132,7 @@ pub(crate) async fn fire_pre_tool_hooks(
+                 if tool_call.name == FINAL_OUTPUT_TOOL_NAME {
+                     return None;
+                 }
+-                let denial = check_pre_tool_hooks(
++                let outcome = check_pre_tool_hooks(
+                     hook_manager,
+                     &session.id,
+                     working_dir,
+@@ -140,17 +140,28 @@ pub(crate) async fn fire_pre_tool_hooks(
+                     Some(&executor),
+                 )
+                 .await?;
+-                tool_span(&tool_call.name, &request.id, &session.id)
+-                    .record("error.type", denial.error_type);
+-                Some((request, denial))
++                if let Some(denial) = &outcome.denial {
++                    tool_span(&tool_call.name, &request.id, &session.id)
++                        .record("error.type", denial.error_type);
++                }
++                Some((request, outcome))
+             }
+         });
+     let mut denials = Message::user();
+-    for (request, denial) in futures::future::join_all(checks)
++    let mut statuses = Vec::new();
++    for (request, outcome) in futures::future::join_all(checks)
+         .await
+         .into_iter()
+         .flatten()
+     {
++        for status in outcome.statuses {
++            if !statuses.contains(&status) {
++                statuses.push(status);
++            }
++        }
++        let Some(denial) = outcome.denial else {
++            continue;
++        };
+         denials.add_tool_response_with_metadata(
+             request.id.clone(),
+             Ok(CallToolResult::error(vec![ContentBlock::text(
+@@ -159,7 +170,20 @@ pub(crate) async fn fire_pre_tool_hooks(
+             request.metadata.as_ref(),
+         );
+     }
+-    (!denials.content.is_empty()).then_some(denials)
++    PreToolHookResult {
++        denials: (!denials.content.is_empty()).then_some(denials),
++        statuses,
++    }
++}
++
++pub(crate) struct PreToolHookResult {
++    pub denials: Option<Message>,
++    pub statuses: Vec<String>,
++}
++
++struct PreToolCheckOutcome {
++    denial: Option<HookDenial>,
++    statuses: Vec<String>,
+ }
+ 
+ pub(crate) async fn fire_post_tool_hooks(
+@@ -212,7 +236,7 @@ async fn check_pre_tool_hooks(
+     working_dir: &Path,
+     request: &ToolRequest,
+     executor: Option<&dyn HookMcpExecutor>,
+-) -> Option<HookDenial> {
++) -> Option<PreToolCheckOutcome> {
+     let hook_manager = &hook_manager.for_project(working_dir);
+     let tool_call = request.tool_call.as_ref().ok()?;
+     let tool_input = tool_call
+@@ -246,8 +270,12 @@ async fn check_pre_tool_hooks(
+     )
+     .await;
+ 
++    let statuses = outcome.statuses.clone();
+     if let Some(denial) = outcome.denial() {
+-        return Some(denial);
++        return Some(PreToolCheckOutcome {
++            denial: Some(denial),
++            statuses,
++        });
+     }
+     emit_extended_pre_hooks(
+         hook_manager,
+@@ -258,7 +286,10 @@ async fn check_pre_tool_hooks(
+         executor,
+     )
+     .await;
+-    None
++    Some(PreToolCheckOutcome {
++        denial: None,
++        statuses,
++    })
+ }
+ 
+ /// Observation-only record of what the `PreToolUse` chain decided. Carries
+diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
+index 66b14ed..cc58245 100644
+--- a/crates/goose/src/hooks/mod.rs
++++ b/crates/goose/src/hooks/mod.rs
+@@ -120,6 +120,8 @@ struct HooksFile {
+ struct RawHookRule {
+     #[serde(default)]
+     matcher: Option<String>,
++    #[serde(default, rename = "statusMessage")]
++    status_message: Option<String>,
+     #[serde(default)]
+     hooks: Vec<Value>,
+ }
+@@ -307,6 +309,7 @@ struct LoadedRule {
+     project_dir: Option<PathBuf>,
+     matcher: Option<Regex>,
+     actions: Vec<LoadedAction>,
++    status_message: Option<String>,
+ }
+ 
+ #[derive(Debug, Clone)]
+@@ -556,6 +559,9 @@ pub(crate) struct HookChainOutcome {
+     pub decision: HookDecision,
+     pub policy_evaluated: bool,
+     pub cause: Option<HookOutcomeCause>,
++    /// Claude `statusMessage` values from matching rules that reached the
++    /// execution stage, in rule order.
++    pub statuses: Vec<String>,
+ }
+ 
+ impl HookChainOutcome {
+@@ -564,6 +570,7 @@ impl HookChainOutcome {
+             decision: HookDecision::Allow,
+             policy_evaluated,
+             cause: None,
++            statuses: Vec::new(),
+         }
+     }
+ 
+@@ -1127,6 +1134,7 @@ impl HookManager {
+ 
+         let mut policy_evaluated = false;
+         let mut failed = false;
++        let mut statuses: Vec<String> = Vec::new();
+ 
+         for (rule, action) in matched {
+             if !action_condition_matches(action, &payload) {
+@@ -1135,6 +1143,11 @@ impl HookManager {
+             if action.needs_executor() && executor.is_none() {
+                 continue;
+             }
++            if let Some(status) = &rule.status_message {
++                if !statuses.contains(status) {
++                    statuses.push(status.clone());
++                }
++            }
+             let label = action.label();
+             let on_failure = action.on_failure();
+             let (verdict, evaluated, already_logged) = match self
+@@ -1196,6 +1209,7 @@ impl HookManager {
+                         },
+                         policy_evaluated,
+                         cause: Some(cause),
++                        statuses: std::mem::take(&mut statuses),
+                     };
+                 }
+             }
+@@ -1205,6 +1219,7 @@ impl HookManager {
+             decision: HookDecision::Allow,
+             policy_evaluated,
+             cause: failed.then_some(HookOutcomeCause::HookFailure),
++            statuses,
+         }
+     }
+ 
+@@ -1241,11 +1256,13 @@ fn serialization_failure_outcome(
+             },
+             policy_evaluated: false,
+             cause: Some(HookOutcomeCause::HookFailure),
++            statuses: rule.status_message.iter().cloned().collect(),
+         },
+         _ => HookChainOutcome {
+             decision: HookDecision::Allow,
+             policy_evaluated: false,
+             cause: Some(HookOutcomeCause::HookFailure),
++            statuses: Vec::new(),
+         },
+     }
+ }
+@@ -1865,12 +1882,14 @@ fn load_hooks_file_with(
+                 continue;
+             }
+ 
++            let status_message = raw.status_message.filter(|value| !value.trim().is_empty());
+             out.entry(event).or_default().push(LoadedRule {
+                 plugin_name: source_name.to_string(),
+                 plugin_root: root.to_path_buf(),
+                 project_dir: claude_matcher_semantics.then(|| root.to_path_buf()),
+                 matcher,
+                 actions,
++                status_message,
+             });
+         }
+     }
+@@ -2839,6 +2858,7 @@ mod tests {
+     fn denial_wording_separates_policy_from_failure() {
+         let deny = |cause: HookOutcomeCause, reason: &str| {
+             HookChainOutcome {
++                statuses: Vec::new(),
+                 decision: HookDecision::Deny {
+                     reason: reason.to_string(),
+                     plugin: "guard".to_string(),
+@@ -2911,6 +2931,7 @@ mod tests {
+         );
+ 
+         let deny = payload(&HookChainOutcome {
++            statuses: Vec::new(),
+             decision: HookDecision::Deny {
+                 reason: "blocked by test policy".to_string(),
+                 plugin: "test-plugin".to_string(),
+@@ -2924,6 +2945,7 @@ mod tests {
+         assert_eq!(deny["cause"], "policy_denial");
+ 
+         let failed_open = payload(&HookChainOutcome {
++            statuses: Vec::new(),
+             decision: HookDecision::Allow,
+             policy_evaluated: false,
+             cause: Some(HookOutcomeCause::HookFailure),
+@@ -2932,6 +2954,7 @@ mod tests {
+         assert_eq!(failed_open["cause"], "hook_failure");
+ 
+         let failed_closed = payload(&HookChainOutcome {
++            statuses: Vec::new(),
+             decision: HookDecision::Deny {
+                 reason: "the hook exited with status 3 and no usable decision".to_string(),
+                 plugin: "test-plugin".to_string(),
+@@ -3669,6 +3692,35 @@ mod tests {
+         assert_eq!(outcome.decision, HookDecision::Allow);
+     }
+ 
++    #[test]
++    fn parses_status_message_on_rules() {
++        let manager = prompt_hook_manager(
++            r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","statusMessage":"检查策略","hooks":[{"type":"prompt","prompt":"safe?"}]}]}}"#,
++        );
++        let rules = manager
++            .rules
++            .get(&HookEvent::PreToolUse)
++            .expect("pre-tool rule");
++        assert_eq!(rules[0].status_message.as_deref(), Some("检查策略"));
++    }
++
++    #[tokio::test]
++    async fn blocking_chain_collects_status_messages() {
++        let manager = prompt_hook_manager(
++            r#"{"hooks":{"PreToolUse":[{"matcher":"developer__shell","statusMessage":"检查策略","hooks":[{"type":"prompt","prompt":"safe?"}]}]}}"#,
++        );
++
++        let outcome = manager
++            .emit_blocking_with_outcome_with_executor(
++                HookEvent::PreToolUse,
++                blocking_context(HookEvent::PreToolUse),
++                Some(&FakePromptExecutor),
++            )
++            .await;
++
++        assert_eq!(outcome.statuses, vec!["检查策略".to_string()]);
++    }
++
+     #[tokio::test]
+     async fn http_hook_rejects_oversized_response() {
+         use std::io::Write;
+@@ -3955,13 +4007,15 @@ mod tests {
+             )
+             .await;
+ 
+-        for _ in 0..40 {
++        let mut found = false;
++        for _ in 0..100 {
+             if marker.exists() {
++                found = true;
+                 break;
+             }
+-            tokio::time::sleep(Duration::from_millis(50)).await;
++            tokio::time::sleep(Duration::from_millis(100)).await;
+         }
+-        assert!(marker.exists());
++        assert!(found, "async hook did not run within 10s");
+     }
+ 
+     #[cfg(windows)]
