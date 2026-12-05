@@ -23,6 +23,18 @@ const STATUS_DOT: Record<ConnectionStatus, string> = {
 
 export function StatusBar({ status, model, usage }: StatusBarProps) {
   const t = useT();
+  const percent =
+    usage && usage.size > 0
+      ? Math.min(100, Math.round((usage.used / usage.size) * 100))
+      : null;
+  const usageClass =
+    percent === null
+      ? ""
+      : percent >= 95
+        ? "text-destructive"
+        : percent >= 80
+          ? "text-amber-600 dark:text-amber-400"
+          : "";
   return (
     <footer className="flex items-center justify-between border-t border-border px-4 py-1.5 text-xs text-muted-foreground">
       <span className="flex items-center gap-2">
@@ -32,9 +44,14 @@ export function StatusBar({ status, model, usage }: StatusBarProps) {
       <span className="flex items-center gap-4">
         {model ? <span>{model}</span> : null}
         {usage ? (
-          <span>
+          <span
+            className={usageClass}
+            title={t("上下文用量")}
+            aria-label={t("上下文用量")}
+          >
             {usage.used.toLocaleString("zh-CN")} /{" "}
             {usage.size.toLocaleString("zh-CN")}
+            {percent !== null ? ` (${percent}%)` : ""}
           </span>
         ) : null}
       </span>
