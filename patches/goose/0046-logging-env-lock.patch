@@ -1,0 +1,43 @@
+diff --git a/crates/goose/src/logging.rs b/crates/goose/src/logging.rs
+--- a/crates/goose/src/logging.rs
++++ b/crates/goose/src/logging.rs
+@@ -267,6 +267,9 @@
+ 
+     #[test]
+     fn test_get_log_directory_basic_functionality() {
++        let root = tempfile::tempdir().unwrap();
++        let root_path = root.path().display().to_string();
++        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root_path.as_str()))]);
+         // Test basic directory creation without date subdirectory
+         let result = prepare_log_directory("cli", false);
+         assert!(result.is_ok());
+@@ -289,6 +292,9 @@
+ 
+     #[test]
+     fn test_get_log_directory_with_date_subdir() {
++        let root = tempfile::tempdir().unwrap();
++        let root_path = root.path().display().to_string();
++        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root_path.as_str()))]);
+         // Test date-based subdirectory creation
+         let result = prepare_log_directory("server", true);
+         assert!(result.is_ok());
+@@ -318,6 +324,9 @@
+ 
+     #[test]
+     fn test_get_log_directory_idempotent() {
++        let root = tempfile::tempdir().unwrap();
++        let root_path = root.path().display().to_string();
++        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root_path.as_str()))]);
+         // Test that multiple calls return the same result and don't fail
+         let component = "debug";
+ 
+@@ -349,6 +358,9 @@
+ 
+     #[test]
+     fn test_get_log_directory_different_components() {
++        let root = tempfile::tempdir().unwrap();
++        let root_path = root.path().display().to_string();
++        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root_path.as_str()))]);
+         // Test that different components create different directories
+         let components = ["cli", "server", "debug"];
+         let mut created_dirs = Vec::new();
