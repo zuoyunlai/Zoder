@@ -42,6 +42,23 @@ describe("PromptSettings", () => {
     expect(screen.getByText("3 个模板")).toBeInTheDocument();
   });
 
+  it("copies a prompt template", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(<PromptSettings />);
+    await screen.findByText("summarize");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "复制" })[0]);
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("a"));
+    expect(
+      screen.getByRole("button", { name: "已复制" }),
+    ).toBeInTheDocument();
+  });
+
   it("filters templates by name or description", async () => {
     render(<PromptSettings />);
     await screen.findByText("summarize");

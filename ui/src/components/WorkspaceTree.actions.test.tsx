@@ -167,6 +167,20 @@ describe("WorkspaceTree file actions", () => {
     );
   });
 
+  it("opens a file with the default app from the context menu", async () => {
+    renderTree();
+    const file = await screen.findByText("README.md");
+
+    fireEvent.contextMenu(file);
+    fireEvent.click(screen.getByText("用系统默认程序打开"));
+
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("open_path", {
+        path: "C:/proj/README.md",
+      }),
+    );
+  });
+
   it("offers create actions for a directory in the context menu", async () => {
     renderTree();
     const directory = await screen.findByText("src");

@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
+  ExternalLink,
   FileCode,
   FileCog,
   FileJson,
@@ -649,6 +650,21 @@ export function WorkspaceTree({
             <FolderOpen className="h-3.5 w-3.5 text-muted-foreground" />
             {t("在文件夹显示")}
           </button>
+          {!contextMenu.entry.isDir ? (
+            <button
+              type="button"
+              onClick={() => {
+                void invoke("open_path", {
+                  path: absolutePath(contextMenu.entry.path),
+                }).catch((error) => setActionError(actionMessage(error)));
+                setContextMenu(null);
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            >
+              <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
+              {t("用系统默认程序打开")}
+            </button>
+          ) : null}
         </div>
       ) : null}
       <SessionRenameDialog

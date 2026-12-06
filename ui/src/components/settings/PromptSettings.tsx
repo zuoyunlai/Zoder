@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Check, Copy } from "lucide-react";
 import { useT } from "../../i18n";
 
 interface PromptFile {
@@ -20,6 +20,7 @@ export function PromptSettings() {
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [onlyCustomized, setOnlyCustomized] = useState(false);
+  const [copiedPrompt, setCopiedPrompt] = useState<string | null>(null);
 
   async function load() {
     try {
@@ -41,6 +42,16 @@ export function PromptSettings() {
     setDraft(prompt.content);
     setMessage(null);
     setError(null);
+  }
+
+  async function copyPrompt(prompt: PromptFile) {
+    try {
+      await navigator.clipboard.writeText(prompt.content);
+      setCopiedPrompt(prompt.name);
+      window.setTimeout(() => setCopiedPrompt(null), 1500);
+    } catch {
+      // Clipboard access can be unavailable in some webviews.
+    }
   }
 
   async function save() {
@@ -149,13 +160,30 @@ export function PromptSettings() {
                   {prompt.description}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => startEdit(prompt)}
-                className="shrink-0 rounded-md border border-border px-3 py-1 text-xs"
-              >
-                {t("编辑")}
-              </button>
+              <span className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  aria-label={
+                    copiedPrompt === prompt.name ? t("已复制") : t("复制")
+                  }
+                  title={copiedPrompt === prompt.name ? t("已复制") : t("复制")}
+                  onClick={() => void copyPrompt(prompt)}
+                  className="rounded-md border border-border p-1"
+                >
+                  {copiedPrompt === prompt.name ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => startEdit(prompt)}
+                  className="rounded-md border border-border px-3 py-1 text-xs"
+                >
+                  {t("编辑")}
+                </button>
+              </span>
             </div>
             {selected?.name === prompt.name ? (
               <div className="mt-3 space-y-2 border-t border-border pt-3">
