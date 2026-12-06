@@ -47,8 +47,11 @@ export function FilePreview({
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [activeMatch, setActiveMatch] = useState(0);
+  const [jumpLine, setJumpLine] = useState<number | null>(null);
+  const [jumpInput, setJumpInput] = useState("");
   const previewRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const targetLine = initialLine ?? jumpLine ?? undefined;
 
   const isMarkdown = /\.(md|markdown)$/i.test(path);
   const dirty = editing && draft !== content;
@@ -62,6 +65,8 @@ export function FilePreview({
     setFindOpen(false);
     setFindQuery("");
     setActiveMatch(0);
+    setJumpLine(null);
+    setJumpInput("");
   }, [path]);
 
   useEffect(() => {
@@ -69,18 +74,18 @@ export function FilePreview({
   }, [editing]);
 
   useEffect(() => {
-    if (initialLine && initialLine > MAX_PREVIEW_LINES) setShowAll(true);
-  }, [initialLine, path]);
+    if (targetLine && targetLine > MAX_PREVIEW_LINES) setShowAll(true);
+  }, [targetLine, path]);
 
   useEffect(() => {
-    if (!initialLine) return;
+    if (!targetLine) return;
     const container = previewRef.current;
     if (!container) return;
     const target = container.querySelector<HTMLElement>(
-      `[data-line="${initialLine}"]`,
+      `[data-line="${targetLine}"]`,
     );
     target?.scrollIntoView?.({ block: "center" });
-  }, [initialLine, path, showAll, content, lineNumbers]);
+  }, [targetLine, path, showAll, content, lineNumbers]);
 
   function stepMatch(delta: number) {
     if (totalMatches === 0) return;
@@ -264,6 +269,12 @@ export function FilePreview({
     }
   }
 
+  function jumpToLine() {
+    const number = Number(jumpInput);
+    if (!Number.isFinite(number) || number < 1) return;
+    setJumpLine(Math.min(Math.floor(number), allLines.length));
+  }
+
   if (image) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -331,6 +342,22 @@ export function FilePreview({
             </>
           ) : (
             <>
+              <input
+                aria-label={t("跳转到行")}
+                value={jumpInput}
+                onChange={(event) =>
+                  setJumpInput(event.target.value.replace(/[^\d]/g, ""))
+                }
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    jumpToLine();
+                  }
+                }}
+                placeholder={t("行号")}
+                inputMode="numeric"
+                className="w-14 rounded-md border border-input bg-background px-1.5 py-0.5 text-center text-xs"
+              />
               {!(preview && isMarkdown) ? (
                 <button
                   type="button"
@@ -524,7 +551,7 @@ export function FilePreview({
         <div className="scrollbar-none min-h-0 flex-1 overflow-auto p-4">
           <MarkdownMessage text={content} />
         </div>
-      ) : lineNumbers || initialLine !== undefined || findOpen ? (
+      ) : lineNumbers || targetLine !== undefined || findOpen ? (
         <div
           ref={previewRef}
           className="scrollbar-none min-h-0 flex-1 overflow-auto py-3 font-mono text-xs"
@@ -532,7 +559,7 @@ export function FilePreview({
           <div className={wrapLines ? "min-w-0" : "min-w-max"}>
             {visibleLines.map((line, index) => {
               const lineNumber = index + 1;
-              const highlighted = lineNumber === initialLine;
+              const highlighted = lineNumber === targetLine;
               return (
                 <div
                   key={index}

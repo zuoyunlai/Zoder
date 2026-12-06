@@ -194,6 +194,7 @@ const EN: Record<string, string> = {
   "引用消息": "Quote message",
   "引用": "Quote",
   "行号": "Line numbers",
+  "跳转到行": "Go to line",
   "自动换行": "Word wrap",
   "新版本 {version}": "New version {version}",
   "加载中…": "Loading...",

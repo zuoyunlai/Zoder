@@ -255,6 +255,26 @@ describe("FilePreview", () => {
     expect(screen.queryByLabelText("查找内容")).not.toBeInTheDocument();
   });
 
+  it("jumps to a line number", () => {
+    const lines = Array.from({ length: 100 }, (_, index) => `line ${index + 1}`);
+    render(
+      <FilePreview
+        path="long.txt"
+        content={lines.join("\n")}
+        onClose={() => {}}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("跳转到行"), {
+      target: { value: "60" },
+    });
+    fireEvent.keyDown(screen.getByLabelText("跳转到行"), { key: "Enter" });
+
+    const target = screen.getByText("line 60").closest("[data-line]");
+    expect(target).toHaveAttribute("data-line", "60");
+    expect(target).toHaveClass("bg-amber-500/15");
+  });
+
   it("reveals and highlights an initial line", () => {
     const lines = Array.from({ length: 600 }, (_, index) => `line ${index + 1}`);
     render(
