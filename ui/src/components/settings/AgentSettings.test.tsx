@@ -1,0 +1,87 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+
+const { invokeMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+}));
+
+import { AgentSettings } from "./AgentSettings";
+
+const settings = {
+  maxTurns: "10",
+  autoCompactThreshold: "0.8",
+  autoCompactTokenLimit: "100000",
+  contextLimit: "128000",
+  autoEffortEnabled: "true",
+  toolPairSummarization: "true",
+  toolCallCutoff: "3",
+  retryTimeout: "60",
+  failureTimeout: "30",
+  stopHookBlockCap: "5",
+};
+
+describe("AgentSettings", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "read_engine_settings") return settings;
+      if (command === "has_typesafe_key") return false;
+      return undefined;
+    });
+  });
+
+  afterEach(cleanup);
+
+  it("resets every setting to its default after confirmation", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<AgentSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "恢复默认设置" }),
+    );
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("save_engine_setting", {
+        key: "GOOSE_MAX_TURNS",
+        value: "",
+      }),
+    );
+    expect(invokeMock).toHaveBeenCalledWith("save_engine_setting", {
+      key: "GOOSE_AUTO_EFFORT_ENABLED",
+      value: "",
+    });
+    expect(invokeMock).toHaveBeenCalledWith("save_engine_setting", {
+      key: "GOOSE_STOP_HOOK_BLOCK_CAP",
+      value: "",
+    });
+    expect(
+      await screen.findByText("已恢复默认设置，重启应用后生效"),
+    ).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("1000")).toHaveValue("");
+
+    confirm.mockRestore();
+  });
+
+  it("keeps settings when the confirmation is declined", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<AgentSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "恢复默认设置" }),
+    );
+
+    expect(confirm).toHaveBeenCalled();
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(2));
+    expect(
+      invokeMock.mock.calls.some(
+        ([command]) => command === "save_engine_setting",
+      ),
+    ).toBe(false);
+
+    confirm.mockRestore();
+  });
+});

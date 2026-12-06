@@ -29,6 +29,19 @@ function isOn(value: string): boolean {
   return value === "true" || value === "1";
 }
 
+const SETTING_KEYS = [
+  "GOOSE_MAX_TURNS",
+  "GOOSE_AUTO_COMPACT_THRESHOLD",
+  "GOOSE_AUTO_COMPACT_TOKEN_LIMIT",
+  "GOOSE_CONTEXT_LIMIT",
+  "GOOSE_AUTO_EFFORT_ENABLED",
+  "GOOSE_TOOL_PAIR_SUMMARIZATION",
+  "GOOSE_TOOL_CALL_CUTOFF",
+  "GOOSE_RECIPE_RETRY_TIMEOUT_SECONDS",
+  "GOOSE_RECIPE_ON_FAILURE_TIMEOUT_SECONDS",
+  "GOOSE_STOP_HOOK_BLOCK_CAP",
+] as const;
+
 export function AgentSettings() {
   const t = useT();
   const slashCommands = useSlashCommandsEnabled();
@@ -153,6 +166,37 @@ export function AgentSettings() {
     } catch (saveError) {
       setError(
         saveError instanceof Error ? saveError.message : String(saveError),
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function resetDefaults() {
+    if (!window.confirm(t("恢复 Agent 设置为默认值？"))) return;
+    setSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await Promise.all(
+        SETTING_KEYS.map((key) =>
+          invoke("save_engine_setting", { key, value: "" }),
+        ),
+      );
+      setMaxTurns("");
+      setThreshold("");
+      setTokenLimit("");
+      setContextLimit("");
+      setAutoEffort(false);
+      setToolPair(false);
+      setToolCutoff("");
+      setRetryTimeout("");
+      setFailureTimeout("");
+      setStopCap("");
+      setMessage(t("已恢复默认设置，重启应用后生效"));
+    } catch (resetError) {
+      setError(
+        resetError instanceof Error ? resetError.message : String(resetError),
       );
     } finally {
       setSaving(false);
@@ -332,6 +376,14 @@ export function AgentSettings() {
         </div>
 
         <div className="mt-3 flex justify-end">
+          <button
+            type="button"
+            onClick={() => void resetDefaults()}
+            disabled={saving}
+            className="rounded-md border border-border px-3 py-1.5 text-sm disabled:opacity-50"
+          >
+            {t("恢复默认设置")}
+          </button>
           <button
             type="button"
             onClick={() => void save()}

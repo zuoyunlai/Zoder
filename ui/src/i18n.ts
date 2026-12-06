@@ -268,6 +268,10 @@ const EN: Record<string, string> = {
   "模型名称不能为空": "Model name is required",
   "上下文上限必须是正整数": "Context limit must be a positive integer",
   "已保存，重启应用后生效": "Saved. Restart the app to apply.",
+  "恢复默认设置": "Reset to defaults",
+  "恢复 Agent 设置为默认值？": "Reset agent settings to their defaults?",
+  "已恢复默认设置，重启应用后生效":
+    "Defaults restored. Restart the app to apply.",
   "清除该供应商的 API 密钥？": "Clear this provider's API key?",
   "密钥已清除，重启应用后生效":
     "Key cleared. Restart the app to apply.",
