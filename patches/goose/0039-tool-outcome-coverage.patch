@@ -1,0 +1,150 @@
+diff --git a/crates/goose/src/agents/state_machine/ops_toolcalling.rs b/crates/goose/src/agents/state_machine/ops_toolcalling.rs
+index bad8b2d..1435d24 100644
+--- a/crates/goose/src/agents/state_machine/ops_toolcalling.rs
++++ b/crates/goose/src/agents/state_machine/ops_toolcalling.rs
+@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
+ use anyhow::Result;
+ use async_trait::async_trait;
+ use futures::FutureExt;
+-use oi_kit_agent::tool_call_state::pending_tool_requests as pending_local_requests;
++use oi_kit_agent::tool_call_state::{
++    outcome_meta, pending_tool_requests as pending_local_requests,
++};
+ use rmcp::model::{
+     CallToolRequestParams, CallToolResult, ContentBlock, Role, Tool, ToolAnnotations,
+ };
+@@ -492,7 +494,15 @@ impl Operation<Session, GooseEffect> for ExpiredToolsOperation {
+         }
+         let mut response = Message::user();
+         for (request, disposition) in pending {
+-            let result = match disposition {
++            let outcome = match &disposition {
++                ToolDisposition::Execute => {
++                    outcome_meta("approval_expired", "runtime", false)
++                }
++                ToolDisposition::ParseError(_) => {
++                    outcome_meta("parse_error", "model", true)
++                }
++            };
++            let mut result = match disposition {
+                 ToolDisposition::Execute => {
+                     CallToolResult::error(vec![ContentBlock::text(EXPIRED_APPROVAL_RESPONSE)])
+                 }
+@@ -502,6 +512,7 @@ impl Operation<Session, GooseEffect> for ExpiredToolsOperation {
+                     )])
+                 }
+             };
++            result.meta = Some(outcome);
+             response.add_tool_response_with_metadata(
+                 request.id,
+                 Ok(result),
+diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
+index f49ae97..86e78ce 100644
+--- a/crates/goose/src/agents/state_machine/tool_hooks.rs
++++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
+@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
+ use std::path::Path;
+ use std::sync::{Arc, Mutex as StdMutex};
+ 
+-use oi_kit_agent::tool_call_state::pending_tool_requests;
++use oi_kit_agent::tool_call_state::{outcome_meta, pending_tool_requests};
+ use rmcp::model::{CallToolResult, ContentBlock, ErrorData};
+ 
+ use crate::agents::state_machine::ops_toolcalling::{advertised_working_dir, tool_span};
+@@ -282,11 +282,13 @@ pub(crate) async fn fire_pre_tool_hooks(
+         let Some(denial) = outcome.denial else {
+             continue;
+         };
++        let mut result = CallToolResult::error(vec![ContentBlock::text(
++            denial.message,
++        )]);
++        result.meta = Some(outcome_meta("policy_denied", "hook", false));
+         denials.add_tool_response_with_metadata(
+             request.id.clone(),
+-            Ok(CallToolResult::error(vec![ContentBlock::text(
+-                denial.message,
+-            )])),
++            Ok(result),
+             request.metadata.as_ref(),
+         );
+     }
+diff --git a/crates/oi-kit-agent/src/tool_approval.rs b/crates/oi-kit-agent/src/tool_approval.rs
+index a07c042..870a2b8 100644
+--- a/crates/oi-kit-agent/src/tool_approval.rs
++++ b/crates/oi-kit-agent/src/tool_approval.rs
+@@ -102,11 +102,16 @@ impl<'a, S> ToolApprovalOperation<'a, S> {
+             return applied([E::from(seen_message(&[&request.id]))]);
+         }
+         let mut tool_responses = Message::user();
++        let code = if matches!(permission, Permission::Cancel) {
++            ToolFailureCode::Cancelled
++        } else {
++            ToolFailureCode::UserDenied
++        };
+         add_error_response(
+             &mut tool_responses,
+             request,
+             &self.declined_message,
+-            ToolFailureCode::UserDenied,
++            code,
+         );
+         applied([E::from(emit.message(tool_responses))])
+     }
+diff --git a/crates/oi-kit-agent/src/tool_call_state.rs b/crates/oi-kit-agent/src/tool_call_state.rs
+index 71f7116..1c2a87d 100644
+--- a/crates/oi-kit-agent/src/tool_call_state.rs
++++ b/crates/oi-kit-agent/src/tool_call_state.rs
+@@ -13,6 +13,7 @@ pub(crate) enum ToolFailureCode {
+     ParseError,
+     ToolUnavailable,
+     UnhandledTool,
++    Cancelled,
+ }
+ 
+ impl ToolFailureCode {
+@@ -23,6 +24,7 @@ impl ToolFailureCode {
+             Self::ParseError => "parse_error",
+             Self::ToolUnavailable => "tool_unavailable",
+             Self::UnhandledTool => "unhandled_tool",
++            Self::Cancelled => "cancelled",
+         }
+     }
+ 
+@@ -32,6 +34,7 @@ impl ToolFailureCode {
+             Self::PolicyDenied => "command_policy",
+             Self::ParseError => "model",
+             Self::ToolUnavailable | Self::UnhandledTool => "runtime",
++            Self::Cancelled => "run",
+         }
+     }
+ 
+@@ -40,14 +43,14 @@ impl ToolFailureCode {
+     }
+ }
+ 
+-fn failure_outcome_meta(code: ToolFailureCode) -> MetaObject {
++pub fn outcome_meta(code: &str, source: &str, retryable: bool) -> MetaObject {
+     let mut trusted = serde_json::Map::new();
+     trusted.insert(
+         "outcome".to_string(),
+         serde_json::json!({
+-            "code": code.code(),
+-            "source": code.source(),
+-            "retryable": code.retryable(),
++            "code": code,
++            "source": source,
++            "retryable": retryable,
+         }),
+     );
+     let mut meta = serde_json::Map::new();
+@@ -58,6 +61,10 @@ fn failure_outcome_meta(code: ToolFailureCode) -> MetaObject {
+     MetaObject(meta)
+ }
+ 
++fn failure_outcome_meta(code: ToolFailureCode) -> MetaObject {
++    outcome_meta(code.code(), code.source(), code.retryable())
++}
++
+ pub const EXECUTABLE_KEY: &str = "goose.executable";
+ 
+ pub fn pending_tool_requests(messages: &[Message]) -> impl Iterator<Item = &ToolRequest> {

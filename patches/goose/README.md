@@ -46,6 +46,12 @@
 | 0035 | 用户级 `command_rules.yaml` 保存遇到跨盘 rename 失败时回退为复制 |
 | 0036 | sources 目录与 provider registry 缓存写入的 EFS rename 回退 |
 | 0037 | 工具结果的机器可读 outcome：拒绝/解析/不可用/执行失败写入 `_meta.goose.outcome` |
+| 0038 | 插件安装/移动写入遇到跨盘 rename 失败时回退为复制 |
+| 0039 | outcome 覆盖补全：权限取消、hook 拒绝、过期审批、过期工具的解析错误 |
+| 0040 | 新增带 `X-Secret-Key` 校验的 `/ready` 端点 |
+| 0041 | shell 工具启动前移除 `ZODER_SECRET_ENV_NAMES` 列出的密钥环境变量 |
+| 0042 | MCP stdio 子进程同样移除 `ZODER_SECRET_ENV_NAMES` 中的密钥 |
+| 0043 | Windows 图片路径检测：支持盘符、反斜杠与 shell 转义 |
 
 ## 使用
 
@@ -132,6 +138,36 @@ Windows 在 EFS 加密或重定向目录下，`rename` / `NamedTempFile::persist
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0042 MCP 密钥环境清理
+
+`0042-mcp-secret-env-scrub.patch`：
+
+- 启动 stdio MCP server 时同样移除 `ZODER_SECRET_ENV_NAMES` 列出的 provider Key 与 sidecar secret，避免 MCP 工具把环境变量回显给模型；
+- Docker 容器路径通过显式 `-e` 只传用户配置的变量，不受影响。
+
+## 0041 shell 密钥环境清理
+
+`0041-shell-secret-env-scrub.patch`：
+
+- 桌面端启动 sidecar 时额外写入 `ZODER_SECRET_ENV_NAMES`（所有注入的 provider Key 名 + `GOOSE_SERVER__SECRET_KEY`）；
+- shell 工具创建子进程前移除这些环境变量，避免模型通过 `env`/`printenv` 或子进程读到 API Key；sidecar 自身仍保留它们用于 provider 调用。
+
+## 0040 认证就绪端点
+
+`0040-authenticated-ready-endpoint.patch`：
+
+- 新增 `/ready`，与 ACP 共用 `X-Secret-Key`/`?token=` 校验，只有真实 sidecar 才会返回 200；
+- 桌面端就绪探测改为 `GET /ready` 并携带 `X-Secret-Key`，端口被其它本机进程占用时不再误判为就绪。
+
+## 0039 outcome 覆盖补全
+
+`0039-tool-outcome-coverage.patch`：
+
+- 权限请求被取消时写入 `cancelled`（区分用户拒绝）；
+- hook 拒绝写入 `policy_denied`（source `hook`）；
+- 过期审批写入 `approval_expired`，过期工具的参数解析失败写入 `parse_error`；
+- 工具卡新增“审批已过期”标签。
 
 ## 0037 工具结果 outcome
 
