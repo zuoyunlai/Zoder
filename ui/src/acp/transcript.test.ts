@@ -73,6 +73,23 @@ describe("applyUpdate", () => {
     });
   });
 
+  it("captures goose message ids from chunks", () => {
+    const items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "hi" },
+        _meta: { goose: { messageId: "m1", created: 123 } },
+      }),
+    );
+    expect(items[0]).toMatchObject({
+      kind: "assistant",
+      text: "hi",
+      messageId: "m1",
+      created: 123,
+    });
+  });
+
   it("keeps a single tool item when updates repeat", () => {
     let items = applyUpdate(
       [],

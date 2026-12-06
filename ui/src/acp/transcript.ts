@@ -31,9 +31,22 @@ export type TranscriptItem =
       text: string;
       attachments?: UserAttachment[];
       messageId?: string;
+      created?: number;
     }
-  | { kind: "assistant"; id: string; text: string }
-  | { kind: "thought"; id: string; text: string }
+  | {
+      kind: "assistant";
+      id: string;
+      text: string;
+      messageId?: string;
+      created?: number;
+    }
+  | {
+      kind: "thought";
+      id: string;
+      text: string;
+      messageId?: string;
+      created?: number;
+    }
   | {
       kind: "tool";
       id: string;
@@ -182,10 +195,26 @@ function diffsFromContent(content: unknown): DiffFile[] {
   return diffs;
 }
 
+export function gooseMessageMeta(update: {
+  _meta?: { [key: string]: unknown } | null;
+}): { messageId?: string; created?: number } {
+  const goose = update._meta?.goose;
+  if (!goose || typeof goose !== "object") return {};
+  const raw = goose as Record<string, unknown>;
+  return {
+    messageId:
+      typeof raw.messageId === "string" && raw.messageId
+        ? raw.messageId
+        : undefined,
+    created: typeof raw.created === "number" ? raw.created : undefined,
+  };
+}
+
 function appendText(
   items: TranscriptItem[],
   kind: "assistant" | "thought",
   text: string,
+  meta: { messageId?: string; created?: number },
 ): TranscriptItem[] {
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index];
@@ -193,12 +222,20 @@ function appendText(
     if (item.kind === kind) {
       return [
         ...items.slice(0, index),
-        { ...item, text: item.text + text },
+        {
+          ...item,
+          text: item.text + text,
+          messageId: item.messageId ?? meta.messageId,
+          created: item.created ?? meta.created,
+        },
         ...items.slice(index + 1),
       ];
     }
   }
-  return [...items, { kind, id: nextId(), text }];
+  return [
+    ...items,
+    { kind, id: nextId(), text, messageId: meta.messageId, created: meta.created },
+  ];
 }
 
 export function interruptedMarker(
@@ -301,6 +338,7 @@ export function applyUpdate(
   options?: { forceNewUserMessage?: boolean },
 ): TranscriptItem[] {
   const update = notification.update;
+  const meta = gooseMessageMeta(update);
 
   switch (update.sessionUpdate) {
     case "user_message_chunk": {
@@ -312,10 +350,11 @@ export function applyUpdate(
         : attachmentsFromContent(update.content);
       const messageId =
         typeof update.messageId === "string" ? update.messageId : undefined;
+      const itemMessageId = messageId ?? meta.messageId;
       const last = items[items.length - 1];
       if (last?.kind === "user" && !options?.forceNewUserMessage) {
         const sameMessage =
-          !messageId || !last.messageId || last.messageId === messageId;
+          !itemMessageId || !last.messageId || last.messageId === itemMessageId;
         if (sameMessage) {
           return [
             ...items.slice(0, -1),
@@ -323,7 +362,8 @@ export function applyUpdate(
               ...last,
               text: last.text + text,
               attachments: mergeAttachments(last.attachments, attachments),
-              messageId: last.messageId ?? messageId,
+              messageId: last.messageId ?? itemMessageId,
+              created: last.created ?? meta.created,
             },
           ];
         }
@@ -337,14 +377,25 @@ export function applyUpdate(
           text,
           attachments:
             attachments.length > 0 ? attachments : undefined,
-          messageId,
+          messageId: itemMessageId,
+          created: meta.created,
         },
       ];
     }
     case "agent_message_chunk":
-      return appendText(items, "assistant", textFromContent(update.content));
+      return appendText(
+        items,
+        "assistant",
+        textFromContent(update.content),
+        meta,
+      );
     case "agent_thought_chunk":
-      return appendText(items, "thought", textFromContent(update.content));
+      return appendText(
+        items,
+        "thought",
+        textFromContent(update.content),
+        meta,
+      );
     case "tool_call":
     case "tool_call_update":
       return upsertTool(items, update);
