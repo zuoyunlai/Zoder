@@ -1,0 +1,312 @@
+diff --git a/crates/goose/src/session/session_manager.rs b/crates/goose/src/session/session_manager.rs
+--- a/crates/goose/src/session/session_manager.rs
++++ b/crates/goose/src/session/session_manager.rs
+@@ -638,6 +638,20 @@
+     ) -> Result<()> {
+         self.storage
+             .truncate_conversation_from_message(session_id, message_id)
++            .await
++    }
++
++    pub async fn message_exists(&self, session_id: &str, message_id: &str) -> Result<bool> {
++        self.storage.message_exists(session_id, message_id).await
++    }
++
++    pub async fn truncate_conversation_after_message(
++        &self,
++        session_id: &str,
++        message_id: &str,
++    ) -> Result<()> {
++        self.storage
++            .truncate_conversation_after_message(session_id, message_id)
+             .await
+     }
+ 
+@@ -2995,6 +3009,52 @@
+         Ok(())
+     }
+ 
++    async fn message_exists(&self, session_id: &str, message_id: &str) -> Result<bool> {
++        let pool = self.pool().await?;
++        let row = sqlx::query_scalar::<_, i64>(
++            "SELECT 1 FROM messages WHERE session_id = ? AND message_id = ? LIMIT 1",
++        )
++        .bind(session_id)
++        .bind(message_id)
++        .fetch_optional(pool)
++        .await?;
++        Ok(row.is_some())
++    }
++
++    async fn truncate_conversation_after_message(
++        &self,
++        session_id: &str,
++        message_id: &str,
++    ) -> Result<()> {
++        let pool = self.pool().await?;
++        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
++
++        let boundary = sqlx::query_as::<_, (i64, i64)>(
++            "SELECT id, created_timestamp FROM messages WHERE session_id = ? AND message_id = ? ORDER BY created_timestamp, id LIMIT 1",
++        )
++        .bind(session_id)
++        .bind(message_id)
++        .fetch_optional(&mut *tx)
++        .await?;
++
++        let Some((boundary_id, boundary_timestamp)) = boundary else {
++            anyhow::bail!("message {message_id} not found in session {session_id}");
++        };
++
++        sqlx::query(
++            "DELETE FROM messages WHERE session_id = ? AND (created_timestamp > ? OR (created_timestamp = ? AND id > ?))",
++        )
++        .bind(session_id)
++        .bind(boundary_timestamp)
++        .bind(boundary_timestamp)
++        .bind(boundary_id)
++        .execute(&mut *tx)
++        .await?;
++
++        tx.commit().await?;
++        Ok(())
++    }
++
+     async fn search_chat_history(
+         &self,
+         query: &str,
+@@ -3173,6 +3233,77 @@
+ 
+     const NUM_CONCURRENT_SESSIONS: i32 = 10;
+     const GENERATED_SESSION_NAME: &str = "Generated session name";
++
++    #[tokio::test]
++    async fn truncate_after_message_keeps_boundary_and_earlier() {
++        let temp_dir = TempDir::new().unwrap();
++        let manager = SessionManager::new(temp_dir.path().to_path_buf());
++        let session = manager
++            .create_session(
++                PathBuf::from("/tmp/fork"),
++                "fork".to_string(),
++                SessionType::User,
++                GooseMode::default(),
++            )
++            .await
++            .unwrap();
++        for (id, ts) in [("m1", 100), ("m2", 200), ("m3", 300)] {
++            let message = Message::new(Role::User, ts, vec![])
++                .with_id(id)
++                .with_text(id);
++            manager.add_message(&session.id, &message).await.unwrap();
++        }
++        assert!(manager.message_exists(&session.id, "m2").await.unwrap());
++        assert!(!manager.message_exists(&session.id, "missing").await.unwrap());
++
++        manager
++            .truncate_conversation_after_message(&session.id, "m2")
++            .await
++            .unwrap();
++        let loaded = manager.get_session(&session.id, true).await.unwrap();
++        let ids: Vec<_> = loaded
++            .conversation
++            .unwrap()
++            .messages()
++            .iter()
++            .map(|message| message.id.clone())
++            .collect();
++        assert_eq!(ids, vec![Some("m1".into()), Some("m2".into())]);
++    }
++
++    #[tokio::test]
++    async fn truncate_after_message_orders_same_second_by_row() {
++        let temp_dir = TempDir::new().unwrap();
++        let manager = SessionManager::new(temp_dir.path().to_path_buf());
++        let session = manager
++            .create_session(
++                PathBuf::from("/tmp/fork"),
++                "fork".to_string(),
++                SessionType::User,
++                GooseMode::default(),
++            )
++            .await
++            .unwrap();
++        for (id, ts) in [("m1", 100), ("m2", 200), ("m3", 200)] {
++            let message = Message::new(Role::User, ts, vec![])
++                .with_id(id)
++                .with_text(id);
++            manager.add_message(&session.id, &message).await.unwrap();
++        }
++        manager
++            .truncate_conversation_after_message(&session.id, "m2")
++            .await
++            .unwrap();
++        let loaded = manager.get_session(&session.id, true).await.unwrap();
++        let ids: Vec<_> = loaded
++            .conversation
++            .unwrap()
++            .messages()
++            .iter()
++            .map(|message| message.id.clone())
++            .collect();
++        assert_eq!(ids, vec![Some("m1".into()), Some("m2".into())]);
++    }
+ 
+     #[cfg(unix)]
+     #[tokio::test]
+diff --git a/crates/goose/src/acp/server/fork_session.rs b/crates/goose/src/acp/server/fork_session.rs
+--- a/crates/goose/src/acp/server/fork_session.rs
++++ b/crates/goose/src/acp/server/fork_session.rs
+@@ -8,6 +8,7 @@
+         args: ForkSessionRequest,
+     ) -> Result<ForkSessionResponse, agent_client_protocol::Error> {
+         let conversation_before = conversation_before_from_meta(args.meta.as_ref())?;
++        let keep_through = keep_through_message_id_from_meta(args.meta.as_ref())?;
+         let source_session_id = &*args.session_id.0;
+ 
+         let source = self
+@@ -16,6 +17,21 @@
+             .get_session(source_session_id, false)
+             .await
+             .internal_err()?;
++
++        if let Some(message_id) = keep_through {
++            if !self
++                .services
++                .session_manager
++                .message_exists(source_session_id, message_id)
++                .await
++                .internal_err()?
++            {
++                return Err(agent_client_protocol::Error::resource_not_found(Some(
++                    message_id.to_string(),
++                ))
++                .data(format!("Message not found in source session: {message_id}")));
++            }
++        }
+ 
+         // Resolve and validate the effective cwd before copying anything, so a
+         // bad request cannot leave a stray "(copy)" session in the store.
+@@ -36,7 +52,13 @@
+             .internal_err()?;
+         let new_session_id = new_session.id.clone();
+ 
+-        if let Some(conversation_before) = conversation_before {
++        if let Some(message_id) = keep_through {
++            self.services
++                .session_manager
++                .truncate_conversation_after_message(&new_session_id, message_id)
++                .await
++                .internal_err()?;
++        } else if let Some(conversation_before) = conversation_before {
+             self.services
+                 .session_manager
+                 .truncate_conversation(&new_session_id, conversation_before)
+@@ -44,6 +66,14 @@
+                 .internal_err()?;
+         }
+ 
++        self.services
++            .session_manager
++            .update(&new_session_id)
++            .parent_session_id(Some(source_session_id.to_string()))
++            .apply()
++            .await
++            .internal_err()?;
++
+         let new_session = self
+             .services
+             .session_manager
+@@ -102,6 +132,22 @@
+     })
+ }
+ 
++fn keep_through_message_id_from_meta(
++    meta: Option<&Meta>,
++) -> Result<Option<&str>, agent_client_protocol::Error> {
++    let Some(value) = meta.and_then(|meta| meta.get("keepThroughMessageId")) else {
++        return Ok(None);
++    };
++    if value.is_null() {
++        return Ok(None);
++    }
++
++    value.as_str().map(Some).ok_or_else(|| {
++        agent_client_protocol::Error::invalid_params()
++            .data("keepThroughMessageId must be a string")
++    })
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -110,6 +156,26 @@
+         let mut meta = Meta::new();
+         meta.insert("conversationBefore".to_string(), value);
+         meta
++    }
++
++    #[test]
++    fn keep_through_message_id_from_meta_reads_string() {
++        let mut meta = Meta::new();
++        meta.insert(
++            "keepThroughMessageId".to_string(),
++            serde_json::json!("m2"),
++        );
++        assert_eq!(
++            keep_through_message_id_from_meta(Some(&meta)).unwrap(),
++            Some("m2")
++        );
++    }
++
++    #[test]
++    fn keep_through_message_id_from_meta_rejects_non_string() {
++        let mut meta = Meta::new();
++        meta.insert("keepThroughMessageId".to_string(), serde_json::json!(3));
++        assert!(keep_through_message_id_from_meta(Some(&meta)).is_err());
+     }
+ 
+     #[test]
+diff --git a/crates/goose/src/acp/response_builder.rs b/crates/goose/src/acp/response_builder.rs
+--- a/crates/goose/src/acp/response_builder.rs
++++ b/crates/goose/src/acp/response_builder.rs
+@@ -46,6 +46,8 @@
+     model_id: Option<&'a str>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     last_message_snippet: Option<&'a str>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    parent_session_id: Option<&'a str>,
+ }
+ 
+ impl<'a> From<&'a Session> for SessionMeta<'a> {
+@@ -65,6 +67,7 @@
+                 .as_ref()
+                 .map(|mc| mc.model_name.as_str()),
+             last_message_snippet: session.last_message_snippet.as_deref(),
++            parent_session_id: session.parent_session_id.as_deref(),
+         }
+     }
+ }
+@@ -570,6 +573,23 @@
+     use agent_client_protocol::schema::v1::SessionConfigKind;
+     use oi_kit_providers::thinking::ThinkingEffortOption;
+     use test_case::test_case;
++
++    #[test]
++    fn session_meta_includes_parent_session_id() {
++        let mut session = Session::default();
++        session.parent_session_id = Some("parent-1".to_string());
++        let meta = session_meta(&session);
++        assert_eq!(
++            meta.get("parentSessionId"),
++            Some(&serde_json::json!("parent-1"))
++        );
++    }
++
++    #[test]
++    fn session_meta_omits_absent_parent_session_id() {
++        let meta = session_meta(&Session::default());
++        assert!(meta.get("parentSessionId").is_none());
++    }
+ 
+     fn model_selection(current: &str, models: &[&str]) -> ModelSelection {
+         ModelSelection {
