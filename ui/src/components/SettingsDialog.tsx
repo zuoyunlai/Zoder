@@ -470,6 +470,27 @@ function AboutSettings() {
           </span>
         </div>
         <div className="flex items-center justify-between gap-2">
+          <span className="shrink-0">{t("后端目录")}</span>
+          <span className="flex min-w-0 items-center gap-1">
+            <span
+              className="truncate text-right"
+              title={diagnostics?.gooseHome}
+            >
+              {diagnostics?.gooseHome ?? "…"}
+            </span>
+            <button
+              type="button"
+              disabled={!diagnostics}
+              aria-label={t("后端目录")}
+              title={t("后端目录")}
+              onClick={() => void revealPath(diagnostics?.gooseHome ?? "")}
+              className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-50"
+            >
+              <FolderOpen className="h-3 w-3" />
+            </button>
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
           <span className="shrink-0">{t("后端日志")}</span>
           <span className="truncate text-right" title={diagnostics?.sidecarLog}>
             {diagnostics?.sidecarLog ?? "…"}

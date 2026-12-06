@@ -139,6 +139,10 @@ describe("SettingsDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "关于" }));
 
     expect(await screen.findByText("C:\Data")).toBeInTheDocument();
+    expect(screen.getByText("C:\Goose")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "后端目录" }),
+    ).toBeEnabled();
     expect(
       screen.getByRole("button", { name: "打开数据目录" }),
     ).toBeEnabled();
