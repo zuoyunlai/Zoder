@@ -115,6 +115,7 @@ describe("RightPanel", () => {
 
     expect(await screen.findByText("src/main.rs:2")).toBeInTheDocument();
     expect(screen.getByText("let needle = 1;")).toBeInTheDocument();
+    expect(screen.getByText("1 处匹配")).toBeInTheDocument();
     expect(invokeMock).toHaveBeenCalledWith("search_workspace_contents", {
       workspace: "G:\\work",
       query: "needle",
@@ -153,5 +154,19 @@ describe("RightPanel", () => {
     expect(await screen.findByText("src/main.rs")).toBeInTheDocument();
     fireEvent.click(screen.getByText("src/main.rs"));
     expect(onOpenFile).toHaveBeenCalledWith("src/main.rs");
+  });
+
+  it("clears the search from the input", async () => {
+    renderPanel({ onSearchFiles: vi.fn().mockResolvedValue(["src/a.ts"]) });
+
+    const input = screen.getByLabelText("搜索文件");
+    fireEvent.change(input, { target: { value: "a" } });
+    expect(await screen.findByText("src/a.ts")).toBeInTheDocument();
+    expect(screen.getByText("1 个文件")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "清除搜索" }));
+
+    expect(input).toHaveValue("");
+    expect(screen.queryByText("src/a.ts")).not.toBeInTheDocument();
   });
 });

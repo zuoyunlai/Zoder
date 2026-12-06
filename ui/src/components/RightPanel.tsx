@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, Check, Copy, Folder, FolderOpen, PanelRightClose, Search } from "lucide-react";
+import { ArrowLeft, Check, Copy, Folder, FolderOpen, PanelRightClose, Search, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
@@ -43,6 +43,7 @@ export function RightPanel({
 }: RightPanelProps) {
   const t = useT();
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [results, setResults] = useState<string[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -77,7 +78,12 @@ export function RightPanel({
   }
 
   useEffect(() => {
-    const query = search.trim();
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    const query = debouncedSearch.trim();
     if (contentSearch || !onSearchFiles || !query) {
       setResults([]);
       setSearching(false);
@@ -104,10 +110,10 @@ export function RightPanel({
     return () => {
       cancelled = true;
     };
-  }, [search, onSearchFiles, contentSearch]);
+  }, [debouncedSearch, onSearchFiles, contentSearch]);
 
   useEffect(() => {
-    const query = search.trim();
+    const query = debouncedSearch.trim();
     if (!contentSearch || !query || !isTauri()) {
       setMatches([]);
       return;
@@ -136,8 +142,9 @@ export function RightPanel({
     return () => {
       cancelled = true;
     };
-  }, [contentSearch, search, workspace]);
+  }, [contentSearch, debouncedSearch, workspace]);
 
+  const activeQuery = debouncedSearch.trim();
   const showSearch = Boolean(onSearchFiles || isTauri()) && !selectedFile;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -177,23 +184,45 @@ export function RightPanel({
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setSearch("");
+              }}
               placeholder={t(contentSearch ? "搜索文件内容" : "搜索文件")}
               aria-label={t("搜索文件")}
-              className="w-full rounded-md border border-input bg-background py-1.5 pl-7 pr-2 text-sm"
+              className="w-full rounded-md border border-input bg-background py-1.5 pl-7 pr-7 text-sm"
             />
+            {search ? (
+              <button
+                type="button"
+                aria-label={t("清除搜索")}
+                onClick={() => setSearch("")}
+                className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
           </div>
-          <button
-            type="button"
-            aria-pressed={contentSearch}
-            onClick={() => setContentSearch((value) => !value)}
-            className={`mt-1.5 rounded-full border px-2 py-0.5 text-[11px] ${
-              contentSearch
-                ? "border-primary/50 bg-primary/10 text-foreground"
-                : "border-border text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            {t("搜索内容")}
-          </button>
+          <div className="mt-1.5 flex items-center gap-2">
+            <button
+              type="button"
+              aria-pressed={contentSearch}
+              onClick={() => setContentSearch((value) => !value)}
+              className={`rounded-full border px-2 py-0.5 text-[11px] ${
+                contentSearch
+                  ? "border-primary/50 bg-primary/10 text-foreground"
+                  : "border-border text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {t("搜索内容")}
+            </button>
+            {activeQuery && !searching ? (
+              <span className="text-[11px] text-muted-foreground">
+                {contentSearch
+                  ? t("{count} 处匹配", { count: matches.length })
+                  : t("{count} 个文件", { count: results.length })}
+              </span>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
@@ -236,7 +265,8 @@ export function RightPanel({
               {searchError}
             </p>
           ) : contentSearch ? (
-            matches.length === 0 ? (
+            <>
+              {matches.length === 0 ? (
               <p className="px-2 py-1 text-xs text-muted-foreground">
                 {t("未找到匹配内容")}
               </p>
@@ -294,7 +324,13 @@ export function RightPanel({
                   );
                 })}
               </ul>
-            )
+            )}
+            {matches.length >= 50 ? (
+              <p className="px-2 py-1 text-[11px] text-muted-foreground">
+                {t("仅显示前 50 处匹配")}
+              </p>
+            ) : null}
+            </>
           ) : results.length === 0 ? (
             <p className="px-2 py-1 text-xs text-muted-foreground">
               {t("未找到文件")}
