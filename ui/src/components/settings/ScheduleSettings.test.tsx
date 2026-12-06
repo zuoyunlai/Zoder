@@ -58,7 +58,31 @@ describe("ScheduleSettings", () => {
 
     expect(await screen.findByText("每日代码巡检")).toBeInTheDocument();
     expect(screen.getByText("0 9 * * *")).toBeInTheDocument();
+    expect(screen.getByText("每天 09:00")).toBeInTheDocument();
     expect(screen.getByText(/上次运行：从未运行/)).toBeInTheDocument();
+  });
+
+  it("filters scheduled jobs by name", async () => {
+    storeState.listSchedules.mockResolvedValue([
+      job,
+      { ...job, id: "夜间构建", cron: "0 22 * * *" },
+    ]);
+    render(<ScheduleSettings />);
+    await screen.findByText("每日代码巡检");
+    expect(screen.getByText("2 个任务")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("搜索定时任务"), {
+      target: { value: "夜间" },
+    });
+
+    expect(screen.getByText("夜间构建")).toBeInTheDocument();
+    expect(screen.queryByText("每日代码巡检")).not.toBeInTheDocument();
+    expect(screen.getByText("1 个任务")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("搜索定时任务"), {
+      target: { value: "不存在" },
+    });
+    expect(screen.getByText("没有匹配的定时任务")).toBeInTheDocument();
   });
 
   it("creates a job from its name, prompt, and cron", async () => {

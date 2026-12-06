@@ -4,7 +4,7 @@ import type { SessionInfo } from "@agentclientprotocol/sdk";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
 import { errorMessage } from "../../errors";
-import { scheduleNameError, type ScheduledJob } from "../../schedules";
+import { describeCron, scheduleNameError, type ScheduledJob } from "../../schedules";
 
 const CRON_PRESETS = [
   { label: "每小时", cron: "0 * * * *" },
@@ -66,6 +66,7 @@ export function ScheduleSettings({
     null,
   );
   const [savingCron, setSavingCron] = useState(false);
+  const [query, setQuery] = useState("");
 
   async function refresh() {
     setLoading(true);
@@ -199,6 +200,11 @@ export function ScheduleSettings({
     }
   }
 
+  const filtered = jobs.filter((job) => {
+    const needle = query.trim().toLowerCase();
+    return !needle || job.id.toLowerCase().includes(needle);
+  });
+
   return (
     <div className="space-y-5">
       <div>
@@ -287,12 +293,32 @@ export function ScheduleSettings({
       ) : jobs.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("还没有定时任务。")}</p>
       ) : (
-        <ul className="space-y-2">
-          {jobs.map((job) => (
-            <li
-              key={job.id}
-              className="rounded-lg border border-border px-3 py-2.5"
-            >
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              aria-label={t("搜索定时任务")}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t("搜索任务名称")}
+              className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-xs"
+            />
+            <span className="text-xs text-muted-foreground">
+              {t("{count} 个任务", { count: filtered.length })}
+            </span>
+          </div>
+          {filtered.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+              {t("没有匹配的定时任务")}
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {filtered.map((job) => {
+                const description = describeCron(job.cron, t);
+                return (
+                <li
+                  key={job.id}
+                  className="rounded-lg border border-border px-3 py-2.5"
+                >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="flex min-w-0 items-center gap-2">
                   <span className="truncate text-sm font-medium">{job.id}</span>
@@ -366,6 +392,11 @@ export function ScheduleSettings({
                   </button>
                 </span>
               </div>
+              {description ? (
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  {description}
+                </p>
+              ) : null}
               {editing?.id === job.id ? (
                 <div className="mt-2 space-y-2 rounded-md border border-border p-2">
                   <input
@@ -457,9 +488,12 @@ export function ScheduleSettings({
                   </ul>
                 )
               ) : null}
-            </li>
-          ))}
-        </ul>
+                </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       )}
 
       {error ? (

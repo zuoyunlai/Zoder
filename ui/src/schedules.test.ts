@@ -1,5 +1,35 @@
 import { describe, expect, it } from "vitest";
-import { scheduleNameError } from "./schedules";
+import { describeCron, scheduleNameError } from "./schedules";
+
+function t(
+  text: string,
+  params?: Record<string, string | number>,
+): string {
+  return text.replace(/\{(\w+)\}/g, (_, key: string) =>
+    String(params?.[key] ?? `{${key}}`),
+  );
+}
+
+describe("describeCron", () => {
+  it("describes common schedules", () => {
+    expect(describeCron("* * * * *", t)).toBe("每分钟");
+    expect(describeCron("*/15 * * * *", t)).toBe("每 15 分钟");
+    expect(describeCron("0 * * * *", t)).toBe("每小时");
+    expect(describeCron("30 * * * *", t)).toBe("每小时第 30 分钟");
+    expect(describeCron("0 9 * * *", t)).toBe("每天 09:00");
+    expect(describeCron("0 9 * * 1-5", t)).toBe("工作日 09:00");
+    expect(describeCron("0 9 * * 1", t)).toBe("每周一 09:00");
+    expect(describeCron("0 9 * * 0", t)).toBe("每周日 09:00");
+    expect(describeCron("0 9 1 * *", t)).toBe("每月 1 日 09:00");
+  });
+
+  it("ignores unsupported expressions", () => {
+    expect(describeCron("0 9 * 6 *", t)).toBe("");
+    expect(describeCron("0 9 * *", t)).toBe("");
+    expect(describeCron("61 * * * *", t)).toBe("");
+    expect(describeCron("*/0 * * * *", t)).toBe("");
+  });
+});
 
 describe("scheduleNameError", () => {
   it("accepts Chinese names and full-width punctuation", () => {
