@@ -236,6 +236,30 @@ describe("ChatPane", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("branches only messages with a message id", () => {
+    const onBranch = vi.fn();
+    const branchItems: TranscriptItem[] = [
+      { kind: "user", id: "1", text: "问题", messageId: "m1" },
+      { kind: "assistant", id: "2", text: "回答", messageId: "m2" },
+      { kind: "assistant", id: "3", text: "没有 id" },
+    ];
+    render(
+      <ChatPane
+        items={branchItems}
+        streaming={false}
+        onSend={() => {}}
+        onCancel={() => {}}
+        onBranch={onBranch}
+      />,
+    );
+
+    const buttons = screen.getAllByRole("button", { name: "分支" });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[0]);
+    fireEvent.click(buttons[1]);
+    expect(onBranch.mock.calls).toEqual([["1"], ["2"]]);
+  });
+
   it("renders goose status notices", () => {
     render(
       <ChatPane

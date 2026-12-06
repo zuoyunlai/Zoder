@@ -3,7 +3,7 @@ import {
   useDeferredValue,
   useState,
 } from "react";
-import { Check, Copy, FileText, Quote, RotateCcw } from "lucide-react";
+import { Check, Copy, FileText, GitBranch, Quote, RotateCcw } from "lucide-react";
 import type { TranscriptItem } from "../acp/transcript";
 import { useT } from "../i18n";
 import { MarkdownMessage } from "./MarkdownMessage";
@@ -50,11 +50,13 @@ function MessageBubbleComponent({
   showThinking = false,
   onRegenerate,
   onQuote,
+  onBranch,
 }: {
   item: BubbleItem;
   showThinking?: boolean;
   onRegenerate?: () => void;
   onQuote?: (text: string) => void;
+  onBranch?: () => void;
 }) {
   const t = useT();
   const deferredText = useDeferredValue(
@@ -133,6 +135,18 @@ function MessageBubbleComponent({
         {item.text ? (
           <span className="flex items-center gap-1">
             <CopyButton text={item.text} dark />
+            {onBranch ? (
+              <button
+                type="button"
+                aria-label={t("分支")}
+                title={t("分支")}
+                onClick={onBranch}
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-primary-foreground/70 opacity-0 transition-opacity hover:text-primary-foreground focus-visible:opacity-100 group-hover:opacity-100"
+              >
+                <GitBranch className="h-3 w-3" />
+                {t("分支")}
+              </button>
+            ) : null}
             {onQuote ? (
               <button
                 type="button"
@@ -161,6 +175,18 @@ function MessageBubbleComponent({
       </div>
       <div className="flex items-center gap-1">
         <CopyButton text={item.text} />
+        {onBranch ? (
+          <button
+            type="button"
+            aria-label={t("分支")}
+            title={t("分支")}
+            onClick={onBranch}
+            className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+          >
+            <GitBranch className="h-3 w-3" />
+            {t("分支")}
+          </button>
+        ) : null}
         {onQuote ? (
           <button
             type="button"

@@ -83,6 +83,47 @@ describe("MessageBubble", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("你好"));
   });
 
+  it("branches a user and an assistant message", () => {
+    const onBranch = vi.fn();
+    const { rerender } = render(
+      <MessageBubble
+        item={{ kind: "user", id: "u1", text: "问题", messageId: "m1" }}
+        onBranch={onBranch}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "分支" }));
+    expect(onBranch).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MessageBubble
+        item={{ kind: "assistant", id: "a1", text: "回答", messageId: "m2" }}
+        onBranch={onBranch}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "分支" }));
+    expect(onBranch).toHaveBeenCalledTimes(2);
+  });
+
+  it("hides the branch action for thoughts and errors", () => {
+    const onBranch = vi.fn();
+    const { rerender } = render(
+      <MessageBubble
+        item={{ kind: "thought", id: "t1", text: "想" }}
+        onBranch={onBranch}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "分支" })).toBeNull();
+
+    rerender(
+      <MessageBubble
+        item={{ kind: "error", id: "e1", text: "错" }}
+        onBranch={onBranch}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "分支" })).toBeNull();
+  });
+
   it("shows images and text files attached to a user message", () => {
     render(
       <MessageBubble

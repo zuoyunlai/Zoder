@@ -40,6 +40,7 @@ export interface ChatPaneProps {
   onCancel: () => void;
   onSwitchToApprove?: () => void;
   onRegenerate?: () => void;
+  onBranch?: (itemId: string) => void;
 }
 
 const PARSE_ERROR_MARKER = "The tool call could not be parsed";
@@ -83,6 +84,7 @@ export function ChatPane({
   onCancel,
   onSwitchToApprove,
   onRegenerate,
+  onBranch,
 }: ChatPaneProps) {
   const t = useT();
   const degraded = degradationReason(items);
@@ -290,6 +292,13 @@ export function ChatPane({
                   item.id === items[items.length - 1]?.id &&
                   items[items.length - 1]?.kind === "assistant"
                     ? onRegenerate
+                    : undefined
+                }
+                onBranch={
+                  onBranch &&
+                  (item.kind === "user" || item.kind === "assistant") &&
+                  item.messageId
+                    ? () => onBranch(item.id)
                     : undefined
                 }
               />
