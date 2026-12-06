@@ -271,10 +271,10 @@ fs::copy(&source, backup_dir.join(name))?;
 ## 五、修复状态（2026-12-06 第二轮）
 
 - **H1**：已加固。写入/创建/重命名/删除时用不带 `FILE_SHARE_DELETE` 的目录句柄钉住父目录，拒绝 reparse-point 父目录，目标文件经 `FILE_FLAG_OPEN_REPARSE_POINT` 句柄截断写入；重命名/删除仍为路径 API（句柄相对重命名未实现）。
-- **M3/M5/L9**：`/pair` 缺失 `Origin` 直接拒绝，token 常量时间比较，连续 5 次失败后指数退避，全局并发连接上限 64。
+- **M3/M5/L9**：`/pair` 缺失 `Origin` 直接拒绝，token 常量时间比较，连续 5 次失败后指数退避，全局并发连接上限 64；监听地址改为配对链接中公布的 LAN IP（离线时 127.0.0.1），不再绑定 `0.0.0.0`。
 - **M4/L10/L11**：请求头改为 `peek` + 按需消费的分块读取（不会吞掉 body），并设置 30 秒写超时；WebSocket 空闲心跳未做。
 - **M6/M7**：原子写、按头部流式读取与备份保留策略此前已完成。
-- **L4**：`search_entries` 增加 `MAX_SEARCH_VISITED` 上限，避免无匹配时全量遍历工作区。
+- **L4**：`search_entries` 增加 `MAX_SEARCH_VISITED` 上限，避免无匹配时全量遍历工作区；`search_contents` 另设 `MAX_CONTENT_VISITED = 20000` 的遍历上限。
 - **L4a/L1/L3**：新增 `relative_slash(root, path)`，统一用 canonical 根 + `strip_prefix` 生成 `\`→`/` 路径；`list_dir`、`search_files`、`search_contents`、`search_entries` 全部复用，strip 失败时回退 canonicalize 后再比较。
 - **L5/P2-13**：`main.rs` 增加 `#[cfg(not(windows))] compile_error!`，与 README 的 Windows-only 声明一致，不再静默走空实现。
 - **M2**：监听缓冲区解析改为显式边界检查 + 逐 2 字节读取，并清理对应 clippy 警告。

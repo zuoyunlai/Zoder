@@ -226,7 +226,11 @@ pub fn start_pairing(
 ) -> Result<String, String> {
     pairing.stop();
 
-    let listener = TcpListener::bind("0.0.0.0:0").map_err(|error| error.to_string())?;
+    // Bind the address advertised in the pairing link instead of every
+    // interface, so pairing does not expose a listener on unrelated adapters.
+    let ip = lan_ip().unwrap_or_else(|| "127.0.0.1".to_string());
+    let listener =
+        TcpListener::bind((ip.as_str(), 0)).map_err(|error| format!("无法监听 {ip}：{error}"))?;
     listener
         .set_nonblocking(true)
         .map_err(|error| error.to_string())?;
@@ -234,7 +238,6 @@ pub fn start_pairing(
         .local_addr()
         .map_err(|error| error.to_string())?
         .port();
-    let ip = lan_ip().unwrap_or_else(|| "127.0.0.1".to_string());
     let acp_port = std::sync::Arc::clone(&goose.port);
     let pair_token = crate::goose::generate_token();
     let goose_token = goose.token.clone();

@@ -121,7 +121,7 @@ const response = await Promise.race([conn.prompt(...), closedSignal ?? Promise.r
 | P1-9 | `ui/src/state/store.ts:374-389, 433-447, 1127-1151` | ACP 帧 `notification.update`、`request.options` 未判空即可解引用 → 一帧异常就打断整个 handler；`answerPermission` 不校验 `optionId` 是否存在 | 帧入口做结构校验并丢弃非法帧（记录一次日志）；`answerPermission` 校验失败时回 `{outcome:"cancelled"}` |
 | P1-10 | `composer` 发送路径：`markdown` 之外，`ChatPane` 未 `memo`，`transcript.ts:168-212` 每帧 `[...items.slice()]` | 长会话流式时 O(n²) 字符串拼接 + 全量重渲染，主线程卡顿、内存不回收 | `appendText` 改为在尾部 item 上追加 `chunks: string[]`，渲染时 `join`；`ToolCallCard`/`MessageBubble` 用 `React.memo` 并按 item id 订阅；`toolCallId → index` 用 Map |
 
-**P1-3 状态（2026-12-06 部分修复）**：新增 64 并发连接上限（避免未鉴权线程堆积）、`/pair` 连续 5 次失败后的指数退避（1→32 秒，封顶 60 秒内实际值）、配对 token 常量时间比较、缺失 `Origin` 直接拒绝。仍保留 `0.0.0.0` 绑定（LAN 配对所需）与配对链接查询串携带 token。
+**P1-3 状态（2026-12-06 部分修复）**：新增 64 并发连接上限（避免未鉴权线程堆积）、`/pair` 连续 5 次失败后的指数退避（1→32 秒，封顶 60 秒内实际值）、配对 token 常量时间比较、缺失 `Origin` 直接拒绝；监听改为绑定配对链接中公布的 LAN IP（离线时回退 `127.0.0.1`），不再监听所有网卡。配对链接仍以查询串携带 token。
 
 ### P2 — 中低优先级 / 工程质量
 
@@ -183,4 +183,4 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **P2-13**：`main.rs` 增加非 Windows 的 `compile_error!`，空实现不再静默生效。
 - **路径一致性**：工作区搜索与目录列表统一走 `relative_slash`（canonical 根 + `strip_prefix`，失败时回退 canonicalize），修复 L3/L4a。
 - **验证**：`cargo test` 104 通过（1 ignored）；`cargo clippy --all-targets` 无警告；`npx tsc -b` 通过；`npx vitest run` 70 个文件 / 440 项通过。
-- **仍未完成**：P0-3/H1（ACP token 仍经查询串交给前端）、P1-7（代码签名与更新器密钥）、P1-10 的分块转录存储、配对 `0.0.0.0` 绑定策略与 WebSocket 空闲心跳。
+- **仍未完成**：P0-3/H1（ACP token 仍经查询串交给前端）、P1-7（代码签名与更新器密钥）、P1-10 的分块转录存储、配对 WebSocket 空闲心跳。

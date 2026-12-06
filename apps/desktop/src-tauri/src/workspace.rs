@@ -14,6 +14,7 @@ const MAX_SEARCH_RESULTS: usize = 100;
 const MAX_SEARCH_VISITED: usize = 5000;
 const MAX_CONTENT_RESULTS: usize = 100;
 const MAX_CONTENT_FILES: usize = 2000;
+const MAX_CONTENT_VISITED: usize = 20_000;
 const MAX_CONTENT_FILE_BYTES: u64 = 512 * 1024;
 const CONTENT_LINE_PREVIEW: usize = 240;
 
@@ -364,7 +365,7 @@ fn search_contents(
 
     let mut matches = Vec::new();
     let mut scanned = 0usize;
-    for result in workspace_walker(&root).build() {
+    for result in workspace_walker(&root).build().take(MAX_CONTENT_VISITED) {
         if matches.len() >= limit || scanned >= MAX_CONTENT_FILES {
             break;
         }
