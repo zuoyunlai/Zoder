@@ -1,6 +1,6 @@
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -23,11 +23,6 @@ pub struct GooseState {
     pub exiting: std::sync::atomic::AtomicBool,
     /// Keeps the Job Object handle alive so the sidecar dies with the app.
     pub job: Mutex<Option<usize>>,
-}
-
-pub fn allocate_port() -> io::Result<u16> {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    Ok(listener.local_addr()?.port())
 }
 
 use rand::TryRngCore;
@@ -99,7 +94,10 @@ fn write_provider_preset(path: &Path, defaults: &str) -> io::Result<()> {
     let mut existing = match serde_json::from_str::<serde_json::Value>(&text) {
         Ok(value) => value,
         Err(error) => {
-            eprintln!("failed to parse provider preset {}: {error}", path.display());
+            eprintln!(
+                "failed to parse provider preset {}: {error}",
+                path.display()
+            );
             let backup = path.with_extension("corrupt");
             if std::fs::rename(path, &backup).is_ok() {
                 crate::fsutil::atomic_write(path, defaults.as_bytes())?;
@@ -114,8 +112,7 @@ fn write_provider_preset(path: &Path, defaults: &str) -> io::Result<()> {
             return Ok(());
         }
     };
-    let (Some(existing), Some(default_json)) =
-        (existing.as_object_mut(), default_json.as_object())
+    let (Some(existing), Some(default_json)) = (existing.as_object_mut(), default_json.as_object())
     else {
         return Ok(());
     };
@@ -191,8 +188,7 @@ fn sidecar_health_ok(port: u16, token: &str) -> bool {
         return false;
     }
     let address = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_millis(200))
-    else {
+    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_millis(200)) else {
         return false;
     };
     let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
@@ -222,6 +218,7 @@ fn sidecar_health_ok(port: u16, token: &str) -> bool {
     head.starts_with("HTTP/1.1 200") && body.contains("ok")
 }
 
+#[cfg(test)]
 pub fn wait_for_ready_sidecar(
     child: &mut Child,
     port: u16,
@@ -238,6 +235,33 @@ pub fn wait_for_ready_sidecar(
         }
         if Instant::now() >= deadline {
             return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The sidecar is started with `--port 0`, so the OS picks a free port. Looking
+/// it up from the child's PID avoids the race of binding a port here, releasing
+/// it, and hoping nothing else takes it before the sidecar binds.
+pub fn wait_for_discovered_sidecar(
+    child: &mut Child,
+    token: &str,
+    timeout: Duration,
+) -> Option<u16> {
+    let deadline = Instant::now() + timeout;
+    let pid = child.id();
+    loop {
+        if child.try_wait().ok().flatten().is_some() {
+            return None;
+        }
+        if let Some(port) = crate::platform::find_listening_ports(pid)
+            .into_iter()
+            .find(|port| sidecar_health_ok(*port, token))
+        {
+            return Some(port);
+        }
+        if Instant::now() >= deadline {
+            return None;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -274,19 +298,14 @@ fn open_sidecar_log(home: &Path) -> Option<File> {
     }
 }
 
-pub fn spawn_goose(
-    home: &Path,
-    port: u16,
-    token: &str,
-    keys: &[(String, String)],
-) -> io::Result<Child> {
+pub fn spawn_goose(home: &Path, token: &str, keys: &[(String, String)]) -> io::Result<Child> {
     let stderr = match open_sidecar_log(home) {
         Some(mut file) => {
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|duration| duration.as_secs())
                 .unwrap_or(0);
-            let _ = writeln!(file, "\n--- sidecar start ts={stamp} port={port} ---");
+            let _ = writeln!(file, "\n--- sidecar start ts={stamp} port=auto ---");
             Stdio::from(file)
         }
         None => Stdio::null(),
@@ -299,7 +318,7 @@ pub fn spawn_goose(
             "--host",
             "127.0.0.1",
             "--port",
-            &port.to_string(),
+            "0",
             "--enable-scheduler",
         ])
         .env("APPDATA", home)
@@ -400,10 +419,7 @@ fn ensure_context_files(path: &Path) -> io::Result<()> {
         }
 
         found = true;
-        let after_colon = trimmed
-            .split_once(':')
-            .map(|(_, rest)| rest)
-            .unwrap_or("");
+        let after_colon = trimmed.split_once(':').map(|(_, rest)| rest).unwrap_or("");
         let mut names = yaml_list_names(after_colon);
 
         // goose rewrites this key as a block list; drop its item lines instead
@@ -678,6 +694,9 @@ mod tests {
     use super::*;
     use std::fs;
 
+    #[cfg(windows)]
+    use std::net::TcpListener;
+
     fn temp_root() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("zoder-goose-test-{}", generate_token()));
         fs::create_dir_all(&dir).unwrap();
@@ -875,12 +894,15 @@ mod tests {
 
         let config = fs::read_to_string(&config_path).unwrap();
         assert_eq!(
-            config.lines().filter(|line| line.starts_with("CONTEXT_FILE_NAMES")).count(),
+            config
+                .lines()
+                .filter(|line| line.starts_with("CONTEXT_FILE_NAMES"))
+                .count(),
             1
         );
-        assert!(config.contains(
-            "CONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\", \"CLAUDE.md\"]"
-        ));
+        assert!(
+            config.contains("CONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\", \"CLAUDE.md\"]")
+        );
         assert!(!config.contains("- .goosehints"));
         assert!(config.contains("GOOSE_MODE: auto"));
         assert!(config.contains("extensions:"));
@@ -974,9 +996,22 @@ mod tests {
         assert_ne!(first, second);
     }
 
+    #[cfg(windows)]
     #[test]
-    fn allocate_port_returns_nonzero() {
-        assert_ne!(allocate_port().unwrap(), 0);
+    fn discovery_fails_fast_when_child_exits() {
+        let mut child = std::process::Command::new("cmd")
+            .args(["/c", "exit", "1"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+
+        let started = std::time::Instant::now();
+        assert!(
+            wait_for_discovered_sidecar(&mut child, "test-token", Duration::from_secs(2)).is_none()
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let _ = child.wait();
     }
 
     #[cfg(windows)]

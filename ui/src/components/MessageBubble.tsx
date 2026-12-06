@@ -1,4 +1,8 @@
-import { memo, useState } from "react";
+import {
+  memo,
+  useDeferredValue,
+  useState,
+} from "react";
 import { Check, Copy, FileText, Quote, RotateCcw } from "lucide-react";
 import type { TranscriptItem } from "../acp/transcript";
 import { useT } from "../i18n";
@@ -53,6 +57,9 @@ function MessageBubbleComponent({
   onQuote?: (text: string) => void;
 }) {
   const t = useT();
+  const deferredText = useDeferredValue(
+    item.kind === "assistant" ? item.text : "",
+  );
   if (item.kind === "error") {
     return (
       <div
@@ -150,7 +157,7 @@ function MessageBubbleComponent({
       className="group flex max-w-[85%] flex-col items-start gap-0.5 self-start"
     >
       <div className="min-w-0 break-words rounded-lg bg-muted px-3 py-2 text-sm text-foreground">
-        <MarkdownMessage text={item.text} />
+        <MarkdownMessage text={deferredText} />
       </div>
       <div className="flex items-center gap-1">
         <CopyButton text={item.text} />

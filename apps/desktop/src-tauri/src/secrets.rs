@@ -97,13 +97,6 @@ pub fn clear_provider_key(provider: &str) -> Result<(), String> {
     clear_service_key(provider)
 }
 
-pub fn all_provider_env_keys() -> Vec<(&'static str, String)> {
-    PROVIDERS
-        .iter()
-        .filter_map(|(provider, env_var)| get_provider_key(provider).map(|key| (*env_var, key)))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

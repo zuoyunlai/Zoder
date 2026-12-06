@@ -1,0 +1,177 @@
+# Zoder 全仓代码审计报告
+
+- 日期：2026-12-06
+- 范围：`ui/`（React + Tauri 前端）、`apps/desktop/src-tauri/`（Rust 壳）、`patches/goose/`（30 个补丁）、`scripts/`（构建/发布/评测脚本）、根配置
+- 基线提交：`main @ 5650f55`（领先 `origin/main` 2 个提交，未推送）；分支 `feat/command-policy @ 3dd7804` 已被 `main` 完全包含，可删除
+- 方法：静态审查 + 关键事实的机器验证（见 §1「已验证事实」）。**未执行** `tsc`/`vitest`/`cargo test`：本次会话的命令策略禁止 `npx`/`node`/`powershell`，如需补齐请切换到 approve 模式或加 allow 规则后按 §4 的修复优先级重跑。
+
+---
+
+## 1. 已验证事实（本次机器核验）
+
+| 事实 | 证据 | 结论 |
+|---|---|---|
+| 30 个补丁可从 `v1.61.1` 干净重放 | `git archive v1.61.1` → 顺序 `git apply` → **30/30 成功**，`ok=30 fail=0` | 补丁集**基本完整**，与上游子代理的 “无法重建” 结论相反 |
+| 重放结果 vs `.build/goose` 工作区逐文件 SHA256 比对 | 对比全部 `*.rs`/`*.toml`：**仅 1 个文件不一致** | `crates/goose/src/hooks/mod.rs`（重放 5365 行 / 工作区 5290 行，差 75 行） |
+| 该 75 行差异内容 | `git diff --no-index`：工作区**缺少**测试 `executes_enabled_claude_plugin_hooks`（`#[cfg(windows)]`，来自 0030 补丁） | 即：0030 补丁的测试在本地工作区被删除/未合入 → 工作区比补丁少测试 |
+| `.build/goose` 未跟踪文件 | `git status --porcelain` 共 53 项；`git clean -f -n` 列出 `tool_capabilities.rs`、`command_policy.rs`、`command_policy_manager.rs` | 三者**都已包含在补丁**（0004 / 0006 `@@ -0,0 +1` 新文件 hunk），重放后内容一致 |
+| `.build/goose` HEAD | `66a0e6c Merge commit from fork`，`git describe == v1.61.1` | **没有**“tag 之上的本地提交”；`build-goose.ps1` 的 `reset --hard` 不会丢提交 |
+| 工作区 worktree | `.worktrees/minimax-provider`：HEAD `5650f55`、分支 `main`、无改动 | 空壳 worktree，可 `git worktree remove` |
+| 包管理器 | 根 `package.json`、`ui/package.json` 只有 npm 脚本，无 `packageManager` 字段，但仓库有 `ui/package-lock.json` | CI 环境必须固定并缓存包管理器 |
+| i18n 覆盖 | 字典 650 key；组件中 `t("…")` 字面量 557 个 | **4 个 key 缺失英文翻译**；97 个字典 key 未被字面量使用（多为动态拼接，需人工确认） |
+
+> 说明：审计过程中两个只读子任务因文本按字节切片在中文边界 panic 而中断，其服务端生成的 `docs/audit/src-tauri-core-2026-12-06.md`、`docs/audit-src-tauri-rust-audit.md` 中**未经本报告复核的结论不要直接采用**（例如上文已证伪的 P0-1/P0-2）。本报告所有条目均以仓库文件原文为准。
+
+---
+
+## 2. 问题清单（按严重度）
+
+### P0 — 会导致用户数据丢失、卡死或安全边界失守
+
+#### P0-1 `save_engine_setting` 读失败时清空整份 `config.yaml`，且键过滤会误删前缀相同的键
+`apps/desktop/src-tauri/src/engine_settings.rs:86-110`
+
+```rust
+let content = std::fs::read_to_string(&path).unwrap_or_default();   // 读失败 → ""
+let prefix = format!("{key}:");                                     // 非精确匹配
+...  .filter(|line| !line.trim_start().starts_with(&prefix))        // 缩进也匹配；key 前缀也匹配
+```
+
+- 读文件失败（权限、被占用、路径是目录）时 `content` 为空，随后写回的文件**只含一个键**，用户全部 goose 配置（provider、代理、默认模型、扩展…）被覆盖。
+- 过滤不区分顶层键与缩进子键：设置 `GOOSE_PROVIDER` 时，`  GOOSE_PROVIDER:` 这类注释/子键也会被误删；`model` 会误删 `model_xxx:`。
+- 写回时 `.lines()` 丢掉 CRLF，并且 `yaml.tmp` 失败残留无人清理。
+
+**方案**：改为「解析 → 修改 → 序列化」
+1. 引入 `serde_yaml`/`yaml-rust2`，`std::fs::read_to_string(&path)` 用 `?` 传播错误，缺失文件才当空文档；
+2. 按 key 做 top-level 定位修改，其他内容序列化写回（或保留注释：用按行状态机，记录顶层键的缩进级别，只在 indent==0 且 `key_part == key` 时处理）；
+3. 原子写：同目录写 `path.with_extension("tmp.<pid>")` → `fs::rename`，Windows 上 rename 失败改为 `ReplaceFileW`/`MoveFileEx(MOVEFILE_REPLACE_EXISTING)`；`finally` 清理临时文件。
+
+#### P0-2 sidecar 端口先绑后放，存在 TOCTOU；就绪判定只做 TCP connect
+`apps/desktop/src-tauri/src/goose.rs:26`、`bootstrap.rs:17/75`
+
+```rust
+let listener = TcpListener::bind("127.0.0.1:0")?;
+let port = listener.local_addr()?.port();
+drop(listener);            // 端口立刻释放，任何本地进程都可抢先绑定
+```
+
+`wait_for_ready_sidecar` 只做裸 `TcpStream::connect`，端口被别的进程占用时会被判为“后端就绪”，此后前端把 **ACP token 与全部聊天内容**发给陌生进程。
+
+**方案（任选其一，推荐 A）**
+- A. **握手校验**：前端连接成功后第一帧必须收到后端签发的 `hello { sessionId }`，并与 `spawn_goose` 注入的环境变量比对；否则断开并重试 spawn。
+- B. 让引擎支持 `--port 0` 并写回 `port` 文件，壳读取文件而不是自己探测端口；就绪判定改为 HTTP/WS 健康探测。
+- 同时在 spawn 前用 `port > 1024` + 短重试（3 次，50ms 间隔）降低碰巧概率。
+
+**状态（2026-12-06 已修复）**：采用 B 的变体。sidecar 以 `--port 0` 启动，壳用 `GetExtendedTcpTable(TCP_TABLE_OWNER_PID_LISTENER)` 按子进程 PID 枚举监听端口，并对每个端口做带 `X-Secret-Key` 的 `GET /ready`，只接受 200；启动与重启不再预分配端口。覆盖测试：`platform::tests::parses_listening_ports_by_owning_pid`、`finds_this_process_listening_ports`、`goose::tests::discovery_fails_fast_when_child_exits`。
+
+#### P0-3 Tauri 窗口 CSP 为 `null`，且 token 经 `invoke` 直接下发到前端，再拼进 `ws://` URL
+`apps/desktop/src-tauri/tauri.conf.json:15-17`、`src/bootstrap.rs:10-18`、`ui/src/acp/connection.ts`
+
+CSP `null` 意味着 WebView 内任意被注入的脚本都能 `fetch` 任意地址并把 token 外发；token 走明文 WS 查询串会进入日志/代理。ACP token 等价于“全部工具执行权限”。
+
+**方案**
+1. `"csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:*"`；
+2. token 不进 URL：JS 端通过 `Authorization: Bearer` 不可用于 WS，因此改为**建连后第一帧发送 token**（`{"type":"auth","token":...}`），或使用 `Sec-WebSocket-Protocol` 子协议携带；服务端首帧未认证即关闭连接；
+3. 前端不要长期持有 token：由 Tauri 端提供一个 `acp_bootstrap()` 命令返回**一次性票据**，使用后失效。
+
+#### P0-4 工作区写类操作 TOCTOU：父目录为 junction/符号链接时可以写出工作区
+`apps/desktop/src-tauri/src/workspace.rs:245-251, 308-331, 356-361`
+
+`resolve_for_write` 只对父目录 `canonicalize`，随后 `parent.join(file_name)` 再 `fs::write`；检查与写入之间还有窗口。工作区内容本身（克隆来的仓库）不可信，攻击者可在仓库内放 `mklink /J` 或 symlink，让 write/rename/delete 作用于 `%USERPROFILE%\.ssh` 等位置。
+
+**方案**
+- 打开父目录 → 以 `FILE_FLAG_OPEN_REPARSE_POINT` 打开目标（不存在则 `CREATE_NEW`）→ `GetFinalPathNameByHandleW` 得到真实路径 → 校验仍是工作区前缀 → **在同一个句柄上写**；
+- 删除/重命名同样先以句柄打开目标父目录，校验 `FILE_ATTRIBUTE_REPARSE_POINT` 并拒绝；
+- 加一组 Windows 集成测试：junction / symlink / 大小写不敏感路径 / `..` / UNC。
+
+**状态（2026-12-06 已加固）**：新增 `platform::open_dir_guard`：写入/创建/重命名/删除前以 `CreateFileW(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)` 打开父目录，**省略 `FILE_SHARE_DELETE`** 钉住目录，拒绝 reparse-point 父目录，并用 `GetFinalPathNameByHandleW` 再校验真实路径仍在工作区内；文件写入改为在同一 `FILE_FLAG_OPEN_REPARSE_POINT` 句柄上截断+写入。`resolve_for_write`/`recheck_parent` 保留为第一道防线。覆盖测试：`refuses_to_write_through_a_symlink`、`refuses_to_write_through_a_junction`。重命名/删除仍为路径 API，但父目录在调用期间不可被替换；句柄相对重命名（`NtSetInformationFile`）未实现。
+
+#### P0-5 会话切换竞态与 `closedSignal` 永久挂起（前端卡在「正在生成」）
+`ui/src/state/store.ts:934-985`、`1048-1064`、`407-432`
+
+```ts
+async openSession(id) {
+  set({ currentId: id, items: [] });
+  const conn = await ensureConnection();      // await 期间用户可能切到别的会话
+  const loaded = await conn.loadSession(id);  // 迟到结果直接覆盖新会话的 modes/items/错误
+}
+const response = await Promise.race([conn.prompt(...), closedSignal ?? Promise.resolve()]);
+```
+
+`closedSignal` 是一个只有 `onClosed` 时才 reject 的 Promise；若 socket 假死或 `onClosed` 回调丢失，`race` 永不 settle，`status` 永久 `streaming`，UI 无法恢复（只能重开窗口）。此外 `init()` 无重入锁，React StrictMode 下会重复 `initialize()` + 重复 `loadSession`。
+
+**方案**
+1. 引入 `sessionEpoch`：`openSession` 开头 `const epoch = ++sessionEpoch`，每个 `await` 后 `if (epoch !== sessionEpoch) return;`；`catch` 同样先判活；
+2. `send/regenerate` 用 `AbortController` + 总超时（与后端 `timeoutSeconds` 对齐），`Promise.race([prompt, closed, timeout])`，`finally` 中只在 `epoch` 未变时写 `status`；
+3. `init()` 单飞：`initPromise ??= doInit().finally(() => initPromise = null)`；
+4. 在 `switching.test.ts` 中补 A→B 快速切换 + 延迟注入 + 断线三类用例。
+
+### P1 — 高影响的功能/安全缺陷
+
+| # | 位置 | 问题 | 方案 |
+|---|---|---|---|
+| P1-1 | `bootstrap.rs:39`、`main.rs:138-140, 199-212` | 单实例 `CreateMutexW` 失败直接 `return true`（`platform.rs:48-50`）→ 多实例互杀；`main.rs:138` 提前 return 跳过 stale sidecar 清理；`restart_backend` 无单飞，并发可留孤儿 sidecar；`setup` 错误 `.expect()` 在 release 下无控制台、静默崩溃 | 单实例失败改为聚焦已有窗口并退出（不 spawn）；所有 `expect` 换成 `?` + 写日志到 `%LOCALAPPDATA%\Zoder\zoder.log`；`restart_backend` 用 `tokio::sync::Mutex` 串行化；spawn 前持久化 pid 文件，退出时兜底 `taskkill /T` |
+| P1-2 | `secrets.rs:26-36, 80-85`+`goose.rs:205-207` | 迁移旧凭据 `get_password().ok()?` 把读失败当不存在、`let _ = set_password` 吞错；6 个供应商 Key 全部注入 sidecar 环境，AI 调用的任何 shell 子进程都能读到 | 读失败时区分错误并提示用户手工确认后再迁移；sidecar 只注入**当前 provider** 的 key（前端切换 provider 时通过 ACP 请求更新），或改为请求时注入；迁移成功后删除旧 entry |
+| P1-3 | `pairing.rs:216, 292-297, 396-419, 516-519` | `TcpListener::bind("0.0.0.0:0")` 暴露全部网卡（公网网卡也可能被扫到）；token 明文在 URL；`/pair` 不校验 Origin、无限速；缺 Origin 时 `origin_allowed` 返回 `true`；每连接起 1~3 线程，未鉴权连接可堆积 | 默认绑 `0.0.0.0` 前先列出用户选中的网卡；`origin_allowed` 缺 Origin 返回 `false`（只放行同源/`http://127.0.0.1`）；token 常量时间比较 + 5 次失败后指数退避；限制并发未鉴权连接（Semaphore(16)）；HTTP 解析改用 `httparse` |
+| P1-4 | `workspace_watch.rs:44, 144-146, 267-271` | 150ms 合并无计数上限，一次 `npm install` 会触发海量 `on_change`；`let (flag, _handle)` 丢弃句柄；非 Windows 空实现却返回 `Ok` | 改为时间窗 + 上限（如 500ms 或 200 事件取先到者），并把变更路径集合批量化传给前端（前端再做增量刷新）；保存句柄，释放时 `join`；非 Windows 返回 `Err("unsupported")` |
+| P1-5 | `provider_models.rs:165, 283-284` | `fs::write` 非原子（truncate 后崩溃 = 配置全丢）；`delete_model_provider` 中 `?` 先于 `clear_key`，删除失败反而残留密钥 | 复用 P0-1 的原子写工具函数；先 `clear_key`（或 `clear_key` 失败也只记日志）再删文件 |
+| P1-6 | `session_db.rs:87-135` | 整个 `sessions.db` 读入内存；`actual_pages = len / page_size` 向下取整丢残页；`backup-auto-{秒}` 同秒互相覆盖 | 流式/`memmap` 读取；残留页单独备份而非丢弃；备份名加毫秒 + 随机后缀，并保留策略（保留最近 5 份） |
+| P1-7 | `tauri.conf.json:25-36`、`capabilities/default.json:6` | 无 NSIS 代码签名、无 updater 公钥；`capabilities` 只授 `core:default`，`window-state` / `notification` 插件权限未声明 | 增加 `bundle.windows.certificateThumbprint` / `signCommand` 与 `plugins.updater.pubkey`；`permissions` 增加 `"window-state:default"`、`"notification:default"`（上线前用未签名构建验证一次，确认当前窗口状态恢复实际可用） |
+| P1-8 | `components/MarkdownMessage.tsx:71-80` | `<a href={href}>` 直接透传链接；`renderer` 默认不放行 `href` 中的 `javascript:`，但未显式限制，`target=_blank` 在新窗口场景下依赖 WebView 默认行为 | 显式为 `href` 做白名单：`/^(https?:|mailto:|#|\/)/i`，其余渲染为纯文本；对外链统一 `rel="noreferrer noopener"` |
+| P1-9 | `ui/src/state/store.ts:374-389, 433-447, 1127-1151` | ACP 帧 `notification.update`、`request.options` 未判空即可解引用 → 一帧异常就打断整个 handler；`answerPermission` 不校验 `optionId` 是否存在 | 帧入口做结构校验并丢弃非法帧（记录一次日志）；`answerPermission` 校验失败时回 `{outcome:"cancelled"}` |
+| P1-10 | `composer` 发送路径：`markdown` 之外，`ChatPane` 未 `memo`，`transcript.ts:168-212` 每帧 `[...items.slice()]` | 长会话流式时 O(n²) 字符串拼接 + 全量重渲染，主线程卡顿、内存不回收 | `appendText` 改为在尾部 item 上追加 `chunks: string[]`，渲染时 `join`；`ToolCallCard`/`MessageBubble` 用 `React.memo` 并按 item id 订阅；`toolCallId → index` 用 Map |
+
+**P1-3 状态（2026-12-06 部分修复）**：新增 64 并发连接上限（避免未鉴权线程堆积）、`/pair` 连续 5 次失败后的指数退避（1→32 秒，封顶 60 秒内实际值）、配对 token 常量时间比较、缺失 `Origin` 直接拒绝。仍保留 `0.0.0.0` 绑定（LAN 配对所需）与配对链接查询串携带 token。
+
+### P2 — 中低优先级 / 工程质量
+
+| # | 位置 | 问题 | 方案 |
+|---|---|---|---|
+| P2-1 | `state/store.ts:263, 544, 929, 1200`；`App.tsx:358, 398, 450`；`SettingsDialog.tsx:205, 241`；`WorkspaceTree.tsx:171`；`PairingSettings.tsx:37` | 10 处空 `catch`/`.catch(() => {})`，失败对用户完全不可见（斜杠命令列表、扩展列表静默为空） | 统一 `logError(scope, err)` 写 `console.error` + 结构化日志；列表类失败时设置 `notice` 并保留上一次结果 |
+| P2-2 | `ui/src/i18n.ts` | 缺 4 个英文 key：`刷新`、`刷新扩展`、`显示思考过程`、`子配方名称`（`ExtensionSettings.tsx:497-498`、`ChatSettings.tsx:149,151`、`RecipeSettings.tsx:823,942`），英文界面下显示中文 | 补齐；并在 `i18n.test.ts` 加一条“源码中 `t("…")` 字面量 ⊆ 字典 key”的静态检查（用 `fs.readFileSync` 扫描 `src/**`，避免只能靠人工） |
+| P2-3 | `ui/src/acp/stream.ts:13-38`、`connection.ts:500` | 每次重连都新建 socket，但从未 `removeEventListener`，`close()` 不置空；`closed` 之后 `controller.enqueue` 会抛 `Invalid state` | `close()` 中移除监听并置空；`message` 回调首行 `if (closed) return;` |
+| P2-4 | `acp/transcript.ts:36`、`store.ts:1032, 421` | 模块级 `counter` 与 `Date.now()` 混用作 React key | 统一 `nextId(kind)` 用 `crypto.randomUUID()` 短前缀 |
+| P2-5 | `acp/turnDiff.ts:3-24` | 没有 `user_message_chunk` 回放时，`turnStart` 返回 0，整段历史 diff 被当作“本轮”；`oldText` 后写覆盖先写 | 用 `_meta.turnIndex` 或 `user_message_chunk` 之外的分隔事件；`oldText: existing?.oldText ?? diff.oldText` |
+| P2-6 | `workspace.ts:52-68` | `loadLastSessions` 未校验值类型，被改写的 localStorage 可让 `openSession(123)` | 过滤 `typeof v === "string"`；`openSession` 入口做类型守卫 |
+| P2-7 | `scripts/run-provider-matrix.ps1:80-95` | 覆盖 `$env:APPDATA`、`GOOSE_*`、API Key 后 **不恢复**，脚本跑完当前 shell 的后续进程都指向隔离目录；无超时；每轮都复用会被模型改坏的 `eval-tasks` | 进循环前快照并 `finally` 恢复全部被改的环境变量；`& $Goose run` 改为 `Start-Process -Wait` + `Wait-Process -Timeout 300`；任务目录每次 `Copy-Item` 到带时间戳子目录 |
+| P2-8 | `scripts/recover-sessions-db.py:63-70, 127-135` | `--apply` 先删原库再 `copy2`（中途失败=数据丢失）；`--quarantine` 实为删除 | 同目录写 `new.db` 后 `os.replace`；隔离改为 `rename` 到 `recovery-<stamp>/`；默认路径操作前要求 `--yes` |
+| P2-9 | `scripts/build-goose.ps1:59-63` | `Move-Item -Force` 非原子替换 sidecar；失败留 `.tmp`；路径含 `[` `]` 时会被当通配符 | `[IO.File]::Replace` 或 `MoveFileEx`；全程 `-LiteralPath`；`try/finally` 清理临时文件；失败时打印“已应用补丁 1..N” |
+| P2-10 | `scripts/test-goose-patches.ps1:17-72` | 17 个定向 `cargo test`，无 `cargo check -p goose`，未覆盖 0010/0011/0012/0013/0029/0030 | 首行加 `cargo check -p goose --features acp-http,...`；补 `--lib -- hooks::` 全量；结尾检查 `git status --porcelain` 为空 |
+| P2-11 | `.build/goose/crates/goose/src/hooks/mod.rs` | 工作区比补丁重放**少 75 行**（缺 0030 的 `executes_enabled_claude_plugin_hooks` 测试） | 用 `git checkout -- crates/goose/src/hooks/mod.rs` 恢复，或在 0030 补丁中删掉该测试并同步 README；随后重跑重放比对 |
+| P2-12 | 仓库根 | 无 `.github/workflows`；`main` 领先 `origin/main` 2 个提交未推送；`feat/command-policy` 已是 `main` 祖先；`.worktrees/minimax-provider` 为空壳 worktree；`patches/goose/.gitkeep` 冗余 | 推送 2 个提交；`git branch -d feat/command-policy`；`git worktree remove .worktrees/minimax-provider`；删 `.gitkeep`；新增 CI：前端 `tsc -b` + `vitest run`，Rust `cargo clippy --all-targets -D warnings` + `cargo test`，补丁重放比对（脚本见下） |
+| P2-13 | `platform.rs:207-256`、`Cargo.toml:20` | 仅 Windows 实现（`keyring windows-native`、`windows-subsystem`），非 Windows 下静默降级 | 若只支持 Windows，在 `main` 入口 `#[cfg(not(windows))] compile_error!`；否则给 keyring 加 `cfg` 并实现 fallback |
+
+---
+
+## 3. 建议新增的“补丁重放一致性”守卫
+
+本次审计的机器验证流程可固化为脚本（`scripts/check-patches.ps1`），放进 CI：
+
+```powershell
+$Tag = 'v1.61.1'
+$Replay = Join-Path $env:TEMP "zoder-replay-$([guid]::NewGuid())"
+New-Item -ItemType Directory $Replay | Out-Null
+& (Join-Path $env:SystemRoot 'System32\tar.exe') -xf (git archive --format=tar $Tag -o (Join-Path $env:TEMP 'goose.tar')) -C $Replay
+# 依次 git apply 每个补丁，然后逐文件 SHA256 对比 $Replay 与 .build/goose
+# 任何差异 → exit 1
+```
+
+要点：`git archive | tar` 管道在 Windows PowerShell 下会因编码截断，务必先落盘再解压；不要直接 `git apply` 到 `<clone>.git` 的 worktree 之外（会污染索引），用独立的 `git --git-dir ... --work-tree ... apply`。
+
+---
+
+## 4. 修复顺序建议
+
+1. **P0-1、P0-3、P0-4**（数据/安全，改动集中在 Rust 壳，互不冲突）→ 先修；
+2. **P0-5 + P1-9**（前端 store 竞态，同一文件，需一起改并补测试）；
+3. **P0-2 + P1-1**（sidecar 生命周期与端口，同一模块 `goose.rs`/`bootstrap.rs`）；
+4. **P1-3、P1-4、P1-5、P1-6**（pairing / watch / provider / session_db，可并行）；
+5. **P1-7、P2-9、P2-10、P2-12**（发布与 CI，配合签名证书申请周期提前启动）；
+6. P2 其余按模块随手清理（i18n、空 catch、脚本环境恢复最便宜）。
+
+---
+
+## 5. 本次未能完成的部分
+
+- `tsc -b`、`vitest run`、`cargo clippy`/`cargo test` 均因命令策略拒绝 `npx`/`node`/`powershell` 未执行；建议在 approve 模式下按 `docs/audit/README` 的命令清单跑一遍，确认 §2 中“构建期才暴露”的类别（未使用变量、类型收窄、clippy 警告）。
+- 前端组件层（Composer / SessionList / WorkspaceTree / 设置页）的逐行审查只覆盖了本次在报告中出现的位置（Markdown 链接、空 catch、i18n），其余文件未做系统审查，列为下一轮审计重点。

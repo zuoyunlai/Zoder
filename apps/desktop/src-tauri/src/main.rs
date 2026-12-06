@@ -14,10 +14,7 @@ mod session_db;
 mod workspace;
 mod workspace_watch;
 
-use goose::{
-    allocate_port, generate_token, prepare_goose_home, spawn_goose, GooseState,
-    SIDECAR_READY_TIMEOUT,
-};
+use goose::{generate_token, prepare_goose_home, spawn_goose, GooseState, SIDECAR_READY_TIMEOUT};
 use std::sync::Mutex;
 use tauri::Manager;
 
@@ -87,26 +84,16 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     let mut started: Option<(std::process::Child, u16)> = None;
     let mut last_error = String::new();
     for attempt in 0..3 {
-        let port = match allocate_port() {
-            Ok(port) => port,
-            Err(error) => {
-                last_error = error.to_string();
-                break;
-            }
-        };
-        match spawn_goose(&home, port, &token, &keys) {
+        match spawn_goose(&home, &token, &keys) {
             Ok(mut child) => {
                 if let Err(error) = platform::record_sidecar_pid(&pid_file, &child, &goose_bin) {
                     let _ = child.kill();
                     let _ = child.wait();
                     platform::clear_sidecar_pid(&pid_file);
                     last_error = format!("无法记录 Zoder 后端进程：{error}");
-                } else if goose::wait_for_ready_sidecar(
-                    &mut child,
-                    port,
-                    &token,
-                    SIDECAR_READY_TIMEOUT,
-                ) {
+                } else if let Some(port) =
+                    goose::wait_for_discovered_sidecar(&mut child, &token, SIDECAR_READY_TIMEOUT)
+                {
                     started = Some((child, port));
                     break;
                 } else {
@@ -119,7 +106,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
                     let _ = child.kill();
                     let _ = child.wait();
                     platform::clear_sidecar_pid(&pid_file);
-                    last_error = format!("Zoder 后端未在端口 {port} 上就绪{status}");
+                    last_error = format!("Zoder 后端未在启动超时内就绪{status}");
                 }
             }
             Err(error) => {
@@ -228,24 +215,23 @@ fn main() {
         }
     };
     app.run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                if let Some(state) = app.try_state::<GooseState>() {
-                    state
-                        .exiting
-                        .store(true, std::sync::atomic::Ordering::SeqCst);
-                    if let Some(mut child) =
-                        state.child.lock().ok().and_then(|mut guard| guard.take())
-                    {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                    }
-                    // A restart may have spawned a replacement that is not in
-                    // `child` yet; its pid file is the only handle to it.
-                    let _ = platform::kill_stale_sidecar(&state.pid_file);
-                    platform::clear_sidecar_pid(&state.pid_file);
-                } else if let Ok(root) = data_root() {
-                    platform::clear_sidecar_pid(&root.join("goose-sidecar.pid"));
+        if let tauri::RunEvent::Exit = event {
+            if let Some(state) = app.try_state::<GooseState>() {
+                state
+                    .exiting
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                if let Some(mut child) = state.child.lock().ok().and_then(|mut guard| guard.take())
+                {
+                    let _ = child.kill();
+                    let _ = child.wait();
                 }
+                // A restart may have spawned a replacement that is not in
+                // `child` yet; its pid file is the only handle to it.
+                let _ = platform::kill_stale_sidecar(&state.pid_file);
+                platform::clear_sidecar_pid(&state.pid_file);
+            } else if let Ok(root) = data_root() {
+                platform::clear_sidecar_pid(&root.join("goose-sidecar.pid"));
             }
-        });
+        }
+    });
 }

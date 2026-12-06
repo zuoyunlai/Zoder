@@ -2,15 +2,26 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream, UdpSocket};
 use std::path::{Component, Path};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::AppHandle;
 
 use crate::goose::GooseState;
+
+const MAX_PAIRING_CONNECTIONS: usize = 64;
+const MAX_FAILED_PAIR_ATTEMPTS: u32 = 5;
+
+struct ConnectionSlot(Arc<AtomicUsize>);
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 pub struct PairingState {
     server: Mutex<Option<PairingServer>>,
@@ -203,6 +214,8 @@ struct Gateway {
     goose_token: String,
     lan_ip: String,
     tokens: Arc<TokenStore>,
+    pair_failures: Arc<AtomicU32>,
+    pair_block_until: Arc<Mutex<Option<Instant>>>,
 }
 
 #[tauri::command]
@@ -234,18 +247,28 @@ pub fn start_pairing(
         goose_token,
         lan_ip: ip.clone(),
         tokens: tokens.clone(),
+        pair_failures: Arc::new(AtomicU32::new(0)),
+        pair_block_until: Arc::new(Mutex::new(None)),
     };
 
     let handle = app.clone();
     let accept_stop = stop.clone();
+    let active = Arc::new(AtomicUsize::new(0));
     thread::spawn(move || {
         while !accept_stop.load(Ordering::SeqCst) {
             match listener.accept() {
                 Ok((stream, _)) => {
+                    if active.fetch_add(1, Ordering::SeqCst) >= MAX_PAIRING_CONNECTIONS {
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        drop(stream);
+                        continue;
+                    }
+                    let slot = ConnectionSlot(active.clone());
                     let _ = stream.set_nonblocking(false);
                     let connection_app = handle.clone();
                     let connection_gateway = gateway.clone();
                     thread::spawn(move || {
+                        let _slot = slot;
                         let _ = handle_connection(stream, &connection_app, &connection_gateway);
                     });
                 }
@@ -339,13 +362,7 @@ fn handle_connection(
         else {
             return write_response(&mut client, 403, "text/plain", b"Forbidden");
         };
-        return proxy_websocket(
-            client,
-            &head,
-            &upstream_target,
-            &client_token,
-            gateway,
-        );
+        return proxy_websocket(client, &head, &upstream_target, &client_token, gateway);
     }
 
     let Some(relative) = safe_asset_path(path) else {
@@ -393,11 +410,53 @@ fn safe_asset_path(path: &str) -> Option<String> {
     Some(relative.to_string())
 }
 
+fn constant_time_eq(left: &str, right: &str) -> bool {
+    let left = left.as_bytes();
+    let right = right.as_bytes();
+    if left.len() != right.len() {
+        return false;
+    }
+    left.iter()
+        .zip(right)
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
+}
+
+fn pair_attempt_allowed(gateway: &Gateway) -> bool {
+    gateway
+        .pair_block_until
+        .lock()
+        .ok()
+        .and_then(|until| *until)
+        .is_none_or(|deadline| Instant::now() >= deadline)
+}
+
+fn record_pair_failure(gateway: &Gateway) {
+    let failures = gateway.pair_failures.fetch_add(1, Ordering::SeqCst) + 1;
+    if failures >= MAX_FAILED_PAIR_ATTEMPTS {
+        let shift = (failures - MAX_FAILED_PAIR_ATTEMPTS).min(5);
+        let delay = Duration::from_secs(1u64 << shift);
+        if let Ok(mut until) = gateway.pair_block_until.lock() {
+            *until = Some(Instant::now() + delay);
+        }
+    }
+}
+
+fn record_pair_success(gateway: &Gateway) {
+    gateway.pair_failures.store(0, Ordering::SeqCst);
+    if let Ok(mut until) = gateway.pair_block_until.lock() {
+        *until = None;
+    }
+}
+
 fn handle_pair_request(
     mut client: TcpStream,
     head: &str,
     gateway: &Gateway,
 ) -> std::io::Result<()> {
+    if !pair_attempt_allowed(gateway) {
+        return write_response(&mut client, 429, "text/plain", b"Too Many Requests");
+    }
     let Ok(body) = read_body(&mut client, head) else {
         return write_response(&mut client, 400, "text/plain", b"Bad Request");
     };
@@ -406,9 +465,11 @@ fn handle_pair_request(
         .get("token")
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default();
-    if provided != gateway.pair_token {
+    if !constant_time_eq(provided, &gateway.pair_token) {
+        record_pair_failure(gateway);
         return write_response(&mut client, 403, "text/plain", b"Forbidden");
     }
+    record_pair_success(gateway);
 
     let label = header_value(head, "user-agent")
         .filter(|value| !value.is_empty())
@@ -438,11 +499,7 @@ fn read_body(stream: &mut TcpStream, head: &str) -> std::io::Result<Vec<u8>> {
     Ok(body)
 }
 
-fn write_json_response(
-    stream: &mut TcpStream,
-    status: u16,
-    body: &[u8],
-) -> std::io::Result<()> {
+fn write_json_response(stream: &mut TcpStream, status: u16, body: &[u8]) -> std::io::Result<()> {
     let head = format!(
         "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
@@ -479,6 +536,7 @@ fn write_response(
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        429 => "Too Many Requests",
         _ => "Error",
     };
     let head = format!(
@@ -505,9 +563,7 @@ fn query_param<'a>(target: &'a str, name: &str) -> Option<&'a str> {
 fn header_value<'a>(head: &'a str, name: &str) -> Option<&'a str> {
     head.lines().find_map(|line| {
         let (key, value) = line.split_once(':')?;
-        key.trim()
-            .eq_ignore_ascii_case(name)
-            .then(|| value.trim())
+        key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
     })
 }
 
@@ -515,7 +571,9 @@ fn header_value<'a>(head: &'a str, name: &str) -> Option<&'a str> {
 /// must not be able to open the paired ACP socket, even with a leaked token.
 fn origin_allowed(head: &str, lan_ip: &str, pair_port: u16) -> bool {
     let Some(origin) = header_value(head, "origin") else {
-        return true;
+        // Browsers always send Origin on WebSocket handshakes. A missing
+        // header means the request did not come from the served pairing page.
+        return false;
     };
     let origin = origin.trim_end_matches('/');
     let allowed = [
@@ -591,10 +649,7 @@ fn proxy_websocket(
         return Ok(());
     }
 
-    let Some(stream_id) = gateway
-        .tokens
-        .add_stream(client_token, client.try_clone()?)
-    else {
+    let Some(stream_id) = gateway.tokens.add_stream(client_token, client.try_clone()?) else {
         let _ = client.shutdown(Shutdown::Both);
         return Ok(());
     };
@@ -648,7 +703,10 @@ mod tests {
     #[test]
     fn ws_target_requires_an_issued_client_token() {
         let tokens = TokenStore::default();
-        assert_eq!(authorize_ws_target("/acp?token=pair", &tokens, "goose"), None);
+        assert_eq!(
+            authorize_ws_target("/acp?token=pair", &tokens, "goose"),
+            None
+        );
         assert_eq!(authorize_ws_target("/acp", &tokens, "goose"), None);
 
         let token = tokens.issue("test");
@@ -694,9 +752,8 @@ mod tests {
 
     #[test]
     fn origin_validation_rejects_foreign_sites() {
-        let request = |origin: &str| {
-            format!("GET /acp?token=pair HTTP/1.1\r\nOrigin: {origin}\r\n")
-        };
+        let request =
+            |origin: &str| format!("GET /acp?token=pair HTTP/1.1\r\nOrigin: {origin}\r\n");
 
         assert!(origin_allowed(
             &request("http://192.168.0.5:51789"),
@@ -718,11 +775,20 @@ mod tests {
             "192.168.0.5",
             51789
         ));
-        assert!(origin_allowed(
+        assert!(!origin_allowed(
             "GET /acp?token=pair HTTP/1.1\r\n",
             "192.168.0.5",
             51789
         ));
+    }
+
+    #[test]
+    fn constant_time_comparison_matches_string_equality() {
+        assert!(constant_time_eq("abc", "abc"));
+        assert!(!constant_time_eq("abc", "abd"));
+        assert!(!constant_time_eq("abc", "ab"));
+        assert!(!constant_time_eq("", "x"));
+        assert!(constant_time_eq("", ""));
     }
 
     #[test]
@@ -733,7 +799,10 @@ mod tests {
     #[test]
     fn rejects_asset_paths_that_escape_the_bundle() {
         assert_eq!(safe_asset_path("/"), Some("index.html".to_string()));
-        assert_eq!(safe_asset_path("/assets/app.js"), Some("assets/app.js".to_string()));
+        assert_eq!(
+            safe_asset_path("/assets/app.js"),
+            Some("assets/app.js".to_string())
+        );
         assert_eq!(safe_asset_path("/../main.rs"), None);
         assert_eq!(safe_asset_path("/assets/../main.rs"), None);
         assert_eq!(safe_asset_path(r"/..\main.rs"), None);

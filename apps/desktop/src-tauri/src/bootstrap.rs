@@ -69,7 +69,7 @@ pub async fn restart_backend(state: State<'_, GooseState>) -> Result<(), String>
     fn abort_restart(state: &GooseState, child: &mut std::process::Child) -> Result<(), String> {
         let _ = child.kill();
         let _ = child.wait();
-        let _ = crate::platform::clear_sidecar_pid(&state.pid_file);
+        crate::platform::clear_sidecar_pid(&state.pid_file);
         Err("应用正在退出".to_string())
     }
 
@@ -100,21 +100,13 @@ pub async fn restart_backend(state: State<'_, GooseState>) -> Result<(), String>
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_millis(300 * attempt));
         }
-        let port = match crate::goose::allocate_port() {
-            Ok(port) => port,
+        let mut child = match crate::goose::spawn_goose(&state.home, &state.token, &keys) {
+            Ok(child) => child,
             Err(error) => {
-                last_error = format!("无法分配端口：{error}");
-                break;
+                last_error = format!("无法启动 Zoder 后端：{error}");
+                continue;
             }
         };
-        let mut child =
-            match crate::goose::spawn_goose(&state.home, port, &state.token, &keys) {
-                Ok(child) => child,
-                Err(error) => {
-                    last_error = format!("无法启动 Zoder 后端：{error}");
-                    continue;
-                }
-            };
         if let Err(error) = crate::platform::record_sidecar_pid(&state.pid_file, &child, &goose_bin)
         {
             let _ = child.kill();
@@ -126,24 +118,21 @@ pub async fn restart_backend(state: State<'_, GooseState>) -> Result<(), String>
         if aborting(&state) {
             return abort_restart(&state, &mut child);
         }
-        if !crate::goose::wait_for_ready_sidecar(
+        let Some(port) = crate::goose::wait_for_discovered_sidecar(
             &mut child,
-            port,
             &state.token,
             crate::goose::SIDECAR_READY_TIMEOUT,
-        ) {
+        ) else {
             let _ = child.kill();
             let _ = child.wait();
             crate::platform::clear_sidecar_pid(&state.pid_file);
-            last_error = format!("Zoder 后端未在端口 {port} 上就绪");
+            last_error = "Zoder 后端未在启动超时内就绪".to_string();
             continue;
-        }
+        };
         if aborting(&state) {
             return abort_restart(&state, &mut child);
         }
-        state
-            .port
-            .store(port, std::sync::atomic::Ordering::SeqCst);
+        state.port.store(port, std::sync::atomic::Ordering::SeqCst);
 
         let job = crate::platform::keep_sidecar_alive_with_app(&child);
         let old_job = {

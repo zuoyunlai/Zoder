@@ -22,7 +22,19 @@ mod windows {
     use std::path::{Path, PathBuf};
     use std::process::Child;
 
-    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, INVALID_HANDLE_VALUE,
+    };
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, TCP_TABLE_OWNER_PID_LISTENER,
+    };
+    use windows_sys::Win32::Networking::WinSock::AF_INET;
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FileAttributeTagInfo, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        OPEN_EXISTING,
+    };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
         SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -40,6 +52,140 @@ mod windows {
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// Parses a `MIB_TCPTABLE_OWNER_PID` image as returned for IPv4 listeners.
+    /// `dwLocalPort` is stored network-byte-order in its low 16 bits.
+    pub(super) fn listening_ports_from_table(bytes: &[u8], pid: u32) -> Vec<u16> {
+        let Some(count) = bytes.get(..4) else {
+            return Vec::new();
+        };
+        let count = u32::from_ne_bytes(count.try_into().unwrap()) as usize;
+        let row_size = std::mem::size_of::<u32>() * 6;
+        if bytes.len() < 4 + count * row_size {
+            return Vec::new();
+        }
+        let mut ports = Vec::new();
+        for index in 0..count {
+            let row = &bytes[4 + index * row_size..4 + (index + 1) * row_size];
+            let local_port = u32::from_ne_bytes(row[8..12].try_into().unwrap());
+            let owning_pid = u32::from_ne_bytes(row[20..24].try_into().unwrap());
+            if owning_pid == pid {
+                let port = u16::from_be((local_port & 0xffff) as u16);
+                if !ports.contains(&port) {
+                    ports.push(port);
+                }
+            }
+        }
+        ports
+    }
+
+    pub fn find_listening_ports(pid: u32) -> Vec<u16> {
+        let mut size = 0u32;
+        unsafe {
+            GetExtendedTcpTable(
+                std::ptr::null_mut(),
+                &mut size,
+                0,
+                AF_INET as u32,
+                TCP_TABLE_OWNER_PID_LISTENER,
+                0,
+            );
+        }
+        if size == 0 {
+            return Vec::new();
+        }
+        let mut buffer: Vec<u32> = vec![0; (size as usize).div_ceil(4)];
+        let status = unsafe {
+            GetExtendedTcpTable(
+                buffer.as_mut_ptr().cast(),
+                &mut size,
+                0,
+                AF_INET as u32,
+                TCP_TABLE_OWNER_PID_LISTENER,
+                0,
+            )
+        };
+        if status != 0 {
+            return Vec::new();
+        }
+        let used = (size as usize).min(buffer.len() * 4);
+        let bytes = unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast(), used) };
+        listening_ports_from_table(bytes, pid)
+    }
+
+    fn within_root(path: &Path, root: &Path) -> bool {
+        let path = path.to_string_lossy().to_lowercase();
+        let root = root
+            .to_string_lossy()
+            .trim_end_matches(['\\', '/'])
+            .to_lowercase();
+        path == root || path.starts_with(&format!("{root}\\"))
+    }
+
+    /// Pins a directory for the duration of a write. The handle deliberately
+    /// omits `FILE_SHARE_DELETE`, so another process cannot swap the directory
+    /// for a junction/symlink between the workspace check and the write.
+    pub struct DirGuard(HANDLE);
+
+    impl Drop for DirGuard {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    pub fn open_dir_guard(path: &Path, root: &Path) -> io::Result<DirGuard> {
+        let path = wide(path.to_string_lossy().as_ref());
+        let handle = unsafe {
+            CreateFileW(
+                path.as_ptr(),
+                FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let guard = DirGuard(handle);
+
+        let mut info: FILE_ATTRIBUTE_TAG_INFO = unsafe { zeroed() };
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                handle,
+                FileAttributeTagInfo,
+                &mut info as *mut _ as *mut c_void,
+                std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "父目录是符号链接或 junction",
+            ));
+        }
+
+        let mut buffer = [0u16; 32768];
+        let length = unsafe {
+            GetFinalPathNameByHandleW(handle, buffer.as_mut_ptr(), buffer.len() as u32, 0)
+        };
+        if length == 0 || length as usize >= buffer.len() {
+            return Err(io::Error::last_os_error());
+        }
+        let actual = PathBuf::from(String::from_utf16_lossy(&buffer[..length as usize]));
+        if !within_root(&actual, root) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "路径必须位于工作区内",
+            ));
+        }
+        Ok(guard)
     }
 
     pub fn ensure_single_instance() -> bool {
@@ -204,6 +350,16 @@ mod fallback {
         true
     }
 
+    pub fn find_listening_ports(_pid: u32) -> Vec<u16> {
+        Vec::new()
+    }
+
+    pub struct DirGuard;
+
+    pub fn open_dir_guard(_path: &Path, _root: &Path) -> io::Result<DirGuard> {
+        Ok(DirGuard)
+    }
+
     pub fn show_error_dialog(title: &str, message: &str) {
         eprintln!("{title}: {message}");
     }
@@ -264,7 +420,10 @@ mod tests {
         use std::path::Path;
 
         let expected = PathBuf::from(r"C:\Tools\zoder-engine.exe");
-        assert!(windows::image_matches(r"C:\TOOLS\ZODER-ENGINE.EXE", &expected));
+        assert!(windows::image_matches(
+            r"C:\TOOLS\ZODER-ENGINE.EXE",
+            &expected
+        ));
         assert!(!windows::image_matches(
             r"D:\Other\zoder-engine.exe",
             &expected
@@ -277,6 +436,47 @@ mod tests {
             r"C:\Tools\other.exe",
             Path::new("goose")
         ));
+    }
+
+    #[cfg(windows)]
+    fn table_bytes(rows: &[(u32, u16)]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&(rows.len() as u32).to_ne_bytes());
+        for &(pid, port) in rows {
+            bytes.extend_from_slice(&2u32.to_ne_bytes());
+            bytes.extend_from_slice(&0u32.to_ne_bytes());
+            bytes.extend_from_slice(&(port.swap_bytes() as u32).to_ne_bytes());
+            bytes.extend_from_slice(&0u32.to_ne_bytes());
+            bytes.extend_from_slice(&0u32.to_ne_bytes());
+            bytes.extend_from_slice(&pid.to_ne_bytes());
+        }
+        bytes
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn parses_listening_ports_by_owning_pid() {
+        let bytes = table_bytes(&[(10, 5000), (42, 8080), (42, 5000)]);
+
+        assert_eq!(
+            windows::listening_ports_from_table(&bytes, 42),
+            vec![8080, 5000]
+        );
+        assert_eq!(windows::listening_ports_from_table(&bytes, 10), vec![5000]);
+        assert!(windows::listening_ports_from_table(&bytes, 99).is_empty());
+        assert!(windows::listening_ports_from_table(&[], 42).is_empty());
+        let mut truncated = bytes;
+        truncated.truncate(20);
+        assert!(windows::listening_ports_from_table(&truncated, 42).is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn finds_this_process_listening_ports() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        assert!(find_listening_ports(std::process::id()).contains(&port));
     }
 
     #[cfg(windows)]

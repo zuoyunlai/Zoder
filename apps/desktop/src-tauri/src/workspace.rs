@@ -95,7 +95,10 @@ fn keep_walk_entry(entry: &WalkEntry) -> bool {
         return true;
     }
     let name = entry.file_name().to_string_lossy();
-    if entry.file_type().is_some_and(|file_type| file_type.is_dir()) {
+    if entry
+        .file_type()
+        .is_some_and(|file_type| file_type.is_dir())
+    {
         !IGNORED_DIRS.contains(&name.as_ref())
     } else {
         !IGNORED_FILES.contains(&name.as_ref())
@@ -185,12 +188,7 @@ pub fn read_text_file(root: &Path, relative: &str) -> io::Result<String> {
 }
 
 fn image_mime(path: &Path) -> Option<&'static str> {
-    match path
-        .extension()?
-        .to_string_lossy()
-        .to_lowercase()
-        .as_str()
-    {
+    match path.extension()?.to_string_lossy().to_lowercase().as_str() {
         "png" => Some("image/png"),
         "jpg" | "jpeg" => Some("image/jpeg"),
         "gif" => Some("image/gif"),
@@ -208,9 +206,8 @@ fn read_image_data(root: &Path, relative: &str) -> io::Result<String> {
     if !metadata.is_file() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "目标不是文件"));
     }
-    let mime = image_mime(&path).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "不支持的图片格式")
-    })?;
+    let mime = image_mime(&path)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "不支持的图片格式"))?;
     if metadata.len() > MAX_IMAGE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -420,7 +417,13 @@ fn search_contents(
     Ok(matches)
 }
 
-fn write_text_file(root: &Path, relative: &str, content: &str) -> io::Result<()> {    let path = resolve_for_write(root, relative)?;
+fn write_text_file(root: &Path, relative: &str, content: &str) -> io::Result<()> {
+    let path = resolve_for_write(root, relative)?;
+    let root = root.canonicalize()?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "路径为空"))?;
+    let _guard = crate::platform::open_dir_guard(parent, &root)?;
     // `fs::write` follows a symlink in the final component, which could
     // redirect the write outside the workspace.
     if std::fs::symlink_metadata(&path)
@@ -436,21 +439,50 @@ fn write_text_file(root: &Path, relative: &str, content: &str) -> io::Result<()>
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "目标是目录"));
     }
     if content.len() as u64 > MAX_WRITE_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "内容超过 8 MB"));
+    }
+    recheck_parent(&root, &path)?;
+    write_contents(&path, content)
+}
+
+#[cfg(windows)]
+fn write_contents(path: &Path, content: &str) -> io::Result<()> {
+    use std::io::Write;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    if file.metadata()?.file_type().is_symlink() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "内容超过 8 MB",
+            "目标是符号链接",
         ));
     }
-    recheck_parent(root, &path)?;
+    file.set_len(0)?;
+    file.write_all(content.as_bytes())
+}
+
+#[cfg(not(windows))]
+fn write_contents(path: &Path, content: &str) -> io::Result<()> {
     std::fs::write(path, content)
 }
 
 fn create_entry(root: &Path, relative: &str, is_dir: bool) -> io::Result<PathBuf> {
     let path = resolve_for_write(root, relative)?;
+    let root = root.canonicalize()?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "路径为空"))?;
+    let _guard = crate::platform::open_dir_guard(parent, &root)?;
     if path.exists() {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, "目标已存在"));
     }
-    recheck_parent(root, &path)?;
+    recheck_parent(&root, &path)?;
     if is_dir {
         std::fs::create_dir(&path)?;
     } else {
@@ -471,7 +503,16 @@ fn rename_entry(root: &Path, from: &str, to: &str) -> io::Result<PathBuf> {
     }
     let source = resolve_within(root, from)?;
     let target = resolve_for_write(root, to)?;
-    recheck_parent(root, &target)?;
+    let root = root.canonicalize()?;
+    let source_parent = source
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "不能重命名工作区根目录"))?;
+    let target_parent = target
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "路径为空"))?;
+    let _source_guard = crate::platform::open_dir_guard(source_parent, &root)?;
+    let _target_guard = crate::platform::open_dir_guard(target_parent, &root)?;
+    recheck_parent(&root, &target)?;
     if target.exists() {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, "目标已存在"));
     }
@@ -487,7 +528,12 @@ fn delete_entry(root: &Path, relative: &str) -> io::Result<()> {
         ));
     }
     let target = resolve_within(root, relative)?;
-    recheck_parent(root, &target)?;
+    let root = root.canonicalize()?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "路径为空"))?;
+    let _guard = crate::platform::open_dir_guard(parent, &root)?;
+    recheck_parent(&root, &target)?;
     if std::fs::symlink_metadata(&target)?.is_dir() {
         std::fs::remove_dir_all(target)
     } else {
@@ -542,10 +588,7 @@ pub fn read_workspace_image(workspace: String, relative: String) -> Result<Strin
 }
 
 #[tauri::command]
-pub fn search_workspace_files(
-    workspace: String,
-    query: String,
-) -> Result<Vec<String>, String> {
+pub fn search_workspace_files(workspace: String, query: String) -> Result<Vec<String>, String> {
     search_files(Path::new(&workspace), &query).map_err(|error| error.to_string())
 }
 
@@ -626,10 +669,7 @@ mod tests {
     fn creates_a_new_file() {
         let root = temp_workspace();
         write_text_file(&root, "new.txt", "created").unwrap();
-        assert_eq!(
-            fs::read_to_string(root.join("new.txt")).unwrap(),
-            "created"
-        );
+        assert_eq!(fs::read_to_string(root.join("new.txt")).unwrap(), "created");
         fs::remove_dir_all(root).ok();
     }
 
@@ -674,7 +714,9 @@ mod tests {
         let exact = search_contents(&root, "needLe", 10, true).unwrap();
         assert_eq!(exact.len(), 1);
         assert_eq!(exact[0].line, 2);
-        assert!(search_contents(&root, "needle", 10, true).unwrap().is_empty());
+        assert!(search_contents(&root, "needle", 10, true)
+            .unwrap()
+            .is_empty());
 
         fs::remove_dir_all(root).ok();
     }
@@ -797,9 +839,10 @@ mod tests {
         fs::write(root.join("findme.log"), "x").unwrap();
         fs::write(root.join("findme.txt"), "x").unwrap();
 
-        assert_eq!(search_files(&root, "findme").unwrap(), vec![
-            "findme.txt".to_string()
-        ]);
+        assert_eq!(
+            search_files(&root, "findme").unwrap(),
+            vec!["findme.txt".to_string()]
+        );
 
         fs::remove_dir_all(root).ok();
     }
@@ -831,6 +874,45 @@ mod tests {
 
         fs::remove_file(&outside).ok();
         fs::remove_dir_all(root).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn refuses_to_write_through_a_junction() {
+        let root = temp_workspace();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let outside = std::env::temp_dir().join(format!(
+            "zoder-junction-outside-{}-{stamp}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&outside).unwrap();
+        let junction = root.join("jump");
+        let created = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&outside)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !created {
+            fs::remove_dir_all(&outside).ok();
+            fs::remove_dir_all(&root).ok();
+            return;
+        }
+
+        assert!(write_text_file(&root, "jump/evil.txt", "hacked").is_err());
+        assert!(!outside.join("evil.txt").exists());
+        let canonical = root.canonicalize().unwrap();
+        assert!(crate::platform::open_dir_guard(&junction, &canonical).is_err());
+
+        fs::remove_dir(&junction).ok();
+        fs::remove_dir_all(&outside).ok();
+        fs::remove_dir_all(&root).ok();
     }
 
     #[test]
@@ -869,7 +951,9 @@ mod tests {
 
         let all = search_entries(&root, "src", 10).unwrap();
         assert!(all.iter().any(|entry| entry.is_dir && entry.path == "src"));
-        assert!(all.iter().any(|entry| !entry.is_dir && entry.path == "src/main.rs"));
+        assert!(all
+            .iter()
+            .any(|entry| !entry.is_dir && entry.path == "src/main.rs"));
 
         let filtered = search_entries(&root, "button", 10).unwrap();
         assert_eq!(filtered.len(), 1);
@@ -974,7 +1058,6 @@ mod tests {
     }
 }
 
-
 #[tauri::command]
 pub fn create_workspace_entry(
     workspace: String,
@@ -1070,8 +1153,8 @@ fn valid_branch_name(branch: &str) -> bool {
 #[tauri::command]
 pub fn workspace_git_branches(workspace: String) -> Result<GitBranches, String> {
     let root = Path::new(&workspace);
-    let current = run_git(root, &["rev-parse", "--abbrev-ref", "HEAD"])
-        .map_err(|error| error.to_string())?;
+    let current =
+        run_git(root, &["rev-parse", "--abbrev-ref", "HEAD"]).map_err(|error| error.to_string())?;
     let list = run_git(
         root,
         &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
@@ -1101,12 +1184,9 @@ fn parse_worktrees(output: &str) -> Vec<String> {
 
 #[tauri::command]
 pub fn workspace_git_worktrees(workspace: String) -> Result<Vec<String>, String> {
-    run_git(
-        Path::new(&workspace),
-        &["worktree", "list", "--porcelain"],
-    )
-    .map(|output| parse_worktrees(&output))
-    .map_err(|error| error.to_string())
+    run_git(Path::new(&workspace), &["worktree", "list", "--porcelain"])
+        .map(|output| parse_worktrees(&output))
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -1126,11 +1206,7 @@ pub fn workspace_git_checkout(workspace: String, branch: String) -> Result<(), S
         .map_err(|error| error.to_string())
 }
 
-fn search_entries(
-    root: &Path,
-    query: &str,
-    limit: usize,
-) -> io::Result<Vec<DirEntry>> {
+fn search_entries(root: &Path, query: &str, limit: usize) -> io::Result<Vec<DirEntry>> {
     let root = root.canonicalize()?;
     if !root.is_dir() {
         return Err(io::Error::new(
@@ -1189,9 +1265,10 @@ pub fn search_workspace_entries(
     query: String,
     limit: Option<usize>,
 ) -> Result<Vec<DirEntry>, String> {
-    let limit = limit.unwrap_or(MAX_MENTION_RESULTS).clamp(1, MAX_MENTION_RESULTS);
-    search_entries(Path::new(&workspace), &query, limit)
-        .map_err(|error| error.to_string())
+    let limit = limit
+        .unwrap_or(MAX_MENTION_RESULTS)
+        .clamp(1, MAX_MENTION_RESULTS);
+    search_entries(Path::new(&workspace), &query, limit).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
