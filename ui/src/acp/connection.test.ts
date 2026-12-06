@@ -528,6 +528,24 @@ describe("connectAcp", () => {
     await expect(pending).resolves.toMatchObject({ sessionId: "s1" });
   });
 
+  it("forks a session at a message id", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.forkSession?.("s1", "C:\\work", "m2");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe("session/fork");
+    expect(frame.params).toEqual({
+      sessionId: "s1",
+      cwd: "C:\\work",
+      _meta: { keepThroughMessageId: "m2" },
+    });
+
+    socket.respond(frame, { sessionId: "s2" });
+    await expect(pending).resolves.toMatchObject({ sessionId: "s2" });
+  });
+
   it("answers permission requests with cancelled when no handler is registered", async () => {
     const { socket } = await connect();
 

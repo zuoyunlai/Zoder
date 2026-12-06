@@ -1,6 +1,7 @@
 import { ClientSideConnection } from "@agentclientprotocol/sdk";
 import type {
   ContentBlock,
+  ForkSessionResponse,
   LoadSessionResponse,
   McpServer,
   NewSessionResponse,
@@ -46,6 +47,11 @@ export interface AcpConnection {
     cwd: string,
     mcpServers?: McpServer[],
   ): Promise<LoadSessionResponse>;
+  forkSession?: (
+    sessionId: string,
+    cwd: string,
+    keepThroughMessageId?: string,
+  ) => Promise<ForkSessionResponse>;
   prompt(
     sessionId: string,
     prompt: string | ContentBlock[],
@@ -231,6 +237,14 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       }),
     loadSession: (sessionId, cwd, mcpServers = []) =>
       conn.loadSession({ sessionId, cwd, mcpServers }),
+    forkSession: (sessionId, cwd, keepThroughMessageId) =>
+      conn.unstable_forkSession({
+        sessionId,
+        cwd,
+        ...(keepThroughMessageId
+          ? { _meta: { keepThroughMessageId } }
+          : {}),
+      }),
     prompt: (sessionId, content) =>
       conn.prompt({
         sessionId,
