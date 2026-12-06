@@ -1,0 +1,35 @@
+name: goose patch tests
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly on Sunday at 03:37 UTC.
+    - cron: '37 3 * * 0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: goose-patch-tests
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare pinned goose tree
+        shell: pwsh
+        run: ./scripts/build-goose.ps1 -SkipBuild -SkipCopy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ".build/goose -> target"
+
+      - name: Run patch tests
+        shell: pwsh
+        run: ./scripts/test-goose-patches.ps1 -Full

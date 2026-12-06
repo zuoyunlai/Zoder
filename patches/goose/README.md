@@ -90,6 +90,9 @@ powershell -File scripts/test-goose-patches.ps1 -Full
 `-Full` 额外运行 goose 完整 lib 套件（跳过 `gcpauth`、`command_auth`、
 `claude_code` 三组认证测试）。
 
+GitHub Actions 每周日运行一次完整测试（`.github/workflows/patch-tests.yml`），
+也可手动触发。
+
 ## 兼容性校验（不构建）
 
 `scripts/check-patch-compat.ps1` 默认取上游最新 semver tag，浅克隆到
