@@ -1,0 +1,2 @@
+# Goose patches are applied verbatim by scripts/build-goose.ps1; keep their bytes stable.
+patches/goose/*.patch -text
