@@ -741,6 +741,7 @@ function createState(
         return;
       }
 
+      const localUserId = uniqueId("user");
       set((state) => ({
         status: "streaming",
         notice: null,
@@ -748,7 +749,7 @@ function createState(
           ...state.items,
           {
             kind: "user",
-            id: uniqueId("user"),
+            id: localUserId,
             text,
             attachments:
               attachments.length > 0
@@ -771,6 +772,26 @@ function createState(
         sessionId,
         promptContent(text, attachments),
       );
+      const promptMessageId = (
+        response as
+          | {
+              _meta?: { goose?: { promptMessageId?: unknown } } | null;
+            }
+          | undefined
+      )?._meta?.goose?.promptMessageId;
+      if (
+        typeof promptMessageId === "string" &&
+        promptMessageId &&
+        get().currentId === sessionId
+      ) {
+        set((state) => ({
+          items: state.items.map((item) =>
+            item.id === localUserId && item.kind === "user"
+              ? { ...item, messageId: item.messageId ?? promptMessageId }
+              : item,
+          ),
+        }));
+      }
       await loadSessions(conn);
       activeRunBySession.delete(sessionId);
       if (get().currentId === sessionId) {

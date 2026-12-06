@@ -116,7 +116,10 @@ class FakeConnection implements AcpConnection {
         this.releasePrompt = resolve;
       });
     }
-    return { stopReason: this.stopReason } as never;
+    return {
+      stopReason: this.stopReason,
+      _meta: { goose: { promptMessageId: "prompt-1" } },
+    } as never;
   }
 
   releasePendingPrompt() {
@@ -1130,5 +1133,26 @@ describe("app store session branches", () => {
         .map((session) => session.sessionId),
     ).toEqual(["s10"]);
     expect(branchParentId(store.getState().sessions[1])).toBeUndefined();
+  });
+});
+
+describe("app store prompt message ids", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("attaches the prompt message id returned by the agent", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().newSession();
+
+    await store.getState().send("你好");
+
+    expect(store.getState().items[0]).toMatchObject({
+      kind: "user",
+      text: "你好",
+      messageId: "prompt-1",
+    });
   });
 });

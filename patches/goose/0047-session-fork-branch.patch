@@ -310,3 +310,73 @@ diff --git a/crates/goose/src/acp/response_builder.rs b/crates/goose/src/acp/res
  
      fn model_selection(current: &str, models: &[&str]) -> ModelSelection {
          ModelSelection {
+diff --git a/crates/goose/src/acp/server.rs b/crates/goose/src/acp/server.rs
+--- a/crates/goose/src/acp/server.rs
++++ b/crates/goose/src/acp/server.rs
+@@ -788,6 +788,24 @@ fn prompt_stop_reason(was_cancelled: bool, output_token_limit_reached: bool) ->
+     }
+ }
+ 
++fn assign_prompt_message_id(message: Message) -> (Message, String) {
++    let message = message.with_generated_id_if_missing();
++    let message_id = message
++        .id
++        .clone()
++        .expect("with_generated_id_if_missing always assigns an id");
++    (message, message_id)
++}
++
++fn prompt_response_meta(message_id: &str) -> Meta {
++    let mut meta = Meta::new();
++    meta.insert(
++        "goose".to_string(),
++        serde_json::json!({ "promptMessageId": message_id }),
++    );
++    meta
++}
++
+ #[derive(Clone)]
+ struct SessionTarget {
+     session_id: String,
+@@ -2335,7 +2353,8 @@ impl AcpConnection {
+             return Err(error);
+         }
+ 
+-        let user_message = Self::convert_acp_prompt_to_message(&args.prompt);
++        let (user_message, prompt_message_id) =
++            assign_prompt_message_id(Self::convert_acp_prompt_to_message(&args.prompt));
+         // The client's trace context must stay attached while the turn's spans and tool calls are polled.
+         #[cfg(feature = "otel")]
+         let trace_cx = crate::otel::trace_context::extract_from_meta(args.meta.as_ref())
+@@ -2376,7 +2395,8 @@ impl AcpConnection {
+         let stop_reason =
+             prompt_stop_reason(outcome.was_cancelled, outcome.output_token_limit_reached);
+ 
+-        let mut response = PromptResponse::new(stop_reason);
++        let mut response =
++            PromptResponse::new(stop_reason).meta(prompt_response_meta(&prompt_message_id));
+         if let Some(usage) = build_prompt_usage(&session) {
+             response = response.usage(usage);
+         }
+@@ -2764,6 +2784,21 @@ mod tests {
+     use tempfile::NamedTempFile;
+     use test_case::test_case;
+ 
++    #[test]
++    fn prompt_message_id_is_assigned_and_reported_in_meta() {
++        let (message, message_id) = assign_prompt_message_id(Message::user().with_text("hi"));
++        assert_eq!(message.id.as_deref(), Some(message_id.as_str()));
++        assert!(message_id.starts_with("msg_"));
++
++        let meta = prompt_response_meta(&message_id);
++        assert_eq!(
++            meta.get("goose")
++                .and_then(|goose| goose.get("promptMessageId"))
++                .and_then(|value| value.as_str()),
++            Some(message_id.as_str())
++        );
++    }
++
+     #[derive(Debug)]
+     struct AsyncEffortProvider {
+         updates: tokio::sync::watch::Sender<ThinkingEffortSupport>,
