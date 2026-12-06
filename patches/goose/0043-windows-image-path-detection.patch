@@ -1,0 +1,65 @@
+diff --git a/crates/oi-kit-provider-types/src/images.rs b/crates/oi-kit-provider-types/src/images.rs
+index 3ffd51f..0966fec 100644
+--- a/crates/oi-kit-provider-types/src/images.rs
++++ b/crates/oi-kit-provider-types/src/images.rs
+@@ -86,6 +86,41 @@ pub fn detect_image_path(text: &str) -> Option<Cow<'_, str>> {
+                         break;
+                     }
+                 }
++
++                #[cfg(windows)]
++                {
++                    for (rel, _) in window.match_indices('\\') {
++                        let sep = floor + rel;
++                        let start = if rel >= 2
++                            && window.as_bytes()[rel - 1] == b':'
++                            && window.as_bytes()[rel - 2].is_ascii_alphabetic()
++                        {
++                            floor + rel - 2
++                        } else {
++                            sep
++                        };
++                        let preceded_by_boundary = text
++                            .get(..start)
++                            .and_then(|prefix| prefix.chars().next_back())
++                            .is_none_or(is_path_leading_boundary);
++                        if !preceded_by_boundary {
++                            continue;
++                        }
++                        let Some(candidate) = text.get(start..end) else {
++                            continue;
++                        };
++                        if let Some(candidate_path) = image_path_candidate(candidate) {
++                            match best {
++                                Some((best_start, _)) if start == best_start => {
++                                    best = Some((start, candidate_path));
++                                }
++                                None => best = Some((start, candidate_path)),
++                                Some(_) => {}
++                            }
++                            break;
++                        }
++                    }
++                }
+             }
+         }
+         from = end;
+@@ -105,7 +140,9 @@ fn clean_path(path: &str) -> Cow<'_, str> {
+     while let Some(c) = chars.next() {
+         if c == '\\' {
+             if let Some(&next) = chars.peek() {
+-                if !next.is_alphanumeric() {
++                // A dot never needs shell escaping; keep `\.` as a path
++                // separator (for example `.tmp` directories).
++                if !next.is_alphanumeric() && next != '.' {
+                     cleaned.push(next);
+                     chars.next();
+                     changed = true;
+@@ -389,6 +426,7 @@ mod tests {
+     }
+ 
+     #[test]
++    #[cfg(unix)]
+     fn test_detect_image_path_prefers_existing_literal_backslash_path() {
+         let temp_dir = tempfile::tempdir().unwrap();
+         let png_data = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
