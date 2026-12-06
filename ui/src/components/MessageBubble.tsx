@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Copy, FileText, RotateCcw } from "lucide-react";
+import { Check, Copy, FileText, Quote, RotateCcw } from "lucide-react";
 import type { TranscriptItem } from "../acp/transcript";
 import { useT } from "../i18n";
 import { MarkdownMessage } from "./MarkdownMessage";
@@ -45,10 +45,12 @@ export function MessageBubble({
   item,
   showThinking = false,
   onRegenerate,
+  onQuote,
 }: {
   item: BubbleItem;
   showThinking?: boolean;
   onRegenerate?: () => void;
+  onQuote?: (text: string) => void;
 }) {
   const t = useT();
   if (item.kind === "error") {
@@ -121,7 +123,23 @@ export function MessageBubble({
             {item.text}
           </div>
         ) : null}
-        {item.text ? <CopyButton text={item.text} dark /> : null}
+        {item.text ? (
+          <span className="flex items-center gap-1">
+            <CopyButton text={item.text} dark />
+            {onQuote ? (
+              <button
+                type="button"
+                aria-label={t("引用消息")}
+                title={t("引用消息")}
+                onClick={() => onQuote(item.text)}
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-primary-foreground/70 opacity-0 transition-opacity hover:text-primary-foreground focus-visible:opacity-100 group-hover:opacity-100"
+              >
+                <Quote className="h-3 w-3" />
+                {t("引用")}
+              </button>
+            ) : null}
+          </span>
+        ) : null}
       </div>
     );
   }
@@ -136,6 +154,18 @@ export function MessageBubble({
       </div>
       <div className="flex items-center gap-1">
         <CopyButton text={item.text} />
+        {onQuote ? (
+          <button
+            type="button"
+            aria-label={t("引用消息")}
+            title={t("引用消息")}
+            onClick={() => onQuote(item.text)}
+            className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+          >
+            <Quote className="h-3 w-3" />
+            {t("引用")}
+          </button>
+        ) : null}
         {onRegenerate ? (
           <button
             type="button"

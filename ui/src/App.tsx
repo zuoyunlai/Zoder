@@ -1119,6 +1119,20 @@ export default function App() {
                 showThinking={showThinking}
                 commands={slashCommandsEnabled ? slashCommands : []}
                 detailedTools={replyStyle === "detailed"}
+                onQuote={(text) => {
+                  if (!currentId) return;
+                  setDrafts((previous) => {
+                    const existing = previous[currentId] ?? "";
+                    const quoted = text
+                      .split("\n")
+                      .map((line) => `> ${line}`)
+                      .join("\n");
+                    const next = existing
+                      ? `${existing}\n${quoted}\n`
+                      : `${quoted}\n`;
+                    return { ...previous, [currentId]: next };
+                  });
+                }}
                 lastMessage={lastUserMessage}
                 history={items
                   .filter(

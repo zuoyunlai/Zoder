@@ -153,6 +153,8 @@ const EN: Record<string, string> = {
   "关闭查找": "Close find",
   "复制路径": "Copy path",
   "复制内容": "Copy content",
+  "引用消息": "Quote message",
+  "引用": "Quote",
   "行号": "Line numbers",
   "自动换行": "Word wrap",
   "新版本 {version}": "New version {version}",

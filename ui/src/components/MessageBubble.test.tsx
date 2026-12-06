@@ -30,6 +30,20 @@ describe("MessageBubble", () => {
     expect(screen.getByText("已复制")).toBeInTheDocument();
   });
 
+  it("quotes a message into the composer", () => {
+    const onQuote = vi.fn();
+    render(
+      <MessageBubble
+        item={{ kind: "assistant", id: "a1", text: "需要引用的内容" }}
+        onQuote={onQuote}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "引用消息" }));
+
+    expect(onQuote).toHaveBeenCalledWith("需要引用的内容");
+  });
+
   it("collapses thinking by default and expands it on request", () => {
     const { container, rerender } = render(
       <MessageBubble

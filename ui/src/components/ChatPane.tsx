@@ -27,6 +27,7 @@ export interface ChatPaneProps {
   menuActions?: ComposerMenuAction[];
   searchMentions?: (query: string) => Promise<MentionEntry[]>;
   detailedTools?: boolean;
+  onQuote?: (text: string) => void;
   contentWidth?: number | null;
   commands?: SlashCommand[];
   lastMessage?: string | null;
@@ -67,6 +68,7 @@ export function ChatPane({
   menuActions,
   searchMentions,
   detailedTools = false,
+  onQuote,
   contentWidth,
   commands,
   lastMessage,
@@ -277,6 +279,7 @@ export function ChatPane({
                 key={item.id}
                 item={item}
                 showThinking={showThinking}
+                onQuote={onQuote}
                 onRegenerate={
                   onRegenerate &&
                   item.id === items[items.length - 1]?.id &&
