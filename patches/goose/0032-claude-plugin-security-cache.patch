@@ -1,0 +1,348 @@
+diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
+index d3d6ef2..9cf3345 100644
+--- a/crates/goose/src/hooks/mod.rs
++++ b/crates/goose/src/hooks/mod.rs
+@@ -24,7 +24,8 @@
+ //! context on stdin and SHOULD exit 0 on success.
+ 
+ use std::collections::HashMap;
+-use std::path::{Path, PathBuf};
++use std::hash::{Hash, Hasher};
++use std::path::{Component, Path, PathBuf};
+ use std::process::Stdio;
+ use std::sync::Arc;
+ use std::time::Duration;
+@@ -852,7 +853,7 @@ pub struct HookManager {
+             HashMap<
+                 PathBuf,
+                 (
+-                    std::time::SystemTime,
++                    u64,
+                     Arc<HashMap<HookEvent, Vec<LoadedRule>>>,
+                 ),
+             >,
+@@ -970,7 +971,7 @@ impl HookManager {
+         let key = project_dir
+             .canonicalize()
+             .unwrap_or_else(|_| project_dir.to_path_buf());
+-        let stamp = project_plugin_settings_mtime(&key);
++        let stamp = project_plugin_cache_stamp(self.home.as_deref(), &key);
+         if let Ok(cache) = self.project_plugin_cache.lock() {
+             if let Some((cached_stamp, rules)) = cache.get(&key) {
+                 if *cached_stamp == stamp {
+@@ -2404,8 +2405,32 @@ fn collect_plugin_names(value: &Value, key: &str, out: &mut std::collections::Ha
+     }
+ }
+ 
++fn collect_plugin_values(
++    value: &Value,
++    key: &str,
++    out: &mut HashMap<String, bool>,
++) {
++    match value.get(key) {
++        Some(Value::Object(map)) => {
++            for (name, enabled) in map {
++                if let Some(enabled) = enabled.as_bool() {
++                    out.insert(name.clone(), enabled);
++                }
++            }
++        }
++        Some(Value::Array(items)) => {
++            for item in items {
++                if let Some(name) = item.as_str() {
++                    out.insert(name.to_string(), true);
++                }
++            }
++        }
++        _ => {}
++    }
++}
++
+ fn enabled_claude_plugins(home: &Path, project_root: Option<&Path>) -> Vec<String> {
+-    let mut enabled = std::collections::HashSet::new();
++    let mut values: HashMap<String, bool> = HashMap::new();
+     let mut disabled = std::collections::HashSet::new();
+     let mut paths = vec![home.join(".claude").join("settings.json")];
+     if let Some(root) = project_root {
+@@ -2419,11 +2444,14 @@ fn enabled_claude_plugins(home: &Path, project_root: Option<&Path>) -> Vec<Strin
+         let Ok(value) = serde_json::from_str::<Value>(&text) else {
+             continue;
+         };
+-        collect_plugin_names(&value, "enabledPlugins", &mut enabled);
++        collect_plugin_values(&value, "enabledPlugins", &mut values);
+         collect_plugin_names(&value, "disabledPlugins", &mut disabled);
+     }
+-    enabled.retain(|name| !disabled.contains(name));
+-    let mut names: Vec<String> = enabled.into_iter().collect();
++    let mut names: Vec<String> = values
++        .into_iter()
++        .filter(|(name, enabled)| *enabled && !disabled.contains(name))
++        .map(|(name, _)| name)
++        .collect();
+     names.sort();
+     names
+ }
+@@ -2450,27 +2478,51 @@ fn newest_child(dir: &Path) -> Option<PathBuf> {
+     best.map(|(_, path)| path)
+ }
+ 
+-fn cached_plugin_root(home: &Path, key: &str) -> Option<PathBuf> {
++fn valid_plugin_key_part(part: &str) -> bool {
++    if part.is_empty() {
++        return false;
++    }
++    let mut components = Path::new(part).components();
++    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
++}
++
++fn plugin_key_parts(key: &str) -> Option<(&str, &str)> {
+     let (name, marketplace) = key.split_once('@').unwrap_or((key, ""));
+-    if name.is_empty() {
++    if !valid_plugin_key_part(name)
++        || (!marketplace.is_empty() && !valid_plugin_key_part(marketplace))
++    {
+         return None;
+     }
+-    let cache = home.join(".claude").join("plugins").join("cache");
++    Some((name, marketplace))
++}
++
++fn cached_plugin_root(home: &Path, key: &str) -> Option<PathBuf> {
++    let (name, marketplace) = plugin_key_parts(key)?;
++    let cache_root = home.join(".claude").join("plugins").join("cache");
++    let cache = cache_root.canonicalize().ok()?;
+     let mut candidates = Vec::new();
+     if !marketplace.is_empty() {
+-        candidates.push(cache.join(marketplace).join(name));
++        candidates.push(cache_root.join(marketplace).join(name));
+     }
+-    if let Ok(entries) = std::fs::read_dir(&cache) {
++    if let Ok(entries) = std::fs::read_dir(&cache_root) {
+         for entry in entries.flatten() {
+             candidates.push(entry.path().join(name));
+         }
+     }
+     for candidate in candidates {
+-        if !candidate.is_dir() {
++        let Ok(canonical_candidate) = candidate.canonicalize() else {
++            continue;
++        };
++        if !canonical_candidate.is_dir() || !canonical_candidate.starts_with(&cache) {
+             continue;
+         }
+         if let Some(version) = newest_child(&candidate) {
+-            return Some(version);
++            if let Ok(canonical_version) = version.canonicalize() {
++                if canonical_version.starts_with(&cache) {
++                    return Some(version);
++                }
++            }
++            continue;
+         }
+         return Some(candidate);
+     }
+@@ -2549,6 +2601,10 @@ fn load_claude_plugin_hooks(
+     let installed = claude_plugin_installs(home);
+     let mut out: HashMap<HookEvent, Vec<LoadedRule>> = HashMap::new();
+     for key in enabled {
++        if plugin_key_parts(&key).is_none() {
++            warn!(plugin = %key, "Ignoring Claude plugin with an unsafe key");
++            continue;
++        }
+         let root = installed
+             .get(&key)
+             .cloned()
+@@ -2649,13 +2705,43 @@ fn load_project_claude_hooks(root: &Path) -> HashMap<HookEvent, Vec<LoadedRule>>
+     )
+ }
+ 
+-fn project_plugin_settings_mtime(project_dir: &Path) -> std::time::SystemTime {
+-    [".claude/settings.json", ".claude/settings.local.json"]
+-        .iter()
+-        .filter_map(|relative| std::fs::metadata(project_dir.join(relative)).ok())
+-        .filter_map(|metadata| metadata.modified().ok())
+-        .max()
+-        .unwrap_or(std::time::UNIX_EPOCH)
++fn hash_cache_file(
++    hasher: &mut std::collections::hash_map::DefaultHasher,
++    path: &Path,
++) {
++    match std::fs::read(path) {
++        Ok(bytes) => bytes.hash(hasher),
++        Err(_) => path.hash(hasher),
++    }
++}
++
++fn project_plugin_cache_stamp(home: Option<&Path>, project_dir: &Path) -> u64 {
++    let mut hasher = std::collections::hash_map::DefaultHasher::new();
++    for relative in [".claude/settings.json", ".claude/settings.local.json"] {
++        hash_cache_file(&mut hasher, &project_dir.join(relative));
++    }
++    let Some(home) = home else {
++        return hasher.finish();
++    };
++    for relative in [
++        ".claude/settings.json",
++        ".claude/settings.local.json",
++        ".claude/plugins/installed_plugins.json",
++    ] {
++        hash_cache_file(&mut hasher, &home.join(relative));
++    }
++    let installed = claude_plugin_installs(home);
++    for key in enabled_claude_plugins(home, Some(project_dir)) {
++        if let Some(root) = installed
++            .get(&key)
++            .cloned()
++            .or_else(|| cached_plugin_root(home, &key))
++        {
++            root.hash(&mut hasher);
++            hash_cache_file(&mut hasher, &root.join("hooks").join("hooks.json"));
++        }
++    }
++    hasher.finish()
+ }
+ 
+ fn load_claude_hook_paths(
+@@ -5307,6 +5393,142 @@ mod tests {
+             .is_some_and(|rules| rules.iter().any(|rule| rule.claude_plugin_key.is_some())));
+     }
+ 
++    #[test]
++    fn project_false_disables_a_user_enabled_plugin() {
++        let home = tempfile::tempdir().unwrap();
++        let project = tempfile::tempdir().unwrap();
++        install_test_plugin(
++            home.path(),
++            serde_json::json!({
++                "SessionStart": [{
++                    "hooks": [{"type": "command", "command": "true"}]
++                }]
++            }),
++        );
++        write_plugin_claude_settings(
++            home.path(),
++            "settings.json",
++            serde_json::json!({"enabledPlugins": {"demo@market": true}}),
++        );
++        write_plugin_claude_settings(
++            project.path(),
++            "settings.local.json",
++            serde_json::json!({"enabledPlugins": {"demo@market": false}}),
++        );
++
++        let manager = HookManager::load_with_home(None, Some(home.path()));
++        let bound = manager.for_project(project.path());
++        assert!(!bound
++            .rules
++            .get(&HookEvent::SessionStart)
++            .is_some_and(|rules| rules.iter().any(|rule| rule.claude_plugin_key.is_some())));
++    }
++
++    #[test]
++    fn project_plugin_cache_tracks_user_settings_changes() {
++        let home = tempfile::tempdir().unwrap();
++        let project = tempfile::tempdir().unwrap();
++        install_test_plugin(
++            home.path(),
++            serde_json::json!({
++                "SessionStart": [{
++                    "hooks": [{"type": "command", "command": "true"}]
++                }]
++            }),
++        );
++        write_plugin_claude_settings(
++            home.path(),
++            "settings.json",
++            serde_json::json!({"enabledPlugins": {"demo@market": true}}),
++        );
++
++        let manager = HookManager::load_with_home(None, Some(home.path()));
++        let first = manager.for_project(project.path());
++        assert!(first
++            .rules
++            .get(&HookEvent::SessionStart)
++            .is_some_and(|rules| rules.iter().any(|rule| rule.claude_plugin_key.is_some())));
++
++        write_plugin_claude_settings(
++            home.path(),
++            "settings.json",
++            serde_json::json!({"enabledPlugins": {"demo@market": false}}),
++        );
++        let second = manager.for_project(project.path());
++        assert!(!second
++            .rules
++            .get(&HookEvent::SessionStart)
++            .is_some_and(|rules| rules.iter().any(|rule| rule.claude_plugin_key.is_some())));
++    }
++
++    #[test]
++    fn rejects_plugin_keys_that_escape_the_cache() {
++        let home = tempfile::tempdir().unwrap();
++        std::fs::create_dir_all(home.path().join(".claude").join("plugins").join("cache"))
++            .unwrap();
++        assert!(cached_plugin_root(home.path(), "../outside@m").is_none());
++        assert!(cached_plugin_root(home.path(), "..@m").is_none());
++        assert!(cached_plugin_root(home.path(), "demo@../outside").is_none());
++        #[cfg(windows)]
++        assert!(cached_plugin_root(home.path(), "C:\\payload@m").is_none());
++    }
++
++    #[test]
++    fn cache_stamp_changes_with_the_resolved_plugin_root() {
++        let home = tempfile::tempdir().unwrap();
++        let project = tempfile::tempdir().unwrap();
++        write_plugin_claude_settings(
++            home.path(),
++            "settings.json",
++            serde_json::json!({"enabledPlugins": {"demo@market": true}}),
++        );
++        let cache = home
++            .path()
++            .join(".claude")
++            .join("plugins")
++            .join("cache")
++            .join("market")
++            .join("demo");
++        for version in ["1.0.0", "2.0.0"] {
++            let hooks = cache.join(version).join("hooks");
++            std::fs::create_dir_all(&hooks).unwrap();
++            std::fs::write(hooks.join("hooks.json"), "{\"hooks\":{}}").unwrap();
++            std::thread::sleep(std::time::Duration::from_millis(20));
++        }
++
++        let latest = project_plugin_cache_stamp(Some(home.path()), project.path());
++        std::fs::remove_dir_all(cache.join("2.0.0")).unwrap();
++        let previous = project_plugin_cache_stamp(Some(home.path()), project.path());
++        assert_ne!(latest, previous);
++    }
++
++    #[test]
++    fn resolves_a_plugin_from_the_cache_by_key() {
++        let home = tempfile::tempdir().unwrap();
++        let version = home
++            .path()
++            .join(".claude")
++            .join("plugins")
++            .join("cache")
++            .join("market")
++            .join("demo")
++            .join("1.0.0");
++        std::fs::create_dir_all(version.join("hooks")).unwrap();
++        std::fs::write(version.join("hooks").join("hooks.json"), "{}").unwrap();
++
++        let root = cached_plugin_root(home.path(), "demo@market").expect("plugin root");
++        let canonical_cache = home
++            .path()
++            .join(".claude")
++            .join("plugins")
++            .join("cache")
++            .canonicalize()
++            .unwrap();
++        assert!(root.canonicalize().unwrap().starts_with(&canonical_cache));
++        #[cfg(windows)]
++        assert!(!root.to_string_lossy().starts_with(r"\\?\"));
++    }
++
+     #[test]
+     fn claude_enabled_plugins_accept_arrays_and_disabled() {
+         let home = tempfile::tempdir().unwrap();

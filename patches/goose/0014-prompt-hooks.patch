@@ -1,8 +1,8 @@
 diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
-index 4ca3245..7ceeb48 100644
+index c6be5b4..59cc952 100644
 --- a/crates/goose/src/agents/services.rs
 +++ b/crates/goose/src/agents/services.rs
-@@ -397,6 +397,37 @@ impl crate::hooks::HookMcpExecutor for ServicesMcpExecutor {
+@@ -398,6 +398,37 @@ impl crate::hooks::HookMcpExecutor for ServicesMcpExecutor {
              Ok(text)
          }
      }
@@ -40,14 +40,14 @@ index 4ca3245..7ceeb48 100644
  }
  
  impl StateMachineServices {
-@@ -457,6 +488,7 @@ impl StateMachineServices {
+@@ -458,6 +489,7 @@ impl StateMachineServices {
                  &self.platform_context(),
              ),
          )
 +        .with_services(self.self_ref.get().cloned())
      }
  
-     pub async fn enable_extension(
+     pub fn is_extension_disabled(&self, config: &ExtensionConfig) -> bool {
 diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
 index 2eaef88..f9820ee 100644
 --- a/crates/goose/src/agents/state_machine/tool_hooks.rs

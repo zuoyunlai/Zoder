@@ -1,6 +1,9 @@
 # 内置智能体后端 fork 补丁
 
-本目录保存针对 `aaif-goose/goose` tag `v1.61.1`（commit `66a0e6c`）的补丁。
+本目录保存针对 `aaif-goose/goose` tag `v1.62.0`（commit `12226d4`）的补丁。
+
+0013–0015 于 2026-12-06 按 v1.62.0 的 `services.rs` 变更重做（扩展禁用字段与
+`with_config` → `build` 重构）。
 
 ## 补丁一览
 
@@ -37,6 +40,7 @@
 | 0029 | 重生成支持：删除最后一条用户消息及其回复后再重新发送 |
 | 0030 | 加载已启用 Claude 插件的 hooks：解析 enabledPlugins/installed_plugins.json，展开 `${CLAUDE_PLUGIN_ROOT}`，按会话绑定项目目录 |
 | 0031 | 项目级 Claude 插件启用/禁用：按会话工作区合并项目设置，覆盖用户级插件选择，并按项目设置 mtime 缓存 |
+| 0032 | Claude 插件安全与失效：`enabledPlugins:false` 按优先级覆盖、缓存校验用户设置/插件 hooks、拒绝逃逸缓存目录的插件键 |
 
 ## 使用
 
@@ -69,6 +73,26 @@ powershell -File scripts/test-goose-patches.ps1
 测试脚本覆盖：JSON 修复、PowerShell UTF-8、edit diff、ACP diff 转换、能力画像、
 解析失败升级、Tauri Origin、命令策略、provider 可靠性、审批重放与 Claude hooks。
 
+## 兼容性校验（不构建）
+
+`scripts/check-patch-compat.ps1` 默认取上游最新 semver tag，浅克隆到
+`.build/patch-compat`，按文件名顺序执行 `git apply --check`；任一补丁失败即退出码 1。
+它用于升级前的第一道门禁，不编译。
+
+```powershell
+powershell -File scripts/check-patch-compat.ps1
+powershell -File scripts/check-patch-compat.ps1 -Tag v1.62.0 -Keep
+powershell -File scripts/check-patch-compat.ps1 -All
+```
+
+- `-Tag`：指定版本，默认最新 tag；
+- `-All`：首个失败后继续检查后续补丁（后面的失败可能是前面被跳过导致的）；
+- `-Keep`：保留克隆目录，方便看冲突文件；
+- 报告写入 `.build/patch-compat/report-<tag>.json`。
+
+GitHub Actions 每天跑一次（`.github/workflows/patch-compat.yml`），补丁目录或脚本
+变更时也会触发；失败会把每个补丁的状态和错误写进 job summary。
+
 ## 添加补丁
 
 1. 在 `.build/goose` 中修改代码；
@@ -84,6 +108,14 @@ powershell -File scripts/test-goose-patches.ps1
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0032 Claude 插件安全与缓存失效
+
+`0032-claude-plugin-security-cache.patch`：
+
+- `enabledPlugins` 按 Claude 优先级合并（用户 → 项目 `settings.json` → `settings.local.json`），高优先级的 `false` 会覆盖低优先级的 `true`；`disabledPlugins` 仍作为全局拒绝集合；
+- 项目插件规则缓存改为对项目设置、用户设置、`installed_plugins.json`、已解析插件的根路径与 `hooks/hooks.json` 内容做哈希，用户启用/停用插件、切换版本目录或修改 hooks 后无需重启 sidecar；
+- 校验插件键的 `name` / `marketplace` 只能是单一普通路径分量，缓存目录与版本目录 canonicalize 后必须仍在 `~/.claude/plugins/cache` 下，阻止 `..`、绝对路径、盘符和符号链接逃逸；返回给 hook 的插件根保持普通路径，避免 `\\?\` 进入 `PLUGIN_ROOT`/`CLAUDE_PLUGIN_ROOT`。
 
 ## 0031 项目级 Claude 插件启用
 

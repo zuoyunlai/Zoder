@@ -1,8 +1,8 @@
 diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
-index 7ceeb48..7b24dd8 100644
+index 59cc952..9ad10c1 100644
 --- a/crates/goose/src/agents/services.rs
 +++ b/crates/goose/src/agents/services.rs
-@@ -428,6 +428,75 @@ impl crate::hooks::HookMcpExecutor for ServicesMcpExecutor {
+@@ -429,6 +429,75 @@ impl crate::hooks::HookMcpExecutor for ServicesMcpExecutor {
              .collect::<Vec<_>>()
              .join("\n"))
      }

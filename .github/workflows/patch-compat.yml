@@ -1,0 +1,48 @@
+name: goose patch compatibility
+
+on:
+  schedule:
+    # Daily at 04:17 UTC; upstream releases roughly every two weeks.
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'goose tag (empty = latest semver tag)'
+        required: false
+        default: ''
+  push:
+    paths:
+      - 'patches/goose/**'
+      - 'scripts/check-patch-compat.ps1'
+      - '.github/workflows/patch-compat.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: goose-patch-compat
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check patches against goose
+        shell: pwsh
+        env:
+          GOOSE_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          $params = @{}
+          if ($env:GOOSE_TAG) { $params.Tag = $env:GOOSE_TAG }
+          ./scripts/check-patch-compat.ps1 @params
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: patch-compat-report
+          path: .build/patch-compat/report-*.json
+          if-no-files-found: warn

@@ -1,11 +1,11 @@
 diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
-index 5f8bac8..4ca3245 100644
+index c11f81d..c6be5b4 100644
 --- a/crates/goose/src/agents/services.rs
 +++ b/crates/goose/src/agents/services.rs
-@@ -348,6 +348,62 @@ pub struct StateMachineServices {
-     pub(super) tool_inspection_manager: ToolInspectionManager,
+@@ -349,6 +349,62 @@ pub struct StateMachineServices {
      pub(super) hook_manager: crate::hooks::HookManager,
      turn_settings: Option<TurnSettings>,
+     disabled_extension_keys: Arc<HashSet<String>>,
 +    self_ref: std::sync::OnceLock<std::sync::Weak<StateMachineServices>>,
 +}
 +
@@ -65,10 +65,10 @@ index 5f8bac8..4ca3245 100644
  }
  
  fn user_event(event: AgentEvent) -> Option<AgentEvent> {
-@@ -568,7 +624,9 @@ impl StateMachineServices {
-                 crate::hooks::HookManager::load(std::env::current_dir().ok().as_deref())
+@@ -605,7 +661,9 @@ impl StateMachineServices {
              }),
              turn_settings: config.turn_settings,
+             disabled_extension_keys,
 +            self_ref: std::sync::OnceLock::new(),
          });
 +        let _ = services.self_ref.set(Arc::downgrade(&services));
