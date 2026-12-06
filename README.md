@@ -200,7 +200,7 @@ npm --prefix ui run build
 cargo run --release --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
 ```
 
-`custom-protocol` 是 release 的必需特性；不启用时窗口会去连 `http://localhost:5199` 而不是加载内嵌前端。
+`custom-protocol` 是 release 的必需特性；不启用时窗口会去连 `http://localhost:5199` 而不是加载内嵌前端。构建 release 前先退出已运行的 Zoder；运行中的 sidecar 会锁住 `target/release` 下的可执行文件，Tauri 无法替换。
 
 应用启动行为：
 

@@ -97,6 +97,23 @@ powershell -File scripts/check-patch-compat.ps1 -All
 GitHub Actions 每天跑一次（`.github/workflows/patch-compat.yml`），补丁目录或脚本
 变更时也会触发；失败会把每个补丁的状态和错误写进 job summary。
 
+## EFS / 跨盘 rename 回退
+
+Windows 在 EFS 加密或重定向目录下，`rename` / `NamedTempFile::persist` 可能返回
+`ERROR_NOT_SAME_DEVICE`（CrossesDevices），即使源和目标在同一卷。涉及配置写入的
+补丁统一采用“失败后复制”的回退：
+
+| 补丁 | 写入点 |
+|---|---|
+| 0010 | `config/base.rs` 配置保存 |
+| 0033 | `config/permission.rs` → `permission.yaml` |
+| 0035 | `permission/command_policy_manager.rs` → `command_rules.yaml` |
+| 0036 | `sources.rs` 源目录；provider registry 缓存 |
+
+未做回退的路径：`private_file.rs` 的 Windows `MoveFileExW`（涉及 owner-only ACL，
+不能简单复制）、`plugins/*` 安装目录（失败可见）、`permission_store.rs`（当前无
+调用方）、gateway/roam/CLI update（未使用）。
+
 ## 添加补丁
 
 1. 在 `.build/goose` 中修改代码；
