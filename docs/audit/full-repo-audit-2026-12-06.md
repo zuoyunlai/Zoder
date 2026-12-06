@@ -202,3 +202,12 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **P2-9**：`build-goose.ps1` 使用跨进程锁与唯一临时文件，补齐 `-LiteralPath` 和失败清理；补丁失败会列出已应用补丁。
 - **验证**：`cargo test` 111 通过（1 ignored）；`cargo clippy --all-targets` 无警告；`build-goose.ps1` 通过 PowerShell 解析。
 - **仍未完成**：App 级订阅与 `onBranch` 优化、WebSocket 心跳、签名证书/更新私钥、LICENSE 与仓库清理。
+
+## 9. 第五轮修复（2026-12-06）
+
+- **P2-3**：`acp/stream.ts` 在关闭/取消时移除 socket 监听并关闭套接字，写入侧关闭后拒绝新帧；新增取消清理与关闭后写入测试。
+- **P1-10 部分**：`ChatPane` 的降级提示与轮次 diff 改为 `useMemo`；分支回调在 App 中用 `useCallback` 稳定，`MessageBubble` 直接接收消息 id 而不是每次渲染新建闭包，使现有 `memo` 生效。转录分块存储仍未改。
+- **P2-10**：`test-goose-patches.ps1` 增加带完整 release features 的 `cargo check -p goose`。
+- **P2-12**：删除多余的 `patches/goose/.gitkeep`；忽略异常路径产生的 `*build-retry.log`。
+- **验证**：`npx tsc -b` 通过；`npx vitest run` 71 个文件 / 463 项通过；`test-goose-patches.ps1` 通过 PowerShell 解析。
+- **仍未完成**：转录分块/增量渲染、WebSocket 应用层心跳、LICENSE、分支与 worktree 清理、签名证书与更新私钥。

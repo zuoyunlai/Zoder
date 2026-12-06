@@ -56,7 +56,7 @@ function MessageBubbleComponent({
   showThinking?: boolean;
   onRegenerate?: () => void;
   onQuote?: (text: string) => void;
-  onBranch?: () => void;
+  onBranch?: (itemId: string) => void;
 }) {
   const t = useT();
   const deferredText = useDeferredValue(
@@ -140,7 +140,7 @@ function MessageBubbleComponent({
                 type="button"
                 aria-label={t("分支")}
                 title={t("分支")}
-                onClick={onBranch}
+                onClick={() => onBranch(item.id)}
                 className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-primary-foreground/70 opacity-0 transition-opacity hover:text-primary-foreground focus-visible:opacity-100 group-hover:opacity-100"
               >
                 <GitBranch className="h-3 w-3" />
@@ -180,7 +180,7 @@ function MessageBubbleComponent({
             type="button"
             aria-label={t("分支")}
             title={t("分支")}
-            onClick={onBranch}
+            onClick={() => onBranch(item.id)}
             className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
           >
             <GitBranch className="h-3 w-3" />

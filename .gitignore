@@ -27,3 +27,6 @@ apps/desktop/src-tauri/binaries/zoder-engine-*
 
 # local build scratch
 .build/
+
+# PowerShell build error logs written with a malformed root path
+*build-retry.log

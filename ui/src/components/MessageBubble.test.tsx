@@ -94,6 +94,7 @@ describe("MessageBubble", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "分支" }));
     expect(onBranch).toHaveBeenCalledTimes(1);
+    expect(onBranch).toHaveBeenCalledWith("u1");
 
     rerender(
       <MessageBubble

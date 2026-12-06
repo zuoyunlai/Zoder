@@ -87,8 +87,8 @@ export function ChatPane({
   onBranch,
 }: ChatPaneProps) {
   const t = useT();
-  const degraded = degradationReason(items);
-  const turn = turnDiffs(items);
+  const degraded = useMemo(() => degradationReason(items), [items]);
+  const turn = useMemo(() => turnDiffs(items), [items]);
   const listRef = useRef<HTMLDivElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const [pinned, setPinned] = useState(true);
@@ -298,7 +298,7 @@ export function ChatPane({
                   onBranch &&
                   (item.kind === "user" || item.kind === "assistant") &&
                   item.messageId
-                    ? () => onBranch(item.id)
+                    ? onBranch
                     : undefined
                 }
               />

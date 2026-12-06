@@ -214,6 +214,12 @@ export default function App() {
   const openSession = useAppStore((state) => state.openSession);
   const renameSession = useAppStore((state) => state.renameSession);
   const forkFromMessage = useAppStore((state) => state.forkFromMessage);
+  const handleBranch = useCallback(
+    (itemId: string) => {
+      void forkFromMessage(itemId);
+    },
+    [forkFromMessage],
+  );
   const moveSession = useAppStore((state) => state.moveSession);
   const deleteSession = useAppStore((state) => state.deleteSession);
   const archiveSession = useAppStore((state) => state.archiveSession);
@@ -1200,9 +1206,7 @@ export default function App() {
                 }
                 onCancel={() => void cancel()}
                 onBranch={
-                  status === "streaming"
-                    ? undefined
-                    : (itemId) => void forkFromMessage(itemId)
+                  status === "streaming" ? undefined : handleBranch
                 }
                 onRegenerate={regenerateLast}
                 onSwitchToApprove={

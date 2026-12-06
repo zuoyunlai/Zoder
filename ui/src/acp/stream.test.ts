@@ -3,6 +3,7 @@ import { createWebSocketStream, type AcpSocket } from "./stream";
 
 class FakeSocket implements AcpSocket {
   sent: string[] = [];
+  closeCount = 0;
   private listeners = new Map<string, Set<(event: { data?: string }) => void>>();
 
   send(data: string) {
@@ -15,7 +16,19 @@ class FakeSocket implements AcpSocket {
     this.listeners.set(type, set);
   }
 
+  removeEventListener(
+    type: string,
+    listener: (event: { data?: string }) => void,
+  ) {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  listenerCount(type: string): number {
+    return this.listeners.get(type)?.size ?? 0;
+  }
+
   close() {
+    this.closeCount += 1;
     this.emit("close", {});
   }
 
@@ -72,6 +85,32 @@ describe("createWebSocketStream", () => {
     socket.close();
     expect(() => socket.emit("message", { data: "{}" })).not.toThrow();
     await expect(reader.read()).resolves.toEqual({ done: true, value: undefined });
+  });
+
+  it("detaches socket listeners and closes the socket on cancel", async () => {
+    const socket = new FakeSocket();
+    const stream = createWebSocketStream(socket);
+    const reader = stream.readable.getReader();
+    expect(socket.listenerCount("message")).toBe(1);
+
+    await reader.cancel();
+
+    expect(socket.closeCount).toBe(1);
+    expect(socket.listenerCount("message")).toBe(0);
+    expect(socket.listenerCount("close")).toBe(0);
+    expect(socket.listenerCount("error")).toBe(0);
+  });
+
+  it("rejects writes after the stream is closed", async () => {
+    const socket = new FakeSocket();
+    const stream = createWebSocketStream(socket);
+    const writer = stream.writable.getWriter();
+
+    await writer.close();
+
+    await expect(
+      writer.write({ jsonrpc: "2.0", id: 3, method: "ping" }),
+    ).rejects.toThrow();
   });
 
   it("errors the readable side on malformed JSON", async () => {

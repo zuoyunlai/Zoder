@@ -298,3 +298,10 @@ fs::copy(&source, backup_dir.join(name))?;
 - **P2-9**：`build-goose.ps1` 增加跨进程锁、`-LiteralPath`、唯一临时文件与 `try/finally` 清理；补丁失败时报告已成功应用的补丁列表，sidecar 替换失败提示先退出 Zoder。
 - **验证**：`cargo test` 111 通过（1 ignored），新增 3 个代理测试（密钥注入、坏票据、非 WebSocket）；`cargo clippy --all-targets` 无警告。
 - **仍未完成**：App 级 `items` 订阅与 `onBranch` 稳定性优化（与活动会话分叉 UI 冲突）、WebSocket 应用层心跳、代码签名证书与自动更新密钥、仓库清理。
+
+## 八、第五轮修复（2026-12-06）
+
+- **P2-3**：`acp/stream.ts` 关闭或取消时解绑监听、关闭 socket，写入侧关闭后拒绝新帧。
+- **P1-10 部分**：`ChatPane` 的降级提示/轮次 diff 使用 `useMemo`；分支回调稳定化，`MessageBubble` 的 `memo` 不再被内联闭包击穿。
+- **P2-10**：补丁测试脚本增加完整 features 的 `cargo check -p goose`。
+- **验证**：UI `tsc -b` 通过，`vitest run` 463 项通过； Rust 无改动。

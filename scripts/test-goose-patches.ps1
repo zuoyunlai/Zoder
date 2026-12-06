@@ -24,6 +24,10 @@ try {
     & $Cargo test -p oi-kit-provider-types --lib
     if ($LASTEXITCODE -ne 0) { throw "provider-types tests failed" }
 
+    $Features = 'acp-http,rustls-tls,system-keyring,bundled-mcp,scheduler,tree-sitter,platform-apps,chat-recall,code-mode'
+    & $Cargo check -p goose --features $Features
+    if ($LASTEXITCODE -ne 0) { throw "goose check with the release features failed" }
+
     & $Cargo test -p goose --lib -- developer::shell::tests
     if ($LASTEXITCODE -ne 0) { throw "shell patch tests failed" }
 
