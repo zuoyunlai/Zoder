@@ -3,9 +3,11 @@ import {
   setDefaultMode,
   setReplyStyle,
   setShowThinking,
+  setSpellCheckEnabled,
   useDefaultMode,
   useReplyStyle,
   useShowThinking,
+  useSpellCheckEnabled,
   type DefaultMode,
   type ReplyStyle,
 } from "../../preferences";
@@ -52,6 +54,7 @@ export function ChatSettings({
   const defaultMode = useDefaultMode();
   const replyStyle = useReplyStyle();
   const showThinking = useShowThinking();
+  const spellCheck = useSpellCheckEnabled();
 
   return (
     <div className="space-y-4">
@@ -158,6 +161,56 @@ export function ChatSettings({
               <option value="collapse">{t("折叠")}</option>
               <option value="expand">{t("展开")}</option>
             </select>
+          </label>
+        </div>
+      </section>
+
+      <section className="rounded-lg border border-border p-4">
+        <h3 className="text-sm font-medium">{t("输入与安全")}</h3>
+        <div className="mt-3 space-y-3">
+          <label className="flex items-center justify-between gap-3 text-sm">
+            <span className="flex items-center gap-2">
+              {t("实时语音")}
+              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                {t("暂不支持")}
+              </span>
+            </span>
+            <input type="checkbox" disabled className="h-4 w-4" />
+          </label>
+          <label className="flex items-center justify-between gap-3 text-sm">
+            <span className="flex items-center gap-2">
+              {t("语音输入提供商")}
+              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                {t("暂不支持")}
+              </span>
+            </span>
+            <select
+              disabled
+              aria-label={t("语音输入提供商")}
+              className="rounded-md border border-input bg-background px-2 py-1 text-xs text-muted-foreground"
+            >
+              <option>{t("已禁用")}</option>
+            </select>
+          </label>
+          <label className="flex items-center justify-between gap-3 text-sm">
+            <span>{t("启用拼写检查")}</span>
+            <input
+              type="checkbox"
+              checked={spellCheck}
+              onChange={(event) =>
+                setSpellCheckEnabled(event.target.checked)
+              }
+              className="h-4 w-4 accent-primary"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-3 text-sm">
+            <span className="flex items-center gap-2">
+              {t("启用提示注入检测")}
+              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                {t("暂不支持")}
+              </span>
+            </span>
+            <input type="checkbox" disabled className="h-4 w-4" />
           </label>
         </div>
       </section>

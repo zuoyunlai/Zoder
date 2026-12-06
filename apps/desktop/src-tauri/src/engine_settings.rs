@@ -3,11 +3,17 @@ use serde::Serialize;
 use std::path::PathBuf;
 use tauri::State;
 
-const SETTING_KEYS: [&str; 4] = [
+const SETTING_KEYS: [&str; 10] = [
     "GOOSE_MAX_TURNS",
     "GOOSE_AUTO_COMPACT_THRESHOLD",
     "GOOSE_AUTO_COMPACT_TOKEN_LIMIT",
     "GOOSE_CONTEXT_LIMIT",
+    "GOOSE_AUTO_EFFORT_ENABLED",
+    "GOOSE_TOOL_PAIR_SUMMARIZATION",
+    "GOOSE_TOOL_CALL_CUTOFF",
+    "GOOSE_RECIPE_RETRY_TIMEOUT_SECONDS",
+    "GOOSE_RECIPE_ON_FAILURE_TIMEOUT_SECONDS",
+    "GOOSE_STOP_HOOK_BLOCK_CAP",
 ];
 
 const PROMPTS: [(&str, &str); 10] = [
@@ -30,6 +36,12 @@ pub struct EngineSettings {
     pub auto_compact_threshold: String,
     pub auto_compact_token_limit: String,
     pub context_limit: String,
+    pub auto_effort_enabled: String,
+    pub tool_pair_summarization: String,
+    pub tool_call_cutoff: String,
+    pub retry_timeout: String,
+    pub failure_timeout: String,
+    pub stop_hook_block_cap: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -70,6 +82,18 @@ pub fn read_engine_settings(state: State<'_, GooseState>) -> Result<EngineSettin
         auto_compact_threshold: read_value(&content, "GOOSE_AUTO_COMPACT_THRESHOLD"),
         auto_compact_token_limit: read_value(&content, "GOOSE_AUTO_COMPACT_TOKEN_LIMIT"),
         context_limit: read_value(&content, "GOOSE_CONTEXT_LIMIT"),
+        auto_effort_enabled: read_value(&content, "GOOSE_AUTO_EFFORT_ENABLED"),
+        tool_pair_summarization: read_value(
+            &content,
+            "GOOSE_TOOL_PAIR_SUMMARIZATION",
+        ),
+        tool_call_cutoff: read_value(&content, "GOOSE_TOOL_CALL_CUTOFF"),
+        retry_timeout: read_value(&content, "GOOSE_RECIPE_RETRY_TIMEOUT_SECONDS"),
+        failure_timeout: read_value(
+            &content,
+            "GOOSE_RECIPE_ON_FAILURE_TIMEOUT_SECONDS",
+        ),
+        stop_hook_block_cap: read_value(&content, "GOOSE_STOP_HOOK_BLOCK_CAP"),
     })
 }
 
@@ -142,5 +166,22 @@ pub fn reset_prompt(state: State<'_, GooseState>, name: String) -> Result<(), St
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.to_string()),
+    }
+}
+
+pub const TYPESAFE_ACCOUNT: &str = "typesafe";
+
+#[tauri::command]
+pub fn has_typesafe_key() -> bool {
+    crate::secrets::get_service_key(TYPESAFE_ACCOUNT).is_some()
+}
+
+#[tauri::command]
+pub fn set_typesafe_key(key: String) -> Result<(), String> {
+    let trimmed = key.trim();
+    if trimmed.is_empty() {
+        crate::secrets::clear_service_key(TYPESAFE_ACCOUNT)
+    } else {
+        crate::secrets::set_service_key(TYPESAFE_ACCOUNT, trimmed)
     }
 }

@@ -12,6 +12,7 @@ const THINKING_KEY = "zoder.showThinking";
 const DEFAULT_MODE_KEY = "zoder.defaultMode";
 const REPLY_STYLE_KEY = "zoder.replyStyle";
 const SLASH_COMMANDS_KEY = "zoder.slashCommands";
+const SPELL_CHECK_KEY = "zoder.spellCheck";
 const DEFAULT_WIDTH = 900;
 
 const FONT_PX: Record<FontSize, string> = {
@@ -52,6 +53,7 @@ let showThinking = loadShowThinking();
 let defaultMode = loadDefaultMode();
 let replyStyle = loadReplyStyle();
 let slashCommandsEnabled = loadSlashCommandsEnabled();
+let spellCheckEnabled = loadSpellCheckEnabled();
 
 function loadDefaultMode(): DefaultMode {
   try {
@@ -73,6 +75,36 @@ function loadReplyStyle(): ReplyStyle {
   } catch {
     return "compact";
   }
+}
+
+function loadSpellCheckEnabled(): boolean {
+  try {
+    return window.localStorage.getItem(SPELL_CHECK_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+export function getSpellCheckEnabled(): boolean {
+  return spellCheckEnabled;
+}
+
+export function setSpellCheckEnabled(value: boolean): void {
+  spellCheckEnabled = value;
+  try {
+    window.localStorage.setItem(SPELL_CHECK_KEY, String(value));
+  } catch {
+    // ignore
+  }
+  emit();
+}
+
+export function useSpellCheckEnabled(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    getSpellCheckEnabled,
+    getSpellCheckEnabled,
+  );
 }
 
 function loadSlashCommandsEnabled(): boolean {

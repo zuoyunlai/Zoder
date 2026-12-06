@@ -345,6 +345,11 @@ pub fn all_env_keys() -> Vec<(String, String)> {
             keys.push((provider.api_key_env, key));
         }
     }
+    if let Some(key) = crate::secrets::get_service_key("typesafe") {
+        if seen.insert("TYPESAFE_API_KEY".to_string()) {
+            keys.push(("TYPESAFE_API_KEY".to_string(), key));
+        }
+    }
     keys
 }
 

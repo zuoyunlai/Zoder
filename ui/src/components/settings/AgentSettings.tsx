@@ -11,12 +11,22 @@ interface EngineSettings {
   autoCompactThreshold: string;
   autoCompactTokenLimit: string;
   contextLimit: string;
+  autoEffortEnabled: string;
+  toolPairSummarization: string;
+  toolCallCutoff: string;
+  retryTimeout: string;
+  failureTimeout: string;
+  stopHookBlockCap: string;
 }
 
 function toPercent(value: string): string {
   const number = Number(value);
   if (!Number.isFinite(number) || number <= 0) return "";
   return String(Math.round(number * 100));
+}
+
+function isOn(value: string): boolean {
+  return value === "true" || value === "1";
 }
 
 export function AgentSettings() {
@@ -30,16 +40,34 @@ export function AgentSettings() {
   const [threshold, setThreshold] = useState("");
   const [tokenLimit, setTokenLimit] = useState("");
   const [contextLimit, setContextLimit] = useState("");
+  const [autoEffort, setAutoEffort] = useState(false);
+  const [typesafeKey, setTypesafeKey] = useState("");
+  const [hasTypesafeKey, setHasTypesafeKey] = useState(false);
+  const [toolPair, setToolPair] = useState(false);
+  const [toolCutoff, setToolCutoff] = useState("");
+  const [retryTimeout, setRetryTimeout] = useState("");
+  const [failureTimeout, setFailureTimeout] = useState("");
+  const [stopCap, setStopCap] = useState("");
 
   useEffect(() => {
     let cancelled = false;
-    void invoke<EngineSettings>("read_engine_settings")
-      .then((settings) => {
+    void Promise.all([
+      invoke<EngineSettings>("read_engine_settings"),
+      invoke<boolean>("has_typesafe_key").catch(() => false),
+    ])
+      .then(([settings, hasKey]) => {
         if (cancelled) return;
         setMaxTurns(settings?.maxTurns ?? "");
         setThreshold(toPercent(settings?.autoCompactThreshold ?? ""));
         setTokenLimit(settings?.autoCompactTokenLimit ?? "");
         setContextLimit(settings?.contextLimit ?? "");
+        setAutoEffort(isOn(settings?.autoEffortEnabled ?? ""));
+        setToolPair(isOn(settings?.toolPairSummarization ?? ""));
+        setToolCutoff(settings?.toolCallCutoff ?? "");
+        setRetryTimeout(settings?.retryTimeout ?? "");
+        setFailureTimeout(settings?.failureTimeout ?? "");
+        setStopCap(settings?.stopHookBlockCap ?? "");
+        setHasTypesafeKey(Boolean(hasKey));
       })
       .catch((loadError) => {
         if (!cancelled) {
@@ -55,6 +83,21 @@ export function AgentSettings() {
       cancelled = true;
     };
   }, []);
+
+  async function saveKey() {
+    setError(null);
+    setMessage(null);
+    try {
+      await invoke("set_typesafe_key", { key: typesafeKey });
+      setHasTypesafeKey(typesafeKey.trim().length > 0);
+      setTypesafeKey("");
+      setMessage(t("已保存，重启应用后生效"));
+    } catch (keyError) {
+      setError(
+        keyError instanceof Error ? keyError.message : String(keyError),
+      );
+    }
+  }
 
   async function save() {
     setSaving(true);
@@ -80,6 +123,30 @@ export function AgentSettings() {
         invoke("save_engine_setting", {
           key: "GOOSE_CONTEXT_LIMIT",
           value: contextLimit.trim(),
+        }),
+        invoke("save_engine_setting", {
+          key: "GOOSE_AUTO_EFFORT_ENABLED",
+          value: autoEffort ? "true" : "false",
+        }),
+        invoke("save_engine_setting", {
+          key: "GOOSE_TOOL_PAIR_SUMMARIZATION",
+          value: toolPair ? "true" : "false",
+        }),
+        invoke("save_engine_setting", {
+          key: "GOOSE_TOOL_CALL_CUTOFF",
+          value: toolPair ? toolCutoff.trim() : "",
+        }),
+        invoke("save_engine_setting", {
+          key: "GOOSE_RECIPE_RETRY_TIMEOUT_SECONDS",
+          value: retryTimeout.trim(),
+        }),
+        invoke("save_engine_setting", {
+          key: "GOOSE_RECIPE_ON_FAILURE_TIMEOUT_SECONDS",
+          value: failureTimeout.trim(),
+        }),
+        invoke("save_engine_setting", {
+          key: "GOOSE_STOP_HOOK_BLOCK_CAP",
+          value: stopCap.trim(),
         }),
       ]);
       setMessage(t("已保存，重启应用后生效"));
@@ -114,7 +181,55 @@ export function AgentSettings() {
             className="h-4 w-4 accent-primary"
           />
         </label>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+
+        <div className="mt-3 border-t border-border pt-3">
+          <label className="flex items-center justify-between gap-3 text-sm">
+            <span>{t("自动思考强度")}</span>
+            <input
+              type="checkbox"
+              checked={autoEffort}
+              onChange={(event) => setAutoEffort(event.target.checked)}
+              className="h-4 w-4 accent-primary"
+            />
+          </label>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t("为每个请求自动选择思考强度，需要 TypeSafe API 密钥。")}
+          </p>
+          {autoEffort ? (
+            <div className="mt-2 space-y-2">
+              <label className="block text-xs">
+                <span>{t("TypeSafe API 密钥")}</span>
+                <input
+                  type="password"
+                  value={typesafeKey}
+                  onChange={(event) => setTypesafeKey(event.target.value)}
+                  placeholder={
+                    hasTypesafeKey
+                      ? t("已保存，输入新值可替换")
+                      : t("输入 API 密钥")
+                  }
+                  className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+                />
+              </label>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void saveKey()}
+                  className="rounded-md border border-border px-3 py-1 text-xs"
+                >
+                  {t("保存密钥")}
+                </button>
+                {hasTypesafeKey ? (
+                  <span className="text-[11px] text-muted-foreground">
+                    {t("已保存密钥")}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="mt-3 grid gap-3 border-t border-border pt-3 sm:grid-cols-2">
           <label className="block text-sm">
             <span>{t("最大轮次")}</span>
             <input
@@ -156,6 +271,66 @@ export function AgentSettings() {
             />
           </label>
         </div>
+
+        <div className="mt-3 border-t border-border pt-3">
+          <label className="flex items-center justify-between gap-3 text-sm">
+            <span>{t("工具对压缩")}</span>
+            <input
+              type="checkbox"
+              checked={toolPair}
+              onChange={(event) => setToolPair(event.target.checked)}
+              className="h-4 w-4 accent-primary"
+            />
+          </label>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t("汇总较早的工具请求和响应以节省上下文。")}
+          </p>
+          <label className="mt-2 block text-sm">
+            <span>{t("截断值")}</span>
+            <input
+              value={toolCutoff}
+              onChange={(event) => setToolCutoff(event.target.value)}
+              disabled={!toolPair}
+              inputMode="numeric"
+              placeholder={t("自动")}
+              className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm disabled:opacity-50"
+            />
+          </label>
+        </div>
+
+        <div className="mt-3 grid gap-3 border-t border-border pt-3 sm:grid-cols-2">
+          <label className="block text-sm">
+            <span>{t("重试超时")}</span>
+            <input
+              value={retryTimeout}
+              onChange={(event) => setRetryTimeout(event.target.value)}
+              inputMode="numeric"
+              placeholder="300"
+              className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+            />
+          </label>
+          <label className="block text-sm">
+            <span>{t("失败超时")}</span>
+            <input
+              value={failureTimeout}
+              onChange={(event) => setFailureTimeout(event.target.value)}
+              inputMode="numeric"
+              placeholder="600"
+              className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+            />
+          </label>
+          <label className="block text-sm">
+            <span>{t("停止钩子阻止上限")}</span>
+            <input
+              value={stopCap}
+              onChange={(event) => setStopCap(event.target.value)}
+              inputMode="numeric"
+              placeholder="8"
+              className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+            />
+          </label>
+        </div>
+
         <div className="mt-3 flex justify-end">
           <button
             type="button"
@@ -175,9 +350,22 @@ export function AgentSettings() {
           </p>
         ) : null}
       </section>
-      <p className="text-xs text-muted-foreground">
-        {t("语音、提示注入检测与外部后端等选项当前内置后端暂不支持。")}
-      </p>
+
+      <section className="rounded-lg border border-border p-4">
+        <h3 className="flex items-center gap-2 text-sm font-medium">
+          {t("外部后端（ACP）")}
+          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            {t("暂不支持")}
+          </span>
+        </h3>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {t("默认启动本地内置后端；连接外部 ACP 后端的能力尚未提供。")}
+        </p>
+        <label className="mt-3 flex items-center justify-between gap-3 text-sm opacity-60">
+          <span>{t("使用外部后端")}</span>
+          <input type="checkbox" disabled className="h-4 w-4" />
+        </label>
+      </section>
     </div>
   );
 }

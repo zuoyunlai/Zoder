@@ -163,6 +163,8 @@ fn main() {
             engine_settings::list_prompts,
             engine_settings::save_prompt,
             engine_settings::reset_prompt,
+            engine_settings::has_typesafe_key,
+            engine_settings::set_typesafe_key,
             provider_models::list_model_providers,
             provider_models::save_model_provider,
             provider_models::delete_model_provider,

@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { useT, useLanguage } from "../i18n";
+import { useSpellCheckEnabled } from "../preferences";
 import {
   fileToAttachment,
   type PromptAttachment,
@@ -106,6 +107,7 @@ export function Composer({
 }: ComposerProps) {
   const t = useT();
   const language = useLanguage();
+  const spellCheck = useSpellCheckEnabled();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const menuRootRef = useRef<HTMLDivElement>(null);
@@ -584,6 +586,7 @@ export function Composer({
             onPaste={handlePaste}
             onBlur={() => setMention(null)}
             rows={3}
+            spellCheck={spellCheck}
             placeholder={t("发送消息，/ 调用指令")}
             className="max-h-52 w-full resize-none bg-transparent px-3 py-3 text-sm outline-none placeholder:text-muted-foreground/70"
           />
