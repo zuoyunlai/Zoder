@@ -381,6 +381,10 @@ export function SessionList({
                 className={`relative flex items-center rounded-md ${
                   isActive ? "bg-accent/60" : ""
                 }`}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  setMenuFor(group.key);
+                }}
               >
                 <button
                   type="button"
@@ -540,6 +544,12 @@ export function SessionList({
                               });
                             }}
                             onMouseLeave={() => setHoverInfo(null)}
+                            onContextMenu={(event) => {
+                              event.preventDefault();
+                              setHoverInfo(null);
+                              setMoveMenuOpen(false);
+                              setSessionMenu(session.sessionId);
+                            }}
                           >
                             <button
                               type="button"

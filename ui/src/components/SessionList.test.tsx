@@ -174,6 +174,19 @@ describe("SessionList", () => {
     expect(onMoveSession).toHaveBeenCalledWith("s1", "C:\\work\\two");
   });
 
+  it("opens the session menu on right click", () => {
+    const onRename = vi.fn();
+    renderList({ onRename });
+    const row = screen.getByText("Alpha").closest("div.group");
+
+    fireEvent.contextMenu(row as Element);
+
+    const menu = screen.getByTestId("session-menu");
+    expect(within(menu).getByText("重命名")).toBeInTheDocument();
+    fireEvent.click(within(menu).getByText("重命名"));
+    expect(onRename).toHaveBeenCalledWith(sessions[0]);
+  });
+
   it("copies the session id from the menu", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -281,6 +294,15 @@ describe("SessionList", () => {
     );
     fireEvent.click(screen.getByText("删除工作区"));
     expect(onDeleteWorkspace).toHaveBeenCalledWith("C:\\work\\one");
+  });
+
+  it("opens the workspace menu on right click", () => {
+    renderList({ onRenameWorkspace: () => {}, onCopyWorkspace: vi.fn() });
+
+    fireEvent.contextMenu(screen.getByText("One"));
+
+    expect(screen.getByText("归档工作区")).toBeInTheDocument();
+    expect(screen.getByText("打开目录")).toBeInTheDocument();
   });
 
   it("restores an archived workspace", () => {
