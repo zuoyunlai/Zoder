@@ -364,6 +364,14 @@ const EN: Record<string, string> = {
   "还没有保存的主题": "No saved theme yet",
   "已复制当前主题": "Current theme copied",
   "复制失败": "Copy failed",
+  "当前使用自定义主题": "Using a custom theme",
+  "当前使用内置主题": "Using the built-in theme",
+  "载入当前主题": "Load current theme",
+  "保存的主题已载入编辑器": "Saved theme loaded into the editor",
+  "清除自定义主题": "Clear custom theme",
+  "清除后恢复内置配色，确定继续？":
+    "This restores the built-in colors. Continue?",
+  "已清除自定义主题": "Custom theme cleared",
   "已断开 {name}": "Disconnected {name}",
   "浏览器模式不支持发起局域网配对，请在桌面端操作。":
     "LAN pairing is only available in the desktop app.",
@@ -755,6 +763,11 @@ const EN: Record<string, string> = {
   "自定义提示词不能为空": "A custom prompt cannot be empty",
   "已恢复内置提示词，重启应用后生效":
     "Restored the built-in prompt. Restart the app to apply.",
+  "搜索提示词": "Search prompts",
+  "搜索名称或描述": "Search name or description",
+  "只看已自定义": "Customized only",
+  "{count} 个模板": "{count} templates",
+  "没有匹配的提示词": "No matching prompts",
   "GitHub 仓库": "GitHub repository",
   "版本发布": "Releases",
   "已复制": "Copied",

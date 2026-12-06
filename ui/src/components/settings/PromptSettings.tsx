@@ -18,6 +18,8 @@ export function PromptSettings() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [onlyCustomized, setOnlyCustomized] = useState(false);
 
   async function load() {
     try {
@@ -84,6 +86,15 @@ export function PromptSettings() {
     }
   }
 
+  const filtered = prompts.filter((prompt) => {
+    if (onlyCustomized && !prompt.customized) return false;
+    const needle = query.trim().toLowerCase();
+    if (!needle) return true;
+    return `${prompt.name} ${prompt.description}`
+      .toLowerCase()
+      .includes(needle);
+  });
+
   return (
     <div className="space-y-4">
       <div className="flex gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
@@ -94,8 +105,32 @@ export function PromptSettings() {
           )}
         </p>
       </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          aria-label={t("搜索提示词")}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={t("搜索名称或描述")}
+          className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-xs"
+        />
+        <button
+          type="button"
+          aria-pressed={onlyCustomized}
+          onClick={() => setOnlyCustomized((previous) => !previous)}
+          className={`rounded-md border px-3 py-1.5 text-xs ${
+            onlyCustomized
+              ? "border-primary/50 bg-primary/10 text-foreground"
+              : "border-border text-muted-foreground"
+          }`}
+        >
+          {t("只看已自定义")}
+        </button>
+        <span className="text-xs text-muted-foreground">
+          {t("{count} 个模板", { count: filtered.length })}
+        </span>
+      </div>
       <div className="space-y-2">
-        {prompts.map((prompt) => (
+        {filtered.map((prompt) => (
           <div
             key={prompt.name}
             className="rounded-lg border border-border p-3"
@@ -164,6 +199,11 @@ export function PromptSettings() {
             ) : null}
           </div>
         ))}
+        {filtered.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+            {t("没有匹配的提示词")}
+          </p>
+        ) : null}
       </div>
       {message ? (
         <p className="text-xs text-muted-foreground">{message}</p>

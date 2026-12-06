@@ -11,6 +11,14 @@ export function saveTheme(theme: ThemeRegistry): void {
   }
 }
 
+export function removeTheme(): void {
+  try {
+    localStorage.removeItem(THEME_STORAGE_KEY);
+  } catch {
+    // Storage may be unavailable; nothing to remove then.
+  }
+}
+
 export function loadTheme(): ThemeRegistry | null {
   const raw = localStorage.getItem(THEME_STORAGE_KEY);
   if (!raw) return null;

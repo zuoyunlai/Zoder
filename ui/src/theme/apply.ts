@@ -14,6 +14,10 @@ function removeApplied() {
   }
 }
 
+export function clearTheme(): void {
+  removeApplied();
+}
+
 export function applyTheme(
   registry: ThemeRegistry,
   mode: "light" | "dark",

@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { Monitor, Moon, Palette, Sun } from "lucide-react";
 import { useT, useLanguage } from "../../i18n";
-import { applyTheme } from "../../theme/apply";
+import { applyTheme, clearTheme } from "../../theme/apply";
 import { localizeThemeIssue } from "../../theme/issues";
 import {
   applyThemeMode,
@@ -10,7 +10,7 @@ import {
   saveThemeMode,
   type ThemeMode,
 } from "../../theme/mode";
-import { loadTheme, saveTheme } from "../../theme/storage";
+import { loadTheme, removeTheme, saveTheme } from "../../theme/storage";
 import { ThemeValidationError, validateTheme } from "../../theme/validate";
 
 const MODES = [
@@ -27,6 +27,7 @@ export function ThemeSettings() {
   const [issues, setIssues] = useState<string[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const [mode, setMode] = useState<ThemeMode>(() => loadThemeMode());
+  const [hasCustom, setHasCustom] = useState(() => loadTheme() !== null);
 
   function changeMode(next: ThemeMode) {
     setMode(next);
@@ -53,6 +54,7 @@ export function ThemeSettings() {
       const theme = validateTheme(JSON.parse(json));
       applyTheme(theme, resolveThemeMode(mode));
       saveTheme(theme);
+      setHasCustom(true);
       setIssues([]);
       setMessage(t("已应用：{name}", { name: theme.name ?? t("未命名主题") }));
     } catch (error) {
@@ -65,7 +67,29 @@ export function ThemeSettings() {
     }
   }
 
-  async function readFile(file: File | undefined) {    if (!file) return;
+  function loadCurrent() {
+    const theme = loadTheme();
+    if (!theme) {
+      setMessage(t("还没有保存的主题"));
+      return;
+    }
+    setJson(JSON.stringify(theme, null, 2));
+    setIssues([]);
+    setMessage(t("保存的主题已载入编辑器"));
+  }
+
+  function clearCurrent() {
+    if (!window.confirm(t("清除后恢复内置配色，确定继续？"))) return;
+    removeTheme();
+    clearTheme();
+    applyThemeMode(mode);
+    setHasCustom(false);
+    setIssues([]);
+    setMessage(t("已清除自定义主题"));
+  }
+
+  async function readFile(file: File | undefined) {
+    if (!file) return;
     setJson(await file.text());
     setIssues([]);
     setMessage(null);
@@ -80,6 +104,9 @@ export function ThemeSettings() {
         </h3>
         <p className="mt-1 text-xs text-muted-foreground">
           {t("粘贴主题 registry JSON，或选择本地文件。应用后会立即生效并保存。")}
+        </p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {hasCustom ? t("当前使用自定义主题") : t("当前使用内置主题")}
         </p>
       </div>
 
@@ -138,6 +165,22 @@ export function ThemeSettings() {
           className="rounded-md border border-border px-4 py-1.5 text-sm"
         >
           {t("复制当前主题")}
+        </button>
+        <button
+          type="button"
+          onClick={loadCurrent}
+          disabled={!hasCustom}
+          className="rounded-md border border-border px-4 py-1.5 text-sm disabled:opacity-50"
+        >
+          {t("载入当前主题")}
+        </button>
+        <button
+          type="button"
+          onClick={clearCurrent}
+          disabled={!hasCustom}
+          className="rounded-md border border-destructive/40 px-4 py-1.5 text-sm text-destructive disabled:opacity-50"
+        >
+          {t("清除自定义主题")}
         </button>
       </div>
 
