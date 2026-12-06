@@ -1,10 +1,14 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
+const { invokeMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
+}));
+
 vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => true,
-  invoke: vi.fn(async () => undefined),
+  invoke: invokeMock,
 }));
 
 import { RightPanel } from "./RightPanel";
@@ -31,6 +35,11 @@ function renderPanel(overrides: Partial<ComponentProps<typeof RightPanel>> = {})
 }
 
 describe("RightPanel", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue(undefined);
+  });
+
   afterEach(cleanup);
 
   it("lists files and previews a selected file", async () => {
@@ -88,6 +97,46 @@ describe("RightPanel", () => {
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith("G:\\work\\src/main.rs"),
     );
+  });
+
+  it("searches file contents with line numbers", async () => {
+    invokeMock.mockImplementation(async (command: string) =>
+      command === "search_workspace_contents"
+        ? [{ path: "src/main.rs", line: 2, text: "let needle = 1;" }]
+        : undefined,
+    );
+    const onOpenFile = vi.fn();
+    renderPanel({ onOpenFile });
+
+    fireEvent.click(screen.getByRole("button", { name: "搜索内容" }));
+    fireEvent.change(screen.getByLabelText("搜索文件"), {
+      target: { value: "needle" },
+    });
+
+    expect(await screen.findByText("src/main.rs:2")).toBeInTheDocument();
+    expect(screen.getByText("let needle = 1;")).toBeInTheDocument();
+    expect(invokeMock).toHaveBeenCalledWith("search_workspace_contents", {
+      workspace: "G:\\work",
+      query: "needle",
+      limit: 50,
+    });
+
+    fireEvent.click(screen.getByText("src/main.rs:2"));
+    expect(onOpenFile).toHaveBeenCalledWith("src/main.rs");
+  });
+
+  it("says so when file contents do not match", async () => {
+    invokeMock.mockResolvedValue([]);
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "搜索内容" }));
+    fireEvent.change(screen.getByLabelText("搜索文件"), {
+      target: { value: "missing" },
+    });
+
+    expect(
+      await screen.findByText("未找到匹配内容"),
+    ).toBeInTheDocument();
   });
 
   it("searches files and opens a result", async () => {

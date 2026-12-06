@@ -12,6 +12,10 @@ const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_MENTION_RESULTS: usize = 300;
 const MAX_SEARCH_RESULTS: usize = 100;
 const MAX_SEARCH_VISITED: usize = 5000;
+const MAX_CONTENT_RESULTS: usize = 100;
+const MAX_CONTENT_FILES: usize = 2000;
+const MAX_CONTENT_FILE_BYTES: u64 = 512 * 1024;
+const CONTENT_LINE_PREVIEW: usize = 240;
 
 const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -36,6 +40,14 @@ pub struct DirEntry {
     pub name: String,
     pub path: String,
     pub is_dir: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentMatch {
+    pub path: String,
+    pub line: usize,
+    pub text: String,
 }
 
 pub fn resolve_within(root: &Path, relative: &str) -> io::Result<PathBuf> {
@@ -305,8 +317,84 @@ fn search_files(root: &Path, query: &str) -> io::Result<Vec<String>> {
     Ok(results)
 }
 
-fn write_text_file(root: &Path, relative: &str, content: &str) -> io::Result<()> {
-    let path = resolve_for_write(root, relative)?;
+fn search_contents(
+    root: &Path,
+    query: &str,
+    limit: usize,
+) -> io::Result<Vec<ContentMatch>> {
+    let root = root.canonicalize()?;
+    if !root.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "工作区不是目录",
+        ));
+    }
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut matches = Vec::new();
+    let mut scanned = 0usize;
+    for result in workspace_walker(&root).build() {
+        if matches.len() >= limit || scanned >= MAX_CONTENT_FILES {
+            break;
+        }
+        let Ok(entry) = result else {
+            continue;
+        };
+        if entry.depth() == 0 {
+            continue;
+        }
+        let Some(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() || !file_type.is_file() {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if metadata.len() == 0 || metadata.len() > MAX_CONTENT_FILE_BYTES {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(entry.path()) else {
+            continue;
+        };
+        if bytes.contains(&0) {
+            continue;
+        }
+        let Ok(text) = String::from_utf8(bytes) else {
+            continue;
+        };
+        scanned += 1;
+
+        let Ok(relative) = entry.path().strip_prefix(&root) else {
+            continue;
+        };
+        let relative = relative.to_string_lossy().replace('\\', "/");
+        for (index, line) in text.lines().enumerate() {
+            if matches.len() >= limit {
+                break;
+            }
+            if !line.to_lowercase().contains(&needle) {
+                continue;
+            }
+            matches.push(ContentMatch {
+                path: relative.clone(),
+                line: index + 1,
+                text: line
+                    .trim_end_matches('\r')
+                    .chars()
+                    .take(CONTENT_LINE_PREVIEW)
+                    .collect(),
+            });
+        }
+    }
+    Ok(matches)
+}
+
+fn write_text_file(root: &Path, relative: &str, content: &str) -> io::Result<()> {    let path = resolve_for_write(root, relative)?;
     // `fs::write` follows a symlink in the final component, which could
     // redirect the write outside the workspace.
     if std::fs::symlink_metadata(&path)
@@ -528,6 +616,30 @@ mod tests {
         assert!(results.contains(&"src/nested/FindMe.txt".to_string()));
         assert!(!results.iter().any(|path| path.contains("node_modules")));
         assert!(search_files(&root, "   ").unwrap().is_empty());
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn searches_file_contents_with_line_numbers() {
+        let root = temp_workspace();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("src/main.rs"),
+            "fn main() {\n    let needLe = 1;\n}\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("node_modules")).unwrap();
+        fs::write(root.join("node_modules/find-me.txt"), "needle\n").unwrap();
+        fs::write(root.join("binary.bin"), [0u8, b'n', b'e']).unwrap();
+
+        let matches = search_contents(&root, "needle", 10).unwrap();
+
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].path, "src/main.rs");
+        assert_eq!(matches[0].line, 2);
+        assert!(matches[0].text.contains("needLe"));
+        assert!(search_contents(&root, "  ", 10).unwrap().is_empty());
 
         fs::remove_dir_all(root).ok();
     }
@@ -1044,6 +1156,19 @@ pub fn search_workspace_entries(
 ) -> Result<Vec<DirEntry>, String> {
     let limit = limit.unwrap_or(MAX_MENTION_RESULTS).clamp(1, MAX_MENTION_RESULTS);
     search_entries(Path::new(&workspace), &query, limit)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn search_workspace_contents(
+    workspace: String,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<ContentMatch>, String> {
+    let limit = limit
+        .unwrap_or(MAX_CONTENT_RESULTS)
+        .clamp(1, MAX_CONTENT_RESULTS);
+    search_contents(Path::new(&workspace), &query, limit)
         .map_err(|error| error.to_string())
 }
 

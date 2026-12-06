@@ -192,6 +192,7 @@ fn main() {
             workspace::pick_workspace_folder,
             workspace::workspace_git_checkout,
             workspace::search_workspace_entries,
+            workspace::search_workspace_contents,
             workspace::reveal_path,
             workspace::open_path,
             workspace_watch::watch_workspace,
