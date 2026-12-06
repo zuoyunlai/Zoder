@@ -84,7 +84,7 @@ powershell -File scripts/test-goose-patches.ps1 -Full
 
 测试脚本覆盖：JSON 修复、PowerShell UTF-8、edit diff、ACP diff 转换、能力画像、
 解析失败升级、Tauri Origin、命令策略、provider 可靠性、审批重放与 Claude hooks。
-`-Full` 额外运行 goose 完整 lib 套件（单线程，跳过 `gcpauth`、`command_auth`、
+`-Full` 额外运行 goose 完整 lib 套件（跳过 `gcpauth`、`command_auth`、
 `claude_code` 三组认证测试）。
 
 ## 兼容性校验（不构建）

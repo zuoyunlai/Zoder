@@ -73,7 +73,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "frontmatter hook tests failed" }
 
     if ($Full) {
-        & $Cargo test -p goose --lib -- --skip gcpauth --skip command_auth --skip claude_code --test-threads=1
+        & $Cargo test -p goose --lib -- --skip gcpauth --skip command_auth --skip claude_code
         if ($LASTEXITCODE -ne 0) { throw "full goose tests failed" }
     }
 }
