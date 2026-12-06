@@ -2,6 +2,12 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, Copy, FolderOpen } from "lucide-react";
 import { useT } from "../i18n";
+import {
+  setLineNumbersEnabled,
+  setWrapLinesEnabled,
+  useLineNumbersEnabled,
+  useWrapLinesEnabled,
+} from "../preferences";
 import { MarkdownMessage } from "./MarkdownMessage";
 
 export interface FilePreviewProps {
@@ -24,6 +30,8 @@ export function FilePreview({
   onSave,
 }: FilePreviewProps) {
   const t = useT();
+  const lineNumbers = useLineNumbersEnabled();
+  const wrapLines = useWrapLinesEnabled();
   const [editing, setEditing] = useState(false);
   const [preview, setPreview] = useState(false);
   const [draft, setDraft] = useState(content);
@@ -207,6 +215,32 @@ export function FilePreview({
             <>
               <button
                 type="button"
+                aria-label={t("行号")}
+                aria-pressed={lineNumbers}
+                onClick={() => setLineNumbersEnabled(!lineNumbers)}
+                className={`rounded-md border px-2 py-0.5 ${
+                  lineNumbers
+                    ? "border-primary/50 bg-primary/10 text-foreground"
+                    : "border-border"
+                }`}
+              >
+                {t("行号")}
+              </button>
+              <button
+                type="button"
+                aria-label={t("自动换行")}
+                aria-pressed={wrapLines}
+                onClick={() => setWrapLinesEnabled(!wrapLines)}
+                className={`rounded-md border px-2 py-0.5 ${
+                  wrapLines
+                    ? "border-primary/50 bg-primary/10 text-foreground"
+                    : "border-border"
+                }`}
+              >
+                {t("自动换行")}
+              </button>
+              <button
+                type="button"
                 aria-label={contentCopied ? t("已复制") : t("复制内容")}
                 onClick={() => void copyContent()}
                 className="flex items-center gap-1 rounded-md border border-border px-2 py-0.5"
@@ -280,8 +314,33 @@ export function FilePreview({
         <div className="scrollbar-none min-h-0 flex-1 overflow-auto p-4">
           <MarkdownMessage text={content} />
         </div>
+      ) : lineNumbers ? (
+        <div className="scrollbar-none min-h-0 flex-1 overflow-auto py-3 font-mono text-xs">
+          <div className={wrapLines ? "min-w-0" : "min-w-max"}>
+            {visible.split("\n").map((line, index) => (
+              <div key={index} className="flex">
+                <span className="w-12 shrink-0 select-none pr-3 text-right text-muted-foreground/50">
+                  {index + 1}
+                </span>
+                <span
+                  className={
+                    wrapLines
+                      ? "min-w-0 flex-1 whitespace-pre-wrap break-words pr-3"
+                      : "flex-1 whitespace-pre pr-3"
+                  }
+                >
+                  {line || " "}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
       ) : (
-        <pre className="scrollbar-none min-h-0 flex-1 overflow-auto p-3 font-mono text-xs">
+        <pre
+          className={`scrollbar-none min-h-0 flex-1 overflow-auto p-3 font-mono text-xs ${
+            wrapLines ? "whitespace-pre-wrap break-words" : "whitespace-pre"
+          }`}
+        >
           {visible}
         </pre>
       )}

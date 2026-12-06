@@ -82,6 +82,16 @@ describe("FilePreview", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows line numbers and lets them be turned off", () => {
+    render(
+      <FilePreview path="a.txt" content={"first\nsecond"} onClose={() => {}} />,
+    );
+
+    expect(screen.getByText("1")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "行号" }));
+    expect(screen.queryByText("1")).not.toBeInTheDocument();
+  });
+
   it("edits and saves content", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(

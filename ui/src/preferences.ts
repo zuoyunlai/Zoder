@@ -13,6 +13,8 @@ const DEFAULT_MODE_KEY = "zoder.defaultMode";
 const REPLY_STYLE_KEY = "zoder.replyStyle";
 const SLASH_COMMANDS_KEY = "zoder.slashCommands";
 const SPELL_CHECK_KEY = "zoder.spellCheck";
+const LINE_NUMBERS_KEY = "zoder.lineNumbers";
+const WRAP_LINES_KEY = "zoder.wrapLines";
 const DEFAULT_WIDTH = 900;
 
 const FONT_PX: Record<FontSize, string> = {
@@ -54,6 +56,8 @@ let defaultMode = loadDefaultMode();
 let replyStyle = loadReplyStyle();
 let slashCommandsEnabled = loadSlashCommandsEnabled();
 let spellCheckEnabled = loadSpellCheckEnabled();
+let lineNumbersEnabled = loadLineNumbersEnabled();
+let wrapLinesEnabled = loadWrapLinesEnabled();
 
 function loadDefaultMode(): DefaultMode {
   try {
@@ -75,6 +79,66 @@ function loadReplyStyle(): ReplyStyle {
   } catch {
     return "compact";
   }
+}
+
+function loadLineNumbersEnabled(): boolean {
+  try {
+    return window.localStorage.getItem(LINE_NUMBERS_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+export function getLineNumbersEnabled(): boolean {
+  return lineNumbersEnabled;
+}
+
+export function setLineNumbersEnabled(value: boolean): void {
+  lineNumbersEnabled = value;
+  try {
+    window.localStorage.setItem(LINE_NUMBERS_KEY, String(value));
+  } catch {
+    // ignore
+  }
+  emit();
+}
+
+export function useLineNumbersEnabled(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    getLineNumbersEnabled,
+    getLineNumbersEnabled,
+  );
+}
+
+function loadWrapLinesEnabled(): boolean {
+  try {
+    return window.localStorage.getItem(WRAP_LINES_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+export function getWrapLinesEnabled(): boolean {
+  return wrapLinesEnabled;
+}
+
+export function setWrapLinesEnabled(value: boolean): void {
+  wrapLinesEnabled = value;
+  try {
+    window.localStorage.setItem(WRAP_LINES_KEY, String(value));
+  } catch {
+    // ignore
+  }
+  emit();
+}
+
+export function useWrapLinesEnabled(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    getWrapLinesEnabled,
+    getWrapLinesEnabled,
+  );
 }
 
 function loadSpellCheckEnabled(): boolean {
