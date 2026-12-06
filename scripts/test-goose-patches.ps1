@@ -1,3 +1,7 @@
+param(
+    [switch]$Full
+)
+
 $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $PSScriptRoot
@@ -67,6 +71,11 @@ try {
 
     & $Cargo test -p goose --lib -- frontmatter
     if ($LASTEXITCODE -ne 0) { throw "frontmatter hook tests failed" }
+
+    if ($Full) {
+        & $Cargo test -p goose --lib -- --skip gcpauth --skip command_auth --skip claude_code --test-threads=1
+        if ($LASTEXITCODE -ne 0) { throw "full goose tests failed" }
+    }
 }
 finally {
     Pop-Location
