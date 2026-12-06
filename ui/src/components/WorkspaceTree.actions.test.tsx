@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
@@ -47,6 +47,8 @@ function submitName(name: string) {
 }
 
 describe("WorkspaceTree file actions", () => {
+  beforeEach(() => window.localStorage.clear());
+
   afterEach(() => {
     cleanup();
     mocks.invoke.mockClear();

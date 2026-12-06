@@ -22,6 +22,35 @@ import { useT } from "../i18n";
 import { workspaceName } from "../workspace";
 import { SessionRenameDialog } from "./SessionRenameDialog";
 
+const EXPANDED_KEY = "zoder.treeExpanded";
+
+function loadExpanded(root: string): Record<string, boolean> {
+  try {
+    const raw = window.localStorage.getItem(EXPANDED_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    const list = map[root];
+    if (!Array.isArray(list)) return {};
+    return Object.fromEntries(
+      list
+        .filter((path): path is string => typeof path === "string")
+        .map((path) => [path, true]),
+    );
+  } catch {
+    return {};
+  }
+}
+
+function saveExpanded(root: string, expanded: Record<string, boolean>) {
+  try {
+    const raw = window.localStorage.getItem(EXPANDED_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    map[root] = Object.keys(expanded).filter((path) => expanded[path]);
+    window.localStorage.setItem(EXPANDED_KEY, JSON.stringify(map));
+  } catch {
+    // Storage may be unavailable; expansion still works in memory.
+  }
+}
+
 interface NodeState {
   entries?: DirEntry[];
   loading?: boolean;
@@ -108,12 +137,17 @@ export function WorkspaceTree({
   }
 
   useEffect(() => {
+    const stored = loadExpanded(root);
     setNodes({});
-    setExpanded({});
+    setExpanded(stored);
     setSelection(null);
     setActionError(null);
     const timer = setTimeout(() => {
-      void load("", true);
+      void load("", true).then(() => {
+        for (const path of Object.keys(stored)) {
+          void load(path, true, true);
+        }
+      });
     }, 0);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -176,7 +210,9 @@ export function WorkspaceTree({
 
   function toggle(relative: string) {
     const open = !(expanded[relative] ?? false);
-    setExpanded((previous) => ({ ...previous, [relative]: open }));
+    const next = { ...expanded, [relative]: open };
+    setExpanded(next);
+    saveExpanded(root, next);
     if (open) void load(relative);
   }
 

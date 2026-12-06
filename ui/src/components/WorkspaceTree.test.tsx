@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { DirEntry } from "../workspace";
 import { WorkspaceTree } from "./WorkspaceTree";
@@ -16,6 +16,7 @@ function makeLoader() {
 }
 
 describe("WorkspaceTree", () => {
+  beforeEach(() => window.localStorage.clear());
   afterEach(cleanup);
 
   it("loads the root and expands directories lazily without refetching", async () => {
@@ -37,6 +38,20 @@ describe("WorkspaceTree", () => {
     fireEvent.click(screen.getByText("src"));
     expect(await screen.findByText("main.rs")).toBeInTheDocument();
     expect(listDir).toHaveBeenCalledTimes(2);
+  });
+
+  it("restores expanded directories from storage", async () => {
+    window.localStorage.setItem(
+      "zoder.treeExpanded",
+      JSON.stringify({ "C:/proj": ["src"] }),
+    );
+    const listDir = makeLoader();
+    render(
+      <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
+    );
+
+    expect(await screen.findByText("main.rs")).toBeInTheDocument();
+    expect(listDir).toHaveBeenCalledWith("src");
   });
 
   it("refreshes the root and expanded directories on demand", async () => {
