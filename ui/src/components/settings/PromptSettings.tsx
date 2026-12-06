@@ -97,6 +97,30 @@ export function PromptSettings() {
     }
   }
 
+  async function resetAll() {
+    const customized = prompts.filter((prompt) => prompt.customized);
+    if (customized.length === 0) return;
+    if (!window.confirm(`${t("恢复默认")}?`)) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await Promise.all(
+        customized.map((prompt) =>
+          invoke("reset_prompt", { name: prompt.name }),
+        ),
+      );
+      setMessage(t("已恢复内置提示词，重启应用后生效"));
+      setSelected(null);
+      await load();
+    } catch (resetError) {
+      setError(
+        resetError instanceof Error ? resetError.message : String(resetError),
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const filtered = prompts.filter((prompt) => {
     if (onlyCustomized && !prompt.customized) return false;
     const needle = query.trim().toLowerCase();
@@ -139,6 +163,16 @@ export function PromptSettings() {
         <span className="text-xs text-muted-foreground">
           {t("{count} 个模板", { count: filtered.length })}
         </span>
+        {prompts.some((prompt) => prompt.customized) ? (
+          <button
+            type="button"
+            onClick={() => void resetAll()}
+            disabled={saving}
+            className="rounded-md border border-border px-2 py-1 text-xs disabled:opacity-50"
+          >
+            {t("恢复默认")}
+          </button>
+        ) : null}
       </div>
       <div className="space-y-2">
         {filtered.map((prompt) => (

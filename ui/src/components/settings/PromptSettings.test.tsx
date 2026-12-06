@@ -59,6 +59,24 @@ describe("PromptSettings", () => {
     ).toBeInTheDocument();
   });
 
+  it("restores all customized prompts", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<PromptSettings />);
+    await screen.findByText("review");
+
+    fireEvent.click(screen.getByRole("button", { name: "恢复默认" }));
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("reset_prompt", {
+        name: "review",
+      }),
+    );
+    expect(
+      await screen.findByText("已恢复内置提示词，重启应用后生效"),
+    ).toBeInTheDocument();
+    confirm.mockRestore();
+  });
+
   it("filters templates by name or description", async () => {
     render(<PromptSettings />);
     await screen.findByText("summarize");
