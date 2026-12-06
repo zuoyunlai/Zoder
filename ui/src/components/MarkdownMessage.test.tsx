@@ -38,6 +38,17 @@ describe("MarkdownMessage", () => {
     expect(screen.getByText("已复制")).toBeInTheDocument();
   });
 
+  it("toggles wrapping for long code lines", () => {
+    render(<MarkdownMessage text={"```text\nvery long line\n```"} />);
+    const pre = screen.getByText("very long line").closest("pre");
+
+    expect(pre).not.toHaveClass("whitespace-pre-wrap");
+    fireEvent.click(screen.getByRole("button", { name: "自动换行" }));
+    expect(pre).toHaveClass("whitespace-pre-wrap");
+    fireEvent.click(screen.getByRole("button", { name: "自动换行" }));
+    expect(pre).not.toHaveClass("whitespace-pre-wrap");
+  });
+
   it("does not render raw html", () => {
     render(<MarkdownMessage text={"<img src=x onerror=alert(1)>"} />);
 

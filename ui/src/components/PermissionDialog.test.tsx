@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { PermissionDialog } from "./PermissionDialog";
 
 const permission = {
@@ -60,6 +66,28 @@ describe("PermissionDialog", () => {
       screen.getByText("Command policy: shared state (rule: git push)"),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "允许一次" })).toHaveFocus();
+  });
+
+  it("copies the tool details", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(
+      <PermissionDialog
+        permission={permission}
+        onAllow={() => {}}
+        onReject={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "复制详情" }));
+
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(permission.details),
+    );
+    expect(screen.getByText("已复制")).toBeInTheDocument();
   });
 
   it("localizes raw option ids sent by the agent", () => {

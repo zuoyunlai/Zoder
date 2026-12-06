@@ -1,5 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PermissionOption } from "@agentclientprotocol/sdk";
+import { Check, Copy } from "lucide-react";
 import { useT } from "../i18n";
 
 export interface PermissionDialogProps {
@@ -53,9 +54,21 @@ export function PermissionDialog({
 }: PermissionDialogProps) {
   const t = useT();
   const firstAllow = useRef<HTMLButtonElement | null>(null);
+  const [detailsCopied, setDetailsCopied] = useState(false);
   const firstAllowIndex = permission.options.findIndex(
     (option) => !isReject(option),
   );
+
+  async function copyDetails() {
+    if (!permission.details) return;
+    try {
+      await navigator.clipboard.writeText(permission.details);
+      setDetailsCopied(true);
+      window.setTimeout(() => setDetailsCopied(false), 1500);
+    } catch {
+      // Clipboard access can be unavailable in some webviews.
+    }
+  }
 
   useEffect(() => {
     firstAllow.current?.focus();
@@ -92,9 +105,27 @@ export function PermissionDialog({
           </p>
         ) : null}
         {permission.details ? (
-          <pre className="mt-3 max-h-40 overflow-auto rounded-md border border-border bg-background p-2 font-mono text-xs whitespace-pre-wrap">
-            {permission.details}
-          </pre>
+          <div className="mt-3 overflow-hidden rounded-md border border-border">
+            <div className="flex items-center justify-between border-b border-border bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground">
+              <span>{t("详情")}</span>
+              <button
+                type="button"
+                aria-label={detailsCopied ? t("已复制") : t("复制详情")}
+                onClick={() => void copyDetails()}
+                className="flex items-center gap-1 rounded px-1 py-0.5 hover:text-foreground"
+              >
+                {detailsCopied ? (
+                  <Check className="h-3 w-3" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+                {detailsCopied ? t("已复制") : t("复制详情")}
+              </button>
+            </div>
+            <pre className="max-h-40 overflow-auto bg-background p-2 font-mono text-xs whitespace-pre-wrap">
+              {permission.details}
+            </pre>
+          </div>
         ) : null}
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           {permission.options.map((option, index) => (

@@ -3,6 +3,35 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
 import { workspaceName } from "../workspace";
 
+const RECENT_PROJECTS_KEY = "zoder.recentProjects";
+const MAX_RECENT_PROJECTS = 5;
+
+function loadRecentProjects(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_PROJECTS_KEY);
+    const value: unknown = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(value)) return [];
+    return value
+      .filter((item): item is string => typeof item === "string" && !!item)
+      .slice(0, MAX_RECENT_PROJECTS);
+  } catch {
+    return [];
+  }
+}
+
+function rememberRecentProject(path: string): string[] {
+  const next = [
+    path,
+    ...loadRecentProjects().filter((item) => item !== path),
+  ].slice(0, MAX_RECENT_PROJECTS);
+  try {
+    localStorage.setItem(RECENT_PROJECTS_KEY, JSON.stringify(next));
+  } catch {
+    // Storage may be unavailable; the list still updates for this session.
+  }
+  return next;
+}
+
 export interface NewProjectDialogProps {
   open: boolean;
   onClose: () => void;
@@ -20,6 +49,7 @@ export function NewProjectDialog({
   const [nameEdited, setNameEdited] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [recent, setRecent] = useState<string[]>([]);
   const nameRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -29,6 +59,7 @@ export function NewProjectDialog({
     setNameEdited(false);
     setError(null);
     setBusy(false);
+    setRecent(loadRecentProjects());
     nameRef.current?.focus();
   }, [open]);
 
@@ -45,6 +76,7 @@ export function NewProjectDialog({
     setError(null);
     try {
       await onSubmit(trimmedName, trimmedPath);
+      setRecent(rememberRecentProject(trimmedPath));
       onClose();
     } catch (submitError) {
       setError(
@@ -140,6 +172,28 @@ export function NewProjectDialog({
           {t("选择目录…")}
         </button>
         </div>
+
+        {recent.length > 0 ? (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span className="text-xs text-muted-foreground">
+              {t("最近使用：")}
+            </span>
+            {recent.map((item) => (
+              <button
+                key={item}
+                type="button"
+                title={item}
+                onClick={() => {
+                  setPath(item);
+                  if (!nameEdited) setName(workspaceName(item));
+                }}
+                className="max-w-56 truncate rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+        ) : null}
 
         {error ? (
           <p role="alert" className="mt-2 text-sm text-destructive">

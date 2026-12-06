@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
@@ -9,7 +9,45 @@ import {
 import { NewProjectDialog } from "./NewProjectDialog";
 
 describe("NewProjectDialog", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
   afterEach(cleanup);
+
+  it("offers recently used folders", () => {
+    localStorage.setItem(
+      "zoder.recentProjects",
+      JSON.stringify(["G:\\projects\\old"]),
+    );
+    render(
+      <NewProjectDialog open onClose={() => {}} onSubmit={vi.fn()} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "G:\\projects\\old" }));
+
+    expect(screen.getByLabelText("工作区目录")).toHaveValue(
+      "G:\\projects\\old",
+    );
+    expect(screen.getByLabelText("工作区名称")).toHaveValue("old");
+  });
+
+  it("remembers a folder after creating a workspace", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <NewProjectDialog open onClose={() => {}} onSubmit={onSubmit} />,
+    );
+
+    fireEvent.change(screen.getByLabelText("工作区目录"), {
+      target: { value: "G:\\projects\\demo" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "创建工作区" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(JSON.parse(localStorage.getItem("zoder.recentProjects") ?? "[]")).toEqual([
+      "G:\\projects\\demo",
+    ]);
+  });
 
   it("derives the name from the folder and submits", async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
