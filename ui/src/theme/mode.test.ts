@@ -33,4 +33,29 @@ describe("theme mode", () => {
     applyThemeMode("light");
     expect(document.documentElement.classList.contains("dark")).toBe(false);
   });
+
+  it("follows system theme changes in system mode", () => {
+    let dark = false;
+    const media = {
+      get matches() {
+        return dark;
+      },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    };
+    window.matchMedia = vi
+      .fn()
+      .mockReturnValue(media) as unknown as typeof window.matchMedia;
+    saveThemeMode("system");
+    applyThemeMode("system");
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+
+    dark = true;
+    const listener = media.addEventListener.mock.calls[0]?.[1] as
+      | (() => void)
+      | undefined;
+    listener?.();
+
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+  });
 });

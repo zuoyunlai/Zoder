@@ -5,6 +5,18 @@ export type ThemeMode = "light" | "dark" | "system";
 
 export const THEME_MODE_KEY = "zoder.theme-mode";
 
+let systemMedia: MediaQueryList | null = null;
+
+function ensureSystemListener(): void {
+  if (systemMedia || typeof window === "undefined" || !window.matchMedia) {
+    return;
+  }
+  systemMedia = window.matchMedia("(prefers-color-scheme: dark)");
+  systemMedia.addEventListener?.("change", () => {
+    if (loadThemeMode() === "system") applyThemeMode("system");
+  });
+}
+
 export function resolveThemeMode(mode: ThemeMode): "light" | "dark" {
   if (mode === "system") {
     if (typeof window !== "undefined" && window.matchMedia) {
@@ -38,6 +50,7 @@ export function saveThemeMode(mode: ThemeMode): void {
 }
 
 export function applyThemeMode(mode: ThemeMode): void {
+  if (mode === "system") ensureSystemListener();
   const resolved = resolveThemeMode(mode);
   const theme = loadTheme();
   if (theme) {
