@@ -1,0 +1,88 @@
+diff --git a/crates/goose/src/plugins/mod.rs b/crates/goose/src/plugins/mod.rs
+--- a/crates/goose/src/plugins/mod.rs
++++ b/crates/goose/src/plugins/mod.rs
+@@ -388,6 +388,25 @@
+     Ok(())
+ }
+ 
++pub(crate) fn move_dir(source: &Path, destination: &Path) -> Result<()> {
++    match fs::rename(source, destination) {
++        Ok(()) => Ok(()),
++        Err(rename_error) => {
++            // Windows can report ERROR_NOT_SAME_DEVICE for redirected or
++            // encrypted directories even on the same volume; copy instead.
++            warn!("directory rename failed ({rename_error}); copying instead");
++            copy_dir_all(source, destination)?;
++            if let Err(error) = fs::remove_dir_all(source) {
++                warn!(
++                    "copied plugin directory but left the original at {}: {error}",
++                    source.display()
++                );
++            }
++            Ok(())
++        }
++    }
++}
++
+ fn replace_plugin_dir(source: &Path, destination: &Path) -> Result<()> {
+     let parent = destination
+         .parent()
+@@ -395,10 +414,10 @@
+     let backup_dir = tempfile::tempdir_in(parent)?;
+     let backup_plugin_dir = backup_dir.path().join("plugin");
+ 
+-    fs::rename(destination, &backup_plugin_dir)?;
+-    if let Err(err) = fs::rename(source, destination) {
+-        fs::rename(&backup_plugin_dir, destination)?;
+-        return Err(err.into());
++    move_dir(destination, &backup_plugin_dir)?;
++    if let Err(err) = move_dir(source, destination) {
++        move_dir(&backup_plugin_dir, destination)?;
++        return Err(err);
+     }
+ 
+     Ok(())
+diff --git a/crates/goose/src/plugins/formats/gemini.rs b/crates/goose/src/plugins/formats/gemini.rs
+--- a/crates/goose/src/plugins/formats/gemini.rs
++++ b/crates/goose/src/plugins/formats/gemini.rs
+@@ -1,6 +1,6 @@
+ use crate::plugins::{
+-    copy_dir_all, write_install_metadata, FormatNotSupported, ImportedSkill, PluginFormat,
+-    PluginInstall, PluginInstallOptions,
++    copy_dir_all, move_dir, write_install_metadata, FormatNotSupported, ImportedSkill,
++    PluginFormat, PluginInstall, PluginInstallOptions,
+ };
+ use anyhow::{bail, Context, Result};
+ use chrono::{DateTime, Utc};
+@@ -66,7 +66,7 @@
+         options.auto_update,
+         last_update_check,
+     )?;
+-    fs::rename(&staged_destination, &destination)?;
++    move_dir(&staged_destination, &destination)?;
+ 
+     Ok(PluginInstall {
+         name: manifest.name,
+diff --git a/crates/goose/src/plugins/formats/open_plugins.rs b/crates/goose/src/plugins/formats/open_plugins.rs
+--- a/crates/goose/src/plugins/formats/open_plugins.rs
++++ b/crates/goose/src/plugins/formats/open_plugins.rs
+@@ -1,8 +1,8 @@
+ //! Open Plugins format adapter (<https://open-plugins.com>).
+ 
+ use crate::plugins::{
+-    copy_dir_all, write_install_metadata, FormatNotSupported, ImportedSkill, PluginFormat,
+-    PluginInstall, PluginInstallOptions,
++    copy_dir_all, move_dir, write_install_metadata, FormatNotSupported, ImportedSkill,
++    PluginFormat, PluginInstall, PluginInstallOptions,
+ };
+ use anyhow::{bail, Context, Result};
+ use chrono::{DateTime, Utc};
+@@ -114,7 +114,7 @@
+         options.auto_update,
+         last_update_check,
+     )?;
+-    fs::rename(&staged_destination, &destination)?;
++    move_dir(&staged_destination, &destination)?;
+ 
+     imported_skills.sort_by(|a, b| a.name.cmp(&b.name));
+ 
