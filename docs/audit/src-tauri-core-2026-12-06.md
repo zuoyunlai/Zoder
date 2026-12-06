@@ -265,3 +265,16 @@ fs::copy(&source, backup_dir.join(name))?;
 10. **L9** `pairing.rs:409, 538` — 非常量时间 token 比较。
 11. **L10** `pairing.rs:311-316, 582-590` — 无写超时 / WS 无空闲超时。
 12. **L11** `pairing.rs:458` — 单字节读 header + 64KB 上限无速率限制。
+
+---
+
+## 五、修复状态（2026-12-06 第二轮）
+
+- **H1**：已加固。写入/创建/重命名/删除时用不带 `FILE_SHARE_DELETE` 的目录句柄钉住父目录，拒绝 reparse-point 父目录，目标文件经 `FILE_FLAG_OPEN_REPARSE_POINT` 句柄截断写入；重命名/删除仍为路径 API（句柄相对重命名未实现）。
+- **M3/M5/L9**：`/pair` 缺失 `Origin` 直接拒绝，token 常量时间比较，连续 5 次失败后指数退避，全局并发连接上限 64。
+- **M4/L10/L11**：请求头改为 `peek` + 按需消费的分块读取（不会吞掉 body），并设置 30 秒写超时；WebSocket 空闲心跳未做。
+- **M6/M7**：原子写、按头部流式读取与备份保留策略此前已完成。
+- **L4**：`search_entries` 增加 `MAX_SEARCH_VISITED` 上限，避免无匹配时全量遍历工作区。
+- **L4a/L1**：`list_dir` 改用 canonical 根 + `strip_prefix` 生成规范路径（`\`→`/`，消除尾部 `//` 差异）。
+- **L6**：无法解析的 pid 文件改为移动为 `.pid.invalid` 并记录日志，不再静默删除。
+- **L8**：插件 key 已有字符校验，缓存路径 canonicalize 后校验前缀；`installPath` 仍信任安装记录。

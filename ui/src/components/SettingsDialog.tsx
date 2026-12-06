@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, MessageSquare, Palette, Puzzle, Search, Server, Smartphone, Webhook, X } from "lucide-react";
 import { useT } from "../i18n";
+import { logError } from "../log";
 import {
   fetchLatestRelease,
   isNewerVersion,
@@ -291,7 +292,9 @@ function AboutSettings() {
       .then((info) => {
         if (!cancelled) setDiagnostics(info);
       })
-      .catch(() => {});
+      .catch((error) => {
+        logError("diagnostics", error);
+      });
     return () => {
       cancelled = true;
     };
@@ -337,7 +340,7 @@ function AboutSettings() {
     void import("@tauri-apps/api/app")
       .then(({ getVersion }) => getVersion())
       .then((value) => setVersion(value))
-      .catch(() => {});
+      .catch((error) => logError("app-version", error));
   }, []);
 
   async function checkForUpdates() {

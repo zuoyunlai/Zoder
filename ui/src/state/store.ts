@@ -22,6 +22,7 @@ import { resolveBootstrap, type Bootstrap } from "../bootstrap";
 import { loadQueued, saveQueued } from "../queued";
 import { getDefaultMode } from "../preferences";
 import { errorMessage } from "../errors";
+import { logError } from "../log";
 import { loadMcpServers, toAcpMcpServers } from "../mcp";
 import {
   loadLastModel,
@@ -281,7 +282,9 @@ function createState(
       const last = lastActivityBySession.get(sessionId) ?? startedAt;
       if (Date.now() - last < PROMPT_INACTIVITY_MS) return;
       clearInterval(watchdog);
-      void conn.cancel(sessionId).catch(() => {});
+      void conn
+        .cancel(sessionId)
+        .catch((error) => logError("cancel-after-inactivity", error));
       rejectInactivity(
         new Error("后端超过 10 分钟没有响应，已请求停止"),
       );

@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import type { DirEntry } from "../workspace";
 import { useT } from "../i18n";
+import { logError } from "../log";
 import { workspaceName } from "../workspace";
 import { SessionRenameDialog } from "./SessionRenameDialog";
 
@@ -195,8 +196,9 @@ export function WorkspaceTree({
           return;
         }
         await invoke("watch_workspace", { workspace: root });
-      } catch {
+      } catch (error) {
         // Polling still refreshes the tree if the watcher is unavailable.
+        logError("watch-workspace", error);
       }
     })();
 
@@ -204,7 +206,9 @@ export function WorkspaceTree({
       disposed = true;
       unlisten?.();
       if (typeof invoke === "function") {
-        void invoke("unwatch_workspace").catch(() => {});
+        void invoke("unwatch_workspace").catch((error) =>
+          logError("unwatch-workspace", error),
+        );
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

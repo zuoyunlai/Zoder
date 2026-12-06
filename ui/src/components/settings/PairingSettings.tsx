@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Smartphone } from "lucide-react";
 import { useT } from "../../i18n";
+import { logError } from "../../log";
 
 interface PairingClientInfo {
   id: number;
@@ -21,7 +22,10 @@ export function PairingSettings() {
     if (!isTauri()) return;
     void invoke<string | null>("pairing_status")
       .then((link) => setPairingLink(link ?? ""))
-      .catch(() => setPairingLink(""));
+      .catch((error) => {
+        logError("pairing-status", error);
+        setPairingLink("");
+      });
   }, []);
 
   useEffect(() => {
@@ -30,12 +34,18 @@ export function PairingSettings() {
       return;
     }
     let cancelled = false;
+    let reportedFailure = false;
     const load = () => {
       void invoke<PairingClientInfo[]>("pairing_clients")
         .then((list) => {
           if (!cancelled) setClients(list);
         })
-        .catch(() => {});
+        .catch((error) => {
+          if (!cancelled && !reportedFailure) {
+            reportedFailure = true;
+            logError("pairing-clients", error);
+          }
+        });
     };
     load();
     const timer = setInterval(load, 3000);

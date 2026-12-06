@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { logError } from "../../log";
 import { useAppStore } from "../../state/store";
 
 interface HookInfo {
@@ -33,19 +34,28 @@ export function HooksSettings() {
   const workspace = useAppStore((state) => state.workspace);
   const [hooks, setHooks] = useState<HookInfo[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isTauri() || !workspace) {
       setLoaded(true);
+      setError(null);
       return;
     }
     let cancelled = false;
+    setError(null);
     void invoke<HookInfo[]>("list_hooks", { workspace })
       .then((entries) => {
         if (!cancelled) setHooks(Array.isArray(entries) ? entries : []);
       })
-      .catch(() => {
-        if (!cancelled) setHooks([]);
+      .catch((loadError) => {
+        logError("list-hooks", loadError);
+        if (!cancelled) {
+          setHooks([]);
+          setError(
+            loadError instanceof Error ? loadError.message : String(loadError),
+          );
+        }
       })
       .finally(() => {
         if (!cancelled) setLoaded(true);
@@ -74,6 +84,12 @@ export function HooksSettings() {
         <code className="mx-1 rounded bg-muted px-1">settings.json</code>
         中非插件 hooks 的修改仍需重启应用。
       </p>
+
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">
+          Hooks 加载失败：{error}
+        </p>
+      ) : null}
 
       {!loaded ? (
         <p className="text-xs text-muted-foreground">加载中…</p>

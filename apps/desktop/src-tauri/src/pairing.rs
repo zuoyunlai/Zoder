@@ -332,6 +332,7 @@ fn handle_connection(
     gateway: &Gateway,
 ) -> std::io::Result<()> {
     client.set_read_timeout(Some(Duration::from_secs(10)))?;
+    client.set_write_timeout(Some(Duration::from_secs(30)))?;
     let head = read_head(&mut client)?;
     if head.is_empty() {
         return Ok(());
@@ -510,19 +511,38 @@ fn write_json_response(stream: &mut TcpStream, status: u16, body: &[u8]) -> std:
 }
 
 fn read_head(stream: &mut TcpStream) -> std::io::Result<String> {
-    let mut buffer = Vec::new();
-    let mut byte = [0u8; 1];
-    while buffer.len() < 64 * 1024 {
-        let read = stream.read(&mut byte)?;
-        if read == 0 {
+    const MAX_HEAD: usize = 64 * 1024;
+    let mut header = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        // Peek first so bytes following the header terminator stay available
+        // for the request body.
+        let available = stream.peek(&mut chunk)?;
+        if available == 0 {
             break;
         }
-        buffer.push(byte[0]);
-        if buffer.ends_with(b"\r\n\r\n") {
-            break;
+        let search_from = header.len().saturating_sub(3);
+        let appended_at = header.len();
+        header.extend_from_slice(&chunk[..available]);
+        if let Some(position) = header[search_from..]
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+        {
+            let end = search_from + position + 4;
+            let consume = end - appended_at;
+            let mut scratch = vec![0u8; consume];
+            stream.read_exact(&mut scratch)?;
+            return Ok(String::from_utf8_lossy(&header[..end]).into_owned());
+        }
+        stream.read_exact(&mut chunk[..available])?;
+        if header.len() > MAX_HEAD {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "request head too large",
+            ));
         }
     }
-    Ok(String::from_utf8_lossy(&buffer).into_owned())
+    Ok(String::from_utf8_lossy(&header).into_owned())
 }
 
 fn write_response(
@@ -610,6 +630,7 @@ fn proxy_websocket(
     let acp_port = gateway.acp_port.load(std::sync::atomic::Ordering::SeqCst);
     let pair_port = gateway.pair_port;
     let mut upstream = TcpStream::connect(("127.0.0.1", acp_port))?;
+    upstream.set_write_timeout(Some(Duration::from_secs(30)))?;
 
     let mut rewritten = String::new();
     for (index, line) in head.lines().enumerate() {
@@ -789,6 +810,25 @@ mod tests {
         assert!(!constant_time_eq("abc", "ab"));
         assert!(!constant_time_eq("", "x"));
         assert!(constant_time_eq("", ""));
+    }
+
+    #[test]
+    fn read_head_leaves_the_body_in_the_stream() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+            stream
+                .write_all(b"POST /pair HTTP/1.1\r\nContent-Length: 7\r\n\r\n{\"a\":1}")
+                .unwrap();
+            stream.flush().unwrap();
+        });
+
+        let (mut server, _) = listener.accept().unwrap();
+        let head = read_head(&mut server).unwrap();
+        assert!(head.ends_with("\r\n\r\n"));
+        assert_eq!(read_body(&mut server, &head).unwrap(), b"{\"a\":1}");
+        client.join().unwrap();
     }
 
     #[test]

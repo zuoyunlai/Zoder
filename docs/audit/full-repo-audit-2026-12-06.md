@@ -175,3 +175,10 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 - `tsc -b`、`vitest run`、`cargo clippy`/`cargo test` 均因命令策略拒绝 `npx`/`node`/`powershell` 未执行；建议在 approve 模式下按 `docs/audit/README` 的命令清单跑一遍，确认 §2 中“构建期才暴露”的类别（未使用变量、类型收窄、clippy 警告）。
 - 前端组件层（Composer / SessionList / WorkspaceTree / 设置页）的逐行审查只覆盖了本次在报告中出现的位置（Markdown 链接、空 catch、i18n），其余文件未做系统审查，列为下一轮审计重点。
+
+## 6. 修复状态（2026-12-06 第二轮）
+
+- **P2-1**：新增 `ui/src/log.ts` 的 `logError(scope, error)`，替换扩展列表、Git 分支、窗口标题、通知、诊断、配对状态/客户端、工作区监听等静默失败；Hooks 列表失败时额外在设置页显示错误。剪贴板与关停路径的静默 catch 保留（失败无补救动作）。
+- **端口/工作区/配对**：见 `docs/audit-src-tauri-rust-audit.md` 与 `src-tauri-core-2026-12-06.md` 的修复状态。
+- **验证**：`cargo test` 103 通过（1 ignored）；`npx tsc -b` 通过；`npx vitest run` 70 个文件 / 440 项通过。
+- **仍未完成**：P0-3/H1（ACP token 仍经查询串交给前端）、P1-7（代码签名与更新器密钥）、P1-10 的分块转录存储、P2-13（非 Windows 未直接报错）、配对 `0.0.0.0` 绑定策略与 WebSocket 空闲心跳。

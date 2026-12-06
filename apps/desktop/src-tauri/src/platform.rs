@@ -282,9 +282,17 @@ mod windows {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error),
         };
-        if let Some((pid, expected)) = super::parse_pid_file(&contents) {
-            kill_matching_process(pid, &expected);
-        }
+        let Some((pid, expected)) = super::parse_pid_file(&contents) else {
+            eprintln!(
+                "unrecognized sidecar pid file {}; moving it aside for inspection",
+                pid_file.display()
+            );
+            let backup = pid_file.with_extension("pid.invalid");
+            let _ = fs::remove_file(&backup);
+            let _ = fs::rename(pid_file, &backup);
+            return Ok(());
+        };
+        kill_matching_process(pid, &expected);
         let _ = fs::remove_file(pid_file);
         Ok(())
     }
@@ -554,6 +562,20 @@ mod tests {
 
         assert!(child.0.try_wait().unwrap().is_some());
         assert!(!pid_file.exists());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn preserves_an_unreadable_pid_file_for_inspection() {
+        let dir = temp_dir("invalid-pid");
+        let pid_file = dir.join("goose-sidecar.pid");
+        fs::write(&pid_file, "not-a-pid\nC:\\Tools\\goose.exe\n").unwrap();
+
+        kill_stale_sidecar(&pid_file).unwrap();
+
+        assert!(!pid_file.exists());
+        assert!(pid_file.with_extension("pid.invalid").exists());
         fs::remove_dir_all(dir).ok();
     }
 

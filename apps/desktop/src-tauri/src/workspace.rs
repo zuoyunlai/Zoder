@@ -117,8 +117,8 @@ fn workspace_walker(root: &Path) -> WalkBuilder {
 }
 
 pub fn list_dir(root: &Path, relative: &str) -> io::Result<Vec<DirEntry>> {
-    let target = resolve_within(root, relative)?;
-    let prefix = relative.trim_end_matches('/');
+    let root = root.canonicalize()?;
+    let target = resolve_within(&root, relative)?;
     let mut entries = Vec::new();
 
     let mut builder = workspace_walker(&target);
@@ -145,14 +145,15 @@ pub fn list_dir(root: &Path, relative: &str) -> io::Result<Vec<DirEntry>> {
         if file_type.is_symlink() {
             continue;
         }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let path = if prefix.is_empty() {
-            name.clone()
-        } else {
-            format!("{prefix}/{name}")
+        let Ok(relative) = entry.path().strip_prefix(&root) else {
+            continue;
         };
+        let path = relative.to_string_lossy().replace('\\', "/");
+        if path.is_empty() {
+            continue;
+        }
         entries.push(DirEntry {
-            name,
+            name: entry.file_name().to_string_lossy().into_owned(),
             path,
             is_dir: file_type.is_dir(),
         });
@@ -638,7 +639,7 @@ mod tests {
     #[test]
     fn lists_a_nested_directory() {
         let root = temp_workspace();
-        let entries = list_dir(&root, "src").unwrap();
+        let entries = list_dir(&root, "src//").unwrap();
         let names: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
 
         assert_eq!(names, vec!["lib.rs", "main.rs"]);
@@ -1217,7 +1218,7 @@ fn search_entries(root: &Path, query: &str, limit: usize) -> io::Result<Vec<DirE
     let needle = query.trim().to_lowercase();
     let mut entries = Vec::new();
 
-    for result in workspace_walker(&root).build() {
+    for result in workspace_walker(&root).build().take(MAX_SEARCH_VISITED) {
         if entries.len() >= limit {
             break;
         }

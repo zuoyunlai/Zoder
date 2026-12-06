@@ -38,6 +38,7 @@ import {
   type ReleaseInfo,
 } from "./update";
 import { useT } from "./i18n";
+import { logError } from "./log";
 import {
   applyFontSize,
   getExportFormat,
@@ -346,7 +347,8 @@ export default function App() {
       .then((branch) => {
         if (!cancelled) setGitBranch(branch);
       })
-      .catch(() => {
+      .catch((error) => {
+        logError("git-branch", error);
         if (!cancelled) setGitBranch(null);
       });
     return () => {
@@ -363,7 +365,9 @@ export default function App() {
           setExtensionEntries([...list.extensions, ...list.available]);
         }
       })
-      .catch(() => {});
+      .catch((error) => {
+        logError("list-extensions", error);
+      });
     return () => {
       cancelled = true;
     };
@@ -403,7 +407,7 @@ export default function App() {
     if (!isTauri()) return;
     void invoke("set_window_title", {
       title: currentId ? `${currentTitle} — Zoder` : "Zoder",
-    }).catch(() => {});
+    }).catch((error) => logError("set-window-title", error));
   }, [currentId, currentTitle]);
 
   useEffect(() => {
@@ -425,7 +429,10 @@ export default function App() {
           if (cancelled) return;
           const version = await import("@tauri-apps/api/app")
             .then(({ getVersion }) => getVersion())
-            .catch(() => "0.1.0");
+            .catch((error) => {
+              logError("app-version", error);
+              return "0.1.0";
+            });
           if (isNewerVersion(release.version, version)) {
             setAvailableRelease(release);
           }
@@ -455,7 +462,7 @@ export default function App() {
     void invoke("notify_turn_done", {
       title: currentTitle,
       body: status === "error" ? t("会话出错，请查看窗口") : t("回复已完成"),
-    }).catch(() => {});
+    }).catch((error) => logError("notify-turn-done", error));
   }, [status, currentTitle, t]);
   const lastUserItem = [...items]
     .reverse()
