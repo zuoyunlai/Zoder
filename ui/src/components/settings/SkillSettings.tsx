@@ -4,6 +4,7 @@ import {
   GraduationCap,
   Pencil,
   Plus,
+  Search,
   Trash2,
   Upload,
   X,
@@ -54,6 +55,7 @@ export function SkillSettings() {
   const importSkill = useAppStore((state) => state.importSkill);
 
   const [skills, setSkills] = useState<SkillEntry[]>([]);
+  const [query, setQuery] = useState("");
   const [importing, setImporting] = useState<{
     data: string;
     global: boolean;
@@ -343,6 +345,15 @@ export function SkillSettings() {
     );
   }
 
+  const needle = query.trim().toLowerCase();
+  const visibleSkills = needle
+    ? skills.filter(
+        (skill) =>
+          skill.name.toLowerCase().includes(needle) ||
+          (skill.description ?? "").toLowerCase().includes(needle),
+      )
+    : skills;
+
   return (
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-2">
@@ -383,13 +394,26 @@ export function SkillSettings() {
         </div>
       </div>
 
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={t("搜索技能…")}
+          aria-label={t("搜索技能…")}
+          className="w-full rounded-md border border-input bg-background py-1.5 pl-7 pr-2 text-sm"
+        />
+      </div>
+
       {loading ? (
         <p className="text-xs text-muted-foreground">{t("加载中…")}</p>
-      ) : skills.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("还没有技能。")}</p>
+      ) : visibleSkills.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {query.trim() ? t("未找到技能") : t("还没有技能。")}
+        </p>
       ) : (
         <ul className="space-y-2">
-          {skills.map((skill) => (
+          {visibleSkills.map((skill) => (
             <li
               key={skill.path}
               className="rounded-lg border border-border px-3 py-2.5"

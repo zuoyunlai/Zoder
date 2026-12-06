@@ -9,6 +9,7 @@ import {
   MessageSquarePlus,
   Pencil,
   Plus,
+  Search,
   Trash2,
   Upload,
   X,
@@ -226,6 +227,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
   const configOptions = useAppStore((state) => state.configOptions);
 
   const [entries, setEntries] = useState<RecipeEntry[]>([]);
+  const [query, setQuery] = useState("");
   const [extensions, setExtensions] = useState<ExtensionEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1525,6 +1527,15 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
     );
   }
 
+  const needle = query.trim().toLowerCase();
+  const visibleEntries = needle
+    ? entries.filter(
+        (entry) =>
+          (entry.recipe.title ?? "").toLowerCase().includes(needle) ||
+          (entry.recipe.description ?? "").toLowerCase().includes(needle),
+      )
+    : entries;
+
   return (
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-2">
@@ -1565,13 +1576,26 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
         </div>
       </div>
 
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={t("搜索配方…")}
+          aria-label={t("搜索配方…")}
+          className="w-full rounded-md border border-input bg-background py-1.5 pl-7 pr-2 text-sm"
+        />
+      </div>
+
       {loading ? (
         <p className="text-xs text-muted-foreground">{t("加载中…")}</p>
-      ) : entries.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("还没有配方。")}</p>
+      ) : visibleEntries.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {query.trim() ? t("未找到配方") : t("还没有配方。")}
+        </p>
       ) : (
         <ul className="space-y-2">
-          {entries.map((entry) => (
+          {visibleEntries.map((entry) => (
             <li
               key={entry.id}
               className="rounded-lg border border-border px-3 py-2.5"

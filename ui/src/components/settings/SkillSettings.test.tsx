@@ -76,6 +76,18 @@ describe("SkillSettings", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("filters skills by name or description", async () => {
+    render(<SkillSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.change(screen.getByLabelText("搜索技能…"), {
+      target: { value: "团队" },
+    });
+
+    expect(screen.getByText("项目约定")).toBeInTheDocument();
+    expect(screen.queryByText("代码审查")).not.toBeInTheDocument();
+  });
+
   it("creates a global skill", async () => {
     render(<SkillSettings />);
     await screen.findByText("代码审查");

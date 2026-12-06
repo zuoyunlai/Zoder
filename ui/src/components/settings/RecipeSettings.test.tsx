@@ -112,6 +112,17 @@ describe("RecipeSettings", () => {
     expect(screen.getByText("/review")).toBeInTheDocument();
   });
 
+  it("shows an empty state when the recipe search misses", async () => {
+    render(<RecipeSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.change(screen.getByLabelText("搜索配方…"), {
+      target: { value: "zzz" },
+    });
+
+    expect(screen.getByText("未找到配方")).toBeInTheDocument();
+  });
+
   it("starts a chat from a recipe", async () => {
     const onStart = vi.fn();
     render(<RecipeSettings onStart={onStart} />);
