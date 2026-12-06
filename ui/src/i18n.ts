@@ -155,6 +155,10 @@ const EN: Record<string, string> = {
   "共 {count} 行": "{count} lines",
   "{count} 行": "{count} lines",
   "导出格式": "Export format",
+  "窗口": "Window",
+  "窗口移动到屏幕外或尺寸异常时，可恢复默认大小并居中。":
+    "If the window is off-screen or the size is wrong, restore the default size and center it.",
+  "重置窗口大小与位置": "Reset window size and position",
   "默认展开思考过程": "Expand thinking by default",
   "关闭时思考内容折叠显示，点击「思考过程」展开。":
     "When off, thinking is collapsed behind a summary you can expand.",

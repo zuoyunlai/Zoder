@@ -1,4 +1,6 @@
 import { Languages } from "lucide-react";
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { setLanguage, useLanguage, useT } from "../../i18n";
 import {
   CHAT_WIDTH_OPTIONS,
@@ -28,6 +30,17 @@ export function GeneralSettings() {
     setFontSize("default");
     setShowThinking(false);
     setExportFormat("markdown");
+  }
+
+  async function resetWindow() {
+    if (!isTauri()) return;
+    try {
+      const window = getCurrentWindow();
+      await window.setSize(new LogicalSize(1000, 700));
+      await window.center();
+    } catch {
+      // The window API may be unavailable in browser previews.
+    }
   }
 
   return (
@@ -155,6 +168,20 @@ export function GeneralSettings() {
           className="rounded-md border border-border px-3 py-1.5 text-sm"
         >
           {t("恢复默认设置")}
+        </button>
+      </div>
+
+      <div className="space-y-2">
+        <p className="text-sm font-medium">{t("窗口")}</p>
+        <p className="text-xs text-muted-foreground">
+          {t("窗口移动到屏幕外或尺寸异常时，可恢复默认大小并居中。")}
+        </p>
+        <button
+          type="button"
+          onClick={() => void resetWindow()}
+          className="rounded-md border border-border px-3 py-1.5 text-sm"
+        >
+          {t("重置窗口大小与位置")}
         </button>
       </div>
     </div>
