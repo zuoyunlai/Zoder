@@ -380,6 +380,8 @@ const EN: Record<string, string> = {
   "搜索分支…": "Search branches...",
   "未找到分支": "No branches found",
   "已切换到分支 {branch}": "Switched to branch {branch}",
+  "分支自 {parent}": "Branched from {parent}",
+  "已创建分支": "Branch created",
   "找到 {count} 项": "{count} results",
   "搜索扩展…": "Search extensions...",
   "未找到配方": "No recipes found",

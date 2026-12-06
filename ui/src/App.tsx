@@ -19,6 +19,7 @@ import type {
   MentionEntry,
 } from "./components/Composer";
 import { BranchChip } from "./components/BranchChip";
+import { SessionBranchChip } from "./components/SessionBranchChip";
 import { ExtensionChip } from "./components/ExtensionChip";
 import { WorkspaceChip } from "./components/WorkspaceChip";
 import { ConnectionBanner } from "./components/ConnectionBanner";
@@ -212,6 +213,7 @@ export default function App() {
   const newSession = useAppStore((state) => state.newSession);
   const openSession = useAppStore((state) => state.openSession);
   const renameSession = useAppStore((state) => state.renameSession);
+  const forkFromMessage = useAppStore((state) => state.forkFromMessage);
   const moveSession = useAppStore((state) => state.moveSession);
   const deleteSession = useAppStore((state) => state.deleteSession);
   const archiveSession = useAppStore((state) => state.archiveSession);
@@ -1121,6 +1123,13 @@ export default function App() {
             >
               {currentTitle}
             </h1>
+            {currentSession ? (
+              <SessionBranchChip
+                session={currentSession}
+                sessions={sessions}
+                onOpen={(id) => void openSession(id)}
+              />
+            ) : null}
             {availableRelease ? (
               <button
                 type="button"
@@ -1190,6 +1199,11 @@ export default function App() {
                   void steer(text, attachments)
                 }
                 onCancel={() => void cancel()}
+                onBranch={
+                  status === "streaming"
+                    ? undefined
+                    : (itemId) => void forkFromMessage(itemId)
+                }
                 onRegenerate={regenerateLast}
                 onSwitchToApprove={
                   modeState?.availableModes?.some(
