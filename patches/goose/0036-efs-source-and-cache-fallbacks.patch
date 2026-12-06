@@ -1,0 +1,70 @@
+diff --git a/crates/goose/src/sources.rs b/crates/goose/src/sources.rs
+--- a/crates/goose/src/sources.rs
++++ b/crates/goose/src/sources.rs
+@@ -745,6 +745,21 @@
+     pub additional_roots: &'a [SourceRoot],
+ }
+ 
++fn copy_dir_recursive(source: &Path, target: &Path) -> std::io::Result<()> {
++    fs::create_dir_all(target)?;
++    for entry in fs::read_dir(source)? {
++        let entry = entry?;
++        let source_path = entry.path();
++        let target_path = target.join(entry.file_name());
++        if entry.file_type()?.is_dir() {
++            copy_dir_recursive(&source_path, &target_path)?;
++        } else {
++            fs::copy(&source_path, &target_path)?;
++        }
++    }
++    Ok(())
++}
++
+ pub fn update_source_with_roots(
+     source_type: SourceType,
+     path: &str,
+@@ -796,9 +811,21 @@
+                         .data(format!("A source named \"{}\" already exists", name)));
+                 }
+ 
+-                fs::rename(&dir, &target_dir).map_err(|e| {
+-                    Error::internal_error().data(format!("Failed to rename source directory: {e}"))
+-                })?;
++                if let Err(rename_error) = fs::rename(&dir, &target_dir) {
++                    // Windows can report ERROR_NOT_SAME_DEVICE for redirected or
++                    // encrypted directories even on the same volume; copy instead.
++                    copy_dir_recursive(&dir, &target_dir).map_err(|copy_error| {
++                        Error::internal_error().data(format!(
++                            "Failed to rename source directory: {rename_error}; copy fallback failed: {copy_error}"
++                        ))
++                    })?;
++                    if let Err(remove_error) = fs::remove_dir_all(&dir) {
++                        warn!(
++                            "copied source directory but left the original at {}: {remove_error}",
++                            dir.display()
++                        );
++                    }
++                }
+ 
+                 target_dir
+             };
+diff --git a/crates/oi-kit-provider-types/src/canonical/registry.rs b/crates/oi-kit-provider-types/src/canonical/registry.rs
+--- a/crates/oi-kit-provider-types/src/canonical/registry.rs
++++ b/crates/oi-kit-provider-types/src/canonical/registry.rs
+@@ -202,9 +202,14 @@
+ fn atomic_write(destination: PathBuf, content: &[u8]) -> Result<()> {
+     let temporary = destination.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
+     std::fs::write(&temporary, content)?;
+-    if let Err(error) = std::fs::rename(&temporary, &destination) {
++    if let Err(rename_error) = std::fs::rename(&temporary, &destination) {
++        // Windows can report ERROR_NOT_SAME_DEVICE for redirected or encrypted
++        // directories even on the same volume; copy instead.
++        if let Err(copy_error) = std::fs::copy(&temporary, &destination) {
++            let _ = std::fs::remove_file(&temporary);
++            bail!("rename failed ({rename_error}); copy fallback failed: {copy_error}");
++        }
+         let _ = std::fs::remove_file(&temporary);
+-        return Err(error.into());
+     }
+     Ok(())
+ }

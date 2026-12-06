@@ -44,6 +44,7 @@
 | 0033 | `permission.yaml` 保存遇到跨盘 rename 失败时回退为复制 |
 | 0034 | 工具输出密钥脱敏：敏感环境变量的值在工具文本中替换为 `[redacted]` |
 | 0035 | 用户级 `command_rules.yaml` 保存遇到跨盘 rename 失败时回退为复制 |
+| 0036 | sources 目录与 provider registry 缓存写入的 EFS rename 回退 |
 
 ## 使用
 
