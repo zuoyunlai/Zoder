@@ -165,6 +165,29 @@ describe("RecipeSettings", () => {
     expect(await screen.findByText("配方已保存")).toBeInTheDocument();
   });
 
+  it("duplicates a recipe under a new title", async () => {
+    render(<RecipeSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "复制配方" }));
+    expect(screen.getByLabelText("名称")).toHaveValue("代码审查 副本");
+
+    fireEvent.change(screen.getByLabelText("名称"), {
+      target: { value: "代码审查 2" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() =>
+      expect(storeState.saveRecipe).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "代码审查 2",
+          description: "审查最近的改动",
+        }),
+      ),
+    );
+    expect(await screen.findByText("配方已保存")).toBeInTheDocument();
+  });
+
   it("edits a recipe and preserves its extended fields", async () => {
     render(<RecipeSettings />);
     await screen.findByText("代码审查");

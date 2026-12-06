@@ -3,6 +3,7 @@ import { isTauri, invoke } from "@tauri-apps/api/core";
 import {
   BookOpen,
   ChevronDown,
+  Copy,
   Download,
   FilePlus,
   Link2,
@@ -30,6 +31,7 @@ import {
   extensionName,
   type ExtensionEntry,
 } from "../../extensions";
+import { SessionRenameDialog } from "../SessionRenameDialog";
 
 export interface RecipeSettingsProps {
   onStart?: (recipeId: string) => void;
@@ -242,6 +244,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
   const [subCreate, setSubCreate] = useState<SubCreateDraft | null>(null);
   const [importDraft, setImportDraft] = useState<ImportDraft | null>(null);
   const [importing, setImporting] = useState(false);
+  const [duplicating, setDuplicating] = useState<RecipeEntry | null>(null);
 
   const providers = choices(configOptions, "provider");
   const models = choices(configOptions, "model");
@@ -1653,6 +1656,19 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
                   ) : null}
                   <button
                     type="button"
+                    aria-label={t("复制配方")}
+                    title={t("复制配方")}
+                    onClick={() => {
+                      setDuplicating(entry);
+                      setError(null);
+                      setMessage(null);
+                    }}
+                    className="rounded-md border border-border px-2 py-1 text-xs"
+                  >
+                    <Copy className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
                     aria-label={t("编辑 {name}", { name: entry.recipe.title })}
                     title={t("编辑")}
                     onClick={() => {
@@ -1694,6 +1710,23 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       {message ? (
         <p className="text-sm text-muted-foreground">{message}</p>
       ) : null}
+
+      <SessionRenameDialog
+        open={duplicating !== null}
+        initialTitle={
+          duplicating ? `${duplicating.recipe.title} ${t("副本")}` : ""
+        }
+        heading={t("新建配方")}
+        label={t("名称")}
+        emptyError={t("名称不能为空")}
+        onClose={() => setDuplicating(null)}
+        onSubmit={async (name) => {
+          if (!duplicating) return;
+          await saveRecipe({ ...duplicating.recipe, title: name });
+          setMessage(t("配方已保存"));
+          await refresh();
+        }}
+      />
     </div>
   );
 }

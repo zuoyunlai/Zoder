@@ -551,6 +551,7 @@ const EN: Record<string, string> = {
   "配方标题不能为空": "Recipe title is required",
   "指令和消息至少填写一项": "Provide instructions or a message",
   "配方已保存": "Recipe saved",
+  "复制配方": "Duplicate recipe",
   "删除配方“{name}”？": "Delete recipe \"{name}\"?",
   "已删除配方“{name}”": "Deleted recipe \"{name}\"",
   "编辑配方": "Edit recipe",
