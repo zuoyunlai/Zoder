@@ -16,17 +16,57 @@ const SETTING_KEYS: [&str; 10] = [
     "GOOSE_STOP_HOOK_BLOCK_CAP",
 ];
 
-const PROMPTS: [(&str, &str); 10] = [
-    ("system.md", "Main system prompt that defines goose's personality and behavior"),
-    ("compaction.md", "Prompt for summarizing conversation history when context limits are reached"),
-    ("compaction_summary.md", "Renders the structured compaction output into the post-compaction context"),
-    ("compaction_request.md", "Asks the model to summarize the conversation it is in when context limits are reached"),
-    ("subagent_system.md", "System prompt for subagents spawned to handle specific tasks"),
-    ("apps_create.md", "Prompt for generating new Goose apps based on the user instructions"),
-    ("apps_iterate.md", "Prompt for updating existing Goose apps based on feedback"),
-    ("permission_judge.md", "Prompt for analyzing tool operations for read-only detection"),
-    ("tiny_model_system.md", "System prompt for tiny local models using shell command emulation"),
-    ("session_name.md", "System prompt for generating short session names from conversation history"),
+const PROMPTS: [(&str, &str, &str); 10] = [
+    (
+        "system.md",
+        "Main system prompt that defines goose's personality and behavior",
+        include_str!("../prompts/system.md"),
+    ),
+    (
+        "compaction.md",
+        "Prompt for summarizing conversation history when context limits are reached",
+        include_str!("../prompts/compaction.md"),
+    ),
+    (
+        "compaction_summary.md",
+        "Renders the structured compaction output into the post-compaction context",
+        include_str!("../prompts/compaction_summary.md"),
+    ),
+    (
+        "compaction_request.md",
+        "Asks the model to summarize the conversation it is in when context limits are reached",
+        include_str!("../prompts/compaction_request.md"),
+    ),
+    (
+        "subagent_system.md",
+        "System prompt for subagents spawned to handle specific tasks",
+        include_str!("../prompts/subagent_system.md"),
+    ),
+    (
+        "apps_create.md",
+        "Prompt for generating new Goose apps based on the user instructions",
+        include_str!("../prompts/apps_create.md"),
+    ),
+    (
+        "apps_iterate.md",
+        "Prompt for updating existing Goose apps based on feedback",
+        include_str!("../prompts/apps_iterate.md"),
+    ),
+    (
+        "permission_judge.md",
+        "Prompt for analyzing tool operations for read-only detection",
+        include_str!("../prompts/permission_judge.md"),
+    ),
+    (
+        "tiny_model_system.md",
+        "System prompt for tiny local models using shell command emulation",
+        include_str!("../prompts/tiny_model_system.md"),
+    ),
+    (
+        "session_name.md",
+        "System prompt for generating short session names from conversation history",
+        include_str!("../prompts/session_name.md"),
+    ),
 ];
 
 #[derive(Debug, Serialize)]
@@ -134,13 +174,14 @@ pub fn list_prompts(state: State<'_, GooseState>) -> Vec<PromptFile> {
     let dir = config_dir(&state).join("prompts");
     PROMPTS
         .iter()
-        .map(|(name, description)| {
-            let content = std::fs::read_to_string(dir.join(name)).ok();
+        .map(|(name, description, builtin)| {
+            let override_content = std::fs::read_to_string(dir.join(name)).ok();
+            let customized = override_content.is_some();
             PromptFile {
                 name: (*name).to_string(),
                 description: (*description).to_string(),
-                content: content.clone().unwrap_or_default(),
-                customized: content.is_some(),
+                content: override_content.unwrap_or_else(|| (*builtin).to_string()),
+                customized,
             }
         })
         .collect()
@@ -148,7 +189,7 @@ pub fn list_prompts(state: State<'_, GooseState>) -> Vec<PromptFile> {
 
 #[tauri::command]
 pub fn save_prompt(state: State<'_, GooseState>, name: String, content: String) -> Result<(), String> {
-    if !PROMPTS.iter().any(|(prompt, _)| *prompt == name) {
+    if !PROMPTS.iter().any(|(prompt, _, _)| *prompt == name) {
         return Err("不支持的提示词".to_string());
     }
     let dir = config_dir(&state).join("prompts");
@@ -158,7 +199,7 @@ pub fn save_prompt(state: State<'_, GooseState>, name: String, content: String) 
 
 #[tauri::command]
 pub fn reset_prompt(state: State<'_, GooseState>, name: String) -> Result<(), String> {
-    if !PROMPTS.iter().any(|(prompt, _)| *prompt == name) {
+    if !PROMPTS.iter().any(|(prompt, _, _)| *prompt == name) {
         return Err("不支持的提示词".to_string());
     }
     let path = config_dir(&state).join("prompts").join(name);
