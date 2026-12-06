@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Check, Copy, FolderOpen } from "lucide-react";
+import { Check, Copy, FolderOpen, Search } from "lucide-react";
 import { useT } from "../i18n";
 import {
   setLineNumbersEnabled,
@@ -44,6 +44,9 @@ export function FilePreview({
   const [showAll, setShowAll] = useState(false);
   const [pathCopied, setPathCopied] = useState(false);
   const [contentCopied, setContentCopied] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [activeMatch, setActiveMatch] = useState(0);
   const previewRef = useRef<HTMLDivElement | null>(null);
 
   const isMarkdown = /\.(md|markdown)$/i.test(path);
@@ -55,6 +58,9 @@ export function FilePreview({
     setError(null);
     setSaved(false);
     setShowAll(false);
+    setFindOpen(false);
+    setFindQuery("");
+    setActiveMatch(0);
   }, [path]);
 
   useEffect(() => {
@@ -71,10 +77,77 @@ export function FilePreview({
     target?.scrollIntoView?.({ block: "center" });
   }, [initialLine, path, showAll, content, lineNumbers]);
 
+  function stepMatch(delta: number) {
+    if (totalMatches === 0) return;
+    setActiveMatch((current) => (current + delta + totalMatches) % totalMatches);
+  }
+
+  function renderLine(line: string, lineIndex: number): ReactNode {
+    const starts = matchStarts[lineIndex] ?? [];
+    if (!findNeedle || starts.length === 0) return line || " ";
+    const parts: ReactNode[] = [];
+    let cursor = 0;
+    starts.forEach((start, occurrence) => {
+      if (start > cursor) parts.push(line.slice(cursor, start));
+      const active = matchOffsets[lineIndex] + occurrence === currentMatch;
+      parts.push(
+        <mark
+          key={`${start}-${occurrence}`}
+          data-find-active={active ? "true" : undefined}
+          className={
+            active
+              ? "rounded bg-amber-400 text-foreground"
+              : "rounded bg-amber-500/30"
+          }
+        >
+          {line.slice(start, start + findNeedle.length)}
+        </mark>,
+      );
+      cursor = start + findNeedle.length;
+    });
+    if (cursor < line.length) parts.push(line.slice(cursor));
+    return parts;
+  }
+
   const allLines = content.split("\n");
   const visible = showAll
     ? content
     : allLines.slice(0, MAX_PREVIEW_LINES).join("\n");
+  const visibleLines = visible.split("\n");
+  const findNeedle = findQuery.trim().toLowerCase();
+  const matchStarts = visibleLines.map((line) => {
+    if (!findNeedle) return [];
+    const lower = line.toLowerCase();
+    const starts: number[] = [];
+    let from = 0;
+    while (from <= lower.length - findNeedle.length) {
+      const index = lower.indexOf(findNeedle, from);
+      if (index === -1) break;
+      starts.push(index);
+      from = index + findNeedle.length;
+    }
+    return starts;
+  });
+  const matchCounts = matchStarts.map((starts) => starts.length);
+  const totalMatches = matchCounts.reduce((sum, count) => sum + count, 0);
+  const matchOffsets: number[] = [];
+  {
+    let running = 0;
+    for (const count of matchCounts) {
+      matchOffsets.push(running);
+      running += count;
+    }
+  }
+  const currentMatch = totalMatches
+    ? ((activeMatch % totalMatches) + totalMatches) % totalMatches
+    : 0;
+
+  useEffect(() => {
+    if (!findOpen || totalMatches === 0) return;
+    previewRef.current
+      ?.querySelector<HTMLElement>('mark[data-find-active="true"]')
+      ?.scrollIntoView?.({ block: "center" });
+  }, [findOpen, currentMatch, findNeedle, totalMatches, visible]);
   const clipped = allLines.length > MAX_PREVIEW_LINES;
   const bytes = new TextEncoder().encode(content).length;
   const sizeLabel =
@@ -242,6 +315,22 @@ export function FilePreview({
             </>
           ) : (
             <>
+              {!(preview && isMarkdown) ? (
+                <button
+                  type="button"
+                  aria-label={t("在文件中查找")}
+                  aria-pressed={findOpen}
+                  title={t("在文件中查找")}
+                  onClick={() => setFindOpen((value) => !value)}
+                  className={`rounded-md border px-1.5 py-0.5 ${
+                    findOpen
+                      ? "border-primary/50 bg-primary/10 text-foreground"
+                      : "border-border"
+                  }`}
+                >
+                  <Search className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
               <button
                 type="button"
                 aria-label={t("行号")}
@@ -312,6 +401,61 @@ export function FilePreview({
         </div>
       </div>
 
+      {findOpen && !editing && !(preview && isMarkdown) ? (
+        <div className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-xs">
+          <input
+            autoFocus
+            aria-label={t("查找内容")}
+            value={findQuery}
+            onChange={(event) => {
+              setFindQuery(event.target.value);
+              setActiveMatch(0);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                setFindOpen(false);
+                return;
+              }
+              if (event.key === "Enter") {
+                event.preventDefault();
+                stepMatch(event.shiftKey ? -1 : 1);
+              }
+            }}
+            placeholder={t("查找内容")}
+            className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1"
+          />
+          <span className="shrink-0 text-muted-foreground">
+            {totalMatches ? `${currentMatch + 1} / ${totalMatches}` : "0 / 0"}
+          </span>
+          <button
+            type="button"
+            aria-label={t("上一个")}
+            onClick={() => stepMatch(-1)}
+            disabled={totalMatches === 0}
+            className="rounded-md border border-border px-1.5 py-0.5 disabled:opacity-40"
+          >
+            {t("上一个")}
+          </button>
+          <button
+            type="button"
+            aria-label={t("下一个")}
+            onClick={() => stepMatch(1)}
+            disabled={totalMatches === 0}
+            className="rounded-md border border-border px-1.5 py-0.5 disabled:opacity-40"
+          >
+            {t("下一个")}
+          </button>
+          <button
+            type="button"
+            aria-label={t("关闭查找")}
+            onClick={() => setFindOpen(false)}
+            className="rounded-md border border-border px-1.5 py-0.5"
+          >
+            {t("关闭")}
+          </button>
+        </div>
+      ) : null}
+
       {error ? (
         <p role="alert" className="px-3 py-1 text-xs text-destructive">
           {error}
@@ -349,13 +493,13 @@ export function FilePreview({
         <div className="scrollbar-none min-h-0 flex-1 overflow-auto p-4">
           <MarkdownMessage text={content} />
         </div>
-      ) : lineNumbers || initialLine !== undefined ? (
+      ) : lineNumbers || initialLine !== undefined || findOpen ? (
         <div
           ref={previewRef}
           className="scrollbar-none min-h-0 flex-1 overflow-auto py-3 font-mono text-xs"
         >
           <div className={wrapLines ? "min-w-0" : "min-w-max"}>
-            {visible.split("\n").map((line, index) => {
+            {visibleLines.map((line, index) => {
               const lineNumber = index + 1;
               const highlighted = lineNumber === initialLine;
               return (
@@ -376,7 +520,7 @@ export function FilePreview({
                         : "flex-1 whitespace-pre pr-3"
                     }
                   >
-                    {line || " "}
+                    {renderLine(line, index)}
                   </span>
                 </div>
               );

@@ -174,6 +174,8 @@ const EN: Record<string, string> = {
   "{count} 处匹配": "{count} matches",
   "仅显示前 50 处匹配": "Only the first 50 matches are shown",
   "在会话中查找": "Find in conversation",
+  "在文件中查找": "Find in file",
+  "查找内容": "Find text",
   "回复已完成": "Reply finished",
   "会话出错，请查看窗口": "The session ran into an error. Check the window.",
   "没有结果": "No results",

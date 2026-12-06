@@ -222,6 +222,36 @@ describe("FilePreview", () => {
     expect(screen.queryByText(/line 600/)).not.toBeInTheDocument();
   });
 
+  it("finds text and cycles through matches", () => {
+    const { container } = render(
+      <FilePreview
+        path="a.txt"
+        content={"alpha beta\nALPHA gamma"}
+        onClose={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "在文件中查找" }));
+    const input = screen.getByLabelText("查找内容");
+    fireEvent.change(input, { target: { value: "alpha" } });
+
+    expect(container.querySelectorAll("mark")).toHaveLength(2);
+    expect(screen.getByText("1 / 2")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "下一个" }));
+    expect(screen.getByText("2 / 2")).toBeInTheDocument();
+    expect(screen.getByText("ALPHA").closest("mark")).toHaveAttribute(
+      "data-find-active",
+      "true",
+    );
+
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    expect(screen.getByText("1 / 2")).toBeInTheDocument();
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByLabelText("查找内容")).not.toBeInTheDocument();
+  });
+
   it("reveals and highlights an initial line", () => {
     const lines = Array.from({ length: 600 }, (_, index) => `line ${index + 1}`);
     render(
