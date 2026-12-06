@@ -121,6 +121,13 @@ const EN: Record<string, string> = {
     "Replay the model's thinking to the provider on later turns; some models need this off or an inline format.",
   "思考回放格式 {index}": "Thinking replay format {index}",
   "默认思考回放": "Default thinking replay",
+  "已拒绝": "Denied",
+  "策略拒绝": "Policy denied",
+  "参数解析失败": "Parse failed",
+  "工具不可用": "Tool unavailable",
+  "未执行": "Not run",
+  "执行失败": "Execution failed",
+  "已取消": "Cancelled",
 
   "正在连接…": "Connecting...",
   "重连": "Reconnect",

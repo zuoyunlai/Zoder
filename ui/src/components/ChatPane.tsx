@@ -276,6 +276,7 @@ export function ChatPane({
                 status={item.status}
                 output={item.output}
                 diffs={item.diffs}
+                outcome={item.outcome}
                 onSwitchToApprove={onSwitchToApprove}
               />
             ) : (

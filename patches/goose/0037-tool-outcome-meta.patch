@@ -1,0 +1,297 @@
+diff --git a/crates/goose/src/acp/server/tool_calls/conversion.rs b/crates/goose/src/acp/server/tool_calls/conversion.rs
+index c8ac687..d45b37d 100644
+--- a/crates/goose/src/acp/server/tool_calls/conversion.rs
++++ b/crates/goose/src/acp/server/tool_calls/conversion.rs
+@@ -213,23 +213,41 @@ fn extract_tool_locations_from_request(tool_request: &ToolRequest) -> Vec<ToolCa
+ }
+ 
+ pub(crate) fn tool_response_meta(tool_response: &ToolResponse) -> Option<Meta> {
+-    let tool_result = tool_response.tool_result.as_ref().ok()?;
+-    let result_meta = tool_result.meta.as_ref()?;
++    let result_meta = tool_response
++        .tool_result
++        .as_ref()
++        .ok()
++        .and_then(|result| result.meta.as_ref());
+     let mut goose_meta = result_meta
+-        .0
+-        .get(TRUSTED_TOOL_UPDATE_META_KEY)
++        .and_then(|meta| meta.0.get(TRUSTED_TOOL_UPDATE_META_KEY))
+         .and_then(serde_json::Value::as_object)
+         .cloned()
+         .unwrap_or_default();
+ 
+     if let Some(subagent_id) = result_meta
+-        .0
+-        .get("subagent_session_id")
++        .and_then(|meta| meta.0.get("subagent_session_id"))
+         .and_then(serde_json::Value::as_str)
+     {
+         goose_meta.insert("subagentSessionId".to_string(), subagent_id.into());
+     }
+ 
++    if !goose_meta.contains_key("outcome") {
++        let failed = match &tool_response.tool_result {
++            Ok(result) => result.is_error == Some(true),
++            Err(_) => true,
++        };
++        if failed {
++            goose_meta.insert(
++                "outcome".to_string(),
++                serde_json::json!({
++                    "code": "tool_error",
++                    "source": "tool",
++                    "retryable": true,
++                }),
++            );
++        }
++    }
++
+     if goose_meta.is_empty() {
+         return None;
+     }
+@@ -771,6 +789,21 @@ mod tests {
+             assert_eq!(tool_response_meta(&response), None);
+         }
+ 
++        #[test]
++        fn failed_tool_results_get_a_tool_error_outcome() {
++            let response = response_from_tool_result(Ok(CallToolResult::error(vec![
++                RmcpContent::text("boom"),
++            ])));
++            let extracted = tool_response_meta(&response).expect("outcome meta");
++            assert_eq!(
++                extracted
++                    .get("goose")
++                    .and_then(|goose| goose.get("outcome"))
++                    .and_then(|outcome| outcome.get("code")),
++                Some(&serde_json::json!("tool_error"))
++            );
++        }
++
+         #[test]
+         fn preserves_trusted_app_meta_alongside_subagent_session() {
+             let response = response_with_meta(Some(serde_json::json!({
+diff --git a/crates/oi-kit-agent/src/inference.rs b/crates/oi-kit-agent/src/inference.rs
+index a23e2f1..15196da 100644
+--- a/crates/oi-kit-agent/src/inference.rs
++++ b/crates/oi-kit-agent/src/inference.rs
+@@ -22,7 +22,7 @@ use crate::operation::{
+     applied, messages_since_kickoff, not_applicable, trailing_error, Emitter, Inference,
+     InferenceInput, Operation, OperationResult, CLIENT_LOG,
+ };
+-use crate::tool_call_state::add_error_response;
++use crate::tool_call_state::{add_error_response, ToolFailureCode};
+ use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
+ 
+ pub struct PreparedInferenceRequest {
+@@ -255,6 +255,7 @@ fn unadvertised_tool_responses(
+                     "Tool '{}' was not available in this request. Available tools: [{available_tools}].",
+                     tool_call.name
+                 ),
++                ToolFailureCode::ToolUnavailable,
+             );
+         }
+     }
+diff --git a/crates/oi-kit-agent/src/tool_approval.rs b/crates/oi-kit-agent/src/tool_approval.rs
+index 40d1f7b..a07c042 100644
+--- a/crates/oi-kit-agent/src/tool_approval.rs
++++ b/crates/oi-kit-agent/src/tool_approval.rs
+@@ -14,7 +14,9 @@ use rmcp::model::CallToolRequestParams;
+ use crate::operation::{
+     applied, messages_since_kickoff, not_applicable, yielded, Emitter, Operation, OperationResult,
+ };
+-use crate::tool_call_state::{add_error_response, pending_tool_requests, request_executable};
++use crate::tool_call_state::{
++    add_error_response, pending_tool_requests, request_executable, ToolFailureCode,
++};
+ 
+ pub const APPROVAL_OPERATION: &str = "tool_approval";
+ const SEEN: &str = "seen";
+@@ -100,7 +102,12 @@ impl<'a, S> ToolApprovalOperation<'a, S> {
+             return applied([E::from(seen_message(&[&request.id]))]);
+         }
+         let mut tool_responses = Message::user();
+-        add_error_response(&mut tool_responses, request, &self.declined_message);
++        add_error_response(
++            &mut tool_responses,
++            request,
++            &self.declined_message,
++            ToolFailureCode::UserDenied,
++        );
+         applied([E::from(emit.message(tool_responses))])
+     }
+ 
+@@ -130,7 +137,12 @@ impl<'a, S> ToolApprovalOperation<'a, S> {
+             match decision {
+                 ApprovalDecision::Allow => seen.push(request.id.as_str()),
+                 ApprovalDecision::Deny { reason } => {
+-                    add_error_response(&mut tool_responses, request, &reason)
++                    let code = if reason.starts_with("Command policy") {
++                        ToolFailureCode::PolicyDenied
++                    } else {
++                        ToolFailureCode::UserDenied
++                    };
++                    add_error_response(&mut tool_responses, request, &reason, code)
+                 }
+                 ApprovalDecision::Ask { prompt } => {
+                     effects.push(confirmation_request(request, call, prompt));
+@@ -235,7 +247,12 @@ where
+                 }
+                 waiting = true;
+             } else if legacy == Some(false) {
+-                add_error_response(&mut legacy_denials, request, &self.declined_message);
++                add_error_response(
++                    &mut legacy_denials,
++                    request,
++                    &self.declined_message,
++                    ToolFailureCode::UserDenied,
++                );
+             } else {
+                 unchecked.push((request, call));
+             }
+diff --git a/crates/oi-kit-agent/src/tool_call_state.rs b/crates/oi-kit-agent/src/tool_call_state.rs
+index 37f01f4..71f7116 100644
+--- a/crates/oi-kit-agent/src/tool_call_state.rs
++++ b/crates/oi-kit-agent/src/tool_call_state.rs
+@@ -2,7 +2,61 @@ use std::collections::HashSet;
+ 
+ use oi_kit_provider_types::conversation::message::{Message, ToolRequest};
+ use oi_kit_provider_types::conversation::unanswered_tool_requests;
+-use rmcp::model::{CallToolResult, ContentBlock};
++use rmcp::model::{CallToolResult, ContentBlock, MetaObject};
++
++use crate::mcp::TRUSTED_TOOL_UPDATE_META_KEY;
++
++#[derive(Clone, Copy)]
++pub(crate) enum ToolFailureCode {
++    UserDenied,
++    PolicyDenied,
++    ParseError,
++    ToolUnavailable,
++    UnhandledTool,
++}
++
++impl ToolFailureCode {
++    fn code(self) -> &'static str {
++        match self {
++            Self::UserDenied => "user_denied",
++            Self::PolicyDenied => "policy_denied",
++            Self::ParseError => "parse_error",
++            Self::ToolUnavailable => "tool_unavailable",
++            Self::UnhandledTool => "unhandled_tool",
++        }
++    }
++
++    fn source(self) -> &'static str {
++        match self {
++            Self::UserDenied => "approval",
++            Self::PolicyDenied => "command_policy",
++            Self::ParseError => "model",
++            Self::ToolUnavailable | Self::UnhandledTool => "runtime",
++        }
++    }
++
++    fn retryable(self) -> bool {
++        matches!(self, Self::ParseError)
++    }
++}
++
++fn failure_outcome_meta(code: ToolFailureCode) -> MetaObject {
++    let mut trusted = serde_json::Map::new();
++    trusted.insert(
++        "outcome".to_string(),
++        serde_json::json!({
++            "code": code.code(),
++            "source": code.source(),
++            "retryable": code.retryable(),
++        }),
++    );
++    let mut meta = serde_json::Map::new();
++    meta.insert(
++        TRUSTED_TOOL_UPDATE_META_KEY.to_string(),
++        serde_json::Value::Object(trusted),
++    );
++    MetaObject(meta)
++}
+ 
+ pub const EXECUTABLE_KEY: &str = "goose.executable";
+ 
+@@ -19,10 +73,44 @@ pub fn request_executable(request: &ToolRequest) -> Option<bool> {
+         .and_then(serde_json::Value::as_bool)
+ }
+ 
+-pub(crate) fn add_error_response(tool_responses: &mut Message, request: &ToolRequest, text: &str) {
++pub(crate) fn add_error_response(
++    tool_responses: &mut Message,
++    request: &ToolRequest,
++    text: &str,
++    code: ToolFailureCode,
++) {
++    let mut result = CallToolResult::error(vec![ContentBlock::text(text)]);
++    result.meta = Some(failure_outcome_meta(code));
+     tool_responses.add_tool_response_with_metadata(
+         request.id.clone(),
+-        Ok(CallToolResult::error(vec![ContentBlock::text(text)])),
++        Ok(result),
+         request.metadata.as_ref(),
+     );
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn failure_outcome_meta_exposes_code_source_and_retryability() {
++        let meta = failure_outcome_meta(ToolFailureCode::PolicyDenied);
++        let outcome = meta
++            .0
++            .get(TRUSTED_TOOL_UPDATE_META_KEY)
++            .and_then(|value| value.get("outcome"))
++            .expect("outcome");
++        assert_eq!(outcome["code"], "policy_denied");
++        assert_eq!(outcome["source"], "command_policy");
++        assert_eq!(outcome["retryable"], false);
++
++        let parse = failure_outcome_meta(ToolFailureCode::ParseError);
++        let outcome = parse
++            .0
++            .get(TRUSTED_TOOL_UPDATE_META_KEY)
++            .and_then(|value| value.get("outcome"))
++            .expect("outcome");
++        assert_eq!(outcome["code"], "parse_error");
++        assert_eq!(outcome["retryable"], true);
++    }
++}
+diff --git a/crates/oi-kit-agent/src/unhandled_tool_calls.rs b/crates/oi-kit-agent/src/unhandled_tool_calls.rs
+index 3d0b3e8..833a1ef 100644
+--- a/crates/oi-kit-agent/src/unhandled_tool_calls.rs
++++ b/crates/oi-kit-agent/src/unhandled_tool_calls.rs
+@@ -7,7 +7,9 @@ use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
+ use crate::operation::{
+     applied, messages_since_kickoff, not_applicable, Emitter, Operation, OperationResult,
+ };
+-use crate::tool_call_state::{add_error_response, pending_tool_requests};
++use crate::tool_call_state::{
++    add_error_response, pending_tool_requests, ToolFailureCode,
++};
+ 
+ pub struct UnhandledToolCallsOperation;
+ 
+@@ -36,6 +38,7 @@ fn respond_to_unhandled_calls<'a>(
+                     &mut tool_responses,
+                     request,
+                     &format!("Tool '{}' is not available.", tool_call.name),
++                    ToolFailureCode::UnhandledTool,
+                 );
+             }
+             Err(error) => {
+@@ -46,6 +49,7 @@ fn respond_to_unhandled_calls<'a>(
+                     &format!(
+                         "The tool call could not be parsed: {error}. Correct the arguments and try again."
+                     ),
++                    ToolFailureCode::ParseError,
+                 );
+             }
+         }

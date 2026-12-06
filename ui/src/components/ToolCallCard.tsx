@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check, Copy } from "lucide-react";
-import type { DiffFile } from "../acp/transcript";
+import type { DiffFile, ToolOutcome } from "../acp/transcript";
 import { useT } from "../i18n";
 import { DiffView } from "./DiffView";
 
@@ -11,6 +11,16 @@ const STATUS_LABEL: Record<string, string> = {
   failed: "失败",
 };
 
+const OUTCOME_LABEL: Record<string, string> = {
+  user_denied: "已拒绝",
+  policy_denied: "策略拒绝",
+  parse_error: "参数解析失败",
+  tool_unavailable: "工具不可用",
+  unhandled_tool: "未执行",
+  tool_error: "执行失败",
+  cancelled: "已取消",
+};
+
 export interface ToolCallCardProps {
   itemId?: string;
   defaultOpen?: boolean;
@@ -18,6 +28,7 @@ export interface ToolCallCardProps {
   status: string;
   output?: string;
   diffs?: DiffFile[];
+  outcome?: ToolOutcome;
   onSwitchToApprove?: () => void;
 }
 
@@ -30,11 +41,16 @@ export function ToolCallCard({
   status,
   output,
   diffs,
+  outcome,
   onSwitchToApprove,
 }: ToolCallCardProps) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   const autoDenied = output?.includes(AUTO_DENIED_MARKER) ?? false;
+  const outcomeTone =
+    outcome?.code === "tool_error" || outcome?.code === "parse_error"
+      ? "border-destructive/40 text-destructive"
+      : "border-amber-500/40 text-amber-600 dark:text-amber-400";
 
   async function copyOutput() {
     if (!output) return;
@@ -58,6 +74,14 @@ export function ToolCallCard({
         <span className="shrink-0 text-xs text-muted-foreground">
           {t(STATUS_LABEL[status] ?? status)}
         </span>
+        {outcome ? (
+          <span
+            className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] ${outcomeTone}`}
+            title={outcome.source ? `${outcome.code} · ${outcome.source}` : outcome.code}
+          >
+            {t(OUTCOME_LABEL[outcome.code] ?? outcome.code)}
+          </span>
+        ) : null}
         {output ? (
           <button
             type="button"

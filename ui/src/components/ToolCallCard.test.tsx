@@ -24,6 +24,19 @@ describe("ToolCallCard", () => {
     expect(onSwitchToApprove).toHaveBeenCalled();
   });
 
+  it("shows a structured outcome label", () => {
+    render(
+      <ToolCallCard
+        title="shell · git push"
+        status="failed"
+        output="Command policy forbids this command"
+        outcome={{ code: "policy_denied", source: "command_policy" }}
+      />,
+    );
+
+    expect(screen.getByText("策略拒绝")).toBeInTheDocument();
+  });
+
   it("copies the tool output", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {

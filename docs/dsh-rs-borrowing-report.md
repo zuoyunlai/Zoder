@@ -310,6 +310,7 @@ turn/end
 7. **队列收尾**：插话失败回退到队列后立即尝试续发；归档/删除会清空目标会话队列；导出只等待运行中的回合，超时导出会提示内容可能不完整；中断/带错回合不会让导出空等 15 秒。
 8. **思考保留策略**：供应商编辑器暴露 `preserves_thinking` 与每模型 `thinking_preservation_format`（reasoning_content / content_prepend / content_xml），按模型名合并保存并校验取值；文件缺省时按 engine 计算有效默认值（OpenAI 为 true），避免编辑后被静默写成 false。供应商写入使用临时文件 + rename，失败时回退 copy（兼容 Windows 重定向/EFS 目录）。
 9. **工具输出脱敏**：goose 补丁 0034 在 `ExtensionManager::sanitize_result` 中收集敏感环境变量值（`API_KEY` / `*_KEY` / `TOKEN` / `SECRET` / `PASSWORD`，长度 ≥ 12），把工具文本中的完整匹配替换为 `[redacted]`，在结果进入会话前生效。
+10. **工具结果 outcome**：goose 补丁 0037 为审批拒绝、命令策略拒绝、参数解析失败、工具不可用/未处理写入 `_meta.goose.outcome = {code, source, retryable}`；失败但无显式 outcome 的 MCP 结果补 `tool_error`；UI 工具卡显示结构化标签，并保留旧的文本回退。
 
 仍未实现：跨重连持久化队列、工具 outcome `_meta`、`sanitize_result` 脱敏、完整客户端 journal。
 

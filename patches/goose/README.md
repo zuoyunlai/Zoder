@@ -45,6 +45,7 @@
 | 0034 | 工具输出密钥脱敏：敏感环境变量的值在工具文本中替换为 `[redacted]` |
 | 0035 | 用户级 `command_rules.yaml` 保存遇到跨盘 rename 失败时回退为复制 |
 | 0036 | sources 目录与 provider registry 缓存写入的 EFS rename 回退 |
+| 0037 | 工具结果的机器可读 outcome：拒绝/解析/不可用/执行失败写入 `_meta.goose.outcome` |
 
 ## 使用
 
@@ -129,6 +130,14 @@ Windows 在 EFS 加密或重定向目录下，`rename` / `NamedTempFile::persist
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0037 工具结果 outcome
+
+`0037-tool-outcome-meta.patch`：
+
+- `add_error_response` 为审批拒绝、命令策略拒绝、参数解析失败、工具不可用/未处理写入 `CallToolResult.meta.__goose_tool_update_meta.outcome = {code, source, retryable}`；
+- ACP 转换把 trusted meta 提升为 `_meta.goose.outcome`；失败的 MCP 工具结果若没有显式 outcome，补 `tool_error`；
+- UI 在工具卡显示“已拒绝 / 策略拒绝 / 参数解析失败 / 工具不可用 / 未执行 / 执行失败”标签，并保留旧的文本回退。
 
 ## 0034 工具输出密钥脱敏
 

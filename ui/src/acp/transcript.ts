@@ -10,6 +10,12 @@ export interface DiffFile {
   newText: string;
 }
 
+export interface ToolOutcome {
+  code: string;
+  source?: string;
+  retryable?: boolean;
+}
+
 export interface UserAttachment {
   name: string;
   kind: "image" | "text";
@@ -36,6 +42,7 @@ export type TranscriptItem =
       status: string;
       output?: string;
       diffs?: DiffFile[];
+      outcome?: ToolOutcome;
     }
   | { kind: "error"; id: string; text: string };
 
@@ -235,6 +242,7 @@ function upsertTool(
   );
   const output = textFromContent(update.content);
   const diffs = diffsFromContent(update.content);
+  const outcome = toolOutcome(update);
 
   if (existing && existing.kind === "tool") {
     return items.map((item) =>
@@ -245,6 +253,7 @@ function upsertTool(
             status: update.status ?? item.status,
             output: output || item.output,
             diffs: diffs.length > 0 ? diffs : item.diffs,
+            outcome: outcome ?? item.outcome,
           }
         : item,
     );
@@ -260,8 +269,26 @@ function upsertTool(
       status: update.status ?? "pending",
       output: output || undefined,
       diffs: diffs.length > 0 ? diffs : undefined,
+      outcome,
     },
   ];
+}
+
+function toolOutcome(update: {
+  _meta?: { [key: string]: unknown } | null;
+}): ToolOutcome | undefined {
+  const goose = update._meta?.goose;
+  if (!goose || typeof goose !== "object") return undefined;
+  const outcome = (goose as Record<string, unknown>).outcome;
+  if (!outcome || typeof outcome !== "object") return undefined;
+  const raw = outcome as Record<string, unknown>;
+  if (typeof raw.code !== "string" || !raw.code) return undefined;
+  return {
+    code: raw.code,
+    source: typeof raw.source === "string" ? raw.source : undefined,
+    retryable:
+      typeof raw.retryable === "boolean" ? raw.retryable : undefined,
+  };
 }
 
 export function applyUpdate(

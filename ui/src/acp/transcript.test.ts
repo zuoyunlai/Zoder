@@ -185,6 +185,45 @@ describe("applyUpdate", () => {
     });
   });
 
+  it("keeps a structured tool outcome from meta", () => {
+    let items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "tool_call",
+        toolCallId: "tool-1",
+        title: "shell",
+        status: "pending",
+      }),
+    );
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "tool-1",
+        status: "failed",
+        _meta: {
+          goose: {
+            outcome: {
+              code: "policy_denied",
+              source: "command_policy",
+              retryable: false,
+            },
+          },
+        },
+        content: [{ type: "content", content: { type: "text", text: "denied" } }],
+      } as never),
+    );
+
+    expect(items[0]).toMatchObject({
+      kind: "tool",
+      outcome: {
+        code: "policy_denied",
+        source: "command_policy",
+        retryable: false,
+      },
+    });
+  });
+
   it("marks a trailing user prompt as interrupted", () => {
     const items = applyUpdate(
       [],
