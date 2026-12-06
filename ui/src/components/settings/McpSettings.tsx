@@ -172,6 +172,36 @@ export function McpSettings() {
     setImportText("");
   }
 
+  async function exportServers() {
+    const mcpServers: Record<string, unknown> = {};
+    for (const server of servers) {
+      if (server.transport === "http") {
+        mcpServers[server.name] = {
+          url: server.url,
+          headers: Object.fromEntries(
+            Object.keys(server.headers).map((key) => [key, ""]),
+          ),
+        };
+      } else {
+        mcpServers[server.name] = {
+          command: server.command,
+          args: server.args,
+          env: Object.fromEntries(
+            Object.keys(server.env).map((key) => [key, ""]),
+          ),
+        };
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(
+        JSON.stringify({ mcpServers }, null, 2),
+      );
+      setMessage(t("已复制"));
+    } catch {
+      setMessage(t("复制失败"));
+    }
+  }
+
   const filtered = servers.filter((server) => {
     const needle = query.trim().toLowerCase();
     if (!needle) return true;
@@ -188,13 +218,23 @@ export function McpSettings() {
           {t("MCP 服务器按会话启动，配置保存在本机；新建会话或重新打开会话后生效。")}
         </p>
         {!importOpen ? (
-          <button
-            type="button"
-            onClick={() => setImportOpen(true)}
-            className="shrink-0 rounded-md border border-border px-2 py-0.5 text-xs"
-          >
-            {t("导入")}
-          </button>
+          <span className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => void exportServers()}
+              disabled={servers.length === 0}
+              className="rounded-md border border-border px-2 py-0.5 text-xs disabled:opacity-50"
+            >
+              {t("导出")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setImportOpen(true)}
+              className="rounded-md border border-border px-2 py-0.5 text-xs"
+            >
+              {t("导入")}
+            </button>
+          </span>
         ) : null}
       </div>
 

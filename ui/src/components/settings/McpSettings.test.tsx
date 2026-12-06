@@ -1,5 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { loadMcpServers, saveMcpServers, type McpServerConfig } from "../../mcp";
 import { McpSettings } from "./McpSettings";
 
@@ -80,6 +86,33 @@ describe("McpSettings", () => {
     expect(
       screen.getByText("已添加，新建或重新打开会话后生效"),
     ).toBeInTheDocument();
+  });
+
+  it("exports a sanitized mcpServers config", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(<McpSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "导出" }));
+
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(expect.any(String)),
+    );
+    const payload = JSON.parse(writeText.mock.calls[0][0] as string);
+    expect(payload.mcpServers.filesystem).toEqual({
+      command: "npx",
+      args: ["server-filesystem"],
+      env: {},
+    });
+    expect(payload.mcpServers.remote).toEqual({
+      url: "https://mcp.example.com",
+      headers: { Authorization: "" },
+    });
+    expect(writeText.mock.calls[0][0]).not.toContain("Bearer token");
+    expect(screen.getByText("已复制")).toBeInTheDocument();
   });
 
   it("rejects invalid import JSON", () => {
