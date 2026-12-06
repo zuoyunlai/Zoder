@@ -222,6 +222,23 @@ describe("FilePreview", () => {
     expect(screen.queryByText(/line 600/)).not.toBeInTheDocument();
   });
 
+  it("reveals and highlights an initial line", () => {
+    const lines = Array.from({ length: 600 }, (_, index) => `line ${index + 1}`);
+    render(
+      <FilePreview
+        path="long.txt"
+        content={lines.join("\n")}
+        initialLine={590}
+        onClose={() => {}}
+      />,
+    );
+
+    const target = screen.getByText("line 590").closest("[data-line]");
+    expect(target).toHaveAttribute("data-line", "590");
+    expect(target).toHaveClass("bg-amber-500/15");
+    expect(screen.getByText("共 600 行")).toBeInTheDocument();
+  });
+
   it("preserves CRLF line endings", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(

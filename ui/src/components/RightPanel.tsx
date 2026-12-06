@@ -51,6 +51,15 @@ export function RightPanel({
   const [contentSearch, setContentSearch] = useState(false);
   const [matches, setMatches] = useState<ContentMatch[]>([]);
   const [copiedMatch, setCopiedMatch] = useState<string | null>(null);
+  const [pendingLine, setPendingLine] = useState<{
+    path: string;
+    line: number;
+  } | null>(null);
+
+  function openFile(path: string, line?: number) {
+    setPendingLine(line ? { path, line } : null);
+    onOpenFile(path);
+  }
 
   function absolutePath(relative: string) {
     const separator = workspace.includes("\\") ? "\\" : "/";
@@ -250,7 +259,13 @@ export function RightPanel({
             content={fileContent ?? ""}
             image={fileImage}
             workspace={workspace}
-            onClose={onCloseFile}
+            initialLine={
+              pendingLine?.path === selectedFile ? pendingLine.line : undefined
+            }
+            onClose={() => {
+              setPendingLine(null);
+              onCloseFile();
+            }}
             onSave={onSaveFile}
           />
         ) : (
@@ -281,7 +296,7 @@ export function RightPanel({
                     >
                       <button
                         type="button"
-                        onClick={() => onOpenFile(match.path)}
+                        onClick={() => openFile(match.path, match.line)}
                         title={key}
                         className="min-w-0 flex-1 px-2 py-1 text-left transition-[padding] group-hover:pr-14"
                       >
@@ -344,7 +359,7 @@ export function RightPanel({
                 >
                   <button
                     type="button"
-                    onClick={() => onOpenFile(path)}
+                    onClick={() => openFile(path)}
                     title={path}
                     className="min-w-0 flex-1 truncate px-2 py-1 text-left text-muted-foreground transition-[padding] group-hover:pr-14 group-hover:text-foreground"
                   >
@@ -387,7 +402,7 @@ export function RightPanel({
         <WorkspaceTree
           root={workspace}
           listDir={listDir}
-          onOpenFile={onOpenFile}
+          onOpenFile={(path) => openFile(path)}
         />
       ) : (
         <p className="p-3 text-xs text-muted-foreground">{t("文件树仅桌面端可用")}</p>

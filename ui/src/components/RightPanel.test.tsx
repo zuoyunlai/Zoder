@@ -106,7 +106,7 @@ describe("RightPanel", () => {
         : undefined,
     );
     const onOpenFile = vi.fn();
-    renderPanel({ onOpenFile });
+    const view = renderPanel({ onOpenFile });
 
     fireEvent.click(screen.getByRole("button", { name: "搜索内容" }));
     fireEvent.change(screen.getByLabelText("搜索文件"), {
@@ -124,6 +124,26 @@ describe("RightPanel", () => {
 
     fireEvent.click(screen.getByText("src/main.rs:2"));
     expect(onOpenFile).toHaveBeenCalledWith("src/main.rs");
+
+    view.rerender(
+      <RightPanel
+        workspace="G:\\work"
+        listDir={async () => entries}
+        selectedFile="src/main.rs"
+        fileContent={"header\nlet needle = 1;\nfooter"}
+        fileError={null}
+        onOpenFile={onOpenFile}
+        onCloseFile={() => {}}
+        onClosePanel={() => {}}
+        desktop
+      />,
+    );
+
+    const line = screen
+      .getByText("let needle = 1;")
+      .closest("[data-line]");
+    expect(line).toHaveAttribute("data-line", "2");
+    expect(line).toHaveClass("bg-amber-500/15");
   });
 
   it("says so when file contents do not match", async () => {

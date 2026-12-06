@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, Copy, FolderOpen } from "lucide-react";
 import { useT } from "../i18n";
@@ -15,6 +15,7 @@ export interface FilePreviewProps {
   content: string;
   image?: string | null;
   workspace?: string;
+  initialLine?: number;
   onClose: () => void;
   onSave?: (content: string) => Promise<void>;
 }
@@ -26,6 +27,7 @@ export function FilePreview({
   content,
   image,
   workspace,
+  initialLine,
   onClose,
   onSave,
 }: FilePreviewProps) {
@@ -42,6 +44,7 @@ export function FilePreview({
   const [showAll, setShowAll] = useState(false);
   const [pathCopied, setPathCopied] = useState(false);
   const [contentCopied, setContentCopied] = useState(false);
+  const previewRef = useRef<HTMLDivElement | null>(null);
 
   const isMarkdown = /\.(md|markdown)$/i.test(path);
   const dirty = editing && draft !== content;
@@ -53,6 +56,20 @@ export function FilePreview({
     setSaved(false);
     setShowAll(false);
   }, [path]);
+
+  useEffect(() => {
+    if (initialLine && initialLine > MAX_PREVIEW_LINES) setShowAll(true);
+  }, [initialLine, path]);
+
+  useEffect(() => {
+    if (!initialLine) return;
+    const container = previewRef.current;
+    if (!container) return;
+    const target = container.querySelector<HTMLElement>(
+      `[data-line="${initialLine}"]`,
+    );
+    target?.scrollIntoView?.({ block: "center" });
+  }, [initialLine, path, showAll, content, lineNumbers]);
 
   const allLines = content.split("\n");
   const visible = showAll
@@ -332,25 +349,38 @@ export function FilePreview({
         <div className="scrollbar-none min-h-0 flex-1 overflow-auto p-4">
           <MarkdownMessage text={content} />
         </div>
-      ) : lineNumbers ? (
-        <div className="scrollbar-none min-h-0 flex-1 overflow-auto py-3 font-mono text-xs">
+      ) : lineNumbers || initialLine !== undefined ? (
+        <div
+          ref={previewRef}
+          className="scrollbar-none min-h-0 flex-1 overflow-auto py-3 font-mono text-xs"
+        >
           <div className={wrapLines ? "min-w-0" : "min-w-max"}>
-            {visible.split("\n").map((line, index) => (
-              <div key={index} className="flex">
-                <span className="w-12 shrink-0 select-none pr-3 text-right text-muted-foreground/50">
-                  {index + 1}
-                </span>
-                <span
-                  className={
-                    wrapLines
-                      ? "min-w-0 flex-1 whitespace-pre-wrap break-words pr-3"
-                      : "flex-1 whitespace-pre pr-3"
-                  }
+            {visible.split("\n").map((line, index) => {
+              const lineNumber = index + 1;
+              const highlighted = lineNumber === initialLine;
+              return (
+                <div
+                  key={index}
+                  data-line={lineNumber}
+                  className={`flex ${highlighted ? "bg-amber-500/15" : ""}`}
                 >
-                  {line || " "}
-                </span>
-              </div>
-            ))}
+                  {lineNumbers ? (
+                    <span className="w-12 shrink-0 select-none pr-3 text-right text-muted-foreground/50">
+                      {lineNumber}
+                    </span>
+                  ) : null}
+                  <span
+                    className={
+                      wrapLines
+                        ? "min-w-0 flex-1 whitespace-pre-wrap break-words pr-3"
+                        : "flex-1 whitespace-pre pr-3"
+                    }
+                  >
+                    {line || " "}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
       ) : (
