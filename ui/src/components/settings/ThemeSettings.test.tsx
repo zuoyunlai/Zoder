@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { THEME_STORAGE_KEY } from "../../theme/storage";
 import { ThemeSettings } from "./ThemeSettings";
 
@@ -26,6 +26,25 @@ describe("ThemeSettings", () => {
     expect(screen.getByText("已应用：Ocean")).toBeInTheDocument();
     expect(screen.getByText("当前使用自定义主题")).toBeInTheDocument();
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toContain("Ocean");
+  });
+
+  it("pastes a theme from the clipboard", async () => {
+    const readText = vi
+      .fn()
+      .mockResolvedValue(JSON.stringify(theme));
+    Object.defineProperty(navigator, "clipboard", {
+      value: { readText, writeText: vi.fn() },
+      configurable: true,
+    });
+    render(<ThemeSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "从剪贴板粘贴" }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("主题 JSON")).toHaveValue(
+        JSON.stringify(theme),
+      ),
+    );
   });
 
   it("loads the saved theme into the editor", () => {

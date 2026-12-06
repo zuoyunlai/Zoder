@@ -49,6 +49,21 @@ export function ThemeSettings() {
     }
   }
 
+  async function pasteTheme() {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) {
+        setMessage(t("剪贴板为空"));
+        return;
+      }
+      setJson(text);
+      setIssues([]);
+      setMessage(null);
+    } catch {
+      setMessage(t("无法读取剪贴板"));
+    }
+  }
+
   function apply() {
     try {
       const theme = validateTheme(JSON.parse(json));
@@ -165,6 +180,13 @@ export function ThemeSettings() {
           className="rounded-md border border-border px-4 py-1.5 text-sm"
         >
           {t("复制当前主题")}
+        </button>
+        <button
+          type="button"
+          onClick={() => void pasteTheme()}
+          className="rounded-md border border-border px-4 py-1.5 text-sm"
+        >
+          {t("从剪贴板粘贴")}
         </button>
         <button
           type="button"
