@@ -1,5 +1,5 @@
 diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
-index d3d6ef2..9cf3345 100644
+index d3d6ef2..9e8b264 100644
 --- a/crates/goose/src/hooks/mod.rs
 +++ b/crates/goose/src/hooks/mod.rs
 @@ -24,7 +24,8 @@
@@ -203,7 +203,7 @@ index d3d6ef2..9cf3345 100644
  }
  
  fn load_claude_hook_paths(
-@@ -5307,6 +5393,142 @@ mod tests {
+@@ -5307,6 +5393,173 @@ mod tests {
              .is_some_and(|rules| rules.iter().any(|rule| rule.claude_plugin_key.is_some())));
      }
  
@@ -278,13 +278,44 @@ index d3d6ef2..9cf3345 100644
 +    #[test]
 +    fn rejects_plugin_keys_that_escape_the_cache() {
 +        let home = tempfile::tempdir().unwrap();
-+        std::fs::create_dir_all(home.path().join(".claude").join("plugins").join("cache"))
-+            .unwrap();
-+        assert!(cached_plugin_root(home.path(), "../outside@m").is_none());
-+        assert!(cached_plugin_root(home.path(), "..@m").is_none());
++        let cache = home
++            .path()
++            .join(".claude")
++            .join("plugins")
++            .join("cache");
++        std::fs::create_dir_all(cache.join("m")).unwrap();
++        let outside = home
++            .path()
++            .join(".claude")
++            .join("plugins")
++            .join("outside")
++            .join("demo")
++            .join("1.0.0")
++            .join("hooks");
++        std::fs::create_dir_all(&outside).unwrap();
++        std::fs::write(outside.join("hooks.json"), "{}").unwrap();
++
 +        assert!(cached_plugin_root(home.path(), "demo@../outside").is_none());
++        assert!(cached_plugin_root(home.path(), "..@m").is_none());
 +        #[cfg(windows)]
 +        assert!(cached_plugin_root(home.path(), "C:\\payload@m").is_none());
++
++        #[cfg(unix)]
++        {
++            use std::os::unix::fs::symlink;
++            let market = cache.join("market");
++            std::fs::create_dir_all(&market).unwrap();
++            symlink(
++                home.path()
++                    .join(".claude")
++                    .join("plugins")
++                    .join("outside")
++                    .join("demo"),
++                market.join("evil"),
++            )
++            .unwrap();
++            assert!(cached_plugin_root(home.path(), "evil@market").is_none());
++        }
 +    }
 +
 +    #[test]
