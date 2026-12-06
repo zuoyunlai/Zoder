@@ -3,6 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
   FileCode,
   FileCog,
   FileJson,
@@ -527,6 +528,18 @@ export function WorkspaceTree({
           className="rounded p-1 text-muted-foreground hover:text-destructive disabled:opacity-40"
         >
           <Trash2 className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setExpanded({});
+            saveExpanded(root, {});
+          }}
+          aria-label={t("折叠")}
+          title={t("折叠")}
+          className="rounded p-1 text-muted-foreground hover:text-foreground"
+        >
+          <ChevronsDownUp className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"

@@ -54,6 +54,23 @@ describe("WorkspaceTree", () => {
     expect(listDir).toHaveBeenCalledWith("src");
   });
 
+  it("collapses every expanded directory from the toolbar", async () => {
+    render(
+      <WorkspaceTree root="C:/proj" listDir={makeLoader()} onOpenFile={() => {}} />,
+    );
+    fireEvent.click(await screen.findByText("src"));
+    await screen.findByText("main.rs");
+
+    fireEvent.click(screen.getByRole("button", { name: "折叠" }));
+
+    expect(screen.queryByText("main.rs")).not.toBeInTheDocument();
+    expect(
+      JSON.parse(window.localStorage.getItem("zoder.treeExpanded") ?? "{}")[
+        "C:/proj"
+      ],
+    ).toEqual([]);
+  });
+
   it("refreshes the root and expanded directories on demand", async () => {
     const listDir = makeLoader();
     render(

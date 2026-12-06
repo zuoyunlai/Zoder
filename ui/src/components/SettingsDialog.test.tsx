@@ -94,6 +94,7 @@ describe("SettingsDialog", () => {
       json: async () => ({
         tag_name: "v0.9.0",
         html_url: "https://github.com/zuoyunlai/Zoder/releases/tag/v0.9.0",
+        body: "更新内容",
       }),
     }));
     vi.stubGlobal("fetch", fetcher);
@@ -103,6 +104,7 @@ describe("SettingsDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
 
     expect(await screen.findByText("发现新版本 0.9.0")).toBeInTheDocument();
+    expect(screen.getByText("更新说明")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "查看并下载" })).toHaveAttribute(
       "href",
       "https://github.com/zuoyunlai/Zoder/releases/tag/v0.9.0",

@@ -292,6 +292,16 @@ function AboutSettings() {
           >
             {t("查看并下载")}
           </a>
+          {result.release.notes.trim() ? (
+            <details className="mt-2">
+              <summary className="cursor-pointer text-xs text-muted-foreground">
+                {t("更新说明")}
+              </summary>
+              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded border border-border bg-background/60 p-2 text-[11px]">
+                {result.release.notes}
+              </pre>
+            </details>
+          ) : null}
         </div>
       ) : null}
       {result?.kind === "error" ? (

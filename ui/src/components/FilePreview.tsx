@@ -312,6 +312,12 @@ export function FilePreview({
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "Escape") {
+              event.preventDefault();
+              cancelEditing();
+              return;
+            }
             if (
               (event.ctrlKey || event.metaKey) &&
               event.key.toLowerCase() === "s"
