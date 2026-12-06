@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Check, Folder, FolderOpen, GitBranch, Plus } from "lucide-react";
+import { Check, Copy, Folder, FolderOpen, GitBranch, Plus } from "lucide-react";
 import { useT } from "../i18n";
 
 export interface WorkspaceChipProps {
@@ -40,6 +40,17 @@ export function WorkspaceChip({
   const [worktrees, setWorktrees] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+
+  async function copyPath(path: string) {
+    try {
+      await navigator.clipboard.writeText(path);
+      setCopiedPath(path);
+      window.setTimeout(() => setCopiedPath(null), 1500);
+    } catch {
+      // Clipboard access can be unavailable in some webviews.
+    }
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -171,6 +182,19 @@ export function WorkspaceChip({
                     {pathParent(workspace)}
                   </span>
                 </span>
+                <button
+                  type="button"
+                  aria-label={t("复制路径")}
+                  title={t("复制路径")}
+                  onClick={() => void copyPath(workspace)}
+                  className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+                >
+                  {copiedPath === workspace ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                </button>
                 <Check className="h-3.5 w-3.5" />
               </div>
             </section>
@@ -201,22 +225,39 @@ export function WorkspaceChip({
                   {t("Git 工作树")}
                 </p>
                 {otherWorktrees.map((path) => (
-                  <button
+                  <div
                     key={path}
-                    type="button"
-                    onClick={() => void switchTo(path)}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+                    className="flex items-center hover:bg-muted"
                   >
-                    <GitBranch className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm">
-                        {pathName(path)}
+                    <button
+                      type="button"
+                      onClick={() => void switchTo(path)}
+                      className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left"
+                    >
+                      <GitBranch className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm">
+                          {pathName(path)}
+                        </span>
+                        <span className="block truncate text-[11px] text-muted-foreground">
+                          {pathParent(path)}
+                        </span>
                       </span>
-                      <span className="block truncate text-[11px] text-muted-foreground">
-                        {pathParent(path)}
-                      </span>
-                    </span>
-                  </button>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t("复制路径")}
+                      title={t("复制路径")}
+                      onClick={() => void copyPath(path)}
+                      className="mr-2 shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                    >
+                      {copiedPath === path ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
                 ))}
               </section>
             ) : null}
@@ -227,22 +268,39 @@ export function WorkspaceChip({
                   {t("最近的目录")}
                 </p>
                 {recentDirs.map((path) => (
-                  <button
+                  <div
                     key={path}
-                    type="button"
-                    onClick={() => void switchTo(path)}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+                    className="flex items-center hover:bg-muted"
                   >
-                    <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm">
-                        {pathName(path)}
+                    <button
+                      type="button"
+                      onClick={() => void switchTo(path)}
+                      className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left"
+                    >
+                      <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm">
+                          {pathName(path)}
+                        </span>
+                        <span className="block truncate text-[11px] text-muted-foreground">
+                          {pathParent(path)}
+                        </span>
                       </span>
-                      <span className="block truncate text-[11px] text-muted-foreground">
-                        {pathParent(path)}
-                      </span>
-                    </span>
-                  </button>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t("复制路径")}
+                      title={t("复制路径")}
+                      onClick={() => void copyPath(path)}
+                      className="mr-2 shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                    >
+                      {copiedPath === path ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
                 ))}
               </section>
             ) : null}

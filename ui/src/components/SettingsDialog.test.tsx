@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
@@ -129,6 +129,22 @@ describe("SettingsDialog", () => {
     expect(
       screen.getByRole("button", { name: "打开数据目录" }),
     ).toBeEnabled();
+  });
+
+  it("copies the app version", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(<SettingsDialog open onClose={() => {}} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "关于" }));
+    fireEvent.click(screen.getByRole("button", { name: "复制" }));
+
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("Zoder 0.1.0"),
+    );
   });
 
   it("checks for a newer release from the about section", async () => {

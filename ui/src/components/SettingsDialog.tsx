@@ -273,6 +273,7 @@ interface DiagnosticsInfo {
 function AboutSettings() {
   const t = useT();
   const [version, setVersion] = useState("0.1.0");
+  const [versionCopied, setVersionCopied] = useState(false);
   const [checking, setChecking] = useState(false);
   const [diagnostics, setDiagnostics] = useState<DiagnosticsInfo | null>(null);
   const [copiedDiagnostics, setCopiedDiagnostics] = useState(false);
@@ -321,6 +322,16 @@ function AboutSettings() {
     }
   }
 
+  async function copyVersion() {
+    try {
+      await navigator.clipboard.writeText(`Zoder ${version}`);
+      setVersionCopied(true);
+      window.setTimeout(() => setVersionCopied(false), 1500);
+    } catch {
+      // Clipboard access can be unavailable in some webviews.
+    }
+  }
+
   useEffect(() => {
     if (!isTauri()) return;
     void import("@tauri-apps/api/app")
@@ -353,6 +364,19 @@ function AboutSettings() {
     <div className="space-y-4 text-sm">
       <div className="flex flex-wrap items-center gap-3">
         <p className="font-medium">Zoder {version}</p>
+        <button
+          type="button"
+          aria-label={versionCopied ? t("已复制") : t("复制")}
+          title={versionCopied ? t("已复制") : t("复制")}
+          onClick={() => void copyVersion()}
+          className="rounded-md border border-border p-1 text-muted-foreground hover:text-foreground"
+        >
+          {versionCopied ? (
+            <Check className="h-3.5 w-3.5" />
+          ) : (
+            <Copy className="h-3.5 w-3.5" />
+          )}
+        </button>
         <button
           type="button"
           onClick={() => void checkForUpdates()}

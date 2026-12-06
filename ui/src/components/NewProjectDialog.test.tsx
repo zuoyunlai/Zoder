@@ -88,6 +88,22 @@ describe("NewProjectDialog", () => {
     );
   });
 
+  it("submits from the name field with Enter", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <NewProjectDialog open onClose={() => {}} onSubmit={onSubmit} />,
+    );
+
+    fireEvent.change(screen.getByLabelText("工作区目录"), {
+      target: { value: "G:\\projects\\demo" },
+    });
+    fireEvent.keyDown(screen.getByLabelText("工作区名称"), { key: "Enter" });
+
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith("demo", "G:\\projects\\demo"),
+    );
+  });
+
   it("requires a directory", async () => {
     const onSubmit = vi.fn();
     render(

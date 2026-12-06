@@ -119,6 +119,10 @@ export function NewProjectDialog({
             setName(event.target.value);
             setNameEdited(true);
           }}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.key === "Enter") void submit();
+          }}
           placeholder={t("我的应用")}
           className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
         />
