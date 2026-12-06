@@ -128,6 +128,20 @@ const SECTIONS = [
   },
 ] as const;
 
+const SECTION_KEY = "zoder.settingsSection";
+
+function loadSection(): Section | null {
+  try {
+    const raw = window.localStorage.getItem(SECTION_KEY);
+    if (raw && SECTIONS.some((item) => item.id === raw)) {
+      return raw as Section;
+    }
+  } catch {
+    // Storage may be unavailable; fall back to the default section.
+  }
+  return null;
+}
+
 export function SettingsDialog({
   open,
   onClose,
@@ -148,10 +162,19 @@ export function SettingsDialog({
 
   useEffect(() => {
     if (open) {
-      setSection(initialSection ?? "models");
+      setSection(initialSection ?? loadSection() ?? "models");
       setNavQuery("");
     }
   }, [open, initialSection]);
+
+  function chooseSection(id: Section) {
+    setSection(id);
+    try {
+      window.localStorage.setItem(SECTION_KEY, id);
+    } catch {
+      // Storage may be unavailable; the current section still changes.
+    }
+  }
 
   if (!open) return null;
 
@@ -198,7 +221,7 @@ export function SettingsDialog({
               <button
                 key={id}
                 type="button"
-                onClick={() => setSection(id)}
+                onClick={() => chooseSection(id)}
                 aria-current={section === id ? "page" : undefined}
                 className={`flex shrink-0 items-center gap-2 rounded-md px-3 py-2 text-sm ${
                   section === id

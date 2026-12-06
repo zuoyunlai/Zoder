@@ -11,6 +11,7 @@ import { SettingsDialog } from "./SettingsDialog";
 
 describe("SettingsDialog", () => {
   beforeEach(() => {
+    window.localStorage.removeItem("zoder.settingsSection");
     invoke.mockReset();
     invoke.mockImplementation((command: string) => {
       if (command === "list_model_providers") {
@@ -71,6 +72,18 @@ describe("SettingsDialog", () => {
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
 
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("restores the last opened section", () => {
+    const view = render(<SettingsDialog open onClose={() => {}} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "主题" }));
+    expect(screen.getByLabelText("主题 JSON")).toBeInTheDocument();
+
+    view.rerender(<SettingsDialog open={false} onClose={() => {}} />);
+    view.rerender(<SettingsDialog open onClose={() => {}} />);
+
+    expect(screen.getByLabelText("主题 JSON")).toBeInTheDocument();
   });
 
   it("filters settings sections by search", async () => {
