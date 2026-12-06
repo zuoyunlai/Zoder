@@ -120,6 +120,7 @@ describe("RightPanel", () => {
       workspace: "G:\\work",
       query: "needle",
       limit: 50,
+      caseSensitive: false,
     });
 
     fireEvent.click(screen.getByText("src/main.rs:2"));
@@ -144,6 +145,26 @@ describe("RightPanel", () => {
       .closest("[data-line]");
     expect(line).toHaveAttribute("data-line", "2");
     expect(line).toHaveClass("bg-amber-500/15");
+  });
+
+  it("passes the case-sensitivity option", async () => {
+    invokeMock.mockResolvedValue([]);
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "搜索内容" }));
+    fireEvent.click(screen.getByRole("button", { name: "区分大小写" }));
+    fireEvent.change(screen.getByLabelText("搜索文件"), {
+      target: { value: "Needle" },
+    });
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("search_workspace_contents", {
+        workspace: "G:\\work",
+        query: "Needle",
+        limit: 50,
+        caseSensitive: true,
+      }),
+    );
   });
 
   it("says so when file contents do not match", async () => {

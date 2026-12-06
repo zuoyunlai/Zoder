@@ -30,6 +30,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check pinned patches
+        shell: pwsh
+        run: ./scripts/check-patch-compat.ps1 -Pinned
+
       - name: Check patches against goose
         shell: pwsh
         env:

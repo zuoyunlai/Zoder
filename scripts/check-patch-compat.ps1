@@ -19,6 +19,9 @@
 .PARAMETER WorkDir
     Scratch directory. Defaults to .build/patch-compat.
 
+.PARAMETER Pinned
+    Read the tag pinned in scripts/build-goose.ps1 instead of using the latest.
+
 .PARAMETER All
     Keep checking later patches after the first failure. A later patch may
     fail only because an earlier one was skipped.
@@ -37,6 +40,7 @@ param(
     [string]$RepoUrl = 'https://github.com/aaif-goose/goose',
     [string]$PatchDir = '',
     [string]$WorkDir = '',
+    [switch]$Pinned,
     [switch]$All,
     [switch]$Keep
 )
@@ -102,7 +106,16 @@ try {
         throw "patch directory not found: $PatchDir"
     }
 
-    if (-not $Tag) {
+    if ($Pinned) {
+        if ($Tag) { throw 'use either -Pinned or -Tag, not both' }
+        $buildScript = Join-Path $Root 'scripts\build-goose.ps1'
+        $buildText = Get-Content -Raw -LiteralPath $buildScript
+        if ($buildText -notmatch '(?m)^\s*\$Tag\s*=\s*''([^'']+)''') {
+            throw "could not read the pinned tag from $buildScript"
+        }
+        $Tag = $Matches[1]
+        Write-Host "pinned goose tag: $Tag"
+    } elseif (-not $Tag) {
         $Tag = Get-LatestTag $RepoUrl
         Write-Host "latest goose tag: $Tag"
     } elseif ($Tag -match '^\d') {

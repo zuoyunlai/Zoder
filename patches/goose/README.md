@@ -86,10 +86,12 @@ powershell -File scripts/test-goose-patches.ps1
 
 ```powershell
 powershell -File scripts/check-patch-compat.ps1
+powershell -File scripts/check-patch-compat.ps1 -Pinned
 powershell -File scripts/check-patch-compat.ps1 -Tag v1.62.0 -Keep
 powershell -File scripts/check-patch-compat.ps1 -All
 ```
 
+- `-Pinned`：读取 `scripts/build-goose.ps1` 的 tag，校验当前实际构建的版本；不能与 `-Tag` 同时使用；
 - `-Tag`：指定版本，默认最新 tag；
 - `-All`：首个失败后继续检查后续补丁（后面的失败可能是前面被跳过导致的）；
 - `-Keep`：保留克隆目录，方便看冲突文件；

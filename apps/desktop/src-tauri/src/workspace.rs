@@ -321,6 +321,7 @@ fn search_contents(
     root: &Path,
     query: &str,
     limit: usize,
+    case_sensitive: bool,
 ) -> io::Result<Vec<ContentMatch>> {
     let root = root.canonicalize()?;
     if !root.is_dir() {
@@ -329,10 +330,15 @@ fn search_contents(
             "工作区不是目录",
         ));
     }
-    let needle = query.trim().to_lowercase();
-    if needle.is_empty() {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
         return Ok(Vec::new());
     }
+    let needle = if case_sensitive {
+        trimmed.to_string()
+    } else {
+        trimmed.to_lowercase()
+    };
 
     let mut matches = Vec::new();
     let mut scanned = 0usize;
@@ -377,7 +383,12 @@ fn search_contents(
             if matches.len() >= limit {
                 break;
             }
-            if !line.to_lowercase().contains(&needle) {
+            let haystack = if case_sensitive {
+                line.to_string()
+            } else {
+                line.to_lowercase()
+            };
+            if !haystack.contains(&needle) {
                 continue;
             }
             matches.push(ContentMatch {
@@ -633,13 +644,18 @@ mod tests {
         fs::write(root.join("node_modules/find-me.txt"), "needle\n").unwrap();
         fs::write(root.join("binary.bin"), [0u8, b'n', b'e']).unwrap();
 
-        let matches = search_contents(&root, "needle", 10).unwrap();
+        let matches = search_contents(&root, "needle", 10, false).unwrap();
 
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].path, "src/main.rs");
         assert_eq!(matches[0].line, 2);
         assert!(matches[0].text.contains("needLe"));
-        assert!(search_contents(&root, "  ", 10).unwrap().is_empty());
+        assert!(search_contents(&root, "  ", 10, false).unwrap().is_empty());
+
+        let exact = search_contents(&root, "needLe", 10, true).unwrap();
+        assert_eq!(exact.len(), 1);
+        assert_eq!(exact[0].line, 2);
+        assert!(search_contents(&root, "needle", 10, true).unwrap().is_empty());
 
         fs::remove_dir_all(root).ok();
     }
@@ -1164,12 +1180,18 @@ pub fn search_workspace_contents(
     workspace: String,
     query: String,
     limit: Option<usize>,
+    case_sensitive: Option<bool>,
 ) -> Result<Vec<ContentMatch>, String> {
     let limit = limit
         .unwrap_or(MAX_CONTENT_RESULTS)
         .clamp(1, MAX_CONTENT_RESULTS);
-    search_contents(Path::new(&workspace), &query, limit)
-        .map_err(|error| error.to_string())
+    search_contents(
+        Path::new(&workspace),
+        &query,
+        limit,
+        case_sensitive.unwrap_or(false),
+    )
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

@@ -49,6 +49,7 @@ export function RightPanel({
   const [searchError, setSearchError] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [contentSearch, setContentSearch] = useState(false);
+  const [caseSensitive, setCaseSensitive] = useState(false);
   const [matches, setMatches] = useState<ContentMatch[]>([]);
   const [copiedMatch, setCopiedMatch] = useState<string | null>(null);
   const [pendingLine, setPendingLine] = useState<{
@@ -134,6 +135,7 @@ export function RightPanel({
       workspace,
       query,
       limit: 50,
+      caseSensitive,
     })
       .then((found) => {
         if (!cancelled) setMatches(Array.isArray(found) ? found : []);
@@ -151,7 +153,7 @@ export function RightPanel({
     return () => {
       cancelled = true;
     };
-  }, [contentSearch, debouncedSearch, workspace]);
+  }, [contentSearch, debouncedSearch, workspace, caseSensitive]);
 
   const activeQuery = debouncedSearch.trim();
   const showSearch = Boolean(onSearchFiles || isTauri()) && !selectedFile;
@@ -224,6 +226,20 @@ export function RightPanel({
             >
               {t("搜索内容")}
             </button>
+            {contentSearch ? (
+              <button
+                type="button"
+                aria-pressed={caseSensitive}
+                onClick={() => setCaseSensitive((value) => !value)}
+                className={`rounded-full border px-2 py-0.5 text-[11px] ${
+                  caseSensitive
+                    ? "border-primary/50 bg-primary/10 text-foreground"
+                    : "border-border text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {t("区分大小写")}
+              </button>
+            ) : null}
             {activeQuery && !searching ? (
               <span className="text-[11px] text-muted-foreground">
                 {contentSearch

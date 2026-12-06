@@ -168,6 +168,7 @@ const EN: Record<string, string> = {
   "关闭文件面板": "Close file panel",
   "搜索文件": "Search files",
   "搜索内容": "Search contents",
+  "区分大小写": "Match case",
   "搜索文件内容": "Search file contents",
   "清除搜索": "Clear search",
   "{count} 个文件": "{count} files",
