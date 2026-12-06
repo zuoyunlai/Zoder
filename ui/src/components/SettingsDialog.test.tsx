@@ -88,6 +88,26 @@ describe("SettingsDialog", () => {
     expect(screen.getByText("没有匹配的设置")).toBeInTheDocument();
   });
 
+  it("matches settings sections by keyword", () => {
+    render(<SettingsDialog open onClose={() => {}} />);
+    const search = screen.getByLabelText("搜索设置");
+
+    fireEvent.change(search, { target: { value: "上下文" } });
+    expect(screen.getByRole("button", { name: "Agent" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "扩展" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "供应商" } });
+    expect(screen.getByRole("button", { name: "模型" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Agent" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "配色" } });
+    expect(screen.getByRole("button", { name: "主题" })).toBeInTheDocument();
+  });
+
   it("shows diagnostics paths from the backend", async () => {
     invoke.mockImplementation(async (command: string) => {
       if (command === "app_diagnostics") {

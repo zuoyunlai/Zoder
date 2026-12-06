@@ -37,6 +37,9 @@ export function SessionRenameDialog({
 
   if (!open) return null;
 
+  const trimmed = title.trim();
+  const unchanged = trimmed !== "" && trimmed === initialTitle.trim();
+
   async function submit() {
     const value = title.trim();
     if (!value) {
@@ -105,7 +108,7 @@ export function SessionRenameDialog({
           <button
             type="button"
             onClick={() => void submit()}
-            disabled={busy}
+            disabled={busy || unchanged}
             className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
           >
             {busy ? t("保存中…") : t("保存")}

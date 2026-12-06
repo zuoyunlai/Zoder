@@ -50,21 +50,81 @@ export type Section =
   | "about";
 
 const SECTIONS = [
-  { id: "general", label: "通用", icon: Languages },
-  { id: "chat", label: "聊天", icon: MessageSquare },
-  { id: "agent", label: "Agent", icon: Bot },
-  { id: "prompts", label: "提示词", icon: FileText },
-  { id: "models", label: "模型", icon: Cpu },
-  { id: "schedules", label: "定时计划", icon: CalendarClock },
-  { id: "recipes", label: "配方", icon: BookOpen },
-  { id: "skills", label: "技能", icon: GraduationCap },
-  { id: "extensions", label: "扩展", icon: Puzzle },
-  { id: "mcp", label: "MCP 服务器", icon: Server },
-  { id: "hooks", label: "Hooks", icon: Webhook },
-  { id: "apps", label: "应用", icon: LayoutGrid },
-  { id: "theme", label: "主题", icon: Palette },
-  { id: "pairing", label: "远程配对", icon: Smartphone },
-  { id: "about", label: "关于", icon: Info },
+  {
+    id: "general",
+    label: "通用",
+    icon: Languages,
+    keywords: ["语言", "字号", "字体", "导出", "聊天宽度", "外观"],
+  },
+  {
+    id: "chat",
+    label: "聊天",
+    icon: MessageSquare,
+    keywords: ["回复", "引用", "审批", "模式", "思考", "拼写", "默认"],
+  },
+  {
+    id: "agent",
+    label: "Agent",
+    icon: Bot,
+    keywords: ["轮次", "上下文", "压缩", "工具", "超时", "自动", "TypeSafe"],
+  },
+  {
+    id: "prompts",
+    label: "提示词",
+    icon: FileText,
+    keywords: ["提示词", "模板", "Jinja"],
+  },
+  {
+    id: "models",
+    label: "模型",
+    icon: Cpu,
+    keywords: ["模型", "供应商", "API", "密钥", "推理", "上下文"],
+  },
+  {
+    id: "schedules",
+    label: "定时计划",
+    icon: CalendarClock,
+    keywords: ["定时", "计划", "CRON", "任务", "频率"],
+  },
+  { id: "recipes", label: "配方", icon: BookOpen, keywords: ["配方", "recipe"] },
+  { id: "skills", label: "技能", icon: GraduationCap, keywords: ["技能", "skill"] },
+  {
+    id: "extensions",
+    label: "扩展",
+    icon: Puzzle,
+    keywords: ["扩展", "extension"],
+  },
+  {
+    id: "mcp",
+    label: "MCP 服务器",
+    icon: Server,
+    keywords: ["MCP", "服务器", "工具", "连接"],
+  },
+  {
+    id: "hooks",
+    label: "Hooks",
+    icon: Webhook,
+    keywords: ["Hooks", "钩子", "脚本", "事件"],
+  },
+  { id: "apps", label: "应用", icon: LayoutGrid, keywords: ["应用", "app"] },
+  {
+    id: "theme",
+    label: "主题",
+    icon: Palette,
+    keywords: ["主题", "配色", "外观", "深浅色", "颜色"],
+  },
+  {
+    id: "pairing",
+    label: "远程配对",
+    icon: Smartphone,
+    keywords: ["配对", "远程", "链接", "手机"],
+  },
+  {
+    id: "about",
+    label: "关于",
+    icon: Info,
+    keywords: ["版本", "更新", "日志", "目录", "诊断"],
+  },
 ] as const;
 
 export function SettingsDialog({
@@ -97,8 +157,8 @@ export function SettingsDialog({
   const active = SECTIONS.find((item) => item.id === section);
   const needle = navQuery.trim().toLowerCase();
   const visibleSections = needle
-    ? SECTIONS.filter(({ label }) =>
-        t(label).toLowerCase().includes(needle),
+    ? SECTIONS.filter(({ label, keywords }) =>
+        `${t(label)} ${keywords.join(" ")}`.toLowerCase().includes(needle),
       )
     : SECTIONS;
 

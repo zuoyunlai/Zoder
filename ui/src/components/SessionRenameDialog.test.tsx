@@ -44,10 +44,36 @@ describe("SessionRenameDialog", () => {
       />,
     );
 
+    fireEvent.change(screen.getByLabelText("会话名称"), {
+      target: { value: "新名称" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("重命名失败");
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("disables save while the title is unchanged", () => {
+    render(
+      <SessionRenameDialog
+        open
+        initialTitle="旧名称"
+        onClose={() => {}}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("会话名称"), {
+      target: { value: "新名称" },
+    });
+    expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
+
+    fireEvent.change(screen.getByLabelText("会话名称"), {
+      target: { value: "  旧名称  " },
+    });
+    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   });
 
   it("rejects an empty title", async () => {
