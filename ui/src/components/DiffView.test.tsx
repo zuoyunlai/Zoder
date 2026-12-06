@@ -45,6 +45,13 @@ describe("DiffView", () => {
     );
   });
 
+  it("shows added and removed line counts", () => {
+    render(<DiffView path="src/a.ts" oldText={"a\nb"} newText={"a\nc"} />);
+
+    expect(screen.getByText("+1")).toBeInTheDocument();
+    expect(screen.getByText("-1")).toBeInTheDocument();
+  });
+
   it("toggles the shared wrap preference", () => {
     render(<DiffView path="src/a.ts" oldText="a" newText="b" />);
 

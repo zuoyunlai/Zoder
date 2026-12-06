@@ -11,6 +11,8 @@ import {
 export function DiffView({ path, oldText, newText }: DiffFile) {
   const t = useT();
   const { lines, truncated } = computeLineDiff(oldText, newText);
+  const additions = lines.filter((line) => line.kind === "add").length;
+  const removals = lines.filter((line) => line.kind === "remove").length;
   const wrap = useWrapLinesEnabled();
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -49,6 +51,16 @@ export function DiffView({ path, oldText, newText }: DiffFile) {
         <span className="min-w-0 flex-1 truncate" title={path}>
           {path}
         </span>
+        {additions > 0 || removals > 0 ? (
+          <span className="flex shrink-0 items-center gap-1 font-mono text-[11px]">
+            {additions > 0 ? (
+              <span className="text-emerald-600">+{additions}</span>
+            ) : null}
+            {removals > 0 ? (
+              <span className="text-destructive">-{removals}</span>
+            ) : null}
+          </span>
+        ) : null}
         <button
           type="button"
           aria-label={copied ? t("已复制") : t("复制路径")}
