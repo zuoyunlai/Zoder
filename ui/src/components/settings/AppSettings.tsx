@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { isTauri, invoke } from "@tauri-apps/api/core";
-import { Download, Eye, LayoutGrid, Plus, RefreshCw, Trash2, Upload, X } from "lucide-react";
+import { Download, Eye, LayoutGrid, Plus, RefreshCw, Search, Trash2, Upload, X } from "lucide-react";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
 import type { GooseApp } from "../../apps";
@@ -27,6 +27,7 @@ export function AppSettings() {
     null,
   );
   const [busy, setBusy] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
 
   async function refresh() {
     setLoading(true);
@@ -170,6 +171,15 @@ export function AppSettings() {
     );
   }
 
+  const needle = query.trim().toLowerCase();
+  const visibleApps = needle
+    ? apps.filter(
+        (app) =>
+          app.name.toLowerCase().includes(needle) ||
+          (app.description ?? "").toLowerCase().includes(needle),
+      )
+    : apps;
+
   return (
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-2">
@@ -208,13 +218,26 @@ export function AppSettings() {
         </div>
       </div>
 
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={t("搜索应用…")}
+          aria-label={t("搜索应用…")}
+          className="w-full rounded-md border border-input bg-background py-1.5 pl-7 pr-2 text-sm"
+        />
+      </div>
+
       {loading ? (
         <p className="text-xs text-muted-foreground">{t("加载中…")}</p>
-      ) : apps.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("还没有应用。")}</p>
+      ) : visibleApps.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {query.trim() ? t("未找到应用") : t("还没有应用。")}
+        </p>
       ) : (
         <ul className="space-y-2">
-          {apps.map((app) => (
+          {visibleApps.map((app) => (
             <li
               key={app.uri}
               className="rounded-lg border border-border px-3 py-2.5"

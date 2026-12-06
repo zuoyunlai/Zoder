@@ -332,6 +332,8 @@ const EN: Record<string, string> = {
   "未找到技能": "No skills found",
   "搜索配方…": "Search recipes...",
   "搜索技能…": "Search skills...",
+  "未找到应用": "No apps found",
+  "搜索应用…": "Search apps...",
   "当前聊天会话使用的扩展": "Extensions for this chat",
   "未找到扩展": "No extensions found",
   "扩展变更在新会话中生效": "Extension changes apply to new sessions",

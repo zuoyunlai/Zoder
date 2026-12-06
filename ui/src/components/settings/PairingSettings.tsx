@@ -14,6 +14,7 @@ export function PairingSettings() {
   const t = useT();
   const [pairingLink, setPairingLink] = useState("");
   const [clients, setClients] = useState<PairingClientInfo[]>([]);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -115,12 +116,31 @@ export function PairingSettings() {
 
       {pairingLink ? (
         <>
-          <input
-            readOnly
-            value={pairingLink}
-            aria-label={t("浏览器配对链接")}
-            className="w-full rounded-md border border-input bg-background p-2 font-mono text-xs"
-          />
+          <div className="flex gap-2">
+            <input
+              readOnly
+              value={pairingLink}
+              aria-label={t("浏览器配对链接")}
+              className="min-w-0 flex-1 rounded-md border border-input bg-background p-2 font-mono text-xs"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                void (async () => {
+                  try {
+                    await navigator.clipboard.writeText(pairingLink);
+                    setCopiedLink(true);
+                    window.setTimeout(() => setCopiedLink(false), 1500);
+                  } catch {
+                    // Clipboard access can be unavailable in some webviews.
+                  }
+                })();
+              }}
+              className="shrink-0 rounded-md border border-border px-3 py-1.5 text-sm"
+            >
+              {copiedLink ? t("已复制") : t("复制")}
+            </button>
+          </div>
           <p className="text-xs text-muted-foreground">
             {t("手机与电脑需在同一局域网；首次使用可能需要在 Windows 防火墙中允许 Zoder。拿到链接的人可以操作当前工作区，用完请停止配对。")}
           </p>

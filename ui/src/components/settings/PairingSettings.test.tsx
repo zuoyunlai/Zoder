@@ -51,6 +51,25 @@ describe("PairingSettings", () => {
     );
   });
 
+  it("copies the pairing link", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(<PairingSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "开始局域网配对" }));
+    await screen.findByLabelText("浏览器配对链接");
+    fireEvent.click(screen.getByRole("button", { name: "复制" }));
+
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(
+        "http://192.168.0.5:51789/?acp=ws://x&token=t",
+      ),
+    );
+  });
+
   it("shows an empty state without clients", async () => {
     invoke.mockImplementation((command: string) => {
       if (command === "pairing_status") return Promise.resolve(null);

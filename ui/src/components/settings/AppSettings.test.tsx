@@ -72,6 +72,18 @@ describe("AppSettings", () => {
     ).toBeInTheDocument();
   });
 
+  it("filters apps by name or description", async () => {
+    render(<AppSettings />);
+    await screen.findByText("Clock");
+
+    fireEvent.change(screen.getByLabelText("搜索应用…"), {
+      target: { value: "notes" },
+    });
+
+    expect(screen.getByText("Notes")).toBeInTheDocument();
+    expect(screen.queryByText("Clock")).not.toBeInTheDocument();
+  });
+
   it("imports app HTML", async () => {
     render(<AppSettings />);
     await screen.findByText("Clock");
