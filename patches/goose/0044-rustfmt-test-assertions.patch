@@ -1,0 +1,29 @@
+diff --git a/crates/goose/src/sources.rs b/crates/goose/src/sources.rs
+--- a/crates/goose/src/sources.rs
++++ b/crates/goose/src/sources.rs
+@@ -2106,7 +2106,10 @@
+             .filter(|source| source.name == "shared-skill" && !source.global)
+             .collect();
+         assert_eq!(matching.len(), 1);
+-        assert!(matching[0].path.replace('\\', "/").contains(".agents/skills"));
++        assert!(matching[0]
++            .path
++            .replace('\\', "/")
++            .contains(".agents/skills"));
+         assert_eq!(matching[0].description, "preferred");
+ 
+         let exported = export_source(SourceType::Skill, matching[0].path.as_str()).unwrap();
+diff --git a/crates/goose/src/plugins/mcp_servers.rs b/crates/goose/src/plugins/mcp_servers.rs
+--- a/crates/goose/src/plugins/mcp_servers.rs
++++ b/crates/goose/src/plugins/mcp_servers.rs
+@@ -251,9 +251,7 @@
+         );
+         assert_eq!(
+             envs.get_env().get("DB_PATH").map(|value| normalized(value)),
+-            Some(normalized(
+-                &plugin.path().join("data").to_string_lossy()
+-            ))
++            Some(normalized(&plugin.path().join("data").to_string_lossy()))
+         );
+         assert_eq!(
+             cwd.as_deref().map(normalized),
