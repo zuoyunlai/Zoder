@@ -13,9 +13,11 @@ mod session_db;
 mod workspace;
 mod workspace_watch;
 
-use goose::{allocate_port, generate_token, prepare_goose_home, spawn_goose, GooseState};
+use goose::{
+    allocate_port, generate_token, prepare_goose_home, spawn_goose, GooseState,
+    SIDECAR_READY_TIMEOUT,
+};
 use std::sync::Mutex;
-use std::time::Duration;
 use tauri::Manager;
 
 pub fn data_root() -> Result<std::path::PathBuf, String> {
@@ -92,7 +94,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
                     last_error = format!("无法记录 Zoder 后端进程：{error}");
                     continue;
                 }
-                if goose::wait_for_ready_sidecar(&mut child, port, Duration::from_secs(6)) {
+                if goose::wait_for_ready_sidecar(&mut child, port, SIDECAR_READY_TIMEOUT) {
                     started = Some((child, port));
                     break;
                 }

@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 pub const GOOSE_PROVIDER: &str = "zoder-deepseek";
 pub const GOOSE_MODEL: &str = "deepseek-chat";
 
+/// Cold starts on encrypted or redirected profiles can take longer than 6s.
+pub const SIDECAR_READY_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub struct GooseState {
     pub port: u16,
     pub token: String,

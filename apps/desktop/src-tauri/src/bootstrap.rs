@@ -89,7 +89,11 @@ pub async fn restart_backend(state: State<'_, GooseState>) -> Result<(), String>
         if aborting(&state) {
             return abort_restart(&state, &mut child);
         }
-        if !crate::goose::wait_for_ready_sidecar(&mut child, state.port, std::time::Duration::from_secs(6))
+        if !crate::goose::wait_for_ready_sidecar(
+            &mut child,
+            state.port,
+            crate::goose::SIDECAR_READY_TIMEOUT,
+        )
         {
             let _ = child.kill();
             let _ = child.wait();
