@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, Folder, PanelRightClose, Search } from "lucide-react";
+import { ArrowLeft, Check, Copy, Folder, FolderOpen, PanelRightClose, Search } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
 import type { DirEntry } from "../workspace";
@@ -40,6 +41,22 @@ export function RightPanel({
   const [results, setResults] = useState<string[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+
+  function absolutePath(relative: string) {
+    const separator = workspace.includes("\\") ? "\\" : "/";
+    return `${workspace.replace(/[\/]+$/, "")}${separator}${relative}`;
+  }
+
+  async function copyResultPath(relative: string) {
+    try {
+      await navigator.clipboard.writeText(absolutePath(relative));
+      setCopiedPath(relative);
+      window.setTimeout(() => setCopiedPath(null), 1500);
+    } catch {
+      // Clipboard access can be unavailable in some webviews.
+    }
+  }
 
   useEffect(() => {
     const query = search.trim();
@@ -148,15 +165,46 @@ export function RightPanel({
           ) : (
             <ul>
               {results.map((path) => (
-                <li key={path}>
+                <li
+                  key={path}
+                  className="group relative flex items-center rounded hover:bg-muted"
+                >
                   <button
                     type="button"
                     onClick={() => onOpenFile(path)}
                     title={path}
-                    className="block w-full truncate rounded px-2 py-1 text-left text-muted-foreground hover:bg-muted hover:text-foreground"
+                    className="min-w-0 flex-1 truncate px-2 py-1 text-left text-muted-foreground transition-[padding] group-hover:pr-14 group-hover:text-foreground"
                   >
                     {path}
                   </button>
+                  <span className="absolute right-1 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                    <button
+                      type="button"
+                      aria-label={t("复制路径")}
+                      title={t("复制路径")}
+                      onClick={() => void copyResultPath(path)}
+                      className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+                    >
+                      {copiedPath === path ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t("在文件夹显示")}
+                      title={t("在文件夹显示")}
+                      onClick={() => {
+                        void invoke("reveal_path", {
+                          path: absolutePath(path),
+                        }).catch(() => {});
+                      }}
+                      className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                    </button>
+                  </span>
                 </li>
               ))}
             </ul>

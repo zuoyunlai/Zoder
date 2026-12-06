@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => true,
@@ -59,6 +59,30 @@ describe("RightPanel", () => {
   it("shows a read error", () => {
     renderPanel({ selectedFile: "README.md", fileError: "无法读取" });
     expect(screen.getByText("无法读取")).toBeInTheDocument();
+  });
+
+  it("copies the full path of a search result", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    renderPanel({
+      onSearchFiles: vi.fn().mockResolvedValue(["src/main.rs"]),
+    });
+
+    fireEvent.change(screen.getByLabelText("搜索文件"), {
+      target: { value: "main" },
+    });
+    await screen.findByText("src/main.rs");
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "复制路径" })[0],
+    );
+
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("G:\\work\\src/main.rs"),
+    );
   });
 
   it("searches files and opens a result", async () => {
