@@ -59,6 +59,22 @@ describe("ToolCallCard", () => {
     expect(screen.getByText("已复制")).toBeInTheDocument();
   });
 
+  it("expands and collapses a long tool output", () => {
+    const output = Array.from({ length: 40 }, (_, index) => `row ${index}`).join(
+      "\n",
+    );
+    const { container } = render(
+      <ToolCallCard title="shell · ls" status="completed" output={output} />,
+    );
+
+    const pre = container.querySelector("pre");
+    expect(pre).toHaveClass("max-h-64");
+    fireEvent.click(screen.getByRole("button", { name: "显示全部" }));
+    expect(pre).not.toHaveClass("max-h-64");
+    fireEvent.click(screen.getByRole("button", { name: "收起" }));
+    expect(pre).toHaveClass("max-h-64");
+  });
+
   it("does not show the hint for other failures", () => {
     render(
       <ToolCallCard

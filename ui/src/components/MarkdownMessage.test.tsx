@@ -49,6 +49,17 @@ describe("MarkdownMessage", () => {
     expect(pre).not.toHaveClass("whitespace-pre-wrap");
   });
 
+  it("renders images lazily without a referrer", () => {
+    render(
+      <MarkdownMessage text={"![shot](https://example.com/shot.png)"} />,
+    );
+
+    const image = screen.getByRole("img", { name: "shot" });
+    expect(image).toHaveAttribute("loading", "lazy");
+    expect(image).toHaveAttribute("referrerpolicy", "no-referrer");
+    expect(image.className).toContain("max-w-full");
+  });
+
   it("does not render raw html", () => {
     render(<MarkdownMessage text={"<img src=x onerror=alert(1)>"} />);
 

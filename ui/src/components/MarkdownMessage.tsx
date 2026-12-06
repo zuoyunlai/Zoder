@@ -110,6 +110,17 @@ const components: Components = {
       </a>
     );
   },
+  img({ src, alt }) {
+    return (
+      <img
+        src={src}
+        alt={alt ?? ""}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        className="my-2 max-h-80 max-w-full rounded-md border border-border object-contain"
+      />
+    );
+  },
   ul({ children }) {
     return (
       <ul className="my-1.5 list-disc space-y-0.5 pl-5">{children}</ul>

@@ -47,7 +47,11 @@ function ToolCallCardComponent({
 }: ToolCallCardProps) {
   const t = useT();
   const [copied, setCopied] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const autoDenied = output?.includes(AUTO_DENIED_MARKER) ?? false;
+  const longOutput = output
+    ? output.split("\n").length > 16 || output.length > 1200
+    : false;
   const outcomeTone =
     outcome?.code === "tool_error" || outcome?.code === "parse_error"
       ? "border-destructive/40 text-destructive"
@@ -120,7 +124,22 @@ function ToolCallCardComponent({
       ) : null}
       {output ? (
         <div className="border-t border-border">
-          <pre className="max-h-64 overflow-auto px-3 py-2 font-mono text-xs whitespace-pre-wrap">
+          {longOutput ? (
+            <div className="flex justify-end border-b border-border px-3 py-1">
+              <button
+                type="button"
+                onClick={() => setExpanded((value) => !value)}
+                className="rounded px-1 text-[11px] text-muted-foreground hover:text-foreground"
+              >
+                {expanded ? t("收起") : t("显示全部")}
+              </button>
+            </div>
+          ) : null}
+          <pre
+            className={`overflow-auto px-3 py-2 font-mono text-xs whitespace-pre-wrap ${
+              expanded ? "" : "max-h-64"
+            }`}
+          >
             {output}
           </pre>
         </div>
