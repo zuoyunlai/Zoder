@@ -95,6 +95,57 @@ export function parseArgs(value: string): string[] {
   return value.split(/\s+/).filter(Boolean);
 }
 
+export function parseMcpConfig(raw: string): McpServerConfig[] | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const container =
+    (value as Record<string, unknown>).mcpServers ?? value;
+  if (!container || typeof container !== "object" || Array.isArray(container)) {
+    return null;
+  }
+
+  const servers: McpServerConfig[] = [];
+  for (const [name, item] of Object.entries(
+    container as Record<string, unknown>,
+  )) {
+    if (!name || !item || typeof item !== "object" || Array.isArray(item)) {
+      continue;
+    }
+    const config = item as Record<string, unknown>;
+    if (typeof config.url === "string" && config.url) {
+      servers.push({
+        name,
+        transport: "http",
+        command: "",
+        args: [],
+        url: config.url,
+        headers: record(config.headers),
+        env: {},
+      });
+    } else if (typeof config.command === "string" && config.command) {
+      servers.push({
+        name,
+        transport: "stdio",
+        command: config.command,
+        args: Array.isArray(config.args)
+          ? config.args.filter(
+              (arg): arg is string => typeof arg === "string",
+            )
+          : [],
+        url: "",
+        headers: {},
+        env: record(config.env),
+      });
+    }
+  }
+  return servers;
+}
+
 export function parseEnv(value: string): Record<string, string> {
   const env: Record<string, string> = {};
   for (const line of value.split("\n")) {

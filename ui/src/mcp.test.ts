@@ -3,6 +3,7 @@ import {
   loadMcpServers,
   parseArgs,
   parseEnv,
+  parseMcpConfig,
   saveMcpServers,
   toAcpMcpServers,
 } from "./mcp";
@@ -151,6 +152,47 @@ describe("mcp settings", () => {
     ]);
 
     expect(loadMcpServers()[0].enabled).toBe(false);
+  });
+
+  it("parses mcpServers JSON", () => {
+    const parsed = parseMcpConfig(
+      JSON.stringify({
+        mcpServers: {
+          fs: { command: "npx", args: ["-y", "server"], env: { A: "1" } },
+          remote: {
+            url: "https://example.com/mcp",
+            headers: { Authorization: "Bearer token" },
+          },
+        },
+      }),
+    );
+
+    expect(parsed).toEqual([
+      {
+        name: "fs",
+        transport: "stdio",
+        command: "npx",
+        args: ["-y", "server"],
+        url: "",
+        headers: {},
+        env: { A: "1" },
+      },
+      {
+        name: "remote",
+        transport: "http",
+        command: "",
+        args: [],
+        url: "https://example.com/mcp",
+        headers: { Authorization: "Bearer token" },
+        env: {},
+      },
+    ]);
+  });
+
+  it("rejects malformed MCP JSON", () => {
+    expect(parseMcpConfig("{")).toBeNull();
+    expect(parseMcpConfig("[]")).toBeNull();
+    expect(parseMcpConfig('{"mcpServers": {"bad": 1}}')).toEqual([]);
   });
 
   it("parses arguments and environment lines", () => {

@@ -5,6 +5,7 @@ import {
   loadMcpServers,
   parseArgs,
   parseEnv,
+  parseMcpConfig,
   saveMcpServers,
   type McpServerConfig,
   type McpTransport,
@@ -29,6 +30,8 @@ export function McpSettings() {
   const [headers, setHeaders] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState("");
 
   function update(next: McpServerConfig[]) {
     setServers(next);
@@ -151,6 +154,24 @@ export function McpSettings() {
     setMessage(t("已保存修改，新建或重新打开会话后生效"));
   }
 
+  function importServers() {
+    const parsed = parseMcpConfig(importText);
+    if (!parsed) {
+      setMessage(t("JSON 解析失败，请检查格式"));
+      return;
+    }
+    const existing = new Set(servers.map((server) => server.name));
+    const additions = parsed.filter((server) => !existing.has(server.name));
+    if (additions.length === 0) {
+      setMessage(t("已存在同名 MCP 服务器"));
+      return;
+    }
+    update([...servers, ...additions]);
+    setMessage(t("已添加，新建或重新打开会话后生效"));
+    setImportOpen(false);
+    setImportText("");
+  }
+
   const filtered = servers.filter((server) => {
     const needle = query.trim().toLowerCase();
     if (!needle) return true;
@@ -162,9 +183,55 @@ export function McpSettings() {
 
   return (
     <div className="space-y-4 text-sm">
-      <p className="text-xs text-muted-foreground">
-        {t("MCP 服务器按会话启动，配置保存在本机；新建会话或重新打开会话后生效。")}
-      </p>
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-xs text-muted-foreground">
+          {t("MCP 服务器按会话启动，配置保存在本机；新建会话或重新打开会话后生效。")}
+        </p>
+        {!importOpen ? (
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="shrink-0 rounded-md border border-border px-2 py-0.5 text-xs"
+          >
+            {t("导入")}
+          </button>
+        ) : null}
+      </div>
+
+      {importOpen ? (
+        <div className="space-y-2 rounded-md border border-border p-3">
+          <textarea
+            aria-label={t("导入")}
+            value={importText}
+            onChange={(event) => setImportText(event.target.value)}
+            rows={6}
+            placeholder={
+              '{"mcpServers": {"filesystem": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\\\work"]}}}'
+            }
+            className="w-full resize-y rounded-md border border-input bg-background p-2 font-mono text-xs"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setImportOpen(false);
+                setImportText("");
+              }}
+              className="rounded-md border border-border px-3 py-1 text-xs"
+            >
+              {t("取消")}
+            </button>
+            <button
+              type="button"
+              onClick={importServers}
+              disabled={!importText.trim()}
+              className="rounded-md bg-primary px-3 py-1 text-xs text-primary-foreground disabled:opacity-50"
+            >
+              {t("导入")}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <input

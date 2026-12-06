@@ -58,6 +58,44 @@ describe("McpSettings", () => {
     expect(screen.getByText("0 个服务器")).toBeInTheDocument();
   });
 
+  it("imports servers from mcpServers JSON", () => {
+    render(<McpSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "导入" }));
+    fireEvent.change(screen.getByLabelText("导入"), {
+      target: {
+        value: JSON.stringify({
+          mcpServers: {
+            browser: { command: "npx", args: ["server-browser"] },
+          },
+        }),
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "导入" }));
+
+    expect(screen.getAllByText(/browser/).length).toBeGreaterThan(0);
+    expect(
+      loadMcpServers().some((server) => server.name === "browser"),
+    ).toBe(true);
+    expect(
+      screen.getByText("已添加，新建或重新打开会话后生效"),
+    ).toBeInTheDocument();
+  });
+
+  it("rejects invalid import JSON", () => {
+    render(<McpSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "导入" }));
+    fireEvent.change(screen.getByLabelText("导入"), {
+      target: { value: "{" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "导入" }));
+
+    expect(
+      screen.getByText("JSON 解析失败，请检查格式"),
+    ).toBeInTheDocument();
+  });
+
   it("disables a server and persists the flag", () => {
     render(<McpSettings />);
 
