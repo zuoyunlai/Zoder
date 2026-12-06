@@ -2,6 +2,7 @@ import { Languages } from "lucide-react";
 import { setLanguage, useLanguage, useT } from "../../i18n";
 import {
   CHAT_WIDTH_OPTIONS,
+  DEFAULT_CHAT_WIDTH,
   FONT_SIZE_OPTIONS,
   setChatWidth,
   setExportFormat,
@@ -20,6 +21,14 @@ export function GeneralSettings() {
   const fontSize = useFontSize();
   const exportFormat = useExportFormat();
   const showThinking = useShowThinking();
+
+  function resetAppearance() {
+    if (!window.confirm(`${t("恢复默认设置")}?`)) return;
+    setChatWidth(DEFAULT_CHAT_WIDTH);
+    setFontSize("default");
+    setShowThinking(false);
+    setExportFormat("markdown");
+  }
 
   return (
     <div className="space-y-6">
@@ -137,6 +146,16 @@ export function GeneralSettings() {
           <option value="markdown">Markdown</option>
           <option value="json">JSON</option>
         </select>
+      </div>
+
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={resetAppearance}
+          className="rounded-md border border-border px-3 py-1.5 text-sm"
+        >
+          {t("恢复默认设置")}
+        </button>
       </div>
     </div>
   );

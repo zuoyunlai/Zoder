@@ -16,6 +16,7 @@ const SPELL_CHECK_KEY = "zoder.spellCheck";
 const LINE_NUMBERS_KEY = "zoder.lineNumbers";
 const WRAP_LINES_KEY = "zoder.wrapLines";
 const DEFAULT_WIDTH = 900;
+export const DEFAULT_CHAT_WIDTH = DEFAULT_WIDTH;
 
 const FONT_PX: Record<FontSize, string> = {
   small: "14px",

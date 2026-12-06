@@ -56,6 +56,14 @@ export function ChatSettings({
   const showThinking = useShowThinking();
   const spellCheck = useSpellCheckEnabled();
 
+  function resetChat() {
+    if (!window.confirm(`${t("恢复默认设置")}?`)) return;
+    setDefaultMode("smart_approve");
+    setReplyStyle("compact");
+    setShowThinking(false);
+    setSpellCheckEnabled(true);
+  }
+
   return (
     <div className="space-y-4">
       <section className="rounded-lg border border-border p-4">
@@ -214,6 +222,16 @@ export function ChatSettings({
           </label>
         </div>
       </section>
+
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={resetChat}
+          className="rounded-md border border-border px-3 py-1.5 text-sm"
+        >
+          {t("恢复默认设置")}
+        </button>
+      </div>
     </div>
   );
 }

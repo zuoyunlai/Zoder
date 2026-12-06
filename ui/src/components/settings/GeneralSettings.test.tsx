@@ -1,12 +1,16 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { GeneralSettings } from "./GeneralSettings";
 import { getLanguage, setLanguage } from "../../i18n";
 import {
   getChatWidth,
+  getExportFormat,
   getFontSize,
+  getShowThinking,
   setChatWidth,
+  setExportFormat,
   setFontSize,
+  setShowThinking,
 } from "../../preferences";
 
 describe("GeneralSettings", () => {
@@ -15,6 +19,8 @@ describe("GeneralSettings", () => {
     setLanguage("zh");
     setChatWidth(900);
     setFontSize("default");
+    setShowThinking(false);
+    setExportFormat("markdown");
     window.localStorage.clear();
   });
 
@@ -42,5 +48,23 @@ describe("GeneralSettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "大" }));
     expect(getFontSize()).toBe("large");
     expect(document.documentElement.style.fontSize).toBe("18px");
+  });
+
+  it("resets appearance preferences after confirmation", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    setChatWidth(720);
+    setFontSize("large");
+    setShowThinking(true);
+    setExportFormat("json");
+    render(<GeneralSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "恢复默认设置" }));
+
+    expect(confirm).toHaveBeenCalled();
+    expect(getChatWidth()).toBe(900);
+    expect(getFontSize()).toBe("default");
+    expect(getShowThinking()).toBe(false);
+    expect(getExportFormat()).toBe("markdown");
+    confirm.mockRestore();
   });
 });
