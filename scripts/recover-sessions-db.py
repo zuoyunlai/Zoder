@@ -31,8 +31,19 @@ def default_db_path() -> Path:
     local = os.environ.get("LOCALAPPDATA")
     if not local:
         raise SystemExit("LOCALAPPDATA is not set; pass --db explicitly")
-    return (
-        Path(local)
+    root = Path(local)
+    current = (
+        root
+        / "Zoder"
+        / "goose-home"
+        / "Block"
+        / "goose"
+        / "data"
+        / "sessions"
+        / "sessions.db"
+    )
+    legacy = (
+        root
         / "RustCode"
         / "goose-home"
         / "Block"
@@ -41,6 +52,9 @@ def default_db_path() -> Path:
         / "sessions"
         / "sessions.db"
     )
+    if current.exists() or not legacy.exists():
+        return current
+    return legacy
 
 
 def page_size(data: bytes) -> int:
@@ -51,12 +65,14 @@ def page_size(data: bytes) -> int:
     return size
 
 
-def quarantine_active(db_path: Path) -> None:
+def quarantine_active(db_path: Path, backup_dir: Path) -> None:
+    target_dir = backup_dir / "quarantine"
+    target_dir.mkdir(parents=True, exist_ok=True)
     for suffix in ("", "-wal", "-shm"):
         target = Path(str(db_path) + suffix)
         if target.exists():
-            target.unlink()
-    print(f"quarantined:   {db_path}")
+            os.replace(target, target_dir / target.name)
+    print(f"quarantined:   {db_path} -> {target_dir}")
 
 
 def recover(db_path: Path, apply: bool, quarantine: bool) -> int:
@@ -95,7 +111,7 @@ def recover(db_path: Path, apply: bool, quarantine: bool) -> int:
         print(f"quick_check:   {check}")
         if not check or check[0] != "ok":
             if quarantine:
-                quarantine_active(db_path)
+                quarantine_active(db_path, backup_dir)
                 return 0
             raise SystemExit("quick_check failed; pass --quarantine to move it aside")
         sessions = con.execute("select count(*) from sessions").fetchone()[0]
@@ -107,7 +123,7 @@ def recover(db_path: Path, apply: bool, quarantine: bool) -> int:
         con.close()
     except sqlite3.DatabaseError as error:
         if quarantine:
-            quarantine_active(db_path)
+            quarantine_active(db_path, backup_dir)
             return 0
         raise SystemExit(
             f"recovery failed: {error}; pass --quarantine to move it aside"
@@ -125,13 +141,15 @@ def recover(db_path: Path, apply: bool, quarantine: bool) -> int:
         print("dry run only; pass --apply to replace the active database")
         return 0
 
-    for suffix in ("", "-wal", "-shm"):
+    replacement = db_path.with_name(db_path.name + ".recovered.tmp")
+    shutil.copy2(recovered, replacement)
+    for suffix in ("-wal", "-shm"):
         target = Path(str(db_path) + suffix)
         if target.exists():
-            target.unlink()
-    shutil.copy2(recovered, db_path)
+            os.replace(target, backup_dir / (target.name + ".replaced"))
+    os.replace(replacement, db_path)
     print(f"applied:       {db_path}")
-    print("restart RustCode to load the recovered sessions")
+    print("restart Zoder to load the recovered sessions")
     return 0
 
 

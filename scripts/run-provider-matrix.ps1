@@ -61,6 +61,14 @@ console.log("ALL TESTS PASSED");
 
 $selected = $TaskNames.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $TaskPrompts.ContainsKey($_) }
 
+$envNames = @('APPDATA', 'GOOSE_PROVIDER', 'GOOSE_MODEL', 'GOOSE_SHELL', 'GOOSE_DISABLE_TELEMETRY') + @($providers | ForEach-Object { $_.KeyEnv })
+$envNames = $envNames | Select-Object -Unique
+$envSnapshot = @{}
+foreach ($name in $envNames) {
+    $envSnapshot[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+}
+
+try {
 foreach ($provider in $providers) {
     $key = [Environment]::GetEnvironmentVariable($provider.KeyEnv)
     if ([string]::IsNullOrWhiteSpace($key)) {
@@ -77,26 +85,55 @@ foreach ($provider in $providers) {
     foreach ($taskName in $selected) {
         $log = Join-Path $OutDir "$($provider.Name)-$taskName.log"
         $start = Get-Date
+        $runDir = Join-Path $TaskDir ("run-{0}-{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $taskName)
+        New-Item -ItemType Directory -Force $runDir | Out-Null
+        foreach ($file in 'README.md', 'calc.js', 'calc.test.js', 'package.json') {
+            $source = Join-Path $TaskDir $file
+            if (Test-Path $source) {
+                Copy-Item $source (Join-Path $runDir $file) -Force
+            }
+        }
         $env:APPDATA = $IsolatedAppData
         $env:GOOSE_PROVIDER = $provider.Provider
         $env:GOOSE_MODEL = $provider.Model
         $env:GOOSE_SHELL = 'powershell'
         $env:GOOSE_DISABLE_TELEMETRY = '1'
-        Set-Item -Path "Env:$($provider.KeyEnv)" -Value $key
 
-        $previousErrorAction = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        Push-Location $TaskDir
-        try {
-            $output = & $Goose run --no-session -t $TaskPrompts[$taskName] 2>&1
-            $code = $LASTEXITCODE
-            $output | Out-File -FilePath $log -Encoding utf8
+        $job = Start-Job -ScriptBlock {
+            param($Goose, $RunDir, $Prompt, $KeyName, $Key)
+            Set-Location $RunDir
+            Set-Item -Path "Env:$KeyName" -Value $Key
+            & $Goose run --no-session -t $Prompt 2>&1
+            "EXIT:$LASTEXITCODE"
+        } -ArgumentList $Goose, $runDir, $TaskPrompts[$taskName], $provider.KeyEnv, $key
+
+        $finished = Wait-Job $job -Timeout 300
+        $code = 'timeout'
+        if ($null -ne $finished) {
+            $code = 'unknown'
+        } else {
+            Stop-Job $job
         }
-        finally {
-            Pop-Location
-            $ErrorActionPreference = $previousErrorAction
+        $output = Receive-Job $job
+        Remove-Job $job -Force
+        $exitLine = $output | Where-Object { $_ -is [string] -and $_ -like 'EXIT:*' } | Select-Object -Last 1
+        if ($null -ne $exitLine) {
+            $code = $exitLine -replace '^EXIT:', ''
+            $output = $output | Where-Object { $_ -ne $exitLine }
         }
+        $output | Out-File -FilePath $log -Encoding utf8
         $elapsed = [int]((Get-Date) - $start).TotalSeconds
         Write-Host "$($provider.Name)/$taskName exit=$code seconds=$elapsed log=$log"
+    }
+}
+}
+finally {
+    foreach ($name in $envNames) {
+        $value = $envSnapshot[$name]
+        if ($null -eq $value) {
+            Remove-Item -Path "Env:$name" -ErrorAction SilentlyContinue
+        } else {
+            Set-Item -Path "Env:$name" -Value $value
+        }
     }
 }

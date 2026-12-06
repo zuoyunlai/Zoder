@@ -140,7 +140,32 @@ fn backup_files(db_path: &Path) -> io::Result<PathBuf> {
             }
         }
     }
+    if let Some(parent) = backup_dir.parent() {
+        prune_backups(parent);
+    }
     Ok(backup_dir)
+}
+
+fn prune_backups(parent: &Path) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    let mut backups: Vec<(SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter(|entry| {
+            entry.file_name().to_string_lossy().starts_with("backup-auto-")
+                && entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false)
+        })
+        .filter_map(|entry| {
+            let modified = entry.metadata().and_then(|meta| meta.modified()).ok()?;
+            Some((modified, entry.path()))
+        })
+        .collect();
+    backups.sort_by_key(|(modified, _)| *modified);
+    while backups.len() > 5 {
+        let (_, path) = backups.remove(0);
+        let _ = fs::remove_dir_all(path);
+    }
 }
 
 fn quarantine(db_path: &Path) -> io::Result<()> {
@@ -401,6 +426,24 @@ mod tests {
         assert!(matches!(outcome, SessionDbOutcome::Quarantined { .. }));
         let log = fs::read_to_string(dir.join("session-db.log")).unwrap();
         assert!(log.contains("quarantined"));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn keeps_only_five_automatic_backups() {
+        let dir = temp_dir("prune-backups");
+        for index in 0..7 {
+            fs::create_dir_all(dir.join(format!("backup-auto-{index}"))).unwrap();
+        }
+
+        prune_backups(&dir);
+
+        let count = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("backup-auto-"))
+            .count();
+        assert_eq!(count, 5);
         fs::remove_dir_all(dir).ok();
     }
 }
