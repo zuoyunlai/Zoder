@@ -1,0 +1,25 @@
+diff --git a/crates/goose/src/config/permission.rs b/crates/goose/src/config/permission.rs
+index ab5ded7..a1e35d4 100644
+--- a/crates/goose/src/config/permission.rs
++++ b/crates/goose/src/config/permission.rs
+@@ -272,9 +272,17 @@ impl PermissionManager {
+             .as_file()
+             .sync_all()
+             .expect("Failed to write to permission.yaml");
+-        temporary_file
+-            .persist(storage_path)
+-            .expect("Failed to write to permission.yaml");
++        match temporary_file.persist(storage_path) {
++            Ok(_) => {}
++            Err(error) => {
++                // Windows can report ERROR_NOT_SAME_DEVICE for redirected or
++                // encrypted directories even on the same volume; copy instead.
++                let temporary_path = error.file.path().to_path_buf();
++                std::fs::copy(&temporary_path, storage_path)
++                    .expect("Failed to write to permission.yaml");
++                let _ = std::fs::remove_file(&temporary_path);
++            }
++        }
+     }
+ 
+     pub fn remove_extension(&self, extension_name: &str) {
