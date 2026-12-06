@@ -8,6 +8,12 @@ if (-not (Test-Path $Sidecar)) {
     throw "goose sidecar missing; run scripts/build-goose.ps1 first"
 }
 
+$running = Get-Process zoder-desktop,zoder-engine -ErrorAction SilentlyContinue
+if ($running) {
+    $names = ($running | Select-Object -ExpandProperty ProcessName -Unique) -join ' / '
+    throw "Zoder is running ($names); exit it before building so the release binaries can be replaced"
+}
+
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
 $env:RUSTUP_TOOLCHAIN = 'stable'
 $env:CARGO_HTTP_PROXY = ''

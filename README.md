@@ -219,7 +219,7 @@ cargo run --release --features custom-protocol --manifest-path apps/desktop/src-
 powershell -File scripts/build-installer.ps1
 ```
 
-脚本会构建前端，并用锁定版本的 Tauri CLI 生成 NSIS 安装包；内置智能体后端 sidecar 需先由 `scripts/build-goose.ps1` 准备好。输出：
+脚本会构建前端，并用锁定版本的 Tauri CLI 生成 NSIS 安装包；内置智能体后端 sidecar 需先由 `scripts/build-goose.ps1` 准备好。构建前先退出 Zoder；运行中的 sidecar 会锁住 `target\release` 下的可执行文件，Tauri 无法替换。输出：
 
 `apps/desktop/src-tauri/target/release/bundle/nsis/Zoder_<version>_x64-setup.exe`
 
