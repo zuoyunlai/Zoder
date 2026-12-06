@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, MessageSquare, Palette, Puzzle, Server, Smartphone, Webhook, X } from "lucide-react";
+import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, MessageSquare, Palette, Puzzle, Search, Server, Smartphone, Webhook, X } from "lucide-react";
 import { useT } from "../i18n";
 import {
   fetchLatestRelease,
@@ -78,6 +78,7 @@ export function SettingsDialog({
 }: SettingsDialogProps) {
   const t = useT();
   const [section, setSection] = useState<Section>("models");
+  const [navQuery, setNavQuery] = useState("");
   const contentRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -85,12 +86,21 @@ export function SettingsDialog({
   }, [section]);
 
   useEffect(() => {
-    if (open) setSection(initialSection ?? "models");
+    if (open) {
+      setSection(initialSection ?? "models");
+      setNavQuery("");
+    }
   }, [open, initialSection]);
 
   if (!open) return null;
 
   const active = SECTIONS.find((item) => item.id === section);
+  const needle = navQuery.trim().toLowerCase();
+  const visibleSections = needle
+    ? SECTIONS.filter(({ label }) =>
+        t(label).toLowerCase().includes(needle),
+      )
+    : SECTIONS;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 md:p-8">
@@ -106,11 +116,21 @@ export function SettingsDialog({
               {t("设置")}
             </h2>
           </div>
+          <div className="relative px-2 pb-2">
+            <Search className="pointer-events-none absolute left-4 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+              aria-label={t("搜索设置")}
+              value={navQuery}
+              onChange={(event) => setNavQuery(event.target.value)}
+              placeholder={t("搜索设置分类")}
+              className="w-full rounded-md border border-input bg-background py-1 pl-7 pr-2 text-xs outline-none"
+            />
+          </div>
           <nav
             aria-label={t("设置分类")}
             className="flex flex-wrap gap-1 px-2 pb-2 md:flex-col"
           >
-            {SECTIONS.map(({ id, label, icon: Icon }) => (
+            {visibleSections.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
                 type="button"
@@ -126,6 +146,11 @@ export function SettingsDialog({
                 {t(label)}
               </button>
             ))}
+            {visibleSections.length === 0 ? (
+              <p className="px-3 py-2 text-xs text-muted-foreground">
+                {t("没有匹配的设置")}
+              </p>
+            ) : null}
           </nav>
         </aside>
 

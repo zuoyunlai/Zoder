@@ -10,12 +10,30 @@ export function DiffView({ path, oldText, newText }: DiffFile) {
   const [expanded, setExpanded] = useState(false);
   const [wrap, setWrap] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [diffCopied, setDiffCopied] = useState(false);
 
   async function copyPath() {
     try {
       await navigator.clipboard.writeText(path);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard access can be unavailable in some webviews.
+    }
+  }
+
+  async function copyDiff() {
+    if (truncated) return;
+    const text = lines
+      .map(
+        (line) =>
+          `${line.kind === "add" ? "+" : line.kind === "remove" ? "-" : " "}${line.text}`,
+      )
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setDiffCopied(true);
+      window.setTimeout(() => setDiffCopied(false), 1500);
     } catch {
       // Clipboard access can be unavailable in some webviews.
     }
@@ -35,6 +53,20 @@ export function DiffView({ path, oldText, newText }: DiffFile) {
         >
           {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
           {copied ? t("已复制") : t("复制路径")}
+        </button>
+        <button
+          type="button"
+          aria-label={diffCopied ? t("已复制") : t("复制差异")}
+          disabled={truncated}
+          onClick={() => void copyDiff()}
+          className="flex shrink-0 items-center gap-1 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-40"
+        >
+          {diffCopied ? (
+            <Check className="h-3 w-3" />
+          ) : (
+            <Copy className="h-3 w-3" />
+          )}
+          {diffCopied ? t("已复制") : t("复制差异")}
         </button>
         <button
           type="button"

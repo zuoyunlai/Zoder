@@ -30,6 +30,21 @@ describe("DiffView", () => {
     expect(screen.getByRole("button", { name: "显示全部" })).toBeInTheDocument();
   });
 
+  it("copies a unified diff", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(<DiffView path="a.txt" oldText={"a\nb"} newText={"a\nc"} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "复制差异" }));
+
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(" a\n-b\n+c"),
+    );
+  });
+
   it("falls back to the path for oversized diffs", () => {
     const big = Array.from({ length: 2001 }, (_, index) => `line ${index}`).join(
       "\n",

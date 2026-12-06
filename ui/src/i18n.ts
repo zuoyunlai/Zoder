@@ -154,6 +154,7 @@ const EN: Record<string, string> = {
   "下一个": "Next",
   "关闭查找": "Close find",
   "复制路径": "Copy path",
+  "复制差异": "Copy diff",
   "用系统默认程序打开": "Open with default app",
   "复制内容": "Copy content",
   "引用消息": "Quote message",
@@ -794,6 +795,9 @@ const EN: Record<string, string> = {
   "远程配对": "Pairing",
   "关于": "About",
   "设置分类": "Settings sections",
+  "搜索设置": "Search settings",
+  "搜索设置分类": "Search settings sections",
+  "没有匹配的设置": "No matching settings",
   "关闭设置": "Close settings",
   "数据目录：%LOCALAPPDATA%\\Zoder\\goose-home":
     "Data folder: %LOCALAPPDATA%\\Zoder\\goose-home",

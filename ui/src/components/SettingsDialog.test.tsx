@@ -64,6 +64,21 @@ describe("SettingsDialog", () => {
     expect(screen.getAllByText(/数据目录/).length).toBeGreaterThan(0);
   });
 
+  it("filters settings sections by search", async () => {
+    render(<SettingsDialog open onClose={() => {}} />);
+
+    const search = screen.getByLabelText("搜索设置");
+    fireEvent.change(search, { target: { value: "主题" } });
+
+    expect(screen.getByRole("button", { name: "主题" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "MCP 服务器" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "不存在的分类" } });
+    expect(screen.getByText("没有匹配的设置")).toBeInTheDocument();
+  });
+
   it("shows diagnostics paths from the backend", async () => {
     invoke.mockImplementation(async (command: string) => {
       if (command === "app_diagnostics") {
