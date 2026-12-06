@@ -123,6 +123,8 @@ const EN: Record<string, string> = {
   "预览": "Preview",
   "关闭": "Close",
   "已保存": "Saved",
+  "未保存": "Unsaved",
+  "放弃未保存的修改？": "Discard unsaved changes?",
   "文件内容": "File content",
   "仅显示前 500 行": "Only the first 500 lines are shown",
   "共 {count} 行": "{count} lines",

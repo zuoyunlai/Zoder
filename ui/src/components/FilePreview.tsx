@@ -44,6 +44,7 @@ export function FilePreview({
   const [contentCopied, setContentCopied] = useState(false);
 
   const isMarkdown = /\.(md|markdown)$/i.test(path);
+  const dirty = editing && draft !== content;
 
   useEffect(() => {
     setEditing(false);
@@ -119,6 +120,11 @@ export function FilePreview({
     </>
   );
 
+  function requestClose() {
+    if (dirty && !window.confirm(t("放弃未保存的修改？"))) return;
+    onClose();
+  }
+
   function startEditing() {
     setDraft(content);
     setUsesCrlf(content.includes("\r\n"));
@@ -129,6 +135,7 @@ export function FilePreview({
   }
 
   function cancelEditing() {
+    if (dirty && !window.confirm(t("放弃未保存的修改？"))) return;
     setEditing(false);
     setError(null);
   }
@@ -194,6 +201,11 @@ export function FilePreview({
         <div className="flex shrink-0 items-center gap-1">
           {editing ? (
             <>
+              {dirty ? (
+                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] text-amber-700 dark:text-amber-300">
+                  {t("未保存")}
+                </span>
+              ) : null}
               <button
                 type="button"
                 onClick={cancelEditing}
@@ -273,7 +285,7 @@ export function FilePreview({
               ) : null}
               <button
                 type="button"
-                onClick={onClose}
+                onClick={requestClose}
                 className="rounded-md border border-border px-2 py-0.5"
               >
                 {t("关闭")}

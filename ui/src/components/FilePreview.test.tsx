@@ -82,6 +82,35 @@ describe("FilePreview", () => {
     ).toBeInTheDocument();
   });
 
+  it("warns before closing with unsaved edits", () => {
+    const onClose = vi.fn();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(
+      <FilePreview
+        path="a.txt"
+        content="old"
+        onClose={onClose}
+        onSave={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    fireEvent.change(screen.getByLabelText("文件内容"), {
+      target: { value: "new" },
+    });
+    expect(screen.getByText("未保存")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(confirm).toHaveBeenCalled();
+    expect(screen.getByLabelText("文件内容")).toBeInTheDocument();
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(screen.queryByLabelText("文件内容")).not.toBeInTheDocument();
+
+    confirm.mockRestore();
+  });
+
   it("shows line numbers and lets them be turned off", () => {
     render(
       <FilePreview path="a.txt" content={"first\nsecond"} onClose={() => {}} />,
