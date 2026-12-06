@@ -1,7 +1,44 @@
+import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 
 const PORT = 4399;
-const wss = new WebSocketServer({ port: PORT, path: "/acp" });
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+const server = createServer((req, res) => {
+  if (req.method === "OPTIONS") {
+    res.writeHead(204, CORS);
+    res.end();
+    return;
+  }
+  if (req.method === "POST" && req.url?.split("?")[0] === "/pair") {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      let token = "";
+      try {
+        token = JSON.parse(body).token ?? "";
+      } catch {
+        // invalid JSON falls through to rejection
+      }
+      if (token !== "test-token") {
+        res.writeHead(403, CORS);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { ...CORS, "Content-Type": "application/json" });
+      res.end(JSON.stringify({ token: "test-token" }));
+    });
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+
+const wss = new WebSocketServer({ server, path: "/acp" });
 
 let serverRequestId = 1000;
 
@@ -50,7 +87,29 @@ wss.on("connection", (socket, request) => {
   let sessionId = null;
   let sessionProvider = "zoder-deepseek";
   let heldPromptId = null;
+  let messageSeq = 0;
+  let sessionSeq = 0;
+  let forkSeq = 0;
   const pendingResponses = new Map();
+  const conversations = new Map([
+    [
+      "fake-session-1",
+      {
+        title: "Fake 会话",
+        cwd: "C:\\",
+        parentId: null,
+        messages: [
+          { id: "history-user-1", role: "user", text: "历史问题", created: 1 },
+          {
+            id: "history-answer-1",
+            role: "assistant",
+            text: "历史回答",
+            created: 2,
+          },
+        ],
+      },
+    ],
+  ]);
 
   const send = (message) => socket.send(JSON.stringify(message));
   const respond = (id, result) =>
@@ -112,8 +171,15 @@ wss.on("connection", (socket, request) => {
         break;
 
       case "session/new":
-        sessionId = `fake-${Date.now()}`;
+        sessionSeq += 1;
+        sessionId = `fake-new-${sessionSeq}`;
         sessionProvider = "zoder-deepseek";
+        conversations.set(sessionId, {
+          title: "新会话",
+          cwd: message.params.cwd ?? "C:\\",
+          parentId: null,
+          messages: [],
+        });
         respond(message.id, {
           sessionId,
           modes: modeState(),
@@ -123,29 +189,61 @@ wss.on("connection", (socket, request) => {
 
       case "session/list":
         respond(message.id, {
-          sessions: [
-            {
-              sessionId: "fake-session-1",
-              cwd: "C:\\",
-              title: "Fake 会话",
-              updatedAt: new Date().toISOString(),
-            },
-          ],
+          sessions: [...conversations.entries()].map(([id, conversation]) => ({
+            sessionId: id,
+            cwd: conversation.cwd,
+            title: conversation.title,
+            updatedAt: new Date().toISOString(),
+            ...(conversation.parentId
+              ? { _meta: { parentSessionId: conversation.parentId } }
+              : {}),
+          })),
         });
         break;
 
-      case "session/load":
+      case "session/load": {
         sessionId = message.params.sessionId;
-        notify({
-          sessionUpdate: "user_message_chunk",
-          content: { type: "text", text: "历史问题" },
-        });
-        notify({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "历史回答" },
-        });
+        const conversation = conversations.get(sessionId);
+        for (const [index, entry] of (conversation?.messages ?? []).entries()) {
+          notify({
+            sessionUpdate:
+              entry.role === "user"
+                ? "user_message_chunk"
+                : "agent_message_chunk",
+            content: { type: "text", text: entry.text },
+            _meta: {
+              goose: { messageId: entry.id, created: entry.created ?? index + 1 },
+            },
+          });
+        }
         respond(message.id, {});
         break;
+      }
+
+      case "session/fork": {
+        const sourceId = message.params.sessionId;
+        const keepThrough = message.params._meta?.keepThroughMessageId;
+        const source = conversations.get(sourceId);
+        const prefix = [];
+        for (const entry of source?.messages ?? []) {
+          prefix.push({ ...entry });
+          if (entry.id === keepThrough) break;
+        }
+        forkSeq += 1;
+        const forkId = `fork-${forkSeq}`;
+        conversations.set(forkId, {
+          title: `${source?.title ?? "会话"} (copy)`,
+          cwd: message.params.cwd ?? source?.cwd ?? "C:\\",
+          parentId: sourceId,
+          messages: prefix,
+        });
+        respond(message.id, {
+          sessionId: forkId,
+          modes: modeState(),
+          configOptions: configOptions(sessionProvider),
+        });
+        break;
+      }
 
       case "session/prompt": {
         const text = message.params.prompt?.[0]?.text ?? "";
@@ -157,9 +255,26 @@ wss.on("connection", (socket, request) => {
           });
           break;
         }
+        const conversation = conversations.get(sessionId);
+        if (conversation && conversation.title === "新会话" && text) {
+          conversation.title = text.slice(0, 30);
+        }
+        messageSeq += 1;
+        const userId = `u-${messageSeq}`;
+        const created = messageSeq;
+        conversation?.messages.push({
+          id: userId,
+          role: "user",
+          text,
+          created,
+        });
+        messageSeq += 1;
+        const replyId = `a-${messageSeq}`;
+        const replyMeta = { goose: { messageId: replyId, created } };
         notify({
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "你好" },
+          _meta: replyMeta,
         });
         notify({
           sessionUpdate: "tool_call",
@@ -189,10 +304,18 @@ wss.on("connection", (socket, request) => {
         notify({
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "完成" },
+          _meta: replyMeta,
+        });
+        conversation?.messages.push({
+          id: replyId,
+          role: "assistant",
+          text: "你好完成",
+          created,
         });
         respond(message.id, {
           stopReason: "end_turn",
           usage: { totalTokens: 10, inputTokens: 8, outputTokens: 2 },
+          _meta: { goose: { promptMessageId: userId } },
         });
         break;
       }
@@ -204,6 +327,13 @@ wss.on("connection", (socket, request) => {
         }
         respond(message.id, {});
         break;
+
+      case "_goose/unstable/session/rename": {
+        const target = conversations.get(message.params.sessionId);
+        if (target) target.title = message.params.title;
+        respond(message.id, {});
+        break;
+      }
 
       case "_goose/unstable/session/steer": {
         const steerText = message.params.prompt?.[0]?.text ?? "";
@@ -262,3 +392,5 @@ wss.on("connection", (socket, request) => {
     }
   });
 });
+
+server.listen(PORT);
