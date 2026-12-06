@@ -154,6 +154,7 @@ const EN: Record<string, string> = {
   "下一个": "Next",
   "关闭查找": "Close find",
   "复制路径": "Copy path",
+  "用系统默认程序打开": "Open with default app",
   "复制内容": "Copy content",
   "引用消息": "Quote message",
   "引用": "Quote",

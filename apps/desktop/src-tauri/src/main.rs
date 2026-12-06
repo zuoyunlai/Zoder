@@ -193,6 +193,7 @@ fn main() {
             workspace::workspace_git_checkout,
             workspace::search_workspace_entries,
             workspace::reveal_path,
+            workspace::open_path,
             workspace_watch::watch_workspace,
             workspace_watch::unwatch_workspace,
             notify::notify_turn_done,

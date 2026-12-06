@@ -56,9 +56,14 @@ describe("RightPanel", () => {
     expect(screen.getByText(/hello world/)).toBeInTheDocument();
   });
 
-  it("shows a read error", () => {
+  it("shows a read error and offers the default app", () => {
     renderPanel({ selectedFile: "README.md", fileError: "无法读取" });
     expect(screen.getByText("无法读取")).toBeInTheDocument();
+    const open = screen.getByRole("button", {
+      name: "用系统默认程序打开",
+    });
+    fireEvent.click(open);
+    expect(open).toBeInTheDocument();
   });
 
   it("copies the full path of a search result", async () => {
