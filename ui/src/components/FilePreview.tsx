@@ -33,6 +33,7 @@ export function FilePreview({
   const [saved, setSaved] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [pathCopied, setPathCopied] = useState(false);
+  const [contentCopied, setContentCopied] = useState(false);
 
   const isMarkdown = /\.(md|markdown)$/i.test(path);
 
@@ -66,6 +67,16 @@ export function FilePreview({
       await navigator.clipboard.writeText(fullPath);
       setPathCopied(true);
       window.setTimeout(() => setPathCopied(false), 1500);
+    } catch {
+      // Clipboard access can be unavailable in some webviews.
+    }
+  }
+
+  async function copyContent() {
+    try {
+      await navigator.clipboard.writeText(content);
+      setContentCopied(true);
+      window.setTimeout(() => setContentCopied(false), 1500);
     } catch {
       // Clipboard access can be unavailable in some webviews.
     }
@@ -194,6 +205,19 @@ export function FilePreview({
             </>
           ) : (
             <>
+              <button
+                type="button"
+                aria-label={contentCopied ? t("已复制") : t("复制内容")}
+                onClick={() => void copyContent()}
+                className="flex items-center gap-1 rounded-md border border-border px-2 py-0.5"
+              >
+                {contentCopied ? (
+                  <Check className="h-3 w-3" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+                {contentCopied ? t("已复制") : t("复制内容")}
+              </button>
               {locationActions}
               {onSave ? (
                 <button

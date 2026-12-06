@@ -108,7 +108,7 @@ export function SettingsDialog({
           </div>
           <nav
             aria-label={t("设置分类")}
-            className="flex gap-1 overflow-x-auto px-2 pb-2 md:flex-col md:overflow-visible"
+            className="flex flex-wrap gap-1 px-2 pb-2 md:flex-col"
           >
             {SECTIONS.map(({ id, label, icon: Icon }) => (
               <button

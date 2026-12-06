@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
 import { workspaceName } from "../workspace";
 
@@ -96,6 +97,7 @@ export function NewProjectDialog({
         >
           {t("工作区目录")}
         </label>
+        <div className="mt-1 flex gap-2">
         <input
           id="project-path"
           value={path}
@@ -110,8 +112,34 @@ export function NewProjectDialog({
             if (event.key === "Enter") void submit();
           }}
           placeholder={t("例如 G:\\projects\\my-app")}
-          className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
+          className="w-full rounded-md border border-input bg-background p-2 text-sm"
         />
+        <button
+          type="button"
+          disabled={!isTauri()}
+          onClick={() => {
+            void (async () => {
+              try {
+                const picked = await invoke<string | null>(
+                  "pick_workspace_folder",
+                );
+                if (!picked) return;
+                setPath(picked);
+                if (!nameEdited) setName(workspaceName(picked));
+              } catch (pickError) {
+                setError(
+                  pickError instanceof Error
+                    ? pickError.message
+                    : String(pickError),
+                );
+              }
+            })();
+          }}
+          className="shrink-0 rounded-md border border-border px-3 py-1.5 text-sm disabled:opacity-50"
+        >
+          {t("选择目录…")}
+        </button>
+        </div>
 
         {error ? (
           <p role="alert" className="mt-2 text-sm text-destructive">

@@ -152,6 +152,7 @@ const EN: Record<string, string> = {
   "下一个": "Next",
   "关闭查找": "Close find",
   "复制路径": "Copy path",
+  "复制内容": "Copy content",
   "新版本 {version}": "New version {version}",
   "加载中…": "Loading...",
   "搜索中…": "Searching...",

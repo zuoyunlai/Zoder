@@ -42,6 +42,21 @@ describe("FilePreview", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("copies the whole file content", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(
+      <FilePreview path="a.txt" content="hello world" onClose={() => {}} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "复制内容" }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("hello world"));
+  });
+
   it("copies the full workspace path", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
