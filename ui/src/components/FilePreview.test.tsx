@@ -42,6 +42,23 @@ describe("FilePreview", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("zooms an image and closes with Escape", () => {
+    render(
+      <FilePreview
+        path="shot.png"
+        content=""
+        image="data:image/png;base64,AAAA"
+        onClose={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "预览" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("copies the whole file content", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {

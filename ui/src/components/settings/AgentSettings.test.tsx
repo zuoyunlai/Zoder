@@ -66,6 +66,25 @@ describe("AgentSettings", () => {
     confirm.mockRestore();
   });
 
+  it("clears the saved TypeSafe key", async () => {
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "read_engine_settings") return settings;
+      if (command === "has_typesafe_key") return true;
+      return undefined;
+    });
+    render(<AgentSettings />);
+
+    expect(await screen.findByText("已保存密钥")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "清除密钥" }));
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("set_typesafe_key", {
+        key: "",
+      }),
+    );
+    expect(screen.queryByText("已保存密钥")).not.toBeInTheDocument();
+  });
+
   it("keeps settings when the confirmation is declined", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<AgentSettings />);

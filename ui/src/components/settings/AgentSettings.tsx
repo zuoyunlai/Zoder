@@ -112,6 +112,20 @@ export function AgentSettings() {
     }
   }
 
+  async function clearKey() {
+    setError(null);
+    setMessage(null);
+    try {
+      await invoke("set_typesafe_key", { key: "" });
+      setHasTypesafeKey(false);
+      setTypesafeKey("");
+    } catch (keyError) {
+      setError(
+        keyError instanceof Error ? keyError.message : String(keyError),
+      );
+    }
+  }
+
   async function save() {
     setSaving(true);
     setError(null);
@@ -263,6 +277,15 @@ export function AgentSettings() {
                 >
                   {t("保存密钥")}
                 </button>
+                {hasTypesafeKey ? (
+                  <button
+                    type="button"
+                    onClick={() => void clearKey()}
+                    className="rounded-md border border-border px-3 py-1 text-xs"
+                  >
+                    {t("清除密钥")}
+                  </button>
+                ) : null}
                 {hasTypesafeKey ? (
                   <span className="text-[11px] text-muted-foreground">
                     {t("已保存密钥")}

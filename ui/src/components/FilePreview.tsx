@@ -49,6 +49,7 @@ export function FilePreview({
   const [activeMatch, setActiveMatch] = useState(0);
   const [jumpLine, setJumpLine] = useState<number | null>(null);
   const [jumpInput, setJumpInput] = useState("");
+  const [zoomed, setZoomed] = useState(false);
   const previewRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const targetLine = initialLine ?? jumpLine ?? undefined;
@@ -67,7 +68,17 @@ export function FilePreview({
     setActiveMatch(0);
     setJumpLine(null);
     setJumpInput("");
+    setZoomed(false);
   }, [path]);
+
+  useEffect(() => {
+    if (!zoomed) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setZoomed(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [zoomed]);
 
   useEffect(() => {
     if (editing) editorRef.current?.focus();
@@ -294,12 +305,45 @@ export function FilePreview({
           </span>
         </div>
         <div className="scrollbar-none flex min-h-0 flex-1 items-center justify-center overflow-auto bg-muted/30 p-4">
-          <img
-            src={image}
-            alt={path}
-            className="max-h-full max-w-full object-contain"
-          />
+          <button
+            type="button"
+            aria-label={t("预览")}
+            onClick={() => setZoomed(true)}
+            className="cursor-zoom-in"
+          >
+            <img
+              src={image}
+              alt={path}
+              className="max-h-full max-w-full object-contain"
+            />
+          </button>
         </div>
+        {zoomed ? (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={path}
+            onClick={() => setZoomed(false)}
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-6"
+          >
+            <img
+              src={image}
+              alt={path}
+              className="max-h-full max-w-full object-contain"
+            />
+            <button
+              type="button"
+              aria-label={t("关闭")}
+              onClick={(event) => {
+                event.stopPropagation();
+                setZoomed(false);
+              }}
+              className="absolute right-5 top-5 rounded-md border border-white/30 px-3 py-1 text-sm text-white"
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
       </div>
     );
   }
