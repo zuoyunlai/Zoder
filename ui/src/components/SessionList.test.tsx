@@ -42,6 +42,12 @@ function renderList(overrides: Partial<ComponentProps<typeof SessionList>> = {})
 describe("SessionList", () => {
   afterEach(cleanup);
 
+  it("shows a spinner for a background running session", () => {
+    renderList({ runningIds: ["s1"] });
+
+    expect(screen.getByLabelText("生成中")).toBeInTheDocument();
+  });
+
   it("groups sessions by project and opens the clicked one", () => {
     const onOpen = vi.fn();
     renderList({ onOpen });

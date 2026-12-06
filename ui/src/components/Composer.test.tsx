@@ -105,6 +105,27 @@ function ToolbarHarness({
   );
 }
 
+function StreamingHarness({
+  onSend,
+  onSteer,
+}: {
+  onSend: (text: string, attachments: PromptAttachment[]) => void;
+  onSteer: (text: string, attachments: PromptAttachment[]) => void;
+}) {
+  const [value, setValue] = useState("");
+  return (
+    <Composer
+      streaming
+      queued={2}
+      value={value}
+      onChange={setValue}
+      onSend={onSend}
+      onSteer={onSteer}
+      onCancel={() => {}}
+    />
+  );
+}
+
 function HistoryHarness() {
   const [value, setValue] = useState("");
   return (
@@ -195,6 +216,27 @@ describe("Composer", () => {
     expect(composer).toHaveValue("你好");
   });
 
+  it("queues text on Enter while streaming and offers steer", () => {
+    const onSend = vi.fn();
+    const onSteer = vi.fn();
+    render(<StreamingHarness onSend={onSend} onSteer={onSteer} />);
+
+    expect(screen.getByTestId("composer-queued")).toHaveTextContent(
+      "已排队 2 条",
+    );
+    const composer = screen.getByPlaceholderText("输入消息，本轮结束后发送");
+
+    fireEvent.change(composer, { target: { value: "排队消息" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("排队消息", []);
+    expect(composer).toHaveValue("");
+
+    fireEvent.change(composer, { target: { value: "插话内容" } });
+    fireEvent.click(screen.getByTestId("composer-steer"));
+    expect(onSteer).toHaveBeenCalledWith("插话内容", []);
+    expect(composer).toHaveValue("");
+  });
+
   it("inserts a newline on Shift+Enter instead of sending", () => {
     const onSend = vi.fn();
     render(<Harness onSend={onSend} />);
@@ -205,6 +247,22 @@ describe("Composer", () => {
 
     expect(onSend).not.toHaveBeenCalled();
     expect(composer).toHaveValue("第一行");
+  });
+
+  it("does not apply slash commands on Shift+Enter or during composition", () => {
+    const onSend = vi.fn();
+    render(<SlashHarness onSend={onSend} />);
+
+    const composer = screen.getByPlaceholderText(/发送消息/);
+    fireEvent.change(composer, { target: { value: "/" } });
+    expect(screen.getByRole("listbox", { name: "斜杠命令" })).toBeInTheDocument();
+
+    fireEvent.keyDown(composer, { key: "Enter", shiftKey: true });
+    expect(composer).toHaveValue("/");
+
+    fireEvent.keyDown(composer, { key: "Enter", isComposing: true });
+    expect(composer).toHaveValue("/");
+    expect(onSend).not.toHaveBeenCalled();
   });
 
   it("shows slash commands and applies the selected one", () => {

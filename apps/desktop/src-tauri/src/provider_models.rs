@@ -7,12 +7,17 @@ pub struct ModelEntry {
     pub name: String,
     #[serde(default)]
     pub context_limit: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_preservation_format: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderSummary {
     pub id: String,
+    pub file: String,
     pub display_name: String,
     pub base_url: String,
     pub api_key_env: String,
@@ -24,12 +29,16 @@ pub struct ProviderSummary {
     pub max_retries: Option<u64>,
     pub initial_retry_interval_ms: Option<u64>,
     pub max_retry_interval_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preserves_thinking: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderInput {
     pub id: String,
+    #[serde(default)]
+    pub original_file: Option<String>,
     pub display_name: String,
     pub base_url: String,
     pub api_key_env: String,
@@ -42,6 +51,8 @@ pub struct ProviderInput {
     pub initial_retry_interval_ms: Option<u64>,
     #[serde(default)]
     pub max_retry_interval_ms: Option<u64>,
+    #[serde(default)]
+    pub preserves_thinking: Option<bool>,
 }
 
 const PRESETS: &[(&str, &str, &str)] = &[
@@ -95,10 +106,17 @@ fn parse_models(value: &Value) -> Option<Vec<ModelEntry>> {
     let models = value.get("models")?.as_array()?;
     let mut parsed = Vec::new();
     for model in models {
-        let name = model.get("name")?.as_str()?;
+        let Some(name) = model.get("name").and_then(Value::as_str) else {
+            continue;
+        };
         parsed.push(ModelEntry {
             name: name.to_string(),
             context_limit: model.get("context_limit").and_then(|limit| limit.as_u64()),
+            original_name: None,
+            thinking_preservation_format: model
+                .get("thinking_preservation_format")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         });
     }
     Some(parsed)
@@ -123,9 +141,15 @@ fn summary_from_value(value: &Value, short: Option<&str>) -> Option<ProviderSumm
         .to_string();
     let builtin = short.is_some();
     let key_account = short.unwrap_or(&id).to_string();
+    let engine = value.get("engine").and_then(Value::as_str).unwrap_or("");
+    let preserves_thinking = value
+        .get("preserves_thinking")
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| engine.eq_ignore_ascii_case("openai"));
 
     Some(ProviderSummary {
         id,
+        file: String::new(),
         display_name,
         base_url,
         api_key_env,
@@ -141,6 +165,7 @@ fn summary_from_value(value: &Value, short: Option<&str>) -> Option<ProviderSumm
         max_retry_interval_ms: value
             .get("max_retry_interval_ms")
             .and_then(|v| v.as_u64()),
+        preserves_thinking: Some(preserves_thinking),
     })
 }
 
@@ -168,6 +193,7 @@ pub fn list_providers() -> Result<Vec<ProviderSummary>, String> {
         let Some(mut summary) = summary_from_value(&value, short) else {
             continue;
         };
+        summary.file = file;
         summary.has_key = key_for(&summary.key_account).is_some();
         providers.push(summary);
     }
@@ -220,6 +246,16 @@ fn validate_input(input: &ProviderInput) -> Result<(), String> {
         if !seen.insert(name.to_string()) {
             return Err(format!("模型名称重复：{name}"));
         }
+        if let Some(format) = model.thinking_preservation_format.as_deref() {
+            if !format.is_empty()
+                && !matches!(
+                    format,
+                    "reasoning_content" | "content_prepend" | "content_xml"
+                )
+            {
+                return Err(format!("未知的思考回放格式：{format}"));
+            }
+        }
     }
     Ok(())
 }
@@ -232,25 +268,130 @@ fn provider_path(directory: &Path, id: &str) -> PathBuf {
     }
 }
 
+fn merge_models(value: &Value, models: &[ModelEntry]) -> Value {
+    let existing: std::collections::HashMap<String, Value> = value
+        .get("models")
+        .and_then(|models| models.as_array())
+        .map(|models| {
+            models
+                .iter()
+                .filter_map(|model| {
+                    let name = model.get("name")?.as_str()?.to_string();
+                    Some((name, model.clone()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Value::Array(
+        models
+            .iter()
+            .map(|model| {
+                let source_name = model.original_name.as_deref().unwrap_or(&model.name);
+                let mut entry = existing
+                    .get(source_name)
+                    .and_then(|model| model.as_object().cloned())
+                    .unwrap_or_default();
+                entry.insert("name".to_string(), json!(model.name));
+                entry.insert("context_limit".to_string(), json!(model.context_limit));
+                match model.thinking_preservation_format.as_deref() {
+                    Some("") => {
+                        entry.remove("thinking_preservation_format");
+                    }
+                    Some(format) => {
+                        entry.insert(
+                            "thinking_preservation_format".to_string(),
+                            json!(format),
+                        );
+                    }
+                    None => {}
+                }
+                Value::Object(entry)
+            })
+            .collect(),
+    )
+}
+
+fn stored_provider_path(directory: &Path, file: &str) -> Result<PathBuf, String> {
+    let name = file.trim();
+    let mut components = Path::new(name).components();
+    let valid = matches!(components.next(), Some(std::path::Component::Normal(_)))
+        && components.next().is_none()
+        && name.to_ascii_lowercase().ends_with(".json");
+    if !valid {
+        return Err(format!("供应商文件名无效：{name}"));
+    }
+    let path = directory.join(name);
+    if !path.is_file() {
+        return Err(format!("供应商文件不存在：{name}"));
+    }
+    Ok(path)
+}
+
+fn write_provider_file(path: &Path, contents: &str) -> Result<(), String> {
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("provider.json");
+    let temp = path.with_file_name(format!("{file_name}.{}.tmp", std::process::id()));
+    std::fs::write(&temp, contents).map_err(|error| error.to_string())?;
+    if let Err(rename_error) = std::fs::rename(&temp, path) {
+        std::fs::copy(&temp, path).map_err(|copy_error| {
+            format!("{rename_error}; copy fallback failed: {copy_error}")
+        })?;
+        let _ = std::fs::remove_file(&temp);
+    }
+    Ok(())
+}
+
 fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
     validate_input(input)?;
     std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
 
     let id = input.id.trim();
-    if preset_for_name(id).is_none() {
-        let stem = id.trim_end_matches(".json");
-        let collides = PRESETS.iter().any(|(short, file, _)| {
-            stem.eq_ignore_ascii_case(short)
-                || file
-                    .trim_end_matches(".json")
-                    .eq_ignore_ascii_case(stem)
-        });
-        if collides {
-            return Err(format!("供应商 ID 与内置供应商冲突：{stem}"));
+    let mut overwrite_invalid = false;
+    let path = match input
+        .original_file
+        .as_deref()
+        .map(str::trim)
+        .filter(|file| !file.is_empty())
+    {
+        Some(file) => stored_provider_path(directory, file)?,
+        None => {
+            if preset_for_name(id).is_some() {
+                return Err(format!("供应商 ID 与内置供应商冲突：{id}"));
+            }
+            let stem = id.trim_end_matches(".json");
+            let collides = PRESETS.iter().any(|(short, file, _)| {
+                stem.eq_ignore_ascii_case(short)
+                    || file
+                        .trim_end_matches(".json")
+                        .eq_ignore_ascii_case(stem)
+            });
+            if collides {
+                return Err(format!("供应商 ID 与内置供应商冲突：{stem}"));
+            }
+            let path = provider_path(directory, id);
+            if path.exists() {
+                let usable = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                    .and_then(|value| {
+                        value
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .map(|_| ())
+                    })
+                    .is_some();
+                if usable {
+                    return Err(format!("供应商 ID 已存在：{id}"));
+                }
+                overwrite_invalid = true;
+            }
+            path
         }
-    }
-    let path = provider_path(directory, id);
-    let mut value: Value = if path.exists() {
+    };
+    let mut value: Value = if path.exists() && !overwrite_invalid {
         let text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
         serde_json::from_str(&text).map_err(|error| error.to_string())?
     } else {
@@ -261,12 +402,22 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
             "requires_auth": true
         })
     };
+    if let Some(models) = value.get("models").and_then(Value::as_array) {
+        if models
+            .iter()
+            .any(|model| model.get("name").and_then(Value::as_str).is_none())
+        {
+            return Err(
+                "供应商文件包含无法解析的模型条目，请先修复或删除".into(),
+            );
+        }
+    }
 
     value["name"] = json!(id);
     value["display_name"] = json!(input.display_name.trim());
     value["base_url"] = json!(input.base_url.trim());
     value["api_key_env"] = json!(input.api_key_env.trim());
-    value["models"] = serde_json::to_value(&input.models).map_err(|error| error.to_string())?;
+    value["models"] = merge_models(&value, &input.models);
     if let Some(timeout) = input.timeout_seconds {
         value["timeout_seconds"] = json!(timeout);
     }
@@ -279,16 +430,32 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
     if let Some(interval) = input.max_retry_interval_ms {
         value["max_retry_interval_ms"] = json!(interval);
     }
+    if let Some(preserves) = input.preserves_thinking {
+        value["preserves_thinking"] = json!(preserves);
+    }
 
     let output = serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?;
-    std::fs::write(path, format!("{output}\n")).map_err(|error| error.to_string())
+    write_provider_file(&path, &format!("{output}\n"))
 }
 
-fn delete_from_dir(directory: &Path, id: &str) -> Result<(), String> {
-    if preset_for_name(id).is_some() {
+fn delete_from_dir(directory: &Path, id: &str, file: Option<&str>) -> Result<(), String> {
+    let file = file.map(str::trim).filter(|file| !file.is_empty());
+    let path = match file {
+        Some(file) => stored_provider_path(directory, file)?,
+        None => {
+            if preset_for_name(id).is_some() {
+                return Err("内置供应商不能删除".into());
+            }
+            provider_path(directory, id)
+        }
+    };
+    let builtin = match file {
+        Some(file) => preset_for_file(file).is_some(),
+        None => false,
+    };
+    if builtin {
         return Err("内置供应商不能删除".into());
     }
-    let path = provider_path(directory, id);
     std::fs::remove_file(path).map_err(|error| error.to_string())
 }
 
@@ -304,27 +471,39 @@ pub fn save_model_provider(provider: ProviderInput) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn delete_model_provider(id: String) -> Result<(), String> {
+pub fn delete_model_provider(id: String, file: Option<String>) -> Result<(), String> {
     let directory = providers_dir()?;
-    delete_from_dir(&directory, &id)?;
+    delete_from_dir(&directory, &id, file.as_deref())?;
     clear_key(&id)
 }
 
-#[tauri::command]
-pub fn set_model_provider_key(id: String, key: String) -> Result<(), String> {
-    let provider = list_providers()?
+fn find_provider(id: &str, file: Option<&str>) -> Result<ProviderSummary, String> {
+    let file = file.map(str::trim).filter(|file| !file.is_empty());
+    list_providers()?
         .into_iter()
-        .find(|provider| provider.id == id)
-        .ok_or_else(|| format!("未知的供应商：{id}"))?;
+        .find(|provider| match file {
+            Some(file) => provider.file == file,
+            None => provider.id == id,
+        })
+        .ok_or_else(|| format!("未知的供应商：{id}"))
+}
+
+#[tauri::command]
+pub fn set_model_provider_key(
+    id: String,
+    key: String,
+    file: Option<String>,
+) -> Result<(), String> {
+    let provider = find_provider(&id, file.as_deref())?;
     set_key(&provider.key_account, &key)
 }
 
 #[tauri::command]
-pub fn clear_model_provider_key(id: String) -> Result<(), String> {
-    let provider = list_providers()?
-        .into_iter()
-        .find(|provider| provider.id == id)
-        .ok_or_else(|| format!("未知的供应商：{id}"))?;
+pub fn clear_model_provider_key(
+    id: String,
+    file: Option<String>,
+) -> Result<(), String> {
+    let provider = find_provider(&id, file.as_deref())?;
     clear_key(&provider.key_account)
 }
 
@@ -373,18 +552,28 @@ mod tests {
     fn input(id: &str) -> ProviderInput {
         ProviderInput {
             id: id.into(),
+            original_file: None,
             display_name: "Demo".into(),
             base_url: "https://example.com/v1/chat/completions".into(),
             api_key_env: "DEMO_API_KEY".into(),
             models: vec![ModelEntry {
                 name: "demo-1".into(),
                 context_limit: Some(1024),
+                original_name: None,
+                thinking_preservation_format: None,
             }],
             timeout_seconds: Some(600),
             max_retries: Some(3),
             initial_retry_interval_ms: Some(1500),
             max_retry_interval_ms: Some(45000),
+            preserves_thinking: None,
         }
+    }
+
+    fn update_input(id: &str, file: &str) -> ProviderInput {
+        let mut input = input(id);
+        input.original_file = Some(file.into());
+        input
     }
 
     #[test]
@@ -411,11 +600,86 @@ mod tests {
     }
 
     #[test]
+    fn saves_and_clears_thinking_preservation_fields() {
+        let dir = temp_dir();
+        let mut input = input("demo");
+        input.preserves_thinking = Some(true);
+        input.models[0].thinking_preservation_format = Some("content_xml".into());
+        save_to_dir(&dir, &input).unwrap();
+
+        let path = dir.join("demo.json");
+        let mut value: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(value["preserves_thinking"], true);
+        assert_eq!(value["models"][0]["thinking_preservation_format"], "content_xml");
+        let summary = summary_from_value(&value, None).unwrap();
+        assert_eq!(summary.preserves_thinking, Some(true));
+        assert_eq!(
+            summary.models[0].thinking_preservation_format.as_deref(),
+            Some("content_xml")
+        );
+
+        let mut cleared = update_input("demo", "demo.json");
+        cleared.preserves_thinking = Some(false);
+        cleared.models[0].thinking_preservation_format = Some(String::new());
+        save_to_dir(&dir, &cleared).unwrap();
+
+        value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(value["preserves_thinking"], false);
+        assert!(value["models"][0]
+            .get("thinking_preservation_format")
+            .is_none());
+
+        let mut invalid = update_input("demo", "demo.json");
+        invalid.models[0].thinking_preservation_format = Some("nonsense".into());
+        assert!(save_to_dir(&dir, &invalid).is_err());
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn reports_the_effective_thinking_default_per_engine() {
+        let openai = json!({
+            "name": "demo",
+            "engine": "openai",
+            "models": [{"name": "m"}]
+        });
+        assert_eq!(
+            summary_from_value(&openai, None).unwrap().preserves_thinking,
+            Some(true)
+        );
+
+        let other = json!({
+            "name": "demo",
+            "engine": "anthropic",
+            "models": [{"name": "m"}]
+        });
+        assert_eq!(
+            summary_from_value(&other, None).unwrap().preserves_thinking,
+            Some(false)
+        );
+
+        let explicit = json!({
+            "name": "demo",
+            "engine": "anthropic",
+            "preserves_thinking": true,
+            "models": [{"name": "m"}]
+        });
+        assert_eq!(
+            summary_from_value(&explicit, None)
+                .unwrap()
+                .preserves_thinking,
+            Some(true)
+        );
+    }
+
+    #[test]
     fn updates_existing_files_and_preserves_engine() {
         let dir = temp_dir();
         save_to_dir(&dir, &input("demo")).unwrap();
 
         let mut updated = input("demo");
+        updated.original_file = Some("demo.json".into());
         updated.display_name = "Demo 2".into();
         save_to_dir(&dir, &updated).unwrap();
 
@@ -428,12 +692,42 @@ mod tests {
     }
 
     #[test]
+    fn preserves_hand_edited_per_model_fields() {
+        let dir = temp_dir();
+        save_to_dir(&dir, &input("demo")).unwrap();
+        let path = dir.join("demo.json");
+        let mut value: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        value["models"][0]["preserves_thinking"] = json!(true);
+        value["models"][0]["max_output_tokens"] = json!(8192);
+        value["models"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": "removed-model", "context_limit": 2048}));
+        std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+
+        save_to_dir(&dir, &update_input("demo", "demo.json")).unwrap();
+
+        let saved: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["models"][0]["preserves_thinking"], true);
+        assert_eq!(saved["models"][0]["max_output_tokens"], 8192);
+        assert_eq!(saved["models"][0]["context_limit"], 1024);
+        assert_eq!(saved["models"].as_array().unwrap().len(), 1);
+        assert_eq!(saved["models"][0]["name"], "demo-1");
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn rejects_invalid_or_duplicate_models() {
         let dir = temp_dir();
         let mut invalid = input("demo");
         invalid.models.push(ModelEntry {
             name: "demo-1".into(),
             context_limit: None,
+            original_name: None,
+            thinking_preservation_format: None,
         });
         assert!(save_to_dir(&dir, &invalid).is_err());
 
@@ -447,7 +741,7 @@ mod tests {
     #[test]
     fn refuses_to_delete_builtin_providers() {
         let dir = temp_dir();
-        assert!(delete_from_dir(&dir, "zoder-deepseek").is_err());
+        assert!(delete_from_dir(&dir, "zoder-deepseek", None).is_err());
     }
 
     #[test]
@@ -456,6 +750,152 @@ mod tests {
         assert!(save_to_dir(&dir, &input("deepseek")).is_err());
         assert!(save_to_dir(&dir, &input("DeepSeek")).is_err());
         assert!(!dir.join("deepseek.json").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn rejects_creating_a_provider_with_a_preset_name() {
+        let dir = temp_dir();
+        assert!(save_to_dir(&dir, &input("zoder-deepseek")).is_err());
+        assert!(!dir.join("deepseek.json").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn updates_the_file_a_copied_provider_came_from() {
+        let dir = temp_dir();
+        std::fs::write(
+            dir.join("deepseek.json"),
+            json!({"name": "zoder-deepseek", "display_name": "Builtin"}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("my.json"),
+            json!({"name": "zoder-deepseek", "display_name": "Copy"}).to_string(),
+        )
+        .unwrap();
+
+        let mut input = update_input("zoder-deepseek", "my.json");
+        input.display_name = "Copy 2".into();
+        save_to_dir(&dir, &input).unwrap();
+
+        let preset: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("deepseek.json")).unwrap())
+                .unwrap();
+        let copy: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("my.json")).unwrap()).unwrap();
+        assert_eq!(preset["display_name"], "Builtin");
+        assert_eq!(copy["display_name"], "Copy 2");
+        assert_eq!(copy["models"].as_array().unwrap().len(), 1);
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn rejects_unsafe_original_file_paths() {
+        let dir = temp_dir();
+        for file in ["../evil.json", "sub/evil.json", "evil.txt"] {
+            let mut input = input("demo");
+            input.original_file = Some(file.into());
+            assert!(save_to_dir(&dir, &input).is_err(), "accepted {file}");
+        }
+        #[cfg(windows)]
+        {
+            let mut absolute = input("demo");
+            absolute.original_file = Some("C:evil.json".into());
+            assert!(save_to_dir(&dir, &absolute).is_err());
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn preserves_model_fields_when_a_model_is_renamed() {
+        let dir = temp_dir();
+        save_to_dir(&dir, &input("demo")).unwrap();
+        let path = dir.join("demo.json");
+        let mut value: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        value["models"][0]["supports_vision"] = json!(true);
+        value["models"][0]["request_params"] = json!({"temperature": 0.2});
+        std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+
+        let mut renamed = update_input("demo", "demo.json");
+        renamed.models[0].name = "demo-renamed".into();
+        renamed.models[0].original_name = Some("demo-1".into());
+        save_to_dir(&dir, &renamed).unwrap();
+
+        let saved: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["models"][0]["name"], "demo-renamed");
+        assert_eq!(saved["models"][0]["supports_vision"], true);
+        assert_eq!(saved["models"][0]["request_params"]["temperature"], 0.2);
+        assert_eq!(saved["models"].as_array().unwrap().len(), 1);
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn refuses_to_save_over_unparsable_model_entries() {
+        let dir = temp_dir();
+        save_to_dir(&dir, &input("demo")).unwrap();
+        let path = dir.join("demo.json");
+        let mut value: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        value["models"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"nam": "broken"}));
+        let before = serde_json::to_string_pretty(&value).unwrap();
+        std::fs::write(&path, &before).unwrap();
+
+        assert!(save_to_dir(&dir, &update_input("demo", "demo.json")).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn recovers_a_corrupt_provider_file_on_create() {
+        let dir = temp_dir();
+        std::fs::write(dir.join("demo.json"), "").unwrap();
+
+        save_to_dir(&dir, &input("demo")).unwrap();
+
+        let value: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("demo.json")).unwrap()).unwrap();
+        assert_eq!(value["name"], "demo");
+        assert!(!std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().ends_with(".tmp")));
+        assert!(save_to_dir(&dir, &input("demo")).is_err());
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn keeps_valid_models_when_a_sibling_is_malformed() {
+        let dir = temp_dir();
+        std::fs::write(
+            dir.join("mixed.json"),
+            json!({
+                "name": "mixed",
+                "models": [
+                    {"name": "ok-model", "context_limit": 4096},
+                    {"model": "broken"}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let value: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("mixed.json")).unwrap()).unwrap();
+        let summary = summary_from_value(&value, None).unwrap();
+        assert_eq!(summary.models.len(), 1);
+        assert_eq!(summary.models[0].name, "ok-model");
+        assert_eq!(summary.models[0].context_limit, Some(4096));
+
         std::fs::remove_dir_all(dir).ok();
     }
 }

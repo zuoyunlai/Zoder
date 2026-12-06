@@ -49,6 +49,7 @@ wss.on("connection", (socket, request) => {
 
   let sessionId = null;
   let sessionProvider = "zoder-deepseek";
+  let heldPromptId = null;
   const pendingResponses = new Map();
 
   const send = (message) => socket.send(JSON.stringify(message));
@@ -148,6 +149,14 @@ wss.on("connection", (socket, request) => {
 
       case "session/prompt": {
         const text = message.params.prompt?.[0]?.text ?? "";
+        if (text === "hold") {
+          heldPromptId = message.id;
+          notify({
+            sessionUpdate: "session_info_update",
+            _meta: { goose: { activeRunId: "run-1" } },
+          });
+          break;
+        }
         notify({
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "你好" },
@@ -189,8 +198,50 @@ wss.on("connection", (socket, request) => {
       }
 
       case "session/cancel":
+        if (heldPromptId !== null) {
+          respond(heldPromptId, { stopReason: "cancelled" });
+          heldPromptId = null;
+        }
         respond(message.id, {});
         break;
+
+      case "_goose/unstable/session/steer": {
+        const steerText = message.params.prompt?.[0]?.text ?? "";
+        respond(message.id, {
+          runId: message.params.expectedRunId,
+          messageId: "steer-1",
+        });
+        notify({
+          sessionUpdate: "session_info_update",
+          _meta: {
+            goose: {
+              queuedSteer: {
+                messageId: "steer-1",
+                runId: message.params.expectedRunId,
+              },
+            },
+          },
+        });
+        notify({
+          sessionUpdate: "user_message_chunk",
+          messageId: "steer-1",
+          content: { type: "text", text: steerText },
+        });
+        if (heldPromptId !== null) {
+          const id = heldPromptId;
+          heldPromptId = null;
+          notify({
+            sessionUpdate: "session_info_update",
+            _meta: { goose: { activeRunId: null } },
+          });
+          notify({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "完成" },
+          });
+          respond(id, { stopReason: "end_turn" });
+        }
+        break;
+      }
 
       case "session/set_mode":
       case "session/set_config_option": {

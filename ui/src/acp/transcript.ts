@@ -19,7 +19,13 @@ export interface UserAttachment {
 }
 
 export type TranscriptItem =
-  | { kind: "user"; id: string; text: string; attachments?: UserAttachment[] }
+  | {
+      kind: "user";
+      id: string;
+      text: string;
+      attachments?: UserAttachment[];
+      messageId?: string;
+    }
   | { kind: "assistant"; id: string; text: string }
   | { kind: "thought"; id: string; text: string }
   | {
@@ -184,6 +190,39 @@ function appendText(
   return [...items, { kind, id: nextId(), text }];
 }
 
+export function interruptedMarker(
+  items: TranscriptItem[],
+): TranscriptItem | null {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    switch (item.kind) {
+      case "assistant":
+        return item.text.trim() ? null : interruptedError();
+      case "error":
+        return null;
+      case "user":
+        return interruptedError();
+      case "tool":
+        return item.status === "pending" ||
+          item.status === "in_progress" ||
+          item.status === "running"
+          ? interruptedError()
+          : null;
+      default:
+        continue;
+    }
+  }
+  return null;
+}
+
+function interruptedError(): TranscriptItem {
+  return {
+    kind: "error",
+    id: nextId(),
+    text: translate("上一轮回复在完成前中断"),
+  };
+}
+
 function upsertTool(
   items: TranscriptItem[],
   update: Extract<
@@ -228,6 +267,7 @@ function upsertTool(
 export function applyUpdate(
   items: TranscriptItem[],
   notification: SessionNotification,
+  options?: { forceNewUserMessage?: boolean },
 ): TranscriptItem[] {
   const update = notification.update;
 
@@ -239,16 +279,23 @@ export function applyUpdate(
       const attachments = replayed
         ? [replayed]
         : attachmentsFromContent(update.content);
+      const messageId =
+        typeof update.messageId === "string" ? update.messageId : undefined;
       const last = items[items.length - 1];
-      if (last?.kind === "user") {
-        return [
-          ...items.slice(0, -1),
-          {
-            ...last,
-            text: last.text + text,
-            attachments: mergeAttachments(last.attachments, attachments),
-          },
-        ];
+      if (last?.kind === "user" && !options?.forceNewUserMessage) {
+        const sameMessage =
+          !messageId || !last.messageId || last.messageId === messageId;
+        if (sameMessage) {
+          return [
+            ...items.slice(0, -1),
+            {
+              ...last,
+              text: last.text + text,
+              attachments: mergeAttachments(last.attachments, attachments),
+              messageId: last.messageId ?? messageId,
+            },
+          ];
+        }
       }
       if (!text && attachments.length === 0) return items;
       return [
@@ -259,6 +306,7 @@ export function applyUpdate(
           text,
           attachments:
             attachments.length > 0 ? attachments : undefined,
+          messageId,
         },
       ];
     }

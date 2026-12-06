@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
-import { applyUpdate } from "./transcript";
+import { applyUpdate, interruptedMarker } from "./transcript";
 
 function notification(update: SessionUpdate): SessionNotification {
   return { sessionId: "s1", update };
@@ -182,6 +182,96 @@ describe("applyUpdate", () => {
       kind: "user",
       text: "",
       attachments: [{ name: "notes.md", kind: "text", text: "# hi" }],
+    });
+  });
+
+  it("marks a trailing user prompt as interrupted", () => {
+    const items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "还没回答" },
+      }),
+    );
+
+    expect(interruptedMarker(items)).toMatchObject({
+      kind: "error",
+      text: "上一轮回复在完成前中断",
+    });
+  });
+
+  it("marks a turn whose last tool is still running", () => {
+    const items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "tool_call",
+        toolCallId: "tool-1",
+        title: "shell",
+        status: "pending",
+      }),
+    );
+
+    expect(interruptedMarker(items)).toMatchObject({ kind: "error" });
+  });
+
+  it("does not mark a completed reply", () => {
+    let items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "问题" },
+      }),
+    );
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "回答" },
+      }),
+    );
+
+    expect(interruptedMarker(items)).toBeNull();
+    expect(interruptedMarker([])).toBeNull();
+  });
+
+  it("starts a new user message when the message id changes", () => {
+    let items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "user_message_chunk",
+        messageId: "m1",
+        content: { type: "text", text: "第一句" },
+      }),
+    );
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "user_message_chunk",
+        messageId: "m2",
+        content: { type: "text", text: "插话" },
+      }),
+    );
+
+    expect(items).toHaveLength(2);
+    expect(items[1]).toMatchObject({ kind: "user", text: "插话" });
+  });
+
+  it("splits a steer from the optimistic prompt even without an id on it", () => {
+    const items = applyUpdate(
+      [{ kind: "user", id: "user-1", text: "hold" }],
+      notification({
+        sessionUpdate: "user_message_chunk",
+        messageId: "steer-1",
+        content: { type: "text", text: "insert this" },
+      }),
+      { forceNewUserMessage: true },
+    );
+
+    expect(items).toHaveLength(2);
+    expect(items[1]).toMatchObject({
+      kind: "user",
+      text: "insert this",
+      messageId: "steer-1",
     });
   });
 });

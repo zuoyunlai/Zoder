@@ -17,6 +17,7 @@ import { ModelSettings } from "./ModelSettings";
 
 const deepseek = {
   id: "zoder-deepseek",
+  file: "deepseek.json",
   displayName: "DeepSeek",
   baseUrl: "https://api.deepseek.com/v1/chat/completions",
   apiKeyEnv: "DEEPSEEK_API_KEY",
@@ -26,10 +27,12 @@ const deepseek = {
   models: [{ name: "deepseek-chat", context_limit: 131072 }],
   timeoutSeconds: 600,
   maxRetries: 3,
+  preservesThinking: true,
 };
 
 const openrouter = {
   id: "openrouter",
+  file: "openrouter.json",
   displayName: "OpenRouter",
   baseUrl: "https://openrouter.ai/api/v1/chat/completions",
   apiKeyEnv: "OPENROUTER_API_KEY",
@@ -39,6 +42,7 @@ const openrouter = {
   models: [{ name: "openai/gpt-4o", context_limit: 128000 }],
   timeoutSeconds: 600,
   maxRetries: 3,
+  preservesThinking: true,
 };
 
 describe("ModelSettings", () => {
@@ -99,7 +103,16 @@ describe("ModelSettings", () => {
           displayName: "OpenRouter",
           baseUrl: "https://proxy.example.com/v1/chat/completions",
           apiKeyEnv: "OPENROUTER_API_KEY",
-          models: [{ name: "openai/gpt-4o", context_limit: 128000 }],
+          models: [
+            {
+              name: "openai/gpt-4o",
+              context_limit: 128000,
+              original_name: "openai/gpt-4o",
+              thinking_preservation_format: "",
+            },
+          ],
+          originalFile: "openrouter.json",
+          preservesThinking: true,
           timeoutSeconds: 600,
           maxRetries: 3,
           initialRetryIntervalMs: null,
@@ -110,6 +123,7 @@ describe("ModelSettings", () => {
     expect(invoke).toHaveBeenCalledWith("set_model_provider_key", {
       id: "openrouter",
       key: "sk-or",
+      file: "openrouter.json",
     });
     expect(screen.getByText("已保存，重启应用后生效")).toBeInTheDocument();
   });
@@ -143,12 +157,49 @@ describe("ModelSettings", () => {
           displayName: "My Provider",
           baseUrl: "https://x.example/v1/chat/completions",
           apiKeyEnv: "MY_PROVIDER_KEY",
-          models: [{ name: "m1", context_limit: null }],
+          models: [
+            {
+              name: "m1",
+              context_limit: null,
+              original_name: null,
+              thinking_preservation_format: "",
+            },
+          ],
+          originalFile: null,
+          preservesThinking: true,
           timeoutSeconds: 600,
           maxRetries: 3,
           initialRetryIntervalMs: 1000,
           maxRetryIntervalMs: 30000,
         },
+      }),
+    );
+  });
+
+  it("saves thinking preservation settings", async () => {
+    render(<ModelSettings />);
+    await screen.findByText("OpenRouter");
+    fireEvent.click(
+      screen.getByRole("button", { name: "编辑 OpenRouter" }),
+    );
+
+    fireEvent.change(
+      screen.getByLabelText("思考回放格式 1"),
+      { target: { value: "content_xml" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("save_model_provider", {
+        provider: expect.objectContaining({
+          preservesThinking: true,
+          models: [
+            expect.objectContaining({
+              name: "openai/gpt-4o",
+              thinking_preservation_format: "content_xml",
+            }),
+          ],
+        }),
       }),
     );
   });
@@ -163,6 +214,7 @@ describe("ModelSettings", () => {
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("clear_model_provider_key", {
         id: "zoder-deepseek",
+        file: "deepseek.json",
       }),
     );
     confirm.mockRestore();
@@ -180,6 +232,7 @@ describe("ModelSettings", () => {
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("delete_model_provider", {
         id: "openrouter",
+        file: "openrouter.json",
       }),
     );
     confirm.mockRestore();

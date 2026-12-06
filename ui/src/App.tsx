@@ -63,6 +63,7 @@ import {
   workspaceName,
 } from "./workspace";
 import { useAppStore } from "./state/store";
+import { loadDrafts, saveDrafts } from "./drafts";
 
 interface ModeState {
   currentModeId?: string;
@@ -194,6 +195,8 @@ export default function App() {
   const replyStyle = useReplyStyle();
   const slashCommandsEnabled = useSlashCommandsEnabled();
   const status = useAppStore((state) => state.status);
+  const queued = useAppStore((state) => state.queued);
+  const running = useAppStore((state) => state.running);
   const sessions = useAppStore((state) => state.sessions);
   const workspace = useAppStore((state) => state.workspace);
   const currentId = useAppStore((state) => state.currentId);
@@ -221,6 +224,7 @@ export default function App() {
   const searchSessions = useAppStore((state) => state.searchSessions);
   const setWorkspace = useAppStore((state) => state.setWorkspace);
   const send = useAppStore((state) => state.send);
+  const steer = useAppStore((state) => state.steer);
   const cancel = useAppStore((state) => state.cancel);
   const regenerate = useAppStore((state) => state.regenerate);
   const answerPermission = useAppStore((state) => state.answerPermission);
@@ -271,7 +275,11 @@ export default function App() {
   );
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = useState<Record<string, string>>(loadDrafts);
+
+  useEffect(() => {
+    saveDrafts(drafts);
+  }, [drafts]);
 
   useEffect(() => {
     if (!isDesktop) {
@@ -575,7 +583,9 @@ export default function App() {
 
   async function openSessionInProject(session: SessionInfo) {
     const path = normalizeWorkspacePath(session.cwd);
-    await setWorkspace(path);
+    if (path !== normalizeWorkspacePath(workspace)) {
+      await setWorkspace(path);
+    }
     if (!projectForPath(projects, path)) {
       updateProjects([...projects, createProject(path)]);
     }
@@ -584,7 +594,9 @@ export default function App() {
   }
 
   async function startSessionInProject(project: Project) {
-    await setWorkspace(project.path);
+    if (normalizeWorkspacePath(project.path) !== normalizeWorkspacePath(workspace)) {
+      await setWorkspace(project.path);
+    }
     await newSession();
     if (!isDesktop) setLeftOpen(false);
   }
@@ -615,6 +627,12 @@ export default function App() {
     const name = session.title ?? session.sessionId;
     if (!window.confirm(t("删除会话“{name}”？此操作不可恢复。", { name }))) return;
     await deleteSession(session.sessionId);
+    setDrafts((previous) => {
+      if (!(session.sessionId in previous)) return previous;
+      const next = { ...previous };
+      delete next[session.sessionId];
+      return next;
+    });
   }
 
   async function handleExport(session: SessionInfo) {
@@ -803,6 +821,7 @@ export default function App() {
         }))}
         onMoveSession={(sessionId, path) => void moveSession(sessionId, path)}
         streamingId={status === "streaming" ? currentId : null}
+        runningIds={running}
         canCreateProject={isTauri()}
       />
       {isTauri() ? (
@@ -1107,9 +1126,11 @@ export default function App() {
           <div className="flex min-h-0 flex-1 overflow-hidden">
             {currentId ? (
               <ChatPane
+                key={currentId ?? "no-session"}
                 items={items}
                 notice={notice}
                 streaming={status === "streaming"}
+                queued={queued}
                 draft={drafts[currentId] ?? ""}
                 chips={composerChips}
                 mode={composerMode}
@@ -1148,6 +1169,9 @@ export default function App() {
                 }
                 onSend={(text, attachments) =>
                   void send(text, attachments)
+                }
+                onSteer={(text, attachments) =>
+                  void steer(text, attachments)
                 }
                 onCancel={() => void cancel()}
                 onRegenerate={() => void regenerate()}

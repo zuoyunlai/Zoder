@@ -9,6 +9,7 @@ import {
   Check,
   ChevronDown,
   ChevronLeft,
+  CornerDownRight,
   Cpu,
   FileText,
   Folder,
@@ -74,6 +75,7 @@ export interface MentionEntry {
 
 export interface ComposerProps {
   streaming: boolean;
+  queued?: number;
   value: string;
   chips?: ReactNode;
   contentWidth?: number | null;
@@ -86,11 +88,13 @@ export interface ComposerProps {
   searchMentions?: (query: string) => Promise<MentionEntry[]>;
   onChange: (text: string) => void;
   onSend: (text: string, attachments: PromptAttachment[]) => void;
+  onSteer?: (text: string, attachments: PromptAttachment[]) => void;
   onCancel: () => void;
 }
 
 export function Composer({
   streaming,
+  queued = 0,
   value,
   chips,
   contentWidth,
@@ -103,6 +107,7 @@ export function Composer({
   searchMentions,
   onChange,
   onSend,
+  onSteer,
   onCancel,
 }: ComposerProps) {
   const t = useT();
@@ -209,6 +214,7 @@ export function Composer({
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (mention) {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -242,7 +248,7 @@ export function Composer({
           );
           return;
         }
-        if (event.key === "Enter" || event.key === "Tab") {
+        if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
           event.preventDefault();
           selectMention(mention.items[mention.selected]);
           return;
@@ -295,7 +301,7 @@ export function Composer({
         );
         return;
       }
-      if (event.key === "Enter" || event.key === "Tab") {
+      if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
         event.preventDefault();
         apply(matches[selected]);
         return;
@@ -306,7 +312,6 @@ export function Composer({
         return;
       }
     }
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       submit();
@@ -399,9 +404,20 @@ export function Composer({
   function submit() {
     const text = value.trim();
     setHistoryIndex(null);
-    if ((!text && attachments.length === 0) || streaming) return;
+    if (!text && attachments.length === 0) return;
     setMention(null);
     onSend(text, attachments);
+    onChange("");
+    setAttachments([]);
+    setAttachmentError(null);
+  }
+
+  function submitSteer() {
+    const text = value.trim();
+    setHistoryIndex(null);
+    if ((!text && attachments.length === 0) || !onSteer) return;
+    setMention(null);
+    onSteer(text, attachments);
     onChange("");
     setAttachments([]);
     setAttachmentError(null);
@@ -532,6 +548,15 @@ export function Composer({
             </div>
           ) : null}
 
+          {queued > 0 ? (
+            <p
+              data-testid="composer-queued"
+              className="px-3 pt-2 text-[11px] text-muted-foreground"
+            >
+              {t("已排队 {count} 条，本轮结束后发送", { count: queued })}
+            </p>
+          ) : null}
+
           {attachments.length > 0 || attachmentError ? (
             <div className="flex flex-wrap items-center gap-1.5 px-3 pt-3">
               {attachments.map((attachment) => (
@@ -587,7 +612,11 @@ export function Composer({
             onBlur={() => setMention(null)}
             rows={3}
             spellCheck={spellCheck}
-            placeholder={t("发送消息，/ 调用指令")}
+            placeholder={
+              streaming
+                ? t("输入消息，本轮结束后发送")
+                : t("发送消息，/ 调用指令")
+            }
             className="max-h-52 w-full resize-none bg-transparent px-3 py-3 text-sm outline-none placeholder:text-muted-foreground/70"
           />
 
@@ -938,15 +967,29 @@ export function Composer({
               ) : null}
 
               {streaming ? (
-                <button
-                  type="button"
-                  aria-label={t("停止")}
-                  title={t("停止")}
-                  onClick={onCancel}
-                  className="ml-1 flex h-8 w-8 items-center justify-center rounded-full bg-muted text-foreground hover:bg-muted/80"
-                >
-                  <Square className="h-3.5 w-3.5" />
-                </button>
+                <>
+                  {onSteer && (value.trim() || attachments.length > 0) ? (
+                    <button
+                      type="button"
+                      data-testid="composer-steer"
+                      aria-label={t("插话")}
+                      title={t("插话")}
+                      onClick={submitSteer}
+                      className="ml-1 flex h-8 w-8 items-center justify-center rounded-full border border-border text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <CornerDownRight className="h-4 w-4" />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    aria-label={t("停止")}
+                    title={t("停止")}
+                    onClick={onCancel}
+                    className="ml-1 flex h-8 w-8 items-center justify-center rounded-full bg-muted text-foreground hover:bg-muted/80"
+                  >
+                    <Square className="h-3.5 w-3.5" />
+                  </button>
+                </>
               ) : (
                 <button
                   type="button"

@@ -12,12 +12,13 @@ test("shows the workspace name from bootstrap", async ({ page }) => {
 });
 
 test("renders a tool diff", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话" }).click();
-  await page.getByPlaceholder("输入消息，Enter 发送").fill("你好");
+  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByPlaceholder("发送消息，/ 调用指令").fill("你好");
   await page.keyboard.press("Enter");
 
   await page.getByText("shell").click();
 
-  await expect(page.getByText("src/a.ts")).toBeVisible();
-  await expect(page.getByText("+b")).toBeVisible();
+  const messages = page.getByTestId("message-list");
+  await expect(messages.getByText("src/a.ts")).toBeVisible();
+  await expect(messages.getByText("+b")).toBeVisible();
 });

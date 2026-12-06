@@ -9,7 +9,11 @@ import type {
 } from "@agentclientprotocol/sdk";
 import type { AcpConnection } from "../acp/connection";
 import { connectAcp } from "../acp/connection";
-import { applyUpdate, type TranscriptItem } from "../acp/transcript";
+import {
+  applyUpdate,
+  interruptedMarker,
+  type TranscriptItem,
+} from "../acp/transcript";
 import {
   promptContent,
   type PromptAttachment,
@@ -56,6 +60,8 @@ export interface AppState {
   currentId: string | null;
   items: TranscriptItem[];
   usage: Usage | null;
+  queued: number;
+  running: string[];
   modes: unknown;
   configOptions: unknown;
   error: string | null;
@@ -112,6 +118,7 @@ export interface AppState {
   listSlashCommands(): Promise<SlashCommand[]>;
   setWorkspace(path: string): Promise<void>;
   send(text: string, attachments?: PromptAttachment[]): Promise<void>;
+  steer(text: string, attachments?: PromptAttachment[]): Promise<void>;
   regenerate(): Promise<void>;
   cancel(): Promise<void>;
   answerPermission(optionId: string): void;
@@ -233,6 +240,121 @@ function createState(
   let backendRestartAttempted = false;
   let actionEpoch = 0;
   let reconnectInterrupted = false;
+  const activeRunBySession = new Map<string, string>();
+  const pendingSteerMessages = new Set<string>();
+  const queuedBySession = new Map<
+    string,
+    Array<{ text: string; attachments: PromptAttachment[] }>
+  >();
+  const idleWaiters = new Map<string, Set<() => void>>();
+  const loadingSessions = new Map<string, Promise<void>>();
+  const resumedLoads = new Set<string>();
+  const runningSessions = new Set<string>();
+
+  function syncRunning() {
+    const running = [...runningSessions].sort();
+    if (
+      running.length !== get().running.length ||
+      running.some((id, index) => id !== get().running[index])
+    ) {
+      set({ running });
+    }
+  }
+
+  function isIdleSession(sessionId: string): boolean {
+    if (activeRunBySession.get(sessionId)) return false;
+    if (get().currentId === sessionId && get().status === "streaming") {
+      return false;
+    }
+    return true;
+  }
+
+  function notifyIdle(sessionId: string) {
+    if (!isIdleSession(sessionId)) return;
+    const waiters = idleWaiters.get(sessionId);
+    if (!waiters) return;
+    idleWaiters.delete(sessionId);
+    for (const resolve of waiters) resolve();
+  }
+
+  function awaitIdle(sessionId: string, timeoutMs = 10000): Promise<boolean> {
+    if (isIdleSession(sessionId)) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const waiters = idleWaiters.get(sessionId) ?? new Set<() => void>();
+      idleWaiters.set(sessionId, waiters);
+      let timer: ReturnType<typeof setTimeout>;
+      const onIdle = () => {
+        clearTimeout(timer);
+        waiters.delete(onIdle);
+        if (waiters.size === 0) idleWaiters.delete(sessionId);
+        resolve(true);
+      };
+      waiters.add(onIdle);
+      timer = setTimeout(() => {
+        waiters.delete(onIdle);
+        if (waiters.size === 0) idleWaiters.delete(sessionId);
+        resolve(false);
+      }, timeoutMs);
+    });
+  }
+
+  async function quiesceSession(sessionId: string) {
+    queuedBySession.delete(sessionId);
+    if (get().currentId === sessionId) syncQueued();
+    const running =
+      activeRunBySession.get(sessionId) ||
+      (get().currentId === sessionId && get().status === "streaming");
+    if (!running) return;
+    if (get().currentId === sessionId) {
+      await get().cancel();
+    } else if (connection) {
+      try {
+        await connection.cancel(sessionId);
+      } catch {
+        // The run may already have ended; waiting below is still safe.
+      }
+      activeRunBySession.delete(sessionId);
+      runningSessions.delete(sessionId);
+      syncRunning();
+      notifyIdle(sessionId);
+    }
+    await awaitIdle(sessionId, 5000);
+  }
+
+  function syncQueued() {
+    const id = get().currentId;
+    set({ queued: id ? (queuedBySession.get(id)?.length ?? 0) : 0 });
+  }
+
+  function enqueueMessage(
+    sessionId: string,
+    text: string,
+    attachments: PromptAttachment[],
+  ) {
+    const pending = queuedBySession.get(sessionId) ?? [];
+    pending.push({ text, attachments });
+    queuedBySession.set(sessionId, pending);
+    syncQueued();
+    set({ notice: "已加入队列，本轮结束后发送" });
+  }
+
+  function takeQueued(sessionId: string) {
+    const pending = queuedBySession.get(sessionId);
+    const next = pending?.shift();
+    if (pending && pending.length === 0) {
+      queuedBySession.delete(sessionId);
+    }
+    syncQueued();
+    return next ?? null;
+  }
+
+  async function drainQueue(sessionId: string) {
+    if (get().currentId !== sessionId) return;
+    if (get().status === "streaming") return;
+    if (activeRunBySession.get(sessionId)) return;
+    const next = takeQueued(sessionId);
+    if (next) await promptNow(next.text, next.attachments);
+  }
 
   function stopNotice(response: unknown): string | null {
     const reason = (response as { stopReason?: string } | undefined)?.stopReason;
@@ -310,21 +432,35 @@ function createState(
         set({ status: "ready", error: null });
 
         await loadSessions(conn);
+        if (epoch !== actionEpoch) return;
         const currentId = get().currentId;
         if (!currentId) return;
-        try {
-          set({ items: [] });
-          await conn.loadSession(
-            currentId,
-            cwdForSession(currentId),
-            toAcpMcpServers(loadMcpServers()),
-          );
-        } catch (error) {
-          set({ error: errorMessage(error) });
+        if (!loadingSessions.has(currentId)) {
+          try {
+            set({ items: [] });
+            await conn.loadSession(
+              currentId,
+              cwdForSession(currentId),
+              toAcpMcpServers(loadMcpServers()),
+            );
+          } catch (error) {
+            set({ error: errorMessage(error) });
+          }
+          if (get().currentId === currentId && get().status !== "streaming") {
+            const marker = interruptedMarker(get().items);
+            if (marker) {
+              set((state) => ({ items: [...state.items, marker] }));
+            }
+          }
         }
         if (reconnectInterrupted) {
           reconnectInterrupted = false;
           set({ notice: "上一轮回复因连接中断而停止" });
+        }
+        if (get().currentId === currentId) {
+          setTimeout(() => {
+            void drainQueue(currentId);
+          }, 0);
         }
       })();
     }, delay);
@@ -372,6 +508,37 @@ function createState(
         closedSignal = closed;
 
         conn.onSessionUpdate((notification: SessionNotification) => {
+          if (notification.update.sessionUpdate === "session_info_update") {
+            const goose = (
+              notification.update._meta as
+                | { goose?: Record<string, unknown> }
+                | null
+                | undefined
+            )?.goose;
+            if (goose && "activeRunId" in goose) {
+              const runId = goose.activeRunId;
+              if (typeof runId === "string" && runId) {
+                activeRunBySession.set(notification.sessionId, runId);
+                runningSessions.add(notification.sessionId);
+                syncRunning();
+              } else {
+                activeRunBySession.delete(notification.sessionId);
+                runningSessions.delete(notification.sessionId);
+                syncRunning();
+                notifyIdle(notification.sessionId);
+              }
+            }
+            const queuedSteer = goose?.queuedSteer as
+              | { messageId?: unknown }
+              | undefined;
+            if (
+              queuedSteer &&
+              typeof queuedSteer.messageId === "string"
+            ) {
+              pendingSteerMessages.add(queuedSteer.messageId);
+            }
+            return;
+          }
           if (notification.sessionId !== get().currentId) return;
           if (notification.update.sessionUpdate === "config_option_update") {
             set({ configOptions: notification.update.configOptions });
@@ -386,7 +553,14 @@ function createState(
             });
             return;
           }
-          set((state) => ({ items: applyUpdate(state.items, notification) }));
+          set((state) => ({
+            items: applyUpdate(state.items, notification, {
+              forceNewUserMessage:
+                notification.update.sessionUpdate === "user_message_chunk" &&
+                typeof notification.update.messageId === "string" &&
+                pendingSteerMessages.delete(notification.update.messageId),
+            }),
+          }));
         });
         conn.onCustomNotification?.((params) => {
           const update = (
@@ -409,6 +583,14 @@ function createState(
             connection = null;
             connecting = null;
             closedSignal = null;
+          }
+          const runningIds = [...runningSessions];
+          activeRunBySession.clear();
+          pendingSteerMessages.clear();
+          runningSessions.clear();
+          syncRunning();
+          for (const sessionId of runningIds) {
+            notifyIdle(sessionId);
           }
           const wasStreaming = get().status === "streaming";
           resolveAllPermissions({ outcome: { outcome: "cancelled" } });
@@ -471,6 +653,82 @@ function createState(
     }
   }
 
+  async function promptNow(
+    text: string,
+    attachments: PromptAttachment[] = [],
+  ) {
+    cancelReconnect();
+    const startWorkspace = get().workspace;
+    let sessionId: string | null = get().currentId;
+    try {
+      const conn = await ensureConnection();
+      if (!sessionId) {
+        await get().newSession();
+        sessionId = get().currentId;
+      }
+      if (!sessionId) throw new Error("没有可用的会话");
+      if (get().currentId !== sessionId) {
+        if (get().workspace !== startWorkspace) {
+          set({ notice: "工作区已切换，消息未发送" });
+          return;
+        }
+        enqueueMessage(sessionId, text, attachments);
+        return;
+      }
+
+      set((state) => ({
+        status: "streaming",
+        notice: null,
+        items: [
+          ...state.items,
+          {
+            kind: "user",
+            id: `user-${Date.now()}`,
+            text,
+            attachments:
+              attachments.length > 0
+                ? attachments.map((attachment) => ({
+                    name: attachment.name,
+                    kind: attachment.kind,
+                    mimeType: attachment.mimeType,
+                    dataUrl: attachment.dataUrl,
+                    text: attachment.text,
+                  }))
+                : undefined,
+          },
+        ],
+      }));
+      runningSessions.add(sessionId);
+      syncRunning();
+
+      const response = await Promise.race([
+        conn.prompt(sessionId, promptContent(text, attachments)),
+        closedSignal ?? Promise.resolve(),
+      ]);
+      await loadSessions(conn);
+      activeRunBySession.delete(sessionId);
+      if (get().currentId === sessionId) {
+        if (get().status === "streaming") {
+          set({ status: "ready" });
+        }
+        const notice = stopNotice(response);
+        if (notice) set({ notice });
+        await drainQueue(sessionId);
+      }
+    } catch (error) {
+      if (sessionId) activeRunBySession.delete(sessionId);
+      if (get().currentId === sessionId) {
+        set({ status: "error", error: errorMessage(error) });
+      }
+    } finally {
+      if (sessionId) {
+        runningSessions.delete(sessionId);
+        syncRunning();
+        notifyIdle(sessionId);
+      }
+    }
+  }
+
   return {
     status: "connecting",
     sessions: [],
@@ -478,6 +736,8 @@ function createState(
     currentId: null,
     items: [],
     usage: null,
+    queued: 0,
+    running: [],
     modes: null,
     configOptions: null,
     error: null,
@@ -524,12 +784,17 @@ function createState(
         set({
           currentId: created.sessionId,
           items: [],
+          queued: 0,
+          status: "ready",
           modes: created.modes ?? null,
           configOptions: created.configOptions ?? null,
           usage: null,
           error: null,
           notice: null,
         });
+        activeRunBySession.delete(created.sessionId);
+        runningSessions.delete(created.sessionId);
+        syncRunning();
 
         const preferredMode = getDefaultMode();
         const availableModes = created.modes?.availableModes ?? [];
@@ -608,12 +873,23 @@ function createState(
         if (!conn.deleteSession) {
           throw new Error("当前后端不支持删除会话");
         }
+        await quiesceSession(id);
         await conn.deleteSession(id);
         forgetLastSession(id);
         const removingCurrent = get().currentId === id;
         await loadSessions(conn);
         if (removingCurrent) {
-          set({ currentId: null, items: [], usage: null });
+          queuedBySession.delete(id);
+          activeRunBySession.delete(id);
+          runningSessions.delete(id);
+          syncRunning();
+          set({
+            currentId: null,
+            items: [],
+            usage: null,
+            queued: 0,
+            status: "ready",
+          });
         }
       } catch (error) {
         set({ error: errorMessage(error) });
@@ -626,12 +902,23 @@ function createState(
         if (!conn.archiveSession) {
           throw new Error("当前后端不支持归档会话");
         }
+        await quiesceSession(id);
         await conn.archiveSession(id);
         forgetLastSession(id);
         const archivingCurrent = get().currentId === id;
         await loadSessions(conn);
         if (archivingCurrent) {
-          set({ currentId: null, items: [], usage: null });
+          queuedBySession.delete(id);
+          activeRunBySession.delete(id);
+          runningSessions.delete(id);
+          syncRunning();
+          set({
+            currentId: null,
+            items: [],
+            usage: null,
+            queued: 0,
+            status: "ready",
+          });
         }
       } catch (error) {
         set({ error: errorMessage(error) });
@@ -655,6 +942,10 @@ function createState(
       const conn = await ensureConnection();
       if (!conn.exportSession) {
         throw new Error("当前后端不支持导出会话");
+      }
+      const idle = await awaitIdle(id, 15000);
+      if (!idle) {
+        set({ notice: "导出时回复仍在生成，内容可能不完整" });
       }
       try {
         return await conn.exportSession(id, format);
@@ -932,15 +1223,43 @@ function createState(
     },
 
     async openSession(id: string) {
+      if (get().currentId === id && get().status === "streaming") return;
+      const inFlight = loadingSessions.get(id);
+      if (inFlight) {
+        if (get().currentId !== id) {
+          resolveAllPermissions({ outcome: { outcome: "cancelled" } });
+          set({
+            currentId: id,
+            items: [],
+            usage: null,
+            error: null,
+            notice: null,
+            status: activeRunBySession.has(id) ? "streaming" : "ready",
+          });
+          syncQueued();
+          resumedLoads.add(id);
+        }
+        return inFlight;
+      }
+      let release!: () => void;
+      const done = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      loadingSessions.set(id, done);
       cancelReconnect();
       const previousId = get().currentId;
       if (previousId !== id) {
         resolveAllPermissions({ outcome: { outcome: "cancelled" } });
       }
-      set({ currentId: id, items: [], usage: null, error: null, notice: null });
-      if (previousId !== id && get().status === "streaming") {
-        set({ status: "ready" });
-      }
+      set({
+        currentId: id,
+        items: [],
+        usage: null,
+        error: null,
+        notice: null,
+        status: activeRunBySession.has(id) ? "streaming" : "ready",
+      });
+      syncQueued();
       try {
         const conn = await ensureConnection();
         const cwd = cwdForSession(id);
@@ -974,13 +1293,45 @@ function createState(
             }
           }
         }
+        if (get().currentId !== id) return;
+        const resumed = resumedLoads.has(id);
         set({
           modes: loaded.modes ?? get().modes,
           configOptions,
         });
         saveLastSession(cwd, id);
+        if (
+          !resumed &&
+          get().currentId === id &&
+          get().status !== "streaming" &&
+          !activeRunBySession.get(id)
+        ) {
+          const marker = interruptedMarker(get().items);
+          if (marker) {
+            set((state) => ({ items: [...state.items, marker] }));
+          }
+        }
+        if (!resumed && get().currentId === id) {
+          // Let init() finish settling the connection status before a queued
+          // follow-up starts another turn.
+          setTimeout(() => {
+            void drainQueue(id);
+          }, 0);
+        }
       } catch (error) {
-        set({ status: "error", error: errorMessage(error) });
+        if (get().currentId === id) {
+          set({ status: "error", error: errorMessage(error) });
+        }
+      } finally {
+        const needsRefresh =
+          resumedLoads.delete(id) && get().currentId === id;
+        release();
+        if (loadingSessions.get(id) === done) loadingSessions.delete(id);
+        if (needsRefresh) {
+          setTimeout(() => {
+            void get().openSession(id);
+          }, 0);
+        }
       }
     },
 
@@ -989,11 +1340,26 @@ function createState(
 
       saveWorkspace(path);
       resolveAllPermissions({ outcome: { outcome: "cancelled" } });
+      if (connection) {
+        for (const sessionId of activeRunBySession.keys()) {
+          try {
+            await connection.cancel(sessionId);
+          } catch {
+            // The run may already have ended.
+          }
+        }
+      }
+      queuedBySession.clear();
+      activeRunBySession.clear();
+      pendingSteerMessages.clear();
+      runningSessions.clear();
+      syncRunning();
       set({
         workspace: path,
         currentId: null,
         items: [],
         usage: null,
+        queued: 0,
         permission: null,
         error: null,
         notice: null,
@@ -1011,56 +1377,52 @@ function createState(
         set({ status: "error", error: "请先选择工作区" });
         return;
       }
-      cancelReconnect();
-      let sessionId: string | null = null;
+      const sessionId = get().currentId;
+      const runId = sessionId ? activeRunBySession.get(sessionId) : undefined;
+      if (sessionId && (get().status === "streaming" || runId)) {
+        enqueueMessage(sessionId, text, attachments);
+        return;
+      }
+      if (sessionId) {
+        const pending = queuedBySession.get(sessionId);
+        if (pending && pending.length > 0) {
+          pending.push({ text, attachments });
+          const next = takeQueued(sessionId);
+          if (next) await promptNow(next.text, next.attachments);
+          return;
+        }
+      }
+      await promptNow(text, attachments);
+    },
+
+    async steer(text: string, attachments: PromptAttachment[] = []) {
+      if (!get().workspace) {
+        set({ status: "error", error: "请先选择工作区" });
+        return;
+      }
+      const sessionId = get().currentId;
+      const runId = sessionId ? activeRunBySession.get(sessionId) : undefined;
+      if (
+        !sessionId ||
+        !runId
+      ) {
+        await get().send(text, attachments);
+        return;
+      }
       try {
         const conn = await ensureConnection();
-        sessionId = get().currentId;
-        if (!sessionId) {
-          await get().newSession();
-          sessionId = get().currentId;
+        if (!conn.steer) {
+          await get().send(text, attachments);
+          return;
         }
-        if (!sessionId) throw new Error("没有可用的会话");
-
-        set((state) => ({
-          status: "streaming",
-          notice: null,
-          items: [
-            ...state.items,
-            {
-              kind: "user",
-              id: `user-${Date.now()}`,
-              text,
-              attachments:
-                attachments.length > 0
-                  ? attachments.map((attachment) => ({
-                      name: attachment.name,
-                      kind: attachment.kind,
-                      mimeType: attachment.mimeType,
-                      dataUrl: attachment.dataUrl,
-                      text: attachment.text,
-                    }))
-                  : undefined,
-            },
-          ],
-        }));
-
-        const response = await Promise.race([
-          conn.prompt(sessionId, promptContent(text, attachments)),
-          closedSignal ?? Promise.resolve(),
-        ]);
-        await loadSessions(conn);
-        if (get().currentId === sessionId) {
-          if (get().status === "streaming") {
-            set({ status: "ready" });
-          }
-          const notice = stopNotice(response);
-          if (notice) set({ notice });
-        }
-      } catch (error) {
-        if (get().currentId === sessionId) {
-          set({ status: "error", error: errorMessage(error) });
-        }
+        await conn.steer(sessionId, promptContent(text, attachments), runId);
+        set({ notice: "已插话，将在下一步生效" });
+      } catch {
+        // The run may have finished between the update and this request.
+        // Queue it as a normal follow-up instead of losing the message.
+        activeRunBySession.delete(sessionId);
+        enqueueMessage(sessionId, text, attachments);
+        void drainQueue(sessionId);
       }
     },
 
@@ -1104,8 +1466,10 @@ function createState(
             await loadSessions(conn);
             set({ status: "ready" });
           }
+          activeRunBySession.delete(sessionId);
           const notice = stopNotice(response);
           if (notice) set({ notice });
+          await drainQueue(sessionId);
         }
       } catch (error) {
         if (get().currentId === sessionId) {
@@ -1116,8 +1480,16 @@ function createState(
 
     async cancel() {
       const sessionId = get().currentId;
+      if (sessionId) {
+        activeRunBySession.delete(sessionId);
+        queuedBySession.delete(sessionId);
+        runningSessions.delete(sessionId);
+        syncQueued();
+        syncRunning();
+      }
       resolveAllPermissions({ outcome: { outcome: "cancelled" } });
       set({ status: "ready" });
+      if (sessionId) notifyIdle(sessionId);
       if (sessionId && connection) {
         await connection.cancel(sessionId);
       }

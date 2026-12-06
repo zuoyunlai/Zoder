@@ -10,6 +10,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Loader2,
   MessageSquare,
   MessageSquarePlus,
   MoreHorizontal,
@@ -49,6 +50,7 @@ export interface SessionListProps {
   workspaces?: Array<{ name: string; path: string }>;
   onMoveSession?: (sessionId: string, path: string) => void;
   streamingId?: string | null;
+  runningIds?: string[];
   canCreateProject?: boolean;
 }
 
@@ -170,6 +172,7 @@ export function SessionList({
   workspaces = [],
   onMoveSession,
   streamingId = null,
+  runningIds = [],
   canCreateProject = true,
 }: SessionListProps) {
   const t = useT();
@@ -556,7 +559,14 @@ export function SessionList({
                               onClick={() => onOpen(session)}
                               className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left text-sm transition-[padding] group-hover:pr-16"
                             >
-                              <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                              {runningIds.includes(session.sessionId) ? (
+                                <Loader2
+                                  aria-label={t("生成中")}
+                                  className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-500"
+                                />
+                              ) : (
+                                <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                              )}
                               <span className="min-w-0 flex-1 truncate">
                                 {title}
                               </span>
@@ -907,12 +917,14 @@ export function SessionList({
           <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                hoverInfo.session.sessionId === streamingId
+                hoverInfo.session.sessionId === streamingId ||
+                runningIds.includes(hoverInfo.session.sessionId)
                   ? "bg-sky-500"
                   : "bg-muted-foreground/50"
               }`}
             />
-            {hoverInfo.session.sessionId === streamingId
+            {hoverInfo.session.sessionId === streamingId ||
+            runningIds.includes(hoverInfo.session.sessionId)
               ? t("生成中")
               : t("空闲")}
           </p>

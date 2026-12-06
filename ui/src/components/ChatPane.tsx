@@ -20,6 +20,7 @@ export interface ChatPaneProps {
   items: TranscriptItem[];
   notice?: string | null;
   streaming: boolean;
+  queued?: number;
   draft?: string;
   chips?: ReactNode;
   mode?: ComposerMode;
@@ -35,6 +36,7 @@ export interface ChatPaneProps {
   showThinking?: boolean;
   onDraftChange?: (text: string) => void;
   onSend: (text: string, attachments: PromptAttachment[]) => void;
+  onSteer?: (text: string, attachments: PromptAttachment[]) => void;
   onCancel: () => void;
   onSwitchToApprove?: () => void;
   onRegenerate?: () => void;
@@ -61,6 +63,7 @@ export function ChatPane({
   items,
   notice,
   streaming,
+  queued = 0,
   draft,
   chips,
   mode,
@@ -76,6 +79,7 @@ export function ChatPane({
   showThinking = false,
   onDraftChange,
   onSend,
+  onSteer,
   onCancel,
   onSwitchToApprove,
   onRegenerate,
@@ -323,6 +327,7 @@ export function ChatPane({
       ) : null}
       <Composer
         streaming={streaming}
+        queued={queued}
         value={draft ?? ""}
         chips={chips}
         mode={mode}
@@ -335,6 +340,7 @@ export function ChatPane({
         history={history}
         onChange={onDraftChange ?? (() => {})}
         onSend={send}
+        onSteer={onSteer}
         onCancel={onCancel}
       />
     </div>

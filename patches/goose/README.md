@@ -42,6 +42,7 @@
 | 0031 | 项目级 Claude 插件启用/禁用：按会话工作区合并项目设置，覆盖用户级插件选择，并按项目设置 mtime 缓存 |
 | 0032 | Claude 插件安全与失效：`enabledPlugins:false` 按优先级覆盖、缓存校验用户设置/插件 hooks、拒绝逃逸缓存目录的插件键 |
 | 0033 | `permission.yaml` 保存遇到跨盘 rename 失败时回退为复制 |
+| 0034 | 工具输出密钥脱敏：敏感环境变量的值在工具文本中替换为 `[redacted]` |
 | 0035 | 用户级 `command_rules.yaml` 保存遇到跨盘 rename 失败时回退为复制 |
 
 ## 使用
@@ -110,6 +111,13 @@ GitHub Actions 每天跑一次（`.github/workflows/patch-compat.yml`），补�
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0034 工具输出密钥脱敏
+
+`0034-redact-tool-secrets.patch`：
+
+- `ExtensionManager::sanitize_result` 在扩展返回 ToolResult 后扫描文本内容，把来自 `API_KEY`、`*_KEY`、`TOKEN`、`SECRET`、`PASSWORD` 环境变量且长度 ≥ 12、不含空白的值替换为 `[redacted]`；
+- 密钥列表在 sidecar 生命周期内缓存；只替换完整值，避免影响正常输出；图片等非文本内容不变。
 
 ## 0032 Claude 插件安全与缓存失效
 

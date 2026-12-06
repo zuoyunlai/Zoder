@@ -70,7 +70,9 @@ export function HooksSettings() {
         <code className="mx-1 rounded bg-muted px-1">.claude/settings.json</code>
         与用户目录的 Claude 设置，以及已启用 Claude 插件的
         <code className="mx-1 rounded bg-muted px-1">hooks/hooks.json</code>
-        。项目与用户设置修改后新建或重新打开会话生效；用户级插件变更需重启应用，项目级插件变更重新打开会话生效。
+        。项目设置修改后重新打开会话生效；插件启用/停用或插件 hooks 内容变更会自动失效缓存（无需重启）；用户
+        <code className="mx-1 rounded bg-muted px-1">settings.json</code>
+        中非插件 hooks 的修改仍需重启应用。
       </p>
 
       {!loaded ? (

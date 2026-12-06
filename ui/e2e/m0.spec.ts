@@ -8,8 +8,8 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("streams a reply and renders a tool card", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话" }).click();
-  await page.getByPlaceholder("输入消息，Enter 发送").fill("你好");
+  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByPlaceholder("发送消息，/ 调用指令").fill("你好");
   await page.keyboard.press("Enter");
 
   await expect(page.getByText("你好完成")).toBeVisible();
@@ -18,7 +18,7 @@ test("streams a reply and renders a tool card", async ({ page }) => {
 });
 
 test("restores a session through session/load", async ({ page }) => {
-  await page.getByRole("button", { name: /Fake 会话/ }).click();
+  await page.getByRole("button", { name: /^Fake 会话/ }).click();
 
   await expect(page.getByText("历史问题")).toBeVisible();
   await expect(page.getByText("历史回答")).toBeVisible();
@@ -27,8 +27,8 @@ test("restores a session through session/load", async ({ page }) => {
 test("asks for permission before continuing a dangerous turn", async ({
   page,
 }) => {
-  await page.getByRole("button", { name: "新建会话" }).click();
-  await page.getByPlaceholder("输入消息，Enter 发送").fill("danger");
+  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByPlaceholder("发送消息，/ 调用指令").fill("danger");
   await page.keyboard.press("Enter");
 
   await expect(page.getByRole("dialog")).toBeVisible();
@@ -39,14 +39,22 @@ test("asks for permission before continuing a dangerous turn", async ({
 });
 
 test("applies imported Ztheme variables", async ({ page }) => {
-  await page.getByRole("button", { name: "主题" }).click();
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: ",", ctrlKey: true }),
+    );
+  });
+  await page.getByRole("button", { name: "主题", exact: true }).click();
   await page.getByLabel("主题 JSON").fill(
     JSON.stringify({
       name: "E2E",
       cssVars: { light: { "--primary": "oklch(0.5 0.1 200)" } },
     }),
   );
-  await page.getByRole("button", { name: "应用" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "应用主题", exact: true })
+    .click();
 
   const value = await page.evaluate(() =>
     document.documentElement.style.getPropertyValue("--primary"),

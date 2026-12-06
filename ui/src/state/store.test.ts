@@ -12,8 +12,20 @@ class FakeConnection implements AcpConnection {
   failLoads = false;
   prompts = 0;
   lastPrompt: unknown = null;
+  holdNext = false;
+  holdLoads = false;
+  failSteer = false;
+  private releasePrompt: (() => void) | null = null;
+  private releaseLoad: (() => void) | null = null;
+  steered: Array<{
+    sessionId: string;
+    prompt: unknown;
+    expectedRunId: string;
+  }> = [];
   stopReason = "end_turn";
   archived: string[] = [];
+  cancelled: string[] = [];
+  exported: string[] = [];
   truncated: string[] = [];
   movedTo: string | null = null;
   recipeId: string | null = null;
@@ -59,6 +71,12 @@ class FakeConnection implements AcpConnection {
 
   async loadSession() {
     this.loads += 1;
+    if (this.holdLoads) {
+      this.holdLoads = false;
+      await new Promise<void>((resolve) => {
+        this.releaseLoad = resolve;
+      });
+    }
     if (this.failLoads) throw new Error("load failed");
     for (const update of this.replay) {
       this.updateHandler({ sessionId: "s2", update });
@@ -69,16 +87,48 @@ class FakeConnection implements AcpConnection {
   async prompt(_sessionId: string, prompt: unknown): Promise<PromptResponse> {
     this.prompts += 1;
     this.lastPrompt = prompt;
+    if (this.holdNext) {
+      this.holdNext = false;
+      await new Promise<void>((resolve) => {
+        this.releasePrompt = resolve;
+      });
+    }
     return { stopReason: this.stopReason } as never;
+  }
+
+  releasePendingPrompt() {
+    this.releasePrompt?.();
+    this.releasePrompt = null;
+  }
+
+  releasePendingLoad() {
+    this.releaseLoad?.();
+    this.releaseLoad = null;
+  }
+
+  async steer(
+    sessionId: string,
+    prompt: unknown,
+    expectedRunId: string,
+  ): Promise<unknown> {
+    if (this.failSteer) throw new Error("no active run to steer");
+    this.steered.push({ sessionId, prompt, expectedRunId });
+    return { runId: expectedRunId, messageId: "steer_1" };
   }
 
   async truncateLastUser(sessionId: string) {
     this.truncated.push(sessionId);
   }
 
-  async cancel() {}
+  async cancel(sessionId: string) {
+    this.cancelled.push(sessionId);
+  }
   async archiveSession(sessionId: string) {
     this.archived.push(sessionId);
+  }
+  async exportSession(sessionId: string, format: string) {
+    this.exported.push(`${sessionId}:${format}`);
+    return "data";
   }
   async updateSessionWorkingDir(_sessionId: string, workingDir: string) {
     this.movedTo = workingDir;
@@ -95,6 +145,9 @@ class FakeConnection implements AcpConnection {
 
   onSessionUpdate(handler: (notification: SessionNotification) => void) {
     this.updateHandler = handler;
+  }
+  setReplay(updates: SessionUpdate[]) {
+    this.replay = updates;
   }
   emitUpdate(sessionId: string, update: SessionUpdate) {
     this.updateHandler({ sessionId, update });
@@ -175,6 +228,183 @@ describe("app store sessions", () => {
     expect(store.getState().items).toHaveLength(2);
   });
 
+  it("marks a replayed turn without a reply as interrupted", async () => {
+    const connection = new FakeConnection();
+    connection.setReplay([
+      {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "未完成的提问" },
+      },
+    ]);
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    await store.getState().openSession("s2");
+
+    expect(store.getState().items).toHaveLength(2);
+    expect(store.getState().items[1]).toMatchObject({
+      kind: "error",
+      text: "上一轮回复在完成前中断",
+    });
+  });
+
+  it("does not mark a replayed turn that has a reply", async () => {
+    const store = makeStore();
+    await store.getState().init();
+
+    await store.getState().openSession("s2");
+
+    expect(
+      store.getState().items.some((item) => item.kind === "error"),
+    ).toBe(false);
+  });
+
+  it("starts a new session while another turn is running", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const first = store.getState().send("first");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    expect(store.getState().running).toEqual(["s2"]);
+
+    await store.getState().newSession();
+    expect(store.getState().currentId).toBe("s3");
+    expect(store.getState().status).toBe("ready");
+    expect(store.getState().running).toEqual(["s2"]);
+
+    await store.getState().send("hi");
+    expect(connection.prompts).toBe(2);
+    expect(store.getState().status).toBe("ready");
+    expect(store.getState().running).toEqual(["s2"]);
+
+    connection.releasePendingPrompt();
+    await first;
+    expect(store.getState().running).toEqual([]);
+  });
+
+  it("cancels other running sessions when switching workspace", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const first = store.getState().send("first");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: "run-1" } },
+    } as never);
+    await store.getState().newSession();
+
+    await store.getState().setWorkspace("C:\\other");
+
+    expect(connection.cancelled).toContain("s2");
+    connection.releasePendingPrompt();
+    await first;
+  });
+
+  it("does not replay the same session twice when opened concurrently", async () => {
+    const connection = new FakeConnection();
+    connection.holdLoads = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    const first = store.getState().openSession("s2");
+    const second = store.getState().openSession("s2");
+    await vi.waitFor(() => expect(connection.loads).toBe(1));
+    connection.releasePendingLoad();
+    await Promise.all([first, second]);
+
+    expect(connection.loads).toBe(1);
+    expect(store.getState().items).toHaveLength(2);
+  });
+
+  it("does not reload the active session while it is streaming", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const first = store.getState().send("first");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    const itemCount = store.getState().items.length;
+
+    await store.getState().openSession("s2");
+
+    expect(store.getState().status).toBe("streaming");
+    expect(connection.loads).toBe(1);
+    expect(store.getState().items).toHaveLength(itemCount);
+
+    connection.releasePendingPrompt();
+    await first;
+  });
+
+  it("keeps a prompt on its original session if the user switches while connecting", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const sending = store.getState().send("for s2");
+    await store.getState().openSession("s1");
+    await sending;
+
+    expect(connection.prompts).toBe(0);
+
+    await store.getState().openSession("s2");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    expect(connection.lastPrompt).toEqual([{ type: "text", text: "for s2" }]);
+  });
+
+  it("reloads a session re-selected while its first load is still running", async () => {
+    const connection = new FakeConnection();
+    connection.holdLoads = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    const first = store.getState().openSession("s2");
+    await vi.waitFor(() => expect(connection.loads).toBe(1));
+    await store.getState().openSession("s1");
+    const reselect = store.getState().openSession("s2");
+
+    connection.releasePendingLoad();
+    await first;
+    await reselect;
+    await vi.waitFor(() => expect(connection.loads).toBe(3));
+    expect(store.getState().currentId).toBe("s2");
+    expect(store.getState().items).toHaveLength(2);
+  });
+
+  it("drops a background session's queue when it is archived", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const first = store.getState().send("first");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    await store.getState().send("stale follow-up");
+    expect(store.getState().queued).toBe(1);
+
+    await store.getState().openSession("s1");
+    await store.getState().archiveSession("s2");
+    await store.getState().unarchiveSession("s2");
+    await store.getState().openSession("s2");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(connection.prompts).toBe(1);
+    expect(store.getState().queued).toBe(0);
+
+    connection.releasePendingPrompt();
+    await first;
+  });
+
   it("moves a session to another working directory", async () => {
     const connection = new FakeConnection();
     const store = makeStore(connection);
@@ -183,6 +413,131 @@ describe("app store sessions", () => {
     await store.getState().moveSession("s2", "C:\\work\\two");
 
     expect(connection.movedTo).toBe("C:\\work\\two");
+  });
+
+  it("queues a message sent during a turn and sends it afterwards", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const first = store.getState().send("first");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+
+    await store.getState().send("second");
+
+    expect(store.getState().queued).toBe(1);
+    expect(store.getState().status).toBe("streaming");
+    expect(store.getState().notice).toBe("已加入队列，本轮结束后发送");
+    expect(
+      store
+        .getState()
+        .items.filter((item) => item.kind === "user")
+        .map((item) => (item.kind === "user" ? item.text : "")),
+    ).toEqual(["历史问题", "first"]);
+
+    connection.releasePendingPrompt();
+    await first;
+
+    await vi.waitFor(() => expect(connection.prompts).toBe(2));
+    expect(connection.lastPrompt).toEqual([{ type: "text", text: "second" }]);
+    expect(store.getState().queued).toBe(0);
+  });
+
+  it("waits for the running turn before exporting", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const first = store.getState().send("first");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+
+    const exporting = store.getState().exportSession("s2", "markdown");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(connection.exported).toHaveLength(0);
+
+    connection.releasePendingPrompt();
+    await first;
+    await expect(exporting).resolves.toBe("data");
+    expect(connection.exported).toEqual(["s2:markdown"]);
+  });
+
+  it("sends a queued message when returning after the turn ended", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const first = store.getState().send("first");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    await store.getState().send("queued later");
+    expect(store.getState().queued).toBe(1);
+
+    await store.getState().openSession("s1");
+    expect(store.getState().queued).toBe(0);
+    connection.releasePendingPrompt();
+    await first;
+    expect(connection.prompts).toBe(1);
+
+    await store.getState().openSession("s2");
+    await vi.waitFor(() => expect(connection.prompts).toBe(2));
+    expect(connection.lastPrompt).toEqual([
+      { type: "text", text: "queued later" },
+    ]);
+  });
+
+  it("drains a steer fallback immediately when the run already ended", async () => {
+    const connection = new FakeConnection();
+    connection.failSteer = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: "run-gone" } },
+    } as never);
+
+    await store.getState().steer("fallback text");
+
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    expect(connection.lastPrompt).toEqual([
+      { type: "text", text: "fallback text" },
+    ]);
+    expect(store.getState().queued).toBe(0);
+  });
+
+  it("steers the active run with its run id", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const first = store.getState().send("first");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: "run-1" } },
+    } as never);
+
+    await store.getState().steer("insert this");
+
+    expect(connection.steered).toEqual([
+      {
+        sessionId: "s2",
+        prompt: [{ type: "text", text: "insert this" }],
+        expectedRunId: "run-1",
+      },
+    ]);
+    expect(store.getState().notice).toBe("已插话，将在下一步生效");
+    expect(store.getState().queued).toBe(0);
+
+    connection.releasePendingPrompt();
+    await first;
   });
 
   it("reports when the reply hit the output limit", async () => {
@@ -516,6 +871,34 @@ describe("app store reconnection", () => {
     expect(second.loads).toBe(1);
     expect(store.getState().currentId).toBe("s2");
     expect(store.getState().items).toHaveLength(2);
+    vi.useRealTimers();
+  });
+
+  it("sends a message queued before the connection dropped", async () => {
+    vi.useFakeTimers();
+    const first = new FakeConnection();
+    first.holdNext = true;
+    const second = new FakeConnection();
+    const store = makeReconnectStore(first, second);
+
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const firstSend = store.getState().send("first");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.prompts).toBe(1);
+    await store.getState().send("queued before drop");
+    expect(store.getState().queued).toBe(1);
+
+    first.emitClosed();
+    await vi.advanceTimersByTimeAsync(1100);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(second.prompts).toBe(1);
+    expect(second.lastPrompt).toEqual([
+      { type: "text", text: "queued before drop" },
+    ]);
+    await firstSend;
     vi.useRealTimers();
   });
 

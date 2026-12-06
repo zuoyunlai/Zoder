@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 const DETAIL_LIMIT: usize = 160;
 
@@ -79,8 +79,28 @@ fn collect_plugin_names(value: &Value, key: &str, out: &mut std::collections::Ha
     }
 }
 
+fn collect_plugin_values(value: &Value, key: &str, out: &mut HashMap<String, bool>) {
+    match value.get(key) {
+        Some(Value::Object(map)) => {
+            for (name, enabled) in map {
+                if let Some(enabled) = enabled.as_bool() {
+                    out.insert(name.clone(), enabled);
+                }
+            }
+        }
+        Some(Value::Array(items)) => {
+            for item in items {
+                if let Some(name) = item.as_str() {
+                    out.insert(name.to_string(), true);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 fn enabled_plugin_keys(workspace: &str, home: &Path) -> Vec<String> {
-    let mut enabled = std::collections::HashSet::new();
+    let mut values = HashMap::new();
     let mut disabled = std::collections::HashSet::new();
     let root = Path::new(workspace);
     let paths = [
@@ -95,11 +115,14 @@ fn enabled_plugin_keys(workspace: &str, home: &Path) -> Vec<String> {
         let Ok(value) = serde_json::from_str::<Value>(&text) else {
             continue;
         };
-        collect_plugin_names(&value, "enabledPlugins", &mut enabled);
+        collect_plugin_values(&value, "enabledPlugins", &mut values);
         collect_plugin_names(&value, "disabledPlugins", &mut disabled);
     }
-    enabled.retain(|name| !disabled.contains(name));
-    let mut keys: Vec<String> = enabled.into_iter().collect();
+    let mut keys: Vec<String> = values
+        .into_iter()
+        .filter(|(name, enabled)| *enabled && !disabled.contains(name))
+        .map(|(name, _)| name)
+        .collect();
     keys.sort();
     keys
 }
@@ -126,12 +149,28 @@ fn newest_child(dir: &Path) -> Option<PathBuf> {
     best.map(|(_, path)| path)
 }
 
-fn cached_plugin_root(home: &Path, key: &str) -> Option<PathBuf> {
+fn valid_plugin_key_part(part: &str) -> bool {
+    if part.is_empty() {
+        return false;
+    }
+    let mut components = Path::new(part).components();
+    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
+}
+
+fn plugin_key_parts(key: &str) -> Option<(&str, &str)> {
     let (name, marketplace) = key.split_once('@').unwrap_or((key, ""));
-    if name.is_empty() {
+    if !valid_plugin_key_part(name)
+        || (!marketplace.is_empty() && !valid_plugin_key_part(marketplace))
+    {
         return None;
     }
+    Some((name, marketplace))
+}
+
+fn cached_plugin_root(home: &Path, key: &str) -> Option<PathBuf> {
+    let (name, marketplace) = plugin_key_parts(key)?;
     let cache = home.join(".claude").join("plugins").join("cache");
+    let cache = cache.canonicalize().ok()?;
     let mut candidates = Vec::new();
     if !marketplace.is_empty() {
         candidates.push(cache.join(marketplace).join(name));
@@ -142,11 +181,19 @@ fn cached_plugin_root(home: &Path, key: &str) -> Option<PathBuf> {
         }
     }
     for candidate in candidates {
-        if !candidate.is_dir() {
+        let Ok(candidate) = candidate.canonicalize() else {
+            continue;
+        };
+        if !candidate.is_dir() || !candidate.starts_with(&cache) {
             continue;
         }
         if let Some(version) = newest_child(&candidate) {
-            return Some(version);
+            if let Ok(version) = version.canonicalize() {
+                if version.starts_with(&cache) {
+                    return Some(version);
+                }
+            }
+            continue;
         }
         return Some(candidate);
     }
@@ -187,6 +234,9 @@ fn plugin_hook_paths(workspace: &str, home: &Path) -> Vec<(String, PathBuf)> {
     let installed = installed_plugin_paths(home);
     let mut paths = Vec::new();
     for key in enabled {
+        if plugin_key_parts(&key).is_none() {
+            continue;
+        }
         let root = installed
             .get(&key)
             .cloned()
@@ -441,6 +491,91 @@ mod tests {
                 && hook.kind == "command"
                 && hook.detail == "echo plugin"
         }));
+
+        fs::remove_dir_all(workspace).ok();
+        fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn project_false_overrides_a_user_enabled_plugin() {
+        let workspace = temp_workspace();
+        let home = std::env::temp_dir().join(format!(
+            "zoder-hooks-false-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let plugin = home.join("demo-plugin");
+        fs::create_dir_all(plugin.join("hooks")).unwrap();
+        fs::write(
+            plugin.join("hooks/hooks.json"),
+            serde_json::json!({
+                "hooks": {
+                    "SessionStart": [{
+                        "hooks": [{"type": "command", "command": "echo start"}]
+                    }]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::create_dir_all(home.join(".claude/plugins")).unwrap();
+        fs::write(
+            home.join(".claude/settings.json"),
+            serde_json::json!({"enabledPlugins": {"demo@market": true}}).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            home.join(".claude/plugins/installed_plugins.json"),
+            serde_json::json!({
+                "version": 2,
+                "plugins": {
+                    "demo@market": [{
+                        "scope": "user",
+                        "installPath": plugin.to_string_lossy(),
+                        "version": "1.0.0",
+                        "lastUpdated": "2026-12-01T00:00:00Z"
+                    }]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            workspace.join(".claude/settings.local.json"),
+            serde_json::json!({"enabledPlugins": {"demo@market": false}}).to_string(),
+        )
+        .unwrap();
+
+        let listed = collect_hooks_with(workspace.to_string_lossy().as_ref(), Some(&home));
+        assert!(!listed.iter().any(|hook| hook.source == "插件 demo"));
+
+        fs::remove_dir_all(workspace).ok();
+        fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn ignores_plugin_keys_that_escape_the_cache() {
+        let workspace = temp_workspace();
+        let home = std::env::temp_dir().join(format!(
+            "zoder-hooks-unsafe-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(home.join(".claude/plugins/cache")).unwrap();
+        fs::write(home.join(".claude/settings.json"), "{}").unwrap();
+        fs::write(
+            workspace.join(".claude/settings.local.json"),
+            serde_json::json!({"enabledPlugins": {"../../outside@market": true}}).to_string(),
+        )
+        .unwrap();
+
+        assert!(collect_hooks_with(workspace.to_string_lossy().as_ref(), Some(&home)).is_empty());
 
         fs::remove_dir_all(workspace).ok();
         fs::remove_dir_all(home).ok();

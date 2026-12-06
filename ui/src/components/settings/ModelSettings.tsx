@@ -6,10 +6,13 @@ import { useT } from "../../i18n";
 interface ModelEntry {
   name: string;
   context_limit?: number | null;
+  original_name?: string | null;
+  thinking_preservation_format?: string | null;
 }
 
 interface ProviderSummary {
   id: string;
+  file: string;
   displayName: string;
   baseUrl: string;
   apiKeyEnv: string;
@@ -21,11 +24,14 @@ interface ProviderSummary {
   maxRetries?: number | null;
   initialRetryIntervalMs?: number | null;
   maxRetryIntervalMs?: number | null;
+  preservesThinking?: boolean | null;
 }
 
 interface DraftModel {
   name: string;
   contextLimit: string;
+  originalName: string;
+  thinkingFormat: string;
 }
 
 interface Draft {
@@ -38,6 +44,7 @@ interface Draft {
   retries: string;
   initialInterval: string;
   maxInterval: string;
+  preservesThinking: boolean;
 }
 
 function emptyDraft(): Draft {
@@ -46,11 +53,12 @@ function emptyDraft(): Draft {
     displayName: "",
     baseUrl: "https://",
     apiKeyEnv: "",
-    models: [{ name: "", contextLimit: "" }],
+    models: [{ name: "", contextLimit: "", originalName: "", thinkingFormat: "" }],
     timeout: "600",
     retries: "3",
     initialInterval: "1000",
     maxInterval: "30000",
+    preservesThinking: true,
   };
 }
 
@@ -65,6 +73,8 @@ function draftFrom(provider: ProviderSummary): Draft {
       contextLimit: model.context_limit
         ? String(model.context_limit)
         : "",
+      originalName: model.name,
+      thinkingFormat: model.thinking_preservation_format ?? "",
     })),
     timeout: provider.timeoutSeconds ? String(provider.timeoutSeconds) : "",
     retries: provider.maxRetries ? String(provider.maxRetries) : "",
@@ -74,6 +84,7 @@ function draftFrom(provider: ProviderSummary): Draft {
     maxInterval: provider.maxRetryIntervalMs
       ? String(provider.maxRetryIntervalMs)
       : "",
+    preservesThinking: provider.preservesThinking ?? false,
   };
 }
 
@@ -85,6 +96,7 @@ export function ModelSettings() {
   const [message, setMessage] = useState<string | null>(null);
   const [editing, setEditing] = useState<{
     originalId: string | null;
+    file: string | null;
     draft: Draft;
     hasKey: boolean;
   } | null>(null);
@@ -121,6 +133,7 @@ export function ModelSettings() {
   function startEdit(provider: ProviderSummary) {
     setEditing({
       originalId: provider.id,
+      file: provider.file,
       draft: draftFrom(provider),
       hasKey: provider.hasKey,
     });
@@ -130,7 +143,7 @@ export function ModelSettings() {
   }
 
   function startNew() {
-    setEditing({ originalId: null, draft: emptyDraft(), hasKey: false });
+    setEditing({ originalId: null, file: null, draft: emptyDraft(), hasKey: false });
     setKeyInput("");
     setError(null);
     setMessage(null);
@@ -212,7 +225,10 @@ export function ModelSettings() {
             context_limit: model.contextLimit.trim()
               ? Number(model.contextLimit)
               : null,
+            original_name: model.originalName || null,
+            thinking_preservation_format: model.thinkingFormat,
           })),
+          originalFile: editing.file,
           timeoutSeconds: editing.draft.timeout.trim()
             ? Number(editing.draft.timeout)
             : null,
@@ -225,6 +241,7 @@ export function ModelSettings() {
           maxRetryIntervalMs: editing.draft.maxInterval.trim()
             ? Number(editing.draft.maxInterval)
             : null,
+          preservesThinking: editing.draft.preservesThinking,
         },
       });
       const key = keyInput.trim();
@@ -232,6 +249,7 @@ export function ModelSettings() {
         await invoke("set_model_provider_key", {
           id: editing.draft.id.trim(),
           key,
+          file: editing.file,
         });
       }
       setEditing(null);
@@ -251,7 +269,10 @@ export function ModelSettings() {
     if (!editing?.originalId) return;
     if (!window.confirm(t("清除该供应商的 API 密钥？"))) return;
     try {
-      await invoke("clear_model_provider_key", { id: editing.originalId });
+      await invoke("clear_model_provider_key", {
+        id: editing.originalId,
+        file: editing.file,
+      });
       setEditing((previous) =>
         previous ? { ...previous, hasKey: false } : previous,
       );
@@ -266,7 +287,10 @@ export function ModelSettings() {
 
   async function remove(provider: ProviderSummary) {    if (!window.confirm(t("删除模型供应商“{name}”？", { name: provider.displayName }))) return;
     try {
-      await invoke("delete_model_provider", { id: provider.id });
+      await invoke("delete_model_provider", {
+        id: provider.id,
+        file: provider.file,
+      });
       await load();
       setMessage(t("已删除，重启应用后生效"));
     } catch (deleteError) {
@@ -418,6 +442,23 @@ export function ModelSettings() {
           </div>
         </div>
 
+        <label className="flex items-start gap-2 rounded-md border border-border p-3 text-sm">
+          <input
+            type="checkbox"
+            checked={draft.preservesThinking}
+            onChange={(event) =>
+              updateDraft({ preservesThinking: event.target.checked })
+            }
+            className="mt-0.5"
+          />
+          <span>
+            <span className="font-medium">{t("保留思考内容")}</span>
+            <span className="block text-xs text-muted-foreground">
+              {t("在后续回合把模型的思考内容回放给供应商；部分模型需要关闭或改用正文格式。")}
+            </span>
+          </span>
+        </label>
+
         <div>
           <p className="text-sm font-medium">{t("模型目录")}</p>
           <div className="mt-2 space-y-2">
@@ -442,6 +483,21 @@ export function ModelSettings() {
                   inputMode="numeric"
                   className="w-40 rounded-md border border-input bg-background p-2 text-sm"
                 />
+                <select
+                  aria-label={t("思考回放格式 {index}", { index: index + 1 })}
+                  value={model.thinkingFormat}
+                  onChange={(event) =>
+                    updateModel(index, { thinkingFormat: event.target.value })
+                  }
+                  className="w-44 rounded-md border border-input bg-background p-2 text-sm"
+                >
+                  <option value="">{t("默认思考回放")}</option>
+                  <option value="reasoning_content">
+                    reasoning_content
+                  </option>
+                  <option value="content_prepend">content_prepend</option>
+                  <option value="content_xml">content_xml</option>
+                </select>
                 <button
                   type="button"
                   aria-label={t("删除模型 {index}", { index: index + 1 })}
@@ -464,7 +520,12 @@ export function ModelSettings() {
                           ...previous.draft,
                           models: [
                             ...previous.draft.models,
-                            { name: "", contextLimit: "" },
+                            {
+                              name: "",
+                              contextLimit: "",
+                              originalName: "",
+                              thinkingFormat: "",
+                            },
                           ],
                         },
                       }
@@ -527,7 +588,7 @@ export function ModelSettings() {
         <div className="space-y-2">
           {providers.map((provider) => (
             <div
-              key={provider.id}
+              key={provider.file}
               className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2.5"
             >
               <span className="flex min-w-0 items-center gap-2">

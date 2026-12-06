@@ -127,6 +127,8 @@ turn/end
 
 成本：中等；风险：steer 是 unstable 前缀，`expectedRunId` 有竞态，outbox 要跨重连保留。
 
+**2026-12-06 已实现**：store 按会话保存 followup 队列，流式期间 Enter 入队并在当前 `prompt` 返回后自动续发；Composer 增加「插话」按钮，通过 `session_info_update` 的 `activeRunId` 调用 `_goose/unstable/session/steer`，失败时回退为排队；`queuedSteer` 与 `UserMessageChunk.messageId` 用于把插话拆成独立用户消息，避免拼接到上一条提示。取消会清空当前会话队列；`inject` 与跨重连的队列持久化仍未实现。
+
 ### 3.2 取消 = 原因 + 部分结果落盘
 
 **证据**：`src/types/session.rs:14-27, 82-90`；`src/core/loop_driver.rs:196-217, 224-247, 249-275, 292-299`；`src/types/agent.rs:43-51`；`src/session/persistence.rs:117-140`。
@@ -296,6 +298,20 @@ turn/end
 3. **工具 outcome `_meta`**（P1）：goose 侧在 ToolCallUpdate 中写入错误码，UI 保留 `_meta`；先让 ToolCallCard 停止字符串嗅探。
 4. **post-execute 脱敏**（P2）：扩展 `ExtensionManager::sanitize_result`，对 shell/MCP 文本输出替换已配置的密钥值，并附加执行元数据。
 5. **reconcile**（P2）：加载/重连时补 interrupted 标记；与客户端 journal 解耦，先做内存版。
+
+### 5.4 2026-12-06 追加落地
+
+1. **双通道输入**：按会话的 followup 队列 + Composer「插话」按钮；插话按 `queuedSteer`/`messageId` 拆成独立用户消息；stop 时清空当前会话队列。
+2. **when_idle 轻量版**：store 提供按会话的 `awaitIdle`；导出前最多等 15s，删除/归档运行中的会话先 `cancel` 再最多等 5s。
+3. **加载/重连 reconcile**：`openSession` 与重连 `session/load` 后，若最后一条是用户消息或未完成的工具调用，追加“上一轮回复在完成前中断”标记。
+4. **供应商模型字段保留**：`provider_models.rs` 保存时按模型名合并，不再整体替换 `models`，保留 `preserves_thinking`、`thinking_preservation_format` 等手工字段；同时移除已删除的模型。
+5. **并发与状态修复**：新建/切换/删除会话不再继承上一会话的 `streaming`；同一会话并发 `openSession` 去重，切走后重选会重新加载；旧会话的加载结果不再覆盖当前会话的 modes/configOptions；发送等待连接期间切换会话，消息留在原会话队列；同工作区切换会话不再重置工作区；切换工作区前取消仍在运行的会话。
+6. **配置与插件安全**：供应商按来源文件更新，禁止用预设内部名新建；模型重命名携带 `original_name` 以保留隐藏字段；损坏的供应商文件可在新建时修复，写入改为临时文件重命名，密钥按来源文件定位；Claude 插件 `enabledPlugins:false` 按优先级覆盖，插件规则缓存按用户设置、解析根路径与插件 hooks 内容失效，拒绝逃出插件缓存目录的插件键，并避免把 `\\?\` 路径写入插件环境变量（goose 补丁 0032）。
+7. **队列收尾**：插话失败回退到队列后立即尝试续发；归档/删除会清空目标会话队列；导出只等待运行中的回合，超时导出会提示内容可能不完整；中断/带错回合不会让导出空等 15 秒。
+8. **思考保留策略**：供应商编辑器暴露 `preserves_thinking` 与每模型 `thinking_preservation_format`（reasoning_content / content_prepend / content_xml），按模型名合并保存并校验取值；文件缺省时按 engine 计算有效默认值（OpenAI 为 true），避免编辑后被静默写成 false。供应商写入使用临时文件 + rename，失败时回退 copy（兼容 Windows 重定向/EFS 目录）。
+9. **工具输出脱敏**：goose 补丁 0034 在 `ExtensionManager::sanitize_result` 中收集敏感环境变量值（`API_KEY` / `*_KEY` / `TOKEN` / `SECRET` / `PASSWORD`，长度 ≥ 12），把工具文本中的完整匹配替换为 `[redacted]`，在结果进入会话前生效。
+
+仍未实现：跨重连持久化队列、工具 outcome `_meta`、`sanitize_result` 脱敏、完整客户端 journal。
 
 ---
 

@@ -106,6 +106,21 @@ const EN: Record<string, string> = {
   "读取文件失败": "Could not read the file",
   "停止": "Stop",
   "发送": "Send",
+  "插话": "Steer",
+  "已加入队列，本轮结束后发送": "Queued; sent when this turn ends",
+  "已排队 {count} 条，本轮结束后发送":
+    "{count} queued; sent when this turn ends",
+  "输入消息，本轮结束后发送": "Type a message; it is sent when this turn ends",
+  "已插话，将在下一步生效": "Steered; applies from the next step",
+  "上一轮回复在完成前中断": "The previous reply was interrupted before it finished",
+  "工作区已切换，消息未发送": "Workspace changed; the message was not sent",
+  "导出时回复仍在生成，内容可能不完整":
+    "A reply is still running; the export may be incomplete",
+  "保留思考内容": "Preserve thinking",
+  "在后续回合把模型的思考内容回放给供应商；部分模型需要关闭或改用正文格式。":
+    "Replay the model's thinking to the provider on later turns; some models need this off or an inline format.",
+  "思考回放格式 {index}": "Thinking replay format {index}",
+  "默认思考回放": "Default thinking replay",
 
   "正在连接…": "Connecting...",
   "重连": "Reconnect",
