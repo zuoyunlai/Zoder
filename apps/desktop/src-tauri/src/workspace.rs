@@ -270,6 +270,21 @@ fn resolve_for_write(root: &Path, relative: &str) -> io::Result<PathBuf> {
     Ok(target)
 }
 
+fn recheck_parent(root: &Path, target: &Path) -> io::Result<()> {
+    let root = root.canonicalize()?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "路径必须位于工作区内"))?
+        .canonicalize()?;
+    if !parent.starts_with(&root) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "路径必须位于工作区内",
+        ));
+    }
+    Ok(())
+}
+
 fn search_files(root: &Path, query: &str) -> io::Result<Vec<String>> {
     let root = root.canonicalize()?;
     if !root.is_dir() {
@@ -426,6 +441,7 @@ fn write_text_file(root: &Path, relative: &str, content: &str) -> io::Result<()>
             "内容超过 8 MB",
         ));
     }
+    recheck_parent(root, &path)?;
     std::fs::write(path, content)
 }
 
@@ -434,6 +450,7 @@ fn create_entry(root: &Path, relative: &str, is_dir: bool) -> io::Result<PathBuf
     if path.exists() {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, "目标已存在"));
     }
+    recheck_parent(root, &path)?;
     if is_dir {
         std::fs::create_dir(&path)?;
     } else {
@@ -454,6 +471,7 @@ fn rename_entry(root: &Path, from: &str, to: &str) -> io::Result<PathBuf> {
     }
     let source = resolve_within(root, from)?;
     let target = resolve_for_write(root, to)?;
+    recheck_parent(root, &target)?;
     if target.exists() {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, "目标已存在"));
     }
@@ -469,6 +487,7 @@ fn delete_entry(root: &Path, relative: &str) -> io::Result<()> {
         ));
     }
     let target = resolve_within(root, relative)?;
+    recheck_parent(root, &target)?;
     if std::fs::symlink_metadata(&target)?.is_dir() {
         std::fs::remove_dir_all(target)
     } else {

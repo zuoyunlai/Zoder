@@ -1,5 +1,26 @@
 use tauri::Manager;
 
+fn clean_text(value: &str, limit: usize) -> String {
+    value
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(limit)
+        .collect()
+}
+
+fn notification_title(value: &str) -> String {
+    let title = clean_text(value, 64);
+    if title.trim().is_empty() {
+        "Zoder".to_string()
+    } else {
+        title
+    }
+}
+
+fn notification_body(value: &str) -> String {
+    clean_text(value, 256)
+}
+
 #[tauri::command]
 pub fn notify_turn_done(
     app: tauri::AppHandle,
@@ -10,8 +31,8 @@ pub fn notify_turn_done(
     let shown = app
         .notification()
         .builder()
-        .title(title)
-        .body(body)
+        .title(notification_title(&title))
+        .body(notification_body(&body))
         .show()
         .map_err(|error| error.to_string());
 
@@ -26,6 +47,19 @@ pub fn notify_turn_done(
 #[tauri::command]
 pub fn set_window_title(app: tauri::AppHandle, title: String) {
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.set_title(&title);
+        let _ = window.set_title(&clean_text(&title, 128));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caps_and_strips_control_characters() {
+        assert_eq!(notification_title("  "), "Zoder");
+        assert_eq!(notification_body("ok\u{7}"), "ok");
+        assert_eq!(notification_body(&"x".repeat(300)).chars().count(), 256);
+        assert_eq!(notification_title(&"t".repeat(100)).chars().count(), 64);
     }
 }

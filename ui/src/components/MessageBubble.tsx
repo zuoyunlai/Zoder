@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Check, Copy, FileText, Quote, RotateCcw } from "lucide-react";
 import type { TranscriptItem } from "../acp/transcript";
 import { useT } from "../i18n";
@@ -41,7 +41,7 @@ function CopyButton({ text, dark }: { text: string; dark?: boolean }) {
   );
 }
 
-export function MessageBubble({
+function MessageBubbleComponent({
   item,
   showThinking = false,
   onRegenerate,
@@ -182,3 +182,5 @@ export function MessageBubble({
     </div>
   );
 }
+
+export const MessageBubble = memo(MessageBubbleComponent);

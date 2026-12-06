@@ -12,6 +12,7 @@ export function createWebSocketStream(socket: AcpSocket): Stream {
   const readable = new ReadableStream({
     start(controller) {
       socket.addEventListener("message", (event) => {
+        if (closed) return;
         if (typeof event.data !== "string") {
           controller.error(new Error("invalid ACP frame"));
           return;

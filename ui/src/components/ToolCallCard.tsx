@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import type { DiffFile, ToolOutcome } from "../acp/transcript";
 import { useT } from "../i18n";
@@ -19,6 +19,7 @@ const OUTCOME_LABEL: Record<string, string> = {
   unhandled_tool: "未执行",
   tool_error: "执行失败",
   cancelled: "已取消",
+  approval_expired: "审批已过期",
 };
 
 export interface ToolCallCardProps {
@@ -34,7 +35,7 @@ export interface ToolCallCardProps {
 
 const AUTO_DENIED_MARKER = "Command policy requires approval";
 
-export function ToolCallCard({
+function ToolCallCardComponent({
   itemId,
   defaultOpen = false,
   title,
@@ -134,3 +135,5 @@ export function ToolCallCard({
     </details>
   );
 }
+
+export const ToolCallCard = memo(ToolCallCardComponent);

@@ -19,6 +19,7 @@ import {
   type PromptAttachment,
 } from "../attachments";
 import { resolveBootstrap, type Bootstrap } from "../bootstrap";
+import { loadQueued, saveQueued } from "../queued";
 import { getDefaultMode } from "../preferences";
 import { errorMessage } from "../errors";
 import { loadMcpServers, toAcpMcpServers } from "../mcp";
@@ -134,6 +135,14 @@ type SetState = (
 ) => void;
 type GetState = () => AppState;
 
+function uniqueId(prefix: string): string {
+  const cryptoApi = globalThis.crypto;
+  if (cryptoApi && typeof cryptoApi.randomUUID === "function") {
+    return `${prefix}-${cryptoApi.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
 function formatDetails(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
   try {
@@ -242,14 +251,51 @@ function createState(
   let reconnectInterrupted = false;
   const activeRunBySession = new Map<string, string>();
   const pendingSteerMessages = new Set<string>();
-  const queuedBySession = new Map<
-    string,
-    Array<{ text: string; attachments: PromptAttachment[] }>
-  >();
+  const queuedBySession = loadQueued();
+
+  function syncQueued() {
+    const id = get().currentId;
+    set({ queued: id ? (queuedBySession.get(id)?.length ?? 0) : 0 });
+    saveQueued(queuedBySession);
+  }
   const idleWaiters = new Map<string, Set<() => void>>();
   const loadingSessions = new Map<string, Promise<void>>();
   const resumedLoads = new Set<string>();
   const runningSessions = new Set<string>();
+  const lastActivityBySession = new Map<string, number>();
+  const PROMPT_INACTIVITY_MS = 10 * 60 * 1000;
+  const PROMPT_WATCHDOG_INTERVAL_MS = 30 * 1000;
+
+  async function promptWithWatchdog(
+    conn: AcpConnection,
+    sessionId: string,
+    content: Parameters<AcpConnection["prompt"]>[1],
+  ) {
+    let rejectInactivity!: (error: Error) => void;
+    const inactivity = new Promise<never>((_, reject) => {
+      rejectInactivity = reject;
+    });
+    const startedAt = Date.now();
+    lastActivityBySession.set(sessionId, startedAt);
+    const watchdog = setInterval(() => {
+      const last = lastActivityBySession.get(sessionId) ?? startedAt;
+      if (Date.now() - last < PROMPT_INACTIVITY_MS) return;
+      clearInterval(watchdog);
+      void conn.cancel(sessionId).catch(() => {});
+      rejectInactivity(
+        new Error("后端超过 10 分钟没有响应，已请求停止"),
+      );
+    }, PROMPT_WATCHDOG_INTERVAL_MS);
+    try {
+      return await Promise.race([
+        conn.prompt(sessionId, content),
+        closedSignal ?? Promise.resolve(),
+        inactivity,
+      ]);
+    } finally {
+      clearInterval(watchdog);
+    }
+  }
 
   function syncRunning() {
     const running = [...runningSessions].sort();
@@ -300,7 +346,11 @@ function createState(
 
   async function quiesceSession(sessionId: string) {
     queuedBySession.delete(sessionId);
-    if (get().currentId === sessionId) syncQueued();
+    if (get().currentId === sessionId) {
+      syncQueued();
+    } else {
+      saveQueued(queuedBySession);
+    }
     const running =
       activeRunBySession.get(sessionId) ||
       (get().currentId === sessionId && get().status === "streaming");
@@ -319,11 +369,6 @@ function createState(
       notifyIdle(sessionId);
     }
     await awaitIdle(sessionId, 5000);
-  }
-
-  function syncQueued() {
-    const id = get().currentId;
-    set({ queued: id ? (queuedBySession.get(id)?.length ?? 0) : 0 });
   }
 
   function enqueueMessage(
@@ -508,6 +553,15 @@ function createState(
         closedSignal = closed;
 
         conn.onSessionUpdate((notification: SessionNotification) => {
+          if (
+            !notification ||
+            typeof notification.sessionId !== "string" ||
+            !notification.update ||
+            typeof notification.update !== "object"
+          ) {
+            return;
+          }
+          lastActivityBySession.set(notification.sessionId, Date.now());
           if (notification.update.sessionUpdate === "session_info_update") {
             const goose = (
               notification.update._meta as
@@ -600,7 +654,7 @@ function createState(
                 ...state.items,
                 {
                   kind: "error",
-                  id: `error-${Date.now()}`,
+                  id: uniqueId("error"),
                   text: "连接已断开，正在重连…",
                 },
               ],
@@ -613,8 +667,14 @@ function createState(
           }
         });
         conn.onPermissionRequest((request) => {
-          const target = (request as RequestPermissionRequest).sessionId;
-          if (target !== get().currentId) {
+          const candidate = request as RequestPermissionRequest;
+          const target = candidate?.sessionId;
+          if (
+            typeof target !== "string" ||
+            !Array.isArray(candidate?.options) ||
+            candidate.options.length === 0 ||
+            target !== get().currentId
+          ) {
             return Promise.resolve({
               outcome: { outcome: "cancelled" },
             } as RequestPermissionResponse);
@@ -683,7 +743,7 @@ function createState(
           ...state.items,
           {
             kind: "user",
-            id: `user-${Date.now()}`,
+            id: uniqueId("user"),
             text,
             attachments:
               attachments.length > 0
@@ -701,10 +761,11 @@ function createState(
       runningSessions.add(sessionId);
       syncRunning();
 
-      const response = await Promise.race([
-        conn.prompt(sessionId, promptContent(text, attachments)),
-        closedSignal ?? Promise.resolve(),
-      ]);
+      const response = await promptWithWatchdog(
+        conn,
+        sessionId,
+        promptContent(text, attachments),
+      );
       await loadSessions(conn);
       activeRunBySession.delete(sessionId);
       if (get().currentId === sessionId) {
@@ -883,6 +944,7 @@ function createState(
           activeRunBySession.delete(id);
           runningSessions.delete(id);
           syncRunning();
+          saveQueued(queuedBySession);
           set({
             currentId: null,
             items: [],
@@ -912,6 +974,7 @@ function createState(
           activeRunBySession.delete(id);
           runningSessions.delete(id);
           syncRunning();
+          saveQueued(queuedBySession);
           set({
             currentId: null,
             items: [],
@@ -1350,6 +1413,7 @@ function createState(
         }
       }
       queuedBySession.clear();
+      saveQueued(queuedBySession);
       activeRunBySession.clear();
       pendingSteerMessages.clear();
       runningSessions.clear();
@@ -1457,10 +1521,11 @@ function createState(
           notice: null,
           permission: null,
         });
-        const response = await Promise.race([
-          conn.prompt(sessionId, promptContent(text, attachments)),
-          closedSignal ?? Promise.resolve(),
-        ]);
+        const response = await promptWithWatchdog(
+          conn,
+          sessionId,
+          promptContent(text, attachments),
+        );
         if (get().currentId === sessionId) {
           if (get().status === "streaming") {
             await loadSessions(conn);
@@ -1497,9 +1562,15 @@ function createState(
 
     answerPermission(optionId: string) {
       const first = pendingPermissions.shift();
-      first?.resolve({
-        outcome: { outcome: "selected", optionId },
-      });
+      if (!first) return;
+      const selected = first.request.options.some(
+        (option) => option.optionId === optionId,
+      );
+      first.resolve(
+        selected
+          ? { outcome: { outcome: "selected", optionId } }
+          : { outcome: { outcome: "cancelled" } },
+      );
       syncPermissionState();
     },
 

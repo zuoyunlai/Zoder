@@ -6,6 +6,7 @@ use tauri::Emitter;
 #[derive(Default)]
 pub struct WatchState {
     stop: Mutex<Option<Arc<AtomicBool>>>,
+    handle: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl WatchState {
@@ -13,6 +14,13 @@ impl WatchState {
         if let Ok(mut guard) = self.stop.lock() {
             if let Some(flag) = guard.take() {
                 flag.store(true, Ordering::Relaxed);
+            }
+        }
+        if let Ok(mut guard) = self.handle.lock() {
+            if let Some(handle) = guard.take() {
+                std::thread::spawn(move || {
+                    let _ = handle.join();
+                });
             }
         }
     }
@@ -41,11 +49,14 @@ pub fn watch_workspace(
         return Err("工作区不是目录".into());
     }
     state.stop_current();
-    let (flag, _handle) = watch(root, move || {
+    let (flag, handle) = watch(root, move || {
         let _ = app.emit("workspace-changed", ());
     });
     if let Ok(mut guard) = state.stop.lock() {
         *guard = Some(flag);
+    }
+    if let Ok(mut guard) = state.handle.lock() {
+        *guard = Some(handle);
     }
     Ok(())
 }
@@ -264,7 +275,7 @@ fn run_watch(root: PathBuf, stop: Arc<AtomicBool>, on_change: impl Fn() + Send +
             continue;
         }
 
-        std::thread::sleep(std::time::Duration::from_millis(150));
+        std::thread::sleep(std::time::Duration::from_millis(400));
         if stop.load(Ordering::Relaxed) {
             break;
         }

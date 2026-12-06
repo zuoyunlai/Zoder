@@ -23,6 +23,10 @@ describe("turnDiffs", () => {
     expect(turnDiffs([{ kind: "user", id: "u", text: "hi" }])).toEqual([]);
   });
 
+  it("does not treat replayed history as the current turn", () => {
+    expect(turnDiffs([tool("t1", "src/a.ts", "a", "b")])).toEqual([]);
+  });
+
   it("merges diffs of the same file within a turn", () => {
     const items: TranscriptItem[] = [
       { kind: "user", id: "u", text: "改两处" },

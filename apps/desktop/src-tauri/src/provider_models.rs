@@ -329,19 +329,7 @@ fn stored_provider_path(directory: &Path, file: &str) -> Result<PathBuf, String>
 }
 
 fn write_provider_file(path: &Path, contents: &str) -> Result<(), String> {
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("provider.json");
-    let temp = path.with_file_name(format!("{file_name}.{}.tmp", std::process::id()));
-    std::fs::write(&temp, contents).map_err(|error| error.to_string())?;
-    if let Err(rename_error) = std::fs::rename(&temp, path) {
-        std::fs::copy(&temp, path).map_err(|copy_error| {
-            format!("{rename_error}; copy fallback failed: {copy_error}")
-        })?;
-        let _ = std::fs::remove_file(&temp);
-    }
-    Ok(())
+    crate::fsutil::atomic_write(path, contents.as_bytes()).map_err(|error| error.to_string())
 }
 
 fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {

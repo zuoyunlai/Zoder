@@ -54,6 +54,20 @@ describe("MarkdownMessage", () => {
 
     expect(document.querySelector("img")).toBeNull();
   });
+
+  it("keeps safe links and drops javascript urls", () => {
+    render(
+      <MarkdownMessage
+        text={"[docs](https://example.com) [bad](javascript:alert(1))"}
+      />,
+    );
+
+    const safe = screen.getByRole("link", { name: "docs" });
+    expect(safe).toHaveAttribute("href", "https://example.com");
+    expect(safe).toHaveAttribute("rel", "noreferrer noopener");
+    expect(screen.queryByRole("link", { name: "bad" })).toBeNull();
+    expect(screen.getByText("bad")).toBeInTheDocument();
+  });
 });
 
 describe("MessageBubble", () => {

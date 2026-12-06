@@ -3,5 +3,9 @@
   "identifier": "default",
   "description": "Default capability for the Zoder main window",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "window-state:default",
+    "notification:default"
+  ]
 }

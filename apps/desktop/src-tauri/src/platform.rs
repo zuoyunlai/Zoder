@@ -46,7 +46,11 @@ mod windows {
         let name = wide("Local\\Zoder.SingleInstance");
         let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
         if handle.is_null() {
-            return true;
+            show_error_dialog(
+                "Zoder 启动失败",
+                "无法创建单实例互斥体，已退出以避免多个实例同时操作后端。",
+            );
+            return false;
         }
         if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
             unsafe { CloseHandle(handle) };
@@ -93,22 +97,13 @@ mod windows {
     pub(super) fn image_matches(image: &str, expected: &Path) -> bool {
         if expected
             .parent()
-            .is_some_and(|parent| !parent.as_os_str().is_empty())
+            .is_none_or(|parent| parent.as_os_str().is_empty())
         {
-            // A recorded absolute path must match exactly; falling back to
-            // the file name could kill an unrelated recycled PID.
-            return image.eq_ignore_ascii_case(expected.to_string_lossy().as_ref());
+            // Without an absolute recorded path, a recycled PID running any
+            // executable with the same file name must not be terminated.
+            return false;
         }
-        let expected_name = expected
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default();
-        let image_name = Path::new(image)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default();
-        image_name.eq_ignore_ascii_case(expected_name)
-            || image_name.eq_ignore_ascii_case(&format!("{expected_name}.exe"))
+        image.eq_ignore_ascii_case(expected.to_string_lossy().as_ref())
     }
 
     fn kill_matching_process(pid: u32, expected: &Path) {
@@ -153,13 +148,7 @@ mod windows {
             fs::create_dir_all(parent)?;
         }
         let value = format!("{}\n{}\n", child.id(), expected.display());
-        let temporary = PathBuf::from(format!("{}.tmp", pid_file.display()));
-        fs::write(&temporary, &value)?;
-        let _ = fs::remove_file(pid_file);
-        if fs::rename(&temporary, pid_file).is_err() {
-            fs::write(pid_file, value)?;
-            let _ = fs::remove_file(&temporary);
-        }
+        crate::fsutil::atomic_write(pid_file, value.as_bytes())?;
         Ok(())
     }
 
@@ -234,13 +223,7 @@ mod fallback {
             fs::create_dir_all(parent)?;
         }
         let value = format!("{}\n{}\n", child.id(), expected.display());
-        let temporary = PathBuf::from(format!("{}.tmp", pid_file.display()));
-        fs::write(&temporary, &value)?;
-        let _ = fs::remove_file(pid_file);
-        if fs::rename(&temporary, pid_file).is_err() {
-            fs::write(pid_file, value)?;
-            let _ = fs::remove_file(&temporary);
-        }
+        crate::fsutil::atomic_write(pid_file, value.as_bytes())?;
         Ok(())
     }
 
@@ -286,7 +269,7 @@ mod tests {
             r"D:\Other\zoder-engine.exe",
             &expected
         ));
-        assert!(windows::image_matches(
+        assert!(!windows::image_matches(
             r"C:\Tools\goose.exe",
             Path::new("goose")
         ));

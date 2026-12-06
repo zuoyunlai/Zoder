@@ -137,6 +137,25 @@ pub fn read_engine_settings(state: State<'_, GooseState>) -> Result<EngineSettin
     })
 }
 
+fn update_setting_content(content: &str, key: &str, value: &str) -> String {
+    let newline = if content.contains("\r\n") { "\r\n" } else { "\n" };
+    let prefix = format!("{key}:");
+    let mut lines: Vec<String> = content
+        .lines()
+        .filter(|line| !line.starts_with(&prefix))
+        .map(str::to_string)
+        .collect();
+    let trimmed = value.trim();
+    if !trimmed.is_empty() {
+        lines.push(format!("{key}: {trimmed}"));
+    }
+    let mut output = lines.join(newline);
+    if !output.is_empty() && !output.ends_with(newline) {
+        output.push_str(newline);
+    }
+    output
+}
+
 #[tauri::command]
 pub fn save_engine_setting(
     state: State<'_, GooseState>,
@@ -147,26 +166,10 @@ pub fn save_engine_setting(
         return Err("不支持的设置项".to_string());
     }
     let path = config_path(&state);
-    let content = std::fs::read_to_string(&path).unwrap_or_default();
-    let prefix = format!("{key}:");
-    let trimmed = value.trim();
-    let mut lines: Vec<String> = content
-        .lines()
-        .filter(|line| !line.trim_start().starts_with(&prefix))
-        .map(str::to_string)
-        .collect();
-    if !trimmed.is_empty() {
-        lines.push(format!("{key}: {trimmed}"));
-    }
-    let mut output = lines.join("\n");
-    output.push('\n');
-    let temp = path.with_extension("yaml.tmp");
-    std::fs::write(&temp, output).map_err(|e| e.to_string())?;
-    if std::fs::rename(&temp, &path).is_err() {
-        std::fs::copy(&temp, &path).map_err(|e| e.to_string())?;
-        let _ = std::fs::remove_file(&temp);
-    }
-    Ok(())
+    let content = std::fs::read_to_string(&path)
+        .map_err(|error| format!("无法读取配置：{error}"))?;
+    let output = update_setting_content(&content, &key, &value);
+    crate::fsutil::atomic_write(&path, output.as_bytes()).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -224,5 +227,32 @@ pub fn set_typesafe_key(key: String) -> Result<(), String> {
         crate::secrets::clear_service_key(TYPESAFE_ACCOUNT)
     } else {
         crate::secrets::set_service_key(TYPESAFE_ACCOUNT, trimmed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn updates_only_top_level_keys_and_preserves_crlf() {
+        let content =
+            "OTHER: 1\r\nGOOSE_MAX_TURNS: 2\r\nNESTED:\r\n  GOOSE_MAX_TURNS: 3\r\n";
+        let output = update_setting_content(content, "GOOSE_MAX_TURNS", "5");
+
+        assert!(output.starts_with("OTHER: 1\r\n"));
+        assert!(output.contains("NESTED:\r\n  GOOSE_MAX_TURNS: 3\r\n"));
+        assert!(output.contains("GOOSE_MAX_TURNS: 5\r\n"));
+        assert_eq!(output.matches("\nGOOSE_MAX_TURNS:").count(), 1);
+    }
+
+    #[test]
+    fn removes_a_setting_without_touching_comments() {
+        let content = "# GOOSE_MAX_TURNS: default\nGOOSE_MAX_TURNS: 2\nOTHER: 1\n";
+        let output = update_setting_content(content, "GOOSE_MAX_TURNS", "");
+
+        assert!(output.contains("# GOOSE_MAX_TURNS: default"));
+        assert!(!output.contains("\nGOOSE_MAX_TURNS: 2"));
+        assert!(output.contains("OTHER: 1"));
     }
 }

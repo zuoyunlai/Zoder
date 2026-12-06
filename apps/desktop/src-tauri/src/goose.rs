@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -13,7 +13,7 @@ pub const GOOSE_MODEL: &str = "deepseek-chat";
 pub const SIDECAR_READY_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct GooseState {
-    pub port: u16,
+    pub port: std::sync::Arc<std::sync::atomic::AtomicU16>,
     pub token: String,
     pub cwd: String,
     pub home: PathBuf,
@@ -30,9 +30,26 @@ pub fn allocate_port() -> io::Result<u16> {
     Ok(listener.local_addr()?.port())
 }
 
+use rand::TryRngCore;
+
 pub fn generate_token() -> String {
-    let bytes: [u8; 32] = rand::random();
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng
+        .try_fill_bytes(&mut bytes)
+        .expect("OS RNG unavailable");
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn sweep_stale_temps(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name.to_string_lossy().ends_with(".tmp") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 pub fn prepare_goose_home(root: &Path) -> io::Result<PathBuf> {
@@ -40,10 +57,12 @@ pub fn prepare_goose_home(root: &Path) -> io::Result<PathBuf> {
     let config_dir = home.join("Block").join("goose").join("config");
     let providers_dir = config_dir.join("custom_providers");
     std::fs::create_dir_all(&providers_dir)?;
+    sweep_stale_temps(&config_dir);
+    sweep_stale_temps(&providers_dir);
 
     let config_path = config_dir.join("config.yaml");
     if !config_path.exists() {
-        std::fs::write(&config_path, CONFIG_YAML)?;
+        crate::fsutil::atomic_write(&config_path, CONFIG_YAML.as_bytes())?;
     }
     ensure_context_files(&config_path)?;
     migrate_config_provider(&config_path)?;
@@ -67,17 +86,34 @@ const RELIABILITY_KEYS: &[&str] = &[
 
 fn write_provider_preset(path: &Path, defaults: &str) -> io::Result<()> {
     if !path.exists() {
-        return std::fs::write(path, defaults);
+        return crate::fsutil::atomic_write(path, defaults.as_bytes());
     }
 
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Ok(());
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("failed to read provider preset {}: {error}", path.display());
+            return Ok(());
+        }
     };
-    let Ok(mut existing) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return Ok(());
+    let mut existing = match serde_json::from_str::<serde_json::Value>(&text) {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("failed to parse provider preset {}: {error}", path.display());
+            let backup = path.with_extension("corrupt");
+            if std::fs::rename(path, &backup).is_ok() {
+                crate::fsutil::atomic_write(path, defaults.as_bytes())?;
+            }
+            return Ok(());
+        }
     };
-    let default_json: serde_json::Value =
-        serde_json::from_str(defaults).expect("provider preset is valid JSON");
+    let default_json: serde_json::Value = match serde_json::from_str(defaults) {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("invalid provider preset defaults: {error}");
+            return Ok(());
+        }
+    };
     let (Some(existing), Some(default_json)) =
         (existing.as_object_mut(), default_json.as_object())
     else {
@@ -109,14 +145,22 @@ fn write_provider_preset(path: &Path, defaults: &str) -> io::Result<()> {
 
     if changed {
         let merged = serde_json::to_string_pretty(&existing)?;
-        std::fs::write(path, format!("{merged}\n"))?;
+        crate::fsutil::atomic_write(path, format!("{merged}\n").as_bytes())?;
     }
     Ok(())
 }
 
 pub fn resolve_goose_binary() -> PathBuf {
+    #[cfg(debug_assertions)]
     if let Ok(path) = std::env::var("ZODER_GOOSE_BIN") {
-        return PathBuf::from(path);
+        let candidate = PathBuf::from(path);
+        if candidate.is_file() {
+            return candidate;
+        }
+        eprintln!(
+            "ignoring ZODER_GOOSE_BIN={} because it is not a file",
+            candidate.display()
+        );
     }
 
     if let Ok(exe) = std::env::current_exe() {
@@ -142,14 +186,54 @@ pub fn sidecar_log_path(home: &Path) -> PathBuf {
     home.join("goose-sidecar.log")
 }
 
-pub fn wait_for_ready_sidecar(child: &mut Child, port: u16, timeout: Duration) -> bool {
+fn sidecar_health_ok(port: u16, token: &str) -> bool {
+    if token.contains('\r') || token.contains('\n') {
+        return false;
+    }
     let address = SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_millis(200))
+    else {
+        return false;
+    };
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let request = format!(
+        "GET /ready HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Secret-Key: {token}\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+    let mut response = Vec::new();
+    let mut buffer = [0u8; 512];
+    loop {
+        match stream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => {
+                response.extend_from_slice(&buffer[..count]);
+                if response.len() > 4096 {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let text = String::from_utf8_lossy(&response);
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    head.starts_with("HTTP/1.1 200") && body.contains("ok")
+}
+
+pub fn wait_for_ready_sidecar(
+    child: &mut Child,
+    port: u16,
+    token: &str,
+    timeout: Duration,
+) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
         if child.try_wait().ok().flatten().is_some() {
             return false;
         }
-        if TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_ok() {
+        if sidecar_health_ok(port, token) {
             return true;
         }
         if Instant::now() >= deadline {
@@ -228,13 +312,18 @@ pub fn spawn_goose(
         .stderr(stderr);
 
     #[cfg(windows)]
-    if std::env::var_os("GOOSE_SHELL").is_none() {
-        command.env("GOOSE_SHELL", "powershell");
-    }
+    command.env("GOOSE_SHELL", "powershell");
 
     for (env_var, key) in keys {
         command.env(env_var, key);
     }
+    let secret_names = keys
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .chain(std::iter::once("GOOSE_SERVER__SECRET_KEY"))
+        .collect::<Vec<_>>()
+        .join(",");
+    command.env("ZODER_SECRET_ENV_NAMES", secret_names);
 
     #[cfg(windows)]
     {
@@ -258,8 +347,12 @@ const PROVIDER_ID_RENAMES: &[(&str, &str)] = &[
 ];
 
 fn migrate_config_provider(path: &Path) -> io::Result<()> {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Ok(());
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("failed to read config {}: {error}", path.display());
+            return Ok(());
+        }
     };
     if !PROVIDER_ID_RENAMES
         .iter()
@@ -271,7 +364,7 @@ fn migrate_config_provider(path: &Path) -> io::Result<()> {
     for (old, new) in PROVIDER_ID_RENAMES {
         migrated = migrated.replace(old, new);
     }
-    std::fs::write(path, migrated)
+    crate::fsutil::atomic_write(path, migrated.as_bytes())
 }
 
 fn yaml_list_names(content: &str) -> Vec<String> {
@@ -365,11 +458,11 @@ fn ensure_context_files(path: &Path) -> io::Result<()> {
             out.push('\n');
         }
         out.push_str(CONTEXT_FILE_NAMES_LINE);
-        return std::fs::write(path, out);
+        return crate::fsutil::atomic_write(path, out.as_bytes());
     }
 
     if changed {
-        std::fs::write(path, out)
+        crate::fsutil::atomic_write(path, out.as_bytes())
     } else {
         Ok(())
     }
@@ -526,26 +619,44 @@ const CAPABILITIES_JSON: &str = r#"{
 
 fn write_capabilities(path: &Path) -> io::Result<()> {
     if !path.exists() {
-        return std::fs::write(path, CAPABILITIES_JSON);
+        return crate::fsutil::atomic_write(path, CAPABILITIES_JSON.as_bytes());
     }
 
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Ok(());
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("failed to read capabilities {}: {error}", path.display());
+            return Ok(());
+        }
     };
-    let Ok(mut existing) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return Ok(());
+    let mut existing = match serde_json::from_str::<serde_json::Value>(&text) {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("failed to parse capabilities {}: {error}", path.display());
+            let backup = path.with_extension("corrupt");
+            if std::fs::rename(path, &backup).is_ok() {
+                crate::fsutil::atomic_write(path, CAPABILITIES_JSON.as_bytes())?;
+            }
+            return Ok(());
+        }
     };
-    let defaults: serde_json::Value =
-        serde_json::from_str(CAPABILITIES_JSON).expect("capability defaults are valid JSON");
+    let defaults: serde_json::Value = match serde_json::from_str(CAPABILITIES_JSON) {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("invalid capability defaults: {error}");
+            return Ok(());
+        }
+    };
     let Some(existing_models) = existing
         .get_mut("models")
         .and_then(|value| value.as_object_mut())
     else {
         return Ok(());
     };
-    let default_models = defaults["models"]
-        .as_object()
-        .expect("capability defaults have models");
+    let Some(default_models) = defaults["models"].as_object() else {
+        eprintln!("capability defaults have no models");
+        return Ok(());
+    };
 
     let mut changed = false;
     for (model, profile) in default_models {
@@ -557,7 +668,7 @@ fn write_capabilities(path: &Path) -> io::Result<()> {
 
     if changed {
         let merged = serde_json::to_string_pretty(&existing)?;
-        std::fs::write(path, format!("{merged}\n"))?;
+        crate::fsutil::atomic_write(path, format!("{merged}\n").as_bytes())?;
     }
     Ok(())
 }
@@ -571,6 +682,37 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("zoder-goose-test-{}", generate_token()));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn sweeps_stale_temp_files_on_startup() {
+        let root = temp_root();
+        let config = root
+            .join("goose-home")
+            .join("Block")
+            .join("goose")
+            .join("config");
+        let providers = config.join("custom_providers");
+        fs::create_dir_all(&providers).unwrap();
+        fs::write(config.join("config.yaml.123.tmp"), "stale").unwrap();
+        fs::write(providers.join("demo.json.123.tmp"), "stale").unwrap();
+
+        prepare_goose_home(&root).unwrap();
+
+        assert!(!config.join("config.yaml.123.tmp").exists());
+        assert!(!providers.join("demo.json.123.tmp").exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn builtin_presets_and_capabilities_parse() {
+        for (file, contents) in PROVIDER_PRESETS {
+            serde_json::from_str::<serde_json::Value>(contents)
+                .unwrap_or_else(|error| panic!("{file}: {error}"));
+        }
+        let capabilities: serde_json::Value =
+            serde_json::from_str(CAPABILITIES_JSON).expect("capabilities JSON");
+        assert!(capabilities["models"].is_object());
     }
 
     #[test]
@@ -854,6 +996,7 @@ mod tests {
         assert!(!wait_for_ready_sidecar(
             &mut child,
             port,
+            "test-token",
             Duration::from_secs(2)
         ));
         assert!(started.elapsed() < Duration::from_secs(1));
@@ -877,6 +1020,7 @@ mod tests {
         assert!(!wait_for_ready_sidecar(
             &mut child,
             port,
+            "test-token",
             Duration::from_millis(300)
         ));
         assert!(started.elapsed() >= Duration::from_millis(250));
@@ -889,6 +1033,22 @@ mod tests {
     fn readiness_succeeds_for_live_child_and_open_port() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
+        let _server = std::thread::spawn(move || {
+            for _ in 0..5 {
+                let Ok((mut socket, _)) = listener.accept() else {
+                    break;
+                };
+                let mut request = [0u8; 512];
+                let count = socket.read(&mut request).unwrap_or(0);
+                let text = String::from_utf8_lossy(&request[..count]);
+                let response: &[u8] = if text.contains("X-Secret-Key: test-token") {
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                } else {
+                    b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                };
+                let _ = socket.write_all(response);
+            }
+        });
         let mut child = std::process::Command::new("cmd")
             .args(["/c", "ping", "-n", "30", "127.0.0.1"])
             .stdout(Stdio::null())
@@ -899,9 +1059,48 @@ mod tests {
         assert!(wait_for_ready_sidecar(
             &mut child,
             port,
+            "test-token",
             Duration::from_secs(1)
         ));
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    #[test]
+    fn readiness_rejects_a_wrong_token() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let Ok((mut socket, _)) = listener.accept() else {
+                return;
+            };
+            let mut request = [0u8; 512];
+            let _ = socket.read(&mut request);
+            let _ = socket.write_all(
+                b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        });
+
+        assert!(!sidecar_health_ok(port, "wrong-token"));
+        let _ = server.join();
+    }
+
+    #[test]
+    fn readiness_rejects_a_port_that_is_not_the_health_endpoint() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let Ok((mut socket, _)) = listener.accept() else {
+                return;
+            };
+            let mut request = [0u8; 512];
+            let _ = socket.read(&mut request);
+            let _ = socket.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 3\r\nConnection: close\r\n\r\nno!",
+            );
+        });
+
+        assert!(!sidecar_health_ok(port, "test-token"));
+        let _ = server.join();
     }
 }

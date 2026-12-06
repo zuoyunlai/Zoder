@@ -2,6 +2,7 @@
 
 mod bootstrap;
 mod engine_settings;
+mod fsutil;
 mod goose;
 mod hooks_info;
 mod notify;
@@ -28,7 +29,14 @@ pub fn data_root() -> Result<std::path::PathBuf, String> {
         match std::fs::rename(&legacy, &root) {
             Ok(()) => {}
             // An older build may still hold files in the legacy directory; keep using it.
-            Err(_) if legacy.is_dir() => return Ok(legacy),
+            Err(error) if legacy.is_dir() => {
+                eprintln!(
+                    "failed to migrate data directory {} -> {}: {error}; using the legacy directory",
+                    legacy.display(),
+                    root.display()
+                );
+                return Ok(legacy);
+            }
             Err(error) => return Err(error.to_string()),
         }
     }
@@ -78,7 +86,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     let keys = provider_models::all_env_keys();
     let mut started: Option<(std::process::Child, u16)> = None;
     let mut last_error = String::new();
-    for _ in 0..3 {
+    for attempt in 0..3 {
         let port = match allocate_port() {
             Ok(port) => port,
             Err(error) => {
@@ -91,26 +99,35 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
                 if let Err(error) = platform::record_sidecar_pid(&pid_file, &child, &goose_bin) {
                     let _ = child.kill();
                     let _ = child.wait();
+                    platform::clear_sidecar_pid(&pid_file);
                     last_error = format!("无法记录 Zoder 后端进程：{error}");
-                    continue;
-                }
-                if goose::wait_for_ready_sidecar(&mut child, port, SIDECAR_READY_TIMEOUT) {
+                } else if goose::wait_for_ready_sidecar(
+                    &mut child,
+                    port,
+                    &token,
+                    SIDECAR_READY_TIMEOUT,
+                ) {
                     started = Some((child, port));
                     break;
+                } else {
+                    let status = child
+                        .try_wait()
+                        .ok()
+                        .flatten()
+                        .map(|status| format!("，退出码 {status}"))
+                        .unwrap_or_default();
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    platform::clear_sidecar_pid(&pid_file);
+                    last_error = format!("Zoder 后端未在端口 {port} 上就绪{status}");
                 }
-                let status = child
-                    .try_wait()
-                    .ok()
-                    .flatten()
-                    .map(|status| format!("，退出码 {status}"))
-                    .unwrap_or_default();
-                let _ = child.kill();
-                let _ = child.wait();
-                last_error = format!("Zoder 后端未在端口 {port} 上就绪{status}");
             }
             Err(error) => {
                 last_error = format!("无法启动 Zoder 后端：{error}");
             }
+        }
+        if attempt < 2 {
+            std::thread::sleep(std::time::Duration::from_millis(300 * (attempt + 1)));
         }
     }
     let (child, port) = started.ok_or_else(|| {
@@ -123,7 +140,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     let job = platform::keep_sidecar_alive_with_app(&child);
 
     app.manage(GooseState {
-        port,
+        port: std::sync::Arc::new(std::sync::atomic::AtomicU16::new(port)),
         token,
         cwd,
         home,
@@ -141,7 +158,7 @@ fn main() {
         return;
     }
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_notification::init())
         .manage(pairing::PairingState::new())
@@ -149,7 +166,7 @@ fn main() {
         .setup(|app| {
             if let Err(message) = initialize_backend(app) {
                 platform::show_error_dialog("Zoder 启动失败", &message);
-                return Err(std::io::Error::other(message).into());
+                std::process::exit(1);
             }
             Ok(())
         })
@@ -202,9 +219,15 @@ fn main() {
             notify::notify_turn_done,
             notify::set_window_title
         ])
-        .build(tauri::generate_context!())
-        .expect("error while building Zoder")
-        .run(|app, event| {
+        .build(tauri::generate_context!());
+    let app = match app {
+        Ok(app) => app,
+        Err(error) => {
+            platform::show_error_dialog("Zoder 启动失败", &error.to_string());
+            return;
+        }
+    };
+    app.run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = app.try_state::<GooseState>() {
                     state

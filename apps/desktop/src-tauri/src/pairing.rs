@@ -197,7 +197,7 @@ impl PairingState {
 
 #[derive(Clone)]
 struct Gateway {
-    acp_port: u16,
+    acp_port: std::sync::Arc<std::sync::atomic::AtomicU16>,
     pair_port: u16,
     pair_token: String,
     goose_token: String,
@@ -222,7 +222,7 @@ pub fn start_pairing(
         .map_err(|error| error.to_string())?
         .port();
     let ip = lan_ip().unwrap_or_else(|| "127.0.0.1".to_string());
-    let acp_port = goose.port;
+    let acp_port = std::sync::Arc::clone(&goose.port);
     let pair_token = crate::goose::generate_token();
     let goose_token = goose.token.clone();
     let stop = Arc::new(AtomicBool::new(false));
@@ -549,7 +549,7 @@ fn proxy_websocket(
     client_token: &str,
     gateway: &Gateway,
 ) -> std::io::Result<()> {
-    let acp_port = gateway.acp_port;
+    let acp_port = gateway.acp_port.load(std::sync::atomic::Ordering::SeqCst);
     let pair_port = gateway.pair_port;
     let mut upstream = TcpStream::connect(("127.0.0.1", acp_port))?;
 

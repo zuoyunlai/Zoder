@@ -128,6 +128,9 @@ const EN: Record<string, string> = {
   "未执行": "Not run",
   "执行失败": "Execution failed",
   "已取消": "Cancelled",
+  "审批已过期": "Approval expired",
+  "后端超过 10 分钟没有响应，已请求停止":
+    "The backend has not responded for 10 minutes; stop requested",
 
   "正在连接…": "Connecting...",
   "重连": "Reconnect",
@@ -861,7 +864,15 @@ const EN: Record<string, string> = {
   "Provider Key 保存在 Windows 凭据管理器。":
     "Provider keys are stored in Windows Credential Manager.",
   "Key 变更后需要重启应用生效。": "Restart the app after changing a key.",
+  "刷新": "Refresh",
+  "刷新扩展": "Refresh extensions",
+  "显示思考过程": "Show thinking",
+  "子配方名称": "Sub-recipe name",
 };
+
+export function hasEnglishTranslation(key: string): boolean {
+  return key in EN;
+}
 
 let language: Language = loadLanguage();
 const listeners = new Set<() => void>();

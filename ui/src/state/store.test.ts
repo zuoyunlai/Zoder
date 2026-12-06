@@ -465,6 +465,34 @@ describe("app store sessions", () => {
     expect(connection.exported).toEqual(["s2:markdown"]);
   });
 
+  it("restores queued follow-ups when the store is recreated", async () => {
+    const firstConnection = new FakeConnection();
+    firstConnection.holdNext = true;
+    const store = makeStore(firstConnection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const first = store.getState().send("first");
+    await vi.waitFor(() => expect(firstConnection.prompts).toBe(1));
+    await store.getState().send("persisted follow-up");
+    expect(store.getState().queued).toBe(1);
+
+    const secondConnection = new FakeConnection();
+    const restored = makeStore(secondConnection);
+    await restored.getState().init();
+    await restored.getState().openSession("s2");
+
+    await vi.waitFor(() => expect(secondConnection.prompts).toBe(1));
+    expect(secondConnection.lastPrompt).toEqual([
+      { type: "text", text: "persisted follow-up" },
+    ]);
+    expect(restored.getState().queued).toBe(0);
+
+    await store.getState().openSession("s1");
+    firstConnection.releasePendingPrompt();
+    await first;
+  });
+
   it("sends a queued message when returning after the turn ended", async () => {
     const connection = new FakeConnection();
     connection.holdNext = true;
@@ -538,6 +566,27 @@ describe("app store sessions", () => {
 
     connection.releasePendingPrompt();
     await first;
+  });
+
+  it("stops a prompt that hangs without updates", async () => {
+    vi.useFakeTimers();
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const sending = store.getState().send("first");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(connection.prompts).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000 + 30 * 1000);
+
+    expect(store.getState().status).toBe("error");
+    expect(store.getState().error).toContain("10 分钟");
+    expect(connection.cancelled).toContain("s2");
+    await sending;
+    vi.useRealTimers();
   });
 
   it("reports when the reply hit the output limit", async () => {

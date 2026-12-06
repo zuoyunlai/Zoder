@@ -64,6 +64,16 @@ describe("createWebSocketStream", () => {
     }).not.toThrow();
   });
 
+  it("ignores messages that arrive after close", async () => {
+    const socket = new FakeSocket();
+    const stream = createWebSocketStream(socket);
+    const reader = stream.readable.getReader();
+
+    socket.close();
+    expect(() => socket.emit("message", { data: "{}" })).not.toThrow();
+    await expect(reader.read()).resolves.toEqual({ done: true, value: undefined });
+  });
+
   it("errors the readable side on malformed JSON", async () => {
     const socket = new FakeSocket();
     const stream = createWebSocketStream(socket);

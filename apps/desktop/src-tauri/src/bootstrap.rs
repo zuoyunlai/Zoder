@@ -14,7 +14,10 @@ pub struct Bootstrap {
 #[tauri::command]
 pub fn bootstrap(state: State<'_, GooseState>) -> Bootstrap {
     Bootstrap {
-        acp_url: format!("ws://127.0.0.1:{}/acp", state.port),
+        acp_url: format!(
+            "ws://127.0.0.1:{}/acp",
+            state.port.load(std::sync::atomic::Ordering::SeqCst),
+        ),
         token: state.token.clone(),
         cwd: state.cwd.clone(),
     }
@@ -35,8 +38,31 @@ pub fn clear_provider_key(provider: String) -> Result<(), String> {
     secrets::clear_provider_key(&provider)
 }
 
+static RESTART_IN_PROGRESS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+struct RestartGuard;
+
+impl Drop for RestartGuard {
+    fn drop(&mut self) {
+        RESTART_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 #[tauri::command]
 pub async fn restart_backend(state: State<'_, GooseState>) -> Result<(), String> {
+    if RESTART_IN_PROGRESS
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        )
+        .is_err()
+    {
+        return Err("后端正在重启，请稍候".to_string());
+    }
+    let _restart_guard = RestartGuard;
     fn aborting(state: &GooseState) -> bool {
         state.exiting.load(std::sync::atomic::Ordering::SeqCst)
     }
@@ -67,12 +93,22 @@ pub async fn restart_backend(state: State<'_, GooseState>) -> Result<(), String>
     let goose_bin = crate::goose::resolve_goose_binary();
     let keys = crate::provider_models::all_env_keys();
     let mut last_error = String::from("Zoder 后端未能重新启动");
-    for _ in 0..3 {
+    for attempt in 0..3 {
         if aborting(&state) {
             return Err("应用正在退出".to_string());
         }
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(300 * attempt));
+        }
+        let port = match crate::goose::allocate_port() {
+            Ok(port) => port,
+            Err(error) => {
+                last_error = format!("无法分配端口：{error}");
+                break;
+            }
+        };
         let mut child =
-            match crate::goose::spawn_goose(&state.home, state.port, &state.token, &keys) {
+            match crate::goose::spawn_goose(&state.home, port, &state.token, &keys) {
                 Ok(child) => child,
                 Err(error) => {
                     last_error = format!("无法启动 Zoder 后端：{error}");
@@ -83,6 +119,7 @@ pub async fn restart_backend(state: State<'_, GooseState>) -> Result<(), String>
         {
             let _ = child.kill();
             let _ = child.wait();
+            crate::platform::clear_sidecar_pid(&state.pid_file);
             last_error = format!("无法记录 Zoder 后端进程：{error}");
             continue;
         }
@@ -91,18 +128,22 @@ pub async fn restart_backend(state: State<'_, GooseState>) -> Result<(), String>
         }
         if !crate::goose::wait_for_ready_sidecar(
             &mut child,
-            state.port,
+            port,
+            &state.token,
             crate::goose::SIDECAR_READY_TIMEOUT,
-        )
-        {
+        ) {
             let _ = child.kill();
             let _ = child.wait();
-            last_error = format!("Zoder 后端未在端口 {} 上就绪", state.port);
+            crate::platform::clear_sidecar_pid(&state.pid_file);
+            last_error = format!("Zoder 后端未在端口 {port} 上就绪");
             continue;
         }
         if aborting(&state) {
             return abort_restart(&state, &mut child);
         }
+        state
+            .port
+            .store(port, std::sync::atomic::Ordering::SeqCst);
 
         let job = crate::platform::keep_sidecar_alive_with_app(&child);
         let old_job = {

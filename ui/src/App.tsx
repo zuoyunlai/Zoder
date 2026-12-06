@@ -992,6 +992,28 @@ export default function App() {
     }));
   }
 
+  const quoteMessage = useCallback(
+    (text: string) => {
+      if (!currentId) return;
+      setDrafts((previous) => {
+        const existing = previous[currentId] ?? "";
+        const quoted = text
+          .split("\n")
+          .map((line) => `> ${line}`)
+          .join("\n");
+        const next = existing ? `${existing}\n${quoted}\n` : `${quoted}\n`;
+        return { ...previous, [currentId]: next };
+      });
+    },
+    [currentId],
+  );
+  const regenerateLast = useCallback(() => {
+    void regenerate();
+  }, [regenerate]);
+  const switchToApprove = useCallback(() => {
+    void setMode("approve");
+  }, [setMode]);
+
   const composerMenuActions: ComposerMenuAction[] = [
     {
       id: "compact",
@@ -1140,20 +1162,7 @@ export default function App() {
                 showThinking={showThinking}
                 commands={slashCommandsEnabled ? slashCommands : []}
                 detailedTools={replyStyle === "detailed"}
-                onQuote={(text) => {
-                  if (!currentId) return;
-                  setDrafts((previous) => {
-                    const existing = previous[currentId] ?? "";
-                    const quoted = text
-                      .split("\n")
-                      .map((line) => `> ${line}`)
-                      .join("\n");
-                    const next = existing
-                      ? `${existing}\n${quoted}\n`
-                      : `${quoted}\n`;
-                    return { ...previous, [currentId]: next };
-                  });
-                }}
+                onQuote={quoteMessage}
                 lastMessage={lastUserMessage}
                 history={items
                   .filter(
@@ -1174,12 +1183,12 @@ export default function App() {
                   void steer(text, attachments)
                 }
                 onCancel={() => void cancel()}
-                onRegenerate={() => void regenerate()}
+                onRegenerate={regenerateLast}
                 onSwitchToApprove={
                   modeState?.availableModes?.some(
                     (mode) => mode.id === "approve",
                   )
-                    ? () => void setMode("approve")
+                    ? switchToApprove
                     : undefined
                 }
               />

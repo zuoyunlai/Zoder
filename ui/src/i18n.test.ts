@@ -1,6 +1,17 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { getLanguage, setLanguage, translate } from "./i18n";
+import {
+  getLanguage,
+  hasEnglishTranslation,
+  setLanguage,
+  translate,
+} from "./i18n";
 import { localizedExtensionDescription } from "./extensions";
+
+const sources = import.meta.glob(["./**/*.ts", "./**/*.tsx"], {
+  eager: true,
+  query: "?raw",
+  import: "default",
+}) as Record<string, string>;
 
 describe("i18n", () => {
   afterEach(() => {
@@ -26,6 +37,18 @@ describe("i18n", () => {
   it("falls back to the Chinese text for unknown strings", () => {
     setLanguage("en");
     expect(translate("没有这个键")).toBe("没有这个键");
+  });
+
+  it("has English entries for every literal t() key in the source", () => {
+    const missing = new Set<string>();
+    for (const [file, text] of Object.entries(sources)) {
+      if (file.includes(".test.") || file.endsWith("/i18n.ts")) continue;
+      for (const match of text.matchAll(/\bt\(\s*"([^"\n]+)"/g)) {
+        const key = match[1].replace(/\\(["\\])/g, "$1");
+        if (!hasEnglishTranslation(key)) missing.add(key);
+      }
+    }
+    expect([...missing].sort()).toEqual([]);
   });
 });
 

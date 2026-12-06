@@ -57,6 +57,14 @@ function CodeBlock({ code, language }: { code: string; language?: string }) {
   );
 }
 
+const SAFE_LINK = /^(https?:|mailto:|#|\/|\.{1,2}\/)/i;
+
+function safeHref(href: string | undefined): string | null {
+  if (!href) return null;
+  const value = href.trim();
+  return SAFE_LINK.test(value) ? value : null;
+}
+
 type CodeElementProps = { className?: string; children?: ReactNode };
 
 const components: Components = {
@@ -87,11 +95,15 @@ const components: Components = {
     );
   },
   a({ href, children }) {
+    const target = safeHref(href);
+    if (!target) {
+      return <span className="underline underline-offset-2">{children}</span>;
+    }
     return (
       <a
-        href={href}
+        href={target}
         target="_blank"
-        rel="noreferrer"
+        rel="noreferrer noopener"
         className="text-sky-600 underline underline-offset-2 dark:text-sky-400"
       >
         {children}

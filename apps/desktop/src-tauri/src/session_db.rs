@@ -67,7 +67,7 @@ fn log_outcome(db_path: &Path, outcome: &SessionDbOutcome) {
     };
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
+        .map(|duration| duration.as_nanos())
         .unwrap_or(0);
     let line = format!("{stamp}\t{label}\t{}\n", backup.display());
     if let Ok(mut file) = OpenOptions::new()
@@ -84,19 +84,25 @@ fn log_outcome(db_path: &Path, outcome: &SessionDbOutcome) {
 /// "database disk image is malformed" even though the remaining pages are
 /// readable. A non-empty -wal is left to SQLite's own recovery.
 pub fn repair_truncated(db_path: &Path) -> io::Result<Option<PathBuf>> {
-    let data = match fs::read(db_path) {
-        Ok(data) => data,
+    let mut file = match OpenOptions::new().read(true).write(true).open(db_path) {
+        Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    if data.len() < HEADER_SIZE || !data.starts_with(MAGIC) {
+    let len = file.metadata()?.len();
+    if len < HEADER_SIZE as u64 {
         return Ok(None);
     }
-    let Some(page_size) = page_size(&data) else {
+    let mut header = [0u8; HEADER_SIZE];
+    file.read_exact(&mut header)?;
+    if !header.starts_with(MAGIC) {
+        return Ok(None);
+    }
+    let Some(page_size) = page_size(&header) else {
         return Ok(None);
     };
-    let actual_pages = (data.len() / page_size) as u32;
-    let header_pages = u32::from_be_bytes([data[28], data[29], data[30], data[31]]);
+    let actual_pages = (len / page_size as u64) as u32;
+    let header_pages = u32::from_be_bytes([header[28], header[29], header[30], header[31]]);
     if actual_pages == 0 || header_pages <= actual_pages {
         return Ok(None);
     }
@@ -110,7 +116,6 @@ pub fn repair_truncated(db_path: &Path) -> io::Result<Option<PathBuf>> {
     }
 
     let backup_dir = backup_files(db_path)?;
-    let mut file = OpenOptions::new().write(true).open(db_path)?;
     file.seek(SeekFrom::Start(28))?;
     file.write_all(&actual_pages.to_be_bytes())?;
     file.sync_all()?;
@@ -120,7 +125,7 @@ pub fn repair_truncated(db_path: &Path) -> io::Result<Option<PathBuf>> {
 fn backup_files(db_path: &Path) -> io::Result<PathBuf> {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
+        .map(|duration| duration.as_nanos())
         .unwrap_or(0);
     let backup_dir = db_path
         .parent()

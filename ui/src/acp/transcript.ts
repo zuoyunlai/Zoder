@@ -49,8 +49,12 @@ export type TranscriptItem =
 let counter = 0;
 
 function nextId(): string {
-  counter += 1;
-  return `item-${counter}`;
+    const cryptoApi = globalThis.crypto;
+    if (cryptoApi && typeof cryptoApi.randomUUID === "function") {
+      return `item-${cryptoApi.randomUUID()}`;
+    }
+    counter += 1;
+    return `item-${Date.now()}-${counter}`;
 }
 
 function textFromContent(content: unknown): string {

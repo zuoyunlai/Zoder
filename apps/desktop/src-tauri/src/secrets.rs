@@ -25,13 +25,33 @@ fn raw_entry(service: &str, account: &str) -> Result<Entry, String> {
 
 pub fn get_service_key(account: &str) -> Option<String> {
     let entry = raw_entry(SERVICE, account).ok()?;
-    if let Ok(password) = entry.get_password() {
-        return Some(password);
+    match entry.get_password() {
+        Ok(password) => return Some(password),
+        Err(keyring::Error::NoEntry) => {}
+        Err(error) => {
+            eprintln!("failed to read credential {account}: {error}");
+            return None;
+        }
     }
 
     let legacy = raw_entry(LEGACY_SERVICE, account).ok()?;
-    let password = legacy.get_password().ok()?;
-    let _ = entry.set_password(&password);
+    let password = match legacy.get_password() {
+        Ok(password) => password,
+        Err(keyring::Error::NoEntry) => return None,
+        Err(error) => {
+            eprintln!("failed to read legacy credential {account}: {error}");
+            return None;
+        }
+    };
+    if let Err(error) = entry.set_password(&password) {
+        eprintln!("failed to migrate credential {account}: {error}");
+        return Some(password);
+    }
+    if let Err(error) = legacy.delete_credential() {
+        if !matches!(error, keyring::Error::NoEntry) {
+            eprintln!("failed to delete legacy credential {account}: {error}");
+        }
+    }
     Some(password)
 }
 
