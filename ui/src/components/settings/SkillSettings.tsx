@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  Copy,
   Download,
   GraduationCap,
   Pencil,
@@ -12,6 +13,7 @@ import {
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
 import type { SkillEntry } from "../../skills";
+import { SessionRenameDialog } from "../SessionRenameDialog";
 
 interface Draft {
   entry: SkillEntry | null;
@@ -66,6 +68,7 @@ export function SkillSettings() {
   const [message, setMessage] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
+  const [duplicating, setDuplicating] = useState<SkillEntry | null>(null);
 
   async function refresh() {
     setLoading(true);
@@ -436,6 +439,19 @@ export function SkillSettings() {
                   <span className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
+                      aria-label={t("复制技能")}
+                      title={t("复制技能")}
+                      onClick={() => {
+                        setDuplicating(skill);
+                        setError(null);
+                        setMessage(null);
+                      }}
+                      className="rounded-md border border-border px-2 py-1 text-xs"
+                    >
+                      <Copy className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
                       aria-label={t("导出 {name}", { name: skill.name })}
                       title={t("导出 JSON")}
                       onClick={() => void exportOne(skill)}
@@ -487,6 +503,28 @@ export function SkillSettings() {
       {message ? (
         <p className="text-sm text-muted-foreground">{message}</p>
       ) : null}
+
+      <SessionRenameDialog
+        open={duplicating !== null}
+        initialTitle={
+          duplicating ? `${duplicating.name} ${t("副本")}` : ""
+        }
+        heading={t("新建技能")}
+        label={t("名称")}
+        emptyError={t("名称不能为空")}
+        onClose={() => setDuplicating(null)}
+        onSubmit={async (name) => {
+          if (!duplicating) return;
+          await createSkill({
+            name,
+            description: duplicating.description,
+            content: duplicating.content,
+            global: duplicating.global,
+          });
+          setMessage(t("技能已保存"));
+          await refresh();
+        }}
+      />
     </div>
   );
 }

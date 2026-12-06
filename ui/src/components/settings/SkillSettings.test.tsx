@@ -118,6 +118,29 @@ describe("SkillSettings", () => {
     expect(await screen.findByText("技能已保存")).toBeInTheDocument();
   });
 
+  it("duplicates a skill under a new name", async () => {
+    render(<SkillSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "复制技能" }));
+    expect(screen.getByLabelText("名称")).toHaveValue("代码审查 副本");
+
+    fireEvent.change(screen.getByLabelText("名称"), {
+      target: { value: "代码审查 2" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() =>
+      expect(storeState.createSkill).toHaveBeenCalledWith({
+        name: "代码审查 2",
+        description: "审查最近改动",
+        content: "按清单审查",
+        global: true,
+      }),
+    );
+    expect(await screen.findByText("技能已保存")).toBeInTheDocument();
+  });
+
   it("edits an existing skill", async () => {
     render(<SkillSettings />);
     await screen.findByText("代码审查");

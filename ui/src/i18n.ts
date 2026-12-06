@@ -699,6 +699,8 @@ const EN: Record<string, string> = {
   "已删除技能“{name}”": "Deleted skill \"{name}\"",
   "编辑技能": "Edit skill",
   "新建技能": "New skill",
+  "复制技能": "Duplicate skill",
+  "副本": "copy",
   "技能名称": "Skill name",
   "技能描述": "Skill description",
   "技能内容": "Skill content",
