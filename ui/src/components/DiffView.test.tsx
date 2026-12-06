@@ -45,6 +45,18 @@ describe("DiffView", () => {
     );
   });
 
+  it("toggles the shared wrap preference", () => {
+    render(<DiffView path="src/a.ts" oldText="a" newText="b" />);
+
+    const button = screen.getByRole("button", { name: "自动换行" });
+    const initial = button.getAttribute("aria-pressed");
+
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-pressed")).not.toBe(initial);
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-pressed")).toBe(initial);
+  });
+
   it("falls back to the path for oversized diffs", () => {
     const big = Array.from({ length: 2001 }, (_, index) => `line ${index}`).join(
       "\n",

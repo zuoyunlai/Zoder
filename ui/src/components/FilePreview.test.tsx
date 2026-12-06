@@ -292,6 +292,26 @@ describe("FilePreview", () => {
     await waitFor(() => expect(onSave).toHaveBeenCalledWith("a\r\nc"));
   });
 
+  it("inserts two spaces with Tab and focuses the editor", () => {
+    render(
+      <FilePreview
+        path="a.txt"
+        content="old"
+        onClose={() => {}}
+        onSave={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    const editor = screen.getByLabelText("文件内容") as HTMLTextAreaElement;
+    expect(editor).toHaveFocus();
+
+    editor.setSelectionRange(2, 2);
+    fireEvent.keyDown(editor, { key: "Tab" });
+
+    expect(editor).toHaveValue("ol  d");
+  });
+
   it("shows save errors and stays in edit mode", async () => {
     const onSave = vi.fn().mockRejectedValue(new Error("写入失败"));
     render(

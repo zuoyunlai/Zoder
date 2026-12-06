@@ -48,6 +48,7 @@ export function FilePreview({
   const [findQuery, setFindQuery] = useState("");
   const [activeMatch, setActiveMatch] = useState(0);
   const previewRef = useRef<HTMLDivElement | null>(null);
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
 
   const isMarkdown = /\.(md|markdown)$/i.test(path);
   const dirty = editing && draft !== content;
@@ -62,6 +63,10 @@ export function FilePreview({
     setFindQuery("");
     setActiveMatch(0);
   }, [path]);
+
+  useEffect(() => {
+    if (editing) editorRef.current?.focus();
+  }, [editing]);
 
   useEffect(() => {
     if (initialLine && initialLine > MAX_PREVIEW_LINES) setShowAll(true);
@@ -480,11 +485,26 @@ export function FilePreview({
 
       {editing ? (
         <textarea
+          ref={editorRef}
           aria-label={t("文件内容")}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
+            if (event.key === "Tab") {
+              event.preventDefault();
+              const target = event.currentTarget;
+              const start = target.selectionStart;
+              const end = target.selectionEnd;
+              setDraft(
+                `${draft.slice(0, start)}  ${draft.slice(end)}`,
+              );
+              window.requestAnimationFrame(() => {
+                target.selectionStart = start + 2;
+                target.selectionEnd = start + 2;
+              });
+              return;
+            }
             if (event.key === "Escape") {
               event.preventDefault();
               cancelEditing();

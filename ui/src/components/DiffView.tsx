@@ -3,12 +3,16 @@ import { Check, Copy } from "lucide-react";
 import type { DiffFile } from "../acp/transcript";
 import { useT } from "../i18n";
 import { computeLineDiff } from "../diff/lines";
+import {
+  setWrapLinesEnabled,
+  useWrapLinesEnabled,
+} from "../preferences";
 
 export function DiffView({ path, oldText, newText }: DiffFile) {
   const t = useT();
   const { lines, truncated } = computeLineDiff(oldText, newText);
+  const wrap = useWrapLinesEnabled();
   const [expanded, setExpanded] = useState(false);
-  const [wrap, setWrap] = useState(false);
   const [copied, setCopied] = useState(false);
   const [diffCopied, setDiffCopied] = useState(false);
 
@@ -72,7 +76,7 @@ export function DiffView({ path, oldText, newText }: DiffFile) {
           type="button"
           aria-label={t("自动换行")}
           aria-pressed={wrap}
-          onClick={() => setWrap((value) => !value)}
+          onClick={() => setWrapLinesEnabled(!wrap)}
           className={`shrink-0 rounded px-1 py-0.5 text-[11px] ${
             wrap ? "text-foreground" : "text-muted-foreground hover:text-foreground"
           }`}
