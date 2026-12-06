@@ -5,7 +5,7 @@ import type {
   SessionUpdate,
 } from "@agentclientprotocol/sdk";
 import type { AcpConnection } from "../acp/connection";
-import { createAppStore } from "./store";
+import { branchParentId, createAppStore } from "./store";
 
 class FakeConnection implements AcpConnection {
   loads = 0;
@@ -47,13 +47,36 @@ class FakeConnection implements AcpConnection {
     return { protocolVersion: 1 };
   }
 
+  sessionList: Array<Record<string, unknown>> = [
+    { sessionId: "s1", cwd: "C:\\", title: "One", updatedAt: "2026-12-03" },
+    { sessionId: "s2", cwd: "C:\\", title: "Two", updatedAt: "2026-12-02" },
+  ];
+  forked: Array<[string, string, string | undefined]> = [];
+  renamed: Array<[string, string]> = [];
+
   async listSessions() {
-    return {
-      sessions: [
-        { sessionId: "s1", cwd: "C:\\", title: "One", updatedAt: "2026-12-03" },
-        { sessionId: "s2", cwd: "C:\\", title: "Two", updatedAt: "2026-12-02" },
-      ],
-    } as never;
+    return { sessions: this.sessionList } as never;
+  }
+
+  async forkSession(
+    sessionId: string,
+    cwd: string,
+    keepThroughMessageId?: string,
+  ) {
+    this.forked.push([sessionId, cwd, keepThroughMessageId]);
+    this.sessionList.push({
+      sessionId: "s9",
+      cwd,
+      title: "Two (copy)",
+      _meta: { parentSessionId: sessionId },
+    });
+    return { sessionId: "s9" } as never;
+  }
+
+  async renameSession(id: string, title: string) {
+    this.renamed.push([id, title]);
+    const session = this.sessionList.find((item) => item.sessionId === id);
+    if (session) session.title = title;
   }
 
   async newSession(_cwd?: string, mcpServers?: unknown[], recipeId?: string) {
@@ -1022,5 +1045,90 @@ describe("app store reconnection", () => {
     expect(store.getState().status).toBe("error");
     expect(store.getState().error).toBe("连接已断开，请重连");
     vi.useRealTimers();
+  });
+});
+
+describe("app store session branches", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  function replayWithIds(connection: FakeConnection) {
+    connection.setReplay([
+      {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "历史问题" },
+        _meta: { goose: { messageId: "m1", created: 1 } },
+      },
+      {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "历史回答" },
+        _meta: { goose: { messageId: "m2", created: 2 } },
+      },
+    ]);
+  }
+
+  it("forks a session at a message id and renames the branch", async () => {
+    const connection = new FakeConnection();
+    replayWithIds(connection);
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    const userItem = store.getState().items[0];
+    expect(userItem).toMatchObject({ kind: "user", messageId: "m1" });
+
+    await store.getState().forkFromMessage(userItem.id);
+
+    expect(connection.forked).toEqual([["s2", "C:\\", "m1"]]);
+    expect(connection.renamed).toEqual([["s9", "Two · 分支 1"]]);
+    expect(store.getState().currentId).toBe("s9");
+    expect(store.getState().notice).toBe("已创建分支");
+  });
+
+  it("does not fork a session with an active run", async () => {
+    const connection = new FakeConnection();
+    replayWithIds(connection);
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: "run-1" } },
+    } as never);
+
+    await store.getState().forkFromMessage(store.getState().items[0].id);
+
+    expect(connection.forked).toHaveLength(0);
+  });
+
+  it("reads branch parents and siblings from session meta", async () => {
+    const connection = new FakeConnection();
+    connection.sessionList = [
+      { sessionId: "s1", cwd: "C:\\", title: "One" },
+      { sessionId: "s2", cwd: "C:\\", title: "Two" },
+      {
+        sessionId: "s9",
+        cwd: "C:\\",
+        title: "Two · 分支 1",
+        _meta: { parentSessionId: "s2" },
+      },
+      {
+        sessionId: "s10",
+        cwd: "C:\\",
+        title: "Two · 分支 2",
+        _meta: { parentSessionId: "s2" },
+      },
+    ];
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    expect(branchParentId(store.getState().sessions[2])).toBe("s2");
+    expect(
+      store
+        .getState()
+        .branchSiblings("s9")
+        .map((session) => session.sessionId),
+    ).toEqual(["s10"]);
+    expect(branchParentId(store.getState().sessions[1])).toBeUndefined();
   });
 });

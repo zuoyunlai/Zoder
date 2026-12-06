@@ -79,6 +79,8 @@ export interface AppState {
   newSession(recipeId?: string): Promise<void>;
   openSession(id: string): Promise<void>;
   renameSession(id: string, title: string): Promise<void>;
+  forkFromMessage(itemId: string): Promise<void>;
+  branchSiblings(sessionId: string): SessionInfo[];
   moveSession(id: string, workingDir: string): Promise<void>;
   deleteSession(id: string): Promise<void>;
   archiveSession(id: string): Promise<void>;
@@ -916,6 +918,63 @@ function createState(
       }
     },
 
+    async forkFromMessage(itemId) {
+      const item = get().items.find((entry) => entry.id === itemId);
+      if (
+        !item ||
+        (item.kind !== "user" && item.kind !== "assistant") ||
+        !item.messageId
+      ) {
+        return;
+      }
+      const currentId = get().currentId;
+      if (
+        !currentId ||
+        get().status === "streaming" ||
+        activeRunBySession.has(currentId)
+      ) {
+        return;
+      }
+      try {
+        const conn = await ensureConnection();
+        if (!conn.forkSession) return;
+        const cwd = cwdForSession(currentId);
+        const forked = await conn.forkSession(currentId, cwd, item.messageId);
+        await loadSessions(conn);
+        const source = get().sessions.find(
+          (session) => session.sessionId === currentId,
+        );
+        const branchCount = get().sessions.filter(
+          (session) =>
+            session.sessionId !== forked.sessionId &&
+            branchParentId(session) === currentId,
+        ).length;
+        const name = `${source?.title ?? "会话"} · 分支 ${branchCount + 1}`;
+        if (conn.renameSession) {
+          await conn.renameSession(forked.sessionId, name);
+        }
+        await loadSessions(conn);
+        await get().openSession(forked.sessionId);
+        set({ notice: "已创建分支" });
+      } catch (error) {
+        set({ error: errorMessage(error) });
+      }
+    },
+
+    branchSiblings(sessionId) {
+      const sessions = get().sessions;
+      const self = sessions.find(
+        (session) => session.sessionId === sessionId,
+      );
+      const parent = self ? branchParentId(self) : undefined;
+      if (!parent) return [];
+      return sessions.filter(
+        (session) =>
+          session.sessionId !== sessionId &&
+          branchParentId(session) === parent,
+      );
+    },
+
     async moveSession(id, workingDir) {
       try {
         const conn = await ensureConnection();
@@ -1693,6 +1752,11 @@ function createState(
       }
     },
   };
+}
+
+export function branchParentId(session: SessionInfo): string | undefined {
+  const parent = session._meta?.parentSessionId;
+  return typeof parent === "string" && parent ? parent : undefined;
 }
 
 export function createAppStore(
