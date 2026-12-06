@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { ConnectionBanner } from "./ConnectionBanner";
 
 describe("ConnectionBanner", () => {
@@ -33,6 +39,30 @@ describe("ConnectionBanner", () => {
     expect(
       screen.queryByRole("button", { name: "重连" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("copies the error message", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(
+      <ConnectionBanner
+        status="ready"
+        error="切换 provider 失败"
+        onReconnect={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "复制" }));
+
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("切换 provider 失败"),
+    );
+    expect(
+      screen.getByRole("button", { name: "已复制" }),
+    ).toBeInTheDocument();
   });
 
   it("shows a connecting hint", () => {

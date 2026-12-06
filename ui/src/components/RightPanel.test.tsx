@@ -197,6 +197,39 @@ describe("RightPanel", () => {
     expect(onOpenFile).toHaveBeenCalledWith("src/main.rs");
   });
 
+  it("opens the first search result with Enter", async () => {
+    const onOpenFile = vi.fn();
+    renderPanel({
+      onOpenFile,
+      onSearchFiles: vi.fn().mockResolvedValue(["src/a.ts"]),
+    });
+
+    const input = screen.getByLabelText("搜索文件");
+    fireEvent.change(input, { target: { value: "a" } });
+    await screen.findByText("src/a.ts");
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(onOpenFile).toHaveBeenCalledWith("src/a.ts");
+  });
+
+  it("opens the first content match with Enter", async () => {
+    invokeMock.mockImplementation(async (command: string) =>
+      command === "search_workspace_contents"
+        ? [{ path: "src/main.rs", line: 2, text: "let needle = 1;" }]
+        : undefined,
+    );
+    const onOpenFile = vi.fn();
+    renderPanel({ onOpenFile });
+
+    fireEvent.click(screen.getByRole("button", { name: "搜索内容" }));
+    const input = screen.getByLabelText("搜索文件");
+    fireEvent.change(input, { target: { value: "needle" } });
+    await screen.findByText("src/main.rs:2");
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(onOpenFile).toHaveBeenCalledWith("src/main.rs");
+  });
+
   it("clears the search from the input", async () => {
     renderPanel({ onSearchFiles: vi.fn().mockResolvedValue(["src/a.ts"]) });
 

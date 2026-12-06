@@ -196,7 +196,20 @@ export function RightPanel({
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Escape") setSearch("");
+                if (event.key === "Escape") {
+                  setSearch("");
+                  return;
+                }
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  if (contentSearch) {
+                    const first = matches[0];
+                    if (first) openFile(first.path, first.line);
+                  } else {
+                    const first = results[0];
+                    if (first) openFile(first);
+                  }
+                }
               }}
               placeholder={t(contentSearch ? "搜索文件内容" : "搜索文件")}
               aria-label={t("搜索文件")}
