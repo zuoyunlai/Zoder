@@ -36,6 +36,7 @@
 | 0028 | hooks 生命周期修复：会话规则跨重连保留、子代理事件顺序、技能加载检测（含斜杠命令）、全局 hooks 项目目录、SessionEnd 并发 |
 | 0029 | 重生成支持：删除最后一条用户消息及其回复后再重新发送 |
 | 0030 | 加载已启用 Claude 插件的 hooks：解析 enabledPlugins/installed_plugins.json，展开 `${CLAUDE_PLUGIN_ROOT}`，按会话绑定项目目录 |
+| 0031 | 项目级 Claude 插件启用/禁用：按会话工作区合并项目设置，覆盖用户级插件选择，并按项目设置 mtime 缓存 |
 
 ## 使用
 
@@ -83,6 +84,13 @@ powershell -File scripts/test-goose-patches.ps1
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0031 项目级 Claude 插件启用
+
+`0031-claude-plugin-project-enable.patch`：
+
+- `for_project` 按会话工作区重新计算 Claude 插件 hooks：项目 `.claude/settings*.json` 的 `enabledPlugins` 可以启用用户级未启用的插件，`disabledPlugins` 可以覆盖用户级启用；
+- 项目插件规则按项目设置文件的 mtime 缓存，避免每次工具调用都读取插件目录；项目设置修改后自动失效，用户级插件变更仍建议重启应用。
 
 ## 0030 Claude 插件 hooks
 

@@ -445,4 +445,68 @@ mod tests {
         fs::remove_dir_all(workspace).ok();
         fs::remove_dir_all(home).ok();
     }
+
+    #[test]
+    fn project_settings_control_plugin_hook_listing() {
+        let workspace = temp_workspace();
+        let home = std::env::temp_dir().join(format!(
+            "zoder-hooks-project-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let plugin = home.join("demo-plugin");
+        fs::create_dir_all(plugin.join("hooks")).unwrap();
+        fs::write(
+            plugin.join("hooks/hooks.json"),
+            serde_json::json!({
+                "hooks": {
+                    "SessionStart": [{
+                        "hooks": [{"type": "command", "command": "echo start"}]
+                    }]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::create_dir_all(home.join(".claude/plugins")).unwrap();
+        fs::write(home.join(".claude/settings.json"), "{}").unwrap();
+        fs::write(
+            home.join(".claude/plugins/installed_plugins.json"),
+            serde_json::json!({
+                "version": 2,
+                "plugins": {
+                    "demo@market": [{
+                        "scope": "user",
+                        "installPath": plugin.to_string_lossy(),
+                        "version": "1.0.0",
+                        "lastUpdated": "2026-12-01T00:00:00Z"
+                    }]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        fs::write(
+            workspace.join(".claude/settings.local.json"),
+            serde_json::json!({"enabledPlugins": {"demo@market": true}}).to_string(),
+        )
+        .unwrap();
+        let listed = collect_hooks_with(workspace.to_string_lossy().as_ref(), Some(&home));
+        assert!(listed.iter().any(|hook| hook.source == "插件 demo"));
+
+        fs::write(
+            workspace.join(".claude/settings.local.json"),
+            serde_json::json!({"disabledPlugins": ["demo@market"]}).to_string(),
+        )
+        .unwrap();
+        let listed = collect_hooks_with(workspace.to_string_lossy().as_ref(), Some(&home));
+        assert!(!listed.iter().any(|hook| hook.source == "插件 demo"));
+
+        fs::remove_dir_all(workspace).ok();
+        fs::remove_dir_all(home).ok();
+    }
 }
