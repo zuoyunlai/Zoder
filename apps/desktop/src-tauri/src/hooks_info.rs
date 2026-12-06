@@ -1,9 +1,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 const DETAIL_LIMIT: usize = 160;
+const MAX_JSON_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +25,16 @@ fn truncate(value: &str) -> String {
     } else {
         text
     }
+}
+
+fn read_json_limited<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    let mut limited = std::fs::File::open(path).ok()?.take(MAX_JSON_BYTES + 1);
+    let mut text = String::new();
+    limited.read_to_string(&mut text).ok()?;
+    if text.len() as u64 > MAX_JSON_BYTES {
+        return None;
+    }
+    serde_json::from_str(&text).ok()
 }
 
 fn hook_paths(workspace: &str, home: Option<&Path>) -> Vec<(String, PathBuf)> {
@@ -110,10 +122,7 @@ fn enabled_plugin_keys(workspace: &str, home: &Path) -> Vec<String> {
         root.join(".claude").join("settings.local.json"),
     ];
     for path in paths {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        let Some(value) = read_json_limited::<Value>(&path) else {
             continue;
         };
         collect_plugin_values(&value, "enabledPlugins", &mut values);
@@ -206,10 +215,7 @@ fn installed_plugin_paths(home: &Path) -> HashMap<String, PathBuf> {
         .join(".claude")
         .join("plugins")
         .join("installed_plugins.json");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return HashMap::new();
-    };
-    let Ok(file) = serde_json::from_str::<InstalledPluginsFile>(&text) else {
+    let Some(file) = read_json_limited::<InstalledPluginsFile>(&path) else {
         return HashMap::new();
     };
     file.plugins
@@ -294,10 +300,7 @@ fn action_detail(action: &Value) -> (String, String) {
 }
 
 fn collect_from_file(source: &str, path: &Path, out: &mut Vec<HookInfo>) {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return;
-    };
-    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+    let Some(value) = read_json_limited::<Value>(path) else {
         return;
     };
     let Some(hooks) = value.get("hooks").and_then(Value::as_object) else {
@@ -367,6 +370,20 @@ mod tests {
         let truncated = truncate(&format!("{exact}尾"));
         assert!(truncated.ends_with('…'));
         assert_eq!(truncated.chars().count(), DETAIL_LIMIT + 1);
+    }
+
+    #[test]
+    fn rejects_oversized_json_files() {
+        let workspace = temp_workspace();
+        let path = workspace.join("big.json");
+        fs::write(
+            &path,
+            format!("{{\"x\":\"{}\"}}", "a".repeat(MAX_JSON_BYTES as usize)),
+        )
+        .unwrap();
+
+        assert!(read_json_limited::<Value>(&path).is_none());
+        fs::remove_dir_all(workspace).ok();
     }
 
     fn temp_workspace() -> PathBuf {

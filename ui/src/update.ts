@@ -42,27 +42,34 @@ export function isNewerVersion(latest: string, current: string): boolean {
 export async function fetchLatestRelease(
   fetcher: typeof fetch = fetch,
 ): Promise<ReleaseInfo> {
-  const response = await fetcher(RELEASE_API, {
-    headers: { Accept: "application/vnd.github+json" },
-  });
-  if (!response.ok) {
-    throw new Error(`检查更新失败（HTTP ${response.status}）`);
-  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetcher(RELEASE_API, {
+      headers: { Accept: "application/vnd.github+json" },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`检查更新失败（HTTP ${response.status}）`);
+    }
 
-  const data = (await response.json()) as Record<string, unknown>;
-  if (typeof data.tag_name !== "string" || !data.tag_name.trim()) {
-    throw new Error("无效的版本信息");
-  }
+    const data = (await response.json()) as Record<string, unknown>;
+    if (typeof data.tag_name !== "string" || !data.tag_name.trim()) {
+      throw new Error("无效的版本信息");
+    }
 
-  return {
-    version: normalizeVersion(data.tag_name),
-    url:
-      typeof data.html_url === "string" && data.html_url
-        ? data.html_url
-        : RELEASE_FALLBACK,
-    name: typeof data.name === "string" ? data.name : "",
-    notes: typeof data.body === "string" ? data.body : "",
-    publishedAt:
-      typeof data.published_at === "string" ? data.published_at : "",
-  };
+    return {
+      version: normalizeVersion(data.tag_name),
+      url:
+        typeof data.html_url === "string" && data.html_url
+          ? data.html_url
+          : RELEASE_FALLBACK,
+      name: typeof data.name === "string" ? data.name : "",
+      notes: typeof data.body === "string" ? data.body : "",
+      publishedAt:
+        typeof data.published_at === "string" ? data.published_at : "",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }

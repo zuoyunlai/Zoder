@@ -227,15 +227,21 @@ powershell -File scripts/build-installer.ps1
 
 `apps/desktop/src-tauri/target/release/bundle/nsis/Zoder_<version>_x64-setup.exe`
 
-如果仓库不在 C 盘，脚本会把 `TEMP`/`TMP` 指向 `.build/tmp`，避免 Tauri 跨盘移动 NSIS 工具失败。安装包目前未签名，Windows SmartScreen 可能提示。
+如果仓库不在 C 盘，脚本会把 `TEMP`/`TMP` 指向 `.build/tmp`，避免 Tauri 跨盘移动 NSIS 工具失败。安装包默认未签名；提供以下环境变量即可启用 Windows 代码签名：
+
+- `ZODER_WINDOWS_CERT_THUMBPRINT`：证书指纹；
+- `ZODER_WINDOWS_TIMESTAMP_URL`：时间戳服务（可选）；
+- `ZODER_WINDOWS_SIGN_COMMAND`：自定义签名命令（与指纹二选一）。
+
+尚未集成自动更新插件；「检查更新」只打开 GitHub Releases。
 
 ## 浏览器/手机配对
 
 桌面端“设置” → “开始局域网配对”，应用会启动内置静态前端服务并显示链接。手机与电脑连同一局域网，在手机浏览器打开链接即可使用同一 ACP 会话。
 
-- 链接包含一次性 ACP token，拿到链接的人可以操作当前工作区；用完点“停止配对”；
+- 链接载荷放在 URL `#` 片段中（不会进入 HTTP 请求行或日志）；链接包含配对令牌，打开后换取的每客户端令牌可在设置中单独断开；
 - 首次使用可能需要在 Windows 防火墙中允许 Zoder 访问专用网络；
-- 配对服务监听局域网端口，ACP 仍绑定在 127.0.0.1，由应用内的 WebSocket 代理转发；
+- 配对服务只绑定链接中公布的局域网地址（无局域网地址时仅监听 127.0.0.1），ACP 仍绑定在 127.0.0.1，由应用内的 WebSocket 代理转发；
 - 应用退出后配对服务随之结束。
 
 开发调试仍可用 Vite（见“开发”）。
@@ -264,7 +270,7 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 - diff 由打过补丁的内置智能体后端的 write/edit 工具回传；shell 内改文件不会产生 diff 卡片；
 - 项目树仅桌面端可浏览；文件预览可编辑并保存；浏览器模式只能聊天与看会话；
 - 生成中不能切换工作区；
-- 精简 sidecar 不含本地推理、语音、AWS/云厂商、code-mode、tree-sitter；需要时恢复默认 features 并安装 libclang；
+- 精简 sidecar 不含本地推理、语音与 AWS/云厂商；需要时恢复默认 features 并安装 libclang；
 - 工具参数修复、能力画像、Windows UTF-8、ACP diff、审批重放与 hooks 由打过补丁的内置智能体后端提供，需先运行 `scripts/build-goose.ps1`；
 - 能力画像属于提示级约束，模型仍可能不遵守；真实模型对比评测待更多 Key/余额可用后进行；
 - 项目提示读取 `.goosehints`、`AGENTS.md`、`CLAUDE.md`；支持 Claude `settings.json` 的 command/http/mcp_tool/prompt/agent hooks（args、async、`if`、`shell`、`statusMessage`、`hookSpecificOutput`、`additionalContext`、`asyncRewake` 等），并加载已启用 Claude 插件的 `hooks/hooks.json`（项目级 `enabledPlugins`/`disabledPlugins` 按会话生效，`enabledPlugins: false` 按用户 < 项目 < 项目本地设置覆盖；插件启用/停用与 hooks 变更自动失效缓存；越出插件缓存目录的插件键会被忽略）；`SKILL.md` 与子代理 frontmatter 的 `hooks` 在加载后按会话生效；
@@ -272,7 +278,7 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 - MCP 服务器在设置中按会话配置（stdio/http）并保存在本机，新建或重新打开会话后生效；
 - 浏览器用配对链接换取每客户端独立令牌，可在设置中查看连接并逐个断开；校验 Origin，goose 令牌不会暴露给浏览器；停止配对后全部失效；局域网内无 TLS；
 - API Key 变更后需要重启应用；
-- 安装包可生成（NSIS），但未签名、无自动更新；「关于」页可在线检查新版本（需仓库公开，私有仓库请打开版本发布页）；品牌化未完成。
+- 安装包可生成（NSIS），支持通过环境变量注入 Windows 代码签名；自动更新插件未集成，「关于」页仅在线检查新版本并跳转 Releases（需仓库公开）；品牌化未完成。
 
 ## 目录
 

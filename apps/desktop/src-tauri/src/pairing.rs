@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Shutdown, TcpListener, TcpStream, UdpSocket};
 use std::path::{Component, Path};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -14,6 +14,8 @@ use crate::goose::GooseState;
 
 const MAX_PAIRING_CONNECTIONS: usize = 64;
 const MAX_FAILED_PAIR_ATTEMPTS: u32 = 5;
+const MAX_TRACKED_PEERS: usize = 256;
+const PEER_IDLE_RESET: Duration = Duration::from_secs(600);
 
 struct ConnectionSlot(Arc<AtomicUsize>);
 
@@ -22,6 +24,41 @@ impl Drop for ConnectionSlot {
         self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
+
+struct PairFailure {
+    failures: u32,
+    blocked_until: Option<Instant>,
+    last_seen: Instant,
+}
+
+#[cfg(windows)]
+fn enable_keepalive(stream: &TcpStream, idle_secs: u32, interval_secs: u32) {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{tcp_keepalive, WSAIoctl, SIO_KEEPALIVE_VALS};
+
+    let alive = tcp_keepalive {
+        onoff: 1,
+        keepalivetime: idle_secs * 1000,
+        keepaliveinterval: interval_secs * 1000,
+    };
+    let mut returned = 0u32;
+    unsafe {
+        WSAIoctl(
+            stream.as_raw_socket() as _,
+            SIO_KEEPALIVE_VALS,
+            &alive as *const _ as *const _,
+            std::mem::size_of::<tcp_keepalive>() as u32,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+            None,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn enable_keepalive(_stream: &TcpStream, _idle_secs: u32, _interval_secs: u32) {}
 
 pub struct PairingState {
     server: Mutex<Option<PairingServer>>,
@@ -214,8 +251,7 @@ struct Gateway {
     goose_token: String,
     lan_ip: String,
     tokens: Arc<TokenStore>,
-    pair_failures: Arc<AtomicU32>,
-    pair_block_until: Arc<Mutex<Option<Instant>>>,
+    pair_failures: Arc<Mutex<HashMap<IpAddr, PairFailure>>>,
 }
 
 #[tauri::command]
@@ -250,8 +286,7 @@ pub fn start_pairing(
         goose_token,
         lan_ip: ip.clone(),
         tokens: tokens.clone(),
-        pair_failures: Arc::new(AtomicU32::new(0)),
-        pair_block_until: Arc::new(Mutex::new(None)),
+        pair_failures: Arc::new(Mutex::new(HashMap::new())),
     };
 
     let handle = app.clone();
@@ -260,7 +295,7 @@ pub fn start_pairing(
     thread::spawn(move || {
         while !accept_stop.load(Ordering::SeqCst) {
             match listener.accept() {
-                Ok((stream, _)) => {
+                Ok((stream, addr)) => {
                     if active.fetch_add(1, Ordering::SeqCst) >= MAX_PAIRING_CONNECTIONS {
                         active.fetch_sub(1, Ordering::SeqCst);
                         drop(stream);
@@ -268,11 +303,14 @@ pub fn start_pairing(
                     }
                     let slot = ConnectionSlot(active.clone());
                     let _ = stream.set_nonblocking(false);
+                    enable_keepalive(&stream, 60, 10);
+                    let peer = addr.ip();
                     let connection_app = handle.clone();
                     let connection_gateway = gateway.clone();
                     thread::spawn(move || {
                         let _slot = slot;
-                        let _ = handle_connection(stream, &connection_app, &connection_gateway);
+                        let _ =
+                            handle_connection(stream, peer, &connection_app, &connection_gateway);
                     });
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -317,7 +355,7 @@ pub fn revoke_pairing_client(pairing: tauri::State<'_, PairingState>, id: u64) -
 
 fn build_link(ip: &str, port: u16, token: &str, cwd: &str) -> String {
     format!(
-        "http://{ip}:{port}/?acp=ws://{ip}:{port}/acp&token={}&cwd={}",
+        "http://{ip}:{port}/#acp=ws://{ip}:{port}/acp&token={}&cwd={}",
         encode(token),
         encode(cwd)
     )
@@ -331,6 +369,7 @@ fn lan_ip() -> Option<String> {
 
 fn handle_connection(
     mut client: TcpStream,
+    peer: IpAddr,
     app: &AppHandle,
     gateway: &Gateway,
 ) -> std::io::Result<()> {
@@ -340,7 +379,6 @@ fn handle_connection(
     if head.is_empty() {
         return Ok(());
     }
-    client.set_read_timeout(None)?;
 
     let first_line = head.lines().next().unwrap_or_default();
     let mut parts = first_line.split_whitespace();
@@ -349,15 +387,17 @@ fn handle_connection(
     let path = target.split('?').next().unwrap_or("/");
 
     if method == "POST" && path == "/pair" {
-        return handle_pair_request(client, &head, gateway);
+        return handle_pair_request(client, peer, &head, gateway);
     }
 
     if method != "GET" {
         return write_response(&mut client, 405, "text/plain", b"Method Not Allowed");
     }
 
-    let is_websocket = head.to_ascii_lowercase().contains("upgrade: websocket");
-    if target.starts_with("/acp") && is_websocket {
+    if path == "/acp" {
+        if !is_websocket_upgrade(&head) {
+            return write_response(&mut client, 400, "text/plain", b"Bad Request");
+        }
         if !origin_allowed(&head, &gateway.lan_ip, gateway.pair_port) {
             return write_response(&mut client, 403, "text/plain", b"Forbidden");
         }
@@ -366,6 +406,7 @@ fn handle_connection(
         else {
             return write_response(&mut client, 403, "text/plain", b"Forbidden");
         };
+        client.set_read_timeout(None)?;
         return proxy_websocket(client, &head, &upstream_target, &client_token, gateway);
     }
 
@@ -426,39 +467,67 @@ fn constant_time_eq(left: &str, right: &str) -> bool {
         == 0
 }
 
-fn pair_attempt_allowed(gateway: &Gateway) -> bool {
+fn pair_attempt_allowed(gateway: &Gateway, peer: IpAddr) -> bool {
     gateway
-        .pair_block_until
+        .pair_failures
         .lock()
         .ok()
-        .and_then(|until| *until)
+        .and_then(|failures| failures.get(&peer).and_then(|state| state.blocked_until))
         .is_none_or(|deadline| Instant::now() >= deadline)
 }
 
-fn record_pair_failure(gateway: &Gateway) {
-    let failures = gateway.pair_failures.fetch_add(1, Ordering::SeqCst) + 1;
-    if failures >= MAX_FAILED_PAIR_ATTEMPTS {
-        let shift = (failures - MAX_FAILED_PAIR_ATTEMPTS).min(5);
-        let delay = Duration::from_secs(1u64 << shift);
-        if let Ok(mut until) = gateway.pair_block_until.lock() {
-            *until = Some(Instant::now() + delay);
-        }
+fn failure_delay(failures: u32) -> Option<Duration> {
+    if failures < MAX_FAILED_PAIR_ATTEMPTS {
+        return None;
+    }
+    let shift = (failures - MAX_FAILED_PAIR_ATTEMPTS).min(5);
+    Some(Duration::from_secs(1u64 << shift))
+}
+
+fn record_pair_failure(gateway: &Gateway, peer: IpAddr) {
+    let Ok(mut failures) = gateway.pair_failures.lock() else {
+        return;
+    };
+    if failures.len() >= MAX_TRACKED_PEERS {
+        failures.retain(|_, state| state.last_seen.elapsed() < PEER_IDLE_RESET);
+    }
+    if failures.len() >= MAX_TRACKED_PEERS {
+        failures.clear();
+    }
+    let now = Instant::now();
+    let state = failures.entry(peer).or_insert(PairFailure {
+        failures: 0,
+        blocked_until: None,
+        last_seen: now,
+    });
+    state.failures += 1;
+    state.last_seen = now;
+    if let Some(delay) = failure_delay(state.failures) {
+        state.blocked_until = Some(now + delay);
     }
 }
 
-fn record_pair_success(gateway: &Gateway) {
-    gateway.pair_failures.store(0, Ordering::SeqCst);
-    if let Ok(mut until) = gateway.pair_block_until.lock() {
-        *until = None;
+fn record_pair_success(gateway: &Gateway, peer: IpAddr) {
+    if let Ok(mut failures) = gateway.pair_failures.lock() {
+        failures.remove(&peer);
     }
 }
 
 fn handle_pair_request(
     mut client: TcpStream,
+    peer: IpAddr,
     head: &str,
     gateway: &Gateway,
 ) -> std::io::Result<()> {
-    if !pair_attempt_allowed(gateway) {
+    let content_type = header_value(head, "content-type").unwrap_or_default();
+    let is_json = content_type
+        .split(';')
+        .next()
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("application/json"));
+    if !is_json {
+        return write_response(&mut client, 415, "text/plain", b"Unsupported Media Type");
+    }
+    if !pair_attempt_allowed(gateway, peer) {
         return write_response(&mut client, 429, "text/plain", b"Too Many Requests");
     }
     let Ok(body) = read_body(&mut client, head) else {
@@ -470,10 +539,10 @@ fn handle_pair_request(
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default();
     if !constant_time_eq(provided, &gateway.pair_token) {
-        record_pair_failure(gateway);
+        record_pair_failure(gateway, peer);
         return write_response(&mut client, 403, "text/plain", b"Forbidden");
     }
-    record_pair_success(gateway);
+    record_pair_success(gateway, peer);
 
     let label = header_value(head, "user-agent")
         .filter(|value| !value.is_empty())
@@ -559,6 +628,7 @@ fn write_response(
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        415 => "Unsupported Media Type",
         429 => "Too Many Requests",
         _ => "Error",
     };
@@ -588,6 +658,17 @@ fn header_value<'a>(head: &'a str, name: &str) -> Option<&'a str> {
         let (key, value) = line.split_once(':')?;
         key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
     })
+}
+
+fn is_websocket_upgrade(head: &str) -> bool {
+    let upgrade =
+        header_value(head, "upgrade").is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
+    let connection = header_value(head, "connection").is_some_and(|value| {
+        value
+            .split(',')
+            .any(|token| token.trim().eq_ignore_ascii_case("upgrade"))
+    });
+    upgrade && connection
 }
 
 /// Rejects cross-site WebSocket hijacking: a browser page on another origin
@@ -634,6 +715,8 @@ fn proxy_websocket(
     let pair_port = gateway.pair_port;
     let mut upstream = TcpStream::connect(("127.0.0.1", acp_port))?;
     upstream.set_write_timeout(Some(Duration::from_secs(30)))?;
+    upstream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    enable_keepalive(&upstream, 60, 10);
 
     let mut rewritten = String::new();
     for (index, line) in head.lines().enumerate() {
@@ -672,6 +755,7 @@ fn proxy_websocket(
         std::io::copy(&mut upstream, &mut client)?;
         return Ok(());
     }
+    upstream.set_read_timeout(None)?;
 
     let Some(stream_id) = gateway.tokens.add_stream(client_token, client.try_clone()?) else {
         let _ = client.shutdown(Shutdown::Both);
@@ -720,8 +804,58 @@ mod tests {
         let link = build_link("192.168.0.5", 51789, "abc123", "G:\\work");
         assert_eq!(
             link,
-            "http://192.168.0.5:51789/?acp=ws://192.168.0.5:51789/acp&token=abc123&cwd=G%3A%5Cwork"
+            "http://192.168.0.5:51789/#acp=ws://192.168.0.5:51789/acp&token=abc123&cwd=G%3A%5Cwork"
         );
+    }
+
+    #[test]
+    fn failure_delay_grows_then_caps() {
+        assert_eq!(failure_delay(4), None);
+        assert_eq!(failure_delay(5), Some(Duration::from_secs(1)));
+        assert_eq!(failure_delay(6), Some(Duration::from_secs(2)));
+        assert_eq!(failure_delay(10), Some(Duration::from_secs(32)));
+        assert_eq!(failure_delay(11), Some(Duration::from_secs(32)));
+    }
+
+    #[test]
+    fn backoff_is_tracked_per_peer() {
+        fn gateway() -> Gateway {
+            Gateway {
+                acp_port: std::sync::Arc::new(std::sync::atomic::AtomicU16::new(0)),
+                pair_port: 51789,
+                pair_token: "pair".to_string(),
+                goose_token: "goose".to_string(),
+                lan_ip: "127.0.0.1".to_string(),
+                tokens: Arc::new(TokenStore::default()),
+                pair_failures: Arc::new(Mutex::new(HashMap::new())),
+            }
+        }
+
+        let gateway = gateway();
+        let blocked: IpAddr = "192.168.0.2".parse().unwrap();
+        let other: IpAddr = "192.168.0.3".parse().unwrap();
+        for _ in 0..5 {
+            record_pair_failure(&gateway, blocked);
+        }
+
+        assert!(!pair_attempt_allowed(&gateway, blocked));
+        assert!(pair_attempt_allowed(&gateway, other));
+
+        record_pair_success(&gateway, blocked);
+        assert!(pair_attempt_allowed(&gateway, blocked));
+    }
+
+    #[test]
+    fn websocket_upgrade_requires_both_headers() {
+        assert!(is_websocket_upgrade(
+            "GET /acp HTTP/1.1\r\nUpgrade: WebSocket\r\nConnection: keep-alive, Upgrade\r\n\r\n"
+        ));
+        assert!(!is_websocket_upgrade(
+            "GET /acp HTTP/1.1\r\nUpgrade: WebSocket\r\n\r\n"
+        ));
+        assert!(!is_websocket_upgrade(
+            "GET /acp HTTP/1.1\r\nConnection: Upgrade\r\n\r\n"
+        ));
     }
 
     #[test]

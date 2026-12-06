@@ -753,6 +753,10 @@ const EN: Record<string, string> = {
   "工具调用": "Tool call",
   "未找到 ACP 连接信息，请从桌面端打开配对链接":
     "ACP connection info not found. Open the pairing link from the desktop app.",
+  "配对失败，请重新生成配对链接":
+    "Pairing failed. Generate a new pairing link.",
+  "无法连接配对服务，请确认与桌面端在同一网络":
+    "Cannot reach the pairing service. Check that both devices are on the same network.",
   "代码": "Code",
   "复制代码": "Copy code",
   "详情": "Details",

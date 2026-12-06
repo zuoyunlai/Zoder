@@ -271,12 +271,23 @@ fs::copy(&source, backup_dir.join(name))?;
 ## 五、修复状态（2026-12-06 第二轮）
 
 - **H1**：已加固。写入/创建/重命名/删除时用不带 `FILE_SHARE_DELETE` 的目录句柄钉住父目录，拒绝 reparse-point 父目录，目标文件经 `FILE_FLAG_OPEN_REPARSE_POINT` 句柄截断写入；重命名/删除仍为路径 API（句柄相对重命名未实现）。
-- **M3/M5/L9**：`/pair` 缺失 `Origin` 直接拒绝，token 常量时间比较，连续 5 次失败后指数退避，全局并发连接上限 64；监听地址改为配对链接中公布的 LAN IP（离线时 127.0.0.1），不再绑定 `0.0.0.0`。
-- **M4/L10/L11**：请求头改为 `peek` + 按需消费的分块读取（不会吞掉 body），并设置 30 秒写超时；WebSocket 空闲心跳未做。
+- **M3/M5/L9**：`/pair` 缺失 `Origin` 直接拒绝，token 常量时间比较，失败退避改为**按来源 IP** 记录并指数增长（不再让单个 LAN 对端锁死所有人），全局并发连接上限 64；`/pair` 仅接受 `application/json`；监听地址改为配对链接中公布的 LAN IP（离线时 127.0.0.1），不再绑定 `0.0.0.0`。
+- **M4/L10/L11**：请求头改为 `peek` + 按需消费的分块读取（不会吞掉 body），保留 10 秒 body 读取超时，并设置 30 秒写超时；上游握手读取设 10 秒超时，101 后清除；客户端与上游套接字启用 TCP keepalive（60/10 秒）；WebSocket 应用层心跳仍未实现。
 - **M6/M7**：原子写、按头部流式读取与备份保留策略此前已完成。
 - **L4**：`search_entries` 增加 `MAX_SEARCH_VISITED` 上限，避免无匹配时全量遍历工作区；`search_contents` 另设 `MAX_CONTENT_VISITED = 20000` 的遍历上限。
 - **L4a/L1/L3**：新增 `relative_slash(root, path)`，统一用 canonical 根 + `strip_prefix` 生成 `\`→`/` 路径；`list_dir`、`search_files`、`search_contents`、`search_entries` 全部复用，strip 失败时回退 canonicalize 后再比较。
 - **L5/P2-13**：`main.rs` 增加 `#[cfg(not(windows))] compile_error!`，与 README 的 Windows-only 声明一致，不再静默走空实现。
 - **M2**：监听缓冲区解析改为显式边界检查 + 逐 2 字节读取，并清理对应 clippy 警告。
 - **L6**：无法解析的 pid 文件改为移动为 `.pid.invalid` 并记录日志，不再静默删除。
-- **L8**：插件 key 已有字符校验，缓存路径 canonicalize 后校验前缀；`truncate` 改为按字符判断是否截断，多字节文本不再误加/漏加省略号；`installPath` 仍信任安装记录。
+- **L8**：插件 key 已有字符校验，缓存路径 canonicalize 后校验前缀；`truncate` 改为按字符判断是否截断；settings/plugin JSON 读取统一为 `read_json_limited`，超过 1 MB 的文件直接忽略；`installPath` 仍信任安装记录。
+
+## 六、第三轮修复（2026-12-06）
+
+- **配对路由/协议**：`GET /acp` 仅在 `Upgrade: websocket` 且 `Connection` 含 `upgrade` 时进入代理，路径改为精确匹配；`/pair` 仅接受 `application/json`；配对链接载荷移入 URL `#` 片段，不再出现在请求行/日志中。
+- **配对韧性**：失败退避按来源 IP 隔离并限制跟踪表大小；请求体与上游握手均有超时；套接字启用 TCP keepalive，减少半开隧道占用的线程与连接槽。
+- **更新检查**：生产 CSP 放行 `https://api.github.com`；`fetchLatestRelease` 增加 8 秒 AbortController 超时。
+- **UI**：`MarkdownMessage` 改为 `memo` 并复用固定 `remarkPlugins` 数组；浏览器配对在 `/pair` 拒绝或不可达时明确报错，不再回退到配对令牌。
+- **hooks**：settings/plugin JSON 读取上限 1 MB。
+- **工程化**：新增 `ci.yml`（UI typecheck/单测 + Rust clippy/test + 版本一致性）、`check-versions.ps1`、发布工作流骨架；patch 测试与兼容检查在 patch/脚本变更时触发；安装脚本支持通过环境变量注入 Windows 签名配置。
+
+仍未完成：ACP 令牌仍通过 WebSocket 查询串进入 WebView（需要 sidecar 鉴权补丁或本机代理，正在与其他补丁会话协调）；App 级 `items` 订阅与 `onBranch` 稳定性优化与进行中的会话分叉 UI 冲突；`build-goose.ps1` 的原子替换/并发保护与补丁工具会话冲突；WebSocket 应用层心跳、仓库清理与代码签名证书需外部输入。

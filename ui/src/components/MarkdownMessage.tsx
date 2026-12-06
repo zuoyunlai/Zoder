@@ -1,4 +1,4 @@
-import { isValidElement, useState, type ReactNode } from "react";
+import { isValidElement, memo, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Copy } from "lucide-react";
@@ -186,12 +186,16 @@ const components: Components = {
   },
 };
 
-export function MarkdownMessage({ text }: { text: string }) {
+const REMARK_PLUGINS = [remarkGfm];
+
+function MarkdownMessageComponent({ text }: { text: string }) {
   return (
     <div className="text-sm">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
         {text}
       </ReactMarkdown>
     </div>
   );
 }
+
+export const MarkdownMessage = memo(MarkdownMessageComponent);

@@ -5,6 +5,18 @@ on:
   schedule:
     # Weekly on Sunday at 03:37 UTC.
     - cron: '37 3 * * 0'
+  push:
+    paths:
+      - 'patches/goose/**'
+      - 'scripts/build-goose.ps1'
+      - 'scripts/test-goose-patches.ps1'
+      - '.github/workflows/patch-tests.yml'
+  pull_request:
+    paths:
+      - 'patches/goose/**'
+      - 'scripts/build-goose.ps1'
+      - 'scripts/test-goose-patches.ps1'
+      - '.github/workflows/patch-tests.yml'
 
 permissions:
   contents: read

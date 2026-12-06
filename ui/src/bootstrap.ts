@@ -14,17 +14,27 @@ async function exchangePairToken(acpUrl: string, token: string): Promise<string>
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
     const httpUrl = new URL(acpUrl.replace(/^ws/, "http"));
-    const response = await fetch(new URL("/pair", httpUrl).toString(), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token }),
-      signal: controller.signal,
-    });
-    if (!response.ok) return token;
+    let response: Response;
+    try {
+      response = await fetch(new URL("/pair", httpUrl).toString(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+        signal: controller.signal,
+      });
+    } catch {
+      throw new Error(
+        translate("无法连接配对服务，请确认与桌面端在同一网络"),
+      );
+    }
+    if (!response.ok) {
+      throw new Error(translate("配对失败，请重新生成配对链接"));
+    }
     const data = (await response.json()) as { token?: unknown };
-    return typeof data.token === "string" && data.token ? data.token : token;
-  } catch {
-    return token;
+    if (typeof data.token !== "string" || !data.token) {
+      throw new Error(translate("配对失败，请重新生成配对链接"));
+    }
+    return data.token;
   } finally {
     clearTimeout(timer);
   }
@@ -35,7 +45,13 @@ export async function resolveBootstrap(): Promise<Bootstrap> {
     return invoke<Bootstrap>("bootstrap");
   }
 
-  const params = new URLSearchParams(window.location.search);
+  const hashParams = new URLSearchParams(
+    window.location.hash.replace(/^#/, ""),
+  );
+  const params =
+    hashParams.has("acp") || hashParams.has("token")
+      ? hashParams
+      : new URLSearchParams(window.location.search);
   const acpUrl = params.get("acp");
   const token = params.get("token");
 
@@ -48,6 +64,7 @@ export async function resolveBootstrap(): Promise<Bootstrap> {
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(bootstrap));
 
     const url = new URL(window.location.href);
+    url.hash = "";
     url.searchParams.delete("acp");
     url.searchParams.delete("token");
     url.searchParams.delete("cwd");

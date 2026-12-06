@@ -4,6 +4,8 @@ eval/
 参考/
 .superpowers/
 .worktrees/
+.tmp_*
+.video_agent/
 
 # node
 node_modules/

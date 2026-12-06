@@ -184,3 +184,14 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **路径一致性**：工作区搜索与目录列表统一走 `relative_slash`（canonical 根 + `strip_prefix`，失败时回退 canonicalize），修复 L3/L4a。
 - **验证**：`cargo test` 104 通过（1 ignored）；`cargo clippy --all-targets` 无警告；`npx tsc -b` 通过；`npx vitest run` 70 个文件 / 440 项通过。
 - **仍未完成**：P0-3/H1（ACP token 仍经查询串交给前端）、P1-7（代码签名与更新器密钥）、P1-10 的分块转录存储、配对 WebSocket 空闲心跳。
+
+## 7. 第三轮修复（2026-12-06）
+
+- **P0-3 部分**：配对链接载荷移入 URL `#` 片段；生产/开发 CSP 放行 `https://api.github.com`，更新检查增加 8 秒超时。ACP 令牌仍经 WebSocket 查询串进入 WebView，需要 sidecar 鉴权补丁或本机代理，待与补丁会话协调。
+- **P1-3 剩余**：失败退避按来源 IP 隔离并限制跟踪表；`/pair` 仅接受 JSON；请求体与上游握手增加超时；套接字启用 TCP keepalive；`/acp` 精确匹配并同时校验 `Upgrade`/`Connection` 头。
+- **P1-7 部分**：安装脚本支持 `ZODER_WINDOWS_CERT_THUMBPRINT` / `ZODER_WINDOWS_TIMESTAMP_URL` / `ZODER_WINDOWS_SIGN_COMMAND`；新增发布工作流骨架与 `check-versions.ps1`；证书与自动更新密钥仍需用户提供。
+- **P2-12 / CI**：新增 `ci.yml`（UI typecheck/单测、Rust clippy/test、版本一致性）；patch 测试与兼容检查在相关 patch/脚本变更时触发。
+- **UI 性能（P1-10）**：`MarkdownMessage` 改为 `memo` 并复用固定插件数组；App 级 `items` 订阅、`onBranch` 稳定性与 ChatPane 派生计算仍与进行中的会话分叉 UI 冲突，留待协调。
+- **hooks**：settings/plugin JSON 读取上限 1 MB；`truncate` 按字符截断。
+- **验证**：`cargo test` 108 通过（1 ignored）；`cargo clippy --all-targets` 无警告；`npx tsc -b` 通过；`npx vitest run` 71 个文件 / 459 项通过；`check-versions.ps1` 与安装脚本通过 PowerShell 解析/执行。
+- **仍需外部输入**：代码签名证书、自动更新私钥、LICENSE 选择、分支/worktree/大体积构建产物清理、patch 工具与 `build-goose.ps1` 的并发保护（与活动补丁会话冲突）。

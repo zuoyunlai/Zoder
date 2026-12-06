@@ -1,0 +1,62 @@
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag, e.g. v0.1.0 (must match project versions)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 240
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: '1'
+      RUSTUP_TOOLCHAIN: stable
+      ZODER_WINDOWS_CERT_THUMBPRINT: ${{ secrets.ZODER_WINDOWS_CERT_THUMBPRINT }}
+      ZODER_WINDOWS_TIMESTAMP_URL: ${{ secrets.ZODER_WINDOWS_TIMESTAMP_URL }}
+      ZODER_WINDOWS_SIGN_COMMAND: ${{ secrets.ZODER_WINDOWS_SIGN_COMMAND }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            apps/desktop/src-tauri -> target
+            .build/goose -> target
+
+      - name: Verify versions
+        shell: pwsh
+        run: ./scripts/check-versions.ps1 -Tag '${{ inputs.tag }}'
+
+      - name: Build sidecar
+        shell: pwsh
+        run: ./scripts/build-goose.ps1
+
+      - name: Build installer
+        shell: pwsh
+        run: ./scripts/build-installer.ps1
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: zoder-installer-${{ inputs.tag }}
+          path: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error

@@ -29,7 +29,25 @@ if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
 
 Push-Location $AppDir
 try {
-    npx --yes @tauri-apps/cli@2.13.0 build --config tauri.conf.json
+    $tauriArgs = @('build', '--config', 'tauri.conf.json')
+    $signing = @{}
+    if ($env:ZODER_WINDOWS_CERT_THUMBPRINT) {
+        $signing.certificateThumbprint = $env:ZODER_WINDOWS_CERT_THUMBPRINT
+        if ($env:ZODER_WINDOWS_TIMESTAMP_URL) {
+            $signing.timestampUrl = $env:ZODER_WINDOWS_TIMESTAMP_URL
+        }
+    }
+    if ($env:ZODER_WINDOWS_SIGN_COMMAND) {
+        $signing.signCommand = $env:ZODER_WINDOWS_SIGN_COMMAND
+    }
+    if ($signing.Count -gt 0) {
+        $configPath = Join-Path $Temp 'signing.json'
+        @{ bundle = @{ windows = $signing } } |
+            ConvertTo-Json -Depth 6 |
+            Set-Content -LiteralPath $configPath -Encoding utf8
+        $tauriArgs += @('--config', $configPath)
+    }
+    npx --yes @tauri-apps/cli@2.13.0 @tauriArgs
     if ($LASTEXITCODE -ne 0) { throw "tauri build failed" }
 }
 finally {

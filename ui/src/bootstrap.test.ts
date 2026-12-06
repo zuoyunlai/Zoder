@@ -17,11 +17,11 @@ describe("browser bootstrap", () => {
     vi.unstubAllGlobals();
   });
 
-  it("exchanges the pairing token for a client token", async () => {
+  it("exchanges the pairing token from the URL fragment", async () => {
     window.history.replaceState(
       {},
       "",
-      "/?acp=ws://192.168.0.5:51789/acp&token=pair&cwd=C%3A%5Cwork",
+      "/#acp=ws://192.168.0.5:51789/acp&token=pair&cwd=C%3A%5Cwork",
     );
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
@@ -40,18 +40,52 @@ describe("browser bootstrap", () => {
       "http://192.168.0.5:51789/pair",
       expect.objectContaining({ method: "POST" }),
     );
+    expect(window.location.hash).toBe("");
   });
 
-  it("falls back to the link token when the exchange is unavailable", async () => {
+  it("still accepts legacy query-string links", async () => {
     window.history.replaceState(
       {},
       "",
-      "/?acp=ws://127.0.0.1:3284/acp&token=dev-token",
+      "/?acp=ws://127.0.0.1:3284/acp&token=legacy&cwd=C%3A%5Cwork",
     );
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ token: "client-token" }),
+      }),
+    );
 
     const bootstrap = await resolveBootstrap();
 
-    expect(bootstrap.token).toBe("dev-token");
+    expect(bootstrap.token).toBe("client-token");
+    expect(window.location.search).toBe("");
+  });
+
+  it("rejects when the pairing service is unreachable", async () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/#acp=ws://127.0.0.1:3284/acp&token=dev-token",
+    );
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+
+    await expect(resolveBootstrap()).rejects.toThrow("无法连接配对服务");
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("rejects when the gateway refuses the pairing token", async () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/#acp=ws://127.0.0.1:3284/acp&token=dev-token",
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: false, status: 403 }),
+    );
+
+    await expect(resolveBootstrap()).rejects.toThrow("配对失败");
   });
 });
