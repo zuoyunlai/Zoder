@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Plus, Puzzle, RefreshCw, Trash2, X } from "lucide-react";
+import { Plus, Puzzle, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { useAppStore } from "../../state/store";
 import { useLanguage, useT } from "../../i18n";
 import {
@@ -57,6 +57,7 @@ export function ExtensionSettings() {
 
   const [entries, setEntries] = useState<ExtensionEntry[]>([]);
   const [available, setAvailable] = useState<ExtensionEntry[]>([]);
+  const [query, setQuery] = useState("");
   const [warnings, setWarnings] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -403,17 +404,33 @@ export function ExtensionSettings() {
     );
   }
 
+  const needle = query.trim().toLowerCase();
+  const matchesQuery = (entry: ExtensionEntry) => {
+    if (!needle) return true;
+    const name = extensionName(entry.extension).toLowerCase();
+    const description = (
+      localizedExtensionDescription(entry.extension, language) ??
+      entry.extension.description ??
+      ""
+    ).toLowerCase();
+    return name.includes(needle) || description.includes(needle);
+  };
   const officialEnabled = entries.filter(
-    (entry) => isOfficialExtension(entry) && entry.enabled,
+    (entry) => isOfficialExtension(entry) && entry.enabled && matchesQuery(entry),
   );
   const officialDisabled = entries.filter(
-    (entry) => isOfficialExtension(entry) && !entry.enabled,
+    (entry) =>
+      isOfficialExtension(entry) && !entry.enabled && matchesQuery(entry),
   );
   const availableEntries = [
     ...officialDisabled.map((entry) => ({ entry, fromAvailable: false })),
-    ...available.map((entry) => ({ entry, fromAvailable: true })),
+    ...available
+      .filter(matchesQuery)
+      .map((entry) => ({ entry, fromAvailable: true })),
   ];
-  const userAdded = entries.filter((entry) => !isOfficialExtension(entry));
+  const userAdded = entries.filter(
+    (entry) => !isOfficialExtension(entry) && matchesQuery(entry),
+  );
 
   function renderEntry(
     entry: ExtensionEntry,
@@ -503,6 +520,17 @@ export function ExtensionSettings() {
             <RefreshCw className="h-4 w-4" />
           </button>
         </div>
+      </div>
+
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={t("搜索扩展…")}
+          aria-label={t("搜索扩展…")}
+          className="w-full rounded-md border border-input bg-background py-1.5 pl-7 pr-2 text-sm"
+        />
       </div>
 
       {warnings.length > 0 ? (

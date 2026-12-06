@@ -101,6 +101,19 @@ describe("ExtensionSettings", () => {
     expect(screen.getByText("MCP")).toBeInTheDocument();
   });
 
+  it("filters extensions by name or description", async () => {
+    render(<ExtensionSettings />);
+    await screen.findByText("Developer");
+
+    fireEvent.change(screen.getByLabelText("搜索扩展…"), {
+      target: { value: "todo" },
+    });
+
+    expect(screen.getByText("Todo")).toBeInTheDocument();
+    expect(screen.queryByText("Developer")).not.toBeInTheDocument();
+    expect(screen.queryByText("Chat Recall")).not.toBeInTheDocument();
+  });
+
   it("shows backend warnings", async () => {
     storeState.listExtensions.mockResolvedValue({
       extensions: [developer],
