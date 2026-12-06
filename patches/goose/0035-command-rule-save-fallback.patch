@@ -1,0 +1,23 @@
+diff --git a/crates/goose/src/permission/command_policy_manager.rs b/crates/goose/src/permission/command_policy_manager.rs
+--- a/crates/goose/src/permission/command_policy_manager.rs
++++ b/crates/goose/src/permission/command_policy_manager.rs
+@@ -146,9 +146,16 @@
+         let temporary =
+             tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
+         std::fs::write(temporary.path(), yaml).map_err(|error| error.to_string())?;
+-        temporary
+-            .persist(&self.user_rules_path)
+-            .map_err(|error| error.to_string())?;
++        if let Err(error) = temporary.persist(&self.user_rules_path) {
++            // Windows can report ERROR_NOT_SAME_DEVICE for redirected or
++            // encrypted directories even on the same volume; copy instead.
++            let persist_error = error.error;
++            let temporary_path = error.file.path().to_path_buf();
++            std::fs::copy(&temporary_path, &self.user_rules_path).map_err(|copy_error| {
++                format!("{persist_error}; copy fallback failed: {copy_error}")
++            })?;
++            let _ = std::fs::remove_file(&temporary_path);
++        }
+         Ok(())
+     }
+ }

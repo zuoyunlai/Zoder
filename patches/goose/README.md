@@ -42,6 +42,7 @@
 | 0031 | 项目级 Claude 插件启用/禁用：按会话工作区合并项目设置，覆盖用户级插件选择，并按项目设置 mtime 缓存 |
 | 0032 | Claude 插件安全与失效：`enabledPlugins:false` 按优先级覆盖、缓存校验用户设置/插件 hooks、拒绝逃逸缓存目录的插件键 |
 | 0033 | `permission.yaml` 保存遇到跨盘 rename 失败时回退为复制 |
+| 0035 | 用户级 `command_rules.yaml` 保存遇到跨盘 rename 失败时回退为复制 |
 
 ## 使用
 
