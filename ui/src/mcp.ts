@@ -10,6 +10,7 @@ export interface McpServerConfig {
   url: string;
   headers: Record<string, string>;
   env: Record<string, string>;
+  enabled?: boolean;
 }
 
 const STORAGE_KEY = "zoder.mcpServers";
@@ -39,19 +40,19 @@ export function loadMcpServers(): McpServerConfig[] {
       } else if (typeof server.command !== "string" || !server.command) {
         return [];
       }
-      return [
-        {
-          name: server.name,
-          transport,
-          command: typeof server.command === "string" ? server.command : "",
-          args: Array.isArray(server.args)
-            ? server.args.filter((arg): arg is string => typeof arg === "string")
-            : [],
-          url: typeof server.url === "string" ? server.url : "",
-          headers: record(server.headers),
-          env: record(server.env),
-        },
-      ];
+      const config: McpServerConfig = {
+        name: server.name,
+        transport,
+        command: typeof server.command === "string" ? server.command : "",
+        args: Array.isArray(server.args)
+          ? server.args.filter((arg): arg is string => typeof arg === "string")
+          : [],
+        url: typeof server.url === "string" ? server.url : "",
+        headers: record(server.headers),
+        env: record(server.env),
+      };
+      if (server.enabled === false) config.enabled = false;
+      return [config];
     });
   } catch {
     return [];
@@ -67,7 +68,9 @@ export function saveMcpServers(servers: McpServerConfig[]): void {
 }
 
 export function toAcpMcpServers(servers: McpServerConfig[]): McpServer[] {
-  return servers.map((server) => {
+  return servers
+    .filter((server) => server.enabled !== false)
+    .map((server) => {
     if (server.transport === "http") {
       return {
         type: "http",

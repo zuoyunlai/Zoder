@@ -28,6 +28,7 @@ export function McpSettings() {
   const [url, setUrl] = useState("");
   const [headers, setHeaders] = useState("");
   const [message, setMessage] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
 
   function update(next: McpServerConfig[]) {
     setServers(next);
@@ -96,6 +97,11 @@ export function McpSettings() {
     const server = buildServer(trimmedName);
     if (!server) return;
 
+    const existing = editingName
+      ? servers.find((item) => item.name === editingName)
+      : undefined;
+    if (existing?.enabled === false) server.enabled = false;
+
     if (editingName) {
       update(
         servers.map((existing) =>
@@ -135,11 +141,43 @@ export function McpSettings() {
     setMessage(t("已移除，新建或重新打开会话后生效"));
   }
 
+  function toggleEnabled(server: McpServerConfig) {
+    const enabled = server.enabled === false;
+    update(
+      servers.map((item) =>
+        item.name === server.name ? { ...item, enabled } : item,
+      ),
+    );
+    setMessage(t("已保存修改，新建或重新打开会话后生效"));
+  }
+
+  const filtered = servers.filter((server) => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return true;
+    return [server.name, server.command, server.url, ...server.args]
+      .join(" ")
+      .toLowerCase()
+      .includes(needle);
+  });
+
   return (
     <div className="space-y-4 text-sm">
       <p className="text-xs text-muted-foreground">
         {t("MCP 服务器按会话启动，配置保存在本机；新建会话或重新打开会话后生效。")}
       </p>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          aria-label={t("搜索 MCP 服务器")}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={t("搜索名称、命令或地址")}
+          className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-xs"
+        />
+        <span className="text-xs text-muted-foreground">
+          {t("{count} 个服务器", { count: filtered.length })}
+        </span>
+      </div>
 
       <div className="space-y-2 rounded-md border border-border p-3">
         {editingName ? (
@@ -256,11 +294,19 @@ export function McpSettings() {
       <div className="space-y-1">
         {servers.length === 0 ? (
           <p className="text-xs text-muted-foreground">{t("还没有配置 MCP 服务器。")}</p>
+        ) : filtered.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+            {t("没有匹配的 MCP 服务器")}
+          </p>
         ) : (
-          servers.map((server) => (
+          filtered.map((server) => {
+            const enabled = server.enabled !== false;
+            return (
             <div
               key={server.name}
-              className="flex items-start justify-between gap-2 rounded-md border border-border p-3"
+              className={`flex items-start justify-between gap-2 rounded-md border border-border p-3 ${
+                enabled ? "" : "opacity-60"
+              }`}
             >
               <div className="min-w-0">
                 <p className="font-medium">
@@ -288,6 +334,23 @@ export function McpSettings() {
               <div className="flex items-center gap-1">
                 <button
                   type="button"
+                  aria-label={
+                    enabled
+                      ? t("停用 {name}", { name: server.name })
+                      : t("启用 {name}", { name: server.name })
+                  }
+                  aria-pressed={enabled}
+                  onClick={() => toggleEnabled(server)}
+                  className={`rounded-md border px-2 py-0.5 text-xs ${
+                    enabled
+                      ? "border-primary/40 bg-primary/10 text-foreground"
+                      : "border-border text-muted-foreground"
+                  }`}
+                >
+                  {enabled ? t("已启用") : t("已停用")}
+                </button>
+                <button
+                  type="button"
                   aria-label={t("编辑 {name}", { name: server.name })}
                   title={t("编辑")}
                   onClick={() => startEdit(server)}
@@ -306,7 +369,8 @@ export function McpSettings() {
                 </button>
               </div>
             </div>
-          ))
+            );
+          })
         )}
       </div>
     </div>

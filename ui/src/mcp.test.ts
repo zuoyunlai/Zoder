@@ -107,6 +107,52 @@ describe("mcp settings", () => {
     ]);
   });
 
+  it("keeps disabled servers out of the ACP configuration", () => {
+    const servers = [
+      {
+        name: "off",
+        transport: "stdio" as const,
+        command: "npx",
+        args: [],
+        url: "",
+        headers: {},
+        env: {},
+        enabled: false,
+      },
+      {
+        name: "on",
+        transport: "stdio" as const,
+        command: "npx",
+        args: [],
+        url: "",
+        headers: {},
+        env: {},
+        enabled: true,
+      },
+    ];
+
+    expect(toAcpMcpServers(servers).map((server) => server.name)).toEqual([
+      "on",
+    ]);
+  });
+
+  it("persists a disabled flag", () => {
+    saveMcpServers([
+      {
+        name: "off",
+        transport: "stdio",
+        command: "npx",
+        args: [],
+        url: "",
+        headers: {},
+        env: {},
+        enabled: false,
+      },
+    ]);
+
+    expect(loadMcpServers()[0].enabled).toBe(false);
+  });
+
   it("parses arguments and environment lines", () => {
     expect(parseArgs("  -y   server  ")).toEqual(["-y", "server"]);
     expect(parseEnv("A=1\n\nBAD\nB = two\n")).toEqual({ A: "1", B: "two" });

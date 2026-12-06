@@ -1,0 +1,76 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { loadMcpServers, saveMcpServers, type McpServerConfig } from "../../mcp";
+import { McpSettings } from "./McpSettings";
+
+const servers: McpServerConfig[] = [
+  {
+    name: "filesystem",
+    transport: "stdio" as const,
+    command: "npx",
+    args: ["server-filesystem"],
+    url: "",
+    headers: {},
+    env: {},
+  },
+  {
+    name: "remote",
+    transport: "http" as const,
+    command: "",
+    args: [],
+    url: "https://mcp.example.com",
+    headers: { Authorization: "Bearer token" },
+    env: {},
+  },
+];
+
+describe("McpSettings", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    saveMcpServers(servers);
+  });
+
+  afterEach(cleanup);
+
+  it("filters servers by name or address", () => {
+    render(<McpSettings />);
+
+    expect(screen.getAllByText(/filesystem/).length).toBeGreaterThan(0);
+    expect(screen.getByText("2 个服务器")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("搜索 MCP 服务器"), {
+      target: { value: "https://mcp" },
+    });
+
+    expect(screen.getAllByText(/remote/).length).toBeGreaterThan(0);
+    expect(screen.queryAllByText(/filesystem/)).toHaveLength(0);
+    expect(screen.getByText("1 个服务器")).toBeInTheDocument();
+  });
+
+  it("shows an empty state when nothing matches", () => {
+    render(<McpSettings />);
+
+    fireEvent.change(screen.getByLabelText("搜索 MCP 服务器"), {
+      target: { value: "missing" },
+    });
+
+    expect(screen.getByText("没有匹配的 MCP 服务器")).toBeInTheDocument();
+    expect(screen.getByText("0 个服务器")).toBeInTheDocument();
+  });
+
+  it("disables a server and persists the flag", () => {
+    render(<McpSettings />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "停用 filesystem" }),
+    );
+
+    expect(
+      screen.getByRole("button", { name: "启用 filesystem" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("已停用")).toBeInTheDocument();
+    expect(
+      loadMcpServers().find((server) => server.name === "filesystem")?.enabled,
+    ).toBe(false);
+  });
+});

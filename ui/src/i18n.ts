@@ -289,6 +289,13 @@ const EN: Record<string, string> = {
     "Removed. Create or reopen a chat to apply.",
   "MCP 服务器按会话启动，配置保存在本机；新建会话或重新打开会话后生效。":
     "MCP servers start per chat and are stored locally. Create or reopen a chat to apply.",
+  "搜索 MCP 服务器": "Search MCP servers",
+  "搜索名称、命令或地址": "Search name, command, or URL",
+  "已启用": "Enabled",
+  "已停用": "Disabled",
+  "停用 {name}": "Disable {name}",
+  "{count} 个服务器": "{count} servers",
+  "没有匹配的 MCP 服务器": "No matching MCP servers",
   "正在编辑：{name}": "Editing: {name}",
   "名称": "Name",
   "传输方式": "Transport",
