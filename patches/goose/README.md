@@ -52,6 +52,9 @@
 | 0041 | shell 工具启动前移除 `ZODER_SECRET_ENV_NAMES` 列出的密钥环境变量 |
 | 0042 | MCP stdio 子进程同样移除 `ZODER_SECRET_ENV_NAMES` 中的密钥 |
 | 0043 | Windows 图片路径检测：支持盘符、反斜杠与 shell 转义 |
+| 0044 | rustfmt：两处长测试断言换行 |
+| 0045 | 测试统一 `env_lock`，修复 `GOOSE_PATH_ROOT` 并行竞争 |
+| 0046 | logging 测试使用临时根 + `env_lock` |
 
 ## 使用
 
@@ -121,10 +124,10 @@ Windows 在 EFS 加密或重定向目录下，`rename` / `NamedTempFile::persist
 | 0033 | `config/permission.rs` → `permission.yaml` |
 | 0035 | `permission/command_policy_manager.rs` → `command_rules.yaml` |
 | 0036 | `sources.rs` 源目录；provider registry 缓存 |
+| 0038 | `plugins/*` 安装/移动目录 |
 
 未做回退的路径：`private_file.rs` 的 Windows `MoveFileExW`（涉及 owner-only ACL，
-不能简单复制）、`plugins/*` 安装目录（失败可见）、`permission_store.rs`（当前无
-调用方）、gateway/roam/CLI update（未使用）。
+不能简单复制）、`permission_store.rs`（当前无调用方）、gateway/roam/CLI update（未使用）。
 
 ## 添加补丁
 
@@ -141,6 +144,22 @@ Windows 在 EFS 加密或重定向目录下，`rename` / `NamedTempFile::persist
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0046 logging 测试环境隔离
+
+`0046-logging-env-lock.patch`：logging 的四个目录测试在临时 `GOOSE_PATH_ROOT`
+下持有 `env_lock`，避免并行时读到其他测试临时修改的根目录。
+
+## 0045 测试 env_lock 统一
+
+`0045-env-lock-tests.patch`：`acp/server/apps.rs`、`goose_apps/cache.rs`、
+`hints/load_hints.rs` 的测试不再直接 `set_var`，统一用 `env_lock::lock_env`。
+
+## 0043 Windows 图片路径检测
+
+`0043-windows-image-path-detection.patch`：`detect_image_path` 原先只从 `/` 找路径
+起点，Windows 的 `C:\...\image.png` 检测不到；现在识别盘符/UNC/反斜杠，并允许后续
+扩展名延长同一候选；`clean_path` 保留 `\.` 作为路径分隔符（`.tmp` 目录）。
 
 ## 0042 MCP 密钥环境清理
 
