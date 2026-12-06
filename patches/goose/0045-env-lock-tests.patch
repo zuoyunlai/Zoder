@@ -1,0 +1,90 @@
+diff --git a/crates/goose/src/acp/server/apps.rs b/crates/goose/src/acp/server/apps.rs
+--- a/crates/goose/src/acp/server/apps.rs
++++ b/crates/goose/src/acp/server/apps.rs
+@@ -259,9 +259,9 @@
+         F: FnOnce(),
+     {
+         let root = TempDir::new().unwrap();
+-        std::env::set_var("GOOSE_PATH_ROOT", root.path());
++        let root_path = root.path().display().to_string();
++        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root_path.as_str()))]);
+         test();
+-        std::env::remove_var("GOOSE_PATH_ROOT");
+     }
+ 
+     #[test]
+diff --git a/crates/goose/src/goose_apps/cache.rs b/crates/goose/src/goose_apps/cache.rs
+--- a/crates/goose/src/goose_apps/cache.rs
++++ b/crates/goose/src/goose_apps/cache.rs
+@@ -262,9 +262,9 @@
+         F: FnOnce(),
+     {
+         let root = TempDir::new().unwrap();
+-        std::env::set_var("GOOSE_PATH_ROOT", root.path());
++        let root_path = root.path().display().to_string();
++        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root_path.as_str()))]);
+         test();
+-        std::env::remove_var("GOOSE_PATH_ROOT");
+     }
+ 
+     #[test]
+diff --git a/crates/goose/src/hints/load_hints.rs b/crates/goose/src/hints/load_hints.rs
+--- a/crates/goose/src/hints/load_hints.rs
++++ b/crates/goose/src/hints/load_hints.rs
+@@ -338,7 +338,8 @@
+     #[serial_test::serial]
+     fn test_global_agents_md_in_agents_home() {
+         let root = TempDir::new().unwrap();
+-        std::env::set_var("GOOSE_PATH_ROOT", root.path());
++        let root_path = root.path().display().to_string();
++        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root_path.as_str()))]);
+ 
+         let agents_home = root.path().join(".agents");
+         fs::create_dir_all(&agents_home).unwrap();
+@@ -359,8 +360,6 @@
+             &gitignore,
+         );
+ 
+-        std::env::remove_var("GOOSE_PATH_ROOT");
+-
+         assert!(hints.contains("Global Hints"));
+         assert!(hints.contains("Global agents home instructions"));
+     }
+@@ -369,7 +368,8 @@
+     #[serial_test::serial]
+     fn test_global_agents_md_imports_not_filtered_by_project_gitignore() {
+         let root = TempDir::new().unwrap();
+-        std::env::set_var("GOOSE_PATH_ROOT", root.path());
++        let root_path = root.path().display().to_string();
++        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root_path.as_str()))]);
+ 
+         let agents_home = root.path().join(".agents");
+         fs::create_dir_all(&agents_home).unwrap();
+@@ -394,8 +394,6 @@
+             &gitignore,
+         );
+ 
+-        std::env::remove_var("GOOSE_PATH_ROOT");
+-
+         assert!(hints.contains("Imported policy content"));
+     }
+ 
+@@ -403,7 +401,8 @@
+     #[serial_test::serial]
+     fn test_global_agents_md_skipped_when_not_in_context_file_names() {
+         let root = TempDir::new().unwrap();
+-        std::env::set_var("GOOSE_PATH_ROOT", root.path());
++        let root_path = root.path().display().to_string();
++        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root_path.as_str()))]);
+ 
+         let agents_home = root.path().join(".agents");
+         fs::create_dir_all(&agents_home).unwrap();
+@@ -420,8 +419,6 @@
+             &[GOOSE_HINTS_FILENAME.to_string()],
+             &gitignore,
+         );
+-
+-        std::env::remove_var("GOOSE_PATH_ROOT");
+ 
+         assert!(!hints.contains("Global agents home instructions"));
+     }
