@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import {
@@ -208,6 +208,12 @@ export default function App() {
   const error = useAppStore((state) => state.error);
   const notice = useAppStore((state) => state.notice);
   const items = useAppStore((state) => state.items);
+  const deferredTranscript = useDeferredValue({ currentId, items });
+  // Never show the previous session's deferred items while a switch settles.
+  const deferredItems =
+    deferredTranscript.currentId === currentId
+      ? deferredTranscript.items
+      : items;
   const permission = useAppStore((state) => state.permission);
   const init = useAppStore((state) => state.init);
   const newSession = useAppStore((state) => state.newSession);
@@ -472,11 +478,14 @@ export default function App() {
       body: status === "error" ? t("会话出错，请查看窗口") : t("回复已完成"),
     }).catch((error) => logError("notify-turn-done", error));
   }, [status, currentTitle, t]);
-  const lastUserItem = [...items]
-    .reverse()
-    .find((item) => item.kind === "user");
-  const lastUserMessage =
-    lastUserItem && lastUserItem.kind === "user" ? lastUserItem.text : null;
+  let lastUserMessage: string | null = null;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    if (item.kind === "user") {
+      lastUserMessage = item.text;
+      break;
+    }
+  }
 
   useEffect(() => {
     applyFontSize(fontSize);
@@ -1171,7 +1180,7 @@ export default function App() {
             {currentId ? (
               <ChatPane
                 key={currentId ?? "no-session"}
-                items={items}
+                items={deferredItems}
                 notice={notice}
                 streaming={status === "streaming"}
                 queued={queued}

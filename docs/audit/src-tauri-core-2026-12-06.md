@@ -305,3 +305,9 @@ fs::copy(&source, backup_dir.join(name))?;
 - **P1-10 部分**：`ChatPane` 的降级提示/轮次 diff 使用 `useMemo`；分支回调稳定化，`MessageBubble` 的 `memo` 不再被内联闭包击穿。
 - **P2-10**：补丁测试脚本增加完整 features 的 `cargo check -p goose`。
 - **验证**：UI `tsc -b` 通过，`vitest run` 463 项通过； Rust 无改动。
+
+## 九、第六轮修复（2026-12-06）
+
+- **P1-10 继续**：App 使用 `useDeferredValue` 延后转录列表渲染，并将最后一条用户消息改为反向扫描；流式更新不再抢占输入与状态渲染。
+- **验证**：UI `tsc -b` 通过，`vitest run` 463 项通过。
+- **待确认**：`feat/command-policy` 可删除；`.build/pkg-tree` worktree 保持不动。

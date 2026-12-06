@@ -211,3 +211,10 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **P2-12**：删除多余的 `patches/goose/.gitkeep`；忽略异常路径产生的 `*build-retry.log`。
 - **验证**：`npx tsc -b` 通过；`npx vitest run` 71 个文件 / 463 项通过；`test-goose-patches.ps1` 通过 PowerShell 解析。
 - **仍未完成**：转录分块/增量渲染、WebSocket 应用层心跳、LICENSE、分支与 worktree 清理、签名证书与更新私钥。
+
+## 10. 第六轮修复（2026-12-06）
+
+- **P1-10 继续**：`App` 用 `useDeferredValue` 延后整段转录渲染，流式高频更新时优先保证输入框与状态更新，减少全量 Markdown 重渲染；最后一条用户消息改为反向扫描，去掉每次渲染的数组复制与反转。
+- **仓库状态**：`feat/command-policy` 已是 `main` 祖先（可安全删除，待确认）；`.build/pkg-tree` 是干净 worktree，位于忽略目录内。
+- **验证**：`tsc -b` 通过，`vitest run` 71 个文件 / 463 项通过。
+- **仍未完成**：转录分块增量存储（需要改 `TranscriptItem` 数据模型）、WebSocket 应用层心跳、LICENSE、分支/worktree 删除、签名证书与更新私钥。
