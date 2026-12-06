@@ -90,6 +90,18 @@ pub fn resolve_within(root: &Path, relative: &str) -> io::Result<PathBuf> {
     Ok(resolved)
 }
 
+/// Returns the path relative to the canonical workspace root with forward
+/// slashes. Falls back to canonicalizing the entry when the walker produced a
+/// differently-spelled root (short names, mapped drives).
+fn relative_slash(root: &Path, path: &Path) -> Option<String> {
+    if let Ok(relative) = path.strip_prefix(root) {
+        return Some(relative.to_string_lossy().replace('\\', "/"));
+    }
+    let canonical = path.canonicalize().ok()?;
+    let relative = canonical.strip_prefix(root).ok()?;
+    Some(relative.to_string_lossy().replace('\\', "/"))
+}
+
 fn keep_walk_entry(entry: &WalkEntry) -> bool {
     if entry.depth() == 0 {
         return true;
@@ -145,10 +157,9 @@ pub fn list_dir(root: &Path, relative: &str) -> io::Result<Vec<DirEntry>> {
         if file_type.is_symlink() {
             continue;
         }
-        let Ok(relative) = entry.path().strip_prefix(&root) else {
+        let Some(path) = relative_slash(&root, entry.path()) else {
             continue;
         };
-        let path = relative.to_string_lossy().replace('\\', "/");
         if path.is_empty() {
             continue;
         }
@@ -297,12 +308,10 @@ fn search_files(root: &Path, query: &str) -> io::Result<Vec<String>> {
     }
 
     let mut results = Vec::new();
-    let mut visited = 0usize;
-    for result in workspace_walker(&root).build() {
-        if results.len() >= MAX_SEARCH_RESULTS || visited >= MAX_SEARCH_VISITED {
+    for result in workspace_walker(&root).build().take(MAX_SEARCH_VISITED) {
+        if results.len() >= MAX_SEARCH_RESULTS {
             break;
         }
-        visited += 1;
         let Ok(entry) = result else {
             continue;
         };
@@ -319,8 +328,8 @@ fn search_files(root: &Path, query: &str) -> io::Result<Vec<String>> {
         if !name.to_lowercase().contains(&needle) {
             continue;
         }
-        if let Ok(relative) = entry.path().strip_prefix(&root) {
-            results.push(relative.to_string_lossy().replace('\\', "/"));
+        if let Some(relative) = relative_slash(&root, entry.path()) {
+            results.push(relative);
             if results.len() >= MAX_SEARCH_RESULTS {
                 break;
             }
@@ -388,10 +397,9 @@ fn search_contents(
         };
         scanned += 1;
 
-        let Ok(relative) = entry.path().strip_prefix(&root) else {
+        let Some(relative) = relative_slash(&root, entry.path()) else {
             continue;
         };
-        let relative = relative.to_string_lossy().replace('\\', "/");
         for (index, line) in text.lines().enumerate() {
             if matches.len() >= limit {
                 break;
@@ -1234,10 +1242,9 @@ fn search_entries(root: &Path, query: &str, limit: usize) -> io::Result<Vec<DirE
         if file_type.is_symlink() {
             continue;
         }
-        let Ok(relative) = entry.path().strip_prefix(&root) else {
+        let Some(path) = relative_slash(&root, entry.path()) else {
             continue;
         };
-        let path = relative.to_string_lossy().replace('\\', "/");
         if path.is_empty() {
             continue;
         }

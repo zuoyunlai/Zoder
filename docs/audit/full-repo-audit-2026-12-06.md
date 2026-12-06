@@ -180,5 +180,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 - **P2-1**：新增 `ui/src/log.ts` 的 `logError(scope, error)`，替换扩展列表、Git 分支、窗口标题、通知、诊断、配对状态/客户端、工作区监听等静默失败；Hooks 列表失败时额外在设置页显示错误。剪贴板与关停路径的静默 catch 保留（失败无补救动作）。
 - **端口/工作区/配对**：见 `docs/audit-src-tauri-rust-audit.md` 与 `src-tauri-core-2026-12-06.md` 的修复状态。
-- **验证**：`cargo test` 103 通过（1 ignored）；`npx tsc -b` 通过；`npx vitest run` 70 个文件 / 440 项通过。
-- **仍未完成**：P0-3/H1（ACP token 仍经查询串交给前端）、P1-7（代码签名与更新器密钥）、P1-10 的分块转录存储、P2-13（非 Windows 未直接报错）、配对 `0.0.0.0` 绑定策略与 WebSocket 空闲心跳。
+- **P2-13**：`main.rs` 增加非 Windows 的 `compile_error!`，空实现不再静默生效。
+- **路径一致性**：工作区搜索与目录列表统一走 `relative_slash`（canonical 根 + `strip_prefix`，失败时回退 canonicalize），修复 L3/L4a。
+- **验证**：`cargo test` 104 通过（1 ignored）；`cargo clippy --all-targets` 无警告；`npx tsc -b` 通过；`npx vitest run` 70 个文件 / 440 项通过。
+- **仍未完成**：P0-3/H1（ACP token 仍经查询串交给前端）、P1-7（代码签名与更新器密钥）、P1-10 的分块转录存储、配对 `0.0.0.0` 绑定策略与 WebSocket 空闲心跳。

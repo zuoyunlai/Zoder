@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(not(windows))]
+compile_error!("Zoder desktop currently supports Windows only");
+
 mod bootstrap;
 mod engine_settings;
 mod fsutil;

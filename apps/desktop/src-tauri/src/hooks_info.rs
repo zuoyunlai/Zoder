@@ -16,8 +16,9 @@ pub struct HookInfo {
 }
 
 fn truncate(value: &str) -> String {
-    let text: String = value.chars().take(DETAIL_LIMIT).collect();
-    if text.len() < value.len() {
+    let mut chars = value.chars();
+    let text: String = chars.by_ref().take(DETAIL_LIMIT).collect();
+    if chars.next().is_some() {
         format!("{text}…")
     } else {
         text
@@ -357,6 +358,16 @@ pub fn list_hooks(workspace: String) -> Vec<HookInfo> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn truncates_by_characters_for_multibyte_text() {
+        let exact = "字".repeat(DETAIL_LIMIT);
+        assert_eq!(truncate(&exact), exact);
+
+        let truncated = truncate(&format!("{exact}尾"));
+        assert!(truncated.ends_with('…'));
+        assert_eq!(truncated.chars().count(), DETAIL_LIMIT + 1);
+    }
 
     fn temp_workspace() -> PathBuf {
         let dir = std::env::temp_dir().join(format!(

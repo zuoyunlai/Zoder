@@ -275,6 +275,8 @@ fs::copy(&source, backup_dir.join(name))?;
 - **M4/L10/L11**：请求头改为 `peek` + 按需消费的分块读取（不会吞掉 body），并设置 30 秒写超时；WebSocket 空闲心跳未做。
 - **M6/M7**：原子写、按头部流式读取与备份保留策略此前已完成。
 - **L4**：`search_entries` 增加 `MAX_SEARCH_VISITED` 上限，避免无匹配时全量遍历工作区。
-- **L4a/L1**：`list_dir` 改用 canonical 根 + `strip_prefix` 生成规范路径（`\`→`/`，消除尾部 `//` 差异）。
+- **L4a/L1/L3**：新增 `relative_slash(root, path)`，统一用 canonical 根 + `strip_prefix` 生成 `\`→`/` 路径；`list_dir`、`search_files`、`search_contents`、`search_entries` 全部复用，strip 失败时回退 canonicalize 后再比较。
+- **L5/P2-13**：`main.rs` 增加 `#[cfg(not(windows))] compile_error!`，与 README 的 Windows-only 声明一致，不再静默走空实现。
+- **M2**：监听缓冲区解析改为显式边界检查 + 逐 2 字节读取，并清理对应 clippy 警告。
 - **L6**：无法解析的 pid 文件改为移动为 `.pid.invalid` 并记录日志，不再静默删除。
-- **L8**：插件 key 已有字符校验，缓存路径 canonicalize 后校验前缀；`installPath` 仍信任安装记录。
+- **L8**：插件 key 已有字符校验，缓存路径 canonicalize 后校验前缀；`truncate` 改为按字符判断是否截断，多字节文本不再误加/漏加省略号；`installPath` 仍信任安装记录。

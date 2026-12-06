@@ -114,10 +114,11 @@ impl ChangeFilter {
 
     fn is_interesting(&self, name: &str) -> bool {
         let relative = name.replace('\\', "/");
-        if relative
-            .split('/')
-            .any(|part| HEAVY_DIRS.iter().any(|heavy| part.eq_ignore_ascii_case(heavy)))
-        {
+        if relative.split('/').any(|part| {
+            HEAVY_DIRS
+                .iter()
+                .any(|heavy| part.eq_ignore_ascii_case(heavy))
+        }) {
             return false;
         }
         if let Some(matchers) = &self.matchers {
@@ -140,16 +141,17 @@ impl ChangeFilter {
             if offset + 12 > transferred {
                 return true;
             }
-            let next =
-                u32::from_ne_bytes(buffer[offset..offset + 4].try_into().unwrap()) as usize;
+            let next = u32::from_ne_bytes(buffer[offset..offset + 4].try_into().unwrap()) as usize;
             let name_len =
                 u32::from_ne_bytes(buffer[offset + 8..offset + 12].try_into().unwrap()) as usize;
-            if name_len % 2 != 0 || offset + 12 + name_len > transferred {
+            if !name_len.is_multiple_of(2) || offset + 12 + name_len > transferred {
                 return true;
             }
-            let units: Vec<u16> = buffer[offset + 12..offset + 12 + name_len]
-                .chunks_exact(2)
-                .map(|chunk| u16::from_ne_bytes([chunk[0], chunk[1]]))
+            let units: Vec<u16> = (0..name_len / 2)
+                .map(|index| {
+                    let start = offset + 12 + index * 2;
+                    u16::from_ne_bytes([buffer[start], buffer[start + 1]])
+                })
                 .collect();
             let name = String::from_utf16_lossy(&units);
             if self.is_interesting(&name) {
@@ -176,11 +178,11 @@ fn run_watch(root: PathBuf, stop: Arc<AtomicBool>, on_change: impl Fn() + Send +
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
         FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
-        FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, OPEN_EXISTING,
     };
-    use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+    use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
     let wide: Vec<u16> = root
         .as_os_str()
