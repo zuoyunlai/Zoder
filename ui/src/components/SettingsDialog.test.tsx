@@ -64,6 +64,15 @@ describe("SettingsDialog", () => {
     expect(screen.getAllByText(/数据目录/).length).toBeGreaterThan(0);
   });
 
+  it("closes on Escape", () => {
+    const onClose = vi.fn();
+    render(<SettingsDialog open onClose={onClose} />);
+
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+
+    expect(onClose).toHaveBeenCalled();
+  });
+
   it("filters settings sections by search", async () => {
     render(<SettingsDialog open onClose={() => {}} />);
 

@@ -108,6 +108,9 @@ export function SettingsDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-dialog-title"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onClose();
+        }}
         className="flex h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-xl md:flex-row"
       >
         <aside className="flex shrink-0 flex-col border-b border-border bg-muted/30 md:w-56 md:border-b-0 md:border-r">

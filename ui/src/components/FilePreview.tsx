@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Check, Copy, FolderOpen, Search } from "lucide-react";
+import { Check, Copy, ExternalLink, FolderOpen, Search } from "lucide-react";
 import { useT } from "../i18n";
 import {
   setLineNumbersEnabled,
@@ -196,6 +196,17 @@ export function FilePreview({
         )}
         {pathCopied ? t("已复制") : t("复制路径")}
       </button>
+      {workspace ? (
+        <button
+          type="button"
+          aria-label={t("用系统默认程序打开")}
+          title={t("用系统默认程序打开")}
+          onClick={() => void invoke("open_path", { path: fullPath })}
+          className="rounded-md border border-border p-1"
+        >
+          <ExternalLink className="h-3.5 w-3.5" />
+        </button>
+      ) : null}
       {workspace ? (
         <button
           type="button"

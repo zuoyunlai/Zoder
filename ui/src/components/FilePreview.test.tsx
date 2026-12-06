@@ -80,6 +80,9 @@ describe("FilePreview", () => {
     expect(
       screen.getByRole("button", { name: "在文件夹显示" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "用系统默认程序打开" }),
+    ).toBeInTheDocument();
   });
 
   it("warns before closing with unsaved edits", () => {
