@@ -55,7 +55,7 @@
 | 0044 | rustfmt：两处长测试断言换行 |
 | 0045 | 测试统一 `env_lock`，修复 `GOOSE_PATH_ROOT` 并行竞争 |
 | 0046 | logging 测试使用临时根 + `env_lock` |
-| 0047 | ACP session/fork：按 `keepThroughMessageId` 精确分支并写 `parent_session_id`；prompt 响应返回 `promptMessageId` |
+| 0047 | ACP session/fork：按 `keepThroughMessageId` 精确分支、写 `parent_session_id` 并清除定时/配方/扩展继承；prompt 响应返回 `promptMessageId` |
 
 ## 使用
 

@@ -1,13 +1,10 @@
 diff --git a/crates/goose/src/session/session_manager.rs b/crates/goose/src/session/session_manager.rs
 --- a/crates/goose/src/session/session_manager.rs
 +++ b/crates/goose/src/session/session_manager.rs
-@@ -638,6 +638,20 @@
-     ) -> Result<()> {
-         self.storage
-             .truncate_conversation_from_message(session_id, message_id)
-+            .await
-+    }
-+
+@@ -641,6 +641,36 @@ impl SessionManager {
+             .await
+     }
+ 
 +    pub async fn message_exists(&self, session_id: &str, message_id: &str) -> Result<bool> {
 +        self.storage.message_exists(session_id, message_id).await
 +    }
@@ -19,10 +16,29 @@ diff --git a/crates/goose/src/session/session_manager.rs b/crates/goose/src/sess
 +    ) -> Result<()> {
 +        self.storage
 +            .truncate_conversation_after_message(session_id, message_id)
-             .await
-     }
- 
-@@ -2995,6 +3009,52 @@
++            .await
++    }
++
++    pub async fn clear_fork_inheritance(
++        &self,
++        session_id: &str,
++        parent_session_id: &str,
++    ) -> Result<()> {
++        self.update(session_id)
++            .parent_session_id(Some(parent_session_id.to_string()))
++            .schedule_id(None)
++            .recipe(None)
++            .user_recipe_values(None)
++            .extension_data(ExtensionData::default())
++            .session_type(SessionType::User)
++            .apply()
++            .await
++    }
++
+     async fn system_generated_name_update(
+         &self,
+         id: &str,
+@@ -2995,6 +3025,52 @@ impl SessionStorage {
          Ok(())
      }
  
@@ -75,11 +91,10 @@ diff --git a/crates/goose/src/session/session_manager.rs b/crates/goose/src/sess
      async fn search_chat_history(
          &self,
          query: &str,
-@@ -3173,6 +3233,77 @@
- 
+@@ -3174,6 +3250,129 @@ mod tests {
      const NUM_CONCURRENT_SESSIONS: i32 = 10;
      const GENERATED_SESSION_NAME: &str = "Generated session name";
-+
+ 
 +    #[tokio::test]
 +    async fn truncate_after_message_keeps_boundary_and_earlier() {
 +        let temp_dir = TempDir::new().unwrap();
@@ -150,13 +165,66 @@ diff --git a/crates/goose/src/session/session_manager.rs b/crates/goose/src/sess
 +            .collect();
 +        assert_eq!(ids, vec![Some("m1".into()), Some("m2".into())]);
 +    }
- 
++
++    #[tokio::test]
++    async fn clear_fork_inheritance_resets_user_state_and_sets_parent() {
++        let temp_dir = TempDir::new().unwrap();
++        let manager = SessionManager::new(temp_dir.path().to_path_buf());
++        let session = manager
++            .create_session(
++                PathBuf::from("/tmp/fork"),
++                "scheduled".to_string(),
++                SessionType::Scheduled,
++                GooseMode::default(),
++            )
++            .await
++            .unwrap();
++        manager
++            .update(&session.id)
++            .schedule_id(Some("nightly".to_string()))
++            .recipe(Some(test_recipe("nightly")))
++            .user_recipe_values(Some(HashMap::from([(
++                "p".to_string(),
++                "v".to_string(),
++            )])))
++            .extension_data(ExtensionData {
++                extension_states: HashMap::from([(
++                    "todo.v0".to_string(),
++                    serde_json::json!({"items": []}),
++                )]),
++            })
++            .apply()
++            .await
++            .unwrap();
++
++        let copy = manager
++            .copy_session(&session.id, "branch".to_string())
++            .await
++            .unwrap();
++        manager
++            .clear_fork_inheritance(&copy.id, &session.id)
++            .await
++            .unwrap();
++
++        let cleared = manager.get_session(&copy.id, false).await.unwrap();
++        assert_eq!(
++            cleared.parent_session_id.as_deref(),
++            Some(session.id.as_str())
++        );
++        assert_eq!(cleared.session_type, SessionType::User);
++        assert!(cleared.schedule_id.is_none());
++        assert!(cleared.recipe.is_none());
++        assert!(cleared.user_recipe_values.is_none());
++        assert!(cleared.extension_data.extension_states.is_empty());
++    }
++
      #[cfg(unix)]
      #[tokio::test]
+     async fn session_directory_is_owner_private_for_fresh_and_existing_database() {
 diff --git a/crates/goose/src/acp/server/fork_session.rs b/crates/goose/src/acp/server/fork_session.rs
 --- a/crates/goose/src/acp/server/fork_session.rs
 +++ b/crates/goose/src/acp/server/fork_session.rs
-@@ -8,6 +8,7 @@
+@@ -8,6 +8,7 @@ impl AcpConnection {
          args: ForkSessionRequest,
      ) -> Result<ForkSessionResponse, agent_client_protocol::Error> {
          let conversation_before = conversation_before_from_meta(args.meta.as_ref())?;
@@ -164,11 +232,10 @@ diff --git a/crates/goose/src/acp/server/fork_session.rs b/crates/goose/src/acp/
          let source_session_id = &*args.session_id.0;
  
          let source = self
-@@ -16,6 +17,21 @@
-             .get_session(source_session_id, false)
+@@ -17,6 +18,21 @@ impl AcpConnection {
              .await
              .internal_err()?;
-+
+ 
 +        if let Some(message_id) = keep_through {
 +            if !self
 +                .services
@@ -183,10 +250,11 @@ diff --git a/crates/goose/src/acp/server/fork_session.rs b/crates/goose/src/acp/
 +                .data(format!("Message not found in source session: {message_id}")));
 +            }
 +        }
- 
++
          // Resolve and validate the effective cwd before copying anything, so a
          // bad request cannot leave a stray "(copy)" session in the store.
-@@ -36,7 +52,13 @@
+         let cwd = effective_session_cwd(self.session_cwd.as_deref(), &args.cwd);
+@@ -36,7 +52,13 @@ impl AcpConnection {
              .internal_err()?;
          let new_session_id = new_session.id.clone();
  
@@ -201,22 +269,20 @@ diff --git a/crates/goose/src/acp/server/fork_session.rs b/crates/goose/src/acp/
              self.services
                  .session_manager
                  .truncate_conversation(&new_session_id, conversation_before)
-@@ -44,6 +66,14 @@
+@@ -44,6 +66,12 @@ impl AcpConnection {
                  .internal_err()?;
          }
  
 +        self.services
 +            .session_manager
-+            .update(&new_session_id)
-+            .parent_session_id(Some(source_session_id.to_string()))
-+            .apply()
++            .clear_fork_inheritance(&new_session_id, source_session_id)
 +            .await
 +            .internal_err()?;
 +
          let new_session = self
              .services
              .session_manager
-@@ -102,6 +132,22 @@
+@@ -102,6 +130,22 @@ fn conversation_before_from_meta(
      })
  }
  
@@ -239,12 +305,10 @@ diff --git a/crates/goose/src/acp/server/fork_session.rs b/crates/goose/src/acp/
  #[cfg(test)]
  mod tests {
      use super::*;
-@@ -110,6 +156,26 @@
-         let mut meta = Meta::new();
-         meta.insert("conversationBefore".to_string(), value);
+@@ -112,6 +156,26 @@ mod tests {
          meta
-+    }
-+
+     }
+ 
 +    #[test]
 +    fn keep_through_message_id_from_meta_reads_string() {
 +        let mut meta = Meta::new();
@@ -263,13 +327,15 @@ diff --git a/crates/goose/src/acp/server/fork_session.rs b/crates/goose/src/acp/
 +        let mut meta = Meta::new();
 +        meta.insert("keepThroughMessageId".to_string(), serde_json::json!(3));
 +        assert!(keep_through_message_id_from_meta(Some(&meta)).is_err());
-     }
- 
++    }
++
      #[test]
+     fn conversation_before_from_meta_returns_none_when_absent() {
+         assert_eq!(conversation_before_from_meta(None).unwrap(), None);
 diff --git a/crates/goose/src/acp/response_builder.rs b/crates/goose/src/acp/response_builder.rs
 --- a/crates/goose/src/acp/response_builder.rs
 +++ b/crates/goose/src/acp/response_builder.rs
-@@ -46,6 +46,8 @@
+@@ -46,6 +46,8 @@ struct SessionMeta<'a> {
      model_id: Option<&'a str>,
      #[serde(skip_serializing_if = "Option::is_none")]
      last_message_snippet: Option<&'a str>,
@@ -278,7 +344,7 @@ diff --git a/crates/goose/src/acp/response_builder.rs b/crates/goose/src/acp/res
  }
  
  impl<'a> From<&'a Session> for SessionMeta<'a> {
-@@ -65,6 +67,7 @@
+@@ -65,6 +67,7 @@ impl<'a> From<&'a Session> for SessionMeta<'a> {
                  .as_ref()
                  .map(|mc| mc.model_name.as_str()),
              last_message_snippet: session.last_message_snippet.as_deref(),
@@ -286,11 +352,10 @@ diff --git a/crates/goose/src/acp/response_builder.rs b/crates/goose/src/acp/res
          }
      }
  }
-@@ -570,6 +573,23 @@
-     use agent_client_protocol::schema::v1::SessionConfigKind;
+@@ -571,6 +574,23 @@ mod tests {
      use oi_kit_providers::thinking::ThinkingEffortOption;
      use test_case::test_case;
-+
+ 
 +    #[test]
 +    fn session_meta_includes_parent_session_id() {
 +        let mut session = Session::default();
@@ -307,9 +372,10 @@ diff --git a/crates/goose/src/acp/response_builder.rs b/crates/goose/src/acp/res
 +        let meta = session_meta(&Session::default());
 +        assert!(meta.get("parentSessionId").is_none());
 +    }
- 
++
      fn model_selection(current: &str, models: &[&str]) -> ModelSelection {
          ModelSelection {
+             current_model_id: current.to_string(),
 diff --git a/crates/goose/src/acp/server.rs b/crates/goose/src/acp/server.rs
 --- a/crates/goose/src/acp/server.rs
 +++ b/crates/goose/src/acp/server.rs
