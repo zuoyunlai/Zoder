@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { Check, Copy } from "lucide-react";
 import type { DiffFile } from "../acp/transcript";
 import { useT } from "../i18n";
 import { computeLineDiff } from "../diff/lines";
@@ -5,16 +7,62 @@ import { computeLineDiff } from "../diff/lines";
 export function DiffView({ path, oldText, newText }: DiffFile) {
   const t = useT();
   const { lines, truncated } = computeLineDiff(oldText, newText);
+  const [expanded, setExpanded] = useState(false);
+  const [wrap, setWrap] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  async function copyPath() {
+    try {
+      await navigator.clipboard.writeText(path);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard access can be unavailable in some webviews.
+    }
+  }
 
   return (
     <div className="mt-2 overflow-hidden rounded-md border border-border">
-      <div className="border-b border-border bg-muted px-2 py-1 font-mono text-xs">
-        {path}
+      <div className="flex items-center gap-2 border-b border-border bg-muted px-2 py-1 font-mono text-xs">
+        <span className="min-w-0 flex-1 truncate" title={path}>
+          {path}
+        </span>
+        <button
+          type="button"
+          aria-label={copied ? t("已复制") : t("复制路径")}
+          onClick={() => void copyPath()}
+          className="flex shrink-0 items-center gap-1 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+        >
+          {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+          {copied ? t("已复制") : t("复制路径")}
+        </button>
+        <button
+          type="button"
+          aria-label={t("自动换行")}
+          aria-pressed={wrap}
+          onClick={() => setWrap((value) => !value)}
+          className={`shrink-0 rounded px-1 py-0.5 text-[11px] ${
+            wrap ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          {t("自动换行")}
+        </button>
+        <button
+          type="button"
+          onClick={() => setExpanded((value) => !value)}
+          className="shrink-0 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+        >
+          {expanded ? t("收起") : t("显示全部")}
+        </button>
       </div>
       {truncated ? (
         <p className="p-2 text-xs text-muted-foreground">{t("文件过大，仅显示路径")}</p>
       ) : (
-        <div className="max-h-64 overflow-auto p-2 font-mono text-xs">
+        <div
+          className={`overflow-auto p-2 font-mono text-xs ${
+            expanded ? "" : "max-h-64"
+          }`}
+        >
           {lines.map((line, index) => (
             <div
               key={`${line.kind}-${index}-${line.text}`}
@@ -32,7 +80,7 @@ export function DiffView({ path, oldText, newText }: DiffFile) {
               <span className="inline-block w-8 select-none text-right text-muted-foreground">
                 {line.newLine ?? ""}
               </span>
-              <span className="whitespace-pre">
+              <span className={wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"}>
                 {line.kind === "add" ? "+" : line.kind === "remove" ? "-" : " "}
                 {line.text}
               </span>

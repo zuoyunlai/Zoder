@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DiffView } from "./DiffView";
 
 describe("DiffView", () => {
@@ -11,6 +11,23 @@ describe("DiffView", () => {
     expect(screen.getByText("src/a.ts")).toBeInTheDocument();
     expect(screen.getByText("-b")).toBeInTheDocument();
     expect(screen.getByText("+x")).toBeInTheDocument();
+  });
+
+  it("copies the path and toggles the full diff", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(<DiffView path="src/a.ts" oldText="a" newText="b" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "复制路径" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("src/a.ts"));
+
+    fireEvent.click(screen.getByRole("button", { name: "显示全部" }));
+    expect(screen.getByRole("button", { name: "收起" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "收起" }));
+    expect(screen.getByRole("button", { name: "显示全部" })).toBeInTheDocument();
   });
 
   it("falls back to the path for oversized diffs", () => {
