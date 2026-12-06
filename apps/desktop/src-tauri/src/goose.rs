@@ -156,18 +156,45 @@ pub fn wait_for_ready_sidecar(child: &mut Child, port: u16, timeout: Duration) -
     }
 }
 
+fn open_sidecar_log(home: &Path) -> Option<File> {
+    let primary = sidecar_log_path(home);
+    match File::options().create(true).append(true).open(&primary) {
+        Ok(file) => Some(file),
+        Err(error) => {
+            eprintln!(
+                "failed to open sidecar log {}: {error}; falling back to temp",
+                primary.display()
+            );
+            let fallback = std::env::temp_dir().join("zoder-goose-sidecar.log");
+            match File::options().create(true).append(true).open(&fallback) {
+                Ok(mut file) => {
+                    let _ = writeln!(
+                        file,
+                        "\n--- fallback log; {} cannot be opened: {error} ---",
+                        primary.display()
+                    );
+                    Some(file)
+                }
+                Err(fallback_error) => {
+                    eprintln!(
+                        "failed to open fallback sidecar log {}: {fallback_error}",
+                        fallback.display()
+                    );
+                    None
+                }
+            }
+        }
+    }
+}
+
 pub fn spawn_goose(
     home: &Path,
     port: u16,
     token: &str,
     keys: &[(String, String)],
 ) -> io::Result<Child> {
-    let stderr = match File::options()
-        .create(true)
-        .append(true)
-        .open(sidecar_log_path(home))
-    {
-        Ok(mut file) => {
+    let stderr = match open_sidecar_log(home) {
+        Some(mut file) => {
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|duration| duration.as_secs())
@@ -175,7 +202,7 @@ pub fn spawn_goose(
             let _ = writeln!(file, "\n--- sidecar start ts={stamp} port={port} ---");
             Stdio::from(file)
         }
-        Err(_) => Stdio::null(),
+        None => Stdio::null(),
     };
 
     let mut command = Command::new(resolve_goose_binary());
