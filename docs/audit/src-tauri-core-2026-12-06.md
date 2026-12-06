@@ -291,3 +291,10 @@ fs::copy(&source, backup_dir.join(name))?;
 - **工程化**：新增 `ci.yml`（UI typecheck/单测 + Rust clippy/test + 版本一致性）、`check-versions.ps1`、发布工作流骨架；patch 测试与兼容检查在 patch/脚本变更时触发；安装脚本支持通过环境变量注入 Windows 签名配置。
 
 仍未完成：ACP 令牌仍通过 WebSocket 查询串进入 WebView（需要 sidecar 鉴权补丁或本机代理，正在与其他补丁会话协调）；App 级 `items` 订阅与 `onBranch` 稳定性优化与进行中的会话分叉 UI 冲突；`build-goose.ps1` 的原子替换/并发保护与补丁工具会话冲突；WebSocket 应用层心跳、仓库清理与代码签名证书需外部输入。
+
+## 七、第四轮修复（2026-12-06）
+
+- **P0-3/H1 部分关闭**：新增 `acp_proxy.rs`。桌面 WebView 只拿到每次启动生成的票据；本机回环代理校验票据后注入 sidecar 密钥，且只接受 `GET /acp` 的 WebSocket 升级，其他路径/方法返回 4xx。sidecar 密钥不再进入 WebView 或日志，票据随进程生命周期失效。剩余风险：票据仍在 WebSocket 查询串中；若要求连票据也不出现在 URL，需要在 sidecar 中增加子协议鉴权补丁。
+- **P2-9**：`build-goose.ps1` 增加跨进程锁、`-LiteralPath`、唯一临时文件与 `try/finally` 清理；补丁失败时报告已成功应用的补丁列表，sidecar 替换失败提示先退出 Zoder。
+- **验证**：`cargo test` 111 通过（1 ignored），新增 3 个代理测试（密钥注入、坏票据、非 WebSocket）；`cargo clippy --all-targets` 无警告。
+- **仍未完成**：App 级 `items` 订阅与 `onBranch` 稳定性优化（与活动会话分叉 UI 冲突）、WebSocket 应用层心跳、代码签名证书与自动更新密钥、仓库清理。

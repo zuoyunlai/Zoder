@@ -3,6 +3,7 @@
 #[cfg(not(windows))]
 compile_error!("Zoder desktop currently supports Windows only");
 
+mod acp_proxy;
 mod bootstrap;
 mod engine_settings;
 mod fsutil;
@@ -128,13 +129,22 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     })?;
 
     let job = platform::keep_sidecar_alive_with_app(&child);
+    let port = std::sync::Arc::new(std::sync::atomic::AtomicU16::new(port));
+    let proxy = match acp_proxy::AcpProxy::start(std::sync::Arc::clone(&port), token.clone()) {
+        Ok(proxy) => Some(proxy),
+        Err(error) => {
+            eprintln!("acp ticket proxy unavailable, falling back to the direct token: {error}");
+            None
+        }
+    };
 
     app.manage(GooseState {
-        port: std::sync::Arc::new(std::sync::atomic::AtomicU16::new(port)),
+        port,
         token,
         cwd,
         home,
         pid_file,
+        proxy,
         child: Mutex::new(Some(child)),
         exiting: std::sync::atomic::AtomicBool::new(false),
         job: Mutex::new(job),

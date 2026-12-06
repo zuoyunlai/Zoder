@@ -56,7 +56,7 @@ Tauri 构建要求内置智能体后端二进制 `apps/desktop/src-tauri/binarie
 powershell -File scripts/build-goose.ps1
 ```
 
-脚本会把内置智能体后端源码（`.build/goose`）重置到 tag `v1.62.0`、应用 `patches/goose/*.patch`、用 features（`acp-http,rustls-tls,system-keyring,bundled-mcp,scheduler,tree-sitter,platform-apps,chat-recall,code-mode`）构建，并原子替换 sidecar 二进制。不要提交 `.build/`。
+脚本会把内置智能体后端源码（`.build/goose`）重置到 tag `v1.62.0`、应用 `patches/goose/*.patch`、用 features（`acp-http,rustls-tls,system-keyring,bundled-mcp,scheduler,tree-sitter,platform-apps,chat-recall,code-mode`）构建，并以唯一临时文件加锁的方式替换 sidecar 二进制；同一时间只允许一个构建实例运行。不要提交 `.build/`。
 
 ## 国产 provider 预置
 
@@ -242,6 +242,7 @@ powershell -File scripts/build-installer.ps1
 - 链接载荷放在 URL `#` 片段中（不会进入 HTTP 请求行或日志）；链接包含配对令牌，打开后换取的每客户端令牌可在设置中单独断开；
 - 首次使用可能需要在 Windows 防火墙中允许 Zoder 访问专用网络；
 - 配对服务只绑定链接中公布的局域网地址（无局域网地址时仅监听 127.0.0.1），ACP 仍绑定在 127.0.0.1，由应用内的 WebSocket 代理转发；
+- 桌面 WebView 不直接持有 sidecar 密钥：应用启动时生成独立票据，经本机回环代理转发到 ACP，代理只接受 `/acp` 升级请求；
 - 应用退出后配对服务随之结束。
 
 开发调试仍可用 Vite（见“开发”）。

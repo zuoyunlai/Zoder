@@ -13,12 +13,22 @@ pub struct Bootstrap {
 
 #[tauri::command]
 pub fn bootstrap(state: State<'_, GooseState>) -> Bootstrap {
-    Bootstrap {
-        acp_url: format!(
-            "ws://127.0.0.1:{}/acp",
-            state.port.load(std::sync::atomic::Ordering::SeqCst),
+    let (acp_url, token) = match &state.proxy {
+        Some(proxy) => (
+            format!("ws://127.0.0.1:{}/acp", proxy.port),
+            proxy.ticket.clone(),
         ),
-        token: state.token.clone(),
+        None => (
+            format!(
+                "ws://127.0.0.1:{}/acp",
+                state.port.load(std::sync::atomic::Ordering::SeqCst),
+            ),
+            state.token.clone(),
+        ),
+    };
+    Bootstrap {
+        acp_url,
+        token,
         cwd: state.cwd.clone(),
     }
 }

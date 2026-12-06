@@ -1,0 +1,392 @@
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+const MAX_CONNECTIONS: usize = 32;
+const MAX_HEAD: usize = 64 * 1024;
+
+/// Loopback WebSocket proxy for the desktop WebView. The UI holds a per-run
+/// ticket instead of the sidecar secret, and the proxy only forwards `/acp`.
+pub struct AcpProxy {
+    pub port: u16,
+    pub ticket: String,
+    stop: Arc<AtomicBool>,
+    _handle: JoinHandle<()>,
+}
+
+impl Drop for AcpProxy {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+impl AcpProxy {
+    pub fn start(upstream: Arc<AtomicU16>, secret: String) -> io::Result<Self> {
+        let ticket = crate::goose::generate_token();
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let accept_stop = Arc::clone(&stop);
+        let accept_ticket = ticket.clone();
+        let active = Arc::new(AtomicUsize::new(0));
+        let handle = thread::spawn(move || {
+            while !accept_stop.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        if active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                            active.fetch_sub(1, Ordering::SeqCst);
+                            let _ = respond(stream, 429, "Too Many Requests", b"");
+                            continue;
+                        }
+                        let slot = ActiveSlot(Arc::clone(&active));
+                        let ticket = accept_ticket.clone();
+                        let upstream = Arc::clone(&upstream);
+                        let secret = secret.clone();
+                        thread::spawn(move || {
+                            let _slot = slot;
+                            if let Err(error) = handle_client(stream, &upstream, &secret, &ticket) {
+                                eprintln!("acp proxy connection failed: {error}");
+                            }
+                        });
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    Err(error) => {
+                        eprintln!("acp proxy stopped accepting: {error}");
+                        break;
+                    }
+                }
+            }
+        });
+        Ok(Self {
+            port,
+            ticket,
+            stop,
+            _handle: handle,
+        })
+    }
+}
+
+struct ActiveSlot(Arc<AtomicUsize>);
+
+impl Drop for ActiveSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn handle_client(
+    mut client: TcpStream,
+    upstream_port: &AtomicU16,
+    secret: &str,
+    ticket: &str,
+) -> io::Result<()> {
+    client.set_read_timeout(Some(Duration::from_secs(10)))?;
+    client.set_write_timeout(Some(Duration::from_secs(30)))?;
+    let head = read_head(&mut client)?;
+    if head.is_empty() {
+        return Ok(());
+    }
+
+    let request = head.lines().next().unwrap_or_default();
+    let mut parts = request.split_whitespace();
+    let method = parts.next().unwrap_or_default();
+    let target = parts.next().unwrap_or_default();
+    if method != "GET" {
+        return respond(client, 405, "Method Not Allowed", b"");
+    }
+    if target.split('?').next() != Some("/acp") {
+        return respond(client, 404, "Not Found", b"");
+    }
+    if !is_websocket_upgrade(&head) {
+        return respond(client, 400, "Bad Request", b"");
+    }
+    let presented = query_param(target, "token").unwrap_or_default();
+    if !constant_time_eq(presented, ticket) {
+        return respond(client, 403, "Forbidden", b"");
+    }
+
+    let port = upstream_port.load(Ordering::SeqCst);
+    if port == 0 {
+        return respond(client, 503, "Service Unavailable", b"");
+    }
+    let mut upstream = TcpStream::connect(("127.0.0.1", port))?;
+    upstream.set_write_timeout(Some(Duration::from_secs(30)))?;
+    upstream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    enable_keepalive(&upstream, 60, 10);
+
+    let rewritten = rewrite_head(&head, port, secret);
+    upstream.write_all(rewritten.as_bytes())?;
+    upstream.flush()?;
+
+    let response = read_head(&mut upstream)?;
+    if response.is_empty() {
+        return Ok(());
+    }
+    client.write_all(response.as_bytes())?;
+    client.flush()?;
+    if !response.starts_with("HTTP/1.1 101") {
+        let _ = io::copy(&mut upstream, &mut client);
+        return Ok(());
+    }
+    client.set_read_timeout(None)?;
+    upstream.set_read_timeout(None)?;
+
+    let mut client_reader = client.try_clone()?;
+    let mut upstream_writer = upstream.try_clone()?;
+    let to_upstream = thread::spawn(move || {
+        let _ = io::copy(&mut client_reader, &mut upstream_writer);
+        let _ = upstream_writer.shutdown(Shutdown::Write);
+    });
+    let mut upstream_reader = upstream.try_clone()?;
+    let mut client_writer = client.try_clone()?;
+    let to_client = thread::spawn(move || {
+        let _ = io::copy(&mut upstream_reader, &mut client_writer);
+        let _ = client_writer.shutdown(Shutdown::Write);
+    });
+    let _ = to_upstream.join();
+    let _ = to_client.join();
+    Ok(())
+}
+
+fn rewrite_head(head: &str, upstream_port: u16, secret: &str) -> String {
+    let mut rewritten = String::new();
+    for (index, line) in head.lines().enumerate() {
+        if index == 0 {
+            rewritten.push_str("GET /acp?token=");
+            rewritten.push_str(secret);
+            rewritten.push_str(" HTTP/1.1\r\n");
+            continue;
+        }
+        if line.is_empty() {
+            continue;
+        }
+        if line.to_ascii_lowercase().starts_with("host:") {
+            rewritten.push_str(&format!("Host: 127.0.0.1:{upstream_port}\r\n"));
+        } else {
+            rewritten.push_str(line);
+            rewritten.push_str("\r\n");
+        }
+    }
+    rewritten.push_str("\r\n");
+    rewritten
+}
+
+fn respond(mut stream: TcpStream, status: u16, reason: &str, body: &[u8]) -> io::Result<()> {
+    let head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()
+}
+
+fn read_head(stream: &mut TcpStream) -> io::Result<String> {
+    let mut header = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let available = stream.peek(&mut chunk)?;
+        if available == 0 {
+            break;
+        }
+        let search_from = header.len().saturating_sub(3);
+        let appended_at = header.len();
+        header.extend_from_slice(&chunk[..available]);
+        if let Some(position) = header[search_from..]
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+        {
+            let end = search_from + position + 4;
+            let consume = end - appended_at;
+            let mut scratch = vec![0u8; consume];
+            stream.read_exact(&mut scratch)?;
+            return Ok(String::from_utf8_lossy(&header[..end]).into_owned());
+        }
+        stream.read_exact(&mut chunk[..available])?;
+        if header.len() > MAX_HEAD {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "request head too large",
+            ));
+        }
+    }
+    Ok(String::from_utf8_lossy(&header).into_owned())
+}
+
+fn query_param<'a>(target: &'a str, name: &str) -> Option<&'a str> {
+    let (_, query) = target.split_once('?')?;
+    for pair in query.split('&') {
+        if let Some((key, value)) = pair.split_once('=') {
+            if key == name {
+                return Some(value);
+            }
+        }
+    }
+    None
+}
+
+fn is_websocket_upgrade(head: &str) -> bool {
+    let upgrade =
+        header_value(head, "upgrade").is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
+    let connection = header_value(head, "connection").is_some_and(|value| {
+        value
+            .split(',')
+            .any(|token| token.trim().eq_ignore_ascii_case("upgrade"))
+    });
+    upgrade && connection
+}
+
+fn header_value<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
+    })
+}
+
+fn constant_time_eq(left: &str, right: &str) -> bool {
+    let left = left.as_bytes();
+    let right = right.as_bytes();
+    if left.len() != right.len() {
+        return false;
+    }
+    left.iter()
+        .zip(right)
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
+}
+
+#[cfg(windows)]
+fn enable_keepalive(stream: &TcpStream, idle_secs: u32, interval_secs: u32) {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{tcp_keepalive, WSAIoctl, SIO_KEEPALIVE_VALS};
+
+    let alive = tcp_keepalive {
+        onoff: 1,
+        keepalivetime: idle_secs * 1000,
+        keepaliveinterval: interval_secs * 1000,
+    };
+    let mut returned = 0u32;
+    unsafe {
+        WSAIoctl(
+            stream.as_raw_socket() as _,
+            SIO_KEEPALIVE_VALS,
+            &alive as *const _ as *const _,
+            std::mem::size_of::<tcp_keepalive>() as u32,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+            None,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn enable_keepalive(_stream: &TcpStream, _idle_secs: u32, _interval_secs: u32) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    fn read_test_head(stream: &mut TcpStream) -> String {
+        let mut bytes = Vec::new();
+        let mut byte = [0u8; 1];
+        while !bytes.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).unwrap();
+            bytes.push(byte[0]);
+        }
+        String::from_utf8(bytes).unwrap()
+    }
+
+    fn handshake(port: u16, ticket: &str) -> String {
+        format!(
+            "GET /acp?token={ticket} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        )
+    }
+
+    #[test]
+    fn forwards_handshake_with_the_sidecar_secret() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(String::new()));
+        let seen_in_thread = Arc::clone(&seen);
+        let server = thread::spawn(move || {
+            let (mut conn, _) = upstream.accept().unwrap();
+            *seen_in_thread.lock().unwrap() = read_test_head(&mut conn);
+            conn.write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+            )
+            .unwrap();
+            let mut ping = [0u8; 4];
+            conn.read_exact(&mut ping).unwrap();
+            assert_eq!(&ping, b"ping");
+            conn.write_all(b"pong").unwrap();
+            conn.flush().unwrap();
+        });
+
+        let proxy = AcpProxy::start(
+            Arc::new(AtomicU16::new(upstream_port)),
+            "sidecar-secret".to_string(),
+        )
+        .unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .write_all(handshake(proxy.port, &proxy.ticket).as_bytes())
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+        client.write_all(b"ping").unwrap();
+        let mut pong = [0u8; 4];
+        client.read_exact(&mut pong).unwrap();
+        assert_eq!(&pong, b"pong");
+        server.join().unwrap();
+
+        let head = seen.lock().unwrap().clone();
+        assert!(
+            head.starts_with("GET /acp?token=sidecar-secret HTTP/1.1"),
+            "{head}"
+        );
+        assert!(
+            head.contains(&format!("Host: 127.0.0.1:{upstream_port}")),
+            "{head}"
+        );
+        assert!(!head.contains(&proxy.ticket), "{head}");
+    }
+
+    #[test]
+    fn rejects_a_bad_ticket_before_reaching_upstream() {
+        let proxy =
+            AcpProxy::start(Arc::new(AtomicU16::new(1)), "sidecar-secret".to_string()).unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .write_all(handshake(proxy.port, "wrong").as_bytes())
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+    }
+
+    #[test]
+    fn rejects_plain_http_requests() {
+        let proxy =
+            AcpProxy::start(Arc::new(AtomicU16::new(1)), "sidecar-secret".to_string()).unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .write_all(
+                format!(
+                    "GET /acp?token={} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+                    proxy.ticket, proxy.port
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    }
+}

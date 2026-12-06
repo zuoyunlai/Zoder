@@ -13,62 +13,114 @@ $PatchDir = Join-Path $Root 'patches\goose'
 $Target = Join-Path $Root 'apps\desktop\src-tauri\binaries\zoder-engine-x86_64-pc-windows-msvc.exe'
 
 $Cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
-if (-not (Test-Path $Cargo)) {
+if (-not (Test-Path -LiteralPath $Cargo)) {
     $Cargo = 'cargo'
 }
 
-if (-not (Test-Path (Join-Path $Clone '.git'))) {
-    New-Item -ItemType Directory -Force (Split-Path $Clone) | Out-Null
-    git clone --depth 1 --branch $Tag https://github.com/aaif-goose/goose $Clone
-    if ($LASTEXITCODE -ne 0) { throw "git clone failed" }
-}
-
-$tagRef = git -C $Clone rev-parse -q --verify "refs/tags/$Tag" 2>$null
-if (-not $tagRef) {
-    git -C $Clone fetch --depth 1 origin "refs/tags/${Tag}:refs/tags/${Tag}"
-    if ($LASTEXITCODE -ne 0) { throw "git fetch $Tag failed" }
-}
-
-git -C $Clone reset --hard $Tag
-if ($LASTEXITCODE -ne 0) { throw "git reset failed" }
-
-git -C $Clone clean -fd
-if ($LASTEXITCODE -ne 0) { throw "git clean failed" }
-
-if (Test-Path $PatchDir) {
-    Get-ChildItem $PatchDir -Filter '*.patch' | Sort-Object Name | ForEach-Object {
-        Write-Host "Applying $($_.Name)"
-        git -C $Clone apply --check $_.FullName
-        if ($LASTEXITCODE -ne 0) { throw "patch check failed: $($_.Name)" }
-        git -C $Clone apply $_.FullName
-        if ($LASTEXITCODE -ne 0) { throw "patch apply failed: $($_.Name)" }
+# Serialize builds: the clone is reset in place, so two runs must not overlap.
+$LockPath = Join-Path $Root '.build\goose.lock'
+[IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath)) | Out-Null
+$lock = $null
+$deadline = [DateTime]::UtcNow.AddMinutes(30)
+while ($null -eq $lock) {
+    try {
+        $lock = [IO.File]::Open(
+            $LockPath,
+            [IO.FileMode]::OpenOrCreate,
+            [IO.FileAccess]::ReadWrite,
+            [IO.FileShare]::None
+        )
+    } catch [System.IO.IOException] {
+        if ([DateTime]::UtcNow -ge $deadline) {
+            throw "another build-goose run holds $LockPath; close it or wait and retry"
+        }
+        Write-Host "waiting for another build-goose run to finish..."
+        Start-Sleep -Seconds 2
     }
 }
 
-if (-not $SkipBuild) {
-    $env:RUSTUP_TOOLCHAIN = 'stable'
-    $env:CARGO_HTTP_PROXY = ''
-    $env:CARGO_NET_GIT_FETCH_WITH_CLI = 'true'
-    # aws-lc-sys wants NASM on Windows; use its prebuilt assembly objects instead.
-    $env:AWS_LC_SYS_PREBUILT_NASM = '1'
+try {
+    if (-not (Test-Path -LiteralPath (Join-Path $Clone '.git'))) {
+        [IO.Directory]::CreateDirectory((Split-Path -Parent $Clone)) | Out-Null
+        git clone --depth 1 --branch $Tag https://github.com/aaif-goose/goose $Clone
+        if ($LASTEXITCODE -ne 0) { throw "git clone failed" }
+    }
 
-    & $Cargo build --release -p goose-cli --bin goose --no-default-features --features $Features --manifest-path (Join-Path $Clone 'Cargo.toml')
-    if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+    $tagRef = git -C $Clone rev-parse -q --verify "refs/tags/$Tag" 2>$null
+    if (-not $tagRef) {
+        git -C $Clone fetch --depth 1 origin "refs/tags/${Tag}:refs/tags/${Tag}"
+        if ($LASTEXITCODE -ne 0) { throw "git fetch $Tag failed" }
+    }
+
+    git -C $Clone reset --hard $Tag
+    if ($LASTEXITCODE -ne 0) { throw "git reset failed" }
+
+    git -C $Clone clean -fd
+    if ($LASTEXITCODE -ne 0) { throw "git clean failed" }
+
+    $applied = @()
+    if (Test-Path -LiteralPath $PatchDir) {
+        Get-ChildItem -LiteralPath $PatchDir -Filter '*.patch' | Sort-Object Name | ForEach-Object {
+            $patch = $_.FullName
+            Write-Host "Applying $($_.Name)"
+            try {
+                git -C $Clone apply --check -- $patch
+                if ($LASTEXITCODE -ne 0) { throw "check failed" }
+                git -C $Clone apply -- $patch
+                if ($LASTEXITCODE -ne 0) { throw "apply failed" }
+            } catch {
+                $prefix = if ($applied.Count -gt 0) {
+                    " after applying: $($applied -join ', ')"
+                } else {
+                    ' before any patch was applied'
+                }
+                throw "patch $($_.Name) failed$prefix"
+            }
+            $applied += $_.Name
+        }
+    }
+
+    if (-not $SkipBuild) {
+        $env:RUSTUP_TOOLCHAIN = 'stable'
+        $env:CARGO_HTTP_PROXY = ''
+        $env:CARGO_NET_GIT_FETCH_WITH_CLI = 'true'
+        # aws-lc-sys wants NASM on Windows; use its prebuilt assembly objects instead.
+        $env:AWS_LC_SYS_PREBUILT_NASM = '1'
+
+        & $Cargo build --release -p goose-cli --bin goose --no-default-features --features $Features --manifest-path (Join-Path $Clone 'Cargo.toml')
+        if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+    }
+
+    if (-not $SkipCopy) {
+        $built = Join-Path $Clone 'target\release\goose.exe'
+        if (-not (Test-Path -LiteralPath $built)) { throw "built binary missing: $built" }
+
+        $targetDir = Split-Path -Parent $Target
+        [IO.Directory]::CreateDirectory($targetDir) | Out-Null
+
+        $temp = "$Target.$PID.tmp"
+        try {
+            Copy-Item -LiteralPath $built -Destination $temp -Force
+            try {
+                Move-Item -LiteralPath $temp -Destination $Target -Force
+            } catch {
+                throw "failed to replace the sidecar; close Zoder and retry: $($_.Exception.Message)"
+            }
+        } finally {
+            if (Test-Path -LiteralPath $temp) {
+                Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+            }
+        }
+
+        & $Target --version
+        if ($LASTEXITCODE -ne 0) { throw "sidecar version check failed" }
+    }
+
+    Write-Host "goose fork ready"
 }
-
-if (-not $SkipCopy) {
-    $built = Join-Path $Clone 'target\release\goose.exe'
-    if (-not (Test-Path $built)) { throw "built binary missing: $built" }
-
-    $targetDir = Split-Path $Target
-    New-Item -ItemType Directory -Force $targetDir | Out-Null
-
-    $temp = "$Target.tmp"
-    Copy-Item $built $temp -Force
-    Move-Item $temp $Target -Force
-
-    & $Target --version
-    if ($LASTEXITCODE -ne 0) { throw "sidecar version check failed" }
+finally {
+    if ($null -ne $lock) {
+        $lock.Dispose()
+    }
+    Remove-Item -LiteralPath $LockPath -Force -ErrorAction SilentlyContinue
 }
-
-Write-Host "goose fork ready"

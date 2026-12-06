@@ -195,3 +195,10 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **hooks**：settings/plugin JSON 读取上限 1 MB；`truncate` 按字符截断。
 - **验证**：`cargo test` 108 通过（1 ignored）；`cargo clippy --all-targets` 无警告；`npx tsc -b` 通过；`npx vitest run` 71 个文件 / 459 项通过；`check-versions.ps1` 与安装脚本通过 PowerShell 解析/执行。
 - **仍需外部输入**：代码签名证书、自动更新私钥、LICENSE 选择、分支/worktree/大体积构建产物清理、patch 工具与 `build-goose.ps1` 的并发保护（与活动补丁会话冲突）。
+
+## 8. 第四轮修复（2026-12-06）
+
+- **P0-3/H1 部分关闭**：新增本机 ACP 票据代理，桌面 WebView 不再持有 sidecar 密钥；代理只放行 `/acp` WebSocket 升级，并按进程生成票据。票据仍在查询串中，彻底移除需要 sidecar 子协议鉴权补丁。
+- **P2-9**：`build-goose.ps1` 使用跨进程锁与唯一临时文件，补齐 `-LiteralPath` 和失败清理；补丁失败会列出已应用补丁。
+- **验证**：`cargo test` 111 通过（1 ignored）；`cargo clippy --all-targets` 无警告；`build-goose.ps1` 通过 PowerShell 解析。
+- **仍未完成**：App 级订阅与 `onBranch` 优化、WebSocket 心跳、签名证书/更新私钥、LICENSE 与仓库清理。
