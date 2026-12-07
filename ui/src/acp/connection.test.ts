@@ -595,6 +595,31 @@ describe("connectAcp", () => {
     await setting;
   });
 
+  it("fetches the context report", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.getContextReport?.("s1");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe("_goose/unstable/context/report");
+    expect(frame.params).toEqual({ sessionId: "s1" });
+    socket.respond(frame, {
+      model: { modelName: "deepseek-flash", contextLimit: 131072 },
+      totalTokens: 1200,
+      segments: [
+        { category: "system_prompt", label: "System prompt", tokenCount: 1000 },
+      ],
+      providerManagesContext: false,
+      autoCompactionPending: true,
+    });
+
+    await expect(pending).resolves.toMatchObject({
+      totalTokens: 1200,
+      autoCompactionPending: true,
+    });
+  });
+
   it("forks a session at a message id", async () => {
     const { connection, socket } = await connect();
 

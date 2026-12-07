@@ -237,6 +237,11 @@ const EN: Record<string, string> = {
   "未找到工具": "No tools found",
   "工具权限已更新": "Tool permissions updated",
   "始终允许此工具": "Always allow this tool",
+  "上下文构成": "Context composition",
+  "下一轮将自动压缩": "The next turn will compact automatically",
+  "该 provider 自行管理上下文，无法拆分":
+    "This provider manages context itself; it cannot be broken down",
+  "复制用量": "Copy usage",
   "读取": "Read",
   "移动": "Move",
   "搜索": "Search",

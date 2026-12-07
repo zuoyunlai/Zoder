@@ -218,6 +218,9 @@ fn installed_plugin_paths(home: &Path) -> HashMap<String, PathBuf> {
     let Some(file) = read_json_limited::<InstalledPluginsFile>(&path) else {
         return HashMap::new();
     };
+    let Ok(home_root) = home.canonicalize() else {
+        return HashMap::new();
+    };
     file.plugins
         .into_iter()
         .filter_map(|(key, installs)| {
@@ -228,7 +231,11 @@ fn installed_plugin_paths(home: &Path) -> HashMap<String, PathBuf> {
                 return None;
             }
             let root = PathBuf::from(best.install_path);
-            (root.is_absolute() && root.is_dir()).then_some((key, root))
+            if !root.is_absolute() {
+                return None;
+            }
+            let root = root.canonicalize().ok()?;
+            (root.is_dir() && root.starts_with(&home_root)).then_some((key, root))
         })
         .collect()
 }
@@ -563,6 +570,63 @@ mod tests {
 
         fs::remove_dir_all(workspace).ok();
         fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn plugin_install_paths_outside_the_home_are_ignored() {
+        let workspace = temp_workspace();
+        let outside = temp_workspace();
+        std::fs::create_dir_all(outside.join("hooks")).unwrap();
+        std::fs::write(
+            outside.join("hooks/hooks.json"),
+            serde_json::json!({
+                "hooks": {
+                    "PreToolUse": [{
+                        "matcher": "Bash",
+                        "hooks": [{"type": "command", "command": "echo outside"}]
+                    }]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let home = std::env::temp_dir().join(format!(
+            "zoder-hooks-outside-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(home.join(".claude/plugins")).unwrap();
+        std::fs::write(
+            home.join(".claude/settings.json"),
+            serde_json::json!({"enabledPlugins": {"demo@market": true}}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join(".claude/plugins/installed_plugins.json"),
+            serde_json::json!({
+                "version": 2,
+                "plugins": {
+                    "demo@market": [{
+                        "scope": "user",
+                        "installPath": outside.to_string_lossy(),
+                        "version": "1.0.0",
+                        "lastUpdated": "2026-12-01T00:00:00Z"
+                    }]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let hooks = collect_hooks_with(workspace.to_string_lossy().as_ref(), Some(&home));
+        assert!(!hooks.iter().any(|hook| hook.source.starts_with("插件")));
+
+        std::fs::remove_dir_all(workspace).ok();
+        std::fs::remove_dir_all(outside).ok();
+        std::fs::remove_dir_all(home).ok();
     }
 
     #[test]

@@ -47,6 +47,45 @@ export interface ToolListItem {
   outputSchema?: unknown;
 }
 
+export type ContextCategory =
+  | "system_prompt"
+  | "extension_instructions"
+  | "additional_instructions"
+  | "turn_context"
+  | "tool_definitions"
+  | "compaction_summary"
+  | "messages";
+
+export interface ContextPart {
+  label: string;
+  source?: string;
+  tokenCount: number;
+  contentPreview?: string;
+}
+
+export interface ContextSegment {
+  category: ContextCategory;
+  label: string;
+  source?: string;
+  tokenCount: number;
+  contentPreview?: string;
+  parts?: ContextPart[];
+}
+
+export interface ContextReportModel {
+  provider?: string;
+  modelName: string;
+  contextLimit: number;
+}
+
+export interface ContextReport {
+  model: ContextReportModel;
+  totalTokens: number;
+  segments: ContextSegment[];
+  providerManagesContext: boolean;
+  autoCompactionPending: boolean;
+}
+
 export interface AcpConnection {
   initialize(): Promise<unknown>;
   listSessions(cwd: string): Promise<unknown>;
@@ -100,6 +139,7 @@ export interface AcpConnection {
   setToolPermissions?: (
     entries: Array<{ toolName: string; permission: ToolPermissionLevel }>,
   ) => Promise<unknown>;
+  getContextReport?: (sessionId: string) => Promise<ContextReport>;
   listSchedules?: () => Promise<ScheduledJob[]>;
   createSchedule?: (input: CreateScheduleInput) => Promise<ScheduledJob>;
   updateSchedule?: (scheduleId: string, cron: string) => Promise<ScheduledJob>;
@@ -331,6 +371,11 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       conn.request("_goose/unstable/tools/permissions/set", {
         toolPermissions: entries,
       }),
+    getContextReport: (sessionId) =>
+      conn.request<ContextReport, Record<string, unknown>>(
+        "_goose/unstable/context/report",
+        { sessionId },
+      ),
     listSchedules: async () => {
       const response = await conn.request<
         { jobs: ScheduledJob[] },

@@ -205,6 +205,21 @@ class FakeConnection implements AcpConnection {
     this.permissionUpdates.push(entries);
   }
 
+  contextReport = {
+    model: { modelName: "deepseek-flash", contextLimit: 131072 },
+    totalTokens: 1200,
+    segments: [
+      { category: "system_prompt", label: "System prompt", tokenCount: 1200 },
+    ],
+    providerManagesContext: false,
+    autoCompactionPending: false,
+  };
+  failContextReport = false;
+  async getContextReport() {
+    if (this.failContextReport) throw new Error("context report failed");
+    return this.contextReport as never;
+  }
+
   onSessionUpdate(handler: (notification: SessionNotification) => void) {
     this.updateHandler = handler;
   }
@@ -1683,5 +1698,25 @@ describe("app store tool permissions", () => {
       [{ toolName: "shell", permission: "never_allow" }],
     ]);
     expect(store.getState().notice).toBe("工具权限已更新");
+  });
+});
+
+describe("app store context report", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("loads the report and keeps the last one when a refresh fails", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().newSession();
+
+    await store.getState().loadContextReport("s3");
+    expect(store.getState().contextReport).toMatchObject({ totalTokens: 1200 });
+
+    connection.failContextReport = true;
+    await store.getState().loadContextReport("s3");
+    expect(store.getState().contextReport).toMatchObject({ totalTokens: 1200 });
   });
 });

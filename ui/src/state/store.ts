@@ -9,6 +9,7 @@ import type {
 } from "@agentclientprotocol/sdk";
 import type {
   AcpConnection,
+  ContextReport,
   ToolListItem,
   ToolPermissionLevel,
 } from "../acp/connection";
@@ -78,6 +79,7 @@ export interface AppState {
   currentId: string | null;
   items: TranscriptItem[];
   usage: Usage | null;
+  contextReport: ContextReport | null;
   queued: number;
   running: string[];
   attention: AttentionItem[];
@@ -137,6 +139,7 @@ export interface AppState {
   deleteApp(name: string): Promise<void>;
   listSlashCommands(): Promise<SlashCommand[]>;
   listTools(sessionId: string): Promise<ToolListItem[]>;
+  loadContextReport(sessionId?: string): Promise<void>;
   setToolPermissions(
     entries: Array<{ toolName: string; permission: ToolPermissionLevel }>,
   ): Promise<void>;
@@ -988,6 +991,7 @@ function createState(
         if (get().status === "streaming") {
           set({ status: "ready" });
         }
+        void get().loadContextReport(sessionId);
         const notice = stopNotice(response);
         if (notice) set({ notice });
         await drainQueue(sessionId);
@@ -1037,6 +1041,8 @@ function createState(
     currentId: null,
     items: [],
     usage: null,
+
+    contextReport: null,
     queued: 0,
     running: [],
     attention: attentionItems,
@@ -1090,6 +1096,8 @@ function createState(
           modes: created.modes ?? null,
           configOptions: created.configOptions ?? null,
           usage: null,
+
+          contextReport: null,
           error: null,
           notice: null,
         });
@@ -1238,6 +1246,8 @@ function createState(
             currentId: null,
             items: [],
             usage: null,
+
+            contextReport: null,
             queued: 0,
             status: "ready",
           });
@@ -1274,6 +1284,8 @@ function createState(
             currentId: null,
             items: [],
             usage: null,
+
+            contextReport: null,
             queued: 0,
             status: "ready",
           });
@@ -1592,6 +1604,18 @@ function createState(
       }
     },
 
+    async loadContextReport(sessionId) {
+      const id = sessionId ?? get().currentId;
+      if (!id) return;
+      try {
+        const conn = await ensureConnection();
+        if (!conn.getContextReport) return;
+        set({ contextReport: await conn.getContextReport(id) });
+      } catch {
+        // The status bar keeps showing the usage number when the report fails.
+      }
+    },
+
     async setToolPermissions(entries) {
       try {
         const conn = await ensureConnection();
@@ -1612,6 +1636,8 @@ function createState(
             currentId: id,
             items: [],
             usage: null,
+
+            contextReport: null,
             error: null,
             notice: null,
             status: activeRunBySession.has(id) ? "streaming" : "ready",
@@ -1633,6 +1659,8 @@ function createState(
         currentId: id,
         items: [],
         usage: null,
+
+        contextReport: null,
         error: null,
         notice: null,
         status: activeRunBySession.has(id) ? "streaming" : "ready",
@@ -1740,6 +1768,8 @@ function createState(
         currentId: null,
         items: [],
         usage: null,
+
+        contextReport: null,
         queued: 0,
         permission: null,
         error: null,

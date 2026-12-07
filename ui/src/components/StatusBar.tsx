@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useT } from "../i18n";
+import type { ContextReport } from "../acp/connection";
 import type { ConnectionStatus, Usage } from "../state/store";
 
 export interface StatusBarProps {
@@ -7,6 +8,8 @@ export interface StatusBarProps {
   provider?: string;
   model?: string;
   usage: Usage | null;
+  contextReport?: ContextReport | null;
+  onLoadContextReport?: () => void;
 }
 
 const STATUS_LABEL: Record<ConnectionStatus, string> = {
@@ -23,9 +26,21 @@ const STATUS_DOT: Record<ConnectionStatus, string> = {
   error: "bg-destructive",
 };
 
-export function StatusBar({ status, provider, model, usage }: StatusBarProps) {
+function formatTokens(value: number): string {
+  return value.toLocaleString("zh-CN");
+}
+
+export function StatusBar({
+  status,
+  provider,
+  model,
+  usage,
+  contextReport,
+  onLoadContextReport,
+}: StatusBarProps) {
   const t = useT();
   const [copied, setCopied] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const percent =
     usage && usage.size > 0
       ? Math.min(100, Math.round((usage.used / usage.size) * 100))
@@ -55,8 +70,14 @@ export function StatusBar({ status, provider, model, usage }: StatusBarProps) {
     }
   }
 
+  function toggleReport() {
+    const next = !reportOpen;
+    setReportOpen(next);
+    if (next) onLoadContextReport?.();
+  }
+
   return (
-    <footer className="flex items-center justify-between border-t border-border px-4 py-1.5 text-xs text-muted-foreground">
+    <footer className="relative flex items-center justify-between border-t border-border px-4 py-1.5 text-xs text-muted-foreground">
       <span className="flex items-center gap-2">
         <span className={`h-2 w-2 rounded-full ${STATUS_DOT[status]}`} />
         {t(STATUS_LABEL[status])}
@@ -67,9 +88,9 @@ export function StatusBar({ status, provider, model, usage }: StatusBarProps) {
         {usage ? (
           <button
             type="button"
-            onClick={() => void copyUsage()}
+            onClick={toggleReport}
             title={t("上下文用量")}
-            aria-label={copied ? t("已复制") : t("上下文用量")}
+            aria-label={t("上下文用量")}
             className={`flex items-center gap-1.5 ${usageClass}`}
           >
             <span className="h-1.5 w-10 overflow-hidden rounded-full bg-muted">
@@ -78,10 +99,97 @@ export function StatusBar({ status, provider, model, usage }: StatusBarProps) {
                 style={{ width: `${percent ?? 0}%` }}
               />
             </span>
-            {copied ? t("已复制") : usageText}
+            {usageText}
           </button>
         ) : null}
       </span>
+      {reportOpen ? (
+        <div
+          role="dialog"
+          aria-label={t("上下文构成")}
+          className="absolute right-4 bottom-full z-30 mb-2 w-80 rounded-xl border border-border bg-card p-3 text-xs shadow-xl"
+        >
+          {contextReport ? (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate font-medium">
+                  {contextReport.model.modelName}
+                </span>
+                <span className="shrink-0 text-muted-foreground">
+                  {formatTokens(contextReport.totalTokens)} /{" "}
+                  {formatTokens(contextReport.model.contextLimit)}
+                </span>
+              </div>
+              {contextReport.autoCompactionPending ? (
+                <p className="mt-1 text-amber-600 dark:text-amber-400">
+                  {t("下一轮将自动压缩")}
+                </p>
+              ) : null}
+              {contextReport.providerManagesContext ? (
+                <p className="mt-2 text-muted-foreground">
+                  {t("该 provider 自行管理上下文，无法拆分")}
+                </p>
+              ) : (
+                <ul className="mt-2 space-y-1.5">
+                  {contextReport.segments.map((segment, index) => {
+                    const share = contextReport.totalTokens
+                      ? Math.round(
+                          (segment.tokenCount /
+                            contextReport.totalTokens) *
+                            100,
+                        )
+                      : 0;
+                    return (
+                      <li key={`${segment.category}-${index}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate" title={segment.source}>
+                            {segment.label}
+                          </span>
+                          <span className="shrink-0 text-muted-foreground">
+                            {formatTokens(segment.tokenCount)}
+                          </span>
+                        </div>
+                        <span className="mt-0.5 block h-1 overflow-hidden rounded-full bg-muted">
+                          <span
+                            className="block h-full rounded-full bg-foreground/40"
+                            style={{ width: `${share}%` }}
+                          />
+                        </span>
+                        {segment.parts?.length ? (
+                          <ul className="mt-0.5 space-y-0.5 pl-3 text-[11px] text-muted-foreground">
+                            {segment.parts.map((part, partIndex) => (
+                              <li
+                                key={`${part.label}-${partIndex}`}
+                                className="flex items-center justify-between gap-2"
+                              >
+                                <span className="truncate" title={part.source}>
+                                  {part.label}
+                                </span>
+                                <span className="shrink-0">
+                                  {formatTokens(part.tokenCount)}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              <button
+                type="button"
+                onClick={() => void copyUsage()}
+                className="mt-2 w-full rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground"
+              >
+                {copied ? t("已复制") : t("复制用量")}
+              </button>
+            </>
+          ) : (
+            <p className="text-muted-foreground">{usageText}</p>
+          )}
+        </div>
+      ) : null}
     </footer>
   );
 }
