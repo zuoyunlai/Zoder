@@ -633,7 +633,7 @@ setToolPermissions: (entries: { toolName: string; permission: string }[]) =>
 
 ### P1-3 代码库符号索引与大目录上下文
 
-> 实现状态（2026-12-07）：后端符号索引已完成，覆盖 Rust / TypeScript / TSX / JavaScript / Python / Go，提供 `index_workspace`、`search_symbols`、`file_outline` 三个 Tauri 命令；索引缓存到应用数据目录，遵循 `.gitignore`/`.ignore`。前端 `@` 菜单与大纲接入等并发 UI 改动稳定后再做。Rust 单测 132 通过。
+> 实现状态（2026-12-07）：后端符号索引已完成，覆盖 Rust / TypeScript / TSX / JavaScript / Python / Go，提供 `index_workspace`、`search_symbols`、`file_outline` 三个 Tauri 命令；索引缓存到应用数据目录，遵循 `.gitignore`/`.ignore`。`@` 菜单已接入符号搜索，选中后插入 `@文件:行号` 并附带文件内容；右侧大纲面板待接入。Rust 单测 132 通过。
 
 **优先级**：中高
 **预计工时**：8-12 人日

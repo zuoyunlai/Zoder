@@ -48,6 +48,7 @@ import {
 } from "./update";
 import { setLanguage, useT } from "./i18n";
 import { logError } from "./log";
+import { indexWorkspaceSymbols, searchWorkspaceSymbols } from "./symbols";
 import { attentionKindsBySession, attentionTitleKey } from "./state/attention";
 import {
   applyFontSize,
@@ -384,12 +385,33 @@ export default function App() {
   );
 
   const searchMentions = useCallback(
-    async (query: string) =>
-      invoke<MentionEntry[]>("search_workspace_entries", {
+    async (query: string) => {
+      if (!isTauri() || !workspace) return [];
+      const entries = await invoke<MentionEntry[]>("search_workspace_entries", {
         workspace,
         query,
-        limit: 300,
-      }),
+        limit: 200,
+      });
+      let symbols: MentionEntry[] = [];
+      if (query.trim()) {
+        try {
+          symbols = (await searchWorkspaceSymbols(workspace, query)).map(
+            (symbol) => ({
+              name: symbol.name,
+              path: symbol.file,
+              isDir: false,
+              kind: "symbol" as const,
+              line: symbol.line,
+              symbolKind: symbol.kind,
+              signature: symbol.signature,
+            }),
+          );
+        } catch (error) {
+          logError("search-symbols", error);
+        }
+      }
+      return [...symbols, ...entries];
+    },
     [workspace],
   );
 
@@ -407,7 +429,7 @@ export default function App() {
           text: directoryListing(entry.path, entries),
         });
       }
-      if (!isTextFileName(entry.name)) return null;
+      if (!isTextFileName(entry.path)) return null;
       const content = await invoke<string>("read_workspace_file", {
         workspace,
         relative: entry.path,
@@ -453,6 +475,13 @@ export default function App() {
     return () => {
       cancelled = true;
     };
+  }, [workspace]);
+
+  useEffect(() => {
+    if (!isTauri() || !workspace) return;
+    void indexWorkspaceSymbols(workspace).catch((error) =>
+      logError("index-workspace", error),
+    );
   }, [workspace]);
 
   useEffect(() => {

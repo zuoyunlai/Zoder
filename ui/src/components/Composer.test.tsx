@@ -146,9 +146,7 @@ function MentionHarness({
   onSend,
   onOpenAttachment,
 }: {
-  searchMentions: (
-    query: string,
-  ) => Promise<Array<{ name: string; path: string; isDir: boolean }>>;
+  searchMentions: (query: string) => Promise<MentionEntry[]>;
   attachMention?: (
     entry: MentionEntry,
   ) => Promise<PromptAttachment | null>;
@@ -521,6 +519,39 @@ describe("Composer", () => {
       expect(onSend).toHaveBeenCalledWith("@src/Button.tsx", [
         expect.objectContaining({ name: "src/Button.tsx" }),
       ]),
+    );
+  });
+
+  it("inserts a symbol mention with its file and line", async () => {
+    const attachMention = vi.fn(async () => null);
+    const searchMentions = vi.fn(async () => [
+      {
+        name: "greet",
+        path: "src/app.ts",
+        isDir: false,
+        kind: "symbol" as const,
+        line: 12,
+        symbolKind: "function",
+      },
+    ]);
+    render(
+      <MentionHarness
+        searchMentions={searchMentions}
+        attachMention={attachMention}
+      />,
+    );
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@gre" } });
+    fireEvent.mouseDown(await screen.findByText("greet"));
+
+    await waitFor(() => expect(composer).toHaveValue("@src/app.ts:12 "));
+    expect(attachMention).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "symbol",
+        path: "src/app.ts",
+        line: 12,
+      }),
     );
   });
 

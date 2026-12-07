@@ -480,12 +480,8 @@ fn cached_symbols(
         }
         return Ok(symbols);
     }
-    let symbols = build_index(&root).map_err(|error| error.to_string())?;
-    if let Ok(mut guard) = state.indexes.lock() {
-        guard.insert(workspace.to_string(), symbols.clone());
-    }
-    let _ = save_cached(&root, &symbols);
-    Ok(symbols)
+    // The UI indexes on workspace open; search stays cheap until then.
+    Ok(Vec::new())
 }
 
 #[tauri::command]
