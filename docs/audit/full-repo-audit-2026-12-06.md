@@ -320,3 +320,9 @@ New-Item -ItemType Directory $Replay | Out-Null
 - 新增 `check_update` / `install_update` Tauri 命令；桌面端检查更新改走签名 manifest，发现新版本可在「关于」页直接下载并安装，浏览器模式仍回退 GitHub API。
 - `release.yml` 增加 updater 签名 Secrets、`latest.json` 生成与 GitHub Release 发布步骤；需要用户配置 `TAURI_SIGNING_PRIVATE_KEY` 与密码。
 - 验证：临时 worktree 中 `cargo check --features custom-protocol` 通过，UI tsc 与 76 文件/522 项测试通过。
+
+## 22. v0.1.0 发布验证（2026-12-07）
+
+- `release` workflow `47758422020` 成功完成：`Build sidecar`、`Build installer`、`Compose updater manifest`、发布全部通过。
+- Release `v0.1.0` 资产：`Zoder_0.1.0_x64-setup.exe`（34,749,142 字节）、`.exe.sig`（432 字节）、`latest.json`（707 字节）。
+- `https://github.com/zuoyunlai/Zoder/releases/latest/download/latest.json` 返回 200，manifest 含 `windows-x86_64` 的 URL 与签名。
