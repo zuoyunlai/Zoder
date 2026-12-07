@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { isTauri } from "@tauri-apps/api/core";
 import type {
   CreateElicitationRequest,
   CreateElicitationResponse,
@@ -60,6 +61,11 @@ import {
   saveLastSession,
   saveWorkspace,
 } from "../workspace";
+import {
+  getWorkspaceTrust,
+  setWorkspaceTrust,
+  type WorkspaceTrust,
+} from "../workspaceTrust";
 import type {
   CreateScheduleInput,
   RunScheduleResult,
@@ -82,6 +88,8 @@ export interface AppState {
   status: ConnectionStatus;
   sessions: SessionInfo[];
   workspace: string;
+  workspaceTrust: WorkspaceTrust | "unknown";
+  workspaceTrustPrompt: { path: string } | null;
   currentId: string | null;
   items: TranscriptItem[];
   usage: Usage | null;
@@ -154,6 +162,10 @@ export interface AppState {
     entries: Array<{ toolName: string; permission: ToolPermissionLevel }>,
   ): Promise<void>;
   setWorkspace(path: string): Promise<void>;
+  answerWorkspaceTrust(
+    decision: "trusted" | "untrusted" | "cancelled",
+  ): Promise<void>;
+  refreshWorkspaceTrust(path?: string): Promise<void>;
   send(text: string, attachments?: PromptAttachment[]): Promise<void>;
   steer(text: string, attachments?: PromptAttachment[]): Promise<void>;
   regenerate(): Promise<void>;
@@ -283,6 +295,10 @@ function modelAvailable(configOptions: unknown, modelId: string): boolean {
   );
 }
 
+type WorkspaceTrustDecision = WorkspaceTrust | "cancelled";
+
+let trustResolver: ((decision: WorkspaceTrustDecision) => void) | null = null;
+
 function createState(
   set: SetState,
   get: GetState,
@@ -315,6 +331,18 @@ function createState(
   const activeRunBySession = new Map<string, string>();
   const pendingSteerMessages = new Set<string>();
   const queuedBySession = loadQueued();
+
+  function requestWorkspaceTrust(
+    path: string,
+  ): Promise<WorkspaceTrustDecision> {
+    const previous = trustResolver;
+    trustResolver = null;
+    previous?.("cancelled");
+    return new Promise<WorkspaceTrustDecision>((resolve) => {
+      trustResolver = resolve;
+      set({ workspaceTrustPrompt: { path } });
+    });
+  }
 
   function syncQueued() {
     const id = get().currentId;
@@ -723,6 +751,7 @@ function createState(
         bootstrap = await bootstrapProvider();
         if (!get().workspace) {
           set({ workspace: loadWorkspace(bootstrap.cwd) });
+          if (isTauri()) void get().refreshWorkspaceTrust();
         }
         const conn = await connectionFactory();
         let rejectClosed: ((error: Error) => void) | null = null;
@@ -1142,6 +1171,8 @@ function createState(
     status: "connecting",
     sessions: [],
     workspace: "",
+    workspaceTrust: "unknown",
+    workspaceTrustPrompt: null,
     currentId: null,
     items: [],
     usage: null,
@@ -1862,6 +1893,23 @@ function createState(
     async setWorkspace(path: string) {
       if (get().status === "streaming") return;
 
+      let trust: WorkspaceTrust | "unknown" = "unknown";
+      if (isTauri()) {
+        let status: WorkspaceTrust | null = null;
+        try {
+          status = await getWorkspaceTrust(path);
+        } catch {
+          status = null;
+        }
+        if (status === null) {
+          const decision = await requestWorkspaceTrust(path);
+          if (decision === "cancelled") return;
+          trust = decision;
+        } else {
+          trust = status;
+        }
+      }
+
       saveWorkspace(path);
       resolveAllPermissions({ outcome: { outcome: "cancelled" } });
       if (connection) {
@@ -1881,6 +1929,7 @@ function createState(
       syncRunning();
       set({
         workspace: path,
+        workspaceTrust: trust,
         currentId: null,
         items: [],
         usage: null,
@@ -1896,6 +1945,40 @@ function createState(
         await get().init();
       } catch (error) {
         set({ status: "error", error: errorMessage(error) });
+      }
+    },
+
+    async answerWorkspaceTrust(decision) {
+      const resolver = trustResolver;
+      if (!resolver) return;
+      trustResolver = null;
+      const prompt = get().workspaceTrustPrompt;
+      set({ workspaceTrustPrompt: null });
+
+      let resolved: WorkspaceTrustDecision = decision;
+      if (decision !== "cancelled" && prompt) {
+        try {
+          await setWorkspaceTrust(prompt.path, decision === "trusted");
+        } catch (error) {
+          set({ error: errorMessage(error) });
+          resolved = "cancelled";
+        }
+      }
+      resolver(resolved);
+    },
+
+    async refreshWorkspaceTrust(path?: string) {
+      if (!isTauri()) return;
+      const target = path ?? get().workspace;
+      if (!target) {
+        set({ workspaceTrust: "unknown" });
+        return;
+      }
+      try {
+        const status = await getWorkspaceTrust(target);
+        set({ workspaceTrust: status ?? "unknown" });
+      } catch {
+        set({ workspaceTrust: "unknown" });
       }
     },
 
