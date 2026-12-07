@@ -9,7 +9,6 @@ import { useT } from "../i18n";
 import { useFeature } from "../features";
 import { languageFromToolTitle } from "../highlight";
 import { detectLocalPreviewUrl } from "../preview";
-import { DiffView } from "./DiffView";
 import { HighlightedCode } from "./HighlightedCode";
 import {
   ToolResultSlot,
