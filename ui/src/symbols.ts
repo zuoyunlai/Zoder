@@ -8,6 +8,27 @@ export interface WorkspaceSymbol {
   signature: string;
 }
 
+const SYMBOL_KIND_LABELS: Record<string, string> = {
+  function: "函数",
+  method: "方法",
+  class: "类",
+  interface: "接口",
+  type: "类型",
+  enum: "枚举",
+  struct: "结构体",
+  trait: "Trait",
+  module: "模块",
+  const: "常量",
+  static: "静态",
+  var: "变量",
+  macro: "宏",
+  impl: "实现",
+};
+
+export function symbolKindLabel(kind: string): string {
+  return SYMBOL_KIND_LABELS[kind] ?? kind;
+}
+
 export async function indexWorkspaceSymbols(
   workspace: string,
 ): Promise<WorkspaceSymbol[]> {

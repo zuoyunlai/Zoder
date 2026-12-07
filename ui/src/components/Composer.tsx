@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { useT, useLanguage } from "../i18n";
+import { symbolKindLabel } from "../symbols";
 import { useSpellCheckEnabled } from "../preferences";
 import {
   ATTACHMENT_TOKEN_WARN,
@@ -565,6 +566,7 @@ export function Composer({
                     <button
                       key={`${item.path}-${item.isDir}-${item.line ?? ""}-${item.name}`}
                       type="button"
+                      title={item.kind === "symbol" ? item.signature : undefined}
                       onMouseDown={(event) => {
                         event.preventDefault();
                         selectMention(item);
@@ -589,9 +591,9 @@ export function Composer({
                         <span className="block truncate text-sm">{item.name}</span>
                         <span className="block truncate text-[11px] text-muted-foreground">
                           {item.kind === "symbol"
-                            ? `${item.path}:${item.line ?? 1} · ${
-                                item.symbolKind ?? "symbol"
-                              }`
+                            ? `${item.path}:${item.line ?? 1} · ${t(
+                                symbolKindLabel(item.symbolKind ?? "symbol"),
+                              )}`
                             : item.path}
                         </span>
                       </span>

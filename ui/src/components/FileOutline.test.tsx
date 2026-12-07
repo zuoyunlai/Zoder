@@ -9,7 +9,10 @@ import {
 import { fileOutline } from "../symbols";
 import { FileOutline } from "./FileOutline";
 
-vi.mock("../symbols", () => ({ fileOutline: vi.fn() }));
+vi.mock("../symbols", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../symbols")>();
+  return { ...actual, fileOutline: vi.fn() };
+});
 
 describe("FileOutline", () => {
   afterEach(cleanup);
@@ -42,6 +45,8 @@ describe("FileOutline", () => {
 
     expect(await screen.findByText("greet")).toBeInTheDocument();
     expect(screen.getByText("User")).toBeInTheDocument();
+    expect(screen.getByText("函数")).toBeInTheDocument();
+    expect(screen.getByText("类")).toBeInTheDocument();
     fireEvent.click(screen.getByText("greet"));
     expect(onSelect).toHaveBeenCalledWith(12);
   });

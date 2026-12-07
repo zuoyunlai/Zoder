@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useT } from "../i18n";
-import { fileOutline, type WorkspaceSymbol } from "../symbols";
+import { fileOutline, symbolKindLabel, type WorkspaceSymbol } from "../symbols";
 
 export interface FileOutlineProps {
   workspace: string;
@@ -78,7 +78,7 @@ export function FileOutline({
                       {symbol.line}
                     </span>
                     <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
-                      {symbol.kind}
+                      {t(symbolKindLabel(symbol.kind))}
                     </span>
                     <span className="min-w-0 flex-1 truncate">
                       {symbol.name}

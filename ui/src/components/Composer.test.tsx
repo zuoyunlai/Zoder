@@ -543,7 +543,9 @@ describe("Composer", () => {
     const composer = screen.getByPlaceholderText(/发送消息/);
 
     fireEvent.change(composer, { target: { value: "@gre" } });
-    fireEvent.mouseDown(await screen.findByText("greet"));
+    const greet = await screen.findByText("greet");
+    expect(screen.getByText(/函数/)).toBeInTheDocument();
+    fireEvent.mouseDown(greet);
 
     await waitFor(() => expect(composer).toHaveValue("@src/app.ts:12 "));
     expect(attachMention).toHaveBeenCalledWith(
