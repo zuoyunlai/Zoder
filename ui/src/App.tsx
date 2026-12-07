@@ -31,7 +31,12 @@ import { ResizeHandle } from "./components/ResizeHandle";
 import { RightPanel } from "./components/RightPanel";
 import { SessionList } from "./components/SessionList";
 import { SessionRenameDialog } from "./components/SessionRenameDialog";
-import { SettingsDialog } from "./components/SettingsDialog";
+import {
+  SettingsDialog,
+  SETTINGS_SECTIONS,
+  type Section,
+} from "./components/SettingsDialog";
+import { CommandPalette, type Command } from "./components/CommandPalette";
 import { StatusBar } from "./components/StatusBar";
 import type { ExtensionEntry } from "./extensions";
 import { useMediaQuery } from "./hooks/useMediaQuery";
@@ -40,7 +45,7 @@ import {
   isNewerVersion,
   type ReleaseInfo,
 } from "./update";
-import { useT } from "./i18n";
+import { setLanguage, useT } from "./i18n";
 import { logError } from "./log";
 import { attentionKindsBySession, attentionTitleKey } from "./state/attention";
 import {
@@ -277,8 +282,9 @@ export default function App() {
   >([]);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<
-    "extensions" | "about" | undefined
+    Section | undefined
   >(undefined);
   const [availableRelease, setAvailableRelease] =
     useState<ReleaseInfo | null>(null);
@@ -574,6 +580,11 @@ export default function App() {
       if (!event.shiftKey && event.key.toLowerCase() === "n") {
         event.preventDefault();
         void newSession();
+        return;
+      }
+      if (!event.shiftKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
       }
     };
     window.addEventListener("keydown", handler);
@@ -1140,6 +1151,49 @@ export default function App() {
     },
   ];
 
+  const paletteCommands: Command[] = [
+    {
+      id: "session.new",
+      title: "新建会话",
+      keywords: ["new", "chat"],
+      section: "会话",
+      run: () => void newSession(),
+    },
+    ...SETTINGS_SECTIONS.map((section) => ({
+      id: `settings.${section.id}`,
+      title: t("设置：{label}", { label: t(section.label) }),
+      keywords: ["settings", section.id],
+      section: "设置",
+      run: () => {
+        setSettingsSection(section.id);
+        setSettingsOpen(true);
+      },
+    })),
+    {
+      id: "language.zh",
+      title: "切换到中文",
+      keywords: ["language", "chinese", "中文"],
+      section: "语言",
+      run: () => setLanguage("zh"),
+    },
+    {
+      id: "language.en",
+      title: "Switch to English",
+      keywords: ["language", "english"],
+      section: "语言",
+      run: () => setLanguage("en"),
+    },
+  ];
+  if (currentSession) {
+    paletteCommands.push({
+      id: "session.export",
+      title: "导出当前会话",
+      keywords: ["export", "markdown", "json"],
+      section: "会话",
+      run: () => void handleExport(currentSession),
+    });
+  }
+
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
       <div className="relative flex min-h-0 flex-1">
@@ -1371,6 +1425,11 @@ export default function App() {
           setSettingsOpen(false);
           void openSession(sessionId);
         }}
+      />
+      <CommandPalette
+        open={paletteOpen}
+        commands={paletteCommands}
+        onClose={() => setPaletteOpen(false)}
       />
       <NewProjectDialog
         open={newProjectOpen}

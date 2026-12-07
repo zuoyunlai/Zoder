@@ -242,6 +242,13 @@ const EN: Record<string, string> = {
   "该 provider 自行管理上下文，无法拆分":
     "This provider manages context itself; it cannot be broken down",
   "复制用量": "Copy usage",
+  "命令面板": "Command palette",
+  "输入命令…": "Type a command...",
+  "搜索命令": "Search commands",
+  "未找到命令": "No commands found",
+  "设置：{label}": "Settings: {label}",
+  "导出当前会话": "Export current session",
+  "切换到中文": "Switch to Chinese",
   "读取": "Read",
   "移动": "Move",
   "搜索": "Search",

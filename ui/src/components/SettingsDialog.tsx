@@ -136,6 +136,9 @@ const SECTIONS = [
   },
 ] as const;
 
+export const SETTINGS_SECTIONS: Array<{ id: Section; label: string }> =
+  SECTIONS.map(({ id, label }) => ({ id, label }));
+
 const SECTION_KEY = "zoder.settingsSection";
 
 function loadSection(): Section | null {

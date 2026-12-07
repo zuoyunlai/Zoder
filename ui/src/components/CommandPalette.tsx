@@ -1,0 +1,161 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../i18n";
+
+export interface Command {
+  id: string;
+  title: string;
+  keywords?: string[];
+  section: string;
+  run: () => void | Promise<void>;
+}
+
+interface CommandPaletteProps {
+  open: boolean;
+  commands: Command[];
+  onClose: () => void;
+}
+
+const RECENT_KEY = "zoder.commandRecency";
+
+function loadRecent(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecent(ids: string[]) {
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(ids.slice(0, 5)));
+  } catch {
+    // Storage can be unavailable in some webviews.
+  }
+}
+
+function recentRank(recent: string[], id: string): number {
+  const index = recent.indexOf(id);
+  return index === -1 ? Number.MAX_SAFE_INTEGER : index;
+}
+
+export function CommandPalette({
+  open,
+  commands,
+  onClose,
+}: CommandPaletteProps) {
+  const t = useT();
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (open) {
+      setQuery("");
+      setActive(0);
+      window.setTimeout(() => inputRef.current?.focus(), 0);
+    }
+  }, [open]);
+
+  const recent = useMemo(loadRecent, [open]);
+
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return commands
+      .filter((command) => {
+        if (!needle) return true;
+        const haystack =
+          `${command.title} ${command.section} ${(command.keywords ?? []).join(" ")}`.toLowerCase();
+        return haystack.includes(needle);
+      })
+      .slice()
+      .sort(
+        (left, right) =>
+          recentRank(recent, left.id) - recentRank(recent, right.id),
+      );
+  }, [commands, query, recent]);
+
+  useEffect(() => {
+    setActive(0);
+  }, [query]);
+
+  if (!open) {
+    return null;
+  }
+
+  function run(command: Command) {
+    saveRecent([command.id, ...loadRecent().filter((id) => id !== command.id)]);
+    onClose();
+    void command.run();
+  }
+
+  function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActive((index) => Math.min(filtered.length - 1, index + 1));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActive((index) => Math.max(0, index - 1));
+    } else if (event.key === "Enter") {
+      const command = filtered[active];
+      if (command) {
+        event.preventDefault();
+        run(command);
+      }
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      onClose();
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-center bg-black/40 pt-24"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-label={t("命令面板")}
+        onClick={(event) => event.stopPropagation()}
+        className="h-fit w-[36rem] max-w-[90vw] overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
+      >
+        <input
+          ref={inputRef}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={onKeyDown}
+          placeholder={t("输入命令…")}
+          aria-label={t("搜索命令")}
+          className="w-full border-b border-border bg-background px-4 py-3 text-sm outline-none"
+        />
+        <ul role="listbox" className="max-h-80 overflow-y-auto py-1">
+          {filtered.map((command, index) => (
+            <li
+              key={command.id}
+              role="option"
+              aria-selected={index === active}
+              onMouseEnter={() => setActive(index)}
+              onClick={() => run(command)}
+              className={`flex cursor-pointer items-center justify-between gap-3 px-4 py-2 text-sm ${
+                index === active ? "bg-muted" : ""
+              }`}
+            >
+              <span className="truncate">{t(command.title)}</span>
+              <span className="shrink-0 text-[11px] text-muted-foreground">
+                {t(command.section)}
+              </span>
+            </li>
+          ))}
+          {filtered.length === 0 ? (
+            <li className="px-4 py-2 text-xs text-muted-foreground">
+              {t("未找到命令")}
+            </li>
+          ) : null}
+        </ul>
+      </div>
+    </div>
+  );
+}
