@@ -115,7 +115,10 @@ diff --git a/crates/goose/src/session/session_manager.rs b/crates/goose/src/sess
 +            manager.add_message(&session.id, &message).await.unwrap();
 +        }
 +        assert!(manager.message_exists(&session.id, "m2").await.unwrap());
-+        assert!(!manager.message_exists(&session.id, "missing").await.unwrap());
++        assert!(!manager
++            .message_exists(&session.id, "missing")
++            .await
++            .unwrap());
 +
 +        manager
 +            .truncate_conversation_after_message(&session.id, "m2")
@@ -183,10 +186,7 @@ diff --git a/crates/goose/src/session/session_manager.rs b/crates/goose/src/sess
 +            .update(&session.id)
 +            .schedule_id(Some("nightly".to_string()))
 +            .recipe(Some(test_recipe("nightly")))
-+            .user_recipe_values(Some(HashMap::from([(
-+                "p".to_string(),
-+                "v".to_string(),
-+            )])))
++            .user_recipe_values(Some(HashMap::from([("p".to_string(), "v".to_string())])))
 +            .extension_data(ExtensionData {
 +                extension_states: HashMap::from([(
 +                    "todo.v0".to_string(),
@@ -254,35 +254,52 @@ diff --git a/crates/goose/src/acp/server/fork_session.rs b/crates/goose/src/acp/
          // Resolve and validate the effective cwd before copying anything, so a
          // bad request cannot leave a stray "(copy)" session in the store.
          let cwd = effective_session_cwd(self.session_cwd.as_deref(), &args.cwd);
-@@ -36,7 +52,13 @@ impl AcpConnection {
+@@ -36,12 +52,41 @@ impl AcpConnection {
              .internal_err()?;
          let new_session_id = new_session.id.clone();
  
 -        if let Some(conversation_before) = conversation_before {
-+        if let Some(message_id) = keep_through {
-+            self.services
-+                .session_manager
-+                .truncate_conversation_after_message(&new_session_id, message_id)
-+                .await
-+                .internal_err()?;
-+        } else if let Some(conversation_before) = conversation_before {
++        let finish = async {
++            if let Some(message_id) = keep_through {
++                self.services
++                    .session_manager
++                    .truncate_conversation_after_message(&new_session_id, message_id)
++                    .await?;
++            } else if let Some(conversation_before) = conversation_before {
++                self.services
++                    .session_manager
++                    .truncate_conversation(&new_session_id, conversation_before)
++                    .await?;
++            }
++
              self.services
                  .session_manager
-                 .truncate_conversation(&new_session_id, conversation_before)
-@@ -44,6 +66,12 @@ impl AcpConnection {
-                 .internal_err()?;
+-                .truncate_conversation(&new_session_id, conversation_before)
++                .clear_fork_inheritance(&new_session_id, source_session_id)
+                 .await
+-                .internal_err()?;
++        }
++        .await;
++
++        if let Err(error) = finish {
++            if let Err(cleanup) = self
++                .services
++                .session_manager
++                .delete_session(&new_session_id)
++                .await
++            {
++                warn!(
++                    session_id = %new_session_id,
++                    ?cleanup,
++                    "Failed to delete the unfinished fork"
++                );
++            }
++            return Err(agent_client_protocol::Error::internal_error()
++                .data(format!("Failed to finish the session fork: {error}")));
          }
  
-+        self.services
-+            .session_manager
-+            .clear_fork_inheritance(&new_session_id, source_session_id)
-+            .await
-+            .internal_err()?;
-+
          let new_session = self
-             .services
-             .session_manager
-@@ -102,6 +130,22 @@ fn conversation_before_from_meta(
+@@ -102,6 +147,21 @@ fn conversation_before_from_meta(
      })
  }
  
@@ -297,25 +314,21 @@ diff --git a/crates/goose/src/acp/server/fork_session.rs b/crates/goose/src/acp/
 +    }
 +
 +    value.as_str().map(Some).ok_or_else(|| {
-+        agent_client_protocol::Error::invalid_params()
-+            .data("keepThroughMessageId must be a string")
++        agent_client_protocol::Error::invalid_params().data("keepThroughMessageId must be a string")
 +    })
 +}
 +
  #[cfg(test)]
  mod tests {
      use super::*;
-@@ -112,6 +156,26 @@ mod tests {
+@@ -112,6 +172,23 @@ mod tests {
          meta
      }
  
 +    #[test]
 +    fn keep_through_message_id_from_meta_reads_string() {
 +        let mut meta = Meta::new();
-+        meta.insert(
-+            "keepThroughMessageId".to_string(),
-+            serde_json::json!("m2"),
-+        );
++        meta.insert("keepThroughMessageId".to_string(), serde_json::json!("m2"));
 +        assert_eq!(
 +            keep_through_message_id_from_meta(Some(&meta)).unwrap(),
 +            Some("m2")
@@ -379,16 +392,13 @@ diff --git a/crates/goose/src/acp/response_builder.rs b/crates/goose/src/acp/res
 diff --git a/crates/goose/src/acp/server.rs b/crates/goose/src/acp/server.rs
 --- a/crates/goose/src/acp/server.rs
 +++ b/crates/goose/src/acp/server.rs
-@@ -788,6 +788,24 @@ fn prompt_stop_reason(was_cancelled: bool, output_token_limit_reached: bool) ->
+@@ -788,6 +788,21 @@ fn prompt_stop_reason(was_cancelled: bool, output_token_limit_reached: bool) ->
      }
  }
  
-+fn assign_prompt_message_id(message: Message) -> (Message, String) {
++fn assign_prompt_message_id(message: Message) -> (Message, Option<String>) {
 +    let message = message.with_generated_id_if_missing();
-+    let message_id = message
-+        .id
-+        .clone()
-+        .expect("with_generated_id_if_missing always assigns an id");
++    let message_id = message.id.clone();
 +    (message, message_id)
 +}
 +
@@ -404,7 +414,7 @@ diff --git a/crates/goose/src/acp/server.rs b/crates/goose/src/acp/server.rs
  #[derive(Clone)]
  struct SessionTarget {
      session_id: String,
-@@ -2335,7 +2353,8 @@ impl AcpConnection {
+@@ -2335,7 +2350,8 @@ impl AcpConnection {
              return Err(error);
          }
  
@@ -414,23 +424,24 @@ diff --git a/crates/goose/src/acp/server.rs b/crates/goose/src/acp/server.rs
          // The client's trace context must stay attached while the turn's spans and tool calls are polled.
          #[cfg(feature = "otel")]
          let trace_cx = crate::otel::trace_context::extract_from_meta(args.meta.as_ref())
-@@ -2376,7 +2395,8 @@ impl AcpConnection {
-         let stop_reason =
+@@ -2377,6 +2393,9 @@ impl AcpConnection {
              prompt_stop_reason(outcome.was_cancelled, outcome.output_token_limit_reached);
  
--        let mut response = PromptResponse::new(stop_reason);
-+        let mut response =
-+            PromptResponse::new(stop_reason).meta(prompt_response_meta(&prompt_message_id));
+         let mut response = PromptResponse::new(stop_reason);
++        if let Some(message_id) = &prompt_message_id {
++            response = response.meta(prompt_response_meta(message_id));
++        }
          if let Some(usage) = build_prompt_usage(&session) {
              response = response.usage(usage);
          }
-@@ -2764,6 +2784,21 @@ mod tests {
+@@ -2764,6 +2783,22 @@ mod tests {
      use tempfile::NamedTempFile;
      use test_case::test_case;
  
 +    #[test]
 +    fn prompt_message_id_is_assigned_and_reported_in_meta() {
 +        let (message, message_id) = assign_prompt_message_id(Message::user().with_text("hi"));
++        let message_id = message_id.expect("with_generated_id_if_missing assigns an id");
 +        assert_eq!(message.id.as_deref(), Some(message_id.as_str()));
 +        assert!(message_id.starts_with("msg_"));
 +

@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import {
+  AlertTriangle,
   Archive,
   ArchiveRestore,
+  CheckCircle2,
   ChevronRight,
   Copy,
   Download,
@@ -18,12 +20,14 @@ import {
   Pin,
   Plus,
   Search,
+  ShieldCheck,
   Star,
   Trash2,
 } from "lucide-react";
 import { createProject, type Project } from "../projects";
 import { useT } from "../i18n";
 import { normalizeWorkspacePath, workspaceName } from "../workspace";
+import type { AttentionKind } from "../state/attention";
 
 export interface SessionListProps {
   projects: Project[];
@@ -51,6 +55,7 @@ export interface SessionListProps {
   onMoveSession?: (sessionId: string, path: string) => void;
   streamingId?: string | null;
   runningIds?: string[];
+  attentionBySession?: Record<string, AttentionKind[]>;
   canCreateProject?: boolean;
 }
 
@@ -173,6 +178,7 @@ export function SessionList({
   onMoveSession,
   streamingId = null,
   runningIds = [],
+  attentionBySession = {},
   canCreateProject = true,
 }: SessionListProps) {
   const t = useT();
@@ -214,6 +220,27 @@ export function SessionList({
       // Clipboard access can be unavailable in some webviews.
     }
   }
+
+  function sessionStatus(sessionId: string): {
+    tone: string;
+    label: string;
+  } {
+    const kinds = attentionBySession[sessionId] ?? [];
+    if (kinds.includes("permission")) {
+      return { tone: "bg-amber-500", label: t("等待审批") };
+    }
+    if (sessionId === streamingId || runningIds.includes(sessionId)) {
+      return { tone: "bg-sky-500", label: t("生成中") };
+    }
+    if (kinds.includes("error")) {
+      return { tone: "bg-destructive", label: t("出错") };
+    }
+    if (kinds.includes("done")) {
+      return { tone: "bg-emerald-500", label: t("已完成") };
+    }
+    return { tone: "bg-muted-foreground/50", label: t("空闲") };
+  }
+
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [remote, setRemote] = useState<{
@@ -529,6 +556,7 @@ export function SessionList({
                       const title = session.title ?? session.sessionId;
                       const time = relativeTime(session.updatedAt, t);
                       const isPinned = pinned.has(session.sessionId);
+                      const kinds = attentionBySession[session.sessionId] ?? [];
                       return (
                         <li key={session.sessionId} className="mb-1">
                           <div
@@ -559,10 +587,25 @@ export function SessionList({
                               onClick={() => onOpen(session)}
                               className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left text-sm transition-[padding] group-hover:pr-16"
                             >
-                              {runningIds.includes(session.sessionId) ? (
+                              {kinds.includes("permission") ? (
+                                <ShieldCheck
+                                  aria-label={t("等待审批")}
+                                  className="h-3.5 w-3.5 shrink-0 text-amber-500"
+                                />
+                              ) : runningIds.includes(session.sessionId) ? (
                                 <Loader2
                                   aria-label={t("生成中")}
                                   className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-500"
+                                />
+                              ) : kinds.includes("error") ? (
+                                <AlertTriangle
+                                  aria-label={t("出错")}
+                                  className="h-3.5 w-3.5 shrink-0 text-destructive"
+                                />
+                              ) : kinds.includes("done") ? (
+                                <CheckCircle2
+                                  aria-label={t("已完成")}
+                                  className="h-3.5 w-3.5 shrink-0 text-emerald-500"
                                 />
                               ) : (
                                 <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -917,16 +960,10 @@ export function SessionList({
           <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                hoverInfo.session.sessionId === streamingId ||
-                runningIds.includes(hoverInfo.session.sessionId)
-                  ? "bg-sky-500"
-                  : "bg-muted-foreground/50"
+                sessionStatus(hoverInfo.session.sessionId).tone
               }`}
             />
-            {hoverInfo.session.sessionId === streamingId ||
-            runningIds.includes(hoverInfo.session.sessionId)
-              ? t("生成中")
-              : t("空闲")}
+            {sessionStatus(hoverInfo.session.sessionId).label}
           </p>
         </div>
       ) : null}

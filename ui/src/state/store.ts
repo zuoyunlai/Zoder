@@ -20,6 +20,16 @@ import {
 } from "../attachments";
 import { resolveBootstrap, type Bootstrap } from "../bootstrap";
 import { loadQueued, saveQueued } from "../queued";
+import {
+  addAttentionItem,
+  loadAttentionItems,
+  markAllAttentionRead as markAllAttentionItemsRead,
+  markAttentionRead as markAttentionItemRead,
+  removeAttentionForSession,
+  removeAttentionItem,
+  saveAttentionItems,
+  type AttentionItem,
+} from "./attention";
 import { getDefaultMode } from "../preferences";
 import { errorMessage } from "../errors";
 import { logError } from "../log";
@@ -34,6 +44,7 @@ import {
   forgetLastSession,
   loadLastSession,
   loadWorkspace,
+  normalizeWorkspacePath,
   saveLastSession,
   saveWorkspace,
 } from "../workspace";
@@ -64,6 +75,7 @@ export interface AppState {
   usage: Usage | null;
   queued: number;
   running: string[];
+  attention: AttentionItem[];
   modes: unknown;
   configOptions: unknown;
   error: string | null;
@@ -80,7 +92,6 @@ export interface AppState {
   openSession(id: string): Promise<void>;
   renameSession(id: string, title: string): Promise<void>;
   forkFromMessage(itemId: string): Promise<void>;
-  branchSiblings(sessionId: string): SessionInfo[];
   moveSession(id: string, workingDir: string): Promise<void>;
   deleteSession(id: string): Promise<void>;
   archiveSession(id: string): Promise<void>;
@@ -127,6 +138,10 @@ export interface AppState {
   cancel(): Promise<void>;
   answerPermission(optionId: string): void;
   rejectPermission(): void;
+  markAttentionRead(id: string): void;
+  markAllAttentionRead(): void;
+  dismissAttention(id: string): void;
+  activateAttention(id: string): Promise<void>;
   setProvider(providerId: string): Promise<void>;
   setMode(modeId: string): Promise<void>;
   setModel(modelId: string): Promise<void>;
@@ -244,9 +259,12 @@ function createState(
   let connecting: Promise<AcpConnection> | null = null;
   let closedSignal: Promise<never> | null = null;
   let pendingPermissions: Array<{
+    attentionId: string;
+    sessionId: string;
     request: RequestPermissionRequest;
     resolve: (response: RequestPermissionResponse) => void;
   }> = [];
+  let attentionItems: AttentionItem[] = loadAttentionItems();
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectAttempt = 0;
   let backendRestartAttempted = false;
@@ -267,6 +285,7 @@ function createState(
   const loadingSessions = new Map<string, Promise<void>>();
   const resumedLoads = new Set<string>();
   const runningSessions = new Set<string>();
+  const failedSessions = new Set<string>();
   const lastActivityBySession = new Map<string, number>();
   const PROMPT_INACTIVITY_MS = 10 * 60 * 1000;
   const PROMPT_WATCHDOG_INTERVAL_MS = 30 * 1000;
@@ -519,11 +538,14 @@ function createState(
   }
 
   function syncPermissionState() {
-    const first = pendingPermissions[0];
+    const sessionId = get().currentId;
+    const first = sessionId
+      ? pendingPermissions.find((pending) => pending.sessionId === sessionId)
+      : undefined;
     set({
       permission: first
         ? {
-            title: first.request.toolCall?.title ?? "工具调用",
+            title: first.request.toolCall?.title ?? "",
             options: first.request.options,
             kind: first.request.toolCall?.kind ?? undefined,
             details: formatDetails(first.request.toolCall?.rawInput),
@@ -535,12 +557,75 @@ function createState(
     });
   }
 
+  function publishAttention() {
+    saveAttentionItems(attentionItems);
+    set({ attention: attentionItems });
+  }
+
+  function addAttention(item: AttentionItem) {
+    attentionItems = addAttentionItem(attentionItems, item);
+    publishAttention();
+  }
+
+  function sessionLabel(sessionId: string): string {
+    const session = get().sessions.find((item) => item.sessionId === sessionId);
+    const title = session?.title?.trim();
+    return title || sessionId;
+  }
+
+  function resolvePermissionsForSession(
+    sessionId: string,
+    response: RequestPermissionResponse,
+  ) {
+    const hasPending = pendingPermissions.some(
+      (pending) => pending.sessionId === sessionId,
+    );
+    const hasAttention = attentionItems.some(
+      (item) => item.sessionId === sessionId && item.kind === "permission",
+    );
+    if (!hasPending && !hasAttention) return;
+
+    const remaining: typeof pendingPermissions = [];
+    for (const pending of pendingPermissions) {
+      if (pending.sessionId === sessionId) {
+        pending.resolve(response);
+      } else {
+        remaining.push(pending);
+      }
+    }
+    pendingPermissions = remaining;
+    attentionItems = removeAttentionForSession(
+      attentionItems,
+      sessionId,
+      "permission",
+    );
+    publishAttention();
+    syncPermissionState();
+  }
+
   function resolveAllPermissions(response: RequestPermissionResponse) {
     for (const pending of pendingPermissions) {
       pending.resolve(response);
     }
     pendingPermissions = [];
+    attentionItems = attentionItems.filter(
+      (item) => item.kind !== "permission",
+    );
+    publishAttention();
     syncPermissionState();
+  }
+
+  function takeCurrentPermission() {
+    const sessionId = get().currentId;
+    if (!sessionId) return undefined;
+    const index = pendingPermissions.findIndex(
+      (pending) => pending.sessionId === sessionId,
+    );
+    if (index < 0) return undefined;
+    const [pending] = pendingPermissions.splice(index, 1);
+    attentionItems = removeAttentionItem(attentionItems, pending.attentionId);
+    publishAttention();
+    return pending;
   }
 
   async function ensureConnection(): Promise<AcpConnection> {
@@ -578,15 +663,33 @@ function createState(
             )?.goose;
             if (goose && "activeRunId" in goose) {
               const runId = goose.activeRunId;
+              const sessionId = notification.sessionId;
               if (typeof runId === "string" && runId) {
-                activeRunBySession.set(notification.sessionId, runId);
-                runningSessions.add(notification.sessionId);
+                failedSessions.delete(sessionId);
+                activeRunBySession.set(sessionId, runId);
+                runningSessions.add(sessionId);
                 syncRunning();
               } else {
-                activeRunBySession.delete(notification.sessionId);
-                runningSessions.delete(notification.sessionId);
+                const hadActiveRun = activeRunBySession.has(sessionId);
+                const failed = failedSessions.delete(sessionId);
+                activeRunBySession.delete(sessionId);
+                runningSessions.delete(sessionId);
                 syncRunning();
-                notifyIdle(notification.sessionId);
+                notifyIdle(sessionId);
+                resolvePermissionsForSession(sessionId, {
+                  outcome: { outcome: "cancelled" },
+                });
+                if (hadActiveRun && !failed && sessionId !== get().currentId) {
+                  addAttention({
+                    id: uniqueId("attention"),
+                    sessionId,
+                    kind: "done",
+                    title: "",
+                    summary: sessionLabel(sessionId),
+                    createdAt: Date.now(),
+                    read: false,
+                  });
+                }
               }
             }
             const queuedSteer = goose?.queuedSteer as
@@ -682,17 +785,28 @@ function createState(
           if (
             typeof target !== "string" ||
             !Array.isArray(candidate?.options) ||
-            candidate.options.length === 0 ||
-            target !== get().currentId
+            candidate.options.length === 0
           ) {
             return Promise.resolve({
               outcome: { outcome: "cancelled" },
             } as RequestPermissionResponse);
           }
           return new Promise<RequestPermissionResponse>((resolve) => {
+            const attentionId = uniqueId("attention");
             pendingPermissions.push({
-              request: request as RequestPermissionRequest,
+              attentionId,
+              sessionId: target,
+              request: candidate,
               resolve,
+            });
+            addAttention({
+              id: attentionId,
+              sessionId: target,
+              kind: "permission",
+              title: candidate.toolCall?.title ?? "",
+              summary: sessionLabel(target),
+              createdAt: Date.now(),
+              read: false,
             });
             syncPermissionState();
           });
@@ -853,9 +967,33 @@ function createState(
         await drainQueue(sessionId);
       }
     } catch (error) {
-      if (sessionId) activeRunBySession.delete(sessionId);
+      if (sessionId) {
+        activeRunBySession.delete(sessionId);
+        failedSessions.add(sessionId);
+      }
       if (get().currentId === sessionId) {
         set({ status: "error", error: errorMessage(error) });
+      } else if (
+        sessionId &&
+        get().sessions.some((session) => session.sessionId === sessionId)
+      ) {
+        resolvePermissionsForSession(sessionId, {
+          outcome: { outcome: "cancelled" },
+        });
+        attentionItems = removeAttentionForSession(
+          attentionItems,
+          sessionId,
+          "done",
+        );
+        addAttention({
+          id: uniqueId("attention"),
+          sessionId,
+          kind: "error",
+          title: "",
+          summary: sessionLabel(sessionId),
+          createdAt: Date.now(),
+          read: false,
+        });
       }
     } finally {
       if (sessionId) {
@@ -875,6 +1013,7 @@ function createState(
     usage: null,
     queued: 0,
     running: [],
+    attention: attentionItems,
     modes: null,
     configOptions: null,
     error: null,
@@ -928,6 +1067,7 @@ function createState(
           error: null,
           notice: null,
         });
+        syncPermissionState();
         activeRunBySession.delete(created.sessionId);
         runningSessions.delete(created.sessionId);
         syncRunning();
@@ -1014,12 +1154,12 @@ function createState(
         const source = get().sessions.find(
           (session) => session.sessionId === currentId,
         );
-        const branchCount = get().sessions.filter(
-          (session) =>
-            session.sessionId !== forked.sessionId &&
-            branchParentId(session) === currentId,
-        ).length;
-        const name = `${source?.title ?? "会话"} · 分支 ${branchCount + 1}`;
+        const name = nextBranchName(
+          source?.title ?? "会话",
+          get().sessions,
+          currentId,
+          forked.sessionId,
+        );
         if (conn.renameSession) {
           await conn.renameSession(forked.sessionId, name);
         }
@@ -1029,20 +1169,6 @@ function createState(
       } catch (error) {
         set({ error: errorMessage(error) });
       }
-    },
-
-    branchSiblings(sessionId) {
-      const sessions = get().sessions;
-      const self = sessions.find(
-        (session) => session.sessionId === sessionId,
-      );
-      const parent = self ? branchParentId(self) : undefined;
-      if (!parent) return [];
-      return sessions.filter(
-        (session) =>
-          session.sessionId !== sessionId &&
-          branchParentId(session) === parent,
-      );
     },
 
     async moveSession(id, workingDir) {
@@ -1068,6 +1194,11 @@ function createState(
         }
         await quiesceSession(id);
         await conn.deleteSession(id);
+        resolvePermissionsForSession(id, {
+          outcome: { outcome: "cancelled" },
+        });
+        attentionItems = removeAttentionForSession(attentionItems, id);
+        publishAttention();
         forgetLastSession(id);
         const removingCurrent = get().currentId === id;
         await loadSessions(conn);
@@ -1084,6 +1215,7 @@ function createState(
             queued: 0,
             status: "ready",
           });
+          syncPermissionState();
         }
       } catch (error) {
         set({ error: errorMessage(error) });
@@ -1098,6 +1230,11 @@ function createState(
         }
         await quiesceSession(id);
         await conn.archiveSession(id);
+        resolvePermissionsForSession(id, {
+          outcome: { outcome: "cancelled" },
+        });
+        attentionItems = removeAttentionForSession(attentionItems, id);
+        publishAttention();
         forgetLastSession(id);
         const archivingCurrent = get().currentId === id;
         await loadSessions(conn);
@@ -1114,6 +1251,7 @@ function createState(
             queued: 0,
             status: "ready",
           });
+          syncPermissionState();
         }
       } catch (error) {
         set({ error: errorMessage(error) });
@@ -1422,7 +1560,6 @@ function createState(
       const inFlight = loadingSessions.get(id);
       if (inFlight) {
         if (get().currentId !== id) {
-          resolveAllPermissions({ outcome: { outcome: "cancelled" } });
           set({
             currentId: id,
             items: [],
@@ -1432,6 +1569,7 @@ function createState(
             status: activeRunBySession.has(id) ? "streaming" : "ready",
           });
           syncQueued();
+          syncPermissionState();
           resumedLoads.add(id);
         }
         return inFlight;
@@ -1442,10 +1580,6 @@ function createState(
       });
       loadingSessions.set(id, done);
       cancelReconnect();
-      const previousId = get().currentId;
-      if (previousId !== id) {
-        resolveAllPermissions({ outcome: { outcome: "cancelled" } });
-      }
       set({
         currentId: id,
         items: [],
@@ -1455,6 +1589,7 @@ function createState(
         status: activeRunBySession.has(id) ? "streaming" : "ready",
       });
       syncQueued();
+      syncPermissionState();
       try {
         const conn = await ensureConnection();
         const cwd = cwdForSession(id);
@@ -1646,7 +1781,9 @@ function createState(
         // Drop the stored user message and the reply after it; the prompt
         // below writes the message again exactly once.
         await conn.truncateLastUser?.(sessionId);
-        resolveAllPermissions({ outcome: { outcome: "cancelled" } });
+        resolvePermissionsForSession(sessionId, {
+          outcome: { outcome: "cancelled" },
+        });
         set({
           items: items.slice(0, lastUser + 1),
           status: "streaming",
@@ -1684,7 +1821,11 @@ function createState(
         syncQueued();
         syncRunning();
       }
-      resolveAllPermissions({ outcome: { outcome: "cancelled" } });
+      if (sessionId) {
+        resolvePermissionsForSession(sessionId, {
+          outcome: { outcome: "cancelled" },
+        });
+      }
       set({ status: "ready" });
       if (sessionId) notifyIdle(sessionId);
       if (sessionId && connection) {
@@ -1693,7 +1834,7 @@ function createState(
     },
 
     answerPermission(optionId: string) {
-      const first = pendingPermissions.shift();
+      const first = takeCurrentPermission();
       if (!first) return;
       const selected = first.request.options.some(
         (option) => option.optionId === optionId,
@@ -1707,7 +1848,7 @@ function createState(
     },
 
     rejectPermission() {
-      const first = pendingPermissions.shift();
+      const first = takeCurrentPermission();
       if (!first) return;
       const rejectOption = first.request.options.find(
         (option) =>
@@ -1724,6 +1865,47 @@ function createState(
           : { outcome: { outcome: "cancelled" } },
       );
       syncPermissionState();
+    },
+
+    markAttentionRead(id) {
+      attentionItems = markAttentionItemRead(attentionItems, id);
+      publishAttention();
+    },
+
+    markAllAttentionRead() {
+      attentionItems = markAllAttentionItemsRead(attentionItems);
+      publishAttention();
+    },
+
+    dismissAttention(id) {
+      const item = attentionItems.find((entry) => entry.id === id);
+      if (!item || item.kind === "permission") return;
+      attentionItems = removeAttentionItem(attentionItems, id);
+      publishAttention();
+    },
+
+    async activateAttention(id) {
+      const item = attentionItems.find((entry) => entry.id === id);
+      if (!item) return;
+      const session = get().sessions.find(
+        (entry) => entry.sessionId === item.sessionId,
+      );
+      const cwd = session?.cwd;
+      if (
+        cwd &&
+        normalizeWorkspacePath(cwd) !== normalizeWorkspacePath(get().workspace)
+      ) {
+        if (item.kind === "permission") {
+          set({ notice: "该审批属于其他工作区，请先切换工作区" });
+          return;
+        }
+        await get().setWorkspace(cwd);
+      }
+      await get().openSession(item.sessionId);
+      if (item.kind !== "permission") {
+        attentionItems = markAttentionItemRead(attentionItems, id);
+        publishAttention();
+      }
     },
 
     async setMode(modeId: string) {
@@ -1827,6 +2009,30 @@ function createState(
 export function branchParentId(session: SessionInfo): string | undefined {
   const parent = session._meta?.parentSessionId;
   return typeof parent === "string" && parent ? parent : undefined;
+}
+
+export function nextBranchName(
+  sourceTitle: string,
+  sessions: SessionInfo[],
+  sourceId: string,
+  forkedId: string,
+): string {
+  const prefix = `${sourceTitle} · 分支 `;
+  const used = new Set(
+    sessions
+      .filter(
+        (session) =>
+          session.sessionId !== forkedId &&
+          branchParentId(session) === sourceId,
+      )
+      .map((session) => session.title ?? "")
+      .filter((title) => title.startsWith(prefix))
+      .map((title) => Number(title.slice(prefix.length)))
+      .filter((number) => Number.isInteger(number) && number > 0),
+  );
+  let branchNumber = 1;
+  while (used.has(branchNumber)) branchNumber += 1;
+  return `${prefix}${branchNumber}`;
 }
 
 export function createAppStore(

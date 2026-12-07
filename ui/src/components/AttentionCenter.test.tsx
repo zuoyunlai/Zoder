@@ -1,0 +1,200 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { AttentionItem } from "../state/attention";
+import { AttentionCenter } from "./AttentionCenter";
+
+function item(overrides: Partial<AttentionItem> = {}): AttentionItem {
+  return {
+    id: "a1",
+    sessionId: "s1",
+    kind: "done",
+    title: "会话已完成",
+    summary: "会话一",
+    createdAt: 1,
+    read: false,
+    ...overrides,
+  };
+}
+
+describe("AttentionCenter", () => {
+  afterEach(cleanup);
+
+  it("shows the unread badge and opens the inbox", () => {
+    const items = [
+      item({
+        id: "p1",
+        kind: "permission",
+        title: "写文件",
+        summary: "会话二",
+      }),
+      item({ id: "d1", title: "会话已完成", summary: "会话一", read: true }),
+    ];
+    render(
+      <AttentionCenter
+        items={items}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "通知" })).toBeInTheDocument();
+    expect(screen.getByText("1")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+
+    expect(screen.getByText("写文件")).toBeInTheDocument();
+    expect(screen.getByText("会话已完成")).toBeInTheDocument();
+  });
+
+  it("activates an item and closes the panel", () => {
+    const onActivate = vi.fn();
+    render(
+      <AttentionCenter
+        items={[item({ id: "p1", kind: "permission", title: "写文件" })]}
+        onActivate={onActivate}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByText("写文件"));
+
+    expect(onActivate).toHaveBeenCalledWith("p1");
+    expect(screen.queryByText("写文件")).not.toBeInTheDocument();
+  });
+
+  it("marks all items read", () => {
+    const onMarkAllRead = vi.fn();
+    render(
+      <AttentionCenter
+        items={[item({ id: "d1", title: "会话已完成" })]}
+        onActivate={() => {}}
+        onMarkAllRead={onMarkAllRead}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: "全部已读" }));
+
+    expect(onMarkAllRead).toHaveBeenCalled();
+  });
+
+  it("disables mark all read when only permissions are unread", () => {
+    render(
+      <AttentionCenter
+        items={[item({ id: "p1", kind: "permission", title: "写文件" })]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+
+    expect(screen.getByRole("button", { name: "全部已读" })).toBeDisabled();
+  });
+
+  it("dismisses an item without activating it", () => {
+    const onActivate = vi.fn();
+    const onDismiss = vi.fn();
+    render(
+      <AttentionCenter
+        items={[item({ id: "d1", title: "会话已完成" })]}
+        onActivate={onActivate}
+        onMarkAllRead={() => {}}
+        onDismiss={onDismiss}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: "忽略通知" }));
+
+    expect(onDismiss).toHaveBeenCalledWith("d1");
+    expect(onActivate).not.toHaveBeenCalled();
+  });
+
+  it("does not render a dismiss action for a permission item", () => {
+    render(
+      <AttentionCenter
+        items={[item({ id: "p1", kind: "permission", title: "写文件" })]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+
+    expect(
+      screen.queryByRole("button", { name: "忽略通知" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("localizes a missing title from the item kind", () => {
+    render(
+      <AttentionCenter
+        items={[item({ id: "d1", kind: "done", title: "", summary: "Two" })]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+
+    expect(screen.getByText("会话已完成")).toBeInTheDocument();
+  });
+
+  it("falls back to the localized tool label for a permission without a title", () => {
+    render(
+      <AttentionCenter
+        items={[
+          item({ id: "p1", kind: "permission", title: "", summary: "Two" }),
+        ]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+
+    expect(screen.getByText("工具调用")).toBeInTheDocument();
+  });
+
+  it("shows an empty state", () => {
+    render(
+      <AttentionCenter
+        items={[]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+
+    expect(screen.getByText("暂无通知")).toBeInTheDocument();
+  });
+
+  it("closes on Escape", () => {
+    render(
+      <AttentionCenter
+        items={[item({ id: "p1", title: "会话已完成" })]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    expect(screen.getByText("会话已完成")).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(screen.queryByText("会话已完成")).not.toBeInTheDocument();
+  });
+});

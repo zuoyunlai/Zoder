@@ -111,4 +111,16 @@ describe("PermissionDialog", () => {
       expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
     }
   });
+
+  it("falls back to the localized tool label for an empty title", () => {
+    render(
+      <PermissionDialog
+        permission={{ ...permission, title: "" }}
+        onAllow={() => {}}
+        onReject={() => {}}
+      />,
+    );
+
+    expect(screen.getByText("工具调用")).toBeInTheDocument();
+  });
 });

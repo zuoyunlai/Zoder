@@ -97,7 +97,7 @@ export function PermissionDialog({
           ) : null}
         </div>
         <p className="mt-2 break-words text-sm text-muted-foreground">
-          {permission.title}
+          {permission.title || t("工具调用")}
         </p>
         {permission.description ? (
           <p className="mt-2 rounded-md bg-muted px-3 py-2 text-sm text-foreground">

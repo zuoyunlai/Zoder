@@ -120,7 +120,7 @@ wss.on("connection", (socket, request) => {
       method: "session/update",
       params: { sessionId, update },
     });
-  const requestPermission = () =>
+  const requestPermission = (targetSessionId = sessionId) =>
     new Promise((resolve) => {
       const id = serverRequestId++;
       pendingResponses.set(id, resolve);
@@ -129,7 +129,7 @@ wss.on("connection", (socket, request) => {
         id,
         method: "session/request_permission",
         params: {
-          sessionId,
+          sessionId: targetSessionId,
           toolCall: { toolCallId: "tool-1", title: "rm -rf temp" },
           options: [
             {
@@ -247,6 +247,9 @@ wss.on("connection", (socket, request) => {
 
       case "session/prompt": {
         const text = message.params.prompt?.[0]?.text ?? "";
+        if (text.includes("background")) {
+          await requestPermission("fake-session-1");
+        }
         if (text === "hold") {
           heldPromptId = message.id;
           notify({

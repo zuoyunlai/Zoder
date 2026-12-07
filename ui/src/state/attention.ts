@@ -1,0 +1,195 @@
+export type AttentionKind = "permission" | "done" | "error";
+
+export interface AttentionItem {
+  id: string;
+  sessionId: string;
+  kind: AttentionKind;
+  title: string;
+  summary: string;
+  createdAt: number;
+  read: boolean;
+}
+
+export const ATTENTION_STORAGE_KEY = "zoder.attention";
+export const MAX_ATTENTION_ITEMS = 100;
+
+const KINDS: AttentionKind[] = ["permission", "done", "error"];
+
+export function pruneAttentionItems(
+  items: AttentionItem[],
+): AttentionItem[] {
+  const nonPermissions = items.filter((item) => item.kind !== "permission");
+  if (nonPermissions.length <= MAX_ATTENTION_ITEMS) return items;
+
+  const unread = nonPermissions.filter((item) => !item.read);
+  const read = nonPermissions
+    .filter((item) => item.read)
+    .sort((left, right) => right.createdAt - left.createdAt);
+  const keepRead = read.slice(
+    0,
+    Math.max(0, MAX_ATTENTION_ITEMS - unread.length),
+  );
+  const keepIds = new Set(
+    [
+      ...items.filter((item) => item.kind === "permission"),
+      ...unread,
+      ...keepRead,
+    ].map((item) => item.id),
+  );
+  return items.filter((item) => keepIds.has(item.id));
+}
+
+export function addAttentionItem(
+  items: AttentionItem[],
+  item: AttentionItem,
+): AttentionItem[] {
+  const withoutSameId = items.filter((existing) => existing.id !== item.id);
+  if (item.kind === "permission") {
+    return pruneAttentionItems([item, ...withoutSameId]);
+  }
+  return pruneAttentionItems([
+    item,
+    ...withoutSameId.filter(
+      (existing) =>
+        !(
+          existing.sessionId === item.sessionId &&
+          existing.kind === item.kind &&
+          !existing.read
+        ),
+    ),
+  ]);
+}
+
+export function markAttentionRead(
+  items: AttentionItem[],
+  id: string,
+): AttentionItem[] {
+  return items.map((item) =>
+    item.id === id ? { ...item, read: true } : item,
+  );
+}
+
+export function markAllAttentionRead(items: AttentionItem[]): AttentionItem[] {
+  return items.map((item) =>
+    item.read || item.kind === "permission" ? item : { ...item, read: true },
+  );
+}
+
+export function attentionTitleKey(kind: AttentionKind): string {
+  if (kind === "permission") return "工具调用";
+  if (kind === "error") return "会话出错";
+  return "会话已完成";
+}
+
+export function removeAttentionItem(
+  items: AttentionItem[],
+  id: string,
+): AttentionItem[] {
+  return items.filter((item) => item.id !== id);
+}
+
+export function removeAttentionForSession(
+  items: AttentionItem[],
+  sessionId: string,
+  kind?: AttentionKind,
+): AttentionItem[] {
+  return items.filter(
+    (item) =>
+      item.sessionId !== sessionId || (kind !== undefined && item.kind !== kind),
+  );
+}
+
+export function permissionAttentionForSession(
+  items: AttentionItem[],
+  sessionId: string,
+): AttentionItem | undefined {
+  return items.find(
+    (item) => item.sessionId === sessionId && item.kind === "permission",
+  );
+}
+
+export function unreadAttentionCount(items: AttentionItem[]): number {
+  return items.filter((item) => !item.read).length;
+}
+
+export function attentionKindsBySession(
+  items: AttentionItem[],
+): Record<string, AttentionKind[]> {
+  const grouped: Record<string, AttentionKind[]> = {};
+  for (const item of items) {
+    if (item.read) continue;
+    const kinds = (grouped[item.sessionId] ??= []);
+    if (!kinds.includes(item.kind)) kinds.push(item.kind);
+  }
+  return grouped;
+}
+
+function defaultStorage(): Storage | null {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function isAttentionKind(value: unknown): value is AttentionKind {
+  return typeof value === "string" && KINDS.includes(value as AttentionKind);
+}
+
+function parseAttentionItem(value: unknown): AttentionItem | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.id !== "string" || !raw.id) return null;
+  if (typeof raw.sessionId !== "string" || !raw.sessionId) return null;
+  if (typeof raw.title !== "string") return null;
+  if (typeof raw.summary !== "string") return null;
+  if (!isAttentionKind(raw.kind) || raw.kind === "permission") return null;
+  if (typeof raw.createdAt !== "number" || !Number.isFinite(raw.createdAt)) {
+    return null;
+  }
+  if (typeof raw.read !== "boolean") return null;
+  return {
+    id: raw.id,
+    sessionId: raw.sessionId,
+    kind: raw.kind,
+    title: raw.title,
+    summary: raw.summary,
+    createdAt: raw.createdAt,
+    read: raw.read,
+  };
+}
+
+export function loadAttentionItems(
+  storage: Pick<Storage, "getItem"> | null = defaultStorage(),
+): AttentionItem[] {
+  if (!storage) return [];
+  try {
+    const raw = storage.getItem(ATTENTION_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return pruneAttentionItems(
+      parsed.flatMap((entry) => {
+        const item = parseAttentionItem(entry);
+        return item ? [item] : [];
+      }),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveAttentionItems(
+  items: AttentionItem[],
+  storage: Pick<Storage, "setItem"> | null = defaultStorage(),
+): void {
+  if (!storage) return;
+  try {
+    const persisted = pruneAttentionItems(
+      items.filter((item) => item.kind !== "permission"),
+    );
+    storage.setItem(ATTENTION_STORAGE_KEY, JSON.stringify(persisted));
+  } catch {
+    // Persistence is best-effort; the in-memory list still works.
+  }
+}

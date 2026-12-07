@@ -48,6 +48,16 @@ describe("SessionList", () => {
     expect(screen.getByLabelText("生成中")).toBeInTheDocument();
   });
 
+  it("prioritizes the permission indicator over the running spinner", () => {
+    renderList({
+      runningIds: ["s1"],
+      attentionBySession: { s1: ["permission"] },
+    });
+
+    expect(screen.getByLabelText("等待审批")).toBeInTheDocument();
+    expect(screen.queryByLabelText("生成中")).not.toBeInTheDocument();
+  });
+
   it("groups sessions by project and opens the clicked one", () => {
     const onOpen = vi.fn();
     renderList({ onOpen });
