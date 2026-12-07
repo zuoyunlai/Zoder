@@ -850,6 +850,9 @@ const EN: Record<string, string> = {
   "只读模式下只允许查看会话与版本，发送、审批、打开会话和运行计划都会被拒绝。":
     "In read-only mode only session listing and version are allowed; sending, approving, opening sessions and running schedules are rejected.",
   "只读模式已启用": "Read-only mode is enabled",
+  "全部能力已启用": "All capabilities are enabled",
+  "仅启用：{groups}": "Enabled: {groups}",
+  "至少保留一个能力分组。": "Keep at least one capability group enabled.",
   "只读链接：对方可以查看会话，不能发送或审批。":
     "Read-only link: the guest can view the session but cannot send or approve.",
   "查看输出": "Show output",

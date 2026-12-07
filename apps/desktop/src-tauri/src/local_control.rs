@@ -106,10 +106,37 @@ fn method_spec(name: &str) -> Option<&'static MethodSpec> {
     METHODS.iter().find(|spec| spec.name == name)
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalControlMode {
     pub read_only: bool,
+    #[serde(default)]
+    pub groups: Vec<String>,
+}
+
+fn normalize_groups(groups: Option<Vec<String>>) -> Result<Vec<String>, String> {
+    let Some(groups) = groups else {
+        return Ok(Vec::new());
+    };
+    let known: Vec<&str> = METHODS
+        .iter()
+        .map(|spec| spec.group)
+        .filter(|group| *group != "app")
+        .collect();
+    let mut normalized = Vec::new();
+    for group in groups {
+        let group = group.trim().to_ascii_lowercase();
+        if group.is_empty() {
+            continue;
+        }
+        if !known.contains(&group.as_str()) {
+            return Err(format!("未知的能力分组：{group}"));
+        }
+        if !normalized.contains(&group) {
+            normalized.push(group);
+        }
+    }
+    Ok(normalized)
 }
 
 #[derive(Debug, Serialize)]
@@ -118,6 +145,7 @@ pub struct LocalControlStatus {
     pub running: bool,
     pub port: Option<u16>,
     pub read_only: bool,
+    pub groups: Vec<String>,
 }
 
 struct ServerHandle {
@@ -409,6 +437,15 @@ where
             format!("read-only mode: method {method} is not allowed"),
         ));
     }
+    if !mode.groups.is_empty()
+        && spec.group != "app"
+        && !mode.groups.iter().any(|group| group == spec.group)
+    {
+        return Err(RpcFault::new(
+            -32002,
+            format!("group {} is disabled", spec.group),
+        ));
+    }
     if method == "app.version" {
         return Ok(json!({ "version": version }));
     }
@@ -416,6 +453,7 @@ where
         return Ok(json!({
             "version": version,
             "readOnly": mode.read_only,
+            "groups": mode.groups,
             "methods": METHODS,
         }));
     }
@@ -530,10 +568,11 @@ fn handle_connection(
 
     crate::log_info!(
         "local-control",
-        "{} {} (read_only={})",
+        "{} {} (read_only={}, groups={:?})",
         rpc.method,
         if outcome.is_ok() { "ok" } else { "error" },
-        mode.read_only
+        mode.read_only,
+        mode.groups
     );
     let body = response_body(&rpc.id, outcome);
     write_response(&mut stream, 200, "OK", &body);
@@ -572,6 +611,7 @@ fn accept_loop(
         let pending = pending.clone();
         let next_id = next_id.clone();
         let connections = connections.clone();
+        let mode = mode.clone();
         std::thread::spawn(move || {
             handle_connection(stream, &token, app, pending, next_id, mode);
             connections.fetch_sub(1, Ordering::SeqCst);
@@ -586,6 +626,9 @@ fn status(state: &LocalControlState) -> LocalControlStatus {
         running: handle.is_some(),
         port: handle.map(|handle| handle.port),
         read_only: handle.map(|handle| handle.mode.read_only).unwrap_or(false),
+        groups: handle
+            .map(|handle| handle.mode.groups.clone())
+            .unwrap_or_default(),
     }
 }
 
@@ -593,6 +636,7 @@ fn status(state: &LocalControlState) -> LocalControlStatus {
 pub fn start_local_control(
     app: AppHandle,
     read_only: Option<bool>,
+    groups: Option<Vec<String>>,
 ) -> Result<LocalControlStatus, String> {
     let state = app.state::<LocalControlState>();
     let mut guard = state.server.lock().map_err(|error| error.to_string())?;
@@ -601,10 +645,12 @@ pub fn start_local_control(
             running: true,
             port: Some(server.port),
             read_only: server.mode.read_only,
+            groups: server.mode.groups.clone(),
         });
     }
     let mode = LocalControlMode {
         read_only: read_only.unwrap_or(false),
+        groups: normalize_groups(groups)?,
     };
     let root = crate::data_root()?;
     let token = load_or_create_token(&root)?;
@@ -621,6 +667,7 @@ pub fn start_local_control(
     let next_id = state.next_id.clone();
     let app_handle = app.clone();
     let thread_stop = stop.clone();
+    let thread_mode = mode.clone();
     std::thread::spawn(move || {
         accept_loop(
             listener,
@@ -629,19 +676,20 @@ pub fn start_local_control(
             pending,
             next_id,
             thread_stop,
-            mode,
+            thread_mode,
         )
     });
     *guard = Some(ServerHandle {
         port,
         instance_id,
         stop,
-        mode,
+        mode: mode.clone(),
     });
     Ok(LocalControlStatus {
         running: true,
         port: Some(port),
         read_only: mode.read_only,
+        groups: mode.groups,
     })
 }
 
@@ -817,7 +865,10 @@ mod tests {
 
     #[test]
     fn read_only_allows_listing_but_rejects_writes() {
-        let mode = LocalControlMode { read_only: true };
+        let mode = LocalControlMode {
+            read_only: true,
+            ..Default::default()
+        };
         let list = dispatch_method(
             "session.list",
             Value::Null,
@@ -842,8 +893,65 @@ mod tests {
     }
 
     #[test]
+    fn groups_restrict_methods_but_keep_app_methods() {
+        let mode = LocalControlMode {
+            groups: vec!["sessions".into()],
+            ..Default::default()
+        };
+        assert!(dispatch_method(
+            "session.list",
+            Value::Null,
+            "0.1.0",
+            &mode,
+            |_| 1,
+            |_, _, _| Ok(json!([])),
+        )
+        .is_ok());
+
+        let fault = dispatch_method(
+            "prompt.send",
+            json!({ "text": "hello" }),
+            "0.1.0",
+            &mode,
+            |_| 1,
+            |_, _, _| panic!("disabled groups must not reach the UI"),
+        )
+        .unwrap_err();
+        assert_eq!(fault.code, -32002);
+        assert!(fault.message.contains("prompts"));
+
+        assert!(dispatch_method(
+            "app.version",
+            Value::Null,
+            "0.1.0",
+            &mode,
+            |_| 1,
+            |_, _, _| panic!("app.version must not reach the UI"),
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn normalizes_groups_and_rejects_unknown_ones() {
+        assert_eq!(normalize_groups(None).unwrap(), Vec::<String>::new());
+        assert_eq!(
+            normalize_groups(Some(vec![
+                "sessions".into(),
+                "sessions".into(),
+                "prompts".into()
+            ]))
+            .unwrap(),
+            vec!["sessions".to_string(), "prompts".to_string()]
+        );
+        assert!(normalize_groups(Some(vec!["unknown".into()])).is_err());
+    }
+
+    #[test]
     fn reports_capabilities_without_the_ui() {
-        let mode = LocalControlMode { read_only: true };
+        let mode = LocalControlMode {
+            read_only: true,
+            ..Default::default()
+        };
         let value = dispatch_method(
             "local-control.capabilities",
             Value::Null,

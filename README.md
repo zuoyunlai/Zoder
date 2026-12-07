@@ -253,8 +253,9 @@ powershell -File scripts/build-installer.ps1
 “设置” → “配对” 底部的“本地控制”默认关闭。启动后只监听 `127.0.0.1` 的随机端口，请求需要 `Authorization: Bearer <token>`，并拒绝带浏览器 `Origin` 的请求。端口写入 `%LOCALAPPDATA%\Zoder\local-control.json`，token 单独保存在 `local-control.token`。
 
 - 可用方法：`app.version`、`local-control.capabilities`、`session.list`、`session.open`、`prompt.send`、`permission.answer`、`schedule.run`；
+- “能力分组”可分别启停会话、提示词、审批与定时计划；未列出的分组会返回 `-32002`，`app.version` 与 `local-control.capabilities` 始终可用；
 - 勾选“只读模式”后，服务端只允许 `app.version`、`local-control.capabilities` 和 `session.list`；发送提示词、审批、打开会话和运行计划会返回 `-32001`；
-- 只读开关在服务运行期间锁定，修改后需停止再启动；
+- 只读开关与能力分组在服务运行期间锁定，修改后需停止再启动；
 - `scripts/zoderctl.ps1 capabilities` 可查看当前模式和每个方法的 `readOnly` / `destructive` 注解。
 
 ## 测试
