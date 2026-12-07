@@ -1,10 +1,31 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { isTauriMock, invokeMock } = vi.hoisted(() => ({
+  isTauriMock: { value: false },
+  invokeMock: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => isTauriMock.value,
+  invoke: invokeMock,
+}));
+
+vi.mock("@tauri-apps/api/app", () => ({
+  getVersion: async () => "0.1.0",
+}));
+
 import {
   compareVersions,
   fetchLatestRelease,
+  installNativeUpdate,
   isNewerVersion,
   normalizeVersion,
 } from "./update";
+
+beforeEach(() => {
+  isTauriMock.value = false;
+  invokeMock.mockReset();
+});
 
 describe("version helpers", () => {
   it("normalizes v prefixes", () => {
@@ -27,6 +48,37 @@ describe("version helpers", () => {
 });
 
 describe("fetchLatestRelease", () => {
+  it("passes the selected channel to the native updater", async () => {
+    isTauriMock.value = true;
+    invokeMock.mockResolvedValue({
+      version: "0.2.0-beta.1",
+      currentVersion: "0.1.0",
+      body: "beta notes",
+    });
+
+    const release = await fetchLatestRelease(undefined, "preview");
+
+    expect(invokeMock).toHaveBeenCalledWith("check_update", {
+      channel: "preview",
+    });
+    expect(release).toMatchObject({
+      version: "0.2.0-beta.1",
+      notes: "beta notes",
+      installable: true,
+    });
+  });
+
+  it("passes the channel when installing an update", async () => {
+    isTauriMock.value = true;
+    invokeMock.mockResolvedValue(undefined);
+
+    await installNativeUpdate("preview");
+
+    expect(invokeMock).toHaveBeenCalledWith("install_update", {
+      channel: "preview",
+    });
+  });
+
   it("reads the latest GitHub release", async () => {
     const fetcher = vi.fn(async () => ({
       ok: true,

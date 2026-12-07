@@ -812,14 +812,16 @@ Warp 的 `local_control` 是一套本地 JSON-RPC：action catalog、窗口/标�
 
 ### P2-3 自动更新
 
-**现状**：`ui/src/update.ts` 只检查 GitHub Release；`Cargo.toml` 没有 updater。
+**现状**：`tauri-plugin-updater` 已接入，`tauri.conf.json` 配置了签名公钥与 stable manifest，发布工作流会生成并上传 `latest.json`；`ui/src/update.ts` 在桌面端走 `check_update` / `install_update`，失败时回退 GitHub Release。原先缺少预览通道、通道选择与开发构建禁用。
+
+> 实现状态（2026-12-07）：新增 stable / preview 通道与运行时 endpoint 选择（`updater.rs`）；设置 → 关于新增通道选择并持久化，桌面端检查与安装都会带上通道，启动检查沿用已保存通道。开发构建（`debug_assertions`）直接拒绝自动更新；签名校验仍由 updater 插件强制。发布工作流新增 `channel` 输入：stable 校验 tag 与版本一致，preview 固定使用 `preview` tag、发布为 prerelease 并覆盖资产；stable manifest 位于 `releases/latest/download/latest.json`，preview manifest 位于 `releases/download/preview/latest.json`。Rust 单测 164、前端 634、e2e 22 通过；未做真实签名更新的端到端验证。
 
 **建议**：
 
-- 接 `tauri-plugin-updater`，生成签名密钥，发布 `latest.json`。
-- 支持 stable/preview 通道；启动检查 + 手动检查。
-- 签名失败必须拒绝更新；开发构建禁用。
-- 预计 2-4 人日 + 发布流水线改造。
+- [x] 接 `tauri-plugin-updater`，生成签名密钥，发布 `latest.json`。
+- [x] 支持 stable/preview 通道；启动检查 + 手动检查。
+- [x] 签名失败必须拒绝更新；开发构建禁用。
+- [x] 发布流水线改造（stable / preview 两种发布）。
 
 ### P2-4 SSH/远程工作区（暂缓）
 

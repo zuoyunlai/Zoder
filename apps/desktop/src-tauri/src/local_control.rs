@@ -61,6 +61,15 @@ pub struct LocalControlState {
     next_id: Arc<AtomicU64>,
 }
 
+impl LocalControlState {
+    pub fn port(&self) -> Option<u16> {
+        self.server
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|handle| handle.port))
+    }
+}
+
 pub fn token_matches(expected: &str, provided: &str) -> bool {
     if expected.is_empty() || expected.len() != provided.len() {
         return false;

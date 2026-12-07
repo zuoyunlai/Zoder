@@ -14,6 +14,7 @@ mod logging;
 mod notify;
 mod pairing;
 mod platform;
+mod preview_proxy;
 mod provider_models;
 mod query;
 mod redaction;
@@ -158,6 +159,10 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         job: Mutex::new(job),
     });
 
+    let preview = preview_proxy::PreviewProxy::start()
+        .map_err(|error| format!("无法启动预览代理：{error}"))?;
+    app.manage(preview_proxy::PreviewState::new(preview));
+
     // If the sidecar dies on its own, stop advertising its port so the proxy
     // never forwards the secret to a port that another process may reuse.
     let monitor = app.handle().clone();
@@ -228,6 +233,9 @@ fn main() {
             local_control::start_local_control,
             local_control::stop_local_control,
             local_control::local_control_status,
+            preview_proxy::preview_open,
+            preview_proxy::preview_close,
+            preview_proxy::preview_status,
             local_control::local_control_respond,
             hooks_info::list_hooks,
             workspace::validate_workspace,

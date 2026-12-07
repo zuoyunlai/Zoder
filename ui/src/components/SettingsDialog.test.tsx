@@ -8,10 +8,13 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { SettingsDialog } from "./SettingsDialog";
+import { setUpdateChannel } from "../preferences";
 
 describe("SettingsDialog", () => {
   beforeEach(() => {
     window.localStorage.removeItem("zoder.settingsSection");
+    window.localStorage.removeItem("zoder.updateChannel");
+    setUpdateChannel("stable");
     invoke.mockReset();
     invoke.mockImplementation((command: string) => {
       if (command === "list_model_providers") {
@@ -188,6 +191,22 @@ describe("SettingsDialog", () => {
     expect(screen.getByRole("link", { name: "查看并下载" })).toHaveAttribute(
       "href",
       "https://github.com/zuoyunlai/Zoder/releases/latest",
+    );
+  });
+
+  it("checks the selected update channel", async () => {
+    render(<SettingsDialog open onClose={() => {}} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "关于" }));
+    fireEvent.change(screen.getByLabelText("更新通道"), {
+      target: { value: "preview" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("check_update", {
+        channel: "preview",
+      }),
     );
   });
 

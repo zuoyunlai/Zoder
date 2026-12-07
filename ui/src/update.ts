@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
+import { getUpdateChannel, type UpdateChannel } from "./preferences";
 
 export interface ReleaseInfo {
   version: string;
@@ -45,6 +46,7 @@ export function isNewerVersion(latest: string, current: string): boolean {
 
 export async function fetchLatestRelease(
   fetcher: typeof fetch = fetch,
+  channel: UpdateChannel = getUpdateChannel(),
 ): Promise<ReleaseInfo> {
   if (isTauri()) {
     try {
@@ -53,7 +55,7 @@ export async function fetchLatestRelease(
           version: string;
           currentVersion: string;
           body: string;
-        } | null>("check_update"),
+        } | null>("check_update", { channel }),
         new Promise<never>((_, reject) => {
           setTimeout(() => reject(new Error("更新检查超时")), 10_000);
         }),
@@ -104,9 +106,11 @@ export async function fetchLatestRelease(
   }
 }
 
-export async function installNativeUpdate(): Promise<void> {
+export async function installNativeUpdate(
+  channel: UpdateChannel = getUpdateChannel(),
+): Promise<void> {
   if (!isTauri()) {
     throw new Error("仅桌面端支持自动安装更新");
   }
-  await invoke("install_update");
+  await invoke("install_update", { channel });
 }
