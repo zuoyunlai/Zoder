@@ -8,6 +8,17 @@ pub fn error(scope: &str, message: &str) {
     eprintln!("{}", format_line(scope, message));
 }
 
+pub fn info(scope: &str, message: &str) {
+    eprintln!("{}", format_line(scope, message));
+}
+
+#[macro_export]
+macro_rules! log_info {
+    ($scope:expr, $($arg:tt)*) => {
+        $crate::logging::info($scope, &format!($($arg)*))
+    };
+}
+
 #[macro_export]
 macro_rules! log_error {
     ($scope:expr, $($arg:tt)*) => {

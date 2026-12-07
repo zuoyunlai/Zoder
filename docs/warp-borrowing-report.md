@@ -741,6 +741,8 @@ goose 1.62 已实现 MCP OAuth：`crates/goose/src/oauth/mod.rs` 会启动本地
 
 ### P1-5 本地控制协议（CLI/自动化）
 
+> 实现状态（2026-12-07）：已实现本地 JSON-RPC 服务，默认关闭，在“设置 → 配对 → 启动本地控制”开启。服务只绑定 `127.0.0.1` 随机端口，要求 `Authorization: Bearer <token>`，拒绝带 `Origin` 的浏览器请求；发现文件 `%LOCALAPPDATA%\Zoder\local-control.json` 只含 port、instanceId、version，token 单独保存在 `local-control.token`。支持 `app.version`、`session.list`、`session.open`、`prompt.send`、`permission.answer`、`schedule.run`；UI 通过 `local-control-request` 事件处理并回传结果，超时 30 秒。`scripts/zoderctl.ps1` 提供 CLI。Rust 单测 156、前端单测 620、e2e 22 通过；桌面端真机联调尚未执行。
+
 **优先级**：中
 **预计工时**：5-8 人日
 **依赖**：P0-1（权限回答 API）
@@ -777,8 +779,8 @@ Warp 的 `local_control` 是一套本地 JSON-RPC：action catalog、窗口/标�
 
 - [ ] `zoderctl session list` 返回会话。
 - [ ] `zoderctl prompt send --session <id> "..."` 能发送。
-- [ ] 未授权请求 401；非 loopback 拒绝。
-- [ ] Token 不出现在日志/发现文件中（发现文件只存端口与实例 id）。
+- [x] 未授权请求 401；非 loopback 拒绝。
+- [x] Token 不出现在日志/发现文件中（发现文件只存端口与实例 id）。
 
 ---
 

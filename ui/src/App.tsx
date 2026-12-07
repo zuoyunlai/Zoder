@@ -48,6 +48,8 @@ import {
 } from "./update";
 import { setLanguage, useT } from "./i18n";
 import { logError } from "./log";
+import { errorMessage } from "./errors";
+import { dispatchLocalControl, LocalControlError } from "./localControl";
 import { listenForOAuthUrls } from "./oauthEvents";
 import { indexWorkspaceSymbols, searchWorkspaceSymbols, updateWorkspaceFile } from "./symbols";
 import { attentionKindsBySession, attentionTitleKey } from "./state/attention";
@@ -490,6 +492,53 @@ export default function App() {
         if (indexGeneration.current === generation) setSymbolIndexing(false);
       });
   }, [workspace]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void (async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      if (disposed) return;
+      unlisten = await listen<{
+        requestId: number;
+        method: string;
+        params?: unknown;
+      }>("local-control-request", async (event) => {
+        const { requestId, method, params } = event.payload;
+        try {
+          const result = await dispatchLocalControl(method, params, {
+            listSessions: () => useAppStore.getState().sessions,
+            openSession: (id) => useAppStore.getState().openSession(id),
+            sendPrompt: async (sessionId, text) => {
+              const store = useAppStore.getState();
+              if (sessionId && store.currentId !== sessionId) {
+                await store.openSession(sessionId);
+              }
+              await useAppStore.getState().send(text);
+            },
+            answerPermission: (sessionId, optionId) =>
+              useAppStore
+                .getState()
+                .answerPermissionForSession(sessionId, optionId),
+            runSchedule: (id) => useAppStore.getState().runScheduleNow(id),
+          });
+          await invoke("local_control_respond", { requestId, result });
+        } catch (error) {
+          await invoke("local_control_respond", {
+            requestId,
+            error: errorMessage(error),
+            errorCode:
+              error instanceof LocalControlError ? error.code : -32000,
+          });
+        }
+      });
+    })();
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (!isTauri() || !workspace) return;

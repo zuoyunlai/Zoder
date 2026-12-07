@@ -509,6 +509,16 @@ const EN: Record<string, string> = {
   "{count} 个连接": "{count} connection(s)",
   "断开 {name}": "Disconnect {name}",
   "断开": "Disconnect",
+  "本地控制": "Local control",
+  "开启后，本机脚本可通过 JSON-RPC 驱动会话与审批；仅监听回环地址，默认关闭。":
+    "When enabled, local scripts can drive sessions and approvals over JSON-RPC. The server binds to loopback only and is off by default.",
+  "启动本地控制": "Start local control",
+  "停止本地控制": "Stop local control",
+  "端口 {port}": "Port {port}",
+  "本地控制已启动，端口 {port}": "Local control started on port {port}",
+  "本地控制已停止": "Local control stopped",
+  "用法：scripts/zoderctl.ps1 session list":
+    "Usage: scripts/zoderctl.ps1 session list",
   "每小时": "Hourly",
   "每天 9:00": "Daily at 9:00",
   "每周一 9:00": "Mondays at 9:00",

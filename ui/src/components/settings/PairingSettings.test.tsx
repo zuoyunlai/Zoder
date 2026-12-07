@@ -14,6 +14,15 @@ describe("PairingSettings", () => {
     invoke.mockReset();
     invoke.mockImplementation((command: string) => {
       if (command === "pairing_status") return Promise.resolve(null);
+      if (command === "local_control_status") {
+        return Promise.resolve({ running: false, port: null });
+      }
+      if (command === "start_local_control") {
+        return Promise.resolve({ running: true, port: 4321 });
+      }
+      if (command === "stop_local_control") {
+        return Promise.resolve({ running: false, port: null });
+      }
       if (command === "start_pairing") {
         return Promise.resolve("http://192.168.0.5:51789/?acp=ws://x&token=t");
       }
@@ -70,9 +79,30 @@ describe("PairingSettings", () => {
     );
   });
 
+  it("starts and stops local control", async () => {
+    render(<PairingSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "启动本地控制" }));
+
+    expect(await screen.findByText("端口 4321")).toBeInTheDocument();
+    expect(
+      screen.getByText("本地控制已启动，端口 4321"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "停止本地控制" }));
+
+    expect(await screen.findByText("本地控制已停止")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "启动本地控制" }),
+    ).toBeInTheDocument();
+  });
+
   it("shows an empty state without clients", async () => {
     invoke.mockImplementation((command: string) => {
       if (command === "pairing_status") return Promise.resolve(null);
+      if (command === "local_control_status") {
+        return Promise.resolve({ running: false, port: null });
+      }
       if (command === "start_pairing") return Promise.resolve("http://x/?token=t");
       if (command === "pairing_clients") return Promise.resolve([]);
       return Promise.resolve(undefined);

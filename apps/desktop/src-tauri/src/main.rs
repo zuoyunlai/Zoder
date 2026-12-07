@@ -9,6 +9,7 @@ mod engine_settings;
 mod fsutil;
 mod goose;
 mod hooks_info;
+mod local_control;
 mod logging;
 mod notify;
 mod pairing;
@@ -190,6 +191,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(pairing::PairingState::new())
+        .manage(local_control::LocalControlState::default())
         .manage(workspace_watch::WatchState::default())
         .manage(symbol_index::SymbolIndexState::default())
         .setup(|app| {
@@ -223,6 +225,10 @@ fn main() {
             pairing::pairing_status,
             pairing::pairing_clients,
             pairing::revoke_pairing_client,
+            local_control::start_local_control,
+            local_control::stop_local_control,
+            local_control::local_control_status,
+            local_control::local_control_respond,
             hooks_info::list_hooks,
             workspace::validate_workspace,
             workspace::create_workspace,

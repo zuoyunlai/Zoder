@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { Smartphone } from "lucide-react";
+import { Smartphone, Terminal } from "lucide-react";
 import { useT } from "../../i18n";
+import { errorMessage } from "../../errors";
 import { logError } from "../../log";
 
 interface PairingClientInfo {
@@ -11,12 +12,21 @@ interface PairingClientInfo {
   connections: number;
 }
 
+interface LocalControlStatus {
+  running: boolean;
+  port: number | null;
+}
+
 export function PairingSettings() {
   const t = useT();
   const [pairingLink, setPairingLink] = useState("");
   const [clients, setClients] = useState<PairingClientInfo[]>([]);
   const [copiedLink, setCopiedLink] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [localControl, setLocalControl] = useState<LocalControlStatus>({
+    running: false,
+    port: null,
+  });
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -54,6 +64,32 @@ export function PairingSettings() {
       clearInterval(timer);
     };
   }, [pairingLink]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    void invoke<LocalControlStatus>("local_control_status")
+      .then((status) => setLocalControl(status))
+      .catch((error) => logError("local-control-status", error));
+  }, []);
+
+  async function toggleLocalControl() {
+    setMessage(null);
+    try {
+      const status = await invoke<LocalControlStatus>(
+        localControl.running ? "stop_local_control" : "start_local_control",
+      );
+      setLocalControl(status);
+      setMessage(
+        status.running
+          ? t("本地控制已启动，端口 {port}", {
+              port: String(status.port ?? ""),
+            })
+          : t("本地控制已停止"),
+      );
+    } catch (error) {
+      setMessage(errorMessage(error));
+    }
+  }
 
   async function revoke(client: PairingClientInfo) {
     try {
@@ -190,6 +226,35 @@ export function PairingSettings() {
           </div>
         </>
       ) : null}
+
+      <div className="border-t border-border pt-4">
+        <h3 className="flex items-center gap-2 text-sm font-medium">
+          <Terminal className="h-4 w-4 text-muted-foreground" />
+          {t("本地控制")}
+        </h3>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {t(
+            "开启后，本机脚本可通过 JSON-RPC 驱动会话与审批；仅监听回环地址，默认关闭。",
+          )}
+        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void toggleLocalControl()}
+            className="rounded-md border border-border px-3 py-1.5 text-sm"
+          >
+            {localControl.running ? t("停止本地控制") : t("启动本地控制")}
+          </button>
+          {localControl.running && localControl.port ? (
+            <span className="text-xs text-muted-foreground">
+              {t("端口 {port}", { port: String(localControl.port) })}
+            </span>
+          ) : null}
+        </div>
+        <p className="mt-2 font-mono text-[11px] text-muted-foreground">
+          {t("用法：scripts/zoderctl.ps1 session list")}
+        </p>
+      </div>
     </div>
   );
 }

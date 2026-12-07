@@ -152,6 +152,7 @@ export interface AppState {
   regenerate(): Promise<void>;
   cancel(): Promise<void>;
   answerPermission(optionId: string): void;
+  answerPermissionForSession(sessionId: string, optionId: string): boolean;
   rejectPermission(): void;
   elicitation: {
     sessionId: string;
@@ -2005,6 +2006,26 @@ function createState(
           : { outcome: { outcome: "cancelled" } },
       );
       syncPermissionState();
+    },
+
+    answerPermissionForSession(sessionId, optionId) {
+      const index = pendingPermissions.findIndex(
+        (pending) => pending.sessionId === sessionId,
+      );
+      if (index < 0) return false;
+      const [first] = pendingPermissions.splice(index, 1);
+      attentionItems = removeAttentionItem(attentionItems, first.attentionId);
+      publishAttention();
+      const selected = first.request.options.some(
+        (option) => option.optionId === optionId,
+      );
+      first.resolve(
+        selected
+          ? { outcome: { outcome: "selected", optionId } }
+          : { outcome: { outcome: "cancelled" } },
+      );
+      syncPermissionState();
+      return true;
     },
 
     rejectPermission() {
