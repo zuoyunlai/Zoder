@@ -829,7 +829,9 @@ Warp 的 `remote_server` 支持 SSH 远程执行与远程索引。Zoder 的“�
 
 ### P2-5 其他低优先级
 
-- 语音输入（goose 有 live-voice ACP 接口，Zoder 未接）。
+**语音输入核实**：goose Desktop 的听写在“设置 → Chat → Voice Dictation Provider”中选择：Local（本地 Whisper，需 `local-inference`）、ModelNative（当前聊天模型，要求 OpenAI 兼容且支持 `input_audio`）、OpenAI / Groq / ElevenLabs。另有 WebRTC Live Voice，需要 `live-voice` 特性与 `GOOSE_LIVE_VOICE_*`（官方实现为 OpenAI）。Zoder 的 goose 构建未开启 `local-inference` 与 `live-voice`，因此采用 ModelNative 听写：国产模型只要在其 OpenAI 兼容端点接受 `input_audio`（如 Qwen-Omni、GLM-4-Voice、豆包音频模型）即可直接转写，无需额外 STT 服务。
+
+- [x] 语音输入（听写）：接入 `_goose/unstable/dictation/config` 与 `_goose/unstable/dictation/transcribe`，使用 `provider: "model"` 由当前聊天模型转写；MediaRecorder 录音，转写文本追加到当前会话输入框，模型不支持音频时给出提示。前端单测 644、e2e 22 通过；未做真实麦克风与国产音频模型的端到端验证。
 - Computer Use（Warp 有完整实现；Zoder 无，权限与安全成本高）。
 - 共享会话/只读分享（Warp 有 shared session；Zoder 有局域网配对，可后续扩展）。
 - 主题市场/分享（Zoder 已有 Ztheme 导入）。

@@ -6,6 +6,7 @@ import type { PromptAttachment } from "../attachments";
 import { transcriptText, type TranscriptItem } from "../acp/transcript";
 import { turnDiffs } from "../acp/turnDiff";
 import { Composer } from "./Composer";
+import { DictationButton } from "./DictationButton";
 import type {
   ComposerMenuAction,
   ComposerMode,
@@ -44,6 +45,8 @@ export interface ChatPaneProps {
   onRegenerate?: () => void;
   onBranch?: (itemId: string) => void;
   onAlwaysAllowTool?: (toolName: string) => void;
+  dictation?: { recording: boolean; busy: boolean; message: string | null };
+  onToggleDictation?: () => void;
 }
 
 const PARSE_ERROR_MARKER = "The tool call could not be parsed";
@@ -91,6 +94,8 @@ export function ChatPane({
   onRegenerate,
   onBranch,
   onAlwaysAllowTool,
+  dictation,
+  onToggleDictation,
 }: ChatPaneProps) {
   const t = useT();
   const degraded = useMemo(() => degradationReason(items), [items]);
@@ -346,6 +351,9 @@ export function ChatPane({
             ))}
           </div>
         </details>
+      ) : null}
+      {dictation && onToggleDictation ? (
+        <DictationButton {...dictation} onToggle={onToggleDictation} />
       ) : null}
       <Composer
         streaming={streaming}

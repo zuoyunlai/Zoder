@@ -50,6 +50,7 @@ import { setLanguage, useT } from "./i18n";
 import { logError } from "./log";
 import { errorMessage } from "./errors";
 import { dispatchLocalControl, LocalControlError } from "./localControl";
+import { startDictation, type DictationRecorder } from "./dictation";
 import { listenForOAuthUrls } from "./oauthEvents";
 import { indexWorkspaceSymbols, searchWorkspaceSymbols, updateWorkspaceFile } from "./symbols";
 import { attentionKindsBySession, attentionTitleKey } from "./state/attention";
@@ -340,6 +341,82 @@ export default function App() {
   const [symbolIndexing, setSymbolIndexing] = useState(false);
   const indexGeneration = useRef(0);
   const [drafts, setDrafts] = useState<Record<string, string>>(loadDrafts);
+  const [dictation, setDictation] = useState<{
+    recording: boolean;
+    busy: boolean;
+    message: string | null;
+  }>({ recording: false, busy: false, message: null });
+  const dictationRecorder = useRef<DictationRecorder | null>(null);
+  const dictationSession = useRef<string | null>(null);
+
+  async function toggleDictation() {
+    if (dictationRecorder.current) {
+      const recorder = dictationRecorder.current;
+      const sessionId = dictationSession.current;
+      dictationRecorder.current = null;
+      dictationSession.current = null;
+      setDictation({ recording: false, busy: true, message: null });
+      try {
+        const audio = await recorder.stop();
+        const text = await useAppStore
+          .getState()
+          .transcribeAudio(audio.base64, audio.mimeType);
+        if (
+          text.trim() &&
+          sessionId &&
+          useAppStore.getState().currentId === sessionId
+        ) {
+          setDrafts((previous) => ({
+            ...previous,
+            [sessionId]: `${previous[sessionId] ?? ""}${text}`,
+          }));
+        }
+        setDictation({ recording: false, busy: false, message: null });
+      } catch (error) {
+        setDictation({
+          recording: false,
+          busy: false,
+          message: errorMessage(error),
+        });
+      }
+      return;
+    }
+
+    const sessionId = useAppStore.getState().currentId;
+    if (!sessionId) {
+      setDictation({
+        recording: false,
+        busy: false,
+        message: "请先选择会话",
+      });
+      return;
+    }
+    setDictation({ recording: false, busy: true, message: null });
+    try {
+      const availability = await useAppStore
+        .getState()
+        .dictationAvailability();
+      if (!availability.ready) {
+        setDictation({
+          recording: false,
+          busy: false,
+          message: availability.message,
+        });
+        return;
+      }
+      dictationRecorder.current = await startDictation();
+      dictationSession.current = sessionId;
+      setDictation({ recording: true, busy: false, message: null });
+    } catch (error) {
+      dictationRecorder.current = null;
+      dictationSession.current = null;
+      setDictation({
+        recording: false,
+        busy: false,
+        message: errorMessage(error),
+      });
+    }
+  }
 
   useEffect(() => {
     saveDrafts(drafts);
@@ -1559,6 +1636,8 @@ export default function App() {
                 searchMentions={isTauri() ? searchMentions : undefined}
                 attachMention={isTauri() ? attachMention : undefined}
                 onOpenAttachment={openAttachment}
+                dictation={dictation}
+                onToggleDictation={() => void toggleDictation()}
                 onDraftChange={(text) =>
                   setDrafts((previous) => ({
                     ...previous,

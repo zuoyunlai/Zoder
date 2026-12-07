@@ -934,6 +934,11 @@ const EN: Record<string, string> = {
   "复制": "Copy",
   "定时计划": "Schedules",
   "检查更新": "Check for updates",
+  "语音输入": "Voice input",
+  "停止听写": "Stop dictation",
+  "处理中…": "Working…",
+  "正在录音；停止后转为文字并填入输入框":
+    "Recording; stop to transcribe into the input",
   "更新通道": "Update channel",
   "稳定版": "Stable",
   "预览版": "Preview",
