@@ -85,24 +85,73 @@ export function languageFromPath(path: string): string | null {
   return normalizeLanguage(name.slice(dot + 1));
 }
 
-let shikiModule: Promise<typeof import("shiki")> | null = null;
-let regexEngine: Promise<typeof import("shiki/engine/javascript")> | null = null;
+const LANGUAGE_LOADERS: Record<string, () => Promise<unknown>> = {
+  bash: () => import("@shikijs/langs/bash"),
+  c: () => import("@shikijs/langs/c"),
+  cpp: () => import("@shikijs/langs/cpp"),
+  csharp: () => import("@shikijs/langs/csharp"),
+  css: () => import("@shikijs/langs/css"),
+  diff: () => import("@shikijs/langs/diff"),
+  dockerfile: () => import("@shikijs/langs/dockerfile"),
+  go: () => import("@shikijs/langs/go"),
+  html: () => import("@shikijs/langs/html"),
+  ini: () => import("@shikijs/langs/ini"),
+  java: () => import("@shikijs/langs/java"),
+  javascript: () => import("@shikijs/langs/javascript"),
+  json: () => import("@shikijs/langs/json"),
+  jsonc: () => import("@shikijs/langs/jsonc"),
+  jsx: () => import("@shikijs/langs/jsx"),
+  kotlin: () => import("@shikijs/langs/kotlin"),
+  lua: () => import("@shikijs/langs/lua"),
+  markdown: () => import("@shikijs/langs/markdown"),
+  php: () => import("@shikijs/langs/php"),
+  powershell: () => import("@shikijs/langs/powershell"),
+  python: () => import("@shikijs/langs/python"),
+  r: () => import("@shikijs/langs/r"),
+  ruby: () => import("@shikijs/langs/ruby"),
+  rust: () => import("@shikijs/langs/rust"),
+  scss: () => import("@shikijs/langs/scss"),
+  sql: () => import("@shikijs/langs/sql"),
+  swift: () => import("@shikijs/langs/swift"),
+  toml: () => import("@shikijs/langs/toml"),
+  tsx: () => import("@shikijs/langs/tsx"),
+  typescript: () => import("@shikijs/langs/typescript"),
+  vue: () => import("@shikijs/langs/vue"),
+  xml: () => import("@shikijs/langs/xml"),
+  yaml: () => import("@shikijs/langs/yaml"),
+};
+
 const highlighters = new Map<string, Promise<import("shiki").Highlighter>>();
 const cache = new Map<string, ThemedToken[][]>();
 const MAX_CACHE = 40;
 
 function getHighlighter(language: string) {
-  shikiModule ??= import("shiki");
-  regexEngine ??= import("shiki/engine/javascript");
   let instance = highlighters.get(language);
+  const loader = LANGUAGE_LOADERS[language];
+  if (!loader) return Promise.reject(new Error(`unsupported language: ${language}`));
   if (!instance) {
-    instance = Promise.all([shikiModule, regexEngine]).then(
-      ([{ createHighlighter }, { createJavaScriptRegexEngine }]) =>
-        createHighlighter({
-          themes: ["github-light", "github-dark"],
-          langs: [language as import("shiki").BundledLanguage],
+    instance = Promise.all([
+      import("shiki/core"),
+      import("shiki/engine/javascript"),
+      import("@shikijs/themes/github-light"),
+      import("@shikijs/themes/github-dark"),
+      loader(),
+    ]).then(
+      ([
+        { createHighlighterCore },
+        { createJavaScriptRegexEngine },
+        light,
+        dark,
+        languageModule,
+      ]) =>
+        createHighlighterCore({
+          themes: [
+            (light as { default: never }).default,
+            (dark as { default: never }).default,
+          ],
+          langs: [(languageModule as { default: never }).default],
           engine: createJavaScriptRegexEngine(),
-        }),
+        }) as unknown as import("shiki").Highlighter,
     );
     highlighters.set(language, instance);
   }
