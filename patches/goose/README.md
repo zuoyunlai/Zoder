@@ -56,7 +56,7 @@
 | 0045 | 测试统一 `env_lock`，修复 `GOOSE_PATH_ROOT` 并行竞争 |
 | 0046 | logging 测试使用临时根 + `env_lock` |
 | 0047 | ACP session/fork：按 `keepThroughMessageId` 精确分支、写 `parent_session_id` 并清除定时/配方/扩展继承；prompt 响应返回 `promptMessageId` |
-| 0048 | 工具输出补全脱敏：识别内置 API token 模式（文本与 resource），等长掩码 |
+| 0048 | 工具输出补全脱敏：内置 token 模式 + 用户级 `redaction.yaml` 自定义规则（文本与 resource），等长掩码 |
 
 ## 使用
 
@@ -149,6 +149,19 @@ Windows 在 EFS 加密或重定向目录下，`rename` / `NamedTempFile::persist
 `available` 字段，返回编译进二进制的官方扩展里尚未写入配置的那些。桌面端据此把扩展
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
+
+## 0048 工具输出 token 脱敏
+
+`0048-redact-token-patterns.patch`：在 0034 的环境变量值替换之后，再扫描工具输出的
+`Text` 与 `resource.text`，命中内置 token 模式（Anthropic、OpenAI、Google、AWS、
+GitHub、Stripe、Slack、JWT）或用户级
+`<GOOSE_PATH_ROOT>/config/redaction.yaml` 中 `patterns` 列表的正则时，替换为等长
+`*`。无法解析的规则文件与非法正则会忽略并记录警告，不影响启动。
+
+```yaml
+patterns:
+  - 'internal-[A-Za-z0-9]{12}'
+```
 
 ## 0046 logging 测试环境隔离
 

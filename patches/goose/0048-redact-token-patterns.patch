@@ -32,7 +32,7 @@ diff --git a/crates/goose/src/agents/extension_manager/mod.rs b/crates/goose/src
      values.dedup();
      values
  }
-@@ -110,18 +102,55 @@ fn secret_values() -> &'static [String] {
+@@ -110,18 +102,105 @@ fn secret_values() -> &'static [String] {
      VALUES.get_or_init(|| collect_secret_values(std::env::vars()))
  }
  
@@ -60,12 +60,61 @@ diff --git a/crates/goose/src/agents/extension_manager/mod.rs b/crates/goose/src
 +    })
 +}
 +
++fn apply_redaction_patterns(text: &mut String, patterns: &[regex::Regex]) {
++    for pattern in patterns {
++        if pattern.is_match(text) {
++            *text = pattern
++                .replace_all(text, |captures: &regex::Captures<'_>| {
++                    "*".repeat(captures[0].len())
++                })
++                .into_owned();
++        }
+     }
++}
++
++#[derive(serde::Deserialize, Default)]
++struct CustomRedaction {
++    #[serde(default)]
++    patterns: Vec<String>,
++}
++
++fn load_custom_patterns(path: &std::path::Path) -> Vec<regex::Regex> {
++    let Ok(content) = std::fs::read_to_string(path) else {
++        return Vec::new();
++    };
++    let rules: CustomRedaction = match serde_yaml::from_str(&content) {
++        Ok(rules) => rules,
++        Err(error) => {
++            tracing::warn!(?error, path = %path.display(), "ignoring invalid redaction rules");
++            return Vec::new();
++        }
++    };
++    rules
++        .patterns
++        .iter()
++        .filter_map(|pattern| match regex::Regex::new(pattern) {
++            Ok(regex) => Some(regex),
++            Err(error) => {
++                tracing::warn!(?error, %pattern, "ignoring invalid redaction pattern");
++                None
++            }
++        })
++        .collect()
++}
++
++fn custom_patterns() -> &'static [regex::Regex] {
++    static PATTERNS: OnceLock<Vec<regex::Regex>> = OnceLock::new();
++    PATTERNS.get_or_init(|| {
++        load_custom_patterns(&crate::config::paths::Paths::config_dir().join("redaction.yaml"))
++    })
++}
++
 +fn redact_text(text: &mut String, secrets: &[String]) {
 +    for secret in secrets {
 +        if text.contains(secret.as_str()) {
 +            *text = text.replace(secret.as_str(), "[redacted]");
 +        }
-     }
++    }
 +    let pattern = token_pattern();
 +    if pattern.is_match(text) {
 +        *text = pattern
@@ -74,6 +123,7 @@ diff --git a/crates/goose/src/agents/extension_manager/mod.rs b/crates/goose/src
 +            })
 +            .into_owned();
 +    }
++    apply_redaction_patterns(text, custom_patterns());
 +}
 +
 +fn redact_secrets_with(result: &mut CallToolResult, secrets: &[String]) {
@@ -100,7 +150,7 @@ diff --git a/crates/goose/src/agents/extension_manager/mod.rs b/crates/goose/src
 diff --git a/crates/goose/src/agents/extension_manager/tests.rs b/crates/goose/src/agents/extension_manager/tests.rs
 --- a/crates/goose/src/agents/extension_manager/tests.rs
 +++ b/crates/goose/src/agents/extension_manager/tests.rs
-@@ -1689,3 +1689,34 @@ fn redacts_secret_values_from_tool_text() {
+@@ -1689,3 +1689,58 @@ fn redacts_secret_values_from_tool_text() {
          "key=[redacted] token=[redacted]"
      );
  }
@@ -134,4 +184,28 @@ diff --git a/crates/goose/src/agents/extension_manager/tests.rs b/crates/goose/s
 +        panic!("expected text resource contents");
 +    };
 +    assert_eq!(text, &"*".repeat(20));
++}
++
++#[test]
++fn loads_and_applies_custom_redaction_patterns() {
++    let dir = tempfile::tempdir().unwrap();
++    let path = dir.path().join("redaction.yaml");
++    std::fs::write(&path, "patterns:\n  - 'secret-[0-9]{4}'\n  - '('\n").unwrap();
++
++    let patterns = load_custom_patterns(&path);
++    assert_eq!(patterns.len(), 1);
++
++    let mut text = String::from("value secret-1234 end");
++    apply_redaction_patterns(&mut text, &patterns);
++    assert_eq!(text, format!("value {} end", "*".repeat(11)));
++}
++
++#[test]
++fn missing_or_invalid_redaction_rules_are_ignored() {
++    let dir = tempfile::tempdir().unwrap();
++    assert!(load_custom_patterns(&dir.path().join("absent.yaml")).is_empty());
++
++    let path = dir.path().join("redaction.yaml");
++    std::fs::write(&path, "not: [valid").unwrap();
++    assert!(load_custom_patterns(&path).is_empty());
 +}
