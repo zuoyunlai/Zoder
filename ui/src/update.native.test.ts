@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  invoke: vi.fn(async () => ({
+  invoke: vi.fn(async (): Promise<unknown> => ({
     version: "0.2.0",
     currentVersion: "0.1.0",
     body: "notes",
@@ -25,6 +25,20 @@ describe("native updater check", () => {
     expect(mocks.invoke).toHaveBeenCalledWith("check_update");
     expect(release.version).toBe("0.2.0");
     expect(release.notes).toBe("notes");
+    expect(release.installable).toBe(true);
+  });
+
+  it("reports the current version when the updater finds nothing", async () => {
+    mocks.invoke.mockResolvedValueOnce(null);
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+
+    const release = await fetchLatestRelease();
+
+    expect(release.version).toBe("0.1.0");
+    expect(release.installable).toBe(false);
+    expect(fetcher).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 
   it("falls back to the GitHub release feed when the updater fails", async () => {
@@ -46,6 +60,20 @@ describe("native updater check", () => {
 
     expect(release.version).toBe("0.3.0");
     expect(release.notes).toBe("fallback");
+    expect(release.installable).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
+  it("surfaces an error when both update sources fail", async () => {
+    mocks.invoke.mockRejectedValueOnce(new Error("no update endpoint"));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("offline");
+      }),
+    );
+
+    await expect(fetchLatestRelease()).rejects.toThrow("offline");
     vi.unstubAllGlobals();
   });
 });

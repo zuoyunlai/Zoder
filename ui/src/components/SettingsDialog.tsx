@@ -438,7 +438,7 @@ function AboutSettings() {
           <p className="text-sm font-medium text-sky-700 dark:text-sky-300">
             {t("发现新版本 {version}", { version: result.release.version })}
           </p>
-          {isTauri() ? (
+          {isTauri() && result.release.installable ? (
             <button
               type="button"
               disabled={installing}

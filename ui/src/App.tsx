@@ -464,11 +464,12 @@ export default function App() {
             });
           if (isNewerVersion(release.version, version)) {
             setAvailableRelease(release);
-          }
-          try {
-            localStorage.setItem(CHECK_KEY, String(Date.now()));
-          } catch {
-            // ignore
+          } else {
+            try {
+              localStorage.setItem(CHECK_KEY, String(Date.now()));
+            } catch {
+              // ignore
+            }
           }
         } catch {
           // Offline or the repository is not reachable.

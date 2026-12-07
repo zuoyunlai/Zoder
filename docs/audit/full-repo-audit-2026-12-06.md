@@ -332,3 +332,10 @@ New-Item -ItemType Directory $Replay | Out-Null
 - 新增 `scripts/generate-notices.py`，从 `ui/package-lock.json` 与 `cargo metadata` 汇总 npm/Rust 依赖的许可标识、许可原文与包版本，按内容哈希去重。
 - 生成 `licenses/THIRD_PARTY_NOTICES.generated.md`（245 个 npm 包、517 个 crate、334 份去重许可文本，约 1.1 MB），并加入 Tauri `bundle.resources`。
 - release workflow 在构建安装包前重新生成清单；README 记录生成命令。
+
+## 24. 更新器复核修复（2026-12-07）
+
+- **24h 节流**：只有未发现新版本时才写入 `zoder.updateCheckedAt`；发现新版本后每次启动都会重新提示，避免“关掉应用再打开就看不到更新”。
+- **检查超时**：Rust updater 使用 10 秒超时；前端 `invoke("check_update")` 同样 10 秒超时并回退 GitHub feed，避免永久卡在“检查中…”。
+- **安装按钮来源**：`ReleaseInfo.installable` 标记原生 updater 结果，GitHub 回退结果只显示下载链接，不再提供必然失败的“下载并安装”。
+- **测试**：补充无更新、双源失败、GitHub 回退不可安装断言；UI 76 文件 / 525 项、E2E 13 项通过，Rust `cargo check` 通过。

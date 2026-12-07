@@ -7,6 +7,7 @@ export interface ReleaseInfo {
   name: string;
   notes: string;
   publishedAt: string;
+  installable?: boolean;
 }
 
 const RELEASE_API =
@@ -47,11 +48,16 @@ export async function fetchLatestRelease(
 ): Promise<ReleaseInfo> {
   if (isTauri()) {
     try {
-      const update = await invoke<{
-        version: string;
-        currentVersion: string;
-        body: string;
-      } | null>("check_update");
+      const update = await Promise.race([
+        invoke<{
+          version: string;
+          currentVersion: string;
+          body: string;
+        } | null>("check_update"),
+        new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error("更新检查超时")), 10_000);
+        }),
+      ]);
       const version = update?.version ?? (await getVersion().catch(() => "0.0.0"));
       return {
         version: normalizeVersion(version),
@@ -59,6 +65,7 @@ export async function fetchLatestRelease(
         name: "",
         notes: update?.body ?? "",
         publishedAt: "",
+        installable: Boolean(update),
       };
     } catch {
       // Fall back to the public release feed when the updater is unavailable.
@@ -90,6 +97,7 @@ export async function fetchLatestRelease(
       notes: typeof data.body === "string" ? data.body : "",
       publishedAt:
         typeof data.published_at === "string" ? data.published_at : "",
+      installable: false,
     };
   } finally {
     clearTimeout(timer);
