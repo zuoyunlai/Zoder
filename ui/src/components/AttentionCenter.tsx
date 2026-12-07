@@ -243,12 +243,36 @@ export function AttentionCenter({
             </p>
           ) : (
             <div className="max-h-80 overflow-auto">
-              {groups.map(([sessionId, groupItems]) => (
-                <section key={sessionId}>
-                  <p className="sticky top-0 z-10 bg-card px-3 py-1 text-[11px] font-medium text-muted-foreground">
-                    {titleFor(sessionId, groupItems[0]?.summary)}
-                  </p>
-                  <ul>
+              {groups.map(([sessionId, groupItems]) => {
+                const groupTitle = titleFor(
+                  sessionId,
+                  groupItems[0]?.summary,
+                );
+                const unreadInGroup = groupItems.filter(
+                  (item) => !item.read,
+                ).length;
+                return (
+                  <section key={sessionId}>
+                    <div
+                      role="group"
+                      aria-label={
+                        unreadInGroup > 0
+                          ? t("{title}，{count} 条未读", {
+                              title: groupTitle,
+                              count: unreadInGroup,
+                            })
+                          : groupTitle
+                      }
+                      className="sticky top-0 z-10 flex items-center justify-between bg-card px-3 py-1 text-[11px] font-medium text-muted-foreground"
+                    >
+                      <span>{groupTitle}</span>
+                      {unreadInGroup > 0 ? (
+                        <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-foreground">
+                          {unreadInGroup}
+                        </span>
+                      ) : null}
+                    </div>
+                    <ul>
                     {groupItems.map((item) => (
                       <li
                         key={item.id}
@@ -294,8 +318,9 @@ export function AttentionCenter({
                       </li>
                     ))}
                   </ul>
-                </section>
-              ))}
+                  </section>
+                );
+              })}
             </div>
           )}
         </div>

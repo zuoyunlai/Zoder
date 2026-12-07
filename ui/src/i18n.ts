@@ -898,6 +898,7 @@ const EN: Record<string, string> = {
   "通知": "Notifications",
   "通知（{count} 条未读）": "Notifications ({count} unread)",
   "{count} 条未读": "{count} unread",
+  "{title}，{count} 条未读": "{title}, {count} unread",
   "全部已读": "Mark all read",
   "清除已读": "Clear read",
   "暂无通知": "No notifications",

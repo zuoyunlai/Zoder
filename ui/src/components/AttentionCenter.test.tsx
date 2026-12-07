@@ -182,6 +182,26 @@ describe("AttentionCenter", () => {
     vi.useRealTimers();
   });
 
+  it("shows the unread count per session group", () => {
+    render(
+      <AttentionCenter
+        items={[
+          item({ id: "a", sessionId: "s1", summary: "会话一", createdAt: 2 }),
+          item({ id: "b", sessionId: "s1", summary: "会话一", createdAt: 1 }),
+        ]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
+
+    expect(
+      screen.getByRole("group", { name: "会话一，2 条未读" }),
+    ).toBeInTheDocument();
+  });
+
   it("activates an item and closes the panel", () => {
     const onActivate = vi.fn();
     render(
