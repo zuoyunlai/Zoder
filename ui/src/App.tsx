@@ -42,7 +42,7 @@ import {
 } from "./update";
 import { useT } from "./i18n";
 import { logError } from "./log";
-import { attentionKindsBySession } from "./state/attention";
+import { attentionKindsBySession, attentionTitleKey } from "./state/attention";
 import {
   applyFontSize,
   getExportFormat,
@@ -503,14 +503,15 @@ export default function App() {
       if (item.createdAt < attentionBootAt.current) continue;
       if (notifiedAttention.current.has(item.id)) continue;
       notifiedAttention.current.add(item.id);
+      const title = item.title || t(attentionTitleKey(item.kind));
       const body =
         item.kind === "permission"
-          ? `${t("需要审批")}：${item.title}`
+          ? `${t("需要审批")}：${title}`
           : item.kind === "error"
             ? t("会话出错，请查看窗口")
             : t("回复已完成");
       void invoke("notify_turn_done", {
-        title: item.summary || item.title || currentTitle,
+        title: item.summary || title,
         body,
       }).catch((error) => logError("notify-attention", error));
     }

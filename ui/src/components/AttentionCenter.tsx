@@ -7,7 +7,11 @@ import {
   X,
 } from "lucide-react";
 import { useT } from "../i18n";
-import type { AttentionItem, AttentionKind } from "../state/attention";
+import {
+  attentionTitleKey,
+  type AttentionItem,
+  type AttentionKind,
+} from "../state/attention";
 
 const KIND_LABEL: Record<AttentionKind, string> = {
   permission: "等待审批",
@@ -131,7 +135,7 @@ export function AttentionCenter({
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-2">
                         <span className="truncate text-sm font-medium">
-                          {item.title}
+                          {item.title || t(attentionTitleKey(item.kind))}
                         </span>
                         {!item.read ? (
                           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500" />

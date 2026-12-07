@@ -45,7 +45,15 @@ export function markAttentionRead(
 }
 
 export function markAllAttentionRead(items: AttentionItem[]): AttentionItem[] {
-  return items.map((item) => (item.read ? item : { ...item, read: true }));
+  return items.map((item) =>
+    item.read || item.kind === "permission" ? item : { ...item, read: true },
+  );
+}
+
+export function attentionTitleKey(kind: AttentionKind): string {
+  if (kind === "permission") return "工具调用";
+  if (kind === "error") return "会话出错";
+  return "会话已完成";
 }
 
 export function removeAttentionItem(

@@ -746,7 +746,7 @@ describe("app store sessions", () => {
       expect.objectContaining({
         sessionId: "s2",
         kind: "done",
-        title: "会话已完成",
+        title: "",
         summary: "Two",
         read: false,
       }),
@@ -909,6 +909,99 @@ describe("app store sessions", () => {
       outcome: { outcome: "cancelled" },
     });
     expect(store.getState().attention).toEqual([]);
+  });
+
+  it("preserves done attention and clears permission attention on workspace switch", async () => {
+    localStorage.clear();
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s1");
+
+    const pending = connection.requestPermission({
+      sessionId: "s1",
+      toolCall: { toolCallId: "t1", title: "写文件" },
+      options: [{ optionId: "allow", name: "允许", kind: "allow_once" }],
+    });
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: "run-2" } },
+    } as never);
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: null } },
+    } as never);
+    const done = store
+      .getState()
+      .attention.find((item) => item.kind === "done");
+    expect(done).toBeDefined();
+
+    await store.getState().setWorkspace("D:\\proj");
+
+    expect(store.getState().attention).toEqual([done]);
+    await expect(pending).resolves.toEqual({
+      outcome: { outcome: "cancelled" },
+    });
+  });
+
+  it("activates a done attention item in another workspace", async () => {
+    localStorage.clear();
+    const connection = new FakeConnection();
+    connection.sessionList = [
+      { sessionId: "s1", cwd: "C:\\", title: "One" },
+      { sessionId: "s2", cwd: "D:\\proj", title: "Two" },
+    ];
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s1");
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: "run-2" } },
+    } as never);
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: null } },
+    } as never);
+    const item = store.getState().attention[0];
+
+    await store.getState().activateAttention(item.id);
+
+    expect(store.getState().workspace).toBe("D:\\proj");
+    expect(store.getState().currentId).toBe("s2");
+    expect(store.getState().attention[0]).toMatchObject({
+      id: item.id,
+      read: true,
+    });
+  });
+
+  it("keeps the workspace when activating a permission from another workspace", async () => {
+    localStorage.clear();
+    const connection = new FakeConnection();
+    connection.sessionList = [
+      { sessionId: "s1", cwd: "C:\\", title: "One" },
+      { sessionId: "s2", cwd: "D:\\proj", title: "Two" },
+    ];
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s1");
+    const pending = connection.requestPermission({
+      sessionId: "s2",
+      toolCall: { toolCallId: "t1", title: "写文件" },
+      options: [{ optionId: "allow", name: "允许", kind: "allow_once" }],
+    });
+    const item = store.getState().attention[0];
+
+    await store.getState().activateAttention(item.id);
+
+    expect(store.getState().workspace).toBe("C:\\");
+    expect(store.getState().currentId).toBe("s1");
+    expect(store.getState().notice).toBe(
+      "该审批属于其他工作区，请先切换工作区",
+    );
+
+    await store.getState().openSession("s2");
+    store.getState().rejectPermission();
+    await pending;
   });
 
   it("shows permission requests for the visible session", async () => {

@@ -118,6 +118,38 @@ describe("AttentionCenter", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("localizes a missing title from the item kind", () => {
+    render(
+      <AttentionCenter
+        items={[item({ id: "d1", kind: "done", title: "", summary: "Two" })]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+
+    expect(screen.getByText("会话已完成")).toBeInTheDocument();
+  });
+
+  it("falls back to the localized tool label for a permission without a title", () => {
+    render(
+      <AttentionCenter
+        items={[
+          item({ id: "p1", kind: "permission", title: "", summary: "Two" }),
+        ]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+
+    expect(screen.getByText("工具调用")).toBeInTheDocument();
+  });
+
   it("shows an empty state", () => {
     render(
       <AttentionCenter

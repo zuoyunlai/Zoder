@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   addAttentionItem,
   attentionKindsBySession,
+  attentionTitleKey,
   loadAttentionItems,
   markAllAttentionRead,
   markAttentionRead,
@@ -80,6 +81,22 @@ describe("attention items", () => {
       { ...one, read: true },
       two,
     ]);
+  });
+
+  it("does not mark pending permissions read when marking all", () => {
+    const permission = item({ id: "p1", kind: "permission" });
+    const done = item({ id: "d1" });
+
+    expect(markAllAttentionRead([permission, done])).toEqual([
+      permission,
+      { ...done, read: true },
+    ]);
+  });
+
+  it("provides a localized title key for each kind", () => {
+    expect(attentionTitleKey("permission")).toBe("工具调用");
+    expect(attentionTitleKey("done")).toBe("会话已完成");
+    expect(attentionTitleKey("error")).toBe("会话出错");
   });
 
   it("removes one item by id", () => {

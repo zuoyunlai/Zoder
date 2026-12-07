@@ -890,6 +890,10 @@ const EN: Record<string, string> = {
   "忽略通知": "Dismiss notification",
   "等待审批": "Waiting for approval",
   "出错": "Error",
+  "会话已完成": "Chat completed",
+  "会话出错": "Chat error",
+  "该审批属于其他工作区，请先切换工作区":
+    "This approval belongs to another workspace; switch workspace first.",
   "子配方名称": "Sub-recipe name",
 };
 

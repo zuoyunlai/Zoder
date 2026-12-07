@@ -44,6 +44,7 @@ import {
   forgetLastSession,
   loadLastSession,
   loadWorkspace,
+  normalizeWorkspacePath,
   saveLastSession,
   saveWorkspace,
 } from "../workspace";
@@ -680,7 +681,7 @@ function createState(
                     id: uniqueId("attention"),
                     sessionId,
                     kind: "done",
-                    title: "会话已完成",
+                    title: "",
                     summary: sessionLabel(sessionId),
                     createdAt: Date.now(),
                     read: false,
@@ -799,7 +800,7 @@ function createState(
               id: attentionId,
               sessionId: target,
               kind: "permission",
-              title: candidate.toolCall?.title ?? "工具调用",
+              title: candidate.toolCall?.title ?? "",
               summary: sessionLabel(target),
               createdAt: Date.now(),
               read: false,
@@ -1642,8 +1643,6 @@ function createState(
 
       saveWorkspace(path);
       resolveAllPermissions({ outcome: { outcome: "cancelled" } });
-      attentionItems = [];
-      publishAttention();
       if (connection) {
         for (const sessionId of activeRunBySession.keys()) {
           try {
@@ -1861,6 +1860,20 @@ function createState(
     async activateAttention(id) {
       const item = attentionItems.find((entry) => entry.id === id);
       if (!item) return;
+      const session = get().sessions.find(
+        (entry) => entry.sessionId === item.sessionId,
+      );
+      const cwd = session?.cwd;
+      if (
+        cwd &&
+        normalizeWorkspacePath(cwd) !== normalizeWorkspacePath(get().workspace)
+      ) {
+        if (item.kind === "permission") {
+          set({ notice: "该审批属于其他工作区，请先切换工作区" });
+          return;
+        }
+        await get().setWorkspace(cwd);
+      }
       await get().openSession(item.sessionId);
       attentionItems = markAttentionItemRead(attentionItems, id);
       publishAttention();
