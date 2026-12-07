@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   act,
@@ -245,6 +246,38 @@ describe("AttentionCenter", () => {
     expect(onActivate).toHaveBeenCalledWith("p1");
     expect(screen.queryByText("写文件")).not.toBeInTheDocument();
     expect(bell).toHaveFocus();
+  });
+
+  it("moves focus to the next item after dismissing", () => {
+    function DismissHarness() {
+      const [items, setItems] = useState([
+        item({ id: "a", title: "A", createdAt: 2 }),
+        item({ id: "b", title: "B", createdAt: 1 }),
+      ]);
+      return (
+        <AttentionCenter
+          items={items}
+          onActivate={() => {}}
+          onMarkAllRead={() => {}}
+          onDismiss={(id) =>
+            setItems((previous) =>
+              previous.filter((entry) => entry.id !== id),
+            )
+          }
+        />
+      );
+    }
+
+    render(<DismissHarness />);
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "忽略通知" })[0],
+    );
+
+    expect(
+      screen.getByText("B").closest("button"),
+    ).toHaveFocus();
   });
 
   it("marks all items read", () => {
