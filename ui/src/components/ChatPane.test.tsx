@@ -45,6 +45,36 @@ describe("ChatPane", () => {
     expect(screen.getByText("已完成")).toBeInTheDocument();
   });
 
+  it("shows a subagent run panel", () => {
+    render(
+      <ChatPane
+        items={[
+          {
+            kind: "tool",
+            id: "item-1",
+            toolCallId: "t1",
+            title: "subagent · tasks",
+            status: "in_progress",
+            subagent: {
+              state: "running",
+              total: 1,
+              running: 1,
+              completed: 0,
+              failed: 0,
+              tasks: [{ id: "a", name: "scan", status: "running" }],
+            },
+          },
+        ]}
+        streaming={false}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    expect(screen.getByText(/子代理运行/)).toBeInTheDocument();
+    expect(screen.getAllByText("scan").length).toBeGreaterThan(0);
+  });
+
   it("toggles dictation from the composer area", () => {
     const onToggleDictation = vi.fn();
     render(

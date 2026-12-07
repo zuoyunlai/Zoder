@@ -7,6 +7,7 @@ import { transcriptText, type TranscriptItem } from "../acp/transcript";
 import { turnDiffs } from "../acp/turnDiff";
 import { Composer } from "./Composer";
 import { DictationButton } from "./DictationButton";
+import { SubagentPanel } from "./SubagentPanel";
 import type {
   ComposerHandle,
   ComposerMenuAction,
@@ -358,6 +359,15 @@ export function ChatPane({
           </div>
         </details>
       ) : null}
+      <SubagentPanel
+        items={items}
+        onReveal={(itemId) => {
+          const target = Array.from(
+            document.querySelectorAll<HTMLElement>("[data-item-id]"),
+          ).find((element) => element.dataset.itemId === itemId);
+          target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+        }}
+      />
       {dictation && onToggleDictation ? (
         <DictationButton {...dictation} onToggle={onToggleDictation} />
       ) : null}

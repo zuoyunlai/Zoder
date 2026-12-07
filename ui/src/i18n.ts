@@ -841,6 +841,8 @@ const EN: Record<string, string> = {
   "添加扩展": "Add extension",
   "工具调用": "Tool call",
   "子代理任务": "Subagent tasks",
+  "子代理运行": "Subagent runs",
+  "{count} 个失败": "{count} failed",
   "查看输出": "Show output",
   "子代理已完成": "Subagent finished",
   "子代理有 {count} 个任务失败":
