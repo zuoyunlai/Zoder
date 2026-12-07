@@ -77,7 +77,12 @@ test("cancels a background permission when its run ends", async ({ page }) => {
 
   const bell = page.getByRole("button", { name: /通知/ });
   await expect(bell.getByText("1")).toBeVisible({ timeout: 5000 });
-  await expect(bell.getByText("1")).toBeHidden({ timeout: 5000 });
+
+  await bell.click();
+  const panel = page.getByRole("dialog", { name: "通知" });
+  await expect(panel.getByText("等待审批")).toBeVisible({ timeout: 5000 });
+  await expect(panel.getByText("等待审批")).toBeHidden({ timeout: 5000 });
+  await expect(panel.getByText("会话已完成")).toBeVisible();
 });
 
 test("does not restore a pending permission after reload", async ({ page }) => {

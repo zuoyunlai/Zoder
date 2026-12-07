@@ -300,6 +300,28 @@ wss.on("connection", (socket, request) => {
           }, 2000);
           break;
         }
+        if (text === "background-cancel") {
+          const targetSessionId = sessionId;
+          notifyTo(targetSessionId, {
+            sessionUpdate: "session_info_update",
+            _meta: { goose: { activeRunId: "run-background-cancel" } },
+          });
+          setTimeout(() => {
+            void requestPermission(targetSessionId);
+          }, 1000);
+          setTimeout(() => {
+            try {
+              notifyTo(targetSessionId, {
+                sessionUpdate: "session_info_update",
+                _meta: { goose: { activeRunId: null } },
+              });
+              respond(message.id, { stopReason: "end_turn" });
+            } catch {
+              // The page may have closed before the run finished.
+            }
+          }, 4000);
+          break;
+        }
         if (text.includes("background")) {
           await requestPermission("fake-session-1");
         }
