@@ -8,6 +8,7 @@ import { turnDiffs } from "../acp/turnDiff";
 import { Composer } from "./Composer";
 import { DictationButton } from "./DictationButton";
 import type {
+  ComposerHandle,
   ComposerMenuAction,
   ComposerMode,
   ComposerModel,
@@ -27,6 +28,7 @@ export interface ChatPaneProps {
   mode?: ComposerMode;
   model?: ComposerModel;
   menuActions?: ComposerMenuAction[];
+  composerRef?: React.Ref<ComposerHandle>;
   searchMentions?: (query: string) => Promise<MentionEntry[]>;
   attachMention?: (entry: MentionEntry) => Promise<PromptAttachment | null>;
   onOpenAttachment?: (attachment: PromptAttachment) => void;
@@ -77,6 +79,7 @@ export function ChatPane({
   mode,
   model,
   menuActions,
+  composerRef,
   searchMentions,
   attachMention,
   onOpenAttachment,
@@ -359,6 +362,7 @@ export function ChatPane({
         <DictationButton {...dictation} onToggle={onToggleDictation} />
       ) : null}
       <Composer
+        ref={composerRef}
         streaming={streaming}
         queued={queued}
         value={draft ?? ""}

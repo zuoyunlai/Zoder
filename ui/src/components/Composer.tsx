@@ -1,5 +1,7 @@
 import {
+  forwardRef,
   useEffect,
+  useImperativeHandle,
   useRef,
   useState,
   type ReactNode,
@@ -105,7 +107,12 @@ export interface ComposerProps {
   onCancel: () => void;
 }
 
-export function Composer({
+export interface ComposerHandle {
+  addAttachments: (attachments: PromptAttachment[]) => void;
+}
+
+export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
+  {
   streaming,
   queued = 0,
   value,
@@ -124,7 +131,9 @@ export function Composer({
   onSteer,
   onOpenAttachment,
   onCancel,
-}: ComposerProps) {
+}: ComposerProps,
+  ref,
+) {
   const t = useT();
   const language = useLanguage();
   const spellCheck = useSpellCheckEnabled();
@@ -134,6 +143,12 @@ export function Composer({
   const [selected, setSelected] = useState(0);
   const [attachments, setAttachments] = useState<PromptAttachment[]>([]);
   const attachmentEpoch = useRef(0);
+  useImperativeHandle(ref, () => ({
+    addAttachments(items) {
+      setAttachments((previous) => [...previous, ...items]);
+      setAttachmentError(null);
+    },
+  }), []);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [plusOpen, setPlusOpen] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
@@ -1101,4 +1116,4 @@ export function Composer({
       </div>
     </div>
   );
-}
+});

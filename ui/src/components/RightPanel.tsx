@@ -6,7 +6,7 @@ import { useT } from "../i18n";
 import type { DirEntry } from "../workspace";
 import { searchWorkspaceSymbols, type WorkspaceSymbol } from "../symbols";
 import { FileOutline } from "./FileOutline";
-import { FilePreview } from "./FilePreview";
+import { FilePreview, type FileSelection } from "./FilePreview";
 import { useFeature } from "../features";
 import { SymbolSearchList } from "./SymbolSearchList";
 import { WorkspaceTree } from "./WorkspaceTree";
@@ -21,6 +21,7 @@ export interface RightPanelProps {  workspace: string;
   onCloseFile: () => void;
   onClosePanel: () => void;
   onSaveFile?: (content: string) => Promise<void>;
+  onAttachSelection?: (path: string, selection: FileSelection) => void;
   onSearchFiles?: (query: string) => Promise<string[]>;
   previewUrl?: string | null;
   onClosePreview?: () => void;
@@ -44,6 +45,7 @@ export function RightPanel({
   onCloseFile,
   onClosePanel,
   onSaveFile,
+  onAttachSelection,
   onSearchFiles,
   previewUrl,
   onClosePreview,
@@ -406,6 +408,11 @@ export function RightPanel({
                 onCloseFile();
               }}
               onSave={onSaveFile}
+              onAttachSelection={
+                onAttachSelection
+                  ? (selection) => onAttachSelection(selectedFile, selection)
+                  : undefined
+              }
             />
           </>
         ) : (

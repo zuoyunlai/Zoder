@@ -10,6 +10,12 @@ import {
 } from "../preferences";
 import { MarkdownMessage } from "./MarkdownMessage";
 
+export interface FileSelection {
+  text: string;
+  startLine: number;
+  endLine: number;
+}
+
 export interface FilePreviewProps {
   path: string;
   content: string;
@@ -18,6 +24,7 @@ export interface FilePreviewProps {
   initialLine?: number;
   onClose: () => void;
   onSave?: (content: string) => Promise<void>;
+  onAttachSelection?: (selection: FileSelection) => void;
 }
 
 const MAX_PREVIEW_LINES = 500;
@@ -30,6 +37,7 @@ export function FilePreview({
   initialLine,
   onClose,
   onSave,
+  onAttachSelection,
 }: FilePreviewProps) {
   const t = useT();
   const lineNumbers = useLineNumbersEnabled();
@@ -50,7 +58,10 @@ export function FilePreview({
   const [jumpLine, setJumpLine] = useState<number | null>(null);
   const [jumpInput, setJumpInput] = useState("");
   const [zoomed, setZoomed] = useState(false);
+  const [pendingSelection, setPendingSelection] =
+    useState<FileSelection | null>(null);
   const previewRef = useRef<HTMLDivElement | null>(null);
+  const plainRef = useRef<HTMLPreElement | null>(null);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const targetLine = initialLine ?? jumpLine ?? undefined;
 
@@ -69,6 +80,7 @@ export function FilePreview({
     setJumpLine(null);
     setJumpInput("");
     setZoomed(false);
+    setPendingSelection(null);
   }, [path]);
 
   useEffect(() => {
@@ -286,6 +298,74 @@ export function FilePreview({
     setJumpLine(Math.min(Math.floor(number), allLines.length));
   }
 
+  function lineFromPosition(
+    container: HTMLElement,
+    node: Node,
+    offset: number,
+  ): number {
+    const element =
+      node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as Element);
+    const line = element?.closest<HTMLElement>("[data-line]");
+    if (line) {
+      const value = Number(line.dataset.line);
+      if (Number.isFinite(value)) return value;
+    }
+    const range = document.createRange();
+    range.selectNodeContents(container);
+    try {
+      range.setEnd(node, offset);
+    } catch {
+      return 1;
+    }
+    return range.toString().split("\n").length;
+  }
+
+  function captureReadSelection(container: HTMLElement | null) {
+    if (!onAttachSelection || !container) return;
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+      setPendingSelection(null);
+      return;
+    }
+    const text = selection.toString();
+    if (!text.trim()) {
+      setPendingSelection(null);
+      return;
+    }
+    const range = selection.getRangeAt(0);
+    if (!container.contains(range.commonAncestorContainer)) return;
+    setPendingSelection({
+      text,
+      startLine: lineFromPosition(
+        container,
+        range.startContainer,
+        range.startOffset,
+      ),
+      endLine: lineFromPosition(
+        container,
+        range.endContainer,
+        range.endOffset,
+      ),
+    });
+  }
+
+  function captureEditorSelection() {
+    const editor = editorRef.current;
+    if (!onAttachSelection || !editor) return;
+    const start = editor.selectionStart;
+    const end = editor.selectionEnd;
+    const text = draft.slice(start, end);
+    if (start === end || !text.trim()) {
+      setPendingSelection(null);
+      return;
+    }
+    setPendingSelection({
+      text,
+      startLine: draft.slice(0, start).split("\n").length,
+      endLine: draft.slice(0, end).split("\n").length,
+    });
+  }
+
   if (image) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -360,6 +440,21 @@ export function FilePreview({
           </span>
         </span>
         <div className="flex shrink-0 items-center gap-1">
+          {pendingSelection && onAttachSelection ? (
+            <button
+              type="button"
+              aria-label={t("添加选区")}
+              onClick={() => {
+                const selection = pendingSelection;
+                setPendingSelection(null);
+                window.getSelection()?.removeAllRanges();
+                onAttachSelection(selection);
+              }}
+              className="rounded-md border border-border px-2 py-0.5"
+            >
+              {t("添加选区")}
+            </button>
+          ) : null}
           {editing ? (
             <>
               {dirty ? (
@@ -560,6 +655,7 @@ export function FilePreview({
           aria-label={t("文件内容")}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
+          onSelect={captureEditorSelection}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
             if (event.key === "Tab") {
@@ -599,6 +695,7 @@ export function FilePreview({
         <div
           ref={previewRef}
           className="scrollbar-none min-h-0 flex-1 overflow-auto py-3 font-mono text-xs"
+          onMouseUp={() => captureReadSelection(previewRef.current)}
         >
           <div className={wrapLines ? "min-w-0" : "min-w-max"}>
             {visibleLines.map((line, index) => {
@@ -631,6 +728,8 @@ export function FilePreview({
         </div>
       ) : (
         <pre
+          ref={plainRef}
+          onMouseUp={() => captureReadSelection(plainRef.current)}
           className={`scrollbar-none min-h-0 flex-1 overflow-auto p-3 font-mono text-xs ${
             wrapLines ? "whitespace-pre-wrap break-words" : "whitespace-pre"
           }`}

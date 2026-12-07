@@ -85,7 +85,9 @@ import {
   textAttachment,
   type PromptAttachment,
 } from "./attachments";
-import { directoryListing, truncateMentionText } from "./contextChips";
+import { directoryListing, selectionContext, truncateMentionText } from "./contextChips";
+import type { ComposerHandle } from "./components/Composer";
+import type { FileSelection } from "./components/FilePreview";
 import { useAppStore } from "./state/store";
 import { loadDrafts, saveDrafts } from "./drafts";
 
@@ -344,6 +346,7 @@ export default function App() {
   );
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
+  const composerRef = useRef<ComposerHandle>(null);
   const [symbolIndexing, setSymbolIndexing] = useState(false);
   const indexGeneration = useRef(0);
   const [drafts, setDrafts] = useState<Record<string, string>>(loadDrafts);
@@ -574,6 +577,19 @@ export default function App() {
     setSelectedFile(attachment.path);
     setRightOpen(true);
   }, []);
+
+  function attachFileSelection(path: string, selection: FileSelection) {
+    const context = selectionContext(
+      path,
+      selection.text,
+      selection.startLine,
+      selection.endLine,
+    );
+    composerRef.current?.addAttachments([
+      textAttachment({ name: context.name, path, text: context.text }),
+    ]);
+    showToast(t("已将选区添加到上下文"));
+  }
 
   useEffect(() => {
     if (!isTauri() || !workspace) {
@@ -1279,6 +1295,7 @@ export default function App() {
       onCloseFile={() => setSelectedFile(null)}
       onClosePanel={() => setRightOpen(false)}
       onSaveFile={isTauri() ? saveFile : undefined}
+      onAttachSelection={attachFileSelection}
       onSearchFiles={isTauri() ? searchFiles : undefined}
       previewUrl={previewUrl}
       onClosePreview={stopPreview}
@@ -1647,6 +1664,7 @@ export default function App() {
                 mode={composerMode}
                 model={composerModel}
                 menuActions={composerMenuActions}
+                composerRef={composerRef}
                 contentWidth={chatWidth}
                 showThinking={showThinking}
                 commands={slashCommandsEnabled ? slashCommands : []}

@@ -7,10 +7,10 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { useState } from "react";
+import { createRef, useState } from "react";
 import { setLanguage } from "../i18n";
-import type { PromptAttachment } from "../attachments";
-import { Composer, type MentionEntry } from "./Composer";
+import { textAttachment, type PromptAttachment } from "../attachments";
+import { Composer, type ComposerHandle, type MentionEntry } from "./Composer";
 
 function Harness({
   onSend,
@@ -704,5 +704,27 @@ describe("Composer", () => {
     fireEvent.keyDown(composer, { key: "Enter" });
 
     await waitFor(() => expect(composer).toHaveValue("@README.md "));
+  });
+
+  it("accepts attachments added through its handle", () => {
+    const ref = createRef<ComposerHandle>();
+    render(
+      <Composer
+        ref={ref}
+        streaming={false}
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    act(() => {
+      ref.current?.addAttachments([
+        textAttachment({ name: "a.txt:2", text: "two", path: "a.txt" }),
+      ]);
+    });
+
+    expect(screen.getByText("a.txt:2")).toBeInTheDocument();
   });
 });

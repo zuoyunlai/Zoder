@@ -366,4 +366,75 @@ describe("FilePreview", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("写入失败");
     expect(screen.getByLabelText("文件内容")).toBeInTheDocument();
   });
+
+  it("attaches an editor selection with its line span", () => {
+    const onAttachSelection = vi.fn();
+    render(
+      <FilePreview
+        path="a.txt"
+        content={"one\ntwo\nthree"}
+        onClose={() => {}}
+        onSave={vi.fn().mockResolvedValue(undefined)}
+        onAttachSelection={onAttachSelection}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    const editor = screen.getByLabelText("文件内容") as HTMLTextAreaElement;
+    editor.setSelectionRange(4, 7);
+    fireEvent.select(editor);
+    fireEvent.click(screen.getByRole("button", { name: "添加选区" }));
+
+    expect(onAttachSelection).toHaveBeenCalledWith({
+      text: "two",
+      startLine: 2,
+      endLine: 2,
+    });
+  });
+
+  it("attaches a selected line from the read view", () => {
+    const onAttachSelection = vi.fn();
+    render(
+      <FilePreview
+        path="a.txt"
+        content={"hello\nworld"}
+        initialLine={2}
+        onClose={() => {}}
+        onAttachSelection={onAttachSelection}
+      />,
+    );
+
+    const line = document.querySelector('[data-line="2"]');
+    expect(line).not.toBeNull();
+    const range = document.createRange();
+    range.selectNodeContents(line!.lastElementChild!);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent.mouseUp(line!);
+    fireEvent.click(screen.getByRole("button", { name: "添加选区" }));
+
+    expect(onAttachSelection).toHaveBeenCalledWith({
+      text: "world",
+      startLine: 2,
+      endLine: 2,
+    });
+  });
+
+  it("hides the attach button while nothing is selected", () => {
+    render(
+      <FilePreview
+        path="a.txt"
+        content="hello"
+        onClose={() => {}}
+        onSave={vi.fn()}
+        onAttachSelection={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    expect(
+      screen.queryByRole("button", { name: "添加选区" }),
+    ).not.toBeInTheDocument();
+  });
 });

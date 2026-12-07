@@ -157,6 +157,8 @@ const EN: Record<string, string> = {
   "原文": "Raw",
   "预览": "Preview",
   "预览仅在桌面应用中可用": "Preview is only available in the desktop app",
+  "添加选区": "Add selection",
+  "已将选区添加到上下文": "Selection added to the context",
   "还没有打开预览。在工具输出中点击「预览」开始。":
     "No preview yet. Click Preview on a tool output to start.",
   "关闭": "Close",
