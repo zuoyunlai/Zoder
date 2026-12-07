@@ -867,6 +867,8 @@ docs/specs/<id>/
 
 首批适用：P0-1、P0-4、P1-1、P1-3。
 
+> 实现状态（2026-12-07）：`docs/specs/README.md` 与四组 PRODUCT/TECH 规格（`attention-queue/`、`context-chips/`、`session-elicitation/`、`workspace-symbols/`）已建立；历史实施计划仍保留在 `docs/superpowers/`。
+
 ### 7.2 单一 presubmit
 
 新增 `scripts/presubmit.ps1`：
