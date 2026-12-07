@@ -28,6 +28,9 @@ $env:AWS_LC_SYS_PREBUILT_NASM = '1'
 $env:CARGO_HTTP_PROXY = ''
 
 Step 'version consistency' { & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-versions.ps1 }
+Step 'redaction parity' {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-redaction-parity.ps1
+}
 Step 'rustfmt' { & $Cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check }
 Step 'clippy' {
     & $Cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
