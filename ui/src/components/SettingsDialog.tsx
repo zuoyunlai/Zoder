@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, MessageSquare, Palette, Puzzle, Search, Server, Smartphone, Webhook, X } from "lucide-react";
+import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, MessageSquare, Palette, Puzzle, Search, Server, ShieldCheck, Smartphone, Webhook, X } from "lucide-react";
 import { useT } from "../i18n";
 import { logError } from "../log";
 import {
@@ -10,6 +10,7 @@ import {
 } from "../update";
 import { AgentSettings } from "./settings/AgentSettings";
 import { AppSettings } from "./settings/AppSettings";
+import { AutonomySettings } from "./settings/AutonomySettings";
 import { ChatSettings } from "./settings/ChatSettings";
 import { ExtensionSettings } from "./settings/ExtensionSettings";
 import { GeneralSettings } from "./settings/GeneralSettings";
@@ -37,6 +38,7 @@ export type Section =
   | "general"
   | "chat"
   | "agent"
+  | "autonomy"
   | "prompts"
   | "models"
   | "schedules"
@@ -68,6 +70,12 @@ const SECTIONS = [
     label: "Agent",
     icon: Bot,
     keywords: ["轮次", "上下文", "压缩", "工具", "超时", "自动", "TypeSafe"],
+  },
+  {
+    id: "autonomy",
+    label: "工具权限",
+    icon: ShieldCheck,
+    keywords: ["权限", "工具", "审批", "允许", "禁止"],
   },
   {
     id: "prompts",
@@ -263,6 +271,7 @@ export function SettingsDialog({
               />
             ) : null}
             {section === "agent" ? <AgentSettings /> : null}
+            {section === "autonomy" ? <AutonomySettings /> : null}
             {section === "prompts" ? <PromptSettings /> : null}
             {section === "models" ? <ModelSettings /> : null}
             {section === "schedules" ? (

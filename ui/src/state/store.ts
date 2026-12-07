@@ -7,7 +7,11 @@ import type {
   SessionInfo,
   SessionNotification,
 } from "@agentclientprotocol/sdk";
-import type { AcpConnection } from "../acp/connection";
+import type {
+  AcpConnection,
+  ToolListItem,
+  ToolPermissionLevel,
+} from "../acp/connection";
 import { connectAcp } from "../acp/connection";
 import {
   applyUpdate,
@@ -132,6 +136,10 @@ export interface AppState {
   exportApp(name: string): Promise<string>;
   deleteApp(name: string): Promise<void>;
   listSlashCommands(): Promise<SlashCommand[]>;
+  listTools(sessionId: string): Promise<ToolListItem[]>;
+  setToolPermissions(
+    entries: Array<{ toolName: string; permission: ToolPermissionLevel }>,
+  ): Promise<void>;
   setWorkspace(path: string): Promise<void>;
   send(text: string, attachments?: PromptAttachment[]): Promise<void>;
   steer(text: string, attachments?: PromptAttachment[]): Promise<void>;
@@ -1570,6 +1578,28 @@ function createState(
         );
       } catch {
         return [];
+      }
+    },
+
+    async listTools(sessionId) {
+      try {
+        const conn = await ensureConnection();
+        if (!conn.listTools) return [];
+        return await conn.listTools(sessionId);
+      } catch (error) {
+        set({ error: errorMessage(error) });
+        return [];
+      }
+    },
+
+    async setToolPermissions(entries) {
+      try {
+        const conn = await ensureConnection();
+        if (!conn.setToolPermissions) return;
+        await conn.setToolPermissions(entries);
+        set({ notice: "工具权限已更新" });
+      } catch (error) {
+        set({ error: errorMessage(error) });
       }
     },
 

@@ -184,6 +184,27 @@ class FakeConnection implements AcpConnection {
     return { configOptions: [] };
   }
 
+  toolList = [
+    {
+      name: "shell",
+      description: "Run a command",
+      parameters: ["command"],
+      permission: "ask_before",
+      inputSchema: {},
+    },
+  ];
+  permissionUpdates: Array<
+    Array<{ toolName: string; permission: string }>
+  > = [];
+  async listTools() {
+    return this.toolList as never;
+  }
+  async setToolPermissions(
+    entries: Array<{ toolName: string; permission: string }>,
+  ) {
+    this.permissionUpdates.push(entries);
+  }
+
   onSessionUpdate(handler: (notification: SessionNotification) => void) {
     this.updateHandler = handler;
   }
@@ -1635,5 +1656,32 @@ describe("app store prompt message ids", () => {
       text: "你好",
       messageId: "prompt-1",
     });
+  });
+});
+
+describe("app store tool permissions", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("lists tools and saves permission changes", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().newSession();
+
+    const tools = await store.getState().listTools("s3");
+    expect(tools).toEqual([
+      expect.objectContaining({ name: "shell", permission: "ask_before" }),
+    ]);
+
+    await store.getState().setToolPermissions([
+      { toolName: "shell", permission: "never_allow" },
+    ]);
+
+    expect(connection.permissionUpdates).toEqual([
+      [{ toolName: "shell", permission: "never_allow" }],
+    ]);
+    expect(store.getState().notice).toBe("工具权限已更新");
   });
 });
