@@ -8,6 +8,7 @@
     "test:ui": "npm --prefix ui test -- --run",
     "test:e2e": "npm --prefix ui run build && npm --prefix ui run test:e2e",
     "check:engine-settings": "node scripts/check-engine-settings.mjs",
+    "test:engine-settings": "node --test scripts/check-engine-settings.test.mjs",
     "gen:engine-settings": "node scripts/check-engine-settings.mjs --write",
     "tauri:dev": "cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml"
   }
