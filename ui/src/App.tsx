@@ -1190,6 +1190,7 @@ export default function App() {
             </h1>
             <AttentionCenter
               items={attention}
+              sessions={sessions}
               onActivate={(id) => void activateAttention(id)}
               onMarkAllRead={markAllAttentionRead}
               onClearRead={clearReadAttention}

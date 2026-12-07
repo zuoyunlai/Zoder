@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import type { DirEntry } from "../workspace";
 
 const mocks = vi.hoisted(() => ({
@@ -53,6 +59,42 @@ describe("WorkspaceTree watcher", () => {
 
     expect(await screen.findByText("new.txt")).toBeInTheDocument();
     await waitFor(() => expect(listDir).toHaveBeenCalledTimes(2));
+  });
+
+  it("refreshes only the changed file's parent when paths arrive", async () => {
+    const listDir = vi.fn(async (path: string) => {
+      if (path === "") return [{ name: "src", path: "src", isDir: true }];
+      if (path === "src") {
+        return [{ name: "main.ts", path: "src/main.ts", isDir: false }];
+      }
+      return [];
+    });
+
+    render(
+      <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
+    );
+
+    expect(await screen.findByText("src")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("src"));
+    expect(await screen.findByText("main.ts")).toBeInTheDocument();
+
+    const rootCalls = () =>
+      listDir.mock.calls.filter(([path]) => path === "").length;
+    expect(rootCalls()).toBe(1);
+    const before = listDir.mock.calls.length;
+
+    mocks.listeners.get("workspace-changed")?.({
+      payload: ["src/main.ts"],
+    });
+    await waitFor(() => expect(listDir).toHaveBeenCalledTimes(before + 1));
+    expect(listDir).toHaveBeenLastCalledWith("src");
+    expect(rootCalls()).toBe(1);
+
+    mocks.listeners.get("workspace-changed")?.({
+      payload: ["vendor/x.ts"],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(listDir).toHaveBeenCalledTimes(before + 1);
   });
 
   it("stops watching when the tree unmounts", async () => {

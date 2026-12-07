@@ -130,6 +130,30 @@ describe("AttentionCenter", () => {
     expect(bell).toHaveFocus();
   });
 
+  it("does not steal focus when closing on an outside click", () => {
+    render(
+      <>
+        <button type="button" data-testid="outside">
+          outside
+        </button>
+        <AttentionCenter
+          items={[item({ id: "d1" })]}
+          onActivate={() => {}}
+          onMarkAllRead={() => {}}
+          onDismiss={() => {}}
+        />
+      </>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
+    const outside = screen.getByTestId("outside");
+    outside.focus();
+    fireEvent.mouseDown(outside);
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(outside).toHaveFocus();
+  });
+
   it("activates an item and closes the panel", () => {
     const onActivate = vi.fn();
     render(

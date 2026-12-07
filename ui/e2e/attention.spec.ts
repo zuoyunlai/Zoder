@@ -68,6 +68,18 @@ test("adds an error notification for a background failure", async ({
   await expect(panel.getByText("Fake 会话")).toBeVisible();
 });
 
+test("cancels a background permission when its run ends", async ({ page }) => {
+  await page.getByRole("button", { name: /Fake 会话/ }).first().click();
+  await page.getByPlaceholder("发送消息，/ 调用指令").fill("background-cancel");
+  await page.keyboard.press("Enter");
+
+  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+
+  const bell = page.getByRole("button", { name: /通知/ });
+  await expect(bell.getByText("1")).toBeVisible({ timeout: 5000 });
+  await expect(bell.getByText("1")).toBeHidden({ timeout: 5000 });
+});
+
 test("does not restore a pending permission after reload", async ({ page }) => {
   await page.getByRole("button", { name: "新建会话", exact: true }).click();
   await page.getByPlaceholder("发送消息，/ 调用指令").fill("background");

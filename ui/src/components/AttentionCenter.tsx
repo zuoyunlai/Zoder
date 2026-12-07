@@ -12,6 +12,7 @@ import {
   type AttentionItem,
   type AttentionKind,
 } from "../state/attention";
+import type { SessionInfo } from "@agentclientprotocol/sdk";
 
 const KIND_LABEL: Record<AttentionKind, string> = {
   permission: "等待审批",
@@ -50,6 +51,7 @@ function relativeTime(
 
 export interface AttentionCenterProps {
   items: AttentionItem[];
+  sessions?: SessionInfo[];
   onActivate: (id: string) => void;
   onMarkAllRead: () => void;
   onClearRead?: () => void;
@@ -58,17 +60,23 @@ export interface AttentionCenterProps {
 
 export function AttentionCenter({
   items,
+  sessions = [],
   onActivate,
   onMarkAllRead,
   onClearRead = () => {},
   onDismiss,
 }: AttentionCenterProps) {
   const t = useT();
+  const titleFor = (sessionId: string, fallback?: string) =>
+    sessions.find((session) => session.sessionId === sessionId)?.title?.trim() ||
+    fallback ||
+    sessionId;
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const bellRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const wasOpen = useRef(false);
+  const restoreFocus = useRef(false);
   const unread = items.filter((item) => !item.read).length;
   const bellLabel =
     unread > 0
@@ -103,7 +111,10 @@ export function AttentionCenter({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        restoreFocus.current = true;
+        setOpen(false);
+      }
     };
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -116,6 +127,7 @@ export function AttentionCenter({
   useEffect(() => {
     if (open) {
       wasOpen.current = true;
+      restoreFocus.current = false;
       panelRef.current
         ?.querySelector<HTMLButtonElement>("[data-attention-item]")
         ?.focus();
@@ -123,7 +135,8 @@ export function AttentionCenter({
     }
     if (wasOpen.current) {
       wasOpen.current = false;
-      bellRef.current?.focus();
+      if (restoreFocus.current) bellRef.current?.focus();
+      restoreFocus.current = false;
     }
   }, [open]);
 
@@ -136,6 +149,8 @@ export function AttentionCenter({
         ref={bellRef}
         type="button"
         aria-label={bellLabel}
+        aria-haspopup="dialog"
+        aria-expanded={open}
         title={t("通知")}
         onClick={() => setOpen((value) => !value)}
         className="relative rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -155,6 +170,7 @@ export function AttentionCenter({
           aria-label={t("通知")}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
+              restoreFocus.current = true;
               setOpen(false);
               return;
             }
@@ -221,7 +237,7 @@ export function AttentionCenter({
               {groups.map(([sessionId, groupItems]) => (
                 <section key={sessionId}>
                   <p className="sticky top-0 z-10 bg-card px-3 py-1 text-[11px] font-medium text-muted-foreground">
-                    {groupItems[0]?.summary || sessionId}
+                    {titleFor(sessionId, groupItems[0]?.summary)}
                   </p>
                   <ul>
                     {groupItems.map((item) => (
