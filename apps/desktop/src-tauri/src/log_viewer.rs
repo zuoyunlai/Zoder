@@ -91,10 +91,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "zoder-log-viewer-{}-{name}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("zoder-log-viewer-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp dir");
         dir
@@ -137,7 +135,10 @@ mod tests {
         let path = dir.join("zoder-1.log");
         std::fs::write(&path, "first\nsecond\nthird\n").unwrap();
 
-        assert_eq!(read_tail_from(&path, 1_000).unwrap(), "first\nsecond\nthird\n");
+        assert_eq!(
+            read_tail_from(&path, 1_000).unwrap(),
+            "first\nsecond\nthird\n"
+        );
         assert_eq!(read_tail_from(&path, 8).unwrap(), "third\n");
 
         let _ = std::fs::remove_dir_all(&dir);

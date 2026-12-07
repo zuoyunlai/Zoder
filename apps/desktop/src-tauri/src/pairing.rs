@@ -760,6 +760,7 @@ pub(crate) fn read_only_allows(method: &str) -> bool {
     )
 }
 
+#[cfg(test)]
 pub(crate) fn message_method(payload: &[u8]) -> Option<String> {
     let value: serde_json::Value = serde_json::from_slice(payload).ok()?;
     value
@@ -777,10 +778,7 @@ struct WsFrame {
     payload: Vec<u8>,
 }
 
-fn read_ws_frame<R: Read>(
-    reader: &mut R,
-    expect_mask: bool,
-) -> std::io::Result<Option<WsFrame>> {
+fn read_ws_frame<R: Read>(reader: &mut R, expect_mask: bool) -> std::io::Result<Option<WsFrame>> {
     use std::io::ErrorKind;
 
     let mut header = [0u8; 2];
@@ -812,12 +810,18 @@ fn read_ws_frame<R: Read>(
         raw.extend_from_slice(&extended);
         let value = u64::from_be_bytes(extended);
         if value > MAX_WS_FRAME as u64 {
-            return Err(std::io::Error::new(ErrorKind::InvalidData, "frame too large"));
+            return Err(std::io::Error::new(
+                ErrorKind::InvalidData,
+                "frame too large",
+            ));
         }
         length = value as usize;
     }
     if length > MAX_WS_FRAME {
-        return Err(std::io::Error::new(ErrorKind::InvalidData, "frame too large"));
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidData,
+            "frame too large",
+        ));
     }
 
     let mut mask = [0u8; 4];
@@ -879,10 +883,7 @@ fn filter_client_stream(
     let mut frames: Vec<Vec<u8>> = Vec::new();
     let mut in_text = false;
 
-    loop {
-        let Some(frame) = read_ws_frame(client, true)? else {
-            break;
-        };
+    while let Some(frame) = read_ws_frame(client, true)? {
         match frame.opcode {
             0x8 => {
                 upstream.write_all(&frame.raw)?;
@@ -1004,17 +1005,14 @@ fn proxy_websocket(
 
         let mut upstream_reader = upstream.try_clone()?;
         let forward_writer = writer.clone();
-        let forward_thread = thread::spawn(move || loop {
-            match read_ws_frame(&mut upstream_reader, false) {
-                Ok(Some(frame)) => {
-                    let Ok(mut stream) = forward_writer.lock() else {
-                        break;
-                    };
-                    if stream.write_all(&frame.raw).is_err() {
-                        break;
-                    }
+        let forward_thread = thread::spawn(move || {
+            while let Ok(Some(frame)) = read_ws_frame(&mut upstream_reader, false) {
+                let Ok(mut stream) = forward_writer.lock() else {
+                    break;
+                };
+                if stream.write_all(&frame.raw).is_err() {
+                    break;
                 }
-                _ => break,
             }
         });
 
@@ -1339,7 +1337,6 @@ mod read_only_tests {
         }
     }
 
-
     fn masked_text_frame(text: &str) -> Vec<u8> {
         let payload = text.as_bytes();
         let mask = [1u8, 2, 3, 4];
@@ -1354,14 +1351,16 @@ mod read_only_tests {
     #[test]
     fn reads_masked_client_frames() {
         let text = br#"{"jsonrpc":"2.0","id":1,"method":"session/list"}"#;
-        let mut reader = std::io::Cursor::new(masked_text_frame(
-            std::str::from_utf8(text).unwrap(),
-        ));
+        let mut reader =
+            std::io::Cursor::new(masked_text_frame(std::str::from_utf8(text).unwrap()));
         let frame = read_ws_frame(&mut reader, true).unwrap().unwrap();
         assert!(frame.fin);
         assert_eq!(frame.opcode, 0x1);
         assert_eq!(frame.payload, text);
-        assert_eq!(message_method(&frame.payload).as_deref(), Some("session/list"));
+        assert_eq!(
+            message_method(&frame.payload).as_deref(),
+            Some("session/list")
+        );
     }
 
     #[test]
@@ -1370,7 +1369,10 @@ mod read_only_tests {
             message_method(br#"{"jsonrpc":"2.0","id":1,"method":"session/list"}"#).as_deref(),
             Some("session/list")
         );
-        assert_eq!(message_method(br#"{"jsonrpc":"2.0","id":1,"result":{}}"#), None);
+        assert_eq!(
+            message_method(br#"{"jsonrpc":"2.0","id":1,"result":{}}"#),
+            None
+        );
         assert_eq!(message_method(b"not json"), None);
     }
 }

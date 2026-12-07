@@ -170,10 +170,8 @@ fn validate_setting_value(key: &str, value: &str) -> Result<(), String> {
                 return Err(invalid());
             }
         }
-        "enum" => {
-            if !def.values.iter().any(|candidate| candidate == trimmed) {
-                return Err(invalid());
-            }
+        "enum" if !def.values.iter().any(|candidate| candidate == trimmed) => {
+            return Err(invalid());
         }
         _ => {}
     }
