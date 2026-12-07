@@ -619,6 +619,15 @@ fn read_head(stream: &mut TcpStream) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&header).into_owned())
 }
 
+const PAIRING_SECURITY_HEADERS: &str = concat!(
+    "X-Content-Type-Options: nosniff\r\n",
+    "Referrer-Policy: no-referrer\r\n",
+    "X-Frame-Options: DENY\r\n",
+    "Cross-Origin-Resource-Policy: same-origin\r\n",
+    "Permissions-Policy: camera=(), geolocation=(), microphone=(self)\r\n",
+    "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss: https://api.github.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'\r\n",
+);
+
 fn write_response(
     stream: &mut TcpStream,
     status: u16,
@@ -635,7 +644,7 @@ fn write_response(
         _ => "Error",
     };
     let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {mime}\r\n{PAIRING_SECURITY_HEADERS}Content-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(head.as_bytes())?;
@@ -1010,5 +1019,30 @@ mod tests {
         assert_eq!(safe_asset_path("/..%2FREADME.md"), None);
         assert_eq!(safe_asset_path("/%2e%2e/README.md"), None);
         assert_eq!(safe_asset_path("/C:%5CWindows"), None);
+    }
+
+    #[test]
+    fn responses_carry_security_headers() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+            let mut response = String::new();
+            let _ = stream.read_to_string(&mut response);
+            response
+        });
+
+        let (mut server, _) = listener.accept().unwrap();
+        write_response(&mut server, 200, "text/html", b"<html></html>").unwrap();
+        drop(server);
+
+        let response = client.join().unwrap();
+        assert!(response.contains("X-Content-Type-Options: nosniff"));
+        assert!(response.contains("Referrer-Policy: no-referrer"));
+        assert!(response.contains("X-Frame-Options: DENY"));
+        assert!(response.contains("Cross-Origin-Resource-Policy: same-origin"));
+        assert!(response.contains("microphone=(self)"));
+        assert!(response.contains("Content-Security-Policy:"));
+        assert!(response.contains("frame-ancestors 'none'"));
     }
 }
