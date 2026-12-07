@@ -89,7 +89,9 @@ export interface AppState {
   sessions: SessionInfo[];
   workspace: string;
   workspaceTrust: WorkspaceTrust | "unknown";
+  workspaceTrustLoaded: boolean;
   workspaceTrustPrompt: { path: string } | null;
+  workspaceTrustError: string | null;
   currentId: string | null;
   items: TranscriptItem[];
   usage: Usage | null;
@@ -340,7 +342,7 @@ function createState(
     previous?.("cancelled");
     return new Promise<WorkspaceTrustDecision>((resolve) => {
       trustResolver = resolve;
-      set({ workspaceTrustPrompt: { path } });
+      set({ workspaceTrustPrompt: { path }, workspaceTrustError: null });
     });
   }
 
@@ -1172,7 +1174,9 @@ function createState(
     sessions: [],
     workspace: "",
     workspaceTrust: "unknown",
+    workspaceTrustLoaded: false,
     workspaceTrustPrompt: null,
+    workspaceTrustError: null,
     currentId: null,
     items: [],
     usage: null,
@@ -1930,6 +1934,8 @@ function createState(
       set({
         workspace: path,
         workspaceTrust: trust,
+        workspaceTrustLoaded: true,
+        workspaceTrustError: null,
         currentId: null,
         items: [],
         usage: null,
@@ -1951,34 +1957,39 @@ function createState(
     async answerWorkspaceTrust(decision) {
       const resolver = trustResolver;
       if (!resolver) return;
-      trustResolver = null;
       const prompt = get().workspaceTrustPrompt;
-      set({ workspaceTrustPrompt: null });
 
-      let resolved: WorkspaceTrustDecision = decision;
       if (decision !== "cancelled" && prompt) {
         try {
           await setWorkspaceTrust(prompt.path, decision === "trusted");
         } catch (error) {
-          set({ error: errorMessage(error) });
-          resolved = "cancelled";
+          // Keep the dialog open so the user can retry or cancel; the
+          // pending `setWorkspace` promise stays unresolved.
+          const message = errorMessage(error);
+          set({ workspaceTrustError: message, error: message });
+          return;
         }
       }
-      resolver(resolved);
+      trustResolver = null;
+      set({ workspaceTrustPrompt: null, workspaceTrustError: null });
+      resolver(decision);
     },
 
     async refreshWorkspaceTrust(path?: string) {
-      if (!isTauri()) return;
+      if (!isTauri()) {
+        set({ workspaceTrustLoaded: true });
+        return;
+      }
       const target = path ?? get().workspace;
       if (!target) {
-        set({ workspaceTrust: "unknown" });
+        set({ workspaceTrust: "unknown", workspaceTrustLoaded: true });
         return;
       }
       try {
         const status = await getWorkspaceTrust(target);
-        set({ workspaceTrust: status ?? "unknown" });
+        set({ workspaceTrust: status ?? "unknown", workspaceTrustLoaded: true });
       } catch {
-        set({ workspaceTrust: "unknown" });
+        set({ workspaceTrust: "unknown", workspaceTrustLoaded: true });
       }
     },
 

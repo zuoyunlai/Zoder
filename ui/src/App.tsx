@@ -24,7 +24,7 @@ import { SessionBranchChip } from "./components/SessionBranchChip";
 import { ExtensionChip } from "./components/ExtensionChip";
 import { WorkspaceChip } from "./components/WorkspaceChip";
 import { ConnectionBanner } from "./components/ConnectionBanner";
-import { WorkspaceTrustBanner } from "./components/WorkspaceTrustBanner";
+import { WorkspaceTrustBannerGate } from "./components/WorkspaceTrustBannerGate";
 import { WorkspaceTrustDialog } from "./components/WorkspaceTrustDialog";
 import { AttentionCenter } from "./components/AttentionCenter";
 import { NewProjectDialog } from "./components/NewProjectDialog";
@@ -234,9 +234,11 @@ export default function App() {
   const running = useAppStore((state) => state.running);
   const sessions = useAppStore((state) => state.sessions);
   const workspace = useAppStore((state) => state.workspace);
-  const workspaceTrust = useAppStore((state) => state.workspaceTrust);
   const workspaceTrustPrompt = useAppStore(
     (state) => state.workspaceTrustPrompt,
+  );
+  const workspaceTrustError = useAppStore(
+    (state) => state.workspaceTrustError,
   );
   const answerWorkspaceTrust = useAppStore(
     (state) => state.answerWorkspaceTrust,
@@ -1698,17 +1700,10 @@ export default function App() {
             onReconnect={() => void init()}
           />
 
-          {isTauri() &&
-          workspace &&
-          workspaceTrust !== "trusted" &&
-          workspaceTrustPrompt === null ? (
-            <WorkspaceTrustBanner
-              workspace={workspace}
-              trust={workspaceTrust}
-              onTrust={() => void trustWorkspaceFromBanner()}
-              onExplain={() => setTrustExplainOpen(true)}
-            />
-          ) : null}
+          <WorkspaceTrustBannerGate
+            onTrust={() => void trustWorkspaceFromBanner()}
+            onExplain={() => setTrustExplainOpen(true)}
+          />
 
           <div className="flex min-h-0 flex-1 overflow-hidden">
             {currentId ? (
@@ -1867,6 +1862,7 @@ export default function App() {
       <WorkspaceTrustDialog
         open={workspaceTrustPrompt !== null}
         path={workspaceTrustPrompt?.path ?? ""}
+        error={workspaceTrustError}
         onDecide={(decision) => void answerWorkspaceTrust(decision)}
         onCancel={() => void answerWorkspaceTrust("cancelled")}
       />

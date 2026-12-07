@@ -86,6 +86,23 @@ describe("WorkspaceTrustDialog", () => {
     expect(onCancel).toHaveBeenCalled();
   });
 
+  it("shows a save error so the user can retry", () => {
+    render(
+      <WorkspaceTrustDialog
+        open
+        path="D:\\repo"
+        error="disk full"
+        onDecide={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("disk full");
+    expect(
+      screen.getByRole("button", { name: "信任并打开" }),
+    ).toBeInTheDocument();
+  });
+
   it("renders nothing when closed", () => {
     render(
       <WorkspaceTrustDialog

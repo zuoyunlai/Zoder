@@ -4,6 +4,7 @@ import { useT } from "../i18n";
 export interface WorkspaceTrustDialogProps {
   open: boolean;
   path: string;
+  error?: string | null;
   onDecide: (decision: "trusted" | "untrusted") => void | Promise<void>;
   onCancel: () => void;
 }
@@ -11,6 +12,7 @@ export interface WorkspaceTrustDialogProps {
 export function WorkspaceTrustDialog({
   open,
   path,
+  error,
   onDecide,
   onCancel,
 }: WorkspaceTrustDialogProps) {
@@ -63,6 +65,12 @@ export function WorkspaceTrustDialog({
             {t("信任只影响新会话；已经打开的会话保留创建时的快照。")}
           </p>
         </div>
+
+        {error ? (
+          <p role="alert" className="mt-3 text-xs text-red-600 dark:text-red-400">
+            {t("保存信任设置失败：{message}", { message: error })}
+          </p>
+        ) : null}
 
         <div className="mt-5 flex justify-end gap-2">
           <button

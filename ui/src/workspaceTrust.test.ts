@@ -205,4 +205,60 @@ describe("workspace trust switch flow", () => {
 
     expect(store.getState().workspace).toBe("D:\\two");
   });
+
+  it("keeps the prompt open and reports a failed trust write for retry", async () => {
+    let failOnce = true;
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "workspace_trust_status") return null;
+      if (command === "set_workspace_trust") {
+        if (failOnce) {
+          failOnce = false;
+          throw new Error("disk full");
+        }
+        return undefined;
+      }
+      return undefined;
+    });
+    const store = makeStore();
+
+    const pending = store.getState().setWorkspace("D:\\retry");
+    await tick();
+    expect(store.getState().workspaceTrustPrompt).toEqual({ path: "D:\\retry" });
+
+    await store.getState().answerWorkspaceTrust("trusted");
+
+    expect(store.getState().workspaceTrustPrompt).toEqual({ path: "D:\\retry" });
+    expect(store.getState().workspaceTrustError).toContain("disk full");
+    expect(store.getState().workspace).toBe("");
+
+    await store.getState().answerWorkspaceTrust("trusted");
+    await pending;
+
+    expect(store.getState().workspaceTrustPrompt).toBeNull();
+    expect(store.getState().workspaceTrustError).toBeNull();
+    expect(store.getState().workspace).toBe("D:\\retry");
+    expect(store.getState().workspaceTrust).toBe("trusted");
+  });
+
+  it("tracks when the trust status has been loaded", async () => {
+    mockTrustStatus("trusted");
+    const store = makeStore();
+    expect(store.getState().workspaceTrustLoaded).toBe(false);
+
+    await store.getState().refreshWorkspaceTrust("D:\\proj");
+
+    expect(store.getState().workspaceTrustLoaded).toBe(true);
+    expect(store.getState().workspaceTrust).toBe("trusted");
+  });
+
+  it("marks trust loaded without invoking outside Tauri", async () => {
+    isTauriMock.mockReturnValue(false);
+    const store = makeStore();
+
+    await store.getState().refreshWorkspaceTrust("D:\\browser");
+
+    expect(store.getState().workspaceTrustLoaded).toBe(true);
+    expect(store.getState().workspaceTrust).toBe("unknown");
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
 });
