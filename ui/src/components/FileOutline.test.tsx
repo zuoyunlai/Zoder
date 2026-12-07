@@ -85,6 +85,47 @@ describe("FileOutline", () => {
     expect(screen.queryByText("old")).not.toBeInTheDocument();
   });
 
+  it("filters symbols by name or kind", async () => {
+    vi.mocked(fileOutline).mockResolvedValue([
+      {
+        name: "greet",
+        kind: "function",
+        file: "src/app.ts",
+        line: 12,
+        signature: "export function greet()",
+      },
+      {
+        name: "User",
+        kind: "class",
+        file: "src/app.ts",
+        line: 5,
+        signature: "class User",
+      },
+    ]);
+    render(
+      <FileOutline
+        workspace="C:\\work"
+        path="src/app.ts"
+        onSelect={() => {}}
+      />,
+    );
+
+    expect(await screen.findByText("greet")).toBeInTheDocument();
+    const filter = screen.getByPlaceholderText("筛选符号");
+
+    fireEvent.change(filter, { target: { value: "user" } });
+    expect(screen.getByText("User")).toBeInTheDocument();
+    expect(screen.queryByText("greet")).not.toBeInTheDocument();
+
+    fireEvent.change(filter, { target: { value: "函数" } });
+    expect(screen.getByText("greet")).toBeInTheDocument();
+    expect(screen.queryByText("User")).not.toBeInTheDocument();
+
+    fireEvent.change(filter, { target: { value: "" } });
+    expect(screen.getByText("greet")).toBeInTheDocument();
+    expect(screen.getByText("User")).toBeInTheDocument();
+  });
+
   it("renders nothing when the outline is empty", async () => {
     vi.mocked(fileOutline).mockResolvedValue([]);
     const { container } = render(

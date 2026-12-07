@@ -20,9 +20,11 @@ export function FileOutline({
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(true);
   const [reloadToken, setReloadToken] = useState(0);
+  const [filter, setFilter] = useState("");
 
   useEffect(() => {
     setOpen(true);
+    setFilter("");
   }, [workspace, path]);
 
   useEffect(() => {
@@ -71,6 +73,20 @@ export function FileOutline({
 
   if (failed || (symbols !== null && symbols.length === 0)) return null;
 
+  const needle = filter.trim().toLowerCase();
+  const visible = symbols
+    ? needle
+      ? symbols.filter((symbol) => {
+          const label = t(symbolKindLabel(symbol.kind)).toLowerCase();
+          return (
+            symbol.name.toLowerCase().includes(needle) ||
+            symbol.kind.toLowerCase().includes(needle) ||
+            label.includes(needle)
+          );
+        })
+      : symbols
+    : [];
+
   return (
     <div className="border-b border-border">
       <div className="flex items-center justify-between border-b border-border pr-2">
@@ -103,35 +119,52 @@ export function FileOutline({
         </button>
       </div>
       {open ? (
-        <div className="max-h-48 overflow-auto">
-          {symbols === null ? (
-            <p className="px-3 py-1 text-[11px] text-muted-foreground">
-              {t("加载中…")}
-            </p>
-          ) : (
-            <ul className="pb-1">
-              {symbols.map((symbol, index) => (
-                <li key={`${symbol.kind}-${symbol.name}-${symbol.line}-${index}`}>
-                  <button
-                    type="button"
-                    onClick={() => onSelect(symbol.line)}
-                    title={symbol.signature}
-                    className="flex w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-muted"
-                  >
-                    <span className="w-8 shrink-0 text-right font-mono text-[10px] text-muted-foreground">
-                      {symbol.line}
-                    </span>
-                    <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
-                      {t(symbolKindLabel(symbol.kind))}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate">
-                      {symbol.name}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+        <div>
+          {symbols && symbols.length > 0 ? (
+            <div className="px-3 pt-1">
+              <input
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+                placeholder={t("筛选符号")}
+                aria-label={t("筛选符号")}
+                className="w-full rounded-md border border-input bg-background px-2 py-0.5 text-xs"
+              />
+            </div>
+          ) : null}
+          <div className="max-h-48 overflow-auto">
+            {symbols === null ? (
+              <p className="px-3 py-1 text-[11px] text-muted-foreground">
+                {t("加载中…")}
+              </p>
+            ) : visible.length === 0 ? (
+              <p className="px-3 py-1 text-[11px] text-muted-foreground">
+                {t("没有匹配的符号")}
+              </p>
+            ) : (
+              <ul className="pb-1">
+                {visible.map((symbol, index) => (
+                  <li key={`${symbol.kind}-${symbol.name}-${symbol.line}-${index}`}>
+                    <button
+                      type="button"
+                      onClick={() => onSelect(symbol.line)}
+                      title={symbol.signature}
+                      className="flex w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-muted"
+                    >
+                      <span className="w-8 shrink-0 text-right font-mono text-[10px] text-muted-foreground">
+                        {symbol.line}
+                      </span>
+                      <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
+                        {t(symbolKindLabel(symbol.kind))}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">
+                        {symbol.name}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
       ) : null}
     </div>

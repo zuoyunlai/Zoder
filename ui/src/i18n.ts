@@ -221,6 +221,8 @@ const EN: Record<string, string> = {
   "加载中…": "Loading...",
   "大纲": "Outline",
   "刷新大纲": "Refresh outline",
+  "筛选符号": "Filter symbols",
+  "没有匹配的符号": "No matching symbols",
   "函数": "Function",
   "方法": "Method",
   "类": "Class",
