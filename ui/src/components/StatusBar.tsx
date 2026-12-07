@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { contextZone } from "../contextUsage";
 import { useT } from "../i18n";
 import type { ContextReport } from "../acp/connection";
 import type { ConnectionStatus, Usage } from "../state/store";
@@ -52,14 +53,17 @@ export function StatusBar({
     usage && usage.size > 0
       ? Math.min(100, Math.round((usage.used / usage.size) * 100))
       : null;
+  const zone = contextZone(percent);
   const usageClass =
     percent === null
       ? ""
       : percent >= 95
         ? "text-destructive"
-        : percent >= 80
+        : zone === "critical"
           ? "text-amber-600 dark:text-amber-400"
-          : "";
+          : zone === "warning"
+            ? "text-amber-600/80 dark:text-amber-400/80"
+            : "";
   const usageText = usage
     ? `${usage.used.toLocaleString("zh-CN")} / ${usage.size.toLocaleString("zh-CN")}${
         percent !== null ? ` (${percent}%)` : ""
@@ -140,7 +144,13 @@ export function StatusBar({
           <button
             type="button"
             onClick={toggleReport}
-            title={t("上下文用量")}
+            title={
+              zone === "critical"
+                ? t("上下文已用 {percent}%，建议压缩或新开会话", {
+                    percent: percent ?? 0,
+                  })
+                : t("上下文用量")
+            }
             aria-label={t("上下文用量")}
             className={`flex items-center gap-1.5 ${usageClass}`}
           >
@@ -152,6 +162,11 @@ export function StatusBar({
             </span>
             {usageText}
           </button>
+        ) : null}
+        {zone === "critical" ? (
+          <span className="text-amber-600 dark:text-amber-400">
+            {t("上下文较满，建议压缩或新开会话")}
+          </span>
         ) : null}
         {totalUsage ? (
           <span title={costTitle}>

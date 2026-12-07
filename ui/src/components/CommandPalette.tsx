@@ -2,11 +2,19 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { createVersionedStorage } from "../settings/schema";
 
+export interface CommandHandoff {
+  label: string;
+  commandId?: string;
+  prompt?: string;
+  send?: boolean;
+}
+
 export interface Command {
   id: string;
   title: string;
   keywords?: string[];
   section: string;
+  handoffs?: CommandHandoff[];
   run: () => void | Promise<void>;
 }
 
@@ -14,6 +22,7 @@ interface CommandPaletteProps {
   open: boolean;
   commands: Command[];
   onClose: () => void;
+  onCommandRun?: (command: Command) => void;
 }
 
 const RECENT_KEY = "zoder.commandRecency";
@@ -47,6 +56,7 @@ export function CommandPalette({
   open,
   commands,
   onClose,
+  onCommandRun,
 }: CommandPaletteProps) {
   const t = useT();
   const [query, setQuery] = useState("");
@@ -91,6 +101,7 @@ export function CommandPalette({
     saveRecent([command.id, ...loadRecent().filter((id) => id !== command.id)]);
     onClose();
     void command.run();
+    onCommandRun?.(command);
   }
 
   function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {

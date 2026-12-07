@@ -600,3 +600,29 @@ describe("tool call metadata", () => {
     });
   });
 });
+
+describe("tool raw input", () => {
+  it("keeps rawInput across title updates", () => {
+    let items = applyUpdate([], notification({
+      sessionUpdate: "tool_call",
+      toolCallId: "tool-1",
+      title: "shell · echo hi",
+      status: "pending",
+      rawInput: { command: "echo hi", timeout_secs: 1 },
+    } as SessionUpdate));
+    expect(items[0]).toMatchObject({
+      kind: "tool",
+      rawInput: { command: "echo hi", timeout_secs: 1 },
+    });
+
+    items = applyUpdate(items, notification({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "tool-1",
+      title: "echoing a greeting",
+    } as SessionUpdate));
+    expect(items[0]).toMatchObject({
+      title: "echoing a greeting",
+      rawInput: { command: "echo hi", timeout_secs: 1 },
+    });
+  });
+});

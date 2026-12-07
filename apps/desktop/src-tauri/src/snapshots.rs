@@ -287,9 +287,7 @@ fn commit_tree(store: &Store, tree: &str, parent: Option<&str>) -> Result<String
 }
 
 fn session_path(store: &Store, session_id: &str) -> PathBuf {
-    store
-        .sessions
-        .join(format!("{}.json", fnv_hex(session_id)))
+    store.sessions.join(format!("{}.json", fnv_hex(session_id)))
 }
 
 fn load_session(store: &Store, session_id: &str) -> SessionCheckpoints {
@@ -395,10 +393,7 @@ fn finish_store(store: &Store, session_id: &str, checkpoint_id: &str) -> Result<
 }
 
 #[tauri::command]
-pub fn snapshot_status(
-    state: State<'_, GooseState>,
-    workspace: String,
-) -> SnapshotStatus {
+pub fn snapshot_status(state: State<'_, GooseState>, workspace: String) -> SnapshotStatus {
     if workspace.trim().is_empty() {
         return SnapshotStatus {
             available: false,
@@ -453,11 +448,7 @@ pub async fn snapshot_finish(
     .map_err(|error| error.to_string())?
 }
 
-fn overlap_message(
-    root: &Path,
-    current_session: &str,
-    checkpoint: &Checkpoint,
-) -> Option<String> {
+fn overlap_message(root: &Path, current_session: &str, checkpoint: &Checkpoint) -> Option<String> {
     let entries = fs::read_dir(root).ok()?;
     let end = checkpoint.finished_at.unwrap_or(u64::MAX);
     for entry in entries.flatten() {
@@ -487,7 +478,11 @@ fn overlap_message(
     None
 }
 
-fn compute_plan(store: &Store, session: &SessionCheckpoints, checkpoint_id: Option<&str>) -> Result<(SnapshotPlan, Checkpoint), String> {
+fn compute_plan(
+    store: &Store,
+    session: &SessionCheckpoints,
+    checkpoint_id: Option<&str>,
+) -> Result<(SnapshotPlan, Checkpoint), String> {
     let checkpoint = checkpoint_by_id(session, checkpoint_id)
         .ok_or_else(|| "没有可撤销的回合快照".to_string())?
         .clone();
@@ -500,9 +495,18 @@ fn compute_plan(store: &Store, session: &SessionCheckpoints, checkpoint_id: Opti
 
     let diff = git_ok(
         store,
-        &["diff", "--no-renames", "--name-status", "-z", &checkpoint.commit, &end],
+        &[
+            "diff",
+            "--no-renames",
+            "--name-status",
+            "-z",
+            &checkpoint.commit,
+            &end,
+        ],
     )?;
-    let mut fields = diff.split(|byte| *byte == 0).map(|part| String::from_utf8_lossy(part).to_string());
+    let mut fields = diff
+        .split(|byte| *byte == 0)
+        .map(|part| String::from_utf8_lossy(part).to_string());
     let mut files = Vec::new();
     while let Some(status) = fields.next() {
         if status.is_empty() {
@@ -575,7 +579,9 @@ fn hash_file(store: &Store, path: &Path) -> Result<Option<String>, String> {
     if !output.status.success() {
         return Ok(None);
     }
-    Ok(Some(String::from_utf8_lossy(&output.stdout).trim().to_string()))
+    Ok(Some(
+        String::from_utf8_lossy(&output.stdout).trim().to_string(),
+    ))
 }
 
 fn safe_join(root: &Path, relative: &str) -> Option<PathBuf> {
@@ -709,7 +715,10 @@ fn restore_overwritten_store(store: &Store, checkpoint_id: &str) -> Result<u32, 
     let mut restored = 0u32;
     let mut stack = vec![root.clone()];
     while let Some(directory) = stack.pop() {
-        for entry in fs::read_dir(&directory).map_err(|error| error.to_string())?.flatten() {
+        for entry in fs::read_dir(&directory)
+            .map_err(|error| error.to_string())?
+            .flatten()
+        {
             let path = entry.path();
             if path.is_dir() {
                 stack.push(path);
@@ -865,7 +874,8 @@ mod tests {
         fs::write(store.work_tree.join("big.bin"), big).unwrap();
         checkpoint_store(&store, "s1").unwrap();
 
-        let listing = String::from_utf8_lossy(&git_ok(&store, &["ls-files", "-z"]).unwrap()).to_string();
+        let listing =
+            String::from_utf8_lossy(&git_ok(&store, &["ls-files", "-z"]).unwrap()).to_string();
         assert!(listing.contains("small.txt"));
         assert!(!listing.contains("big.bin"));
         fs::remove_dir_all(root).ok();
@@ -886,34 +896,50 @@ mod tests {
     #[test]
     fn undo_keeps_user_files_outside_the_turn() {
         let (root, store) = test_store();
-        write(&store, "a.txt", "one
-");
+        write(
+            &store, "a.txt", "one
+",
+        );
         let id = checkpoint_store(&store, "s1").unwrap();
-        write(&store, "a.txt", "two
-");
+        write(
+            &store, "a.txt", "two
+",
+        );
         finish_store(&store, "s1", &id).unwrap();
-        write(&store, "b.txt", "user
-");
+        write(
+            &store, "b.txt", "user
+",
+        );
 
         let result = undo_store(&store, "s1", None, false).unwrap();
         assert_eq!(result.restored, 1);
-        assert_eq!(read(&store, "a.txt"), "one
-");
-        assert_eq!(read(&store, "b.txt"), "user
-");
+        assert_eq!(
+            read(&store, "a.txt"),
+            "one
+"
+        );
+        assert_eq!(
+            read(&store, "b.txt"),
+            "user
+"
+        );
         fs::remove_dir_all(root).ok();
     }
 
     #[test]
     fn refuses_undo_when_another_session_overlaps() {
         let (root, store) = test_store();
-        write(&store, "a.txt", "one
-");
+        write(
+            &store, "a.txt", "one
+",
+        );
         let id = checkpoint_store(&store, "s1").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(1100));
         checkpoint_store(&store, "s2").unwrap();
-        write(&store, "a.txt", "two
-");
+        write(
+            &store, "a.txt", "two
+",
+        );
         finish_store(&store, "s1", &id).unwrap();
 
         let error = undo_store(&store, "s1", None, false).unwrap_err();

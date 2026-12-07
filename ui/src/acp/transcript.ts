@@ -62,7 +62,6 @@ export type TranscriptItem =
   | {
       kind: "assistant";
       id: string;
-      chunks?: string[];
       text?: string;
       messageId?: string;
       created?: number;
@@ -70,7 +69,6 @@ export type TranscriptItem =
   | {
       kind: "thought";
       id: string;
-      chunks?: string[];
       text?: string;
       messageId?: string;
       created?: number;
@@ -83,6 +81,7 @@ export type TranscriptItem =
       status: string;
       output?: string;
       diffs?: DiffFile[];
+      rawInput?: Record<string, unknown>;
       outcome?: ToolOutcome;
       toolName?: string;
       extensionName?: string;
@@ -94,9 +93,7 @@ export function transcriptText(item: TranscriptItem): string {
   switch (item.kind) {
     case "assistant":
     case "thought":
-      return item.chunks && item.chunks.length > 0
-        ? item.chunks.join("")
-        : item.text ?? "";
+      return item.text ?? "";
     case "tool":
       return item.output ?? "";
     default:
@@ -268,10 +265,7 @@ function appendText(
       const next = items.slice();
       next[index] = {
         ...item,
-        chunks: [
-          ...(item.chunks ?? (item.text ? [item.text] : [])),
-          text,
-        ],
+        text: (item.text ?? "") + text,
         messageId: item.messageId ?? meta.messageId,
         created: item.created ?? meta.created,
       };
@@ -283,7 +277,7 @@ function appendText(
     {
       kind,
       id: nextId(),
-      chunks: [text],
+      text,
       messageId: meta.messageId,
       created: meta.created,
     },
@@ -583,6 +577,14 @@ export function applyNativeSubagent(
   return next;
 }
 
+function rawInputOf(update: {
+  rawInput?: unknown;
+}): Record<string, unknown> | undefined {
+  const raw = update.rawInput;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  return raw as Record<string, unknown>;
+}
+
 function upsertTool(
   items: TranscriptItem[],
   update: Extract<
@@ -598,6 +600,7 @@ function upsertTool(
   const outcome = toolOutcome(update);
   const toolMeta = toolCallMeta(update);
   const subagent = subagentEvent(update);
+  const rawInput = rawInputOf(update);
 
   if (existingIndex >= 0) {
     const existing = items[existingIndex];
@@ -609,6 +612,7 @@ function upsertTool(
         status: update.status ?? existing.status,
         output: output || existing.output,
         diffs: diffs.length > 0 ? diffs : existing.diffs,
+        rawInput: rawInput ?? existing.rawInput,
         outcome: outcome ?? existing.outcome,
         toolName: existing.toolName ?? toolMeta.toolName,
         extensionName: existing.extensionName ?? toolMeta.extensionName,
@@ -628,6 +632,7 @@ function upsertTool(
       status: update.status ?? "pending",
       output: output || undefined,
       diffs: diffs.length > 0 ? diffs : undefined,
+      rawInput,
       outcome,
       toolName: toolMeta.toolName,
       extensionName: toolMeta.extensionName,

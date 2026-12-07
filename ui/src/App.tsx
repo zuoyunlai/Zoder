@@ -37,7 +37,13 @@ import {
   SETTINGS_SECTIONS,
   type Section,
 } from "./components/SettingsDialog";
-import { CommandPalette, type Command } from "./components/CommandPalette";
+import {
+  CommandPalette,
+  type Command,
+  type CommandHandoff,
+} from "./components/CommandPalette";
+import { HandoffBar } from "./components/HandoffBar";
+import { resolveHandoff } from "./handoffs";
 import { StatusBar } from "./components/StatusBar";
 import type { ExtensionEntry } from "./extensions";
 import { useMediaQuery } from "./hooks/useMediaQuery";
@@ -342,6 +348,13 @@ export default function App() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [handoff, setHandoff] = useState<{
+    sourceTitle: string;
+    items: CommandHandoff[];
+  } | null>(null);
+  useEffect(() => {
+    setHandoff(null);
+  }, [currentId]);
   const [settingsSection, setSettingsSection] = useState<
     Section | undefined
   >(undefined);
@@ -1719,6 +1732,7 @@ export default function App() {
       title: "切换到中文",
       keywords: ["language", "chinese", "中文"],
       section: "语言",
+      handoffs: [{ label: "Switch to English", commandId: "language.en" }],
       run: () => setLanguage("zh"),
     },
     {
@@ -1726,6 +1740,7 @@ export default function App() {
       title: "Switch to English",
       keywords: ["language", "english"],
       section: "语言",
+      handoffs: [{ label: "切换到中文", commandId: "language.zh" }],
       run: () => setLanguage("en"),
     },
   ];
@@ -1735,6 +1750,7 @@ export default function App() {
       title: "导出当前会话",
       keywords: ["export", "markdown", "json"],
       section: "会话",
+      handoffs: [{ label: "导出为 HTML", commandId: "session.exportHtml" }],
       run: () => void handleExport(currentSession),
     });
     paletteCommands.push({
@@ -1742,7 +1758,36 @@ export default function App() {
       title: "导出为 HTML",
       keywords: ["export", "html", "share"],
       section: "会话",
+      handoffs: [{ label: "导出当前会话", commandId: "session.export" }],
       run: () => void handleExportHtml(currentSession),
+    });
+  }
+
+  function runHandoff(item: CommandHandoff) {
+    setHandoff(null);
+    const resolution = resolveHandoff(item, paletteCommands);
+    if (resolution.command) {
+      void resolution.command.run();
+      if (resolution.command.handoffs?.length) {
+        setHandoff({
+          sourceTitle: resolution.command.title,
+          items: resolution.command.handoffs,
+        });
+      }
+      return;
+    }
+    const prompt = resolution.prompt;
+    if (!prompt || !currentId || readOnly) return;
+    if (resolution.send) {
+      void send(prompt, []);
+      return;
+    }
+    setDrafts((previous) => {
+      const existing = previous[currentId] ?? "";
+      return {
+        ...previous,
+        [currentId]: existing ? `${existing}\n${prompt}` : prompt,
+      };
     });
   }
 
@@ -1847,7 +1892,15 @@ export default function App() {
             onReconnect={() => void init()}
           />
 
-          <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {handoff ? (
+              <HandoffBar
+                sourceTitle={handoff.sourceTitle}
+                items={handoff.items}
+                onRun={runHandoff}
+                onDismiss={() => setHandoff(null)}
+              />
+            ) : null}
             {currentId ? (
               <ChatPane
                 key={currentId ?? "no-session"}
@@ -1865,6 +1918,7 @@ export default function App() {
                 contentWidth={chatWidth}
                 showThinking={showThinking}
                 commands={slashCommandsEnabled ? slashCommands : []}
+                commandsDisabled={!slashCommandsEnabled}
                 detailedTools={replyStyle === "detailed"}
                 onQuote={quoteMessage}
                 lastMessage={lastUserMessage}
@@ -2005,6 +2059,13 @@ export default function App() {
         open={paletteOpen}
         commands={paletteCommands}
         onClose={() => setPaletteOpen(false)}
+        onCommandRun={(command) => {
+          setHandoff(
+            command.handoffs?.length
+              ? { sourceTitle: command.title, items: command.handoffs }
+              : null,
+          );
+        }}
       />
       <NewProjectDialog
         open={newProjectOpen}

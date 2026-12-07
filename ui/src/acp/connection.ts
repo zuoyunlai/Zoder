@@ -335,7 +335,12 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,
           elicitation: { form: {} },
-          _meta: { goose: { customNotifications: true } },
+          _meta: {
+            goose: {
+              customNotifications: true,
+              toolCallLabelEnrichment: true,
+            },
+          },
         },
         clientInfo: { name: "Zoder", version: "0.1.1" },
       }),

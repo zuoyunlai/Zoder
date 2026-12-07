@@ -3,6 +3,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { logError } from "../../log";
 import { useAppStore } from "../../state/store";
+import {
+  hookEventCounts,
+  hookEventFired,
+  hookEventKnown,
+} from "../../hookEvents";
 
 interface HookInfo {
   source: string;
@@ -11,25 +16,6 @@ interface HookInfo {
   kind: string;
   detail: string;
 }
-
-const SUPPORTED_EVENTS = new Set([
-  "PreToolUse",
-  "PreToolUseResult",
-  "PostToolUse",
-  "PostToolUseFailure",
-  "SessionStart",
-  "SessionEnd",
-  "UserPromptSubmit",
-  "PreCompact",
-  "SubagentStart",
-  "SubagentStop",
-  "Notification",
-  "BeforeReadFile",
-  "AfterFileEdit",
-  "BeforeShellExecution",
-  "AfterShellExecution",
-  "Stop",
-]);
 
 export function HooksSettings() {
   const workspace = useAppStore((state) => state.workspace);
@@ -85,6 +71,10 @@ export function HooksSettings() {
         <code className="mx-1 rounded bg-muted px-1">settings.json</code>
         中非插件 hooks 的修改仍需重启应用。
       </p>
+      <p className="text-[11px] text-muted-foreground">
+        Claude Code 定义了 {hookEventCounts().total} 个事件，Zoder 当前触发{" "}
+        {hookEventCounts().fired} 个；标记“未触发”的事件写在配置里会被忽略。
+      </p>
 
       {error ? (
         <p role="alert" className="text-xs text-destructive">
@@ -110,9 +100,19 @@ export function HooksSettings() {
                   {hook.source}
                 </span>
                 <span className="font-medium">{hook.event}</span>
-                {!SUPPORTED_EVENTS.has(hook.event) ? (
-                  <span className="rounded border border-amber-500/40 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400">
-                    不支持
+                {!hookEventKnown(hook.event) ? (
+                  <span
+                    className="rounded border border-amber-500/40 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400"
+                    title="不是 Claude Code 已知事件名"
+                  >
+                    未知事件
+                  </span>
+                ) : !hookEventFired(hook.event) ? (
+                  <span
+                    className="rounded border border-amber-500/40 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400"
+                    title="该事件由 Claude Code 定义，但 Zoder 的后端不会触发"
+                  >
+                    未触发
                   </span>
                 ) : null}
                 <span className="rounded border border-border px-1.5 py-0.5 text-xs">

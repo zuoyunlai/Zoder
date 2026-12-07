@@ -1,6 +1,18 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  Info,
+  RefreshCw,
+} from "lucide-react";
+import { useFeature } from "../features";
 import { useT } from "../i18n";
+import {
+  fileDiagnostics,
+  type DiagnosticSeverity,
+  type LspDiagnostic,
+} from "../lsp";
 import { getPlatformCapabilities } from "../platform/policy";
 import { fileOutline, symbolKindLabel, type WorkspaceSymbol } from "../symbols";
 
@@ -10,6 +22,33 @@ export interface FileOutlineProps {
   onSelect: (line: number) => void;
 }
 
+function severityLabel(severity: DiagnosticSeverity): string {
+  switch (severity) {
+    case "error":
+      return "错误";
+    case "warning":
+      return "警告";
+    case "hint":
+      return "提示";
+    default:
+      return "信息";
+  }
+}
+
+function SeverityIcon({ severity }: { severity: DiagnosticSeverity }) {
+  if (severity === "error") {
+    return (
+      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
+    );
+  }
+  if (severity === "warning") {
+    return (
+      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
+    );
+  }
+  return <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-500" />;
+}
+
 export function FileOutline({
   workspace,
   path,
@@ -17,11 +56,19 @@ export function FileOutline({
 }: FileOutlineProps) {
   const t = useT();
   const platform = getPlatformCapabilities();
+  const lspEnabled = useFeature("LspDiagnostics");
   const [symbols, setSymbols] = useState<WorkspaceSymbol[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(true);
   const [reloadToken, setReloadToken] = useState(0);
   const [filter, setFilter] = useState("");
+  const [diagnostics, setDiagnostics] = useState<LspDiagnostic[] | null>(
+    null,
+  );
+  const [diagnosticsServer, setDiagnosticsServer] = useState<string | null>(
+    null,
+  );
+  const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
 
   useEffect(() => {
     setOpen(true);
@@ -43,6 +90,32 @@ export function FileOutline({
       cancelled = true;
     };
   }, [workspace, path, reloadToken]);
+
+  useEffect(() => {
+    setDiagnostics(null);
+    setDiagnosticsServer(null);
+    if (!lspEnabled || !platform.workspaceFiles) {
+      setDiagnosticsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setDiagnosticsLoading(true);
+    void fileDiagnostics(workspace, path)
+      .then((result) => {
+        if (cancelled) return;
+        setDiagnostics(result.available ? result.diagnostics : []);
+        setDiagnosticsServer(result.available ? result.server : null);
+        setDiagnosticsLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setDiagnostics([]);
+        setDiagnosticsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspace, path, reloadToken, lspEnabled, platform.workspaceFiles]);
 
   useEffect(() => {
     if (!platform.workspaceFiles) return;
@@ -72,7 +145,13 @@ export function FileOutline({
     };
   }, [path]);
 
-  if (failed || (symbols !== null && symbols.length === 0)) return null;
+  const problemCount = diagnostics?.length ?? 0;
+  if (
+    (failed || (symbols !== null && symbols.length === 0)) &&
+    problemCount === 0
+  ) {
+    return null;
+  }
 
   const needle = filter.trim().toLowerCase();
   const visible = symbols
@@ -166,6 +245,58 @@ export function FileOutline({
               </ul>
             )}
           </div>
+          {diagnosticsLoading ? (
+            <p className="border-t border-border px-3 py-1 text-[11px] text-muted-foreground">
+              {t("诊断分析中…")}
+            </p>
+          ) : null}
+          {problemCount > 0 ? (
+            <div className="border-t border-border">
+              <div className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-muted-foreground">
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
+                <span className="font-medium">{t("问题")}</span>
+                <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-foreground">
+                  {problemCount}
+                </span>
+                {diagnosticsServer ? (
+                  <span className="ml-auto truncate font-mono text-[10px]">
+                    {diagnosticsServer}
+                  </span>
+                ) : null}
+              </div>
+              <ul className="max-h-40 overflow-auto pb-1">
+                {(diagnostics ?? []).slice(0, 50).map((diagnostic, index) => (
+                  <li key={`${diagnostic.line}-${diagnostic.column}-${index}`}>
+                    <button
+                      type="button"
+                      onClick={() => onSelect(diagnostic.line)}
+                      title={
+                        diagnostic.source
+                          ? `${t(severityLabel(diagnostic.severity))} · ${diagnostic.source}`
+                          : t(severityLabel(diagnostic.severity))
+                      }
+                      className="flex w-full items-start gap-2 px-3 py-0.5 text-left text-xs hover:bg-muted"
+                    >
+                      <SeverityIcon severity={diagnostic.severity} />
+                      <span className="w-8 shrink-0 text-right font-mono text-[10px] text-muted-foreground">
+                        {diagnostic.line}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">
+                        {diagnostic.message}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+                {problemCount > 50 ? (
+                  <li className="px-3 py-0.5 text-[11px] text-muted-foreground">
+                    {t("还有 {count} 个问题", {
+                      count: String(problemCount - 50),
+                    })}
+                  </li>
+                ) : null}
+              </ul>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

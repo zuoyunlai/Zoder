@@ -14,6 +14,7 @@ describe("feature flags", () => {
     expect(isFeatureEnabled("AttentionCenter")).toBe(true);
     expect(isFeatureEnabled("Dictation")).toBe(true);
     expect(isFeatureEnabled("SymbolIndex")).toBe(true);
+    expect(isFeatureEnabled("LspDiagnostics")).toBe(false);
     expect(isFeatureEnabled("LocalControl")).toBe(true);
     expect(FEATURE_DEFINITIONS.length).toBeGreaterThan(0);
   });

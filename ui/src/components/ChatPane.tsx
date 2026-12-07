@@ -37,6 +37,7 @@ export interface ChatPaneProps {
   onQuote?: (text: string) => void;
   contentWidth?: number | null;
   commands?: SlashCommand[];
+  commandsDisabled?: boolean;
   lastMessage?: string | null;
   history?: string[];
   showThinking?: boolean;
@@ -90,6 +91,7 @@ export function ChatPane({
   onQuote,
   contentWidth,
   commands,
+  commandsDisabled = false,
   lastMessage,
   history,
   showThinking = false,
@@ -299,6 +301,7 @@ export function ChatPane({
                 status={item.status}
                 output={item.output}
                 diffs={item.diffs}
+                rawInput={item.rawInput}
                 outcome={item.outcome}
                 subagent={item.subagent}
                 onSwitchToApprove={onSwitchToApprove}
@@ -409,6 +412,7 @@ export function ChatPane({
             onOpenAttachment={onOpenAttachment}
             contentWidth={contentWidth}
             commands={commands}
+            commandsDisabled={commandsDisabled}
             lastMessage={lastMessage}
             history={history}
             onChange={onDraftChange ?? (() => {})}

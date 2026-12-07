@@ -13,7 +13,8 @@ import {
 } from "lucide-react";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
-import type { SkillEntry } from "../../skills";
+import { skillMeta, type SkillEntry } from "../../skills";
+import { skillUsage } from "../../skillUsage";
 import {
   buildSkillsLock,
   compareSkillsLock,
@@ -65,6 +66,8 @@ export function SkillSettings() {
   const exportSkill = useAppStore((state) => state.exportSkill);
   const importSkill = useAppStore((state) => state.importSkill);
   const workspace = useAppStore((state) => state.workspace);
+  const items = useAppStore((state) => state.items);
+  const usageCounts = skillUsage(items);
 
   const [skills, setSkills] = useState<SkillEntry[]>([]);
   const [lockStatus, setLockStatus] = useState<SkillLockStatus[]>([]);
@@ -517,7 +520,9 @@ export function SkillSettings() {
         </p>
       ) : (
         <ul className="space-y-2">
-          {visibleSkills.map((skill) => (
+          {visibleSkills.map((skill) => {
+            const meta = skillMeta(skill);
+            return (
             <li
               key={skill.path}
               className="rounded-lg border border-border px-3 py-2.5"
@@ -533,6 +538,31 @@ export function SkillSettings() {
                   {!skill.writable ? (
                     <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                       {t("只读")}
+                    </span>
+                  ) : null}
+                  {!meta.userInvocable ? (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      {t("不在 / 菜单")}
+                    </span>
+                  ) : null}
+                  {!meta.modelInvocable ? (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      {t("仅手动调用")}
+                    </span>
+                  ) : null}
+                  {meta.allowedTools.length > 0 ? (
+                    <span
+                      className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                      title={meta.allowedTools.join("\n")}
+                    >
+                      {t("工具受限")}
+                    </span>
+                  ) : null}
+                  {(usageCounts.get(skill.name) ?? 0) > 0 ? (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      {t("本会话触发 {count} 次", {
+                        count: usageCounts.get(skill.name) ?? 0,
+                      })}
                     </span>
                   ) : null}
                 </span>
@@ -591,10 +621,22 @@ export function SkillSettings() {
                   {skill.description}
                 </p>
               ) : null}
+              {meta.argumentHint ? (
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  {t("参数提示：{hint}", { hint: meta.argumentHint })}
+                </p>
+              ) : null}
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
+
+      <p className="text-[11px] text-muted-foreground">
+        {t(
+          "allowed-tools、paths、model、context 等字段会保存并展示，但当前后端尚未执行；user-invocable 已生效。",
+        )}
+      </p>
 
       {error ? (
         <p role="alert" className="text-sm text-destructive">

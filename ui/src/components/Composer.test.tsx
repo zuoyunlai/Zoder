@@ -178,15 +178,18 @@ const commands = [
 
 function SlashHarness({
   onSend,
+  disabled = false,
 }: {
   onSend: (text: string, attachments: PromptAttachment[]) => void;
+  disabled?: boolean;
 }) {
   const [value, setValue] = useState("");
   return (
     <Composer
       streaming={false}
       value={value}
-      commands={commands}
+      commands={disabled ? [] : commands}
+      commandsDisabled={disabled}
       lastMessage="上一条问题"
       onChange={setValue}
       onSend={onSend}
@@ -320,6 +323,23 @@ describe("Composer", () => {
     fireEvent.change(composer, { target: { value: "/prompt" } });
 
     expect(screen.getByText("名称")).toBeInTheDocument();
+  });
+
+  it("explains when slash completion is turned off", () => {
+    render(<SlashHarness onSend={() => {}} disabled />);
+
+    const composer = screen.getByPlaceholderText(/发送消息/);
+    fireEvent.change(composer, { target: { value: "/" } });
+
+    expect(
+      screen.queryByRole("listbox", { name: "斜杠命令" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "斜杠命令补全已关闭",
+    );
+
+    fireEvent.change(composer, { target: { value: "/review now" } });
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("recalls the last message with ArrowUp on an empty box", () => {
@@ -764,5 +784,34 @@ describe("Composer", () => {
     });
 
     expect(screen.getByText("a.txt:2")).toBeInTheDocument();
+  });
+
+  it("ignores attachments whose name is already present", () => {
+    const ref = createRef<ComposerHandle>();
+    render(
+      <Composer
+        ref={ref}
+        streaming={false}
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    act(() => {
+      ref.current?.addAttachments([
+        textAttachment({ name: "a.txt", text: "first", path: "a.txt" }),
+      ]);
+    });
+    act(() => {
+      ref.current?.addAttachments([
+        textAttachment({ name: "a.txt", text: "second", path: "a.txt" }),
+        textAttachment({ name: "b.txt", text: "other", path: "b.txt" }),
+      ]);
+    });
+
+    expect(screen.getAllByText("a.txt")).toHaveLength(1);
+    expect(screen.getByText("b.txt")).toBeInTheDocument();
   });
 });

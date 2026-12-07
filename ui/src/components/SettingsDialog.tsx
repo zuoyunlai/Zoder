@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../platform/policy";
-import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, Lock, MessageSquare, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Webhook, X } from "lucide-react";
+import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, Lock, MessageSquare, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Users, Webhook, X } from "lucide-react";
 import { Activity } from "lucide-react";
 import { useT } from "../i18n";
 import { createVersionedStorage } from "../settings/schema";
@@ -35,6 +35,7 @@ import { PromptSettings } from "./settings/PromptSettings";
 import { RecipeSettings } from "./settings/RecipeSettings";
 import { ScheduleSettings } from "./settings/ScheduleSettings";
 import { SkillSettings } from "./settings/SkillSettings";
+import { ClaudeAgentSettings } from "./settings/ClaudeAgentSettings";
 import { ThemeSettings } from "./settings/ThemeSettings";
 
 export interface SettingsDialogProps {
@@ -61,6 +62,7 @@ export type Section =
   | "schedules"
   | "recipes"
   | "skills"
+  | "subagents"
   | "extensions"
   | "mcp"
   | "hooks"
@@ -138,6 +140,12 @@ const SECTIONS = [
   },
   { id: "recipes", label: "配方", icon: BookOpen, keywords: ["配方", "recipe"] },
   { id: "skills", label: "技能", icon: GraduationCap, keywords: ["技能", "skill"] },
+  {
+    id: "subagents",
+    label: "子代理",
+    icon: Users,
+    keywords: ["子代理", "agent", "代理定义", ".claude/agents"],
+  },
   {
     id: "extensions",
     label: "扩展",
@@ -327,6 +335,7 @@ export function SettingsDialog({
               <RecipeSettings onStart={onStartRecipe} />
             ) : null}
             {section === "skills" ? <SkillSettings /> : null}
+            {section === "subagents" ? <ClaudeAgentSettings /> : null}
             {section === "extensions" ? <ExtensionSettings /> : null}
             {section === "apps" ? <AppSettings /> : null}
             {section === "mcp" ? <McpSettings /> : null}

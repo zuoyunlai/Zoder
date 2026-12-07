@@ -100,6 +100,7 @@ const EN: Record<string, string> = {
   "回到底部": "Back to bottom",
   "本轮改动 {count} 个文件": "{count} files changed this turn",
   "撤销本轮文件": "Undo this turn's files",
+  "原始调用": "Raw call",
   "撤销上轮文件": "Undo last turn's files",
   "恢复模型在上一轮改动的文件": "Restore files changed by the model in the last turn",
   "撤销仅在桌面应用中可用": "Undo is only available in the desktop app",
@@ -309,6 +310,8 @@ const EN: Record<string, string> = {
   "输入命令…": "Type a command...",
   "搜索命令": "Search commands",
   "未找到命令": "No commands found",
+  "接下来": "Next steps",
+  "已完成：{title}": "Done: {title}",
   "设置：{label}": "Settings: {label}",
   "导出当前会话": "Export current session",
   "切换到中文": "Switch to Chinese",
@@ -801,6 +804,32 @@ const EN: Record<string, string> = {
   "已锁定 {locked}/{total} 个项目技能":
     "{locked}/{total} project skills locked",
   "尚未锁定项目技能。": "No project skill lock yet.",
+  "不在 / 菜单": "Hidden from / menu",
+  "仅手动调用": "Manual only",
+  "工具受限": "Tools limited",
+  "本会话触发 {count} 次": "Triggered {count} time(s) this session",
+  "参数提示：{hint}": "Argument hint: {hint}",
+  "allowed-tools、paths、model、context 等字段会保存并展示，但当前后端尚未执行；user-invocable 已生效。":
+    "allowed-tools, paths, model and context are stored and shown, but the backend does not enforce them yet; user-invocable is enforced.",
+  "子代理": "Subagents",
+  "上下文已用 {percent}%，建议压缩或新开会话":
+    "Context is {percent}% full; compact or start a new session.",
+  "上下文较满，建议压缩或新开会话":
+    "Context is getting full; compact or start a new session.",
+  "读取 .claude/agents/ 下的代理定义，只读展示；修改文件后重新打开设置即可刷新。":
+    "Reads agent definitions from .claude/agents/ and shows them read-only. Reopen settings after editing files to refresh.",
+  "仅桌面版可读取代理定义。": "Agent definitions are only available in the desktop app.",
+  "无法读取代理定义：{message}": "Could not read agent definitions: {message}",
+  "还没有代理定义。在 .claude/agents/ 下新建 <name>.md。":
+    "No agent definitions yet. Create <name>.md under .claude/agents/.",
+  "后台运行": "Background",
+  "隔离": "Isolation",
+  "记忆": "Memory",
+  "权限模式": "Permission mode",
+  "工具": "Tools",
+  "已预加载技能": "Preloaded skills",
+  "当前仅展示定义；模型字段由后端执行，工具限制、预加载技能、记忆等尚未接入。":
+    "Definitions are listed only; the model field is honored by the backend, while tool restrictions, preloaded skills and memory are not wired yet.",
   "{count} 个技能已修改": "{count} skill(s) changed",
   "{count} 个锁定技能已缺失": "{count} locked skill(s) missing",
   "技能锁已更新": "Skill lock updated",
@@ -987,6 +1016,8 @@ const EN: Record<string, string> = {
   "控制智能体的轮次、上下文压缩与命令识别。":
     "Control turns, context compaction, and command recognition.",
   "识别斜杠命令": "Recognize slash commands",
+  "斜杠命令补全已关闭，可在 设置 → Agent 中开启。":
+    "Slash command completion is off. Enable it in Settings → Agent.",
   "最大轮次": "Max turns",
   "上下文窗口上限（Token）": "Context window limit (tokens)",
   "上下文压缩阈值 %": "Context compaction threshold %",
@@ -1126,6 +1157,15 @@ const EN: Record<string, string> = {
   "该审批属于其他工作区，请先切换工作区":
     "This approval belongs to another workspace; switch workspace first.",
   "子配方名称": "Sub-recipe name",
+  "LSP 诊断": "LSP diagnostics",
+  "用本机语言服务器分析当前文件并在大纲中列出问题。":
+    "Analyze the current file with a local language server and list problems in the outline.",
+  "问题": "Problems",
+  "诊断分析中…": "Analyzing diagnostics...",
+  "还有 {count} 个问题": "{count} more problem(s)",
+  "警告": "Warnings",
+  "提示": "Hints",
+  "信息": "Info",
 };
 
 export function hasEnglishTranslation(key: string): boolean {

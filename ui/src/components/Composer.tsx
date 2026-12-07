@@ -95,6 +95,7 @@ export interface ComposerProps {
   chips?: ReactNode;
   contentWidth?: number | null;
   commands?: SlashCommand[];
+  commandsDisabled?: boolean;
   lastMessage?: string | null;
   history?: string[];
   mode?: ComposerMode;
@@ -121,6 +122,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   chips,
   contentWidth,
   commands = [],
+  commandsDisabled = false,
   lastMessage,
   history = [],
   mode,
@@ -147,7 +149,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const attachmentEpoch = useRef(0);
   useImperativeHandle(ref, () => ({
     addAttachments(items) {
-      setAttachments((previous) => [...previous, ...items]);
+      setAttachments((previous) => {
+        const seen = new Set(previous.map((item) => item.name));
+        const additions = items.filter((item) => {
+          if (seen.has(item.name)) return false;
+          seen.add(item.name);
+          return true;
+        });
+        return [...previous, ...additions];
+      });
       setAttachmentError(null);
     },
   }), []);
@@ -178,6 +188,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         .slice(0, 8)
     : [];
   const showMenu = matches.length > 0;
+  const showCommandsDisabledHint = commandsDisabled && slash;
   const menusOpen = plusOpen || modeOpen || modelOpen;
 
   useEffect(() => {
@@ -533,6 +544,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           ref={menuRootRef}
           className="@container relative rounded-2xl border border-border bg-card shadow-sm transition-colors focus-within:border-primary/40"
         >
+          {showCommandsDisabledHint ? (
+            <p
+              role="status"
+              className="absolute bottom-full left-0 z-30 mb-2 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-muted-foreground shadow-lg"
+            >
+              {t("斜杠命令补全已关闭，可在 设置 → Agent 中开启。")}
+            </p>
+          ) : null}
+
           {showMenu ? (
             <ul
               role="listbox"

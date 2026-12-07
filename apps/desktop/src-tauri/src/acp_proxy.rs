@@ -1,9 +1,9 @@
+use serde_json::{json, Value};
 use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
 const MAX_CONNECTIONS: usize = 32;

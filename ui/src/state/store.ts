@@ -74,7 +74,11 @@ import type {
 } from "../schedules";
 import type { RecipeDefinition, RecipeEntry } from "../recipes";
 import type { ExtensionList, GooseExtension } from "../extensions";
-import type { SkillEntry, SkillInput } from "../skills";
+import {
+  filterUserInvocableCommands,
+  type SkillEntry,
+  type SkillInput,
+} from "../skills";
 import type { GooseApp } from "../apps";
 import type { SlashCommand } from "../slashCommands";
 import {
@@ -1777,10 +1781,17 @@ function createState(
         return [];
       }
       try {
-        return await conn.listSlashCommands(
+        const commands = await conn.listSlashCommands(
           get().workspace,
           get().currentId ?? undefined,
         );
+        if (!conn.listSkills) return commands;
+        try {
+          const skills = await conn.listSkills(get().workspace);
+          return filterUserInvocableCommands(commands, skills);
+        } catch {
+          return commands;
+        }
       } catch {
         return [];
       }

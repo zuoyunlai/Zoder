@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
@@ -6,6 +6,12 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { setFeatureEnabled } from "../features";
+import { fileDiagnostics } from "../lsp";
+import {
+  configurePlatformCapabilities,
+  resetPlatformCapabilities,
+} from "../platform/policy";
 import { fileOutline } from "../symbols";
 import { FileOutline } from "./FileOutline";
 
@@ -14,8 +20,27 @@ vi.mock("../symbols", async (importOriginal) => {
   return { ...actual, fileOutline: vi.fn() };
 });
 
+vi.mock("../lsp", () => ({ fileDiagnostics: vi.fn() }));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn().mockResolvedValue(() => {}),
+}));
+
 describe("FileOutline", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    resetPlatformCapabilities();
+  });
+
+  beforeEach(() => {
+    configurePlatformCapabilities({ workspaceFiles: true });
+    setFeatureEnabled("LspDiagnostics", false);
+    vi.mocked(fileDiagnostics).mockResolvedValue({
+      available: false,
+      server: null,
+      diagnostics: [],
+    });
+  });
 
   it("lists symbols and jumps to their lines", async () => {
     vi.mocked(fileOutline).mockResolvedValue([
@@ -150,5 +175,93 @@ describe("FileOutline", () => {
     );
 
     await waitFor(() => expect(container).toBeEmptyDOMElement());
+  });
+
+  it("queries the language server only when enabled", async () => {
+    vi.mocked(fileOutline).mockResolvedValue([
+      {
+        name: "greet",
+        kind: "function",
+        file: "src/main.rs",
+        line: 3,
+        signature: "fn greet()",
+      },
+    ]);
+
+    render(
+      <FileOutline
+        workspace="C:\\work"
+        path="src/main.rs"
+        onSelect={() => {}}
+      />,
+    );
+
+    expect(await screen.findByText("greet")).toBeInTheDocument();
+    expect(fileDiagnostics).not.toHaveBeenCalled();
+  });
+
+  it("lists diagnostics and jumps to their lines", async () => {
+    setFeatureEnabled("LspDiagnostics", true);
+    vi.mocked(fileOutline).mockResolvedValue([]);
+    vi.mocked(fileDiagnostics).mockResolvedValue({
+      available: true,
+      server: "rust-analyzer",
+      diagnostics: [
+        {
+          line: 4,
+          column: 9,
+          severity: "error",
+          message: "mismatched types",
+          source: "rustc",
+        },
+        {
+          line: 7,
+          column: 1,
+          severity: "warning",
+          message: "unused variable",
+        },
+      ],
+    });
+    const onSelect = vi.fn();
+    render(
+      <FileOutline
+        workspace="C:\\work"
+        path="src/main.rs"
+        onSelect={onSelect}
+      />,
+    );
+
+    expect(await screen.findByText("问题")).toBeInTheDocument();
+    expect(screen.getByText("mismatched types")).toBeInTheDocument();
+    expect(screen.getByText("unused variable")).toBeInTheDocument();
+    expect(screen.getByText("rust-analyzer")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("mismatched types"));
+    expect(onSelect).toHaveBeenCalledWith(4);
+  });
+
+  it("hides problems when no language server is available", async () => {
+    setFeatureEnabled("LspDiagnostics", true);
+    vi.mocked(fileOutline).mockResolvedValue([
+      {
+        name: "greet",
+        kind: "function",
+        file: "src/main.rs",
+        line: 3,
+        signature: "fn greet()",
+      },
+    ]);
+
+    render(
+      <FileOutline
+        workspace="C:\\work"
+        path="src/main.rs"
+        onSelect={() => {}}
+      />,
+    );
+
+    expect(await screen.findByText("greet")).toBeInTheDocument();
+    await waitFor(() => expect(fileDiagnostics).toHaveBeenCalled());
+    expect(screen.queryByText("问题")).not.toBeInTheDocument();
   });
 });
