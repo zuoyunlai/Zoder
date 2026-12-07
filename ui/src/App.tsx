@@ -225,6 +225,9 @@ export default function App() {
   const markAllAttentionRead = useAppStore(
     (state) => state.markAllAttentionRead,
   );
+  const clearReadAttention = useAppStore(
+    (state) => state.clearReadAttention,
+  );
   const dismissAttention = useAppStore((state) => state.dismissAttention);
   const attentionBySession = useMemo(
     () => attentionKindsBySession(attention),
@@ -1189,6 +1192,7 @@ export default function App() {
               items={attention}
               onActivate={(id) => void activateAttention(id)}
               onMarkAllRead={markAllAttentionRead}
+              onClearRead={clearReadAttention}
               onDismiss={dismissAttention}
             />
             {currentSession ? (

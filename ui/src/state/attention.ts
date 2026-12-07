@@ -88,6 +88,12 @@ export function removeAttentionItem(
   return items.filter((item) => item.id !== id);
 }
 
+export function removeReadAttentionItems(
+  items: AttentionItem[],
+): AttentionItem[] {
+  return items.filter((item) => !item.read);
+}
+
 export function removeAttentionForSession(
   items: AttentionItem[],
   sessionId: string,

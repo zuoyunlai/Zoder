@@ -1124,6 +1124,37 @@ describe("app store sessions", () => {
     await pending;
   });
 
+  it("clears read attention and keeps pending permissions", async () => {
+    localStorage.clear();
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s1");
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: "run-2" } },
+    } as never);
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: null } },
+    } as never);
+    await store.getState().openSession("s2");
+    const pending = connection.requestPermission({
+      sessionId: "s2",
+      toolCall: { toolCallId: "t1", title: "写文件" },
+      options: [{ optionId: "allow", name: "允许", kind: "allow_once" }],
+    });
+    expect(store.getState().attention).toHaveLength(2);
+
+    store.getState().clearReadAttention();
+
+    expect(store.getState().attention).toEqual([
+      expect.objectContaining({ kind: "permission" }),
+    ]);
+    store.getState().rejectPermission();
+    await pending;
+  });
+
   it("shows permission requests for the visible session", async () => {
     const connection = new FakeConnection();
     const store = makeStore(connection);

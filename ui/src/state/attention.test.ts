@@ -10,6 +10,7 @@ import {
   pruneAttentionItems,
   removeAttentionForSession,
   removeAttentionItem,
+  removeReadAttentionItems,
   saveAttentionItems,
   unreadAttentionCount,
   type AttentionItem,
@@ -105,6 +106,17 @@ describe("attention items", () => {
     const two = item({ id: "a2", sessionId: "s2" });
 
     expect(removeAttentionItem([one, two], "a1")).toEqual([two]);
+  });
+
+  it("removes read items and keeps unread permissions", () => {
+    const read = item({ id: "r1", read: true });
+    const unread = item({ id: "u1" });
+    const permission = item({ id: "p1", kind: "permission" });
+
+    expect(removeReadAttentionItems([read, unread, permission])).toEqual([
+      unread,
+      permission,
+    ]);
   });
 
   it("removes only the requested kind for a session", () => {

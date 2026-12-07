@@ -131,6 +131,39 @@ describe("AttentionCenter", () => {
     expect(screen.getByRole("button", { name: "全部已读" })).toBeDisabled();
   });
 
+  it("clears read items", () => {
+    const onClearRead = vi.fn();
+    render(
+      <AttentionCenter
+        items={[item({ id: "d1", read: true }), item({ id: "d2" })]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+        onClearRead={onClearRead}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: "清除已读" }));
+
+    expect(onClearRead).toHaveBeenCalled();
+  });
+
+  it("disables clear read when nothing is read", () => {
+    render(
+      <AttentionCenter
+        items={[item({ id: "d1" })]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+
+    expect(screen.getByRole("button", { name: "清除已读" })).toBeDisabled();
+  });
+
   it("dismisses an item without activating it", () => {
     const onActivate = vi.fn();
     const onDismiss = vi.fn();

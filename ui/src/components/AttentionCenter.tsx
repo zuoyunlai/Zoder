@@ -52,6 +52,7 @@ export interface AttentionCenterProps {
   items: AttentionItem[];
   onActivate: (id: string) => void;
   onMarkAllRead: () => void;
+  onClearRead?: () => void;
   onDismiss: (id: string) => void;
 }
 
@@ -59,12 +60,14 @@ export function AttentionCenter({
   items,
   onActivate,
   onMarkAllRead,
+  onClearRead = () => {},
   onDismiss,
 }: AttentionCenterProps) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const unread = items.filter((item) => !item.read).length;
+  const hasRead = items.some((item) => item.read);
   const canMarkAllRead = items.some(
     (item) => !item.read && item.kind !== "permission",
   );
@@ -128,14 +131,24 @@ export function AttentionCenter({
         >
           <div className="flex items-center justify-between border-b border-border px-3 py-2">
             <span className="text-sm font-medium">{t("通知")}</span>
-            <button
-              type="button"
-              onClick={onMarkAllRead}
-              disabled={!canMarkAllRead}
-              className="text-xs text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-50"
-            >
-              {t("全部已读")}
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={onClearRead}
+                disabled={!hasRead}
+                className="text-xs text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-50"
+              >
+                {t("清除已读")}
+              </button>
+              <button
+                type="button"
+                onClick={onMarkAllRead}
+                disabled={!canMarkAllRead}
+                className="text-xs text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-50"
+              >
+                {t("全部已读")}
+              </button>
+            </div>
           </div>
 
           {ordered.length === 0 ? (

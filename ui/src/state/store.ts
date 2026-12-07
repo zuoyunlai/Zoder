@@ -27,6 +27,7 @@ import {
   markAttentionRead as markAttentionItemRead,
   removeAttentionForSession,
   removeAttentionItem,
+  removeReadAttentionItems,
   saveAttentionItems,
   type AttentionItem,
 } from "./attention";
@@ -140,6 +141,7 @@ export interface AppState {
   rejectPermission(): void;
   markAttentionRead(id: string): void;
   markAllAttentionRead(): void;
+  clearReadAttention(): void;
   dismissAttention(id: string): void;
   activateAttention(id: string): Promise<void>;
   setProvider(providerId: string): Promise<void>;
@@ -1892,6 +1894,11 @@ function createState(
 
     markAllAttentionRead() {
       attentionItems = markAllAttentionItemsRead(attentionItems);
+      publishAttention();
+    },
+
+    clearReadAttention() {
+      attentionItems = removeReadAttentionItems(attentionItems);
       publishAttention();
     },
 
