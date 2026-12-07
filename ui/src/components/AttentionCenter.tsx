@@ -52,6 +52,9 @@ export function AttentionCenter({
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const unread = items.filter((item) => !item.read).length;
+  const canMarkAllRead = items.some(
+    (item) => !item.read && item.kind !== "permission",
+  );
   const ordered = useMemo(
     () => [...items].sort((left, right) => right.createdAt - left.createdAt),
     [items],
@@ -106,7 +109,8 @@ export function AttentionCenter({
             <button
               type="button"
               onClick={onMarkAllRead}
-              className="text-xs text-muted-foreground hover:text-foreground"
+              disabled={!canMarkAllRead}
+              className="text-xs text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-50"
             >
               {t("全部已读")}
             </button>

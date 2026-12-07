@@ -31,3 +31,19 @@ test("keeps a background permission pending and activates it from the inbox", as
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(bell.getByText("1")).toBeHidden();
 });
+
+test("does not restore a pending permission after reload", async ({ page }) => {
+  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByPlaceholder("发送消息，/ 调用指令").fill("background");
+  await page.keyboard.press("Enter");
+
+  const bell = page.getByRole("button", { name: "通知" });
+  await expect(bell.getByText("1")).toBeVisible();
+
+  await page.reload();
+
+  await expect(page.getByRole("button", { name: "通知" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "通知" }).getByText("1"),
+  ).toHaveCount(0);
+});

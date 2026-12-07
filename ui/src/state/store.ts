@@ -544,7 +544,7 @@ function createState(
     set({
       permission: first
         ? {
-            title: first.request.toolCall?.title ?? "工具调用",
+            title: first.request.toolCall?.title ?? "",
             options: first.request.options,
             kind: first.request.toolCall?.kind ?? undefined,
             details: formatDetails(first.request.toolCall?.rawInput),

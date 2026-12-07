@@ -69,7 +69,7 @@ describe("AttentionCenter", () => {
     const onMarkAllRead = vi.fn();
     render(
       <AttentionCenter
-        items={[item({ id: "p1", kind: "permission", title: "写文件" })]}
+        items={[item({ id: "d1", title: "会话已完成" })]}
         onActivate={() => {}}
         onMarkAllRead={onMarkAllRead}
         onDismiss={() => {}}
@@ -80,6 +80,21 @@ describe("AttentionCenter", () => {
     fireEvent.click(screen.getByRole("button", { name: "全部已读" }));
 
     expect(onMarkAllRead).toHaveBeenCalled();
+  });
+
+  it("disables mark all read when only permissions are unread", () => {
+    render(
+      <AttentionCenter
+        items={[item({ id: "p1", kind: "permission", title: "写文件" })]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+
+    expect(screen.getByRole("button", { name: "全部已读" })).toBeDisabled();
   });
 
   it("dismisses an item without activating it", () => {
