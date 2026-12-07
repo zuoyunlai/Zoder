@@ -5,22 +5,28 @@ import {
   setSlashCommandsEnabled,
   useSlashCommandsEnabled,
 } from "../../preferences";
+import engineSchema from "../../settings/engine.json";
 
-interface EngineSettings {
-  maxTurns: string;
-  autoCompactThreshold: string;
-  autoCompactTokenLimit: string;
-  contextLimit: string;
-  autoEffortEnabled: string;
-  toolPairSummarization: string;
-  toolCallCutoff: string;
-  retryTimeout: string;
-  failureTimeout: string;
-  stopHookBlockCap: string;
-  typesafeBaseUrl: string;
-  typesafeModel: string;
-  typesafeApiStyle: string;
+interface EngineSettingDef {
+  key: string;
+  field: string;
+  type: "int" | "number" | "bool" | "enum" | "url" | "string";
+  label: string;
+  desc?: string;
+  placeholder?: string;
+  placeholderByStyle?: Record<string, string>;
+  group: "context" | "tools" | "timeouts" | "typesafe";
+  role?: "auto-effort" | "tool-pair";
+  dependsOn?: string;
+  clearWhenDisabled?: boolean;
+  format?: "percent";
+  values?: string[];
+  valueLabels?: Record<string, string>;
+  default?: string;
 }
+
+const SETTINGS = engineSchema.settings as EngineSettingDef[];
+const BY_KEY = new Map(SETTINGS.map((def) => [def.key, def]));
 
 function toPercent(value: string): string {
   const number = Number(value);
@@ -28,25 +34,15 @@ function toPercent(value: string): string {
   return String(Math.round(number * 100));
 }
 
-function isOn(value: string): boolean {
-  return value === "true" || value === "1";
+function fromPercent(value: string): string {
+  if (!value.trim()) return "";
+  const number = Number(value);
+  return Number.isFinite(number) ? String(number / 100) : "";
 }
 
-const SETTING_KEYS = [
-  "GOOSE_MAX_TURNS",
-  "GOOSE_AUTO_COMPACT_THRESHOLD",
-  "GOOSE_AUTO_COMPACT_TOKEN_LIMIT",
-  "GOOSE_CONTEXT_LIMIT",
-  "GOOSE_AUTO_EFFORT_ENABLED",
-  "GOOSE_TOOL_PAIR_SUMMARIZATION",
-  "GOOSE_TOOL_CALL_CUTOFF",
-  "GOOSE_RECIPE_RETRY_TIMEOUT_SECONDS",
-  "GOOSE_RECIPE_ON_FAILURE_TIMEOUT_SECONDS",
-  "GOOSE_STOP_HOOK_BLOCK_CAP",
-  "TYPESAFE_BASE_URL",
-  "TYPESAFE_MODEL",
-  "TYPESAFE_API_STYLE",
-] as const;
+function isOn(value: string | undefined): boolean {
+  return value === "true" || value === "1";
+}
 
 export function AgentSettings() {
   const t = useT();
@@ -55,45 +51,25 @@ export function AgentSettings() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [maxTurns, setMaxTurns] = useState("");
-  const [threshold, setThreshold] = useState("");
-  const [tokenLimit, setTokenLimit] = useState("");
-  const [contextLimit, setContextLimit] = useState("");
-  const [autoEffort, setAutoEffort] = useState(false);
+  const [values, setValues] = useState<Record<string, string>>({});
   const [typesafeKey, setTypesafeKey] = useState("");
   const [hasTypesafeKey, setHasTypesafeKey] = useState(false);
-  const [toolPair, setToolPair] = useState(false);
-  const [toolCutoff, setToolCutoff] = useState("");
-  const [retryTimeout, setRetryTimeout] = useState("");
-  const [failureTimeout, setFailureTimeout] = useState("");
-  const [stopCap, setStopCap] = useState("");
-  const [typesafeBaseUrl, setTypesafeBaseUrl] = useState("");
-  const [typesafeModel, setTypesafeModel] = useState("");
-  const [typesafeApiStyle, setTypesafeApiStyle] = useState("typesafe");
 
   useEffect(() => {
     let cancelled = false;
     void Promise.all([
-      invoke<EngineSettings>("read_engine_settings"),
+      invoke<Record<string, string>>("read_engine_settings"),
       invoke<boolean>("has_typesafe_key").catch(() => false),
     ])
       .then(([settings, hasKey]) => {
         if (cancelled) return;
-        setMaxTurns(settings?.maxTurns ?? "");
-        setThreshold(toPercent(settings?.autoCompactThreshold ?? ""));
-        setTokenLimit(settings?.autoCompactTokenLimit ?? "");
-        setContextLimit(settings?.contextLimit ?? "");
-        setAutoEffort(isOn(settings?.autoEffortEnabled ?? ""));
-        setToolPair(isOn(settings?.toolPairSummarization ?? ""));
-        setToolCutoff(settings?.toolCallCutoff ?? "");
-        setRetryTimeout(settings?.retryTimeout ?? "");
-        setFailureTimeout(settings?.failureTimeout ?? "");
-        setStopCap(settings?.stopHookBlockCap ?? "");
-        setTypesafeBaseUrl(settings?.typesafeBaseUrl ?? "");
-        setTypesafeModel(settings?.typesafeModel ?? "");
-        setTypesafeApiStyle(
-          settings?.typesafeApiStyle === "openai" ? "openai" : "typesafe",
-        );
+        const next: Record<string, string> = {};
+        for (const def of SETTINGS) {
+          const stored = settings?.[def.field] ?? "";
+          next[def.field] =
+            def.format === "percent" ? toPercent(stored) : stored;
+        }
+        setValues(next);
         setHasTypesafeKey(Boolean(hasKey));
       })
       .catch((loadError) => {
@@ -110,6 +86,39 @@ export function AgentSettings() {
       cancelled = true;
     };
   }, []);
+
+  function raw(def: EngineSettingDef): string {
+    return values[def.field] ?? "";
+  }
+
+  function shown(def: EngineSettingDef): string {
+    return raw(def) || def.default || "";
+  }
+
+  function isEnabled(def: EngineSettingDef): boolean {
+    if (!def.dependsOn) return true;
+    const dependency = BY_KEY.get(def.dependsOn);
+    return dependency ? isOn(raw(dependency)) : true;
+  }
+
+  function setValue(field: string, value: string) {
+    setValues((previous) => ({ ...previous, [field]: value }));
+  }
+
+  function saveValue(def: EngineSettingDef): string {
+    if (def.clearWhenDisabled && !isEnabled(def)) return "";
+    const value = raw(def);
+    switch (def.type) {
+      case "bool":
+        return isOn(value) ? "true" : "false";
+      case "enum":
+        return value || def.default || "";
+      case "number":
+        return def.format === "percent" ? fromPercent(value) : value.trim();
+      default:
+        return value.trim();
+    }
+  }
 
   async function saveKey() {
     setError(null);
@@ -140,101 +149,34 @@ export function AgentSettings() {
     }
   }
 
-  async function saveEndpoint() {
+  async function saveFields(defs: EngineSettingDef[]) {
     setError(null);
     setMessage(null);
     try {
-      await Promise.all([
-        invoke("save_engine_setting", {
-          key: "TYPESAFE_BASE_URL",
-          value: typesafeBaseUrl.trim(),
-        }),
-        invoke("save_engine_setting", {
-          key: "TYPESAFE_MODEL",
-          value: typesafeModel.trim(),
-        }),
-        invoke("save_engine_setting", {
-          key: "TYPESAFE_API_STYLE",
-          value: typesafeApiStyle,
-        }),
-      ]);
-      setMessage(t("已保存，重启应用后生效"));
-    } catch (endpointError) {
-      setError(
-        endpointError instanceof Error
-          ? endpointError.message
-          : String(endpointError),
+      await Promise.all(
+        defs.map((def) =>
+          invoke("save_engine_setting", {
+            key: def.key,
+            value: saveValue(def),
+          }),
+        ),
       );
-    }
-  }
-
-  async function save() {
-    setSaving(true);
-    setError(null);
-    setMessage(null);
-    try {
-      const percent = threshold.trim()
-        ? String(Number(threshold) / 100)
-        : "";
-      await Promise.all([
-        invoke("save_engine_setting", {
-          key: "GOOSE_MAX_TURNS",
-          value: maxTurns.trim(),
-        }),
-        invoke("save_engine_setting", {
-          key: "GOOSE_AUTO_COMPACT_THRESHOLD",
-          value: percent,
-        }),
-        invoke("save_engine_setting", {
-          key: "GOOSE_AUTO_COMPACT_TOKEN_LIMIT",
-          value: tokenLimit.trim(),
-        }),
-        invoke("save_engine_setting", {
-          key: "GOOSE_CONTEXT_LIMIT",
-          value: contextLimit.trim(),
-        }),
-        invoke("save_engine_setting", {
-          key: "GOOSE_AUTO_EFFORT_ENABLED",
-          value: autoEffort ? "true" : "false",
-        }),
-        invoke("save_engine_setting", {
-          key: "GOOSE_TOOL_PAIR_SUMMARIZATION",
-          value: toolPair ? "true" : "false",
-        }),
-        invoke("save_engine_setting", {
-          key: "GOOSE_TOOL_CALL_CUTOFF",
-          value: toolPair ? toolCutoff.trim() : "",
-        }),
-        invoke("save_engine_setting", {
-          key: "GOOSE_RECIPE_RETRY_TIMEOUT_SECONDS",
-          value: retryTimeout.trim(),
-        }),
-        invoke("save_engine_setting", {
-          key: "GOOSE_RECIPE_ON_FAILURE_TIMEOUT_SECONDS",
-          value: failureTimeout.trim(),
-        }),
-        invoke("save_engine_setting", {
-          key: "GOOSE_STOP_HOOK_BLOCK_CAP",
-          value: stopCap.trim(),
-        }),
-        invoke("save_engine_setting", {
-          key: "TYPESAFE_BASE_URL",
-          value: typesafeBaseUrl.trim(),
-        }),
-        invoke("save_engine_setting", {
-          key: "TYPESAFE_MODEL",
-          value: typesafeModel.trim(),
-        }),
-        invoke("save_engine_setting", {
-          key: "TYPESAFE_API_STYLE",
-          value: typesafeApiStyle,
-        }),
-      ]);
       setMessage(t("已保存，重启应用后生效"));
     } catch (saveError) {
       setError(
         saveError instanceof Error ? saveError.message : String(saveError),
       );
+    }
+  }
+
+  async function saveEndpoint() {
+    await saveFields(SETTINGS.filter((def) => def.group === "typesafe"));
+  }
+
+  async function save() {
+    setSaving(true);
+    try {
+      await saveFields(SETTINGS);
     } finally {
       setSaving(false);
     }
@@ -247,23 +189,12 @@ export function AgentSettings() {
     setMessage(null);
     try {
       await Promise.all(
-        SETTING_KEYS.map((key) =>
-          invoke("save_engine_setting", { key, value: "" }),
+        SETTINGS.map((def) =>
+          invoke("save_engine_setting", { key: def.key, value: "" }),
         ),
       );
-      setMaxTurns("");
-      setThreshold("");
-      setTokenLimit("");
-      setContextLimit("");
-      setAutoEffort(false);
-      setToolPair(false);
-      setToolCutoff("");
-      setRetryTimeout("");
-      setFailureTimeout("");
-      setStopCap("");
-      setTypesafeBaseUrl("");
-      setTypesafeModel("");
-      setTypesafeApiStyle("typesafe");
+      setValues({});
+      setTypesafeKey("");
       setMessage(t("已恢复默认设置，重启应用后生效"));
     } catch (resetError) {
       setError(
@@ -276,6 +207,53 @@ export function AgentSettings() {
 
   if (loading) {
     return <p className="text-xs text-muted-foreground">{t("加载中…")}</p>;
+  }
+
+  const autoEffort = SETTINGS.find((def) => def.role === "auto-effort");
+  const toolPair = SETTINGS.find((def) => def.role === "tool-pair");
+  const contextDefs = SETTINGS.filter(
+    (def) => def.group === "context" && !def.role,
+  );
+  const timeoutDefs = SETTINGS.filter((def) => def.group === "timeouts");
+  const typesafeDefs = SETTINGS.filter((def) => def.group === "typesafe");
+  const styleDef = typesafeDefs.find((def) => def.type === "enum");
+  const style = styleDef ? shown(styleDef) : "";
+  const toolDependents = SETTINGS.filter(
+    (def) => def.group === "tools" && def.role !== "tool-pair",
+  );
+
+  function renderInput(def: EngineSettingDef) {
+    if (def.type === "enum") {
+      return (
+        <select
+          value={shown(def)}
+          onChange={(event) => setValue(def.field, event.target.value)}
+          className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+        >
+          {(def.values ?? []).map((value) => (
+            <option key={value} value={value}>
+              {t(def.valueLabels?.[value] ?? value)}
+            </option>
+          ))}
+        </select>
+      );
+    }
+    const placeholder =
+      def.placeholderByStyle?.[style] ?? def.placeholder ?? "";
+    return (
+      <input
+        type={def.type === "url" ? "url" : "text"}
+        value={raw(def)}
+        onChange={(event) => setValue(def.field, event.target.value)}
+        inputMode={
+          def.type === "int" || def.type === "number"
+            ? "numeric"
+            : undefined
+        }
+        placeholder={placeholder ? t(placeholder) : ""}
+        className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm disabled:opacity-50"
+      />
+    );
   }
 
   return (
@@ -297,213 +275,142 @@ export function AgentSettings() {
           />
         </label>
 
-        <div className="mt-3 border-t border-border pt-3">
-          <label className="flex items-center justify-between gap-3 text-sm">
-            <span>{t("自动思考强度")}</span>
-            <input
-              type="checkbox"
-              checked={autoEffort}
-              onChange={(event) => setAutoEffort(event.target.checked)}
-              className="h-4 w-4 accent-primary"
-            />
-          </label>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {t("为每个请求自动选择思考强度，需要 TypeSafe API 密钥。")}
-          </p>
-          {autoEffort ? (
-            <div className="mt-2 space-y-2">
-              <label className="block text-xs">
-                <span>{t("接口类型")}</span>
-                <select
-                  value={typesafeApiStyle}
-                  onChange={(event) =>
-                    setTypesafeApiStyle(event.target.value)
-                  }
-                  className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
-                >
-                  <option value="typesafe">TypeSafe</option>
-                  <option value="openai">{t("OpenAI 兼容")}</option>
-                </select>
-              </label>
-              <label className="block text-xs">
-                <span>{t("Base URL")}</span>
-                <input
-                  type="url"
-                  value={typesafeBaseUrl}
-                  onChange={(event) => setTypesafeBaseUrl(event.target.value)}
-                  placeholder={
-                    typesafeApiStyle === "openai"
-                      ? "https://maas-api.antdigital.com/v1/chat/completions"
-                      : "https://api.typesafe.ai"
-                  }
-                  className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
-                />
-              </label>
-              <label className="block text-xs">
-                <span>{t("决策模型")}</span>
-                <input
-                  type="text"
-                  value={typesafeModel}
-                  onChange={(event) => setTypesafeModel(event.target.value)}
-                  placeholder={
-                    typesafeApiStyle === "openai" ? t("中转提供的模型名") : "jev-latest"
-                  }
-                  className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
-                />
-              </label>
-              <p className="text-[11px] text-muted-foreground">
-                {t(
-                  "OpenAI 兼容模式会请求 /v1/chat/completions，适用于国内中转。",
-                )}
+        {autoEffort ? (
+          <div className="mt-3 border-t border-border pt-3">
+            <label className="flex items-center justify-between gap-3 text-sm">
+              <span>{t(autoEffort.label)}</span>
+              <input
+                type="checkbox"
+                checked={isOn(raw(autoEffort))}
+                onChange={(event) =>
+                  setValue(
+                    autoEffort.field,
+                    event.target.checked ? "true" : "false",
+                  )
+                }
+                className="h-4 w-4 accent-primary"
+              />
+            </label>
+            {autoEffort.desc ? (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {t(autoEffort.desc)}
               </p>
-              <button
-                type="button"
-                onClick={() => void saveEndpoint()}
-                className="rounded-md border border-border px-3 py-1 text-xs"
-              >
-                {t("保存端点")}
-              </button>
-              <label className="block text-xs">
-                <span>{t("TypeSafe API 密钥")}</span>
-                <input
-                  type="password"
-                  value={typesafeKey}
-                  onChange={(event) => setTypesafeKey(event.target.value)}
-                  placeholder={
-                    hasTypesafeKey
-                      ? t("已保存，输入新值可替换")
-                      : t("输入 API 密钥")
-                  }
-                  className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
-                />
-              </label>
-              <div className="flex items-center gap-2">
+            ) : null}
+            {isOn(raw(autoEffort)) ? (
+              <div className="mt-2 space-y-2">
+                {typesafeDefs.map((def) => (
+                  <label key={def.key} className="block text-xs">
+                    <span>{t(def.label)}</span>
+                    {renderInput(def)}
+                  </label>
+                ))}
+                <p className="text-[11px] text-muted-foreground">
+                  {t(
+                    "OpenAI 兼容模式会请求 /v1/chat/completions，适用于国内中转。",
+                  )}
+                </p>
                 <button
                   type="button"
-                  onClick={() => void saveKey()}
+                  onClick={() => void saveEndpoint()}
                   className="rounded-md border border-border px-3 py-1 text-xs"
                 >
-                  {t("保存密钥")}
+                  {t("保存端点")}
                 </button>
-                {hasTypesafeKey ? (
+                <label className="block text-xs">
+                  <span>{t("TypeSafe API 密钥")}</span>
+                  <input
+                    type="password"
+                    value={typesafeKey}
+                    onChange={(event) => setTypesafeKey(event.target.value)}
+                    placeholder={
+                      hasTypesafeKey
+                        ? t("已保存，输入新值可替换")
+                        : t("输入 API 密钥")
+                    }
+                    className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+                  />
+                </label>
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => void clearKey()}
+                    onClick={() => void saveKey()}
                     className="rounded-md border border-border px-3 py-1 text-xs"
                   >
-                    {t("清除密钥")}
+                    {t("保存密钥")}
                   </button>
-                ) : null}
-                {hasTypesafeKey ? (
-                  <span className="text-[11px] text-muted-foreground">
-                    {t("已保存密钥")}
-                  </span>
-                ) : null}
+                  {hasTypesafeKey ? (
+                    <button
+                      type="button"
+                      onClick={() => void clearKey()}
+                      className="rounded-md border border-border px-3 py-1 text-xs"
+                    >
+                      {t("清除密钥")}
+                    </button>
+                  ) : null}
+                  {hasTypesafeKey ? (
+                    <span className="text-[11px] text-muted-foreground">
+                      {t("已保存密钥")}
+                    </span>
+                  ) : null}
+                </div>
               </div>
-            </div>
-          ) : null}
-        </div>
+            ) : null}
+          </div>
+        ) : null}
 
         <div className="mt-3 grid gap-3 border-t border-border pt-3 sm:grid-cols-2">
-          <label className="block text-sm">
-            <span>{t("最大轮次")}</span>
-            <input
-              value={maxTurns}
-              onChange={(event) => setMaxTurns(event.target.value)}
-              inputMode="numeric"
-              placeholder="1000"
-              className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
-            />
-          </label>
-          <label className="block text-sm">
-            <span>{t("上下文窗口上限（Token）")}</span>
-            <input
-              value={contextLimit}
-              onChange={(event) => setContextLimit(event.target.value)}
-              inputMode="numeric"
-              placeholder={t("自动")}
-              className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
-            />
-          </label>
-          <label className="block text-sm">
-            <span>{t("上下文压缩阈值 %")}</span>
-            <input
-              value={threshold}
-              onChange={(event) => setThreshold(event.target.value)}
-              inputMode="numeric"
-              placeholder="80"
-              className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
-            />
-          </label>
-          <label className="block text-sm">
-            <span>{t("压缩词元上限")}</span>
-            <input
-              value={tokenLimit}
-              onChange={(event) => setTokenLimit(event.target.value)}
-              inputMode="numeric"
-              placeholder="225000"
-              className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
-            />
-          </label>
+          {contextDefs.map((def) => (
+            <label key={def.key} className="block text-sm">
+              <span>{t(def.label)}</span>
+              {renderInput(def)}
+            </label>
+          ))}
         </div>
 
-        <div className="mt-3 border-t border-border pt-3">
-          <label className="flex items-center justify-between gap-3 text-sm">
-            <span>{t("工具对压缩")}</span>
-            <input
-              type="checkbox"
-              checked={toolPair}
-              onChange={(event) => setToolPair(event.target.checked)}
-              className="h-4 w-4 accent-primary"
-            />
-          </label>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {t("汇总较早的工具请求和响应以节省上下文。")}
-          </p>
-          <label className="mt-2 block text-sm">
-            <span>{t("截断值")}</span>
-            <input
-              value={toolCutoff}
-              onChange={(event) => setToolCutoff(event.target.value)}
-              disabled={!toolPair}
-              inputMode="numeric"
-              placeholder={t("自动")}
-              className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm disabled:opacity-50"
-            />
-          </label>
-        </div>
+        {toolPair ? (
+          <div className="mt-3 border-t border-border pt-3">
+            <label className="flex items-center justify-between gap-3 text-sm">
+              <span>{t(toolPair.label)}</span>
+              <input
+                type="checkbox"
+                checked={isOn(raw(toolPair))}
+                onChange={(event) =>
+                  setValue(
+                    toolPair.field,
+                    event.target.checked ? "true" : "false",
+                  )
+                }
+                className="h-4 w-4 accent-primary"
+              />
+            </label>
+            {toolPair.desc ? (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {t(toolPair.desc)}
+              </p>
+            ) : null}
+            {toolDependents.map((def) => (
+              <label key={def.key} className="mt-2 block text-sm">
+                <span>{t(def.label)}</span>
+                <input
+                  value={raw(def)}
+                  onChange={(event) => setValue(def.field, event.target.value)}
+                  disabled={!isEnabled(def)}
+                  inputMode="numeric"
+                  placeholder={def.placeholder ? t(def.placeholder) : ""}
+                  className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm disabled:opacity-50"
+                />
+              </label>
+            ))}
+          </div>
+        ) : null}
 
         <div className="mt-3 grid gap-3 border-t border-border pt-3 sm:grid-cols-2">
-          <label className="block text-sm">
-            <span>{t("重试超时")}</span>
-            <input
-              value={retryTimeout}
-              onChange={(event) => setRetryTimeout(event.target.value)}
-              inputMode="numeric"
-              placeholder="300"
-              className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
-            />
-          </label>
-          <label className="block text-sm">
-            <span>{t("失败超时")}</span>
-            <input
-              value={failureTimeout}
-              onChange={(event) => setFailureTimeout(event.target.value)}
-              inputMode="numeric"
-              placeholder="600"
-              className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
-            />
-          </label>
-          <label className="block text-sm">
-            <span>{t("停止钩子阻止上限")}</span>
-            <input
-              value={stopCap}
-              onChange={(event) => setStopCap(event.target.value)}
-              inputMode="numeric"
-              placeholder="8"
-              className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
-            />
-          </label>
+          {timeoutDefs.map((def) => (
+            <label key={def.key} className="block text-sm">
+              <span>{t(def.label)}</span>
+              {renderInput(def)}
+            </label>
+          ))}
         </div>
 
         <div className="mt-3 flex justify-end">

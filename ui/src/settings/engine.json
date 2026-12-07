@@ -1,0 +1,156 @@
+{
+  "version": 1,
+  "settings": [
+    {
+      "key": "GOOSE_MAX_TURNS",
+      "field": "maxTurns",
+      "type": "int",
+      "min": 1,
+      "default": "",
+      "label": "最大轮次",
+      "placeholder": "1000",
+      "group": "context",
+      "introduced": "0.1.0"
+    },
+    {
+      "key": "GOOSE_CONTEXT_LIMIT",
+      "field": "contextLimit",
+      "type": "int",
+      "default": "",
+      "label": "上下文窗口上限（Token）",
+      "placeholder": "自动",
+      "group": "context",
+      "introduced": "0.1.0"
+    },
+    {
+      "key": "GOOSE_AUTO_COMPACT_THRESHOLD",
+      "field": "autoCompactThreshold",
+      "type": "number",
+      "minExclusive": 0,
+      "max": 1,
+      "format": "percent",
+      "default": "",
+      "label": "上下文压缩阈值 %",
+      "placeholder": "80",
+      "group": "context",
+      "introduced": "0.1.0"
+    },
+    {
+      "key": "GOOSE_AUTO_COMPACT_TOKEN_LIMIT",
+      "field": "autoCompactTokenLimit",
+      "type": "int",
+      "default": "",
+      "label": "压缩词元上限",
+      "placeholder": "225000",
+      "group": "context",
+      "introduced": "0.1.0"
+    },
+    {
+      "key": "GOOSE_AUTO_EFFORT_ENABLED",
+      "field": "autoEffortEnabled",
+      "type": "bool",
+      "default": "",
+      "label": "自动思考强度",
+      "desc": "为每个请求自动选择思考强度，需要 TypeSafe API 密钥。",
+      "group": "context",
+      "role": "auto-effort",
+      "introduced": "0.1.0"
+    },
+    {
+      "key": "GOOSE_TOOL_PAIR_SUMMARIZATION",
+      "field": "toolPairSummarization",
+      "type": "bool",
+      "default": "",
+      "label": "工具对压缩",
+      "desc": "汇总较早的工具请求和响应以节省上下文。",
+      "group": "tools",
+      "role": "tool-pair",
+      "introduced": "0.1.0"
+    },
+    {
+      "key": "GOOSE_TOOL_CALL_CUTOFF",
+      "field": "toolCallCutoff",
+      "type": "int",
+      "default": "",
+      "label": "截断值",
+      "placeholder": "自动",
+      "group": "tools",
+      "dependsOn": "GOOSE_TOOL_PAIR_SUMMARIZATION",
+      "clearWhenDisabled": true,
+      "introduced": "0.1.0"
+    },
+    {
+      "key": "GOOSE_RECIPE_RETRY_TIMEOUT_SECONDS",
+      "field": "retryTimeout",
+      "type": "int",
+      "default": "",
+      "label": "重试超时",
+      "placeholder": "300",
+      "group": "timeouts",
+      "introduced": "0.1.0"
+    },
+    {
+      "key": "GOOSE_RECIPE_ON_FAILURE_TIMEOUT_SECONDS",
+      "field": "failureTimeout",
+      "type": "int",
+      "default": "",
+      "label": "失败超时",
+      "placeholder": "600",
+      "group": "timeouts",
+      "introduced": "0.1.0"
+    },
+    {
+      "key": "GOOSE_STOP_HOOK_BLOCK_CAP",
+      "field": "stopHookBlockCap",
+      "type": "int",
+      "default": "",
+      "label": "停止钩子阻止上限",
+      "placeholder": "8",
+      "group": "timeouts",
+      "introduced": "0.1.0"
+    },
+    {
+      "key": "TYPESAFE_API_STYLE",
+      "field": "typesafeApiStyle",
+      "type": "enum",
+      "values": ["typesafe", "openai"],
+      "valueLabels": {
+        "typesafe": "TypeSafe",
+        "openai": "OpenAI 兼容"
+      },
+      "default": "typesafe",
+      "label": "接口类型",
+      "group": "typesafe",
+      "dependsOn": "GOOSE_AUTO_EFFORT_ENABLED",
+      "introduced": "0.1.1"
+    },
+    {
+      "key": "TYPESAFE_BASE_URL",
+      "field": "typesafeBaseUrl",
+      "type": "url",
+      "default": "",
+      "label": "Base URL",
+      "group": "typesafe",
+      "dependsOn": "GOOSE_AUTO_EFFORT_ENABLED",
+      "placeholderByStyle": {
+        "typesafe": "https://api.typesafe.ai",
+        "openai": "https://maas-api.antdigital.com/v1/chat/completions"
+      },
+      "introduced": "0.1.1"
+    },
+    {
+      "key": "TYPESAFE_MODEL",
+      "field": "typesafeModel",
+      "type": "string",
+      "default": "",
+      "label": "决策模型",
+      "group": "typesafe",
+      "dependsOn": "GOOSE_AUTO_EFFORT_ENABLED",
+      "placeholderByStyle": {
+        "typesafe": "jev-latest",
+        "openai": "中转提供的模型名"
+      },
+      "introduced": "0.1.1"
+    }
+  ]
+}
