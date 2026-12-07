@@ -7,6 +7,7 @@ export interface SkillEntry {
   global: boolean;
   writable: boolean;
   supportingFiles?: string[];
+  properties?: Record<string, unknown>;
 }
 
 export interface SkillInput {

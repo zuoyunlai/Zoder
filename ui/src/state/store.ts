@@ -44,6 +44,11 @@ import {
 } from "./attention";
 import { getDefaultMode } from "../preferences";
 import { errorMessage } from "../errors";
+import {
+  compareSkillsLock,
+  loadSkillsLock,
+  type SkillLockStatus,
+} from "../skillsLock";
 import { logError } from "../log";
 import { loadMcpServers, toAcpMcpServers } from "../mcp";
 import {
@@ -163,6 +168,7 @@ export interface AppState {
   answerPermissionForSession(sessionId: string, optionId: string): boolean;
   dictationAvailability(): Promise<{ ready: boolean; message: string }>;
   transcribeAudio(audio: string, mimeType: string): Promise<string>;
+  checkSkillsLock(): Promise<SkillLockStatus[]>;
   getDiagnostics(level: "summary" | "full"): Promise<unknown>;
   rejectPermission(): void;
   elicitation: {
@@ -1183,6 +1189,7 @@ function createState(
         }
         if (get().status !== "error") {
           set({ status: "ready" });
+          void get().checkSkillsLock();
         }
       } catch (error) {
         set({ status: "error", error: errorMessage(error) });
@@ -2108,8 +2115,28 @@ function createState(
       return conn.transcribeDictation(audio, mimeType, "model");
     },
 
-    async getDiagnostics(level) {
-      const sessionId = get().currentId;
+    async checkSkillsLock() {
+      if (get().readOnly) return [];
+      try {
+        const workspace = get().workspace;
+        if (!workspace) return [];
+        const lock = await loadSkillsLock(workspace);
+        if (!lock) return [];
+        const conn = await ensureConnection();
+        if (!conn.listSkills) return [];
+        const skills = await conn.listSkills(workspace);
+        const statuses = await compareSkillsLock(skills, lock);
+        const drift = statuses.filter((status) => status.state !== "locked");
+        if (drift.length > 0) {
+          set({ notice: `技能锁有 ${drift.length} 处变更` });
+        }
+        return statuses;
+      } catch {
+        return [];
+      }
+    },
+
+    async getDiagnostics(level) {      const sessionId = get().currentId;
       if (!sessionId) {
         throw new Error("请先选择会话");
       }

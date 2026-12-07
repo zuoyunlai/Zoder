@@ -45,6 +45,20 @@ describe("skill locks", () => {
     expect(lock.version).toBe(1);
   });
 
+  it("records optional frontmatter version and source", async () => {
+    const withMeta = {
+      ...skill("conventions", "project"),
+      properties: { version: "1.2.0", source: "git+https://example/skills" },
+    };
+
+    const lock = await buildSkillsLock([withMeta]);
+
+    expect(lock.skills.conventions).toMatchObject({
+      version: "1.2.0",
+      source: "git+https://example/skills",
+    });
+  });
+
   it("validates stored locks", () => {
     expect(
       parseSkillsLock(
