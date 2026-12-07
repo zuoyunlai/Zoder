@@ -126,6 +126,43 @@ wss.on("connection", (socket, request) => {
       method: "session/update",
       params: { sessionId: targetSessionId, update },
     });
+  const requestElicitation = () =>
+    new Promise((resolve) => {
+      const id = serverRequestId++;
+      pendingResponses.set(id, resolve);
+      send({
+        jsonrpc: "2.0",
+        id,
+        method: "elicitation/create",
+        params: {
+          mode: "form",
+          sessionId,
+          message: "请选择发布渠道",
+          requestedSchema: {
+            type: "object",
+            title: "发布信息",
+            properties: {
+              channel: {
+                type: "string",
+                title: "渠道",
+                oneOf: [
+                  { const: "stable", title: "稳定版" },
+                  { const: "beta", title: "测试版" },
+                ],
+              },
+              urgent: { type: "boolean", title: "紧急" },
+              tags: {
+                type: "array",
+                title: "标签",
+                items: { type: "string", enum: ["a", "b"] },
+              },
+            },
+            required: ["channel"],
+          },
+        },
+      });
+    });
+
   const requestPermission = (targetSessionId = sessionId) =>
     new Promise((resolve) => {
       const id = serverRequestId++;
@@ -377,6 +414,18 @@ wss.on("connection", (socket, request) => {
 
         if (text.includes("danger")) {
           await requestPermission();
+        }
+
+        if (text.includes("ask")) {
+          const answer = await requestElicitation();
+          notify({
+            sessionUpdate: "agent_message_chunk",
+            content: {
+              type: "text",
+              text: `收到 ${answer?.action} ${JSON.stringify(answer?.content ?? {})}`,
+            },
+            _meta: replyMeta,
+          });
         }
 
         notify({
