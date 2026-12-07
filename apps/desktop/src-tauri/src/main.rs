@@ -17,6 +17,7 @@ mod provider_models;
 mod redaction;
 mod secrets;
 mod session_db;
+mod symbol_index;
 mod workspace;
 mod workspace_watch;
 
@@ -183,6 +184,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .manage(pairing::PairingState::new())
         .manage(workspace_watch::WatchState::default())
+        .manage(symbol_index::SymbolIndexState::default())
         .setup(|app| {
             if let Err(message) = initialize_backend(app) {
                 platform::show_error_dialog("Zoder 启动失败", &message);
@@ -236,6 +238,9 @@ fn main() {
             workspace::open_path,
             workspace_watch::watch_workspace,
             workspace_watch::unwatch_workspace,
+            symbol_index::index_workspace,
+            symbol_index::search_symbols,
+            symbol_index::file_outline,
             notify::notify_turn_done,
             notify::set_window_title
         ])
