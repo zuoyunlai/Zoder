@@ -74,6 +74,7 @@ export function AttentionCenter({
     sessionId;
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const bellRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -99,15 +100,18 @@ export function AttentionCenter({
     return () => clearInterval(timer);
   }, [open]);
 
+  const visible = unreadOnly
+    ? ordered.filter((item) => !item.read)
+    : ordered;
   const groups = useMemo(() => {
     const grouped = new Map<string, AttentionItem[]>();
-    for (const item of ordered) {
+    for (const item of visible) {
       const existing = grouped.get(item.sessionId);
       if (existing) existing.push(item);
       else grouped.set(item.sessionId, [item]);
     }
     return [...grouped.entries()];
-  }, [ordered]);
+  }, [visible]);
 
   useEffect(() => {
     if (!open) return;
@@ -220,6 +224,18 @@ export function AttentionCenter({
             <div className="flex items-center gap-3">
               <button
                 type="button"
+                aria-pressed={unreadOnly}
+                onClick={() => setUnreadOnly((value) => !value)}
+                className={`text-xs ${
+                  unreadOnly
+                    ? "text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {t("只看未读")}
+              </button>
+              <button
+                type="button"
                 onClick={onClearRead}
                 disabled={!hasRead}
                 className="text-xs text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-50"
@@ -237,7 +253,7 @@ export function AttentionCenter({
             </div>
           </div>
 
-          {ordered.length === 0 ? (
+          {visible.length === 0 ? (
             <p className="px-3 py-6 text-center text-sm text-muted-foreground">
               {t("暂无通知")}
             </p>

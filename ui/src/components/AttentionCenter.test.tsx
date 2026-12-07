@@ -202,6 +202,31 @@ describe("AttentionCenter", () => {
     ).toBeInTheDocument();
   });
 
+  it("filters to unread items", () => {
+    render(
+      <AttentionCenter
+        items={[
+          item({ id: "u1", title: "Unread", read: false }),
+          item({ id: "r1", title: "Read", read: true }),
+        ]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
+    expect(screen.getByText("Unread")).toBeInTheDocument();
+    expect(screen.getByText("Read")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "只看未读" }));
+    expect(screen.getByText("Unread")).toBeInTheDocument();
+    expect(screen.queryByText("Read")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "只看未读" }));
+    expect(screen.getByText("Read")).toBeInTheDocument();
+  });
+
   it("activates an item and closes the panel", () => {
     const onActivate = vi.fn();
     render(

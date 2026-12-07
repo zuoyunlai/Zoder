@@ -900,6 +900,7 @@ const EN: Record<string, string> = {
   "{count} 条未读": "{count} unread",
   "{title}，{count} 条未读": "{title}, {count} unread",
   "全部已读": "Mark all read",
+  "只看未读": "Unread only",
   "清除已读": "Clear read",
   "暂无通知": "No notifications",
   "忽略通知": "Dismiss notification",
