@@ -311,3 +311,15 @@ fs::copy(&source, backup_dir.join(name))?;
 - **P1-10 继续**：App 使用 `useDeferredValue` 延后转录列表渲染，并将最后一条用户消息改为反向扫描；流式更新不再抢占输入与状态渲染。
 - **验证**：UI `tsc -b` 通过，`vitest run` 463 项通过。
 - **待确认**：`feat/command-policy` 可删除；`.build/pkg-tree` worktree 保持不动。
+
+## 十、第七轮对抗复核修复（2026-12-06）
+
+- 代理 accept 后恢复阻塞模式（Windows 会继承监听套接字的非阻塞标志），并补充空闲间隔测试。
+- 代理改为必选组件，启动失败不再回退到裸 sidecar 密钥。
+- 重启前将端口原子置 0；代理连接后复核端口，避免把密钥发给被复用的旧端口。
+- accept 的瞬时错误不再终止监听；隧道任一方向结束后关闭双向连接并回收线程。
+- UI 流在坏帧错误路径关闭 WebSocket；`useDeferredValue` 的输入用 `useMemo` 稳定，并抽出 `visibleTranscript` 测试会话切换。
+- `build-goose.ps1` 修复补丁名、临时文件预校验、`-SkipBuild` 守卫与可配置锁超时。
+- 验证：Rust 112 项、UI 465 项通过，clippy 无警告。
+
+补充：sidecar 自行退出后由监控线程将端口置 0，代理对该端口返回 503。

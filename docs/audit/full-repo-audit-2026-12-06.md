@@ -218,3 +218,25 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **仓库状态**：`feat/command-policy` 已是 `main` 祖先（可安全删除，待确认）；`.build/pkg-tree` 是干净 worktree，位于忽略目录内。
 - **验证**：`tsc -b` 通过，`vitest run` 71 个文件 / 463 项通过。
 - **仍未完成**：转录分块增量存储（需要改 `TranscriptItem` 数据模型）、WebSocket 应用层心跳、LICENSE、分支/worktree 删除、签名证书与更新私钥。
+
+## 11. 第七轮清理与复核（2026-12-06）
+
+- 删除遗留的空目录壳 `.worktrees/minimax-provider`（仅空目录，未注册为 worktree）。
+- `feat/command-policy` 已确认是 `main` 祖先；`.build/pkg-tree` 保持不动，等待其所属会话结束。
+- 对 ACP 代理、UI 流生命周期与 build-goose 启动多智能体对抗复核，确认项随后修复。
+
+## 12. 第七轮对抗复核修复（2026-12-06）
+
+多智能体复核确认并修复：
+
+- **ACP 代理套接字非阻塞（高）**：接受连接后显式 `set_nonblocking(false)`，恢复读写超时语义；新增 400ms 空闲间隔的回归测试，旧代码会在此断线。
+- **代理失败回退裸密钥（中）**：`AcpProxy` 改为必选，启动失败直接报错退出，不再把 `GOOSE_SERVER__SECRET_KEY` 交给 WebView；`bootstrap` 只返回票据。
+- **陈旧上游端口（中）**：后端重启前先把端口原子置 0；代理连接后复核端口未变化，否则关闭连接并返回 503；连接使用 5 秒超时。
+- **accept 瞬时错误（中）**：`ConnectionAborted`/`Interrupted` 不再终止监听线程。
+- **隧道半关闭泄漏（低）**：任一方向 copy 结束后关闭双向套接字并回收两个线程与连接槽。
+- **流错误路径（中）**：可读侧因坏帧/非字符串帧出错时同时关闭 WebSocket 并解绑监听；测试补上关闭计数与监听清理断言。
+- **useDeferredValue 每渲染新对象（中）**：用 `useMemo` 包住 `{currentId, items}`；新增 `visibleTranscript` 纯函数并覆盖会话切换分支。
+- **build-goose**：catch 中捕获补丁名（原 `$_.Name` 为空）、安装前先对临时文件做 `--version` 校验、`-SkipBuild` 未带 `-SkipCopy` 直接拒绝、锁等待默认 120 分钟且可用 `-LockTimeoutMinutes` 调整。
+- **验证**：Rust `cargo test` 112 通过（1 ignored）、clippy 无警告；UI `tsc -b` 通过，`vitest` 72 文件 / 465 项通过；`build-goose.ps1` 解析通过且 `-SkipBuild` 守卫生效。
+
+补充：新增 sidecar 退出监控线程，进程自行退出时把端口原子置 0，避免旧端口被复用后继续接收密钥注入。

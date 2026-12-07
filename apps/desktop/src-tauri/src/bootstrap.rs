@@ -13,22 +13,9 @@ pub struct Bootstrap {
 
 #[tauri::command]
 pub fn bootstrap(state: State<'_, GooseState>) -> Bootstrap {
-    let (acp_url, token) = match &state.proxy {
-        Some(proxy) => (
-            format!("ws://127.0.0.1:{}/acp", proxy.port),
-            proxy.ticket.clone(),
-        ),
-        None => (
-            format!(
-                "ws://127.0.0.1:{}/acp",
-                state.port.load(std::sync::atomic::Ordering::SeqCst),
-            ),
-            state.token.clone(),
-        ),
-    };
     Bootstrap {
-        acp_url,
-        token,
+        acp_url: format!("ws://127.0.0.1:{}/acp", state.proxy.port),
+        token: state.proxy.ticket.clone(),
         cwd: state.cwd.clone(),
     }
 }
@@ -87,6 +74,8 @@ pub async fn restart_backend(state: State<'_, GooseState>) -> Result<(), String>
         return Err("应用正在退出".to_string());
     }
 
+    // Stop handing the sidecar secret to a port that is about to be reused.
+    state.port.store(0, std::sync::atomic::Ordering::SeqCst);
     let previous = {
         let mut guard = state
             .child

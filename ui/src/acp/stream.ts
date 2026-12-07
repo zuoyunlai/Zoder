@@ -31,7 +31,11 @@ export function createWebSocketStream(socket: AcpSocket): Stream {
       const finish = (error?: Error) => {
         if (closed) return;
         closed = true;
-        detach();
+        if (error) {
+          closeSocket();
+        } else {
+          detach();
+        }
         try {
           if (error) controller.error(error);
           else controller.close();

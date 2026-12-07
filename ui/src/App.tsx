@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import {
@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Stethoscope,
 } from "lucide-react";
+import { visibleTranscript } from "./transcriptView";
 import { ChatPane } from "./components/ChatPane";
 import type {
   ComposerMenuAction,
@@ -208,12 +209,14 @@ export default function App() {
   const error = useAppStore((state) => state.error);
   const notice = useAppStore((state) => state.notice);
   const items = useAppStore((state) => state.items);
-  const deferredTranscript = useDeferredValue({ currentId, items });
+  const transcript = useMemo(() => ({ currentId, items }), [currentId, items]);
+  const deferredTranscript = useDeferredValue(transcript);
   // Never show the previous session's deferred items while a switch settles.
-  const deferredItems =
-    deferredTranscript.currentId === currentId
-      ? deferredTranscript.items
-      : items;
+  const deferredItems = visibleTranscript(
+    deferredTranscript,
+    currentId,
+    items,
+  );
   const permission = useAppStore((state) => state.permission);
   const init = useAppStore((state) => state.init);
   const newSession = useAppStore((state) => state.newSession);

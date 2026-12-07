@@ -67,14 +67,20 @@ describe("createWebSocketStream", () => {
     ]);
   });
 
-  it("closes the readable side only once", () => {
+  it("closes the readable side only once", async () => {
     const socket = new FakeSocket();
-    createWebSocketStream(socket);
+    const stream = createWebSocketStream(socket);
+    const reader = stream.readable.getReader();
 
     expect(() => {
       socket.close();
       socket.close();
     }).not.toThrow();
+    await expect(reader.read()).resolves.toEqual({
+      done: true,
+      value: undefined,
+    });
+    expect(socket.listenerCount("message")).toBe(0);
   });
 
   it("ignores messages that arrive after close", async () => {
@@ -108,9 +114,12 @@ describe("createWebSocketStream", () => {
 
     await writer.close();
 
+    expect(socket.closeCount).toBe(1);
+    expect(socket.listenerCount("message")).toBe(0);
     await expect(
       writer.write({ jsonrpc: "2.0", id: 3, method: "ping" }),
     ).rejects.toThrow();
+    expect(socket.sent).toEqual([]);
   });
 
   it("errors the readable side on malformed JSON", async () => {
@@ -121,5 +130,8 @@ describe("createWebSocketStream", () => {
     socket.emit("message", { data: "not-json" });
 
     await expect(reader.read()).rejects.toThrow("invalid ACP frame");
+    expect(socket.closeCount).toBe(1);
+    expect(socket.listenerCount("message")).toBe(0);
+    expect(socket.listenerCount("close")).toBe(0);
   });
 });

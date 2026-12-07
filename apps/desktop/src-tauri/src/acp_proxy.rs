@@ -1,7 +1,7 @@
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -37,6 +37,13 @@ impl AcpProxy {
             while !accept_stop.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((stream, _)) => {
+                        // Accepted sockets inherit the listener's nonblocking
+                        // mode on Windows; blocking is required for timeouts.
+                        if let Err(error) = stream.set_nonblocking(false) {
+                            eprintln!("acp proxy could not make the socket blocking: {error}");
+                            let _ = respond(stream, 500, "Internal Server Error", b"");
+                            continue;
+                        }
                         if active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
                             active.fetch_sub(1, Ordering::SeqCst);
                             let _ = respond(stream, 429, "Too Many Requests", b"");
@@ -55,6 +62,16 @@ impl AcpProxy {
                     }
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(50));
+                    }
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::ConnectionAborted | io::ErrorKind::Interrupted
+                        ) =>
+                    {
+                        // A queued connection can be reset before accept; the
+                        // listener itself is still healthy.
+                        thread::sleep(Duration::from_millis(10));
                     }
                     Err(error) => {
                         eprintln!("acp proxy stopped accepting: {error}");
@@ -86,6 +103,7 @@ fn handle_client(
     secret: &str,
     ticket: &str,
 ) -> io::Result<()> {
+    client.set_nonblocking(false)?;
     client.set_read_timeout(Some(Duration::from_secs(10)))?;
     client.set_write_timeout(Some(Duration::from_secs(30)))?;
     let head = read_head(&mut client)?;
@@ -115,7 +133,19 @@ fn handle_client(
     if port == 0 {
         return respond(client, 503, "Service Unavailable", b"");
     }
-    let mut upstream = TcpStream::connect(("127.0.0.1", port))?;
+    let mut upstream = match TcpStream::connect_timeout(
+        &SocketAddr::from(([127, 0, 0, 1], port)),
+        Duration::from_secs(5),
+    ) {
+        Ok(stream) => stream,
+        Err(_) => return respond(client, 503, "Service Unavailable", b""),
+    };
+    // A restart may have swapped the sidecar while we were connecting; never
+    // hand the secret to a port that is no longer the current backend.
+    if upstream_port.load(Ordering::SeqCst) != port {
+        let _ = upstream.shutdown(Shutdown::Both);
+        return respond(client, 503, "Service Unavailable", b"");
+    }
     upstream.set_write_timeout(Some(Duration::from_secs(30)))?;
     upstream.set_read_timeout(Some(Duration::from_secs(10)))?;
     enable_keepalive(&upstream, 60, 10);
@@ -137,18 +167,29 @@ fn handle_client(
     client.set_read_timeout(None)?;
     upstream.set_read_timeout(None)?;
 
+    let (done_tx, done_rx) = mpsc::channel();
     let mut client_reader = client.try_clone()?;
     let mut upstream_writer = upstream.try_clone()?;
+    let upstream_done = done_tx.clone();
     let to_upstream = thread::spawn(move || {
         let _ = io::copy(&mut client_reader, &mut upstream_writer);
         let _ = upstream_writer.shutdown(Shutdown::Write);
+        let _ = upstream_done.send(());
     });
     let mut upstream_reader = upstream.try_clone()?;
     let mut client_writer = client.try_clone()?;
+    let client_done = done_tx.clone();
     let to_client = thread::spawn(move || {
         let _ = io::copy(&mut upstream_reader, &mut client_writer);
         let _ = client_writer.shutdown(Shutdown::Write);
+        let _ = client_done.send(());
     });
+    drop(done_tx);
+    // Whichever side stops first, tear down both directions so the other
+    // copy cannot block forever on a half-closed socket.
+    let _ = done_rx.recv();
+    let _ = client.shutdown(Shutdown::Both);
+    let _ = upstream.shutdown(Shutdown::Both);
     let _ = to_upstream.join();
     let _ = to_client.join();
     Ok(())
@@ -358,6 +399,53 @@ mod tests {
             "{head}"
         );
         assert!(!head.contains(&proxy.ticket), "{head}");
+    }
+
+    #[test]
+    fn keeps_the_tunnel_open_across_idle_gaps() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut conn, _) = upstream.accept().unwrap();
+            let _ = read_test_head(&mut conn);
+            conn.write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+            )
+            .unwrap();
+            for _ in 0..2 {
+                let mut ping = [0u8; 4];
+                conn.read_exact(&mut ping).unwrap();
+                assert_eq!(&ping, b"ping");
+                conn.write_all(b"pong").unwrap();
+                conn.flush().unwrap();
+            }
+        });
+
+        let proxy = AcpProxy::start(
+            Arc::new(AtomicU16::new(upstream_port)),
+            "sidecar-secret".to_string(),
+        )
+        .unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .write_all(handshake(proxy.port, &proxy.ticket).as_bytes())
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+
+        client.write_all(b"ping").unwrap();
+        let mut pong = [0u8; 4];
+        client.read_exact(&mut pong).unwrap();
+        assert_eq!(&pong, b"pong");
+
+        // Regression guard: accepted sockets must not inherit the listener's
+        // nonblocking mode, which made an idle gap tear down the tunnel.
+        thread::sleep(Duration::from_millis(400));
+        client.write_all(b"ping").unwrap();
+        let mut pong = [0u8; 4];
+        client.read_exact(&mut pong).unwrap();
+        assert_eq!(&pong, b"pong");
+        server.join().unwrap();
     }
 
     #[test]

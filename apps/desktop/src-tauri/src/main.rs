@@ -130,13 +130,8 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
 
     let job = platform::keep_sidecar_alive_with_app(&child);
     let port = std::sync::Arc::new(std::sync::atomic::AtomicU16::new(port));
-    let proxy = match acp_proxy::AcpProxy::start(std::sync::Arc::clone(&port), token.clone()) {
-        Ok(proxy) => Some(proxy),
-        Err(error) => {
-            eprintln!("acp ticket proxy unavailable, falling back to the direct token: {error}");
-            None
-        }
-    };
+    let proxy = acp_proxy::AcpProxy::start(std::sync::Arc::clone(&port), token.clone())
+        .map_err(|error| format!("无法启动 ACP 票据代理：{error}"))?;
 
     app.manage(GooseState {
         port,
@@ -148,6 +143,24 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         child: Mutex::new(Some(child)),
         exiting: std::sync::atomic::AtomicBool::new(false),
         job: Mutex::new(job),
+    });
+
+    // If the sidecar dies on its own, stop advertising its port so the proxy
+    // never forwards the secret to a port that another process may reuse.
+    let monitor = app.handle().clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let state = monitor.state::<GooseState>();
+        let mut guard = match state.child.lock() {
+            Ok(guard) => guard,
+            Err(_) => return,
+        };
+        if let Some(child) = guard.as_mut() {
+            if child.try_wait().ok().flatten().is_some() {
+                state.port.store(0, std::sync::atomic::Ordering::SeqCst);
+                *guard = None;
+            }
+        }
     });
 
     Ok(())

@@ -1,10 +1,15 @@
 param(
     [switch]$SkipBuild,
     [switch]$SkipCopy,
+    [int]$LockTimeoutMinutes = 120,
     [string]$Features = 'acp-http,rustls-tls,system-keyring,bundled-mcp,scheduler,tree-sitter,platform-apps,chat-recall,code-mode'
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ($SkipBuild -and -not $SkipCopy) {
+    throw "-SkipBuild cannot install a sidecar; pass -SkipCopy or run a full build"
+}
 
 $Root = Split-Path -Parent $PSScriptRoot
 $Tag = 'v1.62.0'
@@ -21,7 +26,7 @@ if (-not (Test-Path -LiteralPath $Cargo)) {
 $LockPath = Join-Path $Root '.build\goose.lock'
 [IO.Directory]::CreateDirectory((Split-Path -Parent $LockPath)) | Out-Null
 $lock = $null
-$deadline = [DateTime]::UtcNow.AddMinutes(30)
+$deadline = [DateTime]::UtcNow.AddMinutes($LockTimeoutMinutes)
 while ($null -eq $lock) {
     try {
         $lock = [IO.File]::Open(
@@ -62,7 +67,8 @@ try {
     if (Test-Path -LiteralPath $PatchDir) {
         Get-ChildItem -LiteralPath $PatchDir -Filter '*.patch' | Sort-Object Name | ForEach-Object {
             $patch = $_.FullName
-            Write-Host "Applying $($_.Name)"
+            $patchName = $_.Name
+            Write-Host "Applying $patchName"
             try {
                 git -C $Clone apply --check -- $patch
                 if ($LASTEXITCODE -ne 0) { throw "check failed" }
@@ -74,9 +80,9 @@ try {
                 } else {
                     ' before any patch was applied'
                 }
-                throw "patch $($_.Name) failed$prefix"
+                throw "patch $patchName failed${prefix}: $($_.Exception.Message)"
             }
-            $applied += $_.Name
+            $applied += $patchName
         }
     }
 
@@ -101,6 +107,8 @@ try {
         $temp = "$Target.$PID.tmp"
         try {
             Copy-Item -LiteralPath $built -Destination $temp -Force
+            & $temp --version
+            if ($LASTEXITCODE -ne 0) { throw "sidecar version check failed before install" }
             try {
                 Move-Item -LiteralPath $temp -Destination $Target -Force
             } catch {
