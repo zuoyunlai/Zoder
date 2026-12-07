@@ -18,6 +18,7 @@ export type AttachmentInput = Pick<
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_TEXT_BYTES = 512 * 1024;
+export const ATTACHMENT_TOKEN_WARN = 8000;
 
 const IMAGE_TYPES = new Set([
   "image/png",
@@ -87,6 +88,12 @@ export function attachmentUri(name: string): string {
 export function isTextFileName(name: string): boolean {
   const base = name.split(/[/\\]/).pop() ?? name;
   return TEXT_EXTENSION.test(name) || TEXT_FILENAMES.test(base);
+}
+
+export function estimateAttachmentTokens(attachment: PromptAttachment): number {
+  return attachment.kind === "text"
+    ? Math.ceil((attachment.text?.length ?? 0) / 4)
+    : 0;
 }
 
 export function textAttachment(input: {

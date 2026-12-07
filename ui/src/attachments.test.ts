@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   attachmentToContentBlock,
+  estimateAttachmentTokens,
   fileToAttachment,
   isTextFileName,
   promptContent,
@@ -69,6 +70,20 @@ describe("textAttachment", () => {
       mimeType: "text/plain",
       text: "export {}",
     });
+  });
+});
+
+describe("estimateAttachmentTokens", () => {
+  it("estimates text tokens and skips images", () => {
+    expect(
+      estimateAttachmentTokens({
+        kind: "text",
+        text: "a".repeat(400),
+      } as PromptAttachment),
+    ).toBe(100);
+    expect(
+      estimateAttachmentTokens({ kind: "image" } as PromptAttachment),
+    ).toBe(0);
   });
 });
 
