@@ -52,15 +52,32 @@ impl Drop for SecretBroker {
 }
 
 fn handle(mut stream: TcpStream, token: &str) -> std::io::Result<()> {
+    // Accepted sockets can inherit the listener's non-blocking mode; force
+    // blocking reads so a request split across packets is reassembled instead
+    // of being cut short by WouldBlock.
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-    let mut buffer = [0u8; 4096];
-    let read = stream.read(&mut buffer)?;
-    if read == 0 {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => {
+                buffer.extend_from_slice(&chunk[..read]);
+                if buffer.windows(4).any(|window| window == b"\r\n\r\n") || buffer.len() >= 8192 {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    if buffer.is_empty() {
         return Ok(());
     }
-    let head = String::from_utf8_lossy(&buffer[..read]);
-    let mut lines = head.lines();
+    let head = String::from_utf8_lossy(&buffer);
+    let headers = head.split("\r\n\r\n").next().unwrap_or_default();
+    let mut lines = headers.lines();
     let request = lines.next().unwrap_or_default();
     let mut parts = request.split_whitespace();
     let method = parts.next().unwrap_or_default();
@@ -77,7 +94,7 @@ fn handle(mut stream: TcpStream, token: &str) -> std::io::Result<()> {
             })
         })
         .unwrap_or_default();
-    if presented != format!("Bearer {token}") {
+    if !token_matches(presented, token) {
         return respond(&mut stream, 401, "Unauthorized", "");
     }
     let Some(name) = target.strip_prefix("/secret?name=") else {
@@ -90,6 +107,20 @@ fn handle(mut stream: TcpStream, token: &str) -> std::io::Result<()> {
         }
         _ => respond(&mut stream, 404, "Not Found", ""),
     }
+}
+
+fn token_matches(presented: &str, token: &str) -> bool {
+    let expected = format!("Bearer {token}");
+    let presented = presented.as_bytes();
+    let expected = expected.as_bytes();
+    if presented.len() != expected.len() {
+        return false;
+    }
+    let mut difference = 0u8;
+    for (left, right) in presented.iter().zip(expected) {
+        difference |= left ^ right;
+    }
+    difference == 0
 }
 
 fn respond(stream: &mut TcpStream, status: u16, reason: &str, body: &str) -> std::io::Result<()> {
@@ -119,9 +150,20 @@ mod tests {
             "GET /secret?name=UNKNOWN_SECRET HTTP/1.1\r\nHost: {address}\r\n{auth}Connection: close\r\n\r\n"
         );
         stream.write_all(request.as_bytes()).unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
-        response
+        read_response(&mut stream)
+    }
+
+    fn read_response(stream: &mut TcpStream) -> String {
+        let mut response = Vec::new();
+        let mut chunk = [0u8; 512];
+        loop {
+            match stream.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => response.extend_from_slice(&chunk[..read]),
+                Err(_) => break,
+            }
+        }
+        String::from_utf8_lossy(&response).into_owned()
     }
 
     #[test]
@@ -134,5 +176,52 @@ mod tests {
     fn returns_not_found_for_unknown_secrets() {
         let broker = SecretBroker::start().unwrap();
         assert!(request(&broker.url, Some(&broker.token)).starts_with("HTTP/1.1 404"));
+    }
+
+    #[test]
+    fn reads_headers_split_across_writes() {
+        let broker = SecretBroker::start().unwrap();
+        let address = broker.url.strip_prefix("http://").unwrap();
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        stream
+            .write_all(b"GET /secret?name=UNKNOWN_SECRET HTTP/1.1\r\nHost: localhost\r\n")
+            .unwrap();
+        stream.flush().unwrap();
+        thread::sleep(Duration::from_millis(50));
+        stream
+            .write_all(format!("Authorization: Bearer {}\r\n\r\n", broker.token).as_bytes())
+            .unwrap();
+        let response = read_response(&mut stream);
+        assert!(response.starts_with("HTTP/1.1 404"), "got {response:?}");
+    }
+
+    #[test]
+    fn ignores_authorization_in_the_body() {
+        let broker = SecretBroker::start().unwrap();
+        let address = broker.url.strip_prefix("http://").unwrap();
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        stream
+            .write_all(
+                format!(
+                    "GET /secret?name=UNKNOWN_SECRET HTTP/1.1\r\nHost: localhost\r\n\r\nAuthorization: Bearer {}\r\n",
+                    broker.token
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        assert!(read_response(&mut stream).starts_with("HTTP/1.1 401"));
+    }
+
+    #[test]
+    fn compares_tokens_without_short_circuiting() {
+        assert!(token_matches("Bearer abc", "abc"));
+        assert!(!token_matches("Bearer abd", "abc"));
+        assert!(!token_matches("Bearer ab", "abc"));
     }
 }
