@@ -288,3 +288,7 @@ apps/desktop/        Tauri 壳、sidecar、密钥
 ui/                  React 界面、ACP 客户端、主题
 docs/                设计与实施计划
 ```
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。

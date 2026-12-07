@@ -240,3 +240,9 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **验证**：Rust `cargo test` 112 通过（1 ignored）、clippy 无警告；UI `tsc -b` 通过，`vitest` 72 文件 / 465 项通过；`build-goose.ps1` 解析通过且 `-SkipBuild` 守卫生效。
 
 补充：新增 sidecar 退出监控线程，进程自行退出时把端口原子置 0，避免旧端口被复用后继续接收密钥注入。
+
+## 13. 许可与仓库清理（2026-12-07）
+
+- 新增 MIT `LICENSE`，README、`Cargo.toml` 与 `ui/package.json` 标注 MIT。
+- 删除已合并的 `feat/command-policy` 分支。
+- 移除干净的 `.build/pkg-tree` worktree；当前只剩主工作区。
