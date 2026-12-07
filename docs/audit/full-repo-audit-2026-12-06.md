@@ -312,3 +312,11 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 - `installed_plugins.json` 的 `installPath` 现在先 canonicalize，再要求位于用户 home 目录内；相对路径、目录不存在与越界符号链接都被忽略。
 - 新增“home 外绝对路径被拒绝”测试；hooks 测试 10 项通过，clippy 无警告。
+
+## 21. 自动更新接入（2026-12-07）
+
+- 生成 Tauri updater 密钥对（公钥写入 `tauri.conf.json`，私钥保存在用户目录，不入库）。
+- 添加 `tauri-plugin-updater`、`updater:default` capability、`bundle.createUpdaterArtifacts`，端点指向 `https://github.com/zuoyunlai/Zoder/releases/latest/download/latest.json`。
+- 新增 `check_update` / `install_update` Tauri 命令；桌面端检查更新改走签名 manifest，发现新版本可在「关于」页直接下载并安装，浏览器模式仍回退 GitHub API。
+- `release.yml` 增加 updater 签名 Secrets、`latest.json` 生成与 GitHub Release 发布步骤；需要用户配置 `TAURI_SIGNING_PRIVATE_KEY` 与密码。
+- 验证：临时 worktree 中 `cargo check --features custom-protocol` 通过，UI tsc 与 76 文件/522 项测试通过。

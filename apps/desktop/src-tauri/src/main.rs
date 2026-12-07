@@ -15,6 +15,7 @@ mod platform;
 mod provider_models;
 mod secrets;
 mod session_db;
+mod updater;
 mod workspace;
 mod workspace_watch;
 
@@ -174,6 +175,7 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(pairing::PairingState::new())
         .manage(workspace_watch::WatchState::default())
         .setup(|app| {
@@ -230,7 +232,9 @@ fn main() {
             workspace_watch::watch_workspace,
             workspace_watch::unwatch_workspace,
             notify::notify_turn_done,
-            notify::set_window_title
+            notify::set_window_title,
+            updater::check_update,
+            updater::install_update
         ])
         .build(tauri::generate_context!());
     let app = match app {

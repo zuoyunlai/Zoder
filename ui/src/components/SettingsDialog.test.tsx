@@ -17,6 +17,13 @@ describe("SettingsDialog", () => {
       if (command === "list_model_providers") {
         return Promise.resolve([]);
       }
+      if (command === "check_update") {
+        return Promise.resolve({
+          version: "0.9.0",
+          currentVersion: "0.1.0",
+          body: "更新内容",
+        });
+      }
       return Promise.resolve(undefined);
     });
   });
@@ -165,16 +172,6 @@ describe("SettingsDialog", () => {
   });
 
   it("checks for a newer release from the about section", async () => {
-    const fetcher = vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        tag_name: "v0.9.0",
-        html_url: "https://github.com/zuoyunlai/Zoder/releases/tag/v0.9.0",
-        body: "更新内容",
-      }),
-    }));
-    vi.stubGlobal("fetch", fetcher);
     render(<SettingsDialog open onClose={() => {}} />);
 
     fireEvent.click(screen.getByRole("button", { name: "关于" }));
@@ -182,11 +179,11 @@ describe("SettingsDialog", () => {
 
     expect(await screen.findByText("发现新版本 0.9.0")).toBeInTheDocument();
     expect(screen.getByText("更新说明")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "下载并安装" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "查看并下载" })).toHaveAttribute(
       "href",
-      "https://github.com/zuoyunlai/Zoder/releases/tag/v0.9.0",
+      "https://github.com/zuoyunlai/Zoder/releases/latest",
     );
-    vi.unstubAllGlobals();
   });
 
   it("adds and removes an MCP server", async () => {
