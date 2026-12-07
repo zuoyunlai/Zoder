@@ -87,29 +87,7 @@ fn read_registry(path: &Path) -> io::Result<RegistryRead> {
 }
 
 pub fn status(goose_home: &Path, workspace: &str) -> Result<Option<TrustValue>, String> {
-    let path = trust_path(goose_home);
-    match read_registry(&path) {
-        Ok(RegistryRead::Entries(entries)) => {
-            Ok(entries.get(&normalize_key(Path::new(workspace))).copied())
-        }
-        Ok(RegistryRead::Missing) => Ok(None),
-        Ok(RegistryRead::Corrupt) => {
-            crate::log_warn!(
-                "workspace-trust",
-                "ignoring corrupt registry {}",
-                path.display()
-            );
-            Ok(None)
-        }
-        Err(error) => {
-            crate::log_warn!(
-                "workspace-trust",
-                "failed to read registry {}: {error}",
-                path.display()
-            );
-            Ok(None)
-        }
-    }
+    Ok(matching_entry(goose_home, workspace).map(|(_, trust)| trust))
 }
 
 fn backup_corrupt(goose_home: &Path, registry: &Path) -> Result<(), String> {
@@ -185,37 +163,59 @@ pub fn list(goose_home: &Path) -> Result<Vec<TrustEntry>, String> {
     Ok(entries)
 }
 
-/// The longest trusted root that covers `workspace`, if any.
-// Part of the registry API; no command consumes it yet.
-#[allow(dead_code)]
-pub fn matching_root(goose_home: &Path, workspace: &str) -> Option<PathBuf> {
-    let entries = match read_registry(&trust_path(goose_home)) {
+/// The longest registry entry whose normalized path covers `workspace`.
+/// Untrusted entries cover descendants too; an explicit child entry wins over
+/// its parent.
+fn matching_entry(goose_home: &Path, workspace: &str) -> Option<(String, TrustValue)> {
+    let path = trust_path(goose_home);
+    let entries = match read_registry(&path) {
         Ok(RegistryRead::Entries(entries)) => entries,
-        _ => return None,
+        Ok(RegistryRead::Missing) => return None,
+        Ok(RegistryRead::Corrupt) => {
+            crate::log_warn!(
+                "workspace-trust",
+                "ignoring corrupt registry {}",
+                path.display()
+            );
+            return None;
+        }
+        Err(error) => {
+            crate::log_warn!(
+                "workspace-trust",
+                "failed to read registry {}: {error}",
+                path.display()
+            );
+            return None;
+        }
     };
     let workspace_key = normalize_key(Path::new(workspace));
     let workspace_path = Path::new(&workspace_key);
-    let mut best: Option<&String> = None;
+    let mut best: Option<(&String, &TrustValue)> = None;
     for (key, trust) in &entries {
-        if *trust != TrustValue::Trusted {
-            continue;
-        }
         let key_path = Path::new(key);
         if !workspace_path.starts_with(key_path) {
             continue;
         }
-        let longer = best.map_or(true, |current| {
+        let longer = best.map_or(true, |(current, _)| {
             let key_components = key_path.components().count();
-            let current_path = Path::new(current);
-            let current_components = current_path.components().count();
+            let current_components = Path::new(current).components().count();
             key_components > current_components
                 || (key_components == current_components && key.len() > current.len())
         });
         if longer {
-            best = Some(key);
+            best = Some((key, trust));
         }
     }
-    best.map(PathBuf::from)
+    best.map(|(key, trust)| (key.clone(), *trust))
+}
+
+/// The longest trusted root that covers `workspace`, if any.
+// Part of the registry API; no command consumes it yet.
+#[allow(dead_code)]
+pub fn matching_root(goose_home: &Path, workspace: &str) -> Option<PathBuf> {
+    matching_entry(goose_home, workspace)
+        .filter(|(_, trust)| *trust == TrustValue::Trusted)
+        .map(|(root, _)| PathBuf::from(root))
 }
 
 #[tauri::command]
@@ -339,10 +339,47 @@ mod tests {
         set(&dir, r"C:\repo", true).unwrap();
         set(&dir, r"C:\repo\sub", true).unwrap();
         assert_eq!(
+            status(&dir, r"C:\repo\sub\src").unwrap(),
+            Some(TrustValue::Trusted)
+        );
+        assert_eq!(
             matching_root(&dir, r"C:\repo\sub\src"),
             Some(PathBuf::from(r"C:\repo\sub"))
         );
+        assert_eq!(status(&dir, r"C:\repo2").unwrap(), None);
         assert_eq!(matching_root(&dir, r"C:\repo2"), None);
+    }
+
+    #[test]
+    fn trusted_parent_covers_descendants() {
+        let dir = tempdir();
+        set(&dir, r"C:\repo", true).unwrap();
+        assert_eq!(
+            status(&dir, r"C:\repo\sub").unwrap(),
+            Some(TrustValue::Trusted)
+        );
+    }
+
+    #[test]
+    fn untrusted_parent_covers_descendants() {
+        let dir = tempdir();
+        set(&dir, r"C:\repo", false).unwrap();
+        assert_eq!(
+            status(&dir, r"C:\repo\sub").unwrap(),
+            Some(TrustValue::Untrusted)
+        );
+    }
+
+    #[test]
+    fn explicit_child_entry_wins_over_parent() {
+        let dir = tempdir();
+        set(&dir, r"C:\repo", true).unwrap();
+        set(&dir, r"C:\repo\sub", false).unwrap();
+        assert_eq!(
+            status(&dir, r"C:\repo\sub\src").unwrap(),
+            Some(TrustValue::Untrusted)
+        );
+        assert_eq!(matching_root(&dir, r"C:\repo\sub\src"), None);
     }
 
     #[test]
