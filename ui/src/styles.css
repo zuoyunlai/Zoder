@@ -115,3 +115,11 @@
 .chat-scroll::-webkit-scrollbar-button {
   display: none;
 }
+
+.shiki-token {
+  color: var(--shiki-light);
+}
+
+.dark .shiki-token {
+  color: var(--shiki-dark);
+}
