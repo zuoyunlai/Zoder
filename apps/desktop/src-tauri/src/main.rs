@@ -270,6 +270,7 @@ fn main() {
             snapshots::snapshot_undo,
             snapshots::snapshot_restore_overwritten,
             local_control::local_control_respond,
+            local_control::local_control_publish,
             hooks_info::list_hooks,
             claude_agents::list_claude_agents,
             workspace::validate_workspace,

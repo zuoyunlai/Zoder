@@ -1,12 +1,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 const MAX_HEADER: usize = 16 * 1024;
@@ -16,6 +16,10 @@ const UI_TIMEOUT: Duration = Duration::from_secs(30);
 const DISCOVERY_FILE: &str = "local-control.json";
 const TOKEN_FILE: &str = "local-control.token";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const EVENT_CAPACITY: usize = 2000;
+const EVENT_SCHEMA: u32 = 1;
+const MAX_EVENT_DATA_BYTES: usize = 4096;
+const EVENT_KINDS: [&str; 5] = ["turn.start", "turn.end", "tool.start", "tool.end", "error"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct HttpRequest {
@@ -50,7 +54,7 @@ pub struct MethodSpec {
     pub description: &'static str,
 }
 
-pub const METHODS: [MethodSpec; 7] = [
+pub const METHODS: [MethodSpec; 8] = [
     MethodSpec {
         name: "app.version",
         group: "app",
@@ -64,6 +68,13 @@ pub const METHODS: [MethodSpec; 7] = [
         read_only: true,
         destructive: false,
         description: "Return the local-control mode and method catalogue.",
+    },
+    MethodSpec {
+        name: "events.poll",
+        group: "events",
+        read_only: true,
+        destructive: false,
+        description: "Poll sequenced turn/tool events after a sequence number.",
     },
     MethodSpec {
         name: "session.list",
@@ -139,6 +150,159 @@ fn normalize_groups(groups: Option<Vec<String>>) -> Result<Vec<String>, String> 
     Ok(normalized)
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventRecord {
+    pub seq: u64,
+    pub schema: u32,
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub at: u64,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    pub data: Value,
+}
+
+struct EventLog {
+    capacity: usize,
+    next_seq: u64,
+    events: VecDeque<EventRecord>,
+}
+
+impl Default for EventLog {
+    fn default() -> Self {
+        Self {
+            capacity: EVENT_CAPACITY,
+            next_seq: 0,
+            events: VecDeque::new(),
+        }
+    }
+}
+
+impl EventLog {
+    #[cfg(test)]
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            capacity,
+            ..Self::default()
+        }
+    }
+
+    fn push(
+        &mut self,
+        kind: &str,
+        session_id: Option<String>,
+        data: Value,
+    ) -> Result<EventRecord, String> {
+        if !EVENT_KINDS.contains(&kind) {
+            return Err(format!("未知事件类型：{kind}"));
+        }
+        self.next_seq += 1;
+        let event = EventRecord {
+            seq: self.next_seq,
+            schema: EVENT_SCHEMA,
+            kind: kind.to_string(),
+            session_id,
+            at: now_ms(),
+            data,
+        };
+        self.events.push_back(event.clone());
+        while self.events.len() > self.capacity {
+            self.events.pop_front();
+        }
+        Ok(event)
+    }
+
+    fn poll(&self, params: &Value) -> Value {
+        let current = self.next_seq;
+        let Some(after) = params.get("after").and_then(Value::as_u64) else {
+            return json!({
+                "schema": EVENT_SCHEMA,
+                "seq": current,
+                "events": [],
+                "resync": false,
+            });
+        };
+        let session = params
+            .get("session")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty());
+        let limit = params
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(200)
+            .clamp(1, 1000) as usize;
+        if after > current {
+            return json!({
+                "schema": EVENT_SCHEMA,
+                "seq": current,
+                "events": [],
+                "resync": true,
+            });
+        }
+        let oldest = self
+            .events
+            .front()
+            .map(|event| event.seq)
+            .unwrap_or(current + 1);
+        if after + 1 < oldest && after < current {
+            return json!({
+                "schema": EVENT_SCHEMA,
+                "seq": current,
+                "events": [],
+                "resync": true,
+            });
+        }
+        let events: Vec<&EventRecord> = self
+            .events
+            .iter()
+            .filter(|event| event.seq > after)
+            .filter(|event| {
+                session.is_none_or(|session| event.session_id.as_deref() == Some(session))
+            })
+            .take(limit)
+            .collect();
+        json!({
+            "schema": EVENT_SCHEMA,
+            "seq": current,
+            "events": events,
+            "resync": false,
+        })
+    }
+}
+
+fn redact_value(value: Value) -> Value {
+    match value {
+        Value::String(text) => Value::String(crate::redaction::redact(&text)),
+        Value::Array(items) => Value::Array(items.into_iter().map(redact_value).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(key, value)| (key, redact_value(value)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+fn prepare_event_data(data: Value) -> Result<Value, String> {
+    let data = redact_value(data);
+    let size = serde_json::to_vec(&data)
+        .map(|bytes| bytes.len())
+        .unwrap_or(usize::MAX);
+    if size > MAX_EVENT_DATA_BYTES {
+        return Err("事件数据过大".to_string());
+    }
+    Ok(data)
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalControlStatus {
@@ -162,6 +326,7 @@ pub struct LocalControlState {
     server: Mutex<Option<ServerHandle>>,
     pending: PendingMap,
     next_id: Arc<AtomicU64>,
+    events: Arc<Mutex<EventLog>>,
 }
 
 impl LocalControlState {
@@ -417,11 +582,35 @@ pub fn parse_rpc_request(body: &str) -> Result<RpcRequest, String> {
     Ok(RpcRequest { id, method, params })
 }
 
+#[cfg(test)]
 pub fn dispatch_method<F>(
     method: &str,
     params: Value,
     version: &str,
     mode: &LocalControlMode,
+    next_request_id: impl FnOnce(Value) -> u64,
+    forward: F,
+) -> Result<Value, RpcFault>
+where
+    F: FnOnce(u64, &str, Value) -> Result<Value, RpcFault>,
+{
+    dispatch_method_with_events(
+        method,
+        params,
+        version,
+        mode,
+        None,
+        next_request_id,
+        forward,
+    )
+}
+
+fn dispatch_method_with_events<F>(
+    method: &str,
+    params: Value,
+    version: &str,
+    mode: &LocalControlMode,
+    events: Option<&Mutex<EventLog>>,
     next_request_id: impl FnOnce(Value) -> u64,
     forward: F,
 ) -> Result<Value, RpcFault>
@@ -456,6 +645,15 @@ where
             "groups": mode.groups,
             "methods": METHODS,
         }));
+    }
+    if method == "events.poll" {
+        let Some(events) = events else {
+            return Err(RpcFault::new(-32000, "event log unavailable"));
+        };
+        let log = events
+            .lock()
+            .map_err(|_| RpcFault::new(-32000, "event log unavailable"))?;
+        return Ok(log.poll(&params));
     }
     let request_id = next_request_id(json!({
         "method": method,
@@ -492,6 +690,7 @@ fn handle_connection(
     pending: PendingMap,
     next_id: Arc<AtomicU64>,
     mode: LocalControlMode,
+    events: Arc<Mutex<EventLog>>,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(UI_TIMEOUT + Duration::from_secs(5)));
@@ -530,11 +729,12 @@ fn handle_connection(
         }
     };
 
-    let outcome = dispatch_method(
+    let outcome = dispatch_method_with_events(
         &rpc.method,
         rpc.params,
         VERSION,
         &mode,
+        Some(&events),
         |_| next_id.fetch_add(1, Ordering::SeqCst),
         |request_id, method, params| {
             let (sender, receiver) = mpsc::channel();
@@ -578,6 +778,7 @@ fn handle_connection(
     write_response(&mut stream, 200, "OK", &body);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn accept_loop(
     listener: TcpListener,
     token: String,
@@ -586,6 +787,7 @@ fn accept_loop(
     next_id: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     mode: LocalControlMode,
+    events: Arc<Mutex<EventLog>>,
 ) {
     let connections = Arc::new(AtomicUsize::new(0));
     for incoming in listener.incoming() {
@@ -612,8 +814,9 @@ fn accept_loop(
         let next_id = next_id.clone();
         let connections = connections.clone();
         let mode = mode.clone();
+        let events = events.clone();
         std::thread::spawn(move || {
-            handle_connection(stream, &token, app, pending, next_id, mode);
+            handle_connection(stream, &token, app, pending, next_id, mode, events);
             connections.fetch_sub(1, Ordering::SeqCst);
         });
     }
@@ -665,6 +868,7 @@ pub fn start_local_control(
     let stop = Arc::new(AtomicBool::new(false));
     let pending = state.pending.clone();
     let next_id = state.next_id.clone();
+    let events = state.events.clone();
     let app_handle = app.clone();
     let thread_stop = stop.clone();
     let thread_mode = mode.clone();
@@ -677,6 +881,7 @@ pub fn start_local_control(
             next_id,
             thread_stop,
             thread_mode,
+            events,
         )
     });
     *guard = Some(ServerHandle {
@@ -733,6 +938,19 @@ pub fn local_control_respond(
         (None, None) => Ok(Value::Null),
     };
     sender.send(outcome).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn local_control_publish(
+    state: State<'_, LocalControlState>,
+    session_id: Option<String>,
+    kind: String,
+    data: Option<Value>,
+) -> Result<(), String> {
+    let data = prepare_event_data(data.unwrap_or(Value::Null))?;
+    let mut log = state.events.lock().map_err(|error| error.to_string())?;
+    log.push(&kind, session_id, data)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1009,5 +1227,113 @@ mod tests {
             parse_rpc_request("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"x\",\"params\":3}")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn events_poll_without_after_returns_hello() {
+        let mut log = EventLog::default();
+        log.push(
+            "turn.start",
+            Some("s1".to_string()),
+            json!({ "runId": "r1" }),
+        )
+        .unwrap();
+
+        let value = log.poll(&json!({}));
+        assert_eq!(value["schema"], EVENT_SCHEMA);
+        assert_eq!(value["seq"], 1);
+        assert_eq!(value["resync"], false);
+        assert!(value["events"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn events_poll_replays_after_seq_and_filters_session() {
+        let mut log = EventLog::default();
+        log.push("turn.start", Some("s1".to_string()), json!({}))
+            .unwrap();
+        log.push("tool.start", Some("s2".to_string()), json!({}))
+            .unwrap();
+        log.push("turn.end", Some("s1".to_string()), json!({}))
+            .unwrap();
+
+        let replay = log.poll(&json!({ "after": 0 }));
+        assert_eq!(replay["events"].as_array().unwrap().len(), 3);
+
+        let filtered = log.poll(&json!({ "after": 0, "session": "s1" }));
+        assert_eq!(filtered["events"].as_array().unwrap().len(), 2);
+
+        let later = log.poll(&json!({ "after": 2 }));
+        let events = later["events"].as_array().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["seq"], 3);
+        assert_eq!(events[0]["type"], "turn.end");
+    }
+
+    #[test]
+    fn events_poll_requires_resync_after_overflow() {
+        let mut log = EventLog::with_capacity(2);
+        log.push("turn.start", None, json!({})).unwrap();
+        log.push("tool.start", None, json!({})).unwrap();
+        log.push("turn.end", None, json!({})).unwrap();
+
+        let stale = log.poll(&json!({ "after": 0 }));
+        assert_eq!(stale["resync"], true);
+        assert!(stale["events"].as_array().unwrap().is_empty());
+
+        let fine = log.poll(&json!({ "after": 2 }));
+        assert_eq!(fine["resync"], false);
+        assert_eq!(fine["events"][0]["seq"], 3);
+    }
+
+    #[test]
+    fn rejects_unknown_event_kinds_and_oversized_data() {
+        let mut log = EventLog::default();
+        assert!(log.push("unknown", None, json!({})).is_err());
+
+        let secret = "sk-AbCdEfGhIjKlMnOpQrStUvWxYz012345";
+        let data = prepare_event_data(json!({ "title": secret })).unwrap();
+        assert!(!data["title"].as_str().unwrap().contains(secret));
+        assert!(prepare_event_data(json!({ "text": "x".repeat(MAX_EVENT_DATA_BYTES) })).is_err());
+    }
+
+    #[test]
+    fn events_poll_is_allowed_in_read_only_mode() {
+        let mut log = EventLog::default();
+        log.push("turn.start", Some("s1".to_string()), json!({}))
+            .unwrap();
+        let events = Mutex::new(log);
+        let value = dispatch_method_with_events(
+            "events.poll",
+            json!({ "after": 0 }),
+            "test",
+            &LocalControlMode {
+                read_only: true,
+                groups: vec!["events".to_string()],
+            },
+            Some(&events),
+            |_| 1,
+            |_, _, _| panic!("events.poll must not reach the UI"),
+        )
+        .unwrap();
+        assert_eq!(value["events"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn events_poll_respects_group_filters() {
+        let events = Mutex::new(EventLog::default());
+        let fault = dispatch_method_with_events(
+            "events.poll",
+            json!({}),
+            "test",
+            &LocalControlMode {
+                read_only: false,
+                groups: vec!["sessions".to_string()],
+            },
+            Some(&events),
+            |_| 1,
+            |_, _, _| panic!("disabled group must not reach the UI"),
+        )
+        .unwrap_err();
+        assert_eq!(fault.code, -32002);
     }
 }

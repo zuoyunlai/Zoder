@@ -12,6 +12,7 @@ Usage:
   zoderctl.ps1 prompt send <sessionId|-> <text...>
   zoderctl.ps1 permission answer <sessionId> <optionId>
   zoderctl.ps1 schedule run <jobId>
+  zoderctl.ps1 events [--session <id>] [--after <seq>]
 "@
 }
 
@@ -76,31 +77,87 @@ switch ($args[0]) {
     $method = "schedule.run"
     $params.id = $args[2]
   }
+  "events" {
+    $method = "events.poll"
+    $session = $null
+    $after = $null
+    $i = 1
+    while ($i -lt $args.Count) {
+      switch ($args[$i]) {
+        "--session" {
+          if ($i + 1 -ge $args.Count) { Show-Usage; exit 1 }
+          $i++
+          $session = $args[$i]
+        }
+        "--after" {
+          if ($i + 1 -ge $args.Count) { Show-Usage; exit 1 }
+          $i++
+          $after = [int64]$args[$i]
+        }
+        default { Show-Usage; exit 1 }
+      }
+      $i++
+    }
+    $params.session = $session
+    $params.after = $after
+  }
   default { Show-Usage; exit 1 }
 }
 
 $discovery = Get-Content -Raw $discoveryPath | ConvertFrom-Json
 $token = (Get-Content -Raw $tokenPath).Trim()
-$body = @{
-  jsonrpc = "2.0"
-  id = 1
-  method = $method
-  params = $params
-} | ConvertTo-Json -Depth 8 -Compress
 
-try {
-  $response = Invoke-RestMethod `
-    -Method Post `
-    -Uri ("http://127.0.0.1:" + $discovery.port + "/rpc") `
-    -Headers @{ Authorization = "Bearer $token" } `
-    -ContentType "application/json" `
-    -Body $body
-} catch {
-  $detail = $_.ErrorDetails.Message
-  if ($detail) { Fail $detail }
-  Fail $_.Exception.Message
+function Invoke-Rpc([string]$Method, [hashtable]$Params) {
+  $body = @{
+    jsonrpc = "2.0"
+    id = 1
+    method = $Method
+    params = $Params
+  } | ConvertTo-Json -Depth 8 -Compress
+  try {
+    return Invoke-RestMethod `
+      -Method Post `
+      -Uri ("http://127.0.0.1:" + $discovery.port + "/rpc") `
+      -Headers @{ Authorization = "Bearer $token" } `
+      -ContentType "application/json" `
+      -Body $body
+  } catch {
+    $detail = $_.ErrorDetails.Message
+    if ($detail) { Fail $detail }
+    Fail $_.Exception.Message
+  }
 }
 
+if ($method -eq "events.poll") {
+  $last = $after
+  while ($true) {
+    $poll = @{}
+    if ($session) { $poll.session = $session }
+    if ($null -ne $last) { $poll.after = $last }
+    $response = Invoke-Rpc $method $poll
+    if ($response.error) {
+      Fail ("{0} (code {1})" -f $response.error.message, $response.error.code)
+    }
+    $result = $response.result
+    if ($result.resync) {
+      [Console]::Error.WriteLine("resync required: buffered events were dropped; continuing from seq $($result.seq)")
+      $last = [int64]$result.seq
+      continue
+    }
+    $events = @($result.events)
+    if ($events.Count -eq 0) {
+      if ($null -eq $last) { $last = [int64]$result.seq }
+      Start-Sleep -Milliseconds 500
+      continue
+    }
+    foreach ($event in $events) {
+      $event | ConvertTo-Json -Depth 8 -Compress
+      $last = [int64]$event.seq
+    }
+  }
+}
+
+$response = Invoke-Rpc $method $params
 if ($response.error) {
   Fail ("{0} (code {1})" -f $response.error.message, $response.error.code)
 }

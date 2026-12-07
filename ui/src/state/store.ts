@@ -32,6 +32,7 @@ import {
 } from "../attachments";
 import { resolveBootstrap, type Bootstrap } from "../bootstrap";
 import { loadQueued, saveQueued } from "../queued";
+import { publishLocalEvent } from "../localEvents";
 import {
   addAttentionItem,
   loadAttentionItems,
@@ -782,6 +783,20 @@ function createState(
               if (item) addAttention(item);
             }
           }
+          if (notification.update.sessionUpdate === "tool_call") {
+            publishLocalEvent("tool.start", notification.sessionId, {
+              name: notification.update.title,
+              kind: notification.update.kind,
+            });
+          } else if (
+            notification.update.sessionUpdate === "tool_call_update" &&
+            (notification.update.status === "completed" ||
+              notification.update.status === "failed")
+          ) {
+            publishLocalEvent("tool.end", notification.sessionId, {
+              status: notification.update.status,
+            });
+          }
           if (notification.update.sessionUpdate === "session_info_update") {
             const goose = (
               notification.update._meta as
@@ -793,13 +808,20 @@ function createState(
               const runId = goose.activeRunId;
               const sessionId = notification.sessionId;
               if (typeof runId === "string" && runId) {
+                const started = !activeRunBySession.has(sessionId);
                 failedSessions.delete(sessionId);
                 activeRunBySession.set(sessionId, runId);
                 runningSessions.add(sessionId);
                 syncRunning();
+                if (started) {
+                  publishLocalEvent("turn.start", sessionId, { runId });
+                }
               } else {
                 const hadActiveRun = activeRunBySession.has(sessionId);
                 const failed = failedSessions.delete(sessionId);
+                if (hadActiveRun) {
+                  publishLocalEvent("turn.end", sessionId, { failed });
+                }
                 activeRunBySession.delete(sessionId);
                 runningSessions.delete(sessionId);
                 syncRunning();
@@ -958,6 +980,10 @@ function createState(
           }
           syncElicitation();
           if (wasStreaming) {
+            publishLocalEvent("error", null, {
+              message: "连接已断开",
+              reconnecting: true,
+            });
             set((state) => ({
               items: [
                 ...state.items,
