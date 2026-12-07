@@ -1,0 +1,49 @@
+param(
+    [switch]$SkipE2e,
+    [switch]$SkipPatchCompat
+)
+
+$ErrorActionPreference = 'Stop'
+
+$Root = Split-Path -Parent $PSScriptRoot
+Set-Location $Root
+
+$Cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
+if (-not (Test-Path -LiteralPath $Cargo)) { $Cargo = 'cargo' }
+
+function Step([string]$Name, [scriptblock]$Body) {
+    Write-Host "== $Name" -ForegroundColor Cyan
+    & $Body
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Name failed"
+    }
+}
+
+$running = Get-Process zoder-desktop, zoder-engine -ErrorAction SilentlyContinue
+if ($running) {
+    throw 'Close Zoder (zoder-desktop / zoder-engine) before running presubmit: the Rust tests copy the sidecar and need the binaries unlocked.'
+}
+
+$env:AWS_LC_SYS_PREBUILT_NASM = '1'
+$env:CARGO_HTTP_PROXY = ''
+
+Step 'version consistency' { & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-versions.ps1 }
+Step 'rustfmt' { & $Cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check }
+Step 'clippy' {
+    & $Cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+}
+Step 'rust tests' {
+    & $Cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+}
+Step 'ui build' { & npm --prefix ui run build }
+Step 'ui unit tests' { & npm --prefix ui test -- --run }
+if (-not $SkipE2e) {
+    Step 'ui e2e' { & npm --prefix ui run test:e2e }
+}
+if (-not $SkipPatchCompat) {
+    Step 'patch compatibility' {
+        & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-patch-compat.ps1 -Pinned
+    }
+}
+
+Write-Host 'presubmit passed' -ForegroundColor Green
