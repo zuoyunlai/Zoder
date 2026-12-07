@@ -261,7 +261,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 ### 需要外部输入或发布流程
 
 - **Windows 代码签名**：安装脚本支持指纹/时间戳/SignCommand 环境变量，但没有配置真实证书 Secrets，发布工作流尚未实际产出签名安装包。
-- **自动更新**：未集成 Tauri updater 插件，也没有更新公钥/端点；「检查更新」只打开 GitHub Releases。
+- **自动更新已接入**：Tauri updater 插件、公钥与 GitHub Releases manifest 已配置；发布时仍需配置 `TAURI_SIGNING_PRIVATE_KEY` 与密码 Secrets。
 - **发布验证**：`release.yml` 是骨架，尚未用真实 tag 跑通；`check-versions.ps1` 只校验版本一致。
 
 ### 测试与 CI
