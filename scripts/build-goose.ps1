@@ -46,9 +46,13 @@ while ($null -eq $lock) {
 
 try {
     if (-not (Test-Path -LiteralPath (Join-Path $Clone '.git'))) {
-        [IO.Directory]::CreateDirectory((Split-Path -Parent $Clone)) | Out-Null
-        git clone --depth 1 --branch $Tag https://github.com/aaif-goose/goose $Clone
-        if ($LASTEXITCODE -ne 0) { throw "git clone failed" }
+        # rust-cache may restore target/ without .git; clone refuses a
+        # non-empty destination, so initialize the repository in place.
+        [IO.Directory]::CreateDirectory($Clone) | Out-Null
+        git -C $Clone init
+        if ($LASTEXITCODE -ne 0) { throw "git init failed" }
+        git -C $Clone remote add origin https://github.com/aaif-goose/goose
+        if ($LASTEXITCODE -ne 0) { throw "git remote failed" }
     }
 
     $tagRef = git -C $Clone rev-parse -q --verify "refs/tags/$Tag" 2>$null
