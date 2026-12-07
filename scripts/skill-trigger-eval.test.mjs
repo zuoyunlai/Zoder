@@ -3,12 +3,14 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";import {
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  aggregateCases,
   analyzeTrace,
   classifyUpdate,
   DEFAULT_CASES,
   DEFAULT_SKILLS,
   engineEnv,
   finalVerdict,
+  makeTemp,
   normalizeCases,
   providerJson,
   safeRemove,
@@ -223,6 +225,45 @@ test("does not stop early for a foreign skill", () => {
   );
 });
 
+test("aggregates repeated runs per case", () => {
+  const [aggregate] = aggregateCases([
+    {
+      caseId: "new-feature",
+      id: "new-feature",
+      expectSkill: "brainstorm",
+      verdict: "triggered",
+      markerConfirmed: true,
+      loadedSkills: ["brainstorm"],
+      elapsedMs: 100,
+    },
+    {
+      caseId: "new-feature",
+      id: "new-feature",
+      expectSkill: "brainstorm",
+      verdict: "missed",
+      markerConfirmed: false,
+      loadedSkills: [],
+      elapsedMs: 200,
+    },
+    {
+      caseId: "new-feature",
+      id: "new-feature",
+      expectSkill: "brainstorm",
+      verdict: "triggered",
+      markerConfirmed: true,
+      loadedSkills: ["brainstorm"],
+      elapsedMs: 300,
+    },
+  ]);
+
+  assert.equal(aggregate.reps, 3);
+  assert.equal(aggregate.triggered, 2);
+  assert.equal(aggregate.missed, 1);
+  assert.equal(aggregate.triggerRate, 2 / 3);
+  assert.equal(aggregate.markerConfirmed, 2);
+  assert.equal(aggregate.avgMs, 200);
+});
+
 test("summarizes trigger and false-positive rates", () => {
   const summary = summarize([
     { verdict: "triggered" },
@@ -260,6 +301,15 @@ test("normalizes cases and rejects malformed ones", () => {
     () => normalizeCases([{ id: "x", prompt: "p", expectSkill: 42 }]),
     /expectSkill/,
   );
+});
+
+test("creates an isolated temp directory", () => {
+  const dir = makeTemp("zoder-temp-test-");
+
+  assert.ok(existsSync(dir));
+  assert.match(dir, /zoder-temp-test-/);
+
+  safeRemove(dir);
 });
 
 test("safeRemove ignores a directory Windows still has locked", () => {

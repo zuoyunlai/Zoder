@@ -292,6 +292,49 @@ export function summarize(results) {
   };
 }
 
+export function aggregateCases(results) {
+  const map = new Map();
+  for (const result of results) {
+    const id = result.caseId ?? result.id;
+    if (!map.has(id)) {
+      map.set(id, {
+        id,
+        prompt: result.prompt,
+        expectSkill: result.expectSkill,
+        reps: 0,
+        triggered: 0,
+        late: 0,
+        missed: 0,
+        clean: 0,
+        unexpected: 0,
+        error: 0,
+        markerConfirmed: 0,
+        elapsedMs: 0,
+        loadedSkills: [],
+      });
+    }
+    const aggregate = map.get(id);
+    aggregate.reps += 1;
+    if (result.verdict in aggregate) aggregate[result.verdict] += 1;
+    if (result.markerConfirmed) aggregate.markerConfirmed += 1;
+    aggregate.elapsedMs += result.elapsedMs ?? 0;
+    for (const skill of result.loadedSkills ?? []) {
+      if (!aggregate.loadedSkills.includes(skill)) {
+        aggregate.loadedSkills.push(skill);
+      }
+    }
+  }
+  return [...map.values()].map((aggregate) => ({
+    ...aggregate,
+    avgMs: aggregate.reps
+      ? Math.round(aggregate.elapsedMs / aggregate.reps)
+      : 0,
+    triggerRate: aggregate.expectSkill
+      ? aggregate.triggered / aggregate.reps
+      : null,
+  }));
+}
+
 export function shouldStopEarly(
   updates,
   expectSkill,
@@ -372,6 +415,17 @@ export function writeSkillPack(dir, skills = DEFAULT_SKILLS) {
       `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}\n`,
       "utf8",
     );
+  }
+}
+
+export function makeTemp(prefix) {
+  const root = process.env.SKILL_TRIGGER_TMPDIR || tmpdir();
+  try {
+    return mkdtempSync(join(root, prefix));
+  } catch {
+    const fallback = join(ROOT, ".tmp_skill_trigger");
+    mkdirSync(fallback, { recursive: true });
+    return mkdtempSync(join(fallback, prefix));
   }
 }
 
@@ -496,6 +550,9 @@ export function engineEnv({
     TEMP: join(home, "temp"),
     TMP: join(home, "temp"),
     GOOSE_DISABLE_TELEMETRY: "1",
+    // The engine resolves its home through the Windows Profile API, so it
+    // still sees the real ~/.agents/skills and ~/.claude plugin hooks. Disabling
+    // the security plugin keeps its venv bootstrap from stalling a run.
     SECURITY_GUIDANCE_DISABLE: "1",
     SECURITY_WARNINGS_STATE_DIR: join(home, "security-state"),
     GOOSE_SERVER__SECRET_KEY: token,
@@ -789,6 +846,8 @@ function toolSummary(updates) {
 async function runCase({
   client,
   id,
+  caseId,
+  rep,
   prompt,
   expectSkill,
   before,
@@ -797,7 +856,7 @@ async function runCase({
   timeoutMs,
   keep,
 }) {
-  const workspace = mkdtempSync(join(tmpdir(), "zoder-skill-case-"));
+  const workspace = makeTemp("zoder-skill-case-");
   if (!baseline) writeSkillPack(workspace);
   const updates = [];
   let sessionId = null;
@@ -869,6 +928,8 @@ async function runCase({
   const timedOut = Boolean(error && /timeout/i.test(error));
   const result = {
     id,
+    caseId: caseId ?? id,
+    rep: rep ?? 1,
     prompt,
     expectSkill,
     before,
@@ -922,6 +983,7 @@ async function runTarget({
   timeoutMs,
   keep,
   logDir,
+  reps,
 }) {
   const separator = target.indexOf(":");
   const provider = separator < 0 ? target : target.slice(0, separator);
@@ -934,7 +996,7 @@ async function runTarget({
     throw new Error(`${provider}: ${preset.env} is not set`);
   }
 
-  const home = mkdtempSync(join(tmpdir(), "zoder-skill-home-"));
+  const home = makeTemp("zoder-skill-home-");
   writeEngineHome(home, provider, model);
   const logPath = join(logDir, `${provider}-${model}.log`);
   const engine = await startEngine({
@@ -952,20 +1014,24 @@ async function runTarget({
     await client.open();
     await initializeClient(client);
     const results = [];
-    for (const item of cases) {
-      results.push(
-        await runCase({
-          client,
-          id: item.id,
-          prompt: item.prompt,
-          expectSkill: item.expectSkill,
-          before: item.before ?? "code",
-          packSkills,
-          baseline,
-          timeoutMs,
-          keep,
-        }),
-      );
+    for (let rep = 1; rep <= reps; rep += 1) {
+      for (const item of cases) {
+        results.push(
+          await runCase({
+            client,
+            id: item.id,
+            caseId: item.id,
+            rep,
+            prompt: item.prompt,
+            expectSkill: item.expectSkill,
+            before: item.before ?? "code",
+            packSkills,
+            baseline,
+            timeoutMs,
+            keep,
+          }),
+        );
+      }
     }
     return { provider, model, results };
   } finally {
@@ -985,6 +1051,7 @@ function parseArgs(argv) {
     baseline: false,
     keep: false,
     timeoutMs: 120000,
+    reps: 1,
     engine: null,
     out: null,
     dryRun: false,
@@ -1020,6 +1087,9 @@ function parseArgs(argv) {
         break;
       case "--timeout":
         options.timeoutMs = Number(value()) * 1000;
+        break;
+      case "--reps":
+        options.reps = Math.max(1, Number(value()) || 1);
         break;
       case "--engine":
         options.engine = value();
@@ -1069,6 +1139,7 @@ Options:
   --cases <file>               JSON array of cases.
   --baseline                   Run without installing the skill pack.
   --timeout <seconds>          Per-case timeout (default 120).
+  --reps <n>                   Repeat every case n times (default 1; use 3+ for a stable rate).
   --engine <path>              Engine binary (default: bundled zoder-engine).
   --out <file>                 Result JSON path.
   --keep                       Keep temp workspaces and engine homes.
@@ -1076,6 +1147,9 @@ Options:
   --dry-run                    Analyze a trace instead of launching the engine.
   --trace <file>               Trace JSON for --dry-run.
   --expect <skill>             Expected skill for --dry-run.
+
+Environment:
+  SKILL_TRIGGER_TMPDIR         Temp root for workspaces and engine homes.
 `);
 }
 
@@ -1090,11 +1164,15 @@ function formatTable(targets) {
   ].join(" ");
   lines.push(header, "-".repeat(header.length));
   for (const target of targets) {
+    const showRep = target.results.some((result) => (result.rep ?? 1) > 1);
     for (const result of target.results) {
+      const label = showRep
+        ? `${result.caseId ?? result.id}#${result.rep}`
+        : String(result.id);
       lines.push(
         [
           `${target.provider}/${target.model}`.padEnd(36),
-          String(result.id).padEnd(16),
+          label.padEnd(16),
           String(result.verdict).padEnd(12),
           (result.loadedSkills.join(",") || "-").padEnd(18),
           `${(result.elapsedMs / 1000).toFixed(1)}s`.padEnd(7),
@@ -1171,6 +1249,7 @@ async function main() {
         timeoutMs: options.timeoutMs,
         keep: options.keep,
         logDir,
+        reps: options.reps,
       });
       runs.push(run);
       const summary = summarize(run.results);
@@ -1180,9 +1259,10 @@ async function main() {
       );
     } catch (error) {
       console.error(`target failed: ${error.message}`);
+      const separator = target.indexOf(":");
       runs.push({
-        provider: target,
-        model: "",
+        provider: separator < 0 ? target : target.slice(0, separator),
+        model: separator < 0 ? "" : target.slice(separator + 1),
         results: cases.map((item) => ({
           ...item,
           verdict: "error",
@@ -1204,6 +1284,20 @@ async function main() {
         `late ${summary.late}, missed ${summary.missed}, unexpected ${summary.unexpected}, ` +
         `clean ${summary.clean}, errors ${summary.errors}`,
     );
+    for (const aggregate of aggregateCases(run.results)) {
+      if (aggregate.expectSkill) {
+        console.log(
+          `  ${aggregate.id}: trigger ${aggregate.triggered}/${aggregate.reps} ` +
+            `(marker ${aggregate.markerConfirmed}), late ${aggregate.late}, ` +
+            `missed ${aggregate.missed}, err ${aggregate.error}`,
+        );
+      } else {
+        console.log(
+          `  ${aggregate.id}: clean ${aggregate.clean}/${aggregate.reps}, ` +
+            `unexpected ${aggregate.unexpected}, err ${aggregate.error}`,
+        );
+      }
+    }
   }
 
   const report = {
@@ -1211,10 +1305,12 @@ async function main() {
     finishedAt: new Date().toISOString(),
     baseline: options.baseline,
     engine: engineBin,
+    reps: options.reps,
     cases,
     targets: runs.map((run) => ({
       ...run,
       summary: summarize(run.results),
+      caseAggregates: aggregateCases(run.results),
     })),
   };
   const outPath =

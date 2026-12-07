@@ -340,3 +340,9 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **broker 请求重组**：接受的套接字可能继承监听器的非阻塞模式，请求分包时第二次 `read` 会立即 `WouldBlock` 而丢失 `Authorization`，表现为随机 401。现在强制阻塞读取并重组到 `\r\n\r\n`（上限 8KB），只解析头部、忽略请求体，并以常量时间比较 bearer token（提交 `445c2d9`）。
 - **provider 删除顺序**：`delete_model_provider` 先在不动密钥的情况下完成路径与内置供应商校验，再用该供应商实际的 `key_account` 清除密钥（失败只记日志），最后删除文件；避免删除失败却残留密钥，以及 `key_account` 与 id 不同时清错账户。
 - **验证**：Rust 224 项通过（2 ignored）；UI 113 文件 / 789 项通过；`check-engine-settings`、`check-specs`、`check-versions`、`check-redaction-parity` 及其单测全部通过。
+
+## 27. 预览服务器加固（2026-12-08）
+
+- **CSP 覆盖所有响应**：原先只有 `text/html` 带 `Content-Security-Policy`，而被预览页引用的 SVG 作为文档打开时同样会执行脚本，且没有 `connect-src` 约束，可绕过外层 `sandbox` 的抓取限制。现在 `html_preview.rs` 对每个响应（HTML、JS、CSS、图片、SVG 等）都发送同一套 CSP，`connect-src` 只放行预览票据 origin。
+- **点文件围栏**：预览资产请求拒绝任何以 `.` 开头的路径段，`/.env`、`/.git/config` 等返回 403；预览目录内的普通文件不受影响。
+- **验证**：新增 `refuses_dotfiles_under_the_entry_directory` 与 CSS 响应的 CSP 断言；Rust 242 项通过（3 ignored），clippy 无警告。

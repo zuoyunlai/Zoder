@@ -393,11 +393,7 @@ mod tests {
 
         assert!(get(port, &host, "/.env").starts_with("HTTP/1.1 403 Forbidden"));
         assert!(get(port, &host, "/.git/config").starts_with("HTTP/1.1 403 Forbidden"));
-        assert!(
-            get(port, &host, "/").starts_with("HTTP/1.1 200 OK"),
-            "{}",
-            get(port, &host, "/")
-        );
+        assert!(get(port, &host, "/").starts_with("HTTP/1.1 200 OK"));
 
         fs::remove_dir_all(root).ok();
     }
