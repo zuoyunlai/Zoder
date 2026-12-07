@@ -36,10 +36,7 @@ pub enum SourceLanguage {
 }
 
 pub fn language_for_path(path: &str) -> Option<SourceLanguage> {
-    let extension = Path::new(path)
-        .extension()?
-        .to_str()?
-        .to_ascii_lowercase();
+    let extension = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
     match extension.as_str() {
         "rs" => Some(SourceLanguage::Rust),
         "ts" | "mts" | "cts" => Some(SourceLanguage::TypeScript),
@@ -62,11 +59,7 @@ fn tree_sitter_language(language: SourceLanguage) -> tree_sitter::Language {
     }
 }
 
-pub fn symbols_from_source(
-    language: SourceLanguage,
-    path: &str,
-    source: &str,
-) -> Vec<Symbol> {
+pub fn symbols_from_source(language: SourceLanguage, path: &str, source: &str) -> Vec<Symbol> {
     let mut parser = Parser::new();
     if parser
         .set_language(&tree_sitter_language(language))
@@ -109,29 +102,17 @@ fn walk(
 ) {
     let kind = node.kind();
     match language {
-        SourceLanguage::Rust => {
-            collect_rust(node, source, path, parent, grandparent, out)
-        }
+        SourceLanguage::Rust => collect_rust(node, source, path, parent, grandparent, out),
         SourceLanguage::TypeScript | SourceLanguage::Tsx | SourceLanguage::JavaScript => {
             collect_typescript(node, source, path, parent, out)
         }
-        SourceLanguage::Python => {
-            collect_python(node, source, path, parent, grandparent, out)
-        }
+        SourceLanguage::Python => collect_python(node, source, path, parent, grandparent, out),
         SourceLanguage::Go => collect_go(node, source, path, parent, out),
     }
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk(
-            child,
-            source,
-            path,
-            language,
-            Some(kind),
-            parent,
-            out,
-        );
+        walk(child, source, path, language, Some(kind), parent, out);
     }
 }
 
@@ -176,9 +157,7 @@ fn collect_typescript(
     out: &mut Vec<Symbol>,
 ) {
     match node.kind() {
-        "function_declaration"
-        | "generator_function_declaration"
-        | "function_signature" => {
+        "function_declaration" | "generator_function_declaration" | "function_signature" => {
             if let Some(name) = field_name(node, "name", source) {
                 push_symbol(out, node, name, "function", source, path);
             }
@@ -209,10 +188,7 @@ fn collect_typescript(
             }
         }
         "lexical_declaration" | "variable_declaration" => {
-            let top_level = matches!(
-                parent,
-                Some("program") | Some("export_statement") | None
-            );
+            let top_level = matches!(parent, Some("program") | Some("export_statement") | None);
             if !top_level {
                 return;
             }
@@ -229,9 +205,7 @@ fn collect_typescript(
                 let Some(name) = field_name(child, "name", source) else {
                     continue;
                 };
-                let value_kind = child
-                    .child_by_field_name("value")
-                    .map(|value| value.kind());
+                let value_kind = child.child_by_field_name("value").map(|value| value.kind());
                 let symbol_kind = if matches!(
                     value_kind,
                     Some("arrow_function") | Some("function_expression") | Some("function")
@@ -509,26 +483,53 @@ pub fn search_symbols(
     state: tauri::State<'_, SymbolIndexState>,
 ) -> Result<Vec<Symbol>, String> {
     let symbols = cached_symbols(&workspace, &state)?;
+    Ok(rank_symbols(&symbols, &query, limit.unwrap_or(50)))
+}
+
+pub fn rank_symbols(symbols: &[Symbol], query: &str, limit: usize) -> Vec<Symbol> {
     let needle = query.trim().to_lowercase();
-    let mut results: Vec<Symbol> = symbols
-        .into_iter()
-        .filter(|symbol| {
-            needle.is_empty()
-                || symbol.name.to_lowercase().contains(&needle)
-                || symbol.file.to_lowercase().contains(&needle)
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut ranked: Vec<(u8, &Symbol)> = symbols
+        .iter()
+        .filter_map(|symbol| {
+            let name = symbol.name.to_lowercase();
+            let file = symbol.file.to_lowercase();
+            let score = if name == needle {
+                0
+            } else if name.starts_with(&needle) {
+                1
+            } else if name.contains(&needle) {
+                2
+            } else if file.contains(&needle) {
+                3
+            } else {
+                return None;
+            };
+            Some((score, symbol))
         })
         .collect();
-    results.truncate(limit.unwrap_or(50).clamp(1, 200));
-    Ok(results)
+    ranked.sort_by(|(left_score, left), (right_score, right)| {
+        left_score
+            .cmp(right_score)
+            .then_with(|| left.name.cmp(&right.name))
+            .then_with(|| left.file.cmp(&right.file))
+            .then_with(|| left.line.cmp(&right.line))
+    });
+    ranked
+        .into_iter()
+        .take(limit.clamp(1, 200))
+        .map(|(_, symbol)| symbol.clone())
+        .collect()
 }
 
 #[tauri::command]
 pub fn file_outline(workspace: String, relative: String) -> Result<Vec<Symbol>, String> {
     let root = PathBuf::from(&workspace);
-    let language =
-        language_for_path(&relative).ok_or_else(|| "不支持的文件类型".to_string())?;
-    let source = crate::workspace::read_text_file(&root, &relative)
-        .map_err(|error| error.to_string())?;
+    let language = language_for_path(&relative).ok_or_else(|| "不支持的文件类型".to_string())?;
+    let source =
+        crate::workspace::read_text_file(&root, &relative).map_err(|error| error.to_string())?;
     Ok(symbols_from_source(language, &relative, &source))
 }
 
@@ -549,10 +550,7 @@ mod tests {
             language_for_path("src/app.ts"),
             Some(SourceLanguage::TypeScript)
         );
-        assert_eq!(
-            language_for_path("src/app.tsx"),
-            Some(SourceLanguage::Tsx)
-        );
+        assert_eq!(language_for_path("src/app.tsx"), Some(SourceLanguage::Tsx));
         assert_eq!(
             language_for_path("src/app.js"),
             Some(SourceLanguage::JavaScript)
@@ -658,6 +656,42 @@ const Limit = 3
         assert!(has(&symbols, "Hello", "method", 7));
         assert!(has(&symbols, "Build", "function", 9));
         assert!(has(&symbols, "Limit", "const", 11));
+    }
+
+    fn symbol(name: &str, file: &str, line: u32) -> Symbol {
+        Symbol {
+            name: name.to_string(),
+            kind: "function".to_string(),
+            file: file.to_string(),
+            line,
+            signature: String::new(),
+        }
+    }
+
+    #[test]
+    fn ranks_exact_prefix_contains_and_file_matches() {
+        let symbols = vec![
+            symbol("other", "src/user.rs", 9),
+            symbol("build_user", "src/a.rs", 4),
+            symbol("UserStore", "src/b.rs", 2),
+            symbol("user", "src/c.rs", 7),
+        ];
+
+        let ranked = rank_symbols(&symbols, "USER", 10);
+        let names: Vec<&str> = ranked.iter().map(|entry| entry.name.as_str()).collect();
+
+        assert_eq!(names, vec!["user", "UserStore", "build_user", "other"]);
+    }
+
+    #[test]
+    fn rank_symbols_respects_limit_and_empty_query() {
+        let symbols = vec![
+            symbol("user", "src/a.rs", 1),
+            symbol("user_store", "src/b.rs", 2),
+        ];
+
+        assert!(rank_symbols(&symbols, "   ", 10).is_empty());
+        assert_eq!(rank_symbols(&symbols, "user", 1).len(), 1);
     }
 
     #[test]
