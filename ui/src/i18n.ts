@@ -954,6 +954,30 @@ const EN: Record<string, string> = {
   "更新通道": "Update channel",
   "稳定版": "Stable",
   "预览版": "Preview",
+  "功能开关": "Feature flags",
+  "高风险功能可在此关闭；关闭后立即生效。":
+    "Risky features can be turned off here; changes apply immediately.",
+  "注意力中心": "Attention center",
+  "后台会话的审批、完成与错误提醒。":
+    "Approvals, completions and errors from background sessions.",
+  "上下文 chips": "Context chips",
+  "在输入框中以 chip 展示文件、目录与 Agent 引用。":
+    "Show file, folder and agent references as chips in the composer.",
+  "结构化提问": "Structured questions",
+  "Agent 通过表单向用户补充信息。":
+    "The agent asks for missing details with a form.",
+  "子代理任务卡": "Subagent task cards",
+  "在工具卡中展示子代理任务进度与失败。":
+    "Show subagent task progress and failures in tool cards.",
+  "语音听写": "Voice dictation",
+  "用麦克风录音并由当前聊天模型转写。":
+    "Record with the microphone and transcribe with the active chat model.",
+  "本地预览": "Local preview",
+  "在右侧面板打开工具输出中的本地开发服务器。":
+    "Open local dev servers from tool output in the right panel.",
+  "本地控制 API": "Local control API",
+  "允许本机脚本通过回环 JSON-RPC 驱动会话与审批。":
+    "Let local scripts drive sessions and approvals over loopback JSON-RPC.",
   "检查中…": "Checking...",
   "已是最新版本（{version}）": "You're up to date ({version})",
   "发现新版本 {version}": "New version {version} is available",

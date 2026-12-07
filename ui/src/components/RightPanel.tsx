@@ -7,6 +7,7 @@ import type { DirEntry } from "../workspace";
 import { searchWorkspaceSymbols, type WorkspaceSymbol } from "../symbols";
 import { FileOutline } from "./FileOutline";
 import { FilePreview } from "./FilePreview";
+import { useFeature } from "../features";
 import { SymbolSearchList } from "./SymbolSearchList";
 import { WorkspaceTree } from "./WorkspaceTree";
 
@@ -58,10 +59,11 @@ export function RightPanel({
   const [searchMode, setSearchMode] = useState<
     "files" | "content" | "symbols" | "preview"
   >("files");
+  const previewEnabled = useFeature("Preview");
 
   useEffect(() => {
-    if (previewUrl) setSearchMode("preview");
-  }, [previewUrl]);
+    if (previewUrl && previewEnabled) setSearchMode("preview");
+  }, [previewUrl, previewEnabled]);
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [matches, setMatches] = useState<ContentMatch[]>([]);
   const [symbolResults, setSymbolResults] = useState<WorkspaceSymbol[]>([]);
@@ -281,7 +283,10 @@ export function RightPanel({
             ) : null}
           </div>
           <div className="mt-1.5 flex items-center gap-2">
-            {(["files", "content", "symbols", "preview"] as const).map((mode) => (
+            {(previewEnabled
+              ? (["files", "content", "symbols", "preview"] as const)
+              : (["files", "content", "symbols"] as const)
+            ).map((mode) => (
               <button
                 key={mode}
                 type="button"
@@ -331,7 +336,7 @@ export function RightPanel({
         </div>
       ) : null}
 
-      {searchMode === "preview" ? (
+      {searchMode === "preview" && previewEnabled ? (
         previewUrl ? (
           <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
             <div className="flex items-center justify-between gap-2">

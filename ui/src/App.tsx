@@ -50,6 +50,7 @@ import { setLanguage, useT } from "./i18n";
 import { logError } from "./log";
 import { errorMessage } from "./errors";
 import { dispatchLocalControl, LocalControlError } from "./localControl";
+import { useFeature } from "./features";
 import { startDictation, type DictationRecorder } from "./dictation";
 import { listenForOAuthUrls } from "./oauthEvents";
 import { closePreview, openPreview } from "./preview";
@@ -218,6 +219,9 @@ export default function App() {
   const replyStyle = useReplyStyle();
   const slashCommandsEnabled = useSlashCommandsEnabled();
   const status = useAppStore((state) => state.status);
+  const attentionCenterEnabled = useFeature("AttentionCenter");
+  const contextChipsEnabled = useFeature("ContextChips");
+  const elicitationEnabled = useFeature("Elicitation");
   const queued = useAppStore((state) => state.queued);
   const running = useAppStore((state) => state.running);
   const sessions = useAppStore((state) => state.sessions);
@@ -1582,14 +1586,16 @@ export default function App() {
             >
               {currentTitle}
             </h1>
-            <AttentionCenter
-              items={attention}
-              sessions={sessions}
-              onActivate={(id) => void activateAttention(id)}
-              onMarkAllRead={markAllAttentionRead}
-              onClearRead={clearReadAttention}
-              onDismiss={dismissAttention}
-            />
+            {attentionCenterEnabled ? (
+              <AttentionCenter
+                items={attention}
+                sessions={sessions}
+                onActivate={(id) => void activateAttention(id)}
+                onMarkAllRead={markAllAttentionRead}
+                onClearRead={clearReadAttention}
+                onDismiss={dismissAttention}
+              />
+            ) : null}
             {currentSession ? (
               <SessionBranchChip
                 session={currentSession}
@@ -1637,7 +1643,7 @@ export default function App() {
                 streaming={status === "streaming"}
                 queued={queued}
                 draft={drafts[currentId] ?? ""}
-                chips={composerChips}
+                chips={contextChipsEnabled ? composerChips : undefined}
                 mode={composerMode}
                 model={composerModel}
                 menuActions={composerMenuActions}
@@ -1807,7 +1813,7 @@ export default function App() {
           onReject={rejectPermission}
         />
       ) : null}
-      {elicitation ? (
+      {elicitationEnabled && elicitation ? (
         <ElicitationDialog
           request={elicitation.request}
           onSubmit={(content) => void answerElicitation(content)}

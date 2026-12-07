@@ -1,9 +1,48 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ToolCallCard } from "./ToolCallCard";
+import { setFeatureEnabled } from "../features";
 
 describe("ToolCallCard", () => {
   afterEach(cleanup);
+
+  it("hides the preview action when the feature is off", () => {
+    setFeatureEnabled("Preview", false);
+    render(
+      <ToolCallCard
+        title="dev server"
+        status="completed"
+        output="ready at http://localhost:5173"
+        onPreview={() => {}}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: "预览" }),
+    ).not.toBeInTheDocument();
+    setFeatureEnabled("Preview", true);
+  });
+
+  it("hides subagent tasks when the feature is off", () => {
+    setFeatureEnabled("SubagentTasks", false);
+    render(
+      <ToolCallCard
+        title="subagent · tasks"
+        status="in_progress"
+        subagent={{
+          state: "running",
+          total: 1,
+          running: 1,
+          completed: 0,
+          failed: 0,
+          tasks: [{ id: "a", name: "scan", status: "running" }],
+        }}
+      />,
+    );
+
+    expect(screen.queryByText("子代理任务")).not.toBeInTheDocument();
+    setFeatureEnabled("SubagentTasks", true);
+  });
 
   it("offers switching to approve mode when auto denied", () => {
     const onSwitchToApprove = vi.fn();

@@ -875,31 +875,16 @@ CI 与本地共用同一个脚本；避免“本地跑一套、CI 跑另一套�
 
 ### 7.3 特性开关
 
-新增 `ui/src/features.ts` + Rust 侧配置读取：
+> 实现状态（2026-12-07）：新增 `ui/src/features.ts`，使用 `zoder.features` v1 版本化存储；设置 → 功能开关可即时启停。已接线：注意力中心、上下文 chips、结构化提问、子代理任务卡、语音听写、本地预览、本地控制 API。默认均开启（本地控制服务本身仍默认关闭）；关闭后对应 UI/入口立即隐藏。符号索引暂未接线，因此未列入开关。
 
-```ts
-export const Feature = {
-  AttentionCenter: false,
-  ContextChips: false,
-  Elicitation: false,
-  SymbolIndex: false,
-} as const;
-```
-
-- 默认关闭，设置页可开（开发/预览通道）。
 - 高风险功能（子代理、预览代理、本地控制）必须有 kill switch。
-- 上线后按反馈逐步默认开启。
+- 新增功能先接线开关，再决定默认值。
 
 ### 7.4 类型化设置与迁移
 
-现状：`preferences.ts` 直接读写 localStorage，键值分散；`migrateStorage.ts` 只做一次前缀迁移。
-
-建议：
-
-- 定义 `SettingsSchema`（版本号 + 字段类型 + 默认值）。
-- 读取时校验，非法值回退默认并记录。
-- 每次结构变更提升版本号，写迁移函数。
-- Rust 侧 `engine_settings.rs` 同样加白名单与类型校验（已有部分）。
+> 实现状态（2026-12-07）：新增 `ui/src/settings/schema.ts` 的 `createSettingsStore`：版本号 + 字段定义（默认值/解析）+ 读取校验 + `migrate` 钩子 + 旧键一次性 `legacy` 播种，非法值回退默认。`preferences.ts` 的 11 个偏好已迁入 `zoder.settings` v1，同时继续写旧键以兼容旧版本；特性开关使用同一套存储。Rust `engine_settings.rs` 原本已有部分白名单校验。
+>
+> 尚未迁移：drafts、projects、sessions 等业务缓存；后续结构变更在 schema 中提升版本并补迁移函数。
 
 ### 7.5 安全日志
 

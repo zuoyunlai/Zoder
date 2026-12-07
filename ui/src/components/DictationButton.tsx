@@ -1,5 +1,6 @@
 import { Mic, Square } from "lucide-react";
 import { useT } from "../i18n";
+import { useFeature } from "../features";
 
 export interface DictationButtonProps {
   recording: boolean;
@@ -15,7 +16,10 @@ export function DictationButton({
   onToggle,
 }: DictationButtonProps) {
   const t = useT();
+  const enabled = useFeature("Dictation");
   const label = recording ? t("停止听写") : t("语音输入");
+
+  if (!enabled) return null;
 
   return (
     <div className="mx-auto flex w-full items-center gap-2 px-4 pb-1 text-xs">

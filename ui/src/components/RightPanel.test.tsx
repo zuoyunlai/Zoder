@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { RightPanel } from "./RightPanel";
+import { setFeatureEnabled } from "../features";
 
 const entries = [
   { name: "src", path: "src", isDir: true },
@@ -58,6 +59,7 @@ describe("RightPanel", () => {
 
 
   beforeEach(() => {
+    setFeatureEnabled("Preview", true);
     invokeMock.mockReset();
     invokeMock.mockResolvedValue(undefined);
   });
@@ -119,6 +121,16 @@ describe("RightPanel", () => {
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith("G:\\work\\src/main.rs"),
     );
+  });
+
+  it("hides the preview tab when the feature is off", () => {
+    setFeatureEnabled("Preview", false);
+    renderPanel();
+
+    expect(
+      screen.queryByRole("button", { name: "预览" }),
+    ).not.toBeInTheDocument();
+    setFeatureEnabled("Preview", true);
   });
 
   it("searches symbols from the right panel", async () => {

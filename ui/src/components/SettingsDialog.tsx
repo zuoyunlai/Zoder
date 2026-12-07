@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, MessageSquare, Palette, Puzzle, Search, Server, ShieldCheck, Smartphone, Webhook, X } from "lucide-react";
+import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, MessageSquare, Palette, Puzzle, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Webhook, X } from "lucide-react";
 import { useT } from "../i18n";
 import { logError } from "../log";
 import {
@@ -19,6 +19,7 @@ import { AppSettings } from "./settings/AppSettings";
 import { AutonomySettings } from "./settings/AutonomySettings";
 import { ChatSettings } from "./settings/ChatSettings";
 import { ExtensionSettings } from "./settings/ExtensionSettings";
+import { FeatureSettings } from "./settings/FeatureSettings";
 import { GeneralSettings } from "./settings/GeneralSettings";
 import { HooksSettings } from "./settings/HooksSettings";
 import { McpSettings } from "./settings/McpSettings";
@@ -42,6 +43,7 @@ export interface SettingsDialogProps {
 
 export type Section =
   | "general"
+  | "features"
   | "chat"
   | "agent"
   | "autonomy"
@@ -64,6 +66,12 @@ const SECTIONS = [
     label: "通用",
     icon: Languages,
     keywords: ["语言", "字号", "字体", "导出", "聊天宽度", "外观"],
+  },
+  {
+    id: "features",
+    label: "功能开关",
+    icon: SlidersHorizontal,
+    keywords: ["功能", "开关", "kill switch", "特性", "实验"],
   },
   {
     id: "chat",
@@ -273,6 +281,7 @@ export function SettingsDialog({
           </header>
           <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto p-5">
             {section === "general" ? <GeneralSettings /> : null}
+            {section === "features" ? <FeatureSettings /> : null}
             {section === "chat" ? (
               <ChatSettings
                 workspace={workspace}
