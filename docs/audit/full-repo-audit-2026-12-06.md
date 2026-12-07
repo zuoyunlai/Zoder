@@ -346,3 +346,5 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **CSP 覆盖所有响应**：原先只有 `text/html` 带 `Content-Security-Policy`，而被预览页引用的 SVG 作为文档打开时同样会执行脚本，且没有 `connect-src` 约束，可绕过外层 `sandbox` 的抓取限制。现在 `html_preview.rs` 对每个响应（HTML、JS、CSS、图片、SVG 等）都发送同一套 CSP，`connect-src` 只放行预览票据 origin。
 - **点文件围栏**：预览资产请求拒绝任何以 `.` 开头的路径段，`/.env`、`/.git/config` 等返回 403；预览目录内的普通文件不受影响。
 - **验证**：新增 `refuses_dotfiles_under_the_entry_directory` 与 CSS 响应的 CSP 断言；Rust 242 项通过（3 ignored），clippy 无警告。
+- **预览代理请求体**：`preview_proxy.rs` 遇到 `Transfer-Encoding` 请求直接回 400（此前会连同该头转发给 dev server，但从不读取分块体，上游只能等到超时），票据比较改用常量时间，登记表上限 16 条并按先入先出淘汰，避免反复打开不同端口时无限增长。
+- **验证补充**：新增 `rejects_chunked_request_bodies`；预览相关 21 项、全量 Rust 通过（3 ignored），clippy 无警告。

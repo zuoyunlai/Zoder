@@ -8,6 +8,7 @@ use std::time::Duration;
 const MAX_HEAD: usize = 32 * 1024;
 const MAX_BODY: usize = 8 * 1024 * 1024;
 const MAX_CONNECTIONS: usize = 16;
+const MAX_TICKETS: usize = 16;
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub fn validate_preview_port(port: u16, blocked: &[u16]) -> Result<u16, String> {
@@ -65,10 +66,14 @@ impl PreviewProxy {
     pub fn register(&self, port: u16, blocked: &[u16]) -> Result<PreviewTarget, String> {
         let port = validate_preview_port(port, blocked)?;
         let ticket = crate::goose::generate_token();
-        self.allowed
+        let mut allowed = self
+            .allowed
             .lock()
-            .map_err(|_| "预览状态不可用".to_string())?
-            .push((ticket.clone(), port));
+            .map_err(|_| "预览状态不可用".to_string())?;
+        if allowed.len() >= MAX_TICKETS {
+            allowed.remove(0);
+        }
+        allowed.push((ticket.clone(), port));
         Ok(PreviewTarget {
             url: format!("http://127.0.0.1:{}/{}/", self.port, ticket),
             port,
@@ -168,6 +173,11 @@ fn handle_client(
     let Some((method, target, _version)) = request_line(&head) else {
         return respond(&mut client, 400, "Bad Request", b"");
     };
+    // Bodies are forwarded verbatim and only sized by Content-Length; a
+    // chunked body would reach the dev server as a half-written request.
+    if crate::local_http::header_value(&head, "transfer-encoding").is_some() {
+        return respond(&mut client, 400, "Bad Request", b"");
+    }
     let (path, query) = match target.split_once('?') {
         Some((path, query)) => (path, Some(query)),
         None => (target, None),
@@ -179,7 +189,7 @@ fn handle_client(
     let upstream_port = allowed.lock().ok().and_then(|entries| {
         entries
             .iter()
-            .find(|(candidate, _)| candidate == ticket)
+            .find(|(candidate, _)| crate::local_control::token_matches(candidate, ticket))
             .map(|(_, port)| *port)
     });
     let Some(port) = upstream_port else {
@@ -431,6 +441,26 @@ mod tests {
             .unwrap();
         let response = read_response(&mut client);
         assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+    }
+
+    #[test]
+    fn rejects_chunked_request_bodies() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let proxy = PreviewProxy::start().unwrap();
+        let target = proxy.register(upstream_port, &[]).unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .write_all(
+                format!(
+                    "POST /{}/submit HTTP/1.1\r\nHost: example\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+                    target.ticket
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let response = read_response(&mut client);
+        assert!(response.starts_with("HTTP/1.1 400"), "{response}");
     }
 
     #[test]
