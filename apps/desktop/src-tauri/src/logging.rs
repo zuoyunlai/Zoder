@@ -3,7 +3,6 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
@@ -25,7 +24,6 @@ impl Level {
 }
 
 const RETENTION_DAYS: u64 = 7;
-const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 static MIN_LEVEL: OnceLock<Level> = OnceLock::new();
 static LOG_DIR: OnceLock<PathBuf> = OnceLock::new();
 
@@ -63,31 +61,82 @@ pub fn format_entry(level: Level, scope: &str, message: &str) -> String {
     format!("[{}] {}", level.label(), format_line(scope, message))
 }
 
+pub(crate) fn days_from_civil(year: i32, month: u32, day: u32) -> u64 {
+    // Howard Hinnant's civil-date algorithm, days since 1970-01-01.
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = (year - era * 400) as u32;
+    let month_prime = (month + 9) % 12;
+    let day_of_year = (153 * month_prime + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era as i64 * 146_097 + day_of_era as i64 - 719_468;
+    days.max(0) as u64
+}
+
+fn leap_year(year: u32) -> bool {
+    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
+}
+
+fn days_in_month(year: u32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap_year(year) => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+fn parse_date(value: &str) -> Option<u64> {
+    if value.len() != 10 || value.as_bytes()[4] != b'-' || value.as_bytes()[7] != b'-' {
+        return None;
+    }
+    let year: i32 = value[0..4].parse().ok()?;
+    let month: u32 = value[5..7].parse().ok()?;
+    let day: u32 = value[8..10].parse().ok()?;
+    if year < 0 || !(1..=12).contains(&month) || day < 1 {
+        return None;
+    }
+    if day > days_in_month(year as u32, month) {
+        return None;
+    }
+    Some(days_from_civil(year, month, day))
+}
+
+pub(crate) fn parse_log_day(name: &str) -> Option<u64> {
+    let value = name.strip_prefix("zoder-")?.strip_suffix(".log")?;
+    parse_date(value).or_else(|| value.parse().ok())
+}
+
+fn local_date() -> String {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+        let mut time = unsafe { std::mem::zeroed::<windows_sys::Win32::Foundation::SYSTEMTIME>() };
+        unsafe { GetLocalTime(&mut time) };
+        format!("{:04}-{:02}-{:02}", time.wYear, time.wMonth, time.wDay)
+    }
+    #[cfg(not(windows))]
+    {
+        "1970-01-01".to_string()
+    }
+}
+
 fn current_day() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs() / SECONDS_PER_DAY)
-        .unwrap_or(0)
+    parse_date(&local_date()).unwrap_or(0)
 }
 
-fn log_path(dir: &Path, day: u64) -> PathBuf {
-    dir.join(format!("zoder-{day}.log"))
+fn log_path(dir: &Path, date: &str) -> PathBuf {
+    dir.join(format!("zoder-{date}.log"))
 }
 
-pub fn write_entry(dir: &Path, day: u64, entry: &str) -> std::io::Result<()> {
+pub fn write_entry(dir: &Path, date: &str, entry: &str) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
-        .open(log_path(dir, day))?;
+        .open(log_path(dir, date))?;
     writeln!(file, "{entry}")
-}
-
-fn parse_log_day(name: &str) -> Option<u64> {
-    name.strip_prefix("zoder-")?
-        .strip_suffix(".log")?
-        .parse()
-        .ok()
 }
 
 pub fn prune_logs(dir: &Path, today: u64) -> std::io::Result<()> {
@@ -112,7 +161,8 @@ pub fn log(level: Level, scope: &str, message: &str) {
     let entry = format_entry(level, scope, message);
     eprintln!("{entry}");
     if let Some(dir) = LOG_DIR.get() {
-        let _ = write_entry(dir, current_day(), &entry);
+        let date = local_date();
+        let _ = write_entry(dir, &date, &entry);
     }
 }
 
@@ -162,14 +212,14 @@ macro_rules! log_error {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_entry, format_line, parse_level, prune_logs, write_entry, Level};
+    use super::{
+        days_from_civil, format_entry, format_line, parse_level, parse_log_day, prune_logs,
+        write_entry, Level,
+    };
     use std::path::PathBuf;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "zoder-logging-{}-{name}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("zoder-logging-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp dir");
         dir
@@ -215,18 +265,28 @@ mod tests {
     }
 
     #[test]
+    fn parses_local_date_names_and_legacy_days() {
+        assert_eq!(
+            parse_log_day("zoder-2026-12-07.log"),
+            Some(days_from_civil(2026, 12, 7))
+        );
+        assert_eq!(parse_log_day("zoder-10.log"), Some(10));
+        assert_eq!(parse_log_day("zoder-2026-02-30.log"), None);
+        assert_eq!(parse_log_day("zoder-2026-13-01.log"), None);
+        assert_eq!(parse_log_day("../zoder-2026-12-07.log"), None);
+    }
+
+    #[test]
     fn writes_daily_files_and_prunes_expired_ones() {
         let dir = temp_dir("rotate");
-        write_entry(&dir, 100, "first line").expect("write entry");
-        std::fs::write(dir.join("zoder-1.log"), "old").expect("seed old log");
-        std::fs::write(dir.join("zoder-95.log"), "recent").expect("seed recent");
+        write_entry(&dir, "1970-04-06", "first line").expect("write entry");
+        std::fs::write(dir.join("zoder-1970-01-01.log"), "old").expect("seed old log");
 
         prune_logs(&dir, 100).expect("prune");
 
-        let current = std::fs::read_to_string(dir.join("zoder-100.log")).expect("read log");
+        let current = std::fs::read_to_string(dir.join("zoder-1970-04-06.log")).expect("read log");
         assert_eq!(current, "first line\n");
-        assert!(!dir.join("zoder-1.log").exists());
-        assert!(dir.join("zoder-95.log").exists());
+        assert!(!dir.join("zoder-1970-01-01.log").exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
