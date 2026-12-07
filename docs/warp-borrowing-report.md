@@ -842,6 +842,8 @@ Warp 的 `local_control` 是一套本地 JSON-RPC：action catalog、窗口/标�
 
 Warp 的 `remote_server` 支持 SSH 远程执行与远程索引。Zoder 的“手机配对”只是浏览器访问同一台机器，不是远程执行。建议等本地能力稳定后再做；预计 15+ 人日。
 
+> 实现状态（2026-12-07）：未实现，已完成设计并明确分阶段方案：`docs/superpowers/specs/2026-12-07-remote-workspace-design.md`。选用“SSH 隧道 + 远程 sidecar”，分四阶段（连接/隧道 3-4d、远程 ACP 3-5d、工作区 provider 5-8d、收尾 2-3d）。当前缺少远程测试主机与安全评审；只做隧道而不做工作区 provider 会得到半成品，因此暂不写代码。
+
 ### P2-5 其他低优先级
 
 **语音输入核实**：goose Desktop 的听写在“设置 → Chat → Voice Dictation Provider”中选择：Local（本地 Whisper，需 `local-inference`）、ModelNative（当前聊天模型，要求 OpenAI 兼容且支持 `input_audio`）、OpenAI / Groq / ElevenLabs。另有 WebRTC Live Voice，需要 `live-voice` 特性与 `GOOSE_LIVE_VOICE_*`（官方实现为 OpenAI）。Zoder 的 goose 构建未开启 `local-inference` 与 `live-voice`，因此采用 ModelNative 听写：国产模型只要在其 OpenAI 兼容端点接受 `input_audio`（如 Qwen-Omni、GLM-4-Voice、豆包音频模型）即可直接转写，无需额外 STT 服务。
