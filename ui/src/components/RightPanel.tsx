@@ -21,6 +21,8 @@ export interface RightPanelProps {  workspace: string;
   onClosePanel: () => void;
   onSaveFile?: (content: string) => Promise<void>;
   onSearchFiles?: (query: string) => Promise<string[]>;
+  previewUrl?: string | null;
+  onClosePreview?: () => void;
   desktop: boolean;
 }
 
@@ -42,6 +44,8 @@ export function RightPanel({
   onClosePanel,
   onSaveFile,
   onSearchFiles,
+  previewUrl,
+  onClosePreview,
   desktop,
 }: RightPanelProps) {
   const t = useT();
@@ -52,8 +56,12 @@ export function RightPanel({
   const [searchError, setSearchError] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [searchMode, setSearchMode] = useState<
-    "files" | "content" | "symbols"
+    "files" | "content" | "symbols" | "preview"
   >("files");
+
+  useEffect(() => {
+    if (previewUrl) setSearchMode("preview");
+  }, [previewUrl]);
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [matches, setMatches] = useState<ContentMatch[]>([]);
   const [symbolResults, setSymbolResults] = useState<WorkspaceSymbol[]>([]);
@@ -273,7 +281,7 @@ export function RightPanel({
             ) : null}
           </div>
           <div className="mt-1.5 flex items-center gap-2">
-            {(["files", "content", "symbols"] as const).map((mode) => (
+            {(["files", "content", "symbols", "preview"] as const).map((mode) => (
               <button
                 key={mode}
                 type="button"
@@ -290,7 +298,9 @@ export function RightPanel({
                     ? "文件"
                     : mode === "content"
                       ? "内容"
-                      : "符号",
+                      : mode === "symbols"
+                        ? "符号"
+                        : "预览",
                 )}
               </button>
             ))}
@@ -321,7 +331,37 @@ export function RightPanel({
         </div>
       ) : null}
 
-      {selectedFile ? (
+      {searchMode === "preview" ? (
+        previewUrl ? (
+          <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-xs text-muted-foreground">
+                {previewUrl}
+              </span>
+              {onClosePreview ? (
+                <button
+                  type="button"
+                  aria-label={t("关闭预览")}
+                  title={t("关闭预览")}
+                  onClick={onClosePreview}
+                  className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
+            </div>
+            <iframe
+              title={t("预览")}
+              src={previewUrl}
+              className="h-full min-h-0 w-full flex-1 rounded border border-border bg-white"
+            />
+          </div>
+        ) : (
+          <p className="p-3 text-xs text-muted-foreground">
+            {t("还没有打开预览。在工具输出中点击「预览」开始。")}
+          </p>
+        )
+      ) : selectedFile ? (
         fileError ? (
           <div className="space-y-2 p-3">
             <p className="text-sm text-destructive">{fileError}</p>

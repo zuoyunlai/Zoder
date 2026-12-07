@@ -50,3 +50,17 @@ test("shows the context report after a turn", async ({ page }) => {
   await expect(panel.getByText("1,200 / 128,000")).toBeVisible();
   await expect(panel.getByText("下一轮将自动压缩")).toBeVisible();
 });
+
+test("previews a local server from tool output", async ({ page }) => {
+  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  const composer = page.getByPlaceholder("发送消息，/ 调用指令");
+  await composer.fill("serve");
+  await composer.press("Enter");
+  await expect(page.getByText("你好完成")).toBeVisible();
+
+  await page.getByRole("button", { name: "预览" }).first().click();
+
+  await expect(
+    page.getByText("预览仅在桌面应用中可用"),
+  ).toBeVisible();
+});

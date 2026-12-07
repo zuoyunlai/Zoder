@@ -35,6 +35,28 @@ function renderPanel(overrides: Partial<ComponentProps<typeof RightPanel>> = {})
 }
 
 describe("RightPanel", () => {
+  it("shows a preview iframe when a preview URL is active", () => {
+    renderPanel({ previewUrl: "http://127.0.0.1:9999/t/" });
+
+    fireEvent.click(screen.getByRole("button", { name: "预览" }));
+
+    expect(screen.getByTitle("预览")).toHaveAttribute(
+      "src",
+      "http://127.0.0.1:9999/t/",
+    );
+  });
+
+  it("explains when no preview is open", () => {
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "预览" }));
+
+    expect(
+      screen.getByText("还没有打开预览。在工具输出中点击「预览」开始。"),
+    ).toBeInTheDocument();
+  });
+
+
   beforeEach(() => {
     invokeMock.mockReset();
     invokeMock.mockResolvedValue(undefined);

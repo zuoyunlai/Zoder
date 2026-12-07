@@ -52,6 +52,7 @@ import { errorMessage } from "./errors";
 import { dispatchLocalControl, LocalControlError } from "./localControl";
 import { startDictation, type DictationRecorder } from "./dictation";
 import { listenForOAuthUrls } from "./oauthEvents";
+import { closePreview, openPreview } from "./preview";
 import { indexWorkspaceSymbols, searchWorkspaceSymbols, updateWorkspaceFile } from "./symbols";
 import { attentionKindsBySession, attentionTitleKey } from "./state/attention";
 import {
@@ -313,6 +314,7 @@ export default function App() {
   const [leftOpen, setLeftOpen] = useState(
     () => typeof window !== "undefined" && window.innerWidth >= 1000,
   );
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [rightOpen, setRightOpen] = useState(
     () => typeof window !== "undefined" && window.innerWidth >= 600,
   );
@@ -1246,6 +1248,21 @@ export default function App() {
     </div>
   );
 
+  async function startPreview(port: number) {
+    const target = await openPreview(port);
+    if (!target) {
+      showToast(t("预览仅在桌面应用中可用"));
+      return;
+    }
+    setPreviewUrl(target.url);
+    setRightOpen(true);
+  }
+
+  function stopPreview() {
+    setPreviewUrl(null);
+    void closePreview();
+  }
+
   const rightPanel = (
     <RightPanel
       workspace={workspace}
@@ -1259,6 +1276,8 @@ export default function App() {
       onClosePanel={() => setRightOpen(false)}
       onSaveFile={isTauri() ? saveFile : undefined}
       onSearchFiles={isTauri() ? searchFiles : undefined}
+      previewUrl={previewUrl}
+      onClosePreview={stopPreview}
       desktop={isDesktop}
     />
   );
@@ -1663,6 +1682,7 @@ export default function App() {
                     { toolName, permission: "always_allow" },
                   ])
                 }
+                onPreviewTool={(port) => void startPreview(port)}
                 onSwitchToApprove={
                   modeState?.availableModes?.some(
                     (mode) => mode.id === "approve",

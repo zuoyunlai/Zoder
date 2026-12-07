@@ -7,6 +7,7 @@ import type {
   ToolOutcome,
 } from "../acp/transcript";
 import { useT } from "../i18n";
+import { detectLocalPreviewUrl } from "../preview";
 import { DiffView } from "./DiffView";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -52,6 +53,7 @@ export interface ToolCallCardProps {
   subagent?: SubagentProgress;
   onSwitchToApprove?: () => void;
   onAlwaysAllow?: () => void;
+  onPreview?: (port: number) => void;
 }
 
 const AUTO_DENIED_MARKER = "Command policy requires approval";
@@ -67,11 +69,13 @@ function ToolCallCardComponent({
   subagent,
   onSwitchToApprove,
   onAlwaysAllow,
+  onPreview,
 }: ToolCallCardProps) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const autoDenied = output?.includes(AUTO_DENIED_MARKER) ?? false;
+  const previewTarget = output ? detectLocalPreviewUrl(output) : null;
   const longOutput = output
     ? output.split("\n").length > 16 || output.length > 1200
     : false;
@@ -124,6 +128,21 @@ function ToolCallCardComponent({
           >
             {t(OUTCOME_LABEL[outcome.code] ?? outcome.code)}
           </span>
+        ) : null}
+        {onPreview && previewTarget ? (
+          <button
+            type="button"
+            aria-label={t("预览")}
+            title={t("预览")}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onPreview(previewTarget.port);
+            }}
+            className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+          >
+            {t("预览")}
+          </button>
         ) : null}
         {onAlwaysAllow ? (
           <button

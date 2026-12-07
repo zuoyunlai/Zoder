@@ -313,6 +313,33 @@ describe("ChatPane", () => {
     expect(onAlwaysAllowTool).toHaveBeenCalledWith("developer__shell");
   });
 
+  it("offers a preview for tool output with a local server", () => {
+    const onPreviewTool = vi.fn();
+    const toolItems: TranscriptItem[] = [
+      {
+        kind: "tool",
+        id: "1",
+        toolCallId: "t1",
+        title: "shell",
+        status: "completed",
+        output: "ready at http://localhost:5173/",
+      },
+    ];
+    render(
+      <ChatPane
+        items={toolItems}
+        streaming={false}
+        onSend={() => {}}
+        onCancel={() => {}}
+        onPreviewTool={onPreviewTool}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "预览" }));
+
+    expect(onPreviewTool).toHaveBeenCalledWith(5173);
+  });
+
   it("renders goose status notices", () => {
     render(
       <ChatPane

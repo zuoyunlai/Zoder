@@ -47,6 +47,7 @@ export interface ChatPaneProps {
   onAlwaysAllowTool?: (toolName: string) => void;
   dictation?: { recording: boolean; busy: boolean; message: string | null };
   onToggleDictation?: () => void;
+  onPreviewTool?: (port: number) => void;
 }
 
 const PARSE_ERROR_MARKER = "The tool call could not be parsed";
@@ -96,6 +97,7 @@ export function ChatPane({
   onAlwaysAllowTool,
   dictation,
   onToggleDictation,
+  onPreviewTool,
 }: ChatPaneProps) {
   const t = useT();
   const degraded = useMemo(() => degradationReason(items), [items]);
@@ -297,6 +299,7 @@ export function ChatPane({
                     ? () => onAlwaysAllowTool(item.toolName!)
                     : undefined
                 }
+                onPreview={onPreviewTool}
               />
             ) : (
               <MessageBubble

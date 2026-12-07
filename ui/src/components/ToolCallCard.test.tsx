@@ -125,6 +125,36 @@ describe("ToolCallCard", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("offers a preview when the output mentions a local server", () => {
+    const onPreview = vi.fn();
+    render(
+      <ToolCallCard
+        title="shell · npm run dev"
+        status="completed"
+        output="ready at http://localhost:5173/"
+        onPreview={onPreview}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "预览" }));
+
+    expect(onPreview).toHaveBeenCalledWith(5173);
+  });
+
+  it("hides the preview without a local URL", () => {
+    const onPreview = vi.fn();
+    render(
+      <ToolCallCard
+        title="shell"
+        status="completed"
+        output="ok"
+        onPreview={onPreview}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "预览" })).toBeNull();
+  });
+
   it("offers to always allow the tool", () => {
     const onAlwaysAllow = vi.fn();
     render(
