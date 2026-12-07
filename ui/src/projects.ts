@@ -1,4 +1,5 @@
 import { normalizeWorkspacePath, workspaceName } from "./workspace";
+import { createVersionedStorage } from "./settings/schema";
 
 export interface Project {
   id: string;
@@ -34,34 +35,34 @@ export function projectForPath(
   );
 }
 
+function parseProjects(value: unknown): Project[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value
+    .filter(
+      (item): item is Project =>
+        typeof item === "object" &&
+        item !== null &&
+        typeof (item as Project).id === "string" &&
+        typeof (item as Project).name === "string" &&
+        typeof (item as Project).path === "string",
+    )
+    .map((project) => ({
+      ...project,
+      path: normalizeWorkspacePath(project.path),
+    }));
+}
+
+const storage = createVersionedStorage({
+  key: STORAGE_KEY,
+  version: 1,
+  empty: () => [],
+  parse: parseProjects,
+});
+
 export function loadProjects(): Project[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (item): item is Project =>
-          typeof item === "object" &&
-          item !== null &&
-          typeof (item as Project).id === "string" &&
-          typeof (item as Project).name === "string" &&
-          typeof (item as Project).path === "string",
-      )
-      .map((project) => ({
-        ...project,
-        path: normalizeWorkspacePath(project.path),
-      }));
-  } catch {
-    return [];
-  }
+  return storage.load();
 }
 
 export function saveProjects(projects: Project[]): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(projects));
-  } catch {
-    // Storage may be unavailable; the in-memory list still works.
-  }
+  storage.save(projects);
 }

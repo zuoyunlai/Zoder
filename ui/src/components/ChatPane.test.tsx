@@ -45,6 +45,53 @@ describe("ChatPane", () => {
     expect(screen.getByText("已完成")).toBeInTheDocument();
   });
 
+  it("shows a subagent run panel", () => {
+    render(
+      <ChatPane
+        items={[
+          {
+            kind: "tool",
+            id: "item-1",
+            toolCallId: "t1",
+            title: "subagent · tasks",
+            status: "in_progress",
+            subagent: {
+              state: "running",
+              total: 1,
+              running: 1,
+              completed: 0,
+              failed: 0,
+              tasks: [{ id: "a", name: "scan", status: "running" }],
+            },
+          },
+        ]}
+        streaming={false}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    expect(screen.getByText(/子代理运行/)).toBeInTheDocument();
+    expect(screen.getAllByText("scan").length).toBeGreaterThan(0);
+  });
+
+  it("shows a read-only banner instead of the composer", () => {
+    render(
+      <ChatPane
+        items={items}
+        streaming={false}
+        readOnly
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    expect(screen.getByText(/只读连接/)).toBeInTheDocument();
+    expect(
+      screen.queryByPlaceholderText(/发送消息/),
+    ).not.toBeInTheDocument();
+  });
+
   it("toggles dictation from the composer area", () => {
     const onToggleDictation = vi.fn();
     render(
@@ -311,6 +358,33 @@ describe("ChatPane", () => {
     expect(buttons).toHaveLength(1);
     fireEvent.click(buttons[0]);
     expect(onAlwaysAllowTool).toHaveBeenCalledWith("developer__shell");
+  });
+
+  it("offers a preview for tool output with a local server", () => {
+    const onPreviewTool = vi.fn();
+    const toolItems: TranscriptItem[] = [
+      {
+        kind: "tool",
+        id: "1",
+        toolCallId: "t1",
+        title: "shell",
+        status: "completed",
+        output: "ready at http://localhost:5173/",
+      },
+    ];
+    render(
+      <ChatPane
+        items={toolItems}
+        streaming={false}
+        onSend={() => {}}
+        onCancel={() => {}}
+        onPreviewTool={onPreviewTool}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "预览" }));
+
+    expect(onPreviewTool).toHaveBeenCalledWith(5173);
   });
 
   it("renders goose status notices", () => {

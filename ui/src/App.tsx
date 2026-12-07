@@ -29,7 +29,7 @@ import { NewProjectDialog } from "./components/NewProjectDialog";
 import { PermissionDialog } from "./components/PermissionDialog";
 import { ElicitationDialog } from "./components/ElicitationDialog";
 import { ResizeHandle } from "./components/ResizeHandle";
-import { RightPanel } from "./components/RightPanel";
+import { RightDock, type RightMode } from "./components/RightDock";
 import { SessionList } from "./components/SessionList";
 import { SessionRenameDialog } from "./components/SessionRenameDialog";
 import {
@@ -50,8 +50,19 @@ import { setLanguage, useT } from "./i18n";
 import { logError } from "./log";
 import { errorMessage } from "./errors";
 import { dispatchLocalControl, LocalControlError } from "./localControl";
+import { useFeature } from "./features";
+import { usePlatformCapabilities } from "./platform/policy";
 import { startDictation, type DictationRecorder } from "./dictation";
 import { listenForOAuthUrls } from "./oauthEvents";
+import { closePreview, openPreview } from "./preview";
+import {
+  isMediaKind,
+  loadPreviewForFile,
+  releaseWorkspaceHtml,
+  releaseWorkspaceMedia,
+  type FileMeta,
+} from "./filePreview/registry";
+import { preloadNeighborPreviews } from "./filePreview/neighbors";
 import { indexWorkspaceSymbols, searchWorkspaceSymbols, updateWorkspaceFile } from "./symbols";
 import { attentionKindsBySession, attentionTitleKey } from "./state/attention";
 import {
@@ -79,11 +90,14 @@ import {
   workspaceName,
 } from "./workspace";
 import {
+  attachmentLine,
   isTextFileName,
   textAttachment,
   type PromptAttachment,
 } from "./attachments";
-import { directoryListing, truncateMentionText } from "./contextChips";
+import { directoryListing, selectionContext, truncateMentionText } from "./contextChips";
+import type { ComposerHandle } from "./components/Composer";
+import type { FileSelection } from "./components/FilePreview";
 import { useAppStore } from "./state/store";
 import { loadDrafts, saveDrafts } from "./drafts";
 
@@ -119,6 +133,25 @@ const MODE_LABELS: Record<string, string> = {
 
 const LEFT_WIDTH_KEY = "zoder.layout.leftWidth";
 const RIGHT_WIDTH_KEY = "zoder.layout.rightWidth";
+const RIGHT_MODE_KEY = "zoder.layout.rightMode";
+
+function loadRightMode(): RightMode {
+  try {
+    const value = window.localStorage.getItem(RIGHT_MODE_KEY);
+    if (
+      value === "home" ||
+      value === "files" ||
+      value === "browser" ||
+      value === "changes" ||
+      value === "git"
+    ) {
+      return value;
+    }
+  } catch {
+    // Storage may be unavailable; fall back to the home menu.
+  }
+  return "home";
+}
 
 function loadWidth(
   key: string,
@@ -217,6 +250,11 @@ export default function App() {
   const replyStyle = useReplyStyle();
   const slashCommandsEnabled = useSlashCommandsEnabled();
   const status = useAppStore((state) => state.status);
+  const readOnly = useAppStore((state) => state.readOnly);
+  const platform = usePlatformCapabilities();
+  const attentionCenterEnabled = useFeature("AttentionCenter");
+  const contextChipsEnabled = useFeature("ContextChips");
+  const elicitationEnabled = useFeature("Elicitation");
   const queued = useAppStore((state) => state.queued);
   const running = useAppStore((state) => state.running);
   const sessions = useAppStore((state) => state.sessions);
@@ -313,6 +351,7 @@ export default function App() {
   const [leftOpen, setLeftOpen] = useState(
     () => typeof window !== "undefined" && window.innerWidth >= 1000,
   );
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [rightOpen, setRightOpen] = useState(
     () => typeof window !== "undefined" && window.innerWidth >= 600,
   );
@@ -322,14 +361,20 @@ export default function App() {
   const [rightWidth, setRightWidth] = useState(() =>
     loadWidth(RIGHT_WIDTH_KEY, 288, 220, 4096),
   );
+  const [rightMode, setRightMode] = useState<RightMode>(loadRightMode);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [fileLine, setFileLine] = useState<number | null>(null);
   const [gitBranch, setGitBranch] = useState<string | null>(null);
   const [extensionEntries, setExtensionEntries] = useState<ExtensionEntry[]>(
     [],
   );
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [fileImage, setFileImage] = useState<string | null>(null);
+  const [fileUrl, setFileUrl] = useState<string | null>(null);
+  const [fileMeta, setFileMeta] = useState<FileMeta | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
+  const mediaActiveRef = useRef(false);
+  const htmlActiveRef = useRef(false);
   const [renameTarget, setRenameTarget] = useState<SessionInfo | null>(null);
   const [workspaceRenameTarget, setWorkspaceRenameTarget] =
     useState<Project | null>(null);
@@ -338,6 +383,7 @@ export default function App() {
   );
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
+  const composerRef = useRef<ComposerHandle>(null);
   const [symbolIndexing, setSymbolIndexing] = useState(false);
   const indexGeneration = useRef(0);
   const [drafts, setDrafts] = useState<Record<string, string>>(loadDrafts);
@@ -547,7 +593,10 @@ export default function App() {
       });
       const limited = truncateMentionText(content);
       return textAttachment({
-        name: entry.path,
+        name:
+          entry.kind === "symbol" && entry.line
+            ? `${entry.path}:${entry.line}`
+            : entry.path,
         path: entry.path,
         text: limited.truncated
           ? `${limited.text}\n\n[内容已截断]`
@@ -565,9 +614,23 @@ export default function App() {
     ) {
       return;
     }
+    setFileLine(attachmentLine(attachment.name));
     setSelectedFile(attachment.path);
     setRightOpen(true);
   }, []);
+
+  function attachFileSelection(path: string, selection: FileSelection) {
+    const context = selectionContext(
+      path,
+      selection.text,
+      selection.startLine,
+      selection.endLine,
+    );
+    composerRef.current?.addAttachments([
+      textAttachment({ name: context.name, path, text: context.text }),
+    ]);
+    showToast(t("已将选区添加到上下文"));
+  }
 
   useEffect(() => {
     if (!isTauri() || !workspace) {
@@ -922,54 +985,76 @@ export default function App() {
     if (!selectedFile || !isTauri()) {
       setFileContent(null);
       setFileImage(null);
+      setFileUrl(null);
+      setFileMeta(null);
       setFileError(null);
+      if (mediaActiveRef.current) {
+        mediaActiveRef.current = false;
+        void releaseWorkspaceMedia().catch(() => {});
+      }
+      if (htmlActiveRef.current) {
+        htmlActiveRef.current = false;
+        void releaseWorkspaceHtml().catch(() => {});
+      }
       return;
     }
     let cancelled = false;
     setFileContent(null);
     setFileImage(null);
+    setFileUrl(null);
+    setFileMeta(null);
     setFileError(null);
 
-    if (/\.(png|jpe?g|gif|webp|bmp|svg|ico)$/i.test(selectedFile)) {
-      void invoke<string>("read_workspace_image", {
-        workspace,
-        relative: selectedFile,
-      })
-        .then((image) => {
-          if (!cancelled) setFileImage(image);
-        })
-        .catch((readError) => {
-          if (!cancelled) {
-            setFileError(
-              readError instanceof Error
-                ? readError.message
-                : String(readError),
-            );
-          }
-        });
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    void invoke<string>("read_workspace_file", {
-      workspace,
-      relative: selectedFile,
-    })
-      .then((text) => {
-        if (!cancelled) setFileContent(text);
+    void loadPreviewForFile(workspace, selectedFile)
+      .then(({ meta, payload }) => {
+        if (cancelled) return;
+        setFileMeta(meta);
+        setFileContent(payload.content ?? null);
+        setFileImage(payload.image ?? null);
+        setFileUrl(payload.url ?? null);
+        if (isMediaKind(meta.kind)) {
+          mediaActiveRef.current = true;
+        } else if (mediaActiveRef.current) {
+          mediaActiveRef.current = false;
+          void releaseWorkspaceMedia().catch(() => {});
+        }
+        if (meta.kind === "html") {
+          htmlActiveRef.current = true;
+        } else if (htmlActiveRef.current) {
+          htmlActiveRef.current = false;
+          void releaseWorkspaceHtml().catch(() => {});
+        }
       })
       .catch((readError) => {
         if (!cancelled) {
           setFileError(
             readError instanceof Error ? readError.message : String(readError),
           );
+          if (mediaActiveRef.current) {
+            mediaActiveRef.current = false;
+            void releaseWorkspaceMedia().catch(() => {});
+          }
+          if (htmlActiveRef.current) {
+            htmlActiveRef.current = false;
+            void releaseWorkspaceHtml().catch(() => {});
+          }
         }
       });
+
     return () => {
       cancelled = true;
     };
   }, [selectedFile, workspace]);
+
+  useEffect(() => {
+    if (!selectedFile || !isTauri()) return;
+    const controller = new AbortController();
+    void preloadNeighborPreviews(workspace, selectedFile, listDir, {
+      radius: 1,
+      signal: controller.signal,
+    });
+    return () => controller.abort();
+  }, [selectedFile, workspace, listDir]);
 
   function updateProjects(next: Project[]) {
     setProjects(next);
@@ -1228,7 +1313,7 @@ export default function App() {
         streamingId={status === "streaming" ? currentId : null}
         runningIds={running}
         attentionBySession={attentionBySession}
-        canCreateProject={isTauri()}
+        canCreateProject={platform.workspaceFiles}
       />
       {isTauri() ? (
         <div className="border-t border-border p-2">
@@ -1246,20 +1331,61 @@ export default function App() {
     </div>
   );
 
+  async function startPreview(port: number) {
+    const target = await openPreview(port);
+    if (!target) {
+      showToast(t("预览仅在桌面应用中可用"));
+      return;
+    }
+    setPreviewUrl(target.url);
+    setRightMode("browser");
+    try {
+      window.localStorage.setItem(RIGHT_MODE_KEY, "browser");
+    } catch {
+      // ignore
+    }
+    setRightOpen(true);
+  }
+
+  function stopPreview() {
+    setPreviewUrl(null);
+    void closePreview();
+  }
+
   const rightPanel = (
-    <RightPanel
+    <RightDock
       workspace={workspace}
       listDir={listDir}
       selectedFile={selectedFile}
       fileContent={fileContent}
       fileImage={fileImage}
+      fileUrl={fileUrl}
+      fileMeta={fileMeta}
       fileError={fileError}
-      onOpenFile={setSelectedFile}
+      initialLine={fileLine}
+      onOpenFile={(path) => {
+        setFileLine(null);
+        setSelectedFile(path);
+      }}
       onCloseFile={() => setSelectedFile(null)}
       onClosePanel={() => setRightOpen(false)}
-      onSaveFile={isTauri() ? saveFile : undefined}
-      onSearchFiles={isTauri() ? searchFiles : undefined}
+      onSaveFile={platform.workspaceFiles ? saveFile : undefined}
+      onAttachSelection={attachFileSelection}
+      onSearchFiles={platform.fileSearch ? searchFiles : undefined}
+      previewUrl={previewUrl}
+      onClosePreview={stopPreview}
       desktop={isDesktop}
+      platform={platform}
+      mode={rightMode}
+      onModeChange={(mode) => {
+        setRightMode(mode);
+        try {
+          window.localStorage.setItem(RIGHT_MODE_KEY, mode);
+        } catch {
+          // ignore
+        }
+      }}
+      items={items}
     />
   );
 
@@ -1563,14 +1689,16 @@ export default function App() {
             >
               {currentTitle}
             </h1>
-            <AttentionCenter
-              items={attention}
-              sessions={sessions}
-              onActivate={(id) => void activateAttention(id)}
-              onMarkAllRead={markAllAttentionRead}
-              onClearRead={clearReadAttention}
-              onDismiss={dismissAttention}
-            />
+            {attentionCenterEnabled ? (
+              <AttentionCenter
+                items={attention}
+                sessions={sessions}
+                onActivate={(id) => void activateAttention(id)}
+                onMarkAllRead={markAllAttentionRead}
+                onClearRead={clearReadAttention}
+                onDismiss={dismissAttention}
+              />
+            ) : null}
             {currentSession ? (
               <SessionBranchChip
                 session={currentSession}
@@ -1616,12 +1744,14 @@ export default function App() {
                 items={deferredItems}
                 notice={notice}
                 streaming={status === "streaming"}
+                readOnly={readOnly}
                 queued={queued}
                 draft={drafts[currentId] ?? ""}
-                chips={composerChips}
+                chips={contextChipsEnabled ? composerChips : undefined}
                 mode={composerMode}
                 model={composerModel}
                 menuActions={composerMenuActions}
+                composerRef={composerRef}
                 contentWidth={chatWidth}
                 showThinking={showThinking}
                 commands={slashCommandsEnabled ? slashCommands : []}
@@ -1633,8 +1763,12 @@ export default function App() {
                     (item) => item.kind === "user" && item.text.trim(),
                   )
                   .map((item) => (item.kind === "user" ? item.text : ""))}
-                searchMentions={isTauri() ? searchMentions : undefined}
-                attachMention={isTauri() ? attachMention : undefined}
+                searchMentions={
+                  platform.workspaceFiles ? searchMentions : undefined
+                }
+                attachMention={
+                  platform.workspaceFiles ? attachMention : undefined
+                }
                 onOpenAttachment={openAttachment}
                 dictation={dictation}
                 onToggleDictation={() => void toggleDictation()}
@@ -1663,6 +1797,7 @@ export default function App() {
                     { toolName, permission: "always_allow" },
                   ])
                 }
+                onPreviewTool={(port) => void startPreview(port)}
                 onSwitchToApprove={
                   modeState?.availableModes?.some(
                     (mode) => mode.id === "approve",
@@ -1787,7 +1922,7 @@ export default function App() {
           onReject={rejectPermission}
         />
       ) : null}
-      {elicitation ? (
+      {elicitationEnabled && elicitation ? (
         <ElicitationDialog
           request={elicitation.request}
           onSubmit={(content) => void answerElicitation(content)}

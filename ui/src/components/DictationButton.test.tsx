@@ -1,9 +1,25 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { DictationButton } from "./DictationButton";
+import { setFeatureEnabled } from "../features";
 
 describe("DictationButton", () => {
   afterEach(cleanup);
+
+  it("hides when dictation is disabled", () => {
+    setFeatureEnabled("Dictation", false);
+    render(
+      <DictationButton
+        recording={false}
+        busy={false}
+        message={null}
+        onToggle={() => {}}
+      />,
+    );
+
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    setFeatureEnabled("Dictation", true);
+  });
 
   it("toggles dictation and shows the recording state", () => {
     const onToggle = vi.fn();

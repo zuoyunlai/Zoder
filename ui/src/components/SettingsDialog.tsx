@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
-import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, MessageSquare, Palette, Puzzle, Search, Server, ShieldCheck, Smartphone, Webhook, X } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
+import { getPlatformCapabilities } from "../platform/policy";
+import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, Lock, MessageSquare, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Webhook, X } from "lucide-react";
+import { Activity } from "lucide-react";
 import { useT } from "../i18n";
 import { logError } from "../log";
 import {
@@ -19,6 +21,10 @@ import { AppSettings } from "./settings/AppSettings";
 import { AutonomySettings } from "./settings/AutonomySettings";
 import { ChatSettings } from "./settings/ChatSettings";
 import { ExtensionSettings } from "./settings/ExtensionSettings";
+import { FeatureSettings } from "./settings/FeatureSettings";
+import { PrivacySettings } from "./settings/PrivacySettings";
+import { LogSettings } from "./settings/LogSettings";
+import { DiagnosticsSettings } from "./settings/DiagnosticsSettings";
 import { GeneralSettings } from "./settings/GeneralSettings";
 import { HooksSettings } from "./settings/HooksSettings";
 import { McpSettings } from "./settings/McpSettings";
@@ -42,6 +48,10 @@ export interface SettingsDialogProps {
 
 export type Section =
   | "general"
+  | "features"
+  | "privacy"
+  | "logs"
+  | "diagnostics"
   | "chat"
   | "agent"
   | "autonomy"
@@ -64,6 +74,30 @@ const SECTIONS = [
     label: "通用",
     icon: Languages,
     keywords: ["语言", "字号", "字体", "导出", "聊天宽度", "外观"],
+  },
+  {
+    id: "features",
+    label: "功能开关",
+    icon: SlidersHorizontal,
+    keywords: ["功能", "开关", "kill switch", "特性", "实验"],
+  },
+  {
+    id: "privacy",
+    label: "隐私",
+    icon: Lock,
+    keywords: ["脱敏", "隐私", "正则", "日志", "通知", "安全"],
+  },
+  {
+    id: "logs",
+    label: "日志",
+    icon: ScrollText,
+    keywords: ["日志", "诊断", "排障", "log"],
+  },
+  {
+    id: "diagnostics",
+    label: "诊断",
+    icon: Activity,
+    keywords: ["诊断", "报告", "排障", "支持", "diagnostics"],
   },
   {
     id: "chat",
@@ -273,6 +307,10 @@ export function SettingsDialog({
           </header>
           <div ref={contentRef} className="app-scroll min-h-0 flex-1 overflow-y-auto p-5">
             {section === "general" ? <GeneralSettings /> : null}
+            {section === "features" ? <FeatureSettings /> : null}
+            {section === "privacy" ? <PrivacySettings /> : null}
+            {section === "logs" ? <LogSettings /> : null}
+            {section === "diagnostics" ? <DiagnosticsSettings /> : null}
             {section === "chat" ? (
               <ChatSettings
                 workspace={workspace}
@@ -330,7 +368,7 @@ function AboutSettings() {
   >(null);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!getPlatformCapabilities().desktop) return;
     let cancelled = false;
     void invoke<DiagnosticsInfo>("app_diagnostics")
       .then((info) => {
@@ -380,7 +418,7 @@ function AboutSettings() {
   }
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!getPlatformCapabilities().desktop) return;
     void import("@tauri-apps/api/app")
       .then(({ getVersion }) => getVersion())
       .then((value) => setVersion(value))
@@ -482,7 +520,7 @@ function AboutSettings() {
           <p className="text-sm font-medium text-sky-700 dark:text-sky-300">
             {t("发现新版本 {version}", { version: result.release.version })}
           </p>
-          {isTauri() && result.release.installable ? (
+          {getPlatformCapabilities().desktop && result.release.installable ? (
             <button
               type="button"
               disabled={installing}

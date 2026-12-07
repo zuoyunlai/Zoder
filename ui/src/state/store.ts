@@ -21,6 +21,7 @@ import { connectAcp } from "../acp/connection";
 import {
   applyUpdate,
   interruptedMarker,
+  subagentEvent,
   type TranscriptItem,
 } from "../acp/transcript";
 import {
@@ -38,6 +39,7 @@ import {
   removeAttentionItem,
   removeReadAttentionItems,
   saveAttentionItems,
+  subagentAttentionItem,
   type AttentionItem,
 } from "./attention";
 import { getDefaultMode } from "../preferences";
@@ -78,6 +80,7 @@ export interface Usage {
 
 export interface AppState {
   status: ConnectionStatus;
+  readOnly: boolean;
   sessions: SessionInfo[];
   workspace: string;
   currentId: string | null;
@@ -160,6 +163,7 @@ export interface AppState {
   answerPermissionForSession(sessionId: string, optionId: string): boolean;
   dictationAvailability(): Promise<{ ready: boolean; message: string }>;
   transcribeAudio(audio: string, mimeType: string): Promise<string>;
+  getDiagnostics(level: "summary" | "full"): Promise<unknown>;
   rejectPermission(): void;
   elicitation: {
     sessionId: string;
@@ -719,6 +723,7 @@ function createState(
     if (!connecting) {
       connecting = (async () => {
         bootstrap = await bootstrapProvider();
+        if (bootstrap.readOnly) set({ readOnly: true });
         if (!get().workspace) {
           set({ workspace: loadWorkspace(bootstrap.cwd) });
         }
@@ -740,6 +745,22 @@ function createState(
             return;
           }
           lastActivityBySession.set(notification.sessionId, Date.now());
+          if (
+            notification.update.sessionUpdate === "tool_call" ||
+            notification.update.sessionUpdate === "tool_call_update"
+          ) {
+            const event = subagentEvent(notification.update);
+            if (event?.kind === "progress") {
+              const item = subagentAttentionItem(
+                notification.sessionId,
+                notification.update.toolCallId,
+                event.progress,
+                sessionLabel(notification.sessionId),
+                Date.now(),
+              );
+              if (item) addAttention(item);
+            }
+          }
           if (notification.update.sessionUpdate === "session_info_update") {
             const goose = (
               notification.update._meta as
@@ -1122,6 +1143,7 @@ function createState(
 
   return {
     status: "connecting",
+    readOnly: false,
     sessions: [],
     workspace: "",
     currentId: null,
@@ -1168,6 +1190,10 @@ function createState(
     },
 
     async newSession(recipeId) {
+      if (get().readOnly) {
+        set({ error: "只读连接无法创建会话" });
+        return;
+      }
       cancelReconnect();
       try {
         const conn = await ensureConnection();
@@ -1882,6 +1908,10 @@ function createState(
     },
 
     async send(text: string, attachments: PromptAttachment[] = []) {
+      if (get().readOnly) {
+        set({ error: "只读连接无法发送消息" });
+        return;
+      }
       if (!get().workspace) {
         set({ status: "error", error: "请先选择工作区" });
         return;
@@ -1905,6 +1935,10 @@ function createState(
     },
 
     async steer(text: string, attachments: PromptAttachment[] = []) {
+      if (get().readOnly) {
+        set({ error: "只读连接无法发送消息" });
+        return;
+      }
       if (!get().workspace) {
         set({ status: "error", error: "请先选择工作区" });
         return;
@@ -1991,6 +2025,7 @@ function createState(
     },
 
     async cancel() {
+      if (get().readOnly) return;
       const sessionId = get().currentId;
       if (sessionId) {
         activeRunBySession.delete(sessionId);
@@ -2012,6 +2047,7 @@ function createState(
     },
 
     answerPermission(optionId: string) {
+      if (get().readOnly) return;
       const first = takeCurrentPermission();
       if (!first) return;
       const selected = first.request.options.some(
@@ -2072,7 +2108,20 @@ function createState(
       return conn.transcribeDictation(audio, mimeType, "model");
     },
 
+    async getDiagnostics(level) {
+      const sessionId = get().currentId;
+      if (!sessionId) {
+        throw new Error("请先选择会话");
+      }
+      const conn = await ensureConnection();
+      if (!conn.getDiagnostics) {
+        throw new Error("当前后端不支持诊断");
+      }
+      return conn.getDiagnostics(sessionId, level);
+    },
+
     rejectPermission() {
+      if (get().readOnly) return;
       const first = takeCurrentPermission();
       if (!first) return;
       const rejectOption = first.request.options.find(

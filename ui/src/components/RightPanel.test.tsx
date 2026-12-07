@@ -12,6 +12,8 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { RightPanel } from "./RightPanel";
+import { setFeatureEnabled } from "../features";
+import { capabilitiesFor } from "../platform/policy";
 
 const entries = [
   { name: "src", path: "src", isDir: true },
@@ -35,7 +37,30 @@ function renderPanel(overrides: Partial<ComponentProps<typeof RightPanel>> = {})
 }
 
 describe("RightPanel", () => {
+  it("shows a preview iframe when a preview URL is active", () => {
+    renderPanel({ previewUrl: "http://127.0.0.1:9999/t/" });
+
+    fireEvent.click(screen.getByRole("button", { name: "预览" }));
+
+    expect(screen.getByTitle("预览")).toHaveAttribute(
+      "src",
+      "http://127.0.0.1:9999/t/",
+    );
+  });
+
+  it("explains when no preview is open", () => {
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "预览" }));
+
+    expect(
+      screen.getByText("还没有打开预览。在工具输出中点击「预览」开始。"),
+    ).toBeInTheDocument();
+  });
+
+
   beforeEach(() => {
+    setFeatureEnabled("Preview", true);
     invokeMock.mockReset();
     invokeMock.mockResolvedValue(undefined);
   });
@@ -63,6 +88,41 @@ describe("RightPanel", () => {
     );
 
     expect(screen.getByText(/hello world/)).toBeInTheDocument();
+  });
+
+  it("uses file metadata to enable the markdown preview", () => {
+    renderPanel({
+      selectedFile: "README.md",
+      fileContent: "# 标题",
+      fileMeta: {
+        path: "README.md",
+        mime: "text/markdown",
+        kind: "markdown",
+        size: 6,
+        mtimeMs: 1,
+      },
+    });
+
+    expect(screen.getByRole("button", { name: "预览" })).toBeInTheDocument();
+  });
+
+  it("passes a media url to the preview", () => {
+    const { container } = renderPanel({
+      selectedFile: "clip.mp4",
+      fileUrl: "http://127.0.0.1:9999/ticket",
+      fileMeta: {
+        path: "clip.mp4",
+        mime: "video/mp4",
+        kind: "video",
+        size: 1024,
+        mtimeMs: 1,
+      },
+    });
+
+    expect(container.querySelector("video")).toHaveAttribute(
+      "src",
+      "http://127.0.0.1:9999/ticket",
+    );
   });
 
   it("shows a read error and offers the default app", () => {
@@ -97,6 +157,25 @@ describe("RightPanel", () => {
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith("G:\\work\\src/main.rs"),
     );
+  });
+
+  it("hides the preview tab when the feature is off", () => {
+    setFeatureEnabled("Preview", false);
+    renderPanel();
+
+    expect(
+      screen.queryByRole("button", { name: "预览" }),
+    ).not.toBeInTheDocument();
+    setFeatureEnabled("Preview", true);
+  });
+
+  it("degrades file tools when the host has no workspace capabilities", async () => {
+    renderPanel({ platform: capabilitiesFor(false) });
+
+    expect(
+      await screen.findByText("文件树仅桌面端可用"),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("搜索文件")).not.toBeInTheDocument();
   });
 
   it("searches symbols from the right panel", async () => {

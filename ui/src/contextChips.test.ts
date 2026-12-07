@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_DIRECTORY_ENTRIES,
+  MAX_SELECTION_CHARS,
   directoryListing,
+  selectionContext,
   truncateMentionText,
 } from "./contextChips";
 
@@ -43,5 +45,31 @@ describe("truncateMentionText", () => {
       text: "x".repeat(10),
       truncated: true,
     });
+  });
+});
+
+describe("selectionContext", () => {
+  it("names a single-line selection by its line", () => {
+    expect(selectionContext("src/a.ts", "const a = 1;", 12, 12)).toEqual({
+      name: "src/a.ts:12",
+      text: "const a = 1;",
+      truncated: false,
+    });
+  });
+
+  it("names a range and normalizes reversed lines", () => {
+    expect(selectionContext("src/a.ts", "x\ny", 14, 12)).toEqual({
+      name: "src/a.ts:12-14",
+      text: "x\ny",
+      truncated: false,
+    });
+  });
+
+  it("clips oversized selections", () => {
+    const text = "x".repeat(MAX_SELECTION_CHARS + 1);
+    const context = selectionContext("src/a.ts", text, 1, 2);
+    expect(context.truncated).toBe(true);
+    expect(context.text.startsWith("x".repeat(MAX_SELECTION_CHARS))).toBe(true);
+    expect(context.text).toContain("[选区已截断]");
   });
 });

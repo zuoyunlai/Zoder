@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
+import { getPlatformCapabilities } from "../platform/policy";
 import {
   ChevronDown,
   ChevronRight,
@@ -194,7 +195,7 @@ export function WorkspaceTree({
   }, [root]);
 
   useEffect(() => {
-    if (!isTauri() || typeof invoke !== "function") return;
+    if (!getPlatformCapabilities().workspaceFiles || typeof invoke !== "function") return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
 

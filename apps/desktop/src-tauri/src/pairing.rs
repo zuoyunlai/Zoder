@@ -85,6 +85,7 @@ struct ClientInfo {
     id: u64,
     label: String,
     created_at: u64,
+    read_only: bool,
     streams: HashMap<u64, TcpStream>,
 }
 
@@ -95,7 +96,7 @@ struct TokenStore {
 }
 
 impl TokenStore {
-    fn issue(&self, label: &str) -> String {
+    fn issue(&self, label: &str, read_only: bool) -> String {
         let token = crate::goose::generate_token();
         let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
         if let Ok(mut tokens) = self.tokens.lock() {
@@ -116,11 +117,20 @@ impl TokenStore {
                     id,
                     label: label.to_string(),
                     created_at: now_secs(),
+                    read_only,
                     streams: HashMap::new(),
                 },
             );
         }
         token
+    }
+
+    fn is_read_only(&self, token: &str) -> bool {
+        self.tokens
+            .lock()
+            .ok()
+            .and_then(|tokens| tokens.get(token).map(|info| info.read_only))
+            .unwrap_or(false)
     }
 
     fn contains(&self, token: &str) -> bool {
@@ -254,6 +264,7 @@ struct Gateway {
     lan_ip: String,
     tokens: Arc<TokenStore>,
     pair_failures: Arc<Mutex<HashMap<IpAddr, PairFailure>>>,
+    read_only: bool,
 }
 
 #[tauri::command]
@@ -261,7 +272,9 @@ pub fn start_pairing(
     app: AppHandle,
     goose: tauri::State<'_, GooseState>,
     pairing: tauri::State<'_, PairingState>,
+    read_only: Option<bool>,
 ) -> Result<String, String> {
+    let read_only = read_only.unwrap_or(false);
     pairing.stop();
 
     // Bind the address advertised in the pairing link instead of every
@@ -289,6 +302,7 @@ pub fn start_pairing(
         lan_ip: ip.clone(),
         tokens: tokens.clone(),
         pair_failures: Arc::new(Mutex::new(HashMap::new())),
+        read_only,
     };
 
     let handle = app.clone();
@@ -323,7 +337,7 @@ pub fn start_pairing(
         }
     });
 
-    let link = build_link(&ip, port, &pair_token, &goose.cwd);
+    let link = build_link(&ip, port, &pair_token, &goose.cwd, read_only);
     *pairing
         .server
         .lock()
@@ -355,11 +369,12 @@ pub fn revoke_pairing_client(pairing: tauri::State<'_, PairingState>, id: u64) -
     pairing.revoke(id)
 }
 
-fn build_link(ip: &str, port: u16, token: &str, cwd: &str) -> String {
+fn build_link(ip: &str, port: u16, token: &str, cwd: &str, read_only: bool) -> String {
     format!(
-        "http://{ip}:{port}/#acp=ws://{ip}:{port}/acp&token={}&cwd={}",
+        "http://{ip}:{port}/#acp=ws://{ip}:{port}/acp&token={}&cwd={}{}",
         encode(token),
-        encode(cwd)
+        encode(cwd),
+        if read_only { "&readonly=1" } else { "" }
     )
 }
 
@@ -550,7 +565,7 @@ fn handle_pair_request(
         .filter(|value| !value.is_empty())
         .unwrap_or("browser")
         .to_string();
-    let token = gateway.tokens.issue(&label);
+    let token = gateway.tokens.issue(&label, gateway.read_only);
     let body = format!("{{\"token\":\"{token}\"}}");
     write_json_response(&mut client, 200, body.as_bytes())
 }
@@ -619,6 +634,15 @@ fn read_head(stream: &mut TcpStream) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&header).into_owned())
 }
 
+const PAIRING_SECURITY_HEADERS: &str = concat!(
+    "X-Content-Type-Options: nosniff\r\n",
+    "Referrer-Policy: no-referrer\r\n",
+    "X-Frame-Options: DENY\r\n",
+    "Cross-Origin-Resource-Policy: same-origin\r\n",
+    "Permissions-Policy: camera=(), geolocation=(), microphone=(self)\r\n",
+    "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss: https://api.github.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'\r\n",
+);
+
 fn write_response(
     stream: &mut TcpStream,
     status: u16,
@@ -635,7 +659,7 @@ fn write_response(
         _ => "Error",
     };
     let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {mime}\r\n{PAIRING_SECURITY_HEADERS}Content-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(head.as_bytes())?;
@@ -706,6 +730,209 @@ fn authorize_ws_target(
     Some((token, format!("/acp?token={goose_token}")))
 }
 
+pub(crate) fn read_only_allows(method: &str) -> bool {
+    matches!(
+        method,
+        "initialize"
+            | "authenticate"
+            | "session/list"
+            | "session/load"
+            | "session/export"
+            | "_goose/unstable/session/export"
+            | "_goose/unstable/context/report"
+            | "_goose/unstable/diagnostics/get"
+            | "_goose/unstable/tools/list"
+            | "_goose/unstable/agent-mentions/list"
+            | "_goose/unstable/dictation/config"
+            | "_goose/unstable/schedules/list"
+            | "_goose/unstable/schedules/sessions/list"
+            | "_goose/unstable/recipes/list"
+            | "_goose/unstable/recipes/decode"
+            | "_goose/unstable/recipes/encode"
+            | "_goose/unstable/recipes/parse"
+            | "_goose/unstable/recipes/to-yaml"
+            | "_goose/unstable/config/extensions/list"
+            | "_goose/unstable/apps/list"
+            | "_goose/unstable/apps/export"
+            | "_goose/unstable/slash-commands/list"
+            | "_goose/unstable/sources/list"
+            | "_goose/unstable/sources/export"
+    )
+}
+
+pub(crate) fn message_method(payload: &[u8]) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(payload).ok()?;
+    value
+        .get("method")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+}
+
+const MAX_WS_FRAME: usize = 16 * 1024 * 1024;
+
+struct WsFrame {
+    fin: bool,
+    opcode: u8,
+    raw: Vec<u8>,
+    payload: Vec<u8>,
+}
+
+fn read_ws_frame<R: Read>(
+    reader: &mut R,
+    expect_mask: bool,
+) -> std::io::Result<Option<WsFrame>> {
+    use std::io::ErrorKind;
+
+    let mut header = [0u8; 2];
+    match reader.read_exact(&mut header) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::UnexpectedEof => return Ok(None),
+        Err(error) => return Err(error),
+    }
+    let fin = header[0] & 0x80 != 0;
+    let opcode = header[0] & 0x0f;
+    let masked = header[1] & 0x80 != 0;
+    if masked != expect_mask {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidData,
+            "unexpected websocket mask bit",
+        ));
+    }
+
+    let mut length = (header[1] & 0x7f) as usize;
+    let mut raw = vec![header[0], header[1]];
+    if length == 126 {
+        let mut extended = [0u8; 2];
+        reader.read_exact(&mut extended)?;
+        raw.extend_from_slice(&extended);
+        length = u16::from_be_bytes(extended) as usize;
+    } else if length == 127 {
+        let mut extended = [0u8; 8];
+        reader.read_exact(&mut extended)?;
+        raw.extend_from_slice(&extended);
+        let value = u64::from_be_bytes(extended);
+        if value > MAX_WS_FRAME as u64 {
+            return Err(std::io::Error::new(ErrorKind::InvalidData, "frame too large"));
+        }
+        length = value as usize;
+    }
+    if length > MAX_WS_FRAME {
+        return Err(std::io::Error::new(ErrorKind::InvalidData, "frame too large"));
+    }
+
+    let mut mask = [0u8; 4];
+    if masked {
+        reader.read_exact(&mut mask)?;
+        raw.extend_from_slice(&mask);
+    }
+    let mut payload = vec![0u8; length];
+    reader.read_exact(&mut payload)?;
+    raw.extend_from_slice(&payload);
+    if masked {
+        for (index, byte) in payload.iter_mut().enumerate() {
+            *byte ^= mask[index % 4];
+        }
+    }
+
+    Ok(Some(WsFrame {
+        fin,
+        opcode,
+        raw,
+        payload,
+    }))
+}
+
+fn allowed_client_message(payload: &[u8]) -> bool {
+    match serde_json::from_slice::<serde_json::Value>(payload) {
+        Ok(value) => value
+            .get("method")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(read_only_allows),
+        Err(_) => true,
+    }
+}
+
+fn read_only_error_frame(id: &serde_json::Value) -> Option<Vec<u8>> {
+    let payload = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": -32000,
+            "message": "只读连接不允许该操作"
+        }
+    })
+    .to_string();
+    if payload.len() > 125 {
+        return None;
+    }
+    let mut frame = vec![0x81, payload.len() as u8];
+    frame.extend_from_slice(payload.as_bytes());
+    Some(frame)
+}
+
+fn filter_client_stream(
+    client: &mut TcpStream,
+    upstream: &mut TcpStream,
+    client_writer: &Mutex<TcpStream>,
+) -> std::io::Result<()> {
+    let mut message = Vec::new();
+    let mut frames: Vec<Vec<u8>> = Vec::new();
+    let mut in_text = false;
+
+    loop {
+        let Some(frame) = read_ws_frame(client, true)? else {
+            break;
+        };
+        match frame.opcode {
+            0x8 => {
+                upstream.write_all(&frame.raw)?;
+                break;
+            }
+            0x9 | 0xA => {
+                upstream.write_all(&frame.raw)?;
+                continue;
+            }
+            0x1 => {
+                in_text = true;
+                message = frame.payload.clone();
+                frames = vec![frame.raw];
+            }
+            0x0 if in_text => {
+                message.extend_from_slice(&frame.payload);
+                frames.push(frame.raw);
+            }
+            _ => {
+                upstream.write_all(&frame.raw)?;
+                continue;
+            }
+        }
+        if !in_text || !frame.fin {
+            continue;
+        }
+
+        in_text = false;
+        if allowed_client_message(&message) {
+            for raw in frames.drain(..) {
+                upstream.write_all(&raw)?;
+            }
+        } else if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&message) {
+            if value.get("method").is_some() {
+                let id = value.get("id").cloned().unwrap_or(serde_json::Value::Null);
+                if let Some(frame) = read_only_error_frame(&id) {
+                    if let Ok(mut writer) = client_writer.lock() {
+                        let _ = writer.write_all(&frame);
+                        let _ = writer.flush();
+                    }
+                }
+            }
+        }
+        message.clear();
+        frames.clear();
+    }
+
+    upstream.flush()
+}
+
 fn proxy_websocket(
     mut client: TcpStream,
     head: &str,
@@ -764,6 +991,39 @@ fn proxy_websocket(
         return Ok(());
     };
 
+    if gateway.tokens.is_read_only(client_token) {
+        let writer = Arc::new(Mutex::new(client.try_clone()?));
+        let mut client_reader = client.try_clone()?;
+        let mut upstream_writer = upstream.try_clone()?;
+        let filter_writer = writer.clone();
+        let filter_thread = thread::spawn(move || {
+            let _ = filter_client_stream(&mut client_reader, &mut upstream_writer, &filter_writer);
+            let _ = upstream_writer.shutdown(Shutdown::Both);
+            let _ = client_reader.shutdown(Shutdown::Both);
+        });
+
+        let mut upstream_reader = upstream.try_clone()?;
+        let forward_writer = writer.clone();
+        let forward_thread = thread::spawn(move || loop {
+            match read_ws_frame(&mut upstream_reader, false) {
+                Ok(Some(frame)) => {
+                    let Ok(mut stream) = forward_writer.lock() else {
+                        break;
+                    };
+                    if stream.write_all(&frame.raw).is_err() {
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        });
+
+        let _ = filter_thread.join();
+        let _ = forward_thread.join();
+        gateway.tokens.remove_stream(client_token, stream_id);
+        return Ok(());
+    }
+
     let mut client_reader = client.try_clone()?;
     let mut upstream_writer = upstream.try_clone()?;
     let client_to_upstream = thread::spawn(move || {
@@ -803,7 +1063,7 @@ mod tests {
 
     #[test]
     fn builds_lan_pairing_link() {
-        let link = build_link("192.168.0.5", 51789, "abc123", "G:\\work");
+        let link = build_link("192.168.0.5", 51789, "abc123", "G:\\work", false);
         assert_eq!(
             link,
             "http://192.168.0.5:51789/#acp=ws://192.168.0.5:51789/acp&token=abc123&cwd=G%3A%5Cwork"
@@ -830,6 +1090,7 @@ mod tests {
                 lan_ip: "127.0.0.1".to_string(),
                 tokens: Arc::new(TokenStore::default()),
                 pair_failures: Arc::new(Mutex::new(HashMap::new())),
+                read_only: false,
             }
         }
 
@@ -869,7 +1130,7 @@ mod tests {
         );
         assert_eq!(authorize_ws_target("/acp", &tokens, "goose"), None);
 
-        let token = tokens.issue("test");
+        let token = tokens.issue("test", false);
         assert_eq!(
             authorize_ws_target(&format!("/acp?foo=1&token={token}"), &tokens, "goose"),
             Some((token, "/acp?token=goose".to_string()))
@@ -879,7 +1140,7 @@ mod tests {
     #[test]
     fn ws_target_decodes_a_percent_encoded_token() {
         let tokens = TokenStore::default();
-        let token = tokens.issue("test");
+        let token = tokens.issue("test", false);
         let mut encoded = String::new();
         for (index, ch) in token.chars().enumerate() {
             if index == 0 {
@@ -897,8 +1158,8 @@ mod tests {
     #[test]
     fn token_store_lists_and_revokes_clients() {
         let tokens = TokenStore::default();
-        let first = tokens.issue("phone");
-        let second = tokens.issue("tablet");
+        let first = tokens.issue("phone", false);
+        let second = tokens.issue("tablet", false);
 
         let clients = tokens.list();
         assert_eq!(clients.len(), 2);
@@ -917,7 +1178,7 @@ mod tests {
     #[test]
     fn token_store_tracks_connections() {
         let tokens = TokenStore::default();
-        let token = tokens.issue("phone");
+        let token = tokens.issue("phone", false);
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
 
@@ -1010,5 +1271,106 @@ mod tests {
         assert_eq!(safe_asset_path("/..%2FREADME.md"), None);
         assert_eq!(safe_asset_path("/%2e%2e/README.md"), None);
         assert_eq!(safe_asset_path("/C:%5CWindows"), None);
+    }
+
+    #[test]
+    fn responses_carry_security_headers() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+            let mut response = String::new();
+            let _ = stream.read_to_string(&mut response);
+            response
+        });
+
+        let (mut server, _) = listener.accept().unwrap();
+        write_response(&mut server, 200, "text/html", b"<html></html>").unwrap();
+        drop(server);
+
+        let response = client.join().unwrap();
+        assert!(response.contains("X-Content-Type-Options: nosniff"));
+        assert!(response.contains("Referrer-Policy: no-referrer"));
+        assert!(response.contains("X-Frame-Options: DENY"));
+        assert!(response.contains("Cross-Origin-Resource-Policy: same-origin"));
+        assert!(response.contains("microphone=(self)"));
+        assert!(response.contains("Content-Security-Policy:"));
+        assert!(response.contains("frame-ancestors 'none'"));
+    }
+}
+
+#[cfg(test)]
+mod read_only_tests {
+    use super::*;
+
+    #[test]
+    fn read_only_link_carries_the_flag() {
+        let read_only = build_link("192.168.0.5", 51789, "abc123", "G:\\work", true);
+        assert!(read_only.contains("readonly=1"));
+        let writable = build_link("192.168.0.5", 51789, "abc123", "G:\\work", false);
+        assert!(!writable.contains("readonly=1"));
+    }
+
+    #[test]
+    fn read_only_allows_read_methods_and_blocks_mutations() {
+        for method in [
+            "initialize",
+            "session/list",
+            "session/load",
+            "_goose/unstable/context/report",
+            "_goose/unstable/diagnostics/get",
+            "_goose/unstable/tools/list",
+            "_goose/unstable/session/export",
+        ] {
+            assert!(read_only_allows(method), "{method} should be allowed");
+        }
+        for method in [
+            "session/prompt",
+            "session/cancel",
+            "session/new",
+            "session/set_mode",
+            "session/set_config_option",
+            "_goose/unstable/session/steer",
+            "_goose/unstable/schedules/run-now",
+            "_goose/unstable/tools/permissions/set",
+            "_goose/unstable/config/extensions/set-enabled",
+        ] {
+            assert!(!read_only_allows(method), "{method} should be blocked");
+        }
+    }
+
+
+    fn masked_text_frame(text: &str) -> Vec<u8> {
+        let payload = text.as_bytes();
+        let mask = [1u8, 2, 3, 4];
+        let mut frame = vec![0x81, 0x80 | payload.len() as u8];
+        frame.extend_from_slice(&mask);
+        for (index, byte) in payload.iter().enumerate() {
+            frame.push(byte ^ mask[index % 4]);
+        }
+        frame
+    }
+
+    #[test]
+    fn reads_masked_client_frames() {
+        let text = br#"{"jsonrpc":"2.0","id":1,"method":"session/list"}"#;
+        let mut reader = std::io::Cursor::new(masked_text_frame(
+            std::str::from_utf8(text).unwrap(),
+        ));
+        let frame = read_ws_frame(&mut reader, true).unwrap().unwrap();
+        assert!(frame.fin);
+        assert_eq!(frame.opcode, 0x1);
+        assert_eq!(frame.payload, text);
+        assert_eq!(message_method(&frame.payload).as_deref(), Some("session/list"));
+    }
+
+    #[test]
+    fn extracts_methods_from_client_messages() {
+        assert_eq!(
+            message_method(br#"{"jsonrpc":"2.0","id":1,"method":"session/list"}"#).as_deref(),
+            Some("session/list")
+        );
+        assert_eq!(message_method(br#"{"jsonrpc":"2.0","id":1,"result":{}}"#), None);
+        assert_eq!(message_method(b"not json"), None);
     }
 }

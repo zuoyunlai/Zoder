@@ -35,6 +35,16 @@ describe("preferences", () => {
     expect(window.localStorage.getItem("zoder.updateChannel")).toBe("preview");
   });
 
+  it("mirrors preferences into the versioned settings schema", () => {
+    setChatWidth(720);
+
+    const stored = JSON.parse(
+      window.localStorage.getItem("zoder.settings") ?? "{}",
+    );
+    expect(stored.version).toBe(1);
+    expect(stored.values.chatWidth).toBe(720);
+  });
+
   it("persists chat width and font size", () => {
     setChatWidth(720);
     expect(getChatWidth()).toBe(720);

@@ -10,6 +10,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { AgentSettings } from "./AgentSettings";
+import engineSchema from "../../settings/engine.json";
 
 const settings = {
   maxTurns: "10",
@@ -102,5 +103,50 @@ describe("AgentSettings", () => {
     ).toBe(false);
 
     confirm.mockRestore();
+  });
+
+  it("renders every setting from the shared schema", async () => {
+    render(<AgentSettings />);
+    await screen.findByRole("button", { name: "恢复默认设置" });
+
+    for (const def of engineSchema.settings) {
+      expect(screen.getAllByText(def.label).length).toBeGreaterThan(0);
+    }
+  });
+
+  it("saves schema values and clears a disabled dependent", async () => {
+    render(<AgentSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "保存" }));
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("save_engine_setting", {
+        key: "GOOSE_MAX_TURNS",
+        value: "10",
+      }),
+    );
+    expect(invokeMock).toHaveBeenCalledWith("save_engine_setting", {
+      key: "GOOSE_AUTO_COMPACT_THRESHOLD",
+      value: "0.8",
+    });
+    expect(invokeMock).toHaveBeenCalledWith("save_engine_setting", {
+      key: "TYPESAFE_API_STYLE",
+      value: "typesafe",
+    });
+  });
+
+  it("clears the tool cutoff when tool-pair compression is off", async () => {
+    render(<AgentSettings />);
+    const toggle = await screen.findByRole("checkbox", {
+      name: "工具对压缩",
+    });
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("save_engine_setting", {
+        key: "GOOSE_TOOL_CALL_CUTOFF",
+        value: "",
+      }),
+    );
   });
 });

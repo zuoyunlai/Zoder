@@ -1,3 +1,6 @@
+import type { SubagentProgress } from "../acp/transcript";
+import { translate } from "../i18n";
+
 export type AttentionKind = "permission" | "done" | "error";
 
 export interface AttentionItem {
@@ -14,6 +17,29 @@ export const ATTENTION_STORAGE_KEY = "zoder.attention";
 export const MAX_ATTENTION_ITEMS = 100;
 
 const KINDS: AttentionKind[] = ["permission", "done", "error"];
+
+export function subagentAttentionItem(
+  sessionId: string,
+  toolCallId: string,
+  progress: SubagentProgress,
+  summary: string,
+  createdAt: number,
+): AttentionItem | null {
+  if (progress.state !== "complete" || progress.total === 0) return null;
+  if (progress.completed === 0 && progress.failed === 0) return null;
+  const failed = progress.failed > 0;
+  return {
+    id: `subagent-${sessionId}-${toolCallId}-${failed ? "failed" : "done"}`,
+    sessionId,
+    kind: failed ? "error" : "done",
+    title: failed
+      ? translate("子代理有 {count} 个任务失败", { count: progress.failed })
+      : translate("子代理已完成"),
+    summary,
+    createdAt,
+    read: false,
+  };
+}
 
 export function pruneAttentionItems(
   items: AttentionItem[],

@@ -407,7 +407,15 @@ wss.on("connection", (socket, request) => {
           toolCallId: "tool-1",
           status: "completed",
           content: [
-            { type: "content", content: { type: "text", text: "ok" } },
+            {
+              type: "content",
+              content: {
+                type: "text",
+                text: text.includes("serve")
+                  ? "Server running at http://localhost:5173/"
+                  : "ok",
+              },
+            },
             {
               type: "diff",
               path: "src/a.ts",

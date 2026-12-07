@@ -1,12 +1,17 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, Check, Copy, Folder, FolderOpen, PanelRightClose, Search, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { isTauri } from "@tauri-apps/api/core";
+import {
+  getPlatformCapabilities,
+  type PlatformCapabilities,
+} from "../platform/policy";
 import { useT } from "../i18n";
 import type { DirEntry } from "../workspace";
 import { searchWorkspaceSymbols, type WorkspaceSymbol } from "../symbols";
 import { FileOutline } from "./FileOutline";
-import { FilePreview } from "./FilePreview";
+import { FilePreview, type FileSelection } from "./FilePreview";
+import type { FileMeta } from "../filePreview/registry";
+import { useFeature } from "../features";
 import { SymbolSearchList } from "./SymbolSearchList";
 import { WorkspaceTree } from "./WorkspaceTree";
 
@@ -15,13 +20,20 @@ export interface RightPanelProps {  workspace: string;
   selectedFile: string | null;
   fileContent: string | null;
   fileImage?: string | null;
+  fileUrl?: string | null;
+  fileMeta?: FileMeta | null;
   fileError: string | null;
+  initialLine?: number | null;
   onOpenFile: (path: string) => void;
   onCloseFile: () => void;
   onClosePanel: () => void;
   onSaveFile?: (content: string) => Promise<void>;
+  onAttachSelection?: (path: string, selection: FileSelection) => void;
   onSearchFiles?: (query: string) => Promise<string[]>;
+  previewUrl?: string | null;
+  onClosePreview?: () => void;
   desktop: boolean;
+  platform?: PlatformCapabilities;
 }
 
 interface ContentMatch {
@@ -36,15 +48,23 @@ export function RightPanel({
   selectedFile,
   fileContent,
   fileImage,
+  fileUrl,
+  fileMeta,
   fileError,
+  initialLine,
   onOpenFile,
   onCloseFile,
   onClosePanel,
   onSaveFile,
+  onAttachSelection,
   onSearchFiles,
+  previewUrl,
+  onClosePreview,
   desktop,
+  platform: platformOverride,
 }: RightPanelProps) {
   const t = useT();
+  const platform = platformOverride ?? getPlatformCapabilities();
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [results, setResults] = useState<string[]>([]);
@@ -52,8 +72,13 @@ export function RightPanel({
   const [searchError, setSearchError] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [searchMode, setSearchMode] = useState<
-    "files" | "content" | "symbols"
+    "files" | "content" | "symbols" | "preview"
   >("files");
+  const previewEnabled = useFeature("Preview");
+
+  useEffect(() => {
+    if (previewUrl && previewEnabled) setSearchMode("preview");
+  }, [previewUrl, previewEnabled]);
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [matches, setMatches] = useState<ContentMatch[]>([]);
   const [symbolResults, setSymbolResults] = useState<WorkspaceSymbol[]>([]);
@@ -130,7 +155,7 @@ export function RightPanel({
 
   useEffect(() => {
     const query = debouncedSearch.trim();
-    if (searchMode !== "content" || !query || !isTauri()) {
+    if (searchMode !== "content" || !query || !platform.fileSearch) {
       setMatches([]);
       return;
     }
@@ -193,7 +218,7 @@ export function RightPanel({
   }, [searchMode, debouncedSearch, workspace]);
 
   const activeQuery = debouncedSearch.trim();
-  const showSearch = Boolean(onSearchFiles || isTauri()) && !selectedFile;
+  const showSearch = Boolean(onSearchFiles || platform.fileSearch) && !selectedFile;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
@@ -273,7 +298,10 @@ export function RightPanel({
             ) : null}
           </div>
           <div className="mt-1.5 flex items-center gap-2">
-            {(["files", "content", "symbols"] as const).map((mode) => (
+            {(previewEnabled
+              ? (["files", "content", "symbols", "preview"] as const)
+              : (["files", "content", "symbols"] as const)
+            ).map((mode) => (
               <button
                 key={mode}
                 type="button"
@@ -290,7 +318,9 @@ export function RightPanel({
                     ? "文件"
                     : mode === "content"
                       ? "内容"
-                      : "符号",
+                      : mode === "symbols"
+                        ? "符号"
+                        : "预览",
                 )}
               </button>
             ))}
@@ -321,11 +351,41 @@ export function RightPanel({
         </div>
       ) : null}
 
-      {selectedFile ? (
+      {searchMode === "preview" && previewEnabled ? (
+        previewUrl ? (
+          <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-xs text-muted-foreground">
+                {previewUrl}
+              </span>
+              {onClosePreview ? (
+                <button
+                  type="button"
+                  aria-label={t("关闭预览")}
+                  title={t("关闭预览")}
+                  onClick={onClosePreview}
+                  className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
+            </div>
+            <iframe
+              title={t("预览")}
+              src={previewUrl}
+              className="h-full min-h-0 w-full flex-1 rounded border border-border bg-white"
+            />
+          </div>
+        ) : (
+          <p className="p-3 text-xs text-muted-foreground">
+            {t("还没有打开预览。在工具输出中点击「预览」开始。")}
+          </p>
+        )
+      ) : selectedFile ? (
         fileError ? (
           <div className="space-y-2 p-3">
             <p className="text-sm text-destructive">{fileError}</p>
-            {isTauri() ? (
+            {platform.openPath ? (
               <button
                 type="button"
                 onClick={() => {
@@ -339,9 +399,12 @@ export function RightPanel({
               </button>
             ) : null}
           </div>
-        ) : fileContent !== null || fileImage ? (
+        ) : fileContent !== null || fileImage || fileUrl || fileMeta ? (
           <>
-            {!fileImage ? (
+            {!fileImage &&
+            (!fileMeta ||
+              fileMeta.kind === "text" ||
+              fileMeta.kind === "markdown") ? (
               <FileOutline
                 workspace={workspace}
                 path={selectedFile}
@@ -352,15 +415,26 @@ export function RightPanel({
               path={selectedFile}
               content={fileContent ?? ""}
               image={fileImage}
+              url={fileUrl}
+              meta={fileMeta}
+              markdownPreview={fileMeta?.kind === "markdown"}
               workspace={workspace}
               initialLine={
-                pendingLine?.path === selectedFile ? pendingLine.line : undefined
+                initialLine ??
+                (pendingLine?.path === selectedFile
+                  ? pendingLine.line
+                  : undefined)
               }
               onClose={() => {
                 setPendingLine(null);
                 onCloseFile();
               }}
               onSave={onSaveFile}
+              onAttachSelection={
+                onAttachSelection
+                  ? (selection) => onAttachSelection(selectedFile, selection)
+                  : undefined
+              }
             />
           </>
         ) : (
@@ -498,7 +572,7 @@ export function RightPanel({
             </ul>
           )}
         </div>
-      ) : isTauri() ? (
+      ) : platform.workspaceFiles ? (
         <WorkspaceTree
           root={workspace}
           listDir={listDir}

@@ -532,3 +532,30 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
 
 “始终允许”不学习 shell/解释器前缀；对受内置 `prompt` 覆盖的命令也不学习 `allow` 前缀。显式 `prompt`/`forbidden` 规则优先于学习到的 `allow`。“始终拒绝”会记住命令的前 3 个 token（含参数）。`2>&1`/`1>&2` 等流合并不会让 `allow` 降级；写入文件的重定向仍会要求审批。
 
+## 0049 TypeSafe 决策端点可配置
+
+`0049-typesafe-decision-endpoint.patch` 让“自动思考强度”读取以下配置：
+
+- `TYPESAFE_BASE_URL`：官方 TypeSafe 主机或 OpenAI 兼容中转地址；
+- `TYPESAFE_API_STYLE`：`typesafe`（默认）或 `openai`；
+- `TYPESAFE_MODEL`：决策模型，默认 `jev-latest`。
+
+`openai` 模式把 effort 选项拼成提示词，POST 到 `/v1/chat/completions` 并解析
+`{choice, confidence, probabilities}`，适用于国内可访问的兼容端点（例如蚂蚁数科 MaaS）。
+
+## 0050 自定义 Provider 的自动思考强度
+
+`0050-auto-effort-custom-providers.patch` 让未声明 thinking-effort 的 provider 也参与自动思考强度：
+`available_auto_efforts` 对 `ThinkingEffortSupport::Unspecified` 返回全部档位。是否真正把档位传给
+模型仍由 provider 决定；支持 `reasoning_effort` 的兼容端点会生效，不支持的模型会忽略该值。
+
+## 0051 按需密钥代理
+
+`0051-secret-broker.patch` 让 `Config::get_secret` 在环境变量与 goose 自身 keyring 都未命中时，
+向 `ZODER_SECRET_BROKER_URL`（只允许 loopback HTTP）请求密钥，并用 `ZODER_SECRET_BROKER_TOKEN`
+校验；成功结果在当前进程内缓存，失败结果不缓存。桌面端据此不再把全部 provider Key 注入
+sidecar 环境，而是在 provider 真正需要时按名称取用。
+
+
+
+

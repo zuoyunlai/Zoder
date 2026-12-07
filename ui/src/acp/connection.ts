@@ -169,6 +169,10 @@ export interface AcpConnection {
     mimeType: string,
     provider: string,
   ) => Promise<string>;
+  getDiagnostics?: (
+    sessionId: string,
+    level: "summary" | "full",
+  ) => Promise<unknown>;
   listSchedules?: () => Promise<ScheduledJob[]>;
   createSchedule?: (input: CreateScheduleInput) => Promise<ScheduledJob>;
   updateSchedule?: (scheduleId: string, cron: string) => Promise<ScheduledJob>;
@@ -449,6 +453,13 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         provider,
       });
       return response.text;
+    },
+    getDiagnostics: async (sessionId, level) => {
+      const response = await conn.request<
+        { report: unknown },
+        Record<string, unknown>
+      >("_goose/unstable/diagnostics/get", { sessionId, level });
+      return response.report;
     },
     listSchedules: async () => {
       const response = await conn.request<

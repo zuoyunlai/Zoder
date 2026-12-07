@@ -16,7 +16,7 @@ Zoder 是一个通过 ACP 接入内置智能体后端的桌面智能体。当前
 - 发布版启用 CSP；sidecar 就绪探测使用带 `X-Secret-Key` 的 `/ready`；shell 与 MCP stdio 子进程启动前移除注入的密钥环境变量；`ZODER_GOOSE_BIN` 仅在调试构建生效
 - 未发送的输入与排队中的消息按会话保存在本机，切换会话或重启应用后恢复
 - 后台会话的审批请求不再自动取消：顶栏通知中心汇总等待审批、已完成与出错的会话，点击可直接切换并处理
-- 工作区选择、懒加载项目树（遵循 `.gitignore` / `.ignore`）、文件搜索、文件预览与编辑；图片文件（PNG/JPEG/GIF/WebP/BMP/SVG/ICO）可直接预览，文件树支持新建文件/文件夹、重命名与删除（删除前确认）
+- 工作区选择、懒加载项目树（遵循 `.gitignore` / `.ignore`）、文件搜索、文件预览与编辑；图片文件（PNG/JPEG/GIF/WebP/BMP/SVG/ICO/AVIF）可直接预览（大图自动缩放到 2048px 并缓存），打开文件时会预加载同目录相邻的文本/图片，PDF 在面板内查看，音频/视频可直接播放，HTML 在沙箱 iframe 中预览（可加载同目录资源），文件树支持新建文件/文件夹、重命名与删除（删除前确认）
 - 助手回复按 Markdown 渲染，代码块一键复制
 - 亮色 / 暗色 / 跟随系统三种主题
 - 界面默认中文，可切换英文（i18n）
@@ -258,6 +258,8 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 
 端到端测试使用 `ui/e2e/fake-agent.mjs`（端口 4399）和 `vite preview`（端口 5183），不依赖真实 API Key。
 
+引擎设置以 `ui/src/settings/engine.json` 为唯一清单，生成文档见 [docs/engine-settings.md](docs/engine-settings.md)；`npm run check:engine-settings` 校验清单、i18n 与文档一致性。
+
 ## 真实后端验收清单
 
 - 多轮中文聊天，流式渲染正常；
@@ -271,6 +273,8 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 
 - diff 由打过补丁的内置智能体后端的 write/edit 工具回传；shell 内改文件不会产生 diff 卡片；
 - 项目树仅桌面端可浏览；文件预览可编辑并保存；浏览器模式只能聊天与看会话；
+- PDF 预览依赖 WebView2 内置查看器；音视频通过 `127.0.0.1` 回环媒体服务流式播放，只放行当前文件，切换或关闭预览后失效；
+- HTML 预览通过 `{ticket}.localhost` 子域的回环静态服务加载同目录资源，绝对路径也可用；iframe 使用 `sandbox="allow-scripts"`（无 same-origin），CSP 只允许该子域源，外部 CDN、图片与网络请求会被阻止；
 - 生成中不能切换工作区；
 - 精简 sidecar 不含本地推理、语音与 AWS/云厂商；需要时恢复默认 features 并安装 libclang；
 - 工具参数修复、能力画像、Windows UTF-8、ACP diff、审批重放与 hooks 由打过补丁的内置智能体后端提供，需先运行 `scripts/build-goose.ps1`；

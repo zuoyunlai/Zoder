@@ -8,9 +8,13 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { PairingSettings } from "./PairingSettings";
+import { setFeatureEnabled } from "../../features";
+import { resetPlatformCapabilities } from "../../platform/policy";
 
 describe("PairingSettings", () => {
   beforeEach(() => {
+    resetPlatformCapabilities();
+    setFeatureEnabled("LocalControl", true);
     invoke.mockReset();
     invoke.mockImplementation((command: string) => {
       if (command === "pairing_status") return Promise.resolve(null);
@@ -77,6 +81,29 @@ describe("PairingSettings", () => {
         "http://192.168.0.5:51789/?acp=ws://x&token=t",
       ),
     );
+  });
+
+  it("hides local control when its flag is off", () => {
+    setFeatureEnabled("LocalControl", false);
+    render(<PairingSettings />);
+
+    expect(
+      screen.queryByRole("button", { name: "启动本地控制" }),
+    ).not.toBeInTheDocument();
+    setFeatureEnabled("LocalControl", true);
+  });
+
+  it("starts a read-only pairing link", async () => {
+    render(<PairingSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "开始只读配对" }));
+
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("start_pairing", {
+        readOnly: true,
+      }),
+    );
+    expect(await screen.findByText(/只读链接/)).toBeInTheDocument();
   });
 
   it("starts and stops local control", async () => {

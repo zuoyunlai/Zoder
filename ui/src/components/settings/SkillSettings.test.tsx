@@ -7,7 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 
-const { storeState } = vi.hoisted(() => ({
+const { storeState, lockMocks } = vi.hoisted(() => ({
   storeState: {
     listSkills: vi.fn(),
     createSkill: vi.fn(),
@@ -15,6 +15,11 @@ const { storeState } = vi.hoisted(() => ({
     deleteSkill: vi.fn(),
     exportSkill: vi.fn(),
     importSkill: vi.fn(),
+    workspace: "G:\\work",
+  },
+  lockMocks: {
+    load: vi.fn(),
+    save: vi.fn(),
   },
 }));
 
@@ -22,6 +27,16 @@ vi.mock("../../state/store", () => ({
   useAppStore: (selector: (state: typeof storeState) => unknown) =>
     selector(storeState),
 }));
+
+vi.mock("../../skillsLock", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../skillsLock")>();
+  return {
+    ...actual,
+    loadSkillsLock: lockMocks.load,
+    saveSkillsLock: lockMocks.save,
+  };
+});
 
 import { SkillSettings } from "./SkillSettings";
 
@@ -47,7 +62,16 @@ const projectSkill = {
 
 describe("SkillSettings", () => {
   beforeEach(() => {
-    for (const fn of Object.values(storeState)) {
+    for (const fn of [
+      storeState.listSkills,
+      storeState.createSkill,
+      storeState.updateSkill,
+      storeState.deleteSkill,
+      storeState.exportSkill,
+      storeState.importSkill,
+      lockMocks.load,
+      lockMocks.save,
+    ]) {
       fn.mockReset();
     }
     storeState.listSkills.mockResolvedValue([reviewSkill, projectSkill]);
@@ -59,6 +83,8 @@ describe("SkillSettings", () => {
       filename: "review.json",
     });
     storeState.importSkill.mockResolvedValue(2);
+    lockMocks.load.mockResolvedValue(null);
+    lockMocks.save.mockResolvedValue(undefined);
   });
 
   afterEach(cleanup);
@@ -76,8 +102,54 @@ describe("SkillSettings", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("filters skills by name or description", async () => {
+  it("shows and updates the project skill lock", async () => {
     render(<SkillSettings />);
+
+    expect(
+      await screen.findByText("尚未锁定项目技能。"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "更新技能锁" }));
+
+    await waitFor(() => expect(lockMocks.save).toHaveBeenCalledTimes(1));
+    const lock = lockMocks.save.mock.calls[0][1];
+    expect(lock.version).toBe(1);
+    expect(Object.keys(lock.skills)).toEqual(["项目约定"]);
+    expect(
+      await screen.findByText("已锁定 1/1 个项目技能"),
+    ).toBeInTheDocument();
+  });
+
+  it("reports a changed locked skill", async () => {
+    lockMocks.load.mockResolvedValue({
+      version: 1,
+      skills: { 项目约定: { hash: "outdated" } },
+    });
+
+    render(<SkillSettings />);
+
+    expect(await screen.findByText("1 个技能已修改")).toBeInTheDocument();
+  });
+
+  it("rejects a duplicate name from the other scope", async () => {
+    render(<SkillSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "新建技能" }));
+    fireEvent.change(screen.getByLabelText("技能名称"), {
+      target: { value: "代码审查" },
+    });
+    fireEvent.change(screen.getByLabelText("技能内容"), {
+      target: { value: "按清单执行" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存技能" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "同名技能已存在于全局",
+    );
+    expect(storeState.createSkill).not.toHaveBeenCalled();
+  });
+
+  it("filters skills by name or description", async () => {    render(<SkillSettings />);
     await screen.findByText("代码审查");
 
     fireEvent.change(screen.getByLabelText("搜索技能…"), {

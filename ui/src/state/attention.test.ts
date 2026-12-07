@@ -12,6 +12,7 @@ import {
   removeAttentionItem,
   removeReadAttentionItems,
   saveAttentionItems,
+  subagentAttentionItem,
   unreadAttentionCount,
   type AttentionItem,
 } from "./attention";
@@ -30,6 +31,60 @@ function item(overrides: Partial<AttentionItem> = {}): AttentionItem {
 }
 
 describe("attention items", () => {
+  const completion = {
+    state: "complete" as const,
+    total: 2,
+    completed: 2,
+    failed: 0,
+    tasks: [],
+  };
+
+  it("turns subagent completion into a done or error item", () => {
+    expect(
+      subagentAttentionItem("s1", "t1", completion, "Session", 5),
+    ).toMatchObject({
+      id: "subagent-s1-t1-done",
+      sessionId: "s1",
+      kind: "done",
+      summary: "Session",
+      createdAt: 5,
+    });
+
+    const failed = subagentAttentionItem(
+      "s1",
+      "t1",
+      { ...completion, completed: 1, failed: 1 },
+      "Session",
+      6,
+    );
+    expect(failed).toMatchObject({
+      id: "subagent-s1-t1-failed",
+      kind: "error",
+    });
+    expect(failed?.title).toContain("1");
+  });
+
+  it("ignores running or empty subagent progress", () => {
+    expect(
+      subagentAttentionItem(
+        "s1",
+        "t1",
+        { ...completion, state: "running" },
+        "Session",
+        1,
+      ),
+    ).toBeNull();
+    expect(
+      subagentAttentionItem(
+        "s1",
+        "t1",
+        { ...completion, total: 0, completed: 0 },
+        "Session",
+        1,
+      ),
+    ).toBeNull();
+  });
+
   it("adds a new item at the front", () => {
     const first = item({ id: "a1" });
     const second = item({ id: "a2", sessionId: "s2" });

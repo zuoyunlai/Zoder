@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
+import { getPlatformCapabilities } from "../../platform/policy";
 import { Smartphone, Terminal } from "lucide-react";
 import { useT } from "../../i18n";
+import { useFeature } from "../../features";
 import { errorMessage } from "../../errors";
 import { logError } from "../../log";
 
@@ -19,9 +21,12 @@ interface LocalControlStatus {
 
 export function PairingSettings() {
   const t = useT();
+  const platform = getPlatformCapabilities();
+  const localControlEnabled = useFeature("LocalControl");
   const [pairingLink, setPairingLink] = useState("");
   const [clients, setClients] = useState<PairingClientInfo[]>([]);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [readOnlyLink, setReadOnlyLink] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [localControl, setLocalControl] = useState<LocalControlStatus>({
     running: false,
@@ -29,7 +34,7 @@ export function PairingSettings() {
   });
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!platform.pairing) return;
     void invoke<string | null>("pairing_status")
       .then((link) => setPairingLink(link ?? ""))
       .catch((error) => {
@@ -39,7 +44,7 @@ export function PairingSettings() {
   }, []);
 
   useEffect(() => {
-    if (!isTauri() || !pairingLink) {
+    if (!platform.pairing || !pairingLink) {
       setClients([]);
       return;
     }
@@ -66,7 +71,7 @@ export function PairingSettings() {
   }, [pairingLink]);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!platform.pairing) return;
     void invoke<LocalControlStatus>("local_control_status")
       .then((status) => setLocalControl(status))
       .catch((error) => logError("local-control-status", error));
@@ -103,7 +108,7 @@ export function PairingSettings() {
     }
   }
 
-  if (!isTauri()) {
+  if (!platform.pairing) {
     return (
       <p className="text-sm text-muted-foreground">
         {t("浏览器模式不支持发起局域网配对，请在桌面端操作。")}
@@ -128,6 +133,7 @@ export function PairingSettings() {
           type="button"
           onClick={() => {
             setMessage(null);
+            setReadOnlyLink(false);
             void invoke<string>("start_pairing")
               .then((link) => setPairingLink(link))
               .catch((error) =>
@@ -140,12 +146,30 @@ export function PairingSettings() {
         >
           {t("开始局域网配对")}
         </button>
+        <button
+          type="button"
+          onClick={() => {
+            setMessage(null);
+            setReadOnlyLink(true);
+            void invoke<string>("start_pairing", { readOnly: true })
+              .then((link) => setPairingLink(link))
+              .catch((error) =>
+                setMessage(
+                  error instanceof Error ? error.message : String(error),
+                ),
+              );
+          }}
+          className="rounded-md border border-border px-3 py-1.5 text-sm"
+        >
+          {t("开始只读配对")}
+        </button>
         {pairingLink ? (
           <button
             type="button"
             onClick={() => {
               void invoke("stop_pairing");
               setPairingLink("");
+              setReadOnlyLink(false);
               setClients([]);
               setMessage(t("配对已停止"));
             }}
@@ -162,6 +186,11 @@ export function PairingSettings() {
 
       {pairingLink ? (
         <>
+          {readOnlyLink ? (
+            <p className="text-xs text-amber-600 dark:text-amber-400">
+              {t("只读链接：对方可以查看会话，不能发送或审批。")}
+            </p>
+          ) : null}
           <div className="flex gap-2">
             <input
               readOnly
@@ -227,34 +256,36 @@ export function PairingSettings() {
         </>
       ) : null}
 
-      <div className="border-t border-border pt-4">
-        <h3 className="flex items-center gap-2 text-sm font-medium">
-          <Terminal className="h-4 w-4 text-muted-foreground" />
-          {t("本地控制")}
-        </h3>
-        <p className="mt-1 text-xs text-muted-foreground">
-          {t(
-            "开启后，本机脚本可通过 JSON-RPC 驱动会话与审批；仅监听回环地址，默认关闭。",
-          )}
-        </p>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void toggleLocalControl()}
-            className="rounded-md border border-border px-3 py-1.5 text-sm"
-          >
-            {localControl.running ? t("停止本地控制") : t("启动本地控制")}
-          </button>
-          {localControl.running && localControl.port ? (
-            <span className="text-xs text-muted-foreground">
-              {t("端口 {port}", { port: String(localControl.port) })}
-            </span>
-          ) : null}
+      {localControlEnabled ? (
+        <div className="border-t border-border pt-4">
+          <h3 className="flex items-center gap-2 text-sm font-medium">
+            <Terminal className="h-4 w-4 text-muted-foreground" />
+            {t("本地控制")}
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t(
+              "开启后，本机脚本可通过 JSON-RPC 驱动会话与审批；仅监听回环地址，默认关闭。",
+            )}
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void toggleLocalControl()}
+              className="rounded-md border border-border px-3 py-1.5 text-sm"
+            >
+              {localControl.running ? t("停止本地控制") : t("启动本地控制")}
+            </button>
+            {localControl.running && localControl.port ? (
+              <span className="text-xs text-muted-foreground">
+                {t("端口 {port}", { port: String(localControl.port) })}
+              </span>
+            ) : null}
+          </div>
+          <p className="mt-2 font-mono text-[11px] text-muted-foreground">
+            {t("用法：scripts/zoderctl.ps1 session list")}
+          </p>
         </div>
-        <p className="mt-2 font-mono text-[11px] text-muted-foreground">
-          {t("用法：scripts/zoderctl.ps1 session list")}
-        </p>
-      </div>
+      ) : null}
     </div>
   );
 }

@@ -1,0 +1,84 @@
+import { useSyncExternalStore } from "react";
+import { createSettingsStore, type SettingDefinition } from "./settings/schema";
+
+export const FEATURE_DEFINITIONS = [
+  {
+    id: "AttentionCenter",
+    label: "注意力中心",
+    description: "后台会话的审批、完成与错误提醒。",
+    defaultValue: true,
+  },
+  {
+    id: "ContextChips",
+    label: "上下文 chips",
+    description: "在输入框中以 chip 展示文件、目录与 Agent 引用。",
+    defaultValue: true,
+  },
+  {
+    id: "Elicitation",
+    label: "结构化提问",
+    description: "Agent 通过表单向用户补充信息。",
+    defaultValue: true,
+  },
+  {
+    id: "SubagentTasks",
+    label: "子代理任务卡",
+    description: "在工具卡中展示子代理任务进度与失败。",
+    defaultValue: true,
+  },
+  {
+    id: "Dictation",
+    label: "语音听写",
+    description: "用麦克风录音并由当前聊天模型转写。",
+    defaultValue: true,
+  },
+  {
+    id: "Preview",
+    label: "本地预览",
+    description: "在右侧面板打开工具输出中的本地开发服务器。",
+    defaultValue: true,
+  },
+  {
+    id: "LocalControl",
+    label: "本地控制 API",
+    description: "允许本机脚本通过回环 JSON-RPC 驱动会话与审批。",
+    defaultValue: true,
+  },
+] as const;
+
+export type FeatureId = (typeof FEATURE_DEFINITIONS)[number]["id"];
+
+type FeatureSettings = Record<FeatureId, boolean>;
+
+const definitions = Object.fromEntries(
+  FEATURE_DEFINITIONS.map((feature) => [
+    feature.id,
+    {
+      defaultValue: feature.defaultValue,
+      parse: (value: unknown) =>
+        typeof value === "boolean" ? value : undefined,
+    },
+  ]),
+) as { [K in FeatureId]: SettingDefinition<boolean> };
+
+const store = createSettingsStore<FeatureSettings>({
+  key: "zoder.features",
+  version: 1,
+  definitions,
+});
+
+export function isFeatureEnabled(id: FeatureId): boolean {
+  return store.get()[id];
+}
+
+export function setFeatureEnabled(id: FeatureId, enabled: boolean): void {
+  store.set({ [id]: enabled } as Partial<FeatureSettings>);
+}
+
+export function useFeature(id: FeatureId): boolean {
+  return useSyncExternalStore(
+    store.subscribe,
+    () => store.get()[id],
+    () => store.get()[id],
+  );
+}

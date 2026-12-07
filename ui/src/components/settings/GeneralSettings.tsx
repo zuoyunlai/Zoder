@@ -1,5 +1,5 @@
 import { Languages } from "lucide-react";
-import { isTauri } from "@tauri-apps/api/core";
+import { getPlatformCapabilities } from "../../platform/policy";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { setLanguage, useLanguage, useT } from "../../i18n";
 import {
@@ -33,7 +33,7 @@ export function GeneralSettings() {
   }
 
   async function resetWindow() {
-    if (!isTauri()) return;
+    if (!getPlatformCapabilities().desktop) return;
     try {
       const window = getCurrentWindow();
       await window.setSize(new LogicalSize(1000, 700));

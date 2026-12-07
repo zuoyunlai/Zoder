@@ -7,7 +7,9 @@ import { transcriptText, type TranscriptItem } from "../acp/transcript";
 import { turnDiffs } from "../acp/turnDiff";
 import { Composer } from "./Composer";
 import { DictationButton } from "./DictationButton";
+import { SubagentPanel } from "./SubagentPanel";
 import type {
+  ComposerHandle,
   ComposerMenuAction,
   ComposerMode,
   ComposerModel,
@@ -27,6 +29,7 @@ export interface ChatPaneProps {
   mode?: ComposerMode;
   model?: ComposerModel;
   menuActions?: ComposerMenuAction[];
+  composerRef?: React.Ref<ComposerHandle>;
   searchMentions?: (query: string) => Promise<MentionEntry[]>;
   attachMention?: (entry: MentionEntry) => Promise<PromptAttachment | null>;
   onOpenAttachment?: (attachment: PromptAttachment) => void;
@@ -47,6 +50,8 @@ export interface ChatPaneProps {
   onAlwaysAllowTool?: (toolName: string) => void;
   dictation?: { recording: boolean; busy: boolean; message: string | null };
   onToggleDictation?: () => void;
+  onPreviewTool?: (port: number) => void;
+  readOnly?: boolean;
 }
 
 const PARSE_ERROR_MARKER = "The tool call could not be parsed";
@@ -76,6 +81,7 @@ export function ChatPane({
   mode,
   model,
   menuActions,
+  composerRef,
   searchMentions,
   attachMention,
   onOpenAttachment,
@@ -96,6 +102,8 @@ export function ChatPane({
   onAlwaysAllowTool,
   dictation,
   onToggleDictation,
+  onPreviewTool,
+  readOnly = false,
 }: ChatPaneProps) {
   const t = useT();
   const degraded = useMemo(() => degradationReason(items), [items]);
@@ -297,6 +305,7 @@ export function ChatPane({
                     ? () => onAlwaysAllowTool(item.toolName!)
                     : undefined
                 }
+                onPreview={onPreviewTool}
               />
             ) : (
               <MessageBubble
@@ -352,29 +361,47 @@ export function ChatPane({
           </div>
         </details>
       ) : null}
-      {dictation && onToggleDictation ? (
-        <DictationButton {...dictation} onToggle={onToggleDictation} />
-      ) : null}
-      <Composer
-        streaming={streaming}
-        queued={queued}
-        value={draft ?? ""}
-        chips={chips}
-        mode={mode}
-        model={model}
-        menuActions={menuActions}
-        searchMentions={searchMentions}
-        attachMention={attachMention}
-        onOpenAttachment={onOpenAttachment}
-        contentWidth={contentWidth}
-        commands={commands}
-        lastMessage={lastMessage}
-        history={history}
-        onChange={onDraftChange ?? (() => {})}
-        onSend={send}
-        onSteer={onSteer}
-        onCancel={onCancel}
+      <SubagentPanel
+        items={items}
+        onReveal={(itemId) => {
+          const target = Array.from(
+            document.querySelectorAll<HTMLElement>("[data-item-id]"),
+          ).find((element) => element.dataset.itemId === itemId);
+          target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+        }}
       />
+      {readOnly ? (
+        <p className="mx-auto w-full rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          {t("只读连接：可以查看会话，不能发送消息或审批。")}
+        </p>
+      ) : (
+        <>
+          {dictation && onToggleDictation ? (
+            <DictationButton {...dictation} onToggle={onToggleDictation} />
+          ) : null}
+          <Composer
+            ref={composerRef}
+            streaming={streaming}
+            queued={queued}
+            value={draft ?? ""}
+            chips={chips}
+            mode={mode}
+            model={model}
+            menuActions={menuActions}
+            searchMentions={searchMentions}
+            attachMention={attachMention}
+            onOpenAttachment={onOpenAttachment}
+            contentWidth={contentWidth}
+            commands={commands}
+            lastMessage={lastMessage}
+            history={history}
+            onChange={onDraftChange ?? (() => {})}
+            onSend={send}
+            onSteer={onSteer}
+            onCancel={onCancel}
+          />
+        </>
+      )}
     </div>
   );
 }

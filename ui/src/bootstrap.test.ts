@@ -43,8 +43,27 @@ describe("browser bootstrap", () => {
     expect(window.location.hash).toBe("");
   });
 
-  it("still accepts legacy query-string links", async () => {
+  it("marks read-only pairing links", async () => {
     window.history.replaceState(
+      {},
+      "",
+      "/#acp=ws://192.168.0.5:51789/acp&token=pair&cwd=C%3A%5Cwork&readonly=1",
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ token: "client-token" }),
+      }),
+    );
+
+    const bootstrap = await resolveBootstrap();
+
+    expect(bootstrap.readOnly).toBe(true);
+    expect(bootstrap.cwd).toBe("C:\\work");
+  });
+
+  it("still accepts legacy query-string links", async () => {    window.history.replaceState(
       {},
       "",
       "/?acp=ws://127.0.0.1:3284/acp&token=legacy&cwd=C%3A%5Cwork",

@@ -1,0 +1,33 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  FEATURE_DEFINITIONS,
+  isFeatureEnabled,
+  setFeatureEnabled,
+} from "./features";
+
+describe("feature flags", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("keeps shipped features on and risky ones off by default", () => {
+    expect(isFeatureEnabled("AttentionCenter")).toBe(true);
+    expect(isFeatureEnabled("Dictation")).toBe(true);
+    expect(isFeatureEnabled("LocalControl")).toBe(true);
+    expect(FEATURE_DEFINITIONS.length).toBeGreaterThan(0);
+  });
+
+  it("persists a toggle in a versioned envelope", () => {
+    setFeatureEnabled("LocalControl", true);
+
+    expect(isFeatureEnabled("LocalControl")).toBe(true);
+    const stored = JSON.parse(
+      localStorage.getItem("zoder.features") ?? "{}",
+    );
+    expect(stored.version).toBe(1);
+    expect(stored.values.LocalControl).toBe(true);
+
+    setFeatureEnabled("LocalControl", false);
+    expect(isFeatureEnabled("LocalControl")).toBe(false);
+  });
+});

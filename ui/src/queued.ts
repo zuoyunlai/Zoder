@@ -1,4 +1,5 @@
 import type { PromptAttachment } from "./attachments";
+import { createVersionedStorage } from "./settings/schema";
 
 const STORAGE_KEY = "zoder.queued";
 const MAX_TOTAL_CHARS = 1_000_000;
@@ -23,35 +24,41 @@ function isAttachment(value: unknown): value is PromptAttachment {
   );
 }
 
-export function loadQueued(): Map<string, QueuedMessage[]> {
-  const queue = new Map<string, QueuedMessage[]>();
-  try {
-    const parsed: unknown = JSON.parse(
-      localStorage.getItem(STORAGE_KEY) ?? "{}",
-    );
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return queue;
+function parseQueued(
+  value: unknown,
+): Record<string, QueuedMessage[]> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const queue: Record<string, QueuedMessage[]> = {};
+  for (const [sessionId, messages] of Object.entries(value)) {
+    if (!Array.isArray(messages)) continue;
+    const restored: QueuedMessage[] = [];
+    for (const message of messages) {
+      if (!message || typeof message !== "object") continue;
+      const raw = message as Record<string, unknown>;
+      if (typeof raw.text !== "string") continue;
+      const attachments = Array.isArray(raw.attachments)
+        ? raw.attachments.filter(isAttachment)
+        : [];
+      if (!raw.text.trim() && attachments.length === 0) continue;
+      restored.push({ text: raw.text, attachments });
+      if (restored.length >= MAX_MESSAGES) break;
     }
-    for (const [sessionId, messages] of Object.entries(parsed)) {
-      if (!Array.isArray(messages)) continue;
-      const restored: QueuedMessage[] = [];
-      for (const message of messages) {
-        if (!message || typeof message !== "object") continue;
-        const raw = message as Record<string, unknown>;
-        if (typeof raw.text !== "string") continue;
-        const attachments = Array.isArray(raw.attachments)
-          ? raw.attachments.filter(isAttachment)
-          : [];
-        if (!raw.text.trim() && attachments.length === 0) continue;
-        restored.push({ text: raw.text, attachments });
-        if (restored.length >= MAX_MESSAGES) break;
-      }
-      if (restored.length > 0) queue.set(sessionId, restored);
-    }
-  } catch {
-    return new Map();
+    if (restored.length > 0) queue[sessionId] = restored;
   }
   return queue;
+}
+
+const storage = createVersionedStorage({
+  key: STORAGE_KEY,
+  version: 1,
+  empty: () => ({}),
+  parse: parseQueued,
+});
+
+export function loadQueued(): Map<string, QueuedMessage[]> {
+  return new Map(Object.entries(storage.load()));
 }
 
 export function saveQueued(queue: Map<string, QueuedMessage[]>) {
@@ -85,9 +92,5 @@ export function saveQueued(queue: Map<string, QueuedMessage[]>) {
     }
     if (kept.length > 0) serialized[sessionId] = kept;
   }
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(serialized));
-  } catch {
-    // Queue persistence is best-effort when storage is unavailable or full.
-  }
+  storage.save(serialized);
 }

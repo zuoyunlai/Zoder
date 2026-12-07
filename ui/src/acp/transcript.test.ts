@@ -428,6 +428,73 @@ describe("tool call metadata", () => {
     });
   });
 
+  it("appends streamed line output to the matching subagent task", () => {
+    let items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "tool_call",
+        toolCallId: "t1",
+        title: "subagent · tasks",
+        status: "in_progress",
+        _meta: {
+          toolNotification: {
+            type: "message",
+            params: {
+              data: {
+                type: "task_execution",
+                subtype: "tasks_update",
+                stats: {
+                  total: 1,
+                  pending: 0,
+                  running: 1,
+                  completed: 0,
+                  failed: 0,
+                },
+                tasks: [
+                  {
+                    id: "a",
+                    status: "Running",
+                    current_output: "start",
+                    task_name: "scan",
+                  },
+                ],
+              },
+            },
+          },
+        },
+      } as never),
+    );
+
+    const line = (output: string) =>
+      notification({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "t1",
+        _meta: {
+          toolNotification: {
+            type: "message",
+            params: {
+              data: {
+                type: "task_execution",
+                subtype: "line_output",
+                task_id: "a",
+                output,
+              },
+            },
+          },
+        },
+      } as never);
+
+    items = applyUpdate(items, line("first line"));
+    items = applyUpdate(items, line("second line"));
+
+    expect(items[0]).toMatchObject({
+      kind: "tool",
+      subagent: {
+        tasks: [{ id: "a", output: "start\nfirst line\nsecond line" }],
+      },
+    });
+  });
+
   it("merges the completion summary into existing subagent tasks", () => {
     let items = applyUpdate(
       [],

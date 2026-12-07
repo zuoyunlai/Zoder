@@ -7,7 +7,9 @@ import type {
   ToolOutcome,
 } from "../acp/transcript";
 import { useT } from "../i18n";
+import { useFeature } from "../features";
 import { languageFromToolTitle } from "../highlight";
+import { detectLocalPreviewUrl } from "../preview";
 import { DiffView } from "./DiffView";
 import { HighlightedCode } from "./HighlightedCode";
 
@@ -54,6 +56,7 @@ export interface ToolCallCardProps {
   subagent?: SubagentProgress;
   onSwitchToApprove?: () => void;
   onAlwaysAllow?: () => void;
+  onPreview?: (port: number) => void;
 }
 
 const AUTO_DENIED_MARKER = "Command policy requires approval";
@@ -69,19 +72,26 @@ function ToolCallCardComponent({
   subagent,
   onSwitchToApprove,
   onAlwaysAllow,
+  onPreview,
 }: ToolCallCardProps) {
   const t = useT();
+  const subagentEnabled = useFeature("SubagentTasks");
+  const previewEnabled = useFeature("Preview");
+  const visibleSubagent = subagentEnabled ? subagent : undefined;
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const autoDenied = output?.includes(AUTO_DENIED_MARKER) ?? false;
   const outputLanguage = output ? languageFromToolTitle(title) : null;
+  const previewTarget = output ? detectLocalPreviewUrl(output) : null;
   const longOutput = output
     ? output.split("\n").length > 16 || output.length > 1200
     : false;
-  const subagentDone = subagent ? subagent.completed + subagent.failed : 0;
+  const subagentDone = visibleSubagent
+    ? visibleSubagent.completed + visibleSubagent.failed
+    : 0;
   const subagentPercent =
-    subagent && subagent.total > 0
-      ? Math.min(100, Math.round((subagentDone / subagent.total) * 100))
+    visibleSubagent && visibleSubagent.total > 0
+      ? Math.min(100, Math.round((subagentDone / visibleSubagent.total) * 100))
       : 0;
   const outcomeTone =
     outcome?.code === "tool_error" || outcome?.code === "parse_error"
@@ -110,13 +120,13 @@ function ToolCallCardComponent({
         <span className="shrink-0 text-xs text-muted-foreground">
           {t(STATUS_LABEL[status] ?? status)}
         </span>
-        {subagent ? (
+        {visibleSubagent ? (
           <span className="shrink-0 text-[11px] text-muted-foreground">
-            {subagent.state === "complete"
+            {visibleSubagent.state === "complete"
               ? t("子代理已完成")
               : t("{done}/{total} 完成", {
                   done: subagentDone,
-                  total: subagent.total,
+                  total: visibleSubagent.total,
                 })}
           </span>
         ) : null}
@@ -127,6 +137,21 @@ function ToolCallCardComponent({
           >
             {t(OUTCOME_LABEL[outcome.code] ?? outcome.code)}
           </span>
+        ) : null}
+        {onPreview && previewTarget && previewEnabled ? (
+          <button
+            type="button"
+            aria-label={t("预览")}
+            title={t("预览")}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onPreview(previewTarget.port);
+            }}
+            className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+          >
+            {t("预览")}
+          </button>
         ) : null}
         {onAlwaysAllow ? (
           <button
@@ -178,65 +203,84 @@ function ToolCallCardComponent({
           ) : null}
         </div>
       ) : null}
-      {subagent ? (
+      {visibleSubagent ? (
         <div className="border-t border-border px-3 py-2 text-xs">
           <div className="flex items-center justify-between gap-2">
             <span className="font-medium">{t("子代理任务")}</span>
             <span className="text-muted-foreground">
-              {subagent.state === "complete" &&
-              subagent.successRate !== undefined
+              {visibleSubagent.state === "complete" &&
+              visibleSubagent.successRate !== undefined
                 ? t("成功率 {rate}%", {
-                    rate: Math.round(subagent.successRate),
+                    rate: Math.round(visibleSubagent.successRate),
                   })
                 : t("{done}/{total} 完成", {
                     done: subagentDone,
-                    total: subagent.total,
+                    total: visibleSubagent.total,
                   })}
             </span>
           </div>
           <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted">
             <span
               className={`block h-full rounded-full ${
-                subagent.failed > 0 ? "bg-amber-500" : "bg-emerald-500"
+                visibleSubagent.failed > 0 ? "bg-amber-500" : "bg-emerald-500"
               }`}
               style={{ width: `${subagentPercent}%` }}
             />
           </span>
-          <ul className="mt-2 space-y-1">
-            {subagent.tasks.map((task) => (
-              <li
-                key={task.id || task.name}
-                className="flex items-start gap-2"
-              >
-                <span
-                  className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
-                    TASK_DOT[task.status]
-                  }`}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2">
-                    <span className="truncate">{task.name}</span>
-                    {task.durationSecs !== undefined ? (
-                      <span className="shrink-0 text-[11px] text-muted-foreground">
-                        {task.durationSecs.toFixed(1)}s
+          <ul
+            aria-label={t("子代理任务")}
+            className="mt-2 space-y-1 border-l border-border pl-2"
+          >
+            {visibleSubagent.tasks.map((task) => {
+              const longOutput = task.output
+                ? task.output.includes("\n") || task.output.length > 160
+                : false;
+              return (
+                <li
+                  key={task.id || task.name}
+                  className="flex items-start gap-2"
+                >
+                  <span
+                    className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
+                      TASK_DOT[task.status]
+                    }`}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-2">
+                      <span className="truncate">{task.name}</span>
+                      {task.durationSecs !== undefined ? (
+                        <span className="shrink-0 text-[11px] text-muted-foreground">
+                          {task.durationSecs.toFixed(1)}s
+                        </span>
+                      ) : null}
+                    </span>
+                    {task.error ? (
+                      <span className="block text-[11px] text-destructive">
+                        {task.error}
                       </span>
+                    ) : task.output ? (
+                      longOutput ? (
+                        <details className="mt-0.5">
+                          <summary className="cursor-pointer text-[11px] text-muted-foreground">
+                            {t("查看输出")}
+                          </summary>
+                          <pre className="mt-1 max-h-32 overflow-auto rounded bg-muted/50 p-1.5 font-mono text-[11px] whitespace-pre-wrap">
+                            {task.output}
+                          </pre>
+                        </details>
+                      ) : (
+                        <span className="block truncate text-[11px] text-muted-foreground">
+                          {task.output}
+                        </span>
+                      )
                     ) : null}
                   </span>
-                  {task.error ? (
-                    <span className="block text-[11px] text-destructive">
-                      {task.error}
-                    </span>
-                  ) : task.output ? (
-                    <span className="block truncate text-[11px] text-muted-foreground">
-                      {task.output}
-                    </span>
-                  ) : null}
-                </span>
-                <span className="shrink-0 text-[11px] text-muted-foreground">
-                  {t(TASK_LABEL[task.status])}
-                </span>
-              </li>
-            ))}
+                  <span className="shrink-0 text-[11px] text-muted-foreground">
+                    {t(TASK_LABEL[task.status])}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </div>
       ) : null}

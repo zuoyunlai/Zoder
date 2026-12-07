@@ -362,9 +362,13 @@ function taskName(source: Record<string, unknown>): string {
   return typeof source.id === "string" ? source.id : "";
 }
 
-function subagentProgress(update: {
+export type SubagentEvent =
+  | { kind: "progress"; progress: SubagentProgress }
+  | { kind: "line"; taskId: string; output: string };
+
+export function subagentEvent(update: {
   _meta?: { [key: string]: unknown } | null;
-}): SubagentProgress | undefined {
+}): SubagentEvent | undefined {
   const notification = update._meta?.toolNotification;
   if (!notification || typeof notification !== "object") return undefined;
   const event = notification as Record<string, unknown>;
@@ -383,35 +387,38 @@ function subagentProgress(update: {
         : {};
     const tasks = Array.isArray(payload.tasks) ? payload.tasks : [];
     return {
-      state: "running",
-      total: numberValue(stats.total),
-      pending: numberValue(stats.pending),
-      running: numberValue(stats.running),
-      completed: numberValue(stats.completed),
-      failed: numberValue(stats.failed),
-      tasks: tasks.map((entry) => {
-        const task =
-          entry && typeof entry === "object"
-            ? (entry as Record<string, unknown>)
-            : {};
-        return {
-          id: typeof task.id === "string" ? task.id : "",
-          name: taskName(task),
-          status: normalizeTaskStatus(task.status),
-          output:
-            typeof task.current_output === "string" && task.current_output
-              ? task.current_output
-              : undefined,
-          error:
-            typeof task.error === "string" && task.error
-              ? task.error
-              : undefined,
-          durationSecs:
-            typeof task.duration_secs === "number"
-              ? task.duration_secs
-              : undefined,
-        };
-      }),
+      kind: "progress",
+      progress: {
+        state: "running",
+        total: numberValue(stats.total),
+        pending: numberValue(stats.pending),
+        running: numberValue(stats.running),
+        completed: numberValue(stats.completed),
+        failed: numberValue(stats.failed),
+        tasks: tasks.map((entry) => {
+          const task =
+            entry && typeof entry === "object"
+              ? (entry as Record<string, unknown>)
+              : {};
+          return {
+            id: typeof task.id === "string" ? task.id : "",
+            name: taskName(task),
+            status: normalizeTaskStatus(task.status),
+            output:
+              typeof task.current_output === "string" && task.current_output
+                ? task.current_output
+                : undefined,
+            error:
+              typeof task.error === "string" && task.error
+                ? task.error
+                : undefined,
+            durationSecs:
+              typeof task.duration_secs === "number"
+                ? task.duration_secs
+                : undefined,
+          };
+        }),
+      },
     };
   }
 
@@ -424,31 +431,80 @@ function subagentProgress(update: {
       ? payload.failed_tasks
       : [];
     return {
-      state: "complete",
-      total: numberValue(stats.total),
-      completed: numberValue(stats.completed),
-      failed: numberValue(stats.failed),
-      successRate:
-        typeof stats.success_rate === "number" ? stats.success_rate : undefined,
-      tasks: failed.map((entry) => {
-        const task =
-          entry && typeof entry === "object"
-            ? (entry as Record<string, unknown>)
-            : {};
-        return {
-          id: typeof task.id === "string" ? task.id : "",
-          name: taskName(task),
-          status: "failed" as const,
-          error:
-            typeof task.error === "string" && task.error
-              ? task.error
-              : undefined,
-        };
-      }),
+      kind: "progress",
+      progress: {
+        state: "complete",
+        total: numberValue(stats.total),
+        completed: numberValue(stats.completed),
+        failed: numberValue(stats.failed),
+        successRate:
+          typeof stats.success_rate === "number"
+            ? stats.success_rate
+            : undefined,
+        tasks: failed.map((entry) => {
+          const task =
+            entry && typeof entry === "object"
+              ? (entry as Record<string, unknown>)
+              : {};
+          return {
+            id: typeof task.id === "string" ? task.id : "",
+            name: taskName(task),
+            status: "failed" as const,
+            error:
+              typeof task.error === "string" && task.error
+                ? task.error
+                : undefined,
+          };
+        }),
+      },
     };
   }
 
+  if (payload.subtype === "line_output") {
+    const taskId = typeof payload.task_id === "string" ? payload.task_id : "";
+    const output = typeof payload.output === "string" ? payload.output : "";
+    if (!taskId || !output) return undefined;
+    return { kind: "line", taskId, output: output.replace(/\r?\n$/, "") };
+  }
+
   return undefined;
+}
+
+const MAX_TASK_OUTPUT = 4000;
+
+function appendLine(
+  progress: SubagentProgress,
+  taskId: string,
+  line: string,
+): SubagentProgress {
+  const existing = progress.tasks.find((task) => task.id === taskId);
+  const tasks = existing
+    ? progress.tasks.map((task) =>
+        task.id === taskId
+          ? {
+              ...task,
+              status:
+                task.status === "pending" ? ("running" as const) : task.status,
+              output: task.output
+                ? `${task.output}\n${line}`.slice(-MAX_TASK_OUTPUT)
+                : line,
+            }
+          : task,
+      )
+    : [
+        ...progress.tasks,
+        {
+          id: taskId,
+          name: taskId,
+          status: "running" as const,
+          output: line,
+        },
+      ];
+  return {
+    ...progress,
+    tasks,
+    total: Math.max(progress.total, tasks.length),
+  };
 }
 
 function mergeSubagent(
@@ -471,6 +527,24 @@ function mergeSubagent(
   return { ...next, tasks };
 }
 
+function applySubagentEvent(
+  previous: SubagentProgress | undefined,
+  event: SubagentEvent | undefined,
+): SubagentProgress | undefined {
+  if (!event) return previous;
+  if (event.kind === "progress") {
+    return mergeSubagent(previous, event.progress);
+  }
+  const base: SubagentProgress = previous ?? {
+    state: "running",
+    total: 1,
+    completed: 0,
+    failed: 0,
+    tasks: [],
+  };
+  return appendLine(base, event.taskId, event.output);
+}
+
 function upsertTool(
   items: TranscriptItem[],
   update: Extract<
@@ -485,7 +559,7 @@ function upsertTool(
   const diffs = diffsFromContent(update.content);
   const outcome = toolOutcome(update);
   const toolMeta = toolCallMeta(update);
-  const subagent = subagentProgress(update);
+  const subagent = subagentEvent(update);
 
   if (existingIndex >= 0) {
     const existing = items[existingIndex];
@@ -500,9 +574,7 @@ function upsertTool(
         outcome: outcome ?? existing.outcome,
         toolName: existing.toolName ?? toolMeta.toolName,
         extensionName: existing.extensionName ?? toolMeta.extensionName,
-        subagent: subagent
-          ? mergeSubagent(existing.subagent, subagent)
-          : existing.subagent,
+        subagent: applySubagentEvent(existing.subagent, subagent),
       };
       return next;
     }
@@ -521,7 +593,7 @@ function upsertTool(
       outcome,
       toolName: toolMeta.toolName,
       extensionName: toolMeta.extensionName,
-      subagent: subagent ? mergeSubagent(undefined, subagent) : undefined,
+      subagent: applySubagentEvent(undefined, subagent),
     },
   ];
 }

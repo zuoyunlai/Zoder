@@ -1,0 +1,217 @@
+diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
+--- a/crates/goose/src/agents/services.rs
++++ b/crates/goose/src/agents/services.rs
+@@ -48,7 +48,13 @@
+ use crate::tool_inspection::ToolInspectionManager;
+ use crate::tool_monitor::RepetitionInspector;
+ use oi_kit_providers::api_client::{ApiClient, AuthMethod};
++use oi_kit_providers::decision::{
++    DecisionAnswer, DecisionProvider, DecisionQuestion, DecisionRequest, DecisionResponse,
++    DecisionUsage,
++};
+ use oi_kit_providers::errors::ProviderError;
++use oi_kit_providers::http_status::read_json_response;
++use oi_kit_providers::openai_compatible::handle_status;
+ use oi_kit_providers::thinking::{ThinkingEffort, ThinkingEffortSupport};
+ use oi_kit_providers::typesafe::{TypeSafeProvider, TYPESAFE_DEFAULT_HOST, TYPESAFE_DEFAULT_MODEL};
+ use rmcp::model::{ElicitationAction, Tool};
+@@ -188,6 +194,155 @@
+     }
+ }
+ 
++struct OpenAiDecisionProvider {
++    client: ApiClient,
++    path: String,
++    model: String,
++}
++
++impl OpenAiDecisionProvider {
++    fn new(client: ApiClient, path: String, model: String) -> Self {
++        Self {
++            client,
++            path,
++            model,
++        }
++    }
++}
++
++fn decision_endpoint(configured: Option<&str>, style: &str) -> (String, String) {
++    let value = configured
++        .map(str::trim)
++        .filter(|value| !value.is_empty())
++        .unwrap_or(TYPESAFE_DEFAULT_HOST);
++    if !style.eq_ignore_ascii_case("openai") {
++        return (value.to_string(), String::new());
++    }
++    let trimmed = value.trim_end_matches('/');
++    if let Some(base) = trimmed.strip_suffix("/chat/completions") {
++        let base = base.trim_end_matches('/');
++        let base = base.strip_suffix("/v1").unwrap_or(base);
++        return (base.to_string(), "v1/chat/completions".to_string());
++    }
++    let base = trimmed.strip_suffix("/v1").unwrap_or(trimmed);
++    (base.to_string(), "v1/chat/completions".to_string())
++}
++
++fn decision_prompt(request: &DecisionRequest) -> Result<String, ProviderError> {
++    let mut sections = vec![format!("Input:\n{}", request.state)];
++    for (name, question) in &request.questions {
++        match question {
++            DecisionQuestion::Choice {
++                instructions,
++                criteria,
++            } => {
++                let options = criteria
++                    .iter()
++                    .map(|(choice, description)| format!("- {choice}: {description}"))
++                    .collect::<Vec<_>>()
++                    .join("\n");
++                sections.push(format!(
++                    "Question {name}: {instructions}\nOptions:\n{options}\nAnswer with a JSON object: {{\"choice\": \"<option key>\", \"confidence\": <0..1>, \"probabilities\": {{\"<option key>\": <0..1>}}}}"
++                ));
++            }
++            _ => {
++                return Err(ProviderError::RequestFailed(
++                    "only choice decisions are supported by the OpenAI-compatible decision provider"
++                        .to_string(),
++                ));
++            }
++        }
++    }
++    Ok(sections.join("\n\n"))
++}
++
++fn parse_decision_json(content: &str) -> Result<Value, ProviderError> {
++    let trimmed = content.trim();
++    let trimmed = trimmed
++        .strip_prefix("```json")
++        .or_else(|| trimmed.strip_prefix("```"))
++        .unwrap_or(trimmed);
++    let trimmed = trimmed.strip_suffix("```").unwrap_or(trimmed).trim();
++    serde_json::from_str(trimmed)
++        .map_err(|error| ProviderError::RequestFailed(format!("invalid decision JSON: {error}")))
++}
++
++#[async_trait::async_trait]
++impl DecisionProvider for OpenAiDecisionProvider {
++    async fn create_decision(
++        &self,
++        request: &DecisionRequest,
++    ) -> Result<DecisionResponse, ProviderError> {
++        let prompt = decision_prompt(request)?;
++        let payload = serde_json::json!({
++            "model": self.model,
++            "temperature": 0,
++            "messages": [
++                {
++                    "role": "system",
++                    "content": "You are a decision engine. Answer with one JSON object and nothing else."
++                },
++                { "role": "user", "content": prompt }
++            ]
++        });
++        let response = self
++            .client
++            .request(&self.path)
++            .response_post(&payload)
++            .await?;
++        let response = handle_status(response).await?;
++        let value: Value = read_json_response(response).await?;
++        let content = value["choices"][0]["message"]["content"]
++            .as_str()
++            .unwrap_or_default();
++        let parsed = parse_decision_json(content)?;
++
++        let mut answers = HashMap::new();
++        for (name, question) in &request.questions {
++            if matches!(question, DecisionQuestion::Choice { .. }) {
++                let choice = parsed["choice"].as_str().ok_or_else(|| {
++                    ProviderError::RequestFailed("decision JSON has no choice".to_string())
++                })?;
++                let confidence = parsed["confidence"].as_f64().unwrap_or(0.5);
++                let probabilities = parsed["probabilities"]
++                    .as_object()
++                    .map(|values| {
++                        values
++                            .iter()
++                            .filter_map(|(key, value)| {
++                                value.as_f64().map(|score| (key.clone(), score))
++                            })
++                            .collect()
++                    })
++                    .unwrap_or_default();
++                answers.insert(
++                    name.clone(),
++                    DecisionAnswer::Choice {
++                        choice: choice.to_string(),
++                        confidence,
++                        probabilities,
++                    },
++                );
++            }
++        }
++
++        Ok(DecisionResponse {
++            model: value["model"]
++                .as_str()
++                .unwrap_or(&self.model)
++                .to_string(),
++            answers,
++            usage: DecisionUsage {
++                input_tokens: value["usage"]["prompt_tokens"].as_u64(),
++                output_tokens: value["usage"]["completion_tokens"].as_u64(),
++                cost: None,
++            },
++            id: value["id"].as_str().map(str::to_string),
++            provider: Some("openai-compatible".to_string()),
++        })
++    }
++}
++
+ fn auto_effort_from_config(
+     provider: &dyn Provider,
+     model_config: &oi_kit_providers::model::ModelConfig,
+@@ -218,17 +373,39 @@
+         return None;
+     }
+ 
++    let style = config
++        .get_param::<String>("TYPESAFE_API_STYLE")
++        .unwrap_or_default();
++    let configured_base = config.get_param::<String>("TYPESAFE_BASE_URL").ok();
++    let model = config
++        .get_param::<String>("TYPESAFE_MODEL")
++        .ok()
++        .map(|value| value.trim().to_string())
++        .filter(|value| !value.is_empty())
++        .unwrap_or_else(|| TYPESAFE_DEFAULT_MODEL.to_string());
++    let (host, path) = decision_endpoint(configured_base.as_deref(), &style);
++    let timeout = if style.eq_ignore_ascii_case("openai") {
++        Duration::from_secs(10)
++    } else {
++        Duration::from_secs(2)
++    };
++
+     let tls_config = crate::config::tls::provider_tls_config_from_config(config).ok()?;
+     let api_client = ApiClient::with_timeout_and_tls(
+-        TYPESAFE_DEFAULT_HOST.to_string(),
++        host,
+         AuthMethod::BearerToken(api_key),
+-        Duration::from_secs(2),
++        timeout,
+         tls_config,
+     )
+     .ok()?;
++    let decision_provider: Arc<dyn DecisionProvider> = if style.eq_ignore_ascii_case("openai") {
++        Arc::new(OpenAiDecisionProvider::new(api_client, path, model.clone()))
++    } else {
++        Arc::new(TypeSafeProvider::new(api_client))
++    };
+     Some(Arc::new(AutoEffortOperation::new(
+-        Arc::new(TypeSafeProvider::new(api_client)),
+-        TYPESAFE_DEFAULT_MODEL.to_string(),
++        decision_provider,
++        model,
+         efforts,
+     )))
+ }

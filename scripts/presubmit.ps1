@@ -31,6 +31,7 @@ Step 'version consistency' { & powershell -NoProfile -ExecutionPolicy Bypass -Fi
 Step 'redaction parity' {
     & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-redaction-parity.ps1
 }
+Step 'engine settings' { & node scripts/check-engine-settings.mjs }
 Step 'rustfmt' { & $Cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check }
 Step 'clippy' {
     & $Cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings

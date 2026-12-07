@@ -9,8 +9,14 @@ mod engine_settings;
 mod fsutil;
 mod goose;
 mod hooks_info;
+mod html_preview;
+mod image_cache;
+mod image_preview;
 mod local_control;
+mod local_http;
 mod logging;
+mod log_viewer;
+mod media;
 mod notify;
 mod pairing;
 mod platform;
@@ -18,6 +24,8 @@ mod preview_proxy;
 mod provider_models;
 mod query;
 mod redaction;
+mod redaction_settings;
+mod secret_broker;
 mod secrets;
 mod session_db;
 mod sidecar_events;
@@ -39,7 +47,7 @@ pub fn data_root() -> Result<std::path::PathBuf, String> {
             Ok(()) => {}
             // An older build may still hold files in the legacy directory; keep using it.
             Err(error) if legacy.is_dir() => {
-                crate::log_error!("app", 
+                crate::log_warn!("app",
                     "failed to migrate data directory {} -> {}: {error}; using the legacy directory",
                     legacy.display(),
                     root.display()
@@ -55,6 +63,7 @@ pub fn data_root() -> Result<std::path::PathBuf, String> {
 
 fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     let root = data_root()?;
+    logging::init(root.join("logs"));
 
     let goose_bin = goose::resolve_goose_binary();
     let pid_file = root.join("goose-sidecar.pid");
@@ -89,6 +98,8 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     }
 
     let token = generate_token();
+    let broker = crate::secret_broker::SecretBroker::start()
+        .map_err(|error| format!("无法启动密钥代理：{error}"))?;
     let cwd = match std::env::var("ZODER_WORKSPACE") {
         Ok(path) => path,
         Err(_) => dirs::home_dir()
@@ -97,11 +108,10 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
             .into_owned(),
     };
 
-    let keys = provider_models::all_env_keys();
     let mut started: Option<(std::process::Child, u16)> = None;
     let mut last_error = String::new();
     for attempt in 0..3 {
-        match spawn_goose(&home, &token, &keys) {
+        match spawn_goose(&home, &token, &broker.url, &broker.token) {
             Ok(mut child) => {
                 if let Err(error) = platform::record_sidecar_pid(&pid_file, &child, &goose_bin) {
                     let _ = child.kill();
@@ -150,6 +160,8 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     app.manage(GooseState {
         port,
         token,
+        broker_url: broker.url.clone(),
+        broker_token: broker.token.clone(),
         cwd,
         home,
         pid_file,
@@ -158,6 +170,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         exiting: std::sync::atomic::AtomicBool::new(false),
         job: Mutex::new(job),
     });
+    app.manage(broker);
 
     let preview = preview_proxy::PreviewProxy::start()
         .map_err(|error| format!("无法启动预览代理：{error}"))?;
@@ -199,6 +212,9 @@ fn main() {
         .manage(local_control::LocalControlState::default())
         .manage(workspace_watch::WatchState::default())
         .manage(symbol_index::SymbolIndexState::default())
+        .manage(media::MediaState::default())
+        .manage(image_cache::ImageCacheState::default())
+        .manage(html_preview::HtmlState::default())
         .setup(|app| {
             if let Err(message) = initialize_backend(app) {
                 platform::show_error_dialog("Zoder 启动失败", &message);
@@ -213,6 +229,12 @@ fn main() {
             bootstrap::clear_provider_key,
             bootstrap::restart_backend,
             bootstrap::app_diagnostics,
+            redaction_settings::get_redaction_rules,
+            redaction_settings::save_redaction_rules,
+            redaction_settings::preview_redaction,
+            log_viewer::list_logs,
+            log_viewer::read_log,
+            log_viewer::clear_logs,
             engine_settings::read_engine_settings,
             engine_settings::save_engine_setting,
             engine_settings::list_prompts,
@@ -244,12 +266,20 @@ fn main() {
             workspace::search_workspace_files,
             workspace::read_workspace_file,
             workspace::read_workspace_image,
+            workspace::read_workspace_file_meta,
+            media::prepare_workspace_media,
+            media::release_workspace_media,
+            html_preview::prepare_workspace_html,
+            html_preview::release_workspace_html,
             workspace::write_workspace_file,
             workspace::create_workspace_entry,
             workspace::rename_workspace_entry,
             workspace::delete_workspace_entry,
             workspace::workspace_git_branch,
             workspace::workspace_git_branches,
+            workspace::workspace_git_status,
+            workspace::workspace_git_diff,
+            workspace::workspace_git_log,
             workspace::workspace_git_worktrees,
             workspace::pick_workspace_folder,
             workspace::workspace_git_checkout,

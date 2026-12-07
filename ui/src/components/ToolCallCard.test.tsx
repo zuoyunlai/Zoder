@@ -1,9 +1,48 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ToolCallCard } from "./ToolCallCard";
+import { setFeatureEnabled } from "../features";
 
 describe("ToolCallCard", () => {
   afterEach(cleanup);
+
+  it("hides the preview action when the feature is off", () => {
+    setFeatureEnabled("Preview", false);
+    render(
+      <ToolCallCard
+        title="dev server"
+        status="completed"
+        output="ready at http://localhost:5173"
+        onPreview={() => {}}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: "预览" }),
+    ).not.toBeInTheDocument();
+    setFeatureEnabled("Preview", true);
+  });
+
+  it("hides subagent tasks when the feature is off", () => {
+    setFeatureEnabled("SubagentTasks", false);
+    render(
+      <ToolCallCard
+        title="subagent · tasks"
+        status="in_progress"
+        subagent={{
+          state: "running",
+          total: 1,
+          running: 1,
+          completed: 0,
+          failed: 0,
+          tasks: [{ id: "a", name: "scan", status: "running" }],
+        }}
+      />,
+    );
+
+    expect(screen.queryByText("子代理任务")).not.toBeInTheDocument();
+    setFeatureEnabled("SubagentTasks", true);
+  });
 
   it("offers switching to approve mode when auto denied", () => {
     const onSwitchToApprove = vi.fn();
@@ -58,6 +97,33 @@ describe("ToolCallCard", () => {
     expect(screen.getByText("write docs")).toBeInTheDocument();
     expect(screen.getAllByText("1/2 完成").length).toBeGreaterThan(0);
     expect(screen.getByText("drafting")).toBeInTheDocument();
+  });
+
+  it("shows expandable output for a subagent task", () => {
+    render(
+      <ToolCallCard
+        title="subagent · tasks"
+        status="in_progress"
+        subagent={{
+          state: "running",
+          total: 1,
+          running: 1,
+          completed: 0,
+          failed: 0,
+          tasks: [
+            {
+              id: "a",
+              name: "scan",
+              status: "running",
+              output: "first line\nsecond line",
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.getByText("查看输出")).toBeInTheDocument();
+    expect(screen.getByText(/first line/)).toBeInTheDocument();
   });
 
   it("shows a structured outcome label", () => {    render(
@@ -123,6 +189,36 @@ describe("ToolCallCard", () => {
     expect(
       screen.queryByRole("button", { name: "切换到审批模式" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("offers a preview when the output mentions a local server", () => {
+    const onPreview = vi.fn();
+    render(
+      <ToolCallCard
+        title="shell · npm run dev"
+        status="completed"
+        output="ready at http://localhost:5173/"
+        onPreview={onPreview}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "预览" }));
+
+    expect(onPreview).toHaveBeenCalledWith(5173);
+  });
+
+  it("hides the preview without a local URL", () => {
+    const onPreview = vi.fn();
+    render(
+      <ToolCallCard
+        title="shell"
+        status="completed"
+        output="ok"
+        onPreview={onPreview}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "预览" })).toBeNull();
   });
 
   it("offers to always allow the tool", () => {

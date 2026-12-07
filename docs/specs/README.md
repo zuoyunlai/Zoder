@@ -22,6 +22,8 @@
 
 | 目录 | 内容 |
 |---|---|
+| `attention-queue/` | 跨会话审批保留与通知中心（P0-1） |
+| `context-chips/` | `@` 引用、附件与选区 chip（P0-4） |
 | `session-elicitation/` | ACP 结构化表单（P1-1） |
 | `workspace-symbols/` | 工作区符号索引（P1-3 阶段 1） |
 

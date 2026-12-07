@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
+import { getPlatformCapabilities } from "../../platform/policy";
 import { logError } from "../../log";
 import { useAppStore } from "../../state/store";
 
@@ -37,7 +38,7 @@ export function HooksSettings() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isTauri() || !workspace) {
+    if (!getPlatformCapabilities().desktop || !workspace) {
       setLoaded(true);
       setError(null);
       return;
@@ -65,7 +66,7 @@ export function HooksSettings() {
     };
   }, [workspace]);
 
-  if (!isTauri()) {
+  if (!getPlatformCapabilities().desktop) {
     return (
       <p className="text-sm text-muted-foreground">
         Hooks 列表仅桌面端可用；配置文件位于项目的 .claude 目录。

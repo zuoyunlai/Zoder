@@ -1,20 +1,9 @@
 use crate::goose::GooseState;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use tauri::State;
-
-const SETTING_KEYS: [&str; 10] = [
-    "GOOSE_MAX_TURNS",
-    "GOOSE_AUTO_COMPACT_THRESHOLD",
-    "GOOSE_AUTO_COMPACT_TOKEN_LIMIT",
-    "GOOSE_CONTEXT_LIMIT",
-    "GOOSE_AUTO_EFFORT_ENABLED",
-    "GOOSE_TOOL_PAIR_SUMMARIZATION",
-    "GOOSE_TOOL_CALL_CUTOFF",
-    "GOOSE_RECIPE_RETRY_TIMEOUT_SECONDS",
-    "GOOSE_RECIPE_ON_FAILURE_TIMEOUT_SECONDS",
-    "GOOSE_STOP_HOOK_BLOCK_CAP",
-];
 
 const PROMPTS: [(&str, &str, &str); 10] = [
     (
@@ -69,19 +58,39 @@ const PROMPTS: [(&str, &str, &str); 10] = [
     ),
 ];
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct EngineSettings {
-    pub max_turns: String,
-    pub auto_compact_threshold: String,
-    pub auto_compact_token_limit: String,
-    pub context_limit: String,
-    pub auto_effort_enabled: String,
-    pub tool_pair_summarization: String,
-    pub tool_call_cutoff: String,
-    pub retry_timeout: String,
-    pub failure_timeout: String,
-    pub stop_hook_block_cap: String,
+struct SettingDef {
+    key: String,
+    field: String,
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    min: Option<u64>,
+    #[serde(default)]
+    min_exclusive: Option<f64>,
+    #[serde(default)]
+    max: Option<f64>,
+    #[serde(default)]
+    values: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct EngineSchema {
+    settings: Vec<SettingDef>,
+}
+
+static SCHEMA: OnceLock<EngineSchema> = OnceLock::new();
+
+fn schema() -> &'static EngineSchema {
+    SCHEMA.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../../ui/src/settings/engine.json"))
+            .expect("engine.json must be valid")
+    })
+}
+
+fn setting_def(key: &str) -> Option<&'static SettingDef> {
+    schema().settings.iter().find(|def| def.key == key)
 }
 
 #[derive(Debug, Serialize)]
@@ -115,46 +124,58 @@ fn read_value(content: &str, key: &str) -> String {
 }
 
 #[tauri::command]
-pub fn read_engine_settings(state: State<'_, GooseState>) -> Result<EngineSettings, String> {
+pub fn read_engine_settings(
+    state: State<'_, GooseState>,
+) -> Result<BTreeMap<String, String>, String> {
     let content = std::fs::read_to_string(config_path(&state)).map_err(|e| e.to_string())?;
-    Ok(EngineSettings {
-        max_turns: read_value(&content, "GOOSE_MAX_TURNS"),
-        auto_compact_threshold: read_value(&content, "GOOSE_AUTO_COMPACT_THRESHOLD"),
-        auto_compact_token_limit: read_value(&content, "GOOSE_AUTO_COMPACT_TOKEN_LIMIT"),
-        context_limit: read_value(&content, "GOOSE_CONTEXT_LIMIT"),
-        auto_effort_enabled: read_value(&content, "GOOSE_AUTO_EFFORT_ENABLED"),
-        tool_pair_summarization: read_value(&content, "GOOSE_TOOL_PAIR_SUMMARIZATION"),
-        tool_call_cutoff: read_value(&content, "GOOSE_TOOL_CALL_CUTOFF"),
-        retry_timeout: read_value(&content, "GOOSE_RECIPE_RETRY_TIMEOUT_SECONDS"),
-        failure_timeout: read_value(&content, "GOOSE_RECIPE_ON_FAILURE_TIMEOUT_SECONDS"),
-        stop_hook_block_cap: read_value(&content, "GOOSE_STOP_HOOK_BLOCK_CAP"),
-    })
+    Ok(schema()
+        .settings
+        .iter()
+        .map(|def| (def.field.clone(), read_value(&content, &def.key)))
+        .collect())
 }
 
 fn validate_setting_value(key: &str, value: &str) -> Result<(), String> {
+    let Some(def) = setting_def(key) else {
+        return Err("不支持的设置项".to_string());
+    };
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return Ok(());
     }
     let invalid = || format!("设置值无效：{key}={trimmed}");
-    match key {
-        "GOOSE_AUTO_EFFORT_ENABLED" | "GOOSE_TOOL_PAIR_SUMMARIZATION" => {
+    match def.kind.as_str() {
+        "bool" => {
             if !matches!(trimmed, "true" | "false" | "1" | "0") {
                 return Err(invalid());
             }
         }
-        "GOOSE_AUTO_COMPACT_THRESHOLD" => {
-            let parsed: f64 = trimmed.parse().map_err(|_| invalid())?;
-            if !(parsed > 0.0 && parsed <= 1.0) {
-                return Err(invalid());
-            }
-        }
-        _ => {
+        "int" => {
             let parsed: u64 = trimmed.parse().map_err(|_| invalid())?;
-            if key == "GOOSE_MAX_TURNS" && parsed == 0 {
+            if def.min.is_some_and(|min| parsed < min) {
                 return Err(invalid());
             }
         }
+        "number" => {
+            let parsed: f64 = trimmed.parse().map_err(|_| invalid())?;
+            if def.min_exclusive.is_some_and(|min| parsed <= min) {
+                return Err(invalid());
+            }
+            if def.max.is_some_and(|max| parsed > max) {
+                return Err(invalid());
+            }
+        }
+        "url" => {
+            if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+                return Err(invalid());
+            }
+        }
+        "enum" => {
+            if !def.values.iter().any(|candidate| candidate == trimmed) {
+                return Err(invalid());
+            }
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -188,7 +209,7 @@ pub fn save_engine_setting(
     key: String,
     value: String,
 ) -> Result<(), String> {
-    if !SETTING_KEYS.contains(&key.as_str()) {
+    if setting_def(&key).is_none() {
         return Err("不支持的设置项".to_string());
     }
     validate_setting_value(&key, &value)?;
@@ -274,6 +295,12 @@ mod tests {
             ("GOOSE_AUTO_EFFORT_ENABLED", "true"),
             ("GOOSE_TOOL_PAIR_SUMMARIZATION", "0"),
             ("GOOSE_CONTEXT_LIMIT", "128000"),
+            (
+                "TYPESAFE_BASE_URL",
+                "https://maas-api.antdigital.com/v1/chat/completions",
+            ),
+            ("TYPESAFE_API_STYLE", "openai"),
+            ("TYPESAFE_MODEL", "qwen-plus"),
         ] {
             assert!(validate_setting_value(key, value).is_ok(), "{key}={value}");
         }
@@ -285,6 +312,8 @@ mod tests {
             ("GOOSE_AUTO_EFFORT_ENABLED", "yes"),
             ("GOOSE_CONTEXT_LIMIT", "-1"),
             ("GOOSE_TOOL_CALL_CUTOFF", "1.5"),
+            ("TYPESAFE_BASE_URL", "maas-api.antdigital.com"),
+            ("TYPESAFE_API_STYLE", "other"),
         ] {
             assert!(validate_setting_value(key, value).is_err(), "{key}={value}");
         }
@@ -309,5 +338,49 @@ mod tests {
         assert!(output.contains("# GOOSE_MAX_TURNS: default"));
         assert!(!output.contains("\nGOOSE_MAX_TURNS: 2"));
         assert!(output.contains("OTHER: 1"));
+    }
+
+    #[test]
+    fn schema_keys_accept_representative_values() {
+        for def in &schema().settings {
+            let value = match def.kind.as_str() {
+                "bool" => "true",
+                "int" => "1",
+                "number" => "0.5",
+                "url" => "https://example.com",
+                "enum" => def.values.first().map(String::as_str).unwrap_or_default(),
+                _ => "text",
+            };
+            assert!(
+                validate_setting_value(&def.key, value).is_ok(),
+                "{}={value}",
+                def.key
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_keys_outside_the_schema() {
+        assert_eq!(
+            validate_setting_value("GOOSE_NOT_A_SETTING", "1").unwrap_err(),
+            "不支持的设置项"
+        );
+    }
+
+    #[test]
+    fn schema_keys_and_fields_are_unique() {
+        let mut keys = std::collections::HashSet::new();
+        let mut fields = std::collections::HashSet::new();
+        for def in &schema().settings {
+            assert!(keys.insert(&def.key), "duplicate key {}", def.key);
+            assert!(fields.insert(&def.field), "duplicate field {}", def.field);
+        }
+    }
+
+    #[test]
+    fn rejects_values_outside_schema_constraints() {
+        assert!(validate_setting_value("TYPESAFE_API_STYLE", "other").is_err());
+        assert!(validate_setting_value("TYPESAFE_BASE_URL", "ftp://example.com").is_err());
+        assert!(validate_setting_value("GOOSE_MAX_TURNS", "0").is_err());
     }
 }

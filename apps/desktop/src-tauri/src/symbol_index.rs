@@ -813,4 +813,110 @@ const Limit = 3
             workspace_key(Path::new("C:\\work\\two"))
         );
     }
+
+    fn unique_temp_root() -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "zoder-symbol-index-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ))
+    }
+
+    #[test]
+    fn skips_binary_and_oversized_files() {
+        let root = unique_temp_root();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/ok.rs"), "pub fn ok() {}\n").unwrap();
+        std::fs::write(root.join("src/binary.rs"), [0xff, 0xfe, 0x00, 0x81]).unwrap();
+        let oversized = "pub fn big() {}\n".repeat(40_000);
+        assert!(oversized.len() as u64 > MAX_INDEX_FILE_BYTES);
+        std::fs::write(root.join("src/big.rs"), oversized).unwrap();
+
+        let symbols = build_index(&root).unwrap();
+
+        assert!(symbols.iter().any(|symbol| symbol.name == "ok"));
+        assert!(!symbols.iter().any(|symbol| symbol.name == "big"));
+        assert!(!symbols.iter().any(|symbol| symbol.file.contains("binary")));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn ranks_large_symbol_sets_quickly() {
+        let symbols: Vec<Symbol> = (0..10_000)
+            .map(|index| Symbol {
+                name: format!("symbol{index}"),
+                kind: "function".to_string(),
+                file: format!("src/file{}.rs", index % 500),
+                line: index,
+                signature: format!("fn symbol{index}()"),
+            })
+            .collect();
+
+        let started = std::time::Instant::now();
+        let results = rank_symbols(&symbols, "symbol999", 50);
+        let elapsed = started.elapsed();
+
+        assert!(!results.is_empty());
+        assert!(
+            elapsed < std::time::Duration::from_millis(50),
+            "ranking 10k symbols took {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn updates_one_file_quickly() {
+        let mut symbols: Vec<Symbol> = (0..10_000)
+            .map(|index| Symbol {
+                name: format!("symbol{index}"),
+                kind: "function".to_string(),
+                file: format!("src/file{}.rs", index % 500),
+                line: index,
+                signature: format!("fn symbol{index}()"),
+            })
+            .collect();
+
+        let started = std::time::Instant::now();
+        update_file_symbols(
+            &mut symbols,
+            "src/file0.rs",
+            SourceLanguage::Rust,
+            Some("pub fn renamed() {}\n"),
+        );
+        let elapsed = started.elapsed();
+
+        assert!(symbols.iter().any(|symbol| symbol.name == "renamed"));
+        assert!(
+            elapsed < std::time::Duration::from_millis(200),
+            "updating one file took {elapsed:?}"
+        );
+    }
+
+    #[test]
+    #[ignore = "manual large-repo benchmark"]
+    fn indexes_10k_files_quickly() {
+        let root = unique_temp_root();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        for index in 0..10_000 {
+            std::fs::write(
+                root.join(format!("src/file{index}.rs")),
+                format!("pub fn symbol{index}() {{}}\n"),
+            )
+            .unwrap();
+        }
+
+        let started = std::time::Instant::now();
+        let symbols = build_index(&root).unwrap();
+        let elapsed = started.elapsed();
+
+        assert_eq!(symbols.len(), MAX_INDEX_FILES);
+        eprintln!("indexed {} symbols from 10k files in {elapsed:?}", symbols.len());
+        assert!(
+            elapsed < std::time::Duration::from_secs(30),
+            "indexing 10k files took {elapsed:?}"
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
 }

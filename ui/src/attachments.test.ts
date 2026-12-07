@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  attachmentLine,
   attachmentToContentBlock,
   estimateAttachmentTokens,
   fileToAttachment,
@@ -139,5 +140,18 @@ describe("attachmentToContentBlock", () => {
       kind: "image",
     });
     expect(block).toMatchObject({ type: "image", data: "" });
+  });
+});
+
+describe("attachmentLine", () => {
+  it("reads the line from symbol and selection names", () => {
+    expect(attachmentLine("src/a.ts:12")).toBe(12);
+    expect(attachmentLine("src/a.ts:12-14")).toBe(12);
+  });
+
+  it("ignores names without a trailing line", () => {
+    expect(attachmentLine("src/a.ts")).toBeNull();
+    expect(attachmentLine("dir/")).toBeNull();
+    expect(attachmentLine("src/a.ts:0")).toBeNull();
   });
 });
