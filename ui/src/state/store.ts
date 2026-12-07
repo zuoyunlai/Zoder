@@ -19,9 +19,11 @@ import type {
 import { parseOAuthUrl } from "../mcpAuth";
 import { connectAcp } from "../acp/connection";
 import {
+  applyNativeSubagent,
   applyUpdate,
   interruptedMarker,
   subagentEvent,
+  subagentEventFromPayload,
   type TranscriptItem,
 } from "../acp/transcript";
 import {
@@ -865,6 +867,8 @@ function createState(
             update?: {
               sessionUpdate?: string;
               status?: { type?: string; message?: string };
+              parentToolCallId?: string;
+              event?: unknown;
               usage?: WireUsage;
             };
           };
@@ -885,6 +889,31 @@ function createState(
                 ),
               },
             }));
+            return;
+          }
+          if (
+            update?.sessionUpdate === "subagent_task" &&
+            typeof custom.sessionId === "string"
+          ) {
+            const toolCallId = update.parentToolCallId;
+            const event = subagentEventFromPayload(update.event);
+            if (typeof toolCallId === "string" && event) {
+              if (event.kind === "progress") {
+                const item = subagentAttentionItem(
+                  custom.sessionId,
+                  toolCallId,
+                  event.progress,
+                  sessionLabel(custom.sessionId),
+                  Date.now(),
+                );
+                if (item) addAttention(item);
+              }
+              if (custom.sessionId === get().currentId) {
+                set((state) => ({
+                  items: applyNativeSubagent(state.items, toolCallId, event),
+                }));
+              }
+            }
             return;
           }
           if (

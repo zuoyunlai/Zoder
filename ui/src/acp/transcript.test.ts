@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
-import { applyUpdate, interruptedMarker, transcriptText } from "./transcript";
+import {
+  applyNativeSubagent,
+  applyUpdate,
+  interruptedMarker,
+  subagentEventFromPayload,
+  transcriptText,
+} from "./transcript";
 
 function notification(update: SessionUpdate): SessionNotification {
   return { sessionId: "s1", update };
@@ -567,6 +573,30 @@ describe("tool call metadata", () => {
           { id: "b", name: "write", status: "failed", error: "boom" },
         ],
       },
+    });
+  });
+
+  it("parses native task payloads and applies them to tool items", () => {
+    const event = subagentEventFromPayload({
+      type: "task_execution",
+      subtype: "tasks_update",
+      stats: { total: 2, pending: 0, running: 1, completed: 1, failed: 0 },
+      tasks: [
+        { id: "a", status: "Completed", task_name: "scan" },
+        { id: "b", status: "Running", task_name: "write" },
+      ],
+    });
+
+    expect(event).toMatchObject({
+      kind: "progress",
+      progress: { total: 2, completed: 1, running: 1 },
+    });
+
+    const items = applyNativeSubagent([], "t1", event!);
+    expect(items[0]).toMatchObject({
+      kind: "tool",
+      toolCallId: "t1",
+      subagent: { total: 2, tasks: [{ id: "a" }, { id: "b" }] },
     });
   });
 });
