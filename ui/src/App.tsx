@@ -242,6 +242,7 @@ export default function App() {
   const workspace = useAppStore((state) => state.workspace);
   const currentId = useAppStore((state) => state.currentId);
   const usage = useAppStore((state) => state.usage);
+  const usageBySession = useAppStore((state) => state.usageBySession);
   const contextReport = useAppStore((state) => state.contextReport);
   const listAgentMentions = useAppStore((state) => state.listAgentMentions);
   const loadContextReport = useAppStore((state) => state.loadContextReport);
@@ -1823,6 +1824,9 @@ export default function App() {
         }
         model={modelState?.current}
         usage={usage}
+        sessionUsage={
+          currentId ? (usageBySession[currentId] ?? null) : null
+        }
         contextReport={contextReport}
         onLoadContextReport={() => void loadContextReport()}
         indexing={symbolIndexing}

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StatusBar } from "./StatusBar";
+import { emptyUsageTotals } from "../usage";
 
 const report = {
   model: {
@@ -127,5 +128,62 @@ describe("StatusBar", () => {
     const usage = screen.getByLabelText("上下文用量");
     expect(usage).toHaveTextContent("(96%)");
     expect(usage.className).toContain("text-destructive");
+  });
+
+  it("shows turn and session cost with the pricing source", () => {
+    const turn = {
+      ...emptyUsageTotals(),
+      messages: 1,
+      input: 1200,
+      output: 340,
+      cacheRead: 1000,
+      cost: 0.0042,
+      estimated: true,
+      elapsedMs: 4200,
+    };
+    const session = {
+      ...emptyUsageTotals(),
+      messages: 3,
+      input: 5000,
+      output: 1200,
+      cacheRead: 4000,
+      cost: 0.42,
+      estimated: true,
+      elapsedMs: 12000,
+    };
+    render(
+      <StatusBar
+        status="ready"
+        usage={null}
+        sessionUsage={{ turn, session }}
+      />,
+    );
+
+    const cost = screen.getByText("本轮 $0.0042 · 累计 $0.42");
+    expect(cost).toBeInTheDocument();
+    expect(cost.getAttribute("title")).toContain("按 API 价估算");
+    expect(cost.getAttribute("title")).toContain("缓存读取 4,000");
+  });
+
+  it("marks unknown cost instead of guessing", () => {
+    const totals = {
+      ...emptyUsageTotals(),
+      messages: 2,
+      costKnown: false,
+      cost: 0.5,
+      input: 10,
+      output: 5,
+    };
+    render(
+      <StatusBar
+        status="ready"
+        usage={null}
+        sessionUsage={{ turn: totals, session: totals }}
+      />,
+    );
+
+    expect(
+      screen.getByText("本轮 成本未知 · 累计 成本未知"),
+    ).toBeInTheDocument();
   });
 });

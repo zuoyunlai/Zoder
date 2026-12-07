@@ -1454,6 +1454,37 @@ describe("app store sessions", () => {
     );
   });
 
+  it("accumulates message usage per session", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    connection.emitCustom({
+      sessionId: "s2",
+      update: {
+        sessionUpdate: "message_usage",
+        messageId: "m1",
+        usage: {
+          inputTokens: 1200,
+          outputTokens: 340,
+          totalTokens: 1540,
+          cacheReadTokens: 1000,
+          cost: 0.0123,
+          costSource: "estimated",
+          elapsedMs: 4200,
+          isCompaction: false,
+        },
+      },
+    });
+
+    const usage = store.getState().usageBySession.s2;
+    expect(usage.session.cost).toBeCloseTo(0.0123);
+    expect(usage.session.messages).toBe(1);
+    expect(usage.turn.messages).toBe(1);
+    expect(usage.session.cacheRead).toBe(1000);
+    expect(usage.session.estimated).toBe(true);
+  });
+
   it("creates a new session and makes it current", async () => {
     const store = makeStore();
     await store.getState().init();

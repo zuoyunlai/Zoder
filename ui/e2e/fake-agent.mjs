@@ -396,6 +396,27 @@ wss.on("connection", (socket, request) => {
           used: 3816,
           size: 131072,
         });
+        send({
+          jsonrpc: "2.0",
+          method: "_goose/unstable/session/update",
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: "message_usage",
+              messageId: replyId,
+              usage: {
+                inputTokens: 1200,
+                outputTokens: 340,
+                totalTokens: 1540,
+                cacheReadTokens: 1000,
+                cost: 0.0042,
+                costSource: "estimated",
+                elapsedMs: 4200,
+                isCompaction: false,
+              },
+            },
+          },
+        });
         notify({
           sessionUpdate: "tool_call",
           toolCallId: "tool-1",

@@ -2,12 +2,14 @@ import { useState } from "react";
 import { useT } from "../i18n";
 import type { ContextReport } from "../acp/connection";
 import type { ConnectionStatus, Usage } from "../state/store";
+import { formatCost, type SessionUsage, type UsageTotals } from "../usage";
 
 export interface StatusBarProps {
   status: ConnectionStatus;
   provider?: string;
   model?: string;
   usage: Usage | null;
+  sessionUsage?: SessionUsage | null;
   contextReport?: ContextReport | null;
   onLoadContextReport?: () => void;
   indexing?: boolean;
@@ -36,6 +38,7 @@ export function StatusBar({
   provider,
   model,
   usage,
+  sessionUsage,
   contextReport,
   onLoadContextReport,
   indexing = false,
@@ -60,6 +63,33 @@ export function StatusBar({
         percent !== null ? ` (${percent}%)` : ""
       }`
     : "";
+  const turnUsage = sessionUsage?.turn.messages ? sessionUsage.turn : null;
+  const totalUsage = sessionUsage?.session.messages
+    ? sessionUsage.session
+    : null;
+  const costText = (totals: UsageTotals) =>
+    totals.costKnown ? formatCost(totals.cost) : t("成本未知");
+  const costTitle = totalUsage
+    ? [
+        t("输入 {input} · 输出 {output} · 缓存读取 {cached}", {
+          input: totalUsage.input.toLocaleString("zh-CN"),
+          output: totalUsage.output.toLocaleString("zh-CN"),
+          cached: totalUsage.cacheRead.toLocaleString("zh-CN"),
+        }),
+        totalUsage.elapsedMs > 0
+          ? t("耗时 {seconds} 秒", {
+              seconds: Math.round(totalUsage.elapsedMs / 1000),
+            })
+          : null,
+        totalUsage.costKnown
+          ? totalUsage.estimated
+            ? t("按 API 价估算")
+            : t("供应商回报成本")
+          : t("部分调用未返回成本"),
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : undefined;
 
   async function copyUsage() {
     if (!usage) return;
@@ -109,6 +139,16 @@ export function StatusBar({
             </span>
             {usageText}
           </button>
+        ) : null}
+        {totalUsage ? (
+          <span title={costTitle}>
+            {turnUsage
+              ? t("本轮 {turn} · 累计 {total}", {
+                  turn: costText(turnUsage),
+                  total: costText(totalUsage),
+                })
+              : t("累计 {cost}", { cost: costText(totalUsage) })}
+          </span>
         ) : null}
       </span>
       {reportOpen ? (

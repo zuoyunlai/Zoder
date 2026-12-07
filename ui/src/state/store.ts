@@ -75,6 +75,13 @@ import type { ExtensionList, GooseExtension } from "../extensions";
 import type { SkillEntry, SkillInput } from "../skills";
 import type { GooseApp } from "../apps";
 import type { SlashCommand } from "../slashCommands";
+import {
+  addSessionUsage,
+  emptyUsageTotals,
+  resetTurn,
+  type SessionUsage,
+  type WireUsage,
+} from "../usage";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
@@ -91,6 +98,7 @@ export interface AppState {
   currentId: string | null;
   items: TranscriptItem[];
   usage: Usage | null;
+  usageBySession: Record<string, SessionUsage>;
   contextReport: ContextReport | null;
   queued: number;
   running: string[];
@@ -852,14 +860,33 @@ function createState(
           }));
         });
         conn.onCustomNotification?.((params) => {
-          const update = (
-            params as {
-              update?: {
-                sessionUpdate?: string;
-                status?: { type?: string; message?: string };
-              };
-            }
-          ).update;
+          const custom = params as {
+            sessionId?: string;
+            update?: {
+              sessionUpdate?: string;
+              status?: { type?: string; message?: string };
+              usage?: WireUsage;
+            };
+          };
+          const update = custom.update;
+          if (
+            update?.sessionUpdate === "message_usage" &&
+            typeof custom.sessionId === "string" &&
+            update.usage
+          ) {
+            const sessionId = custom.sessionId;
+            const usage = update.usage;
+            set((state) => ({
+              usageBySession: {
+                ...state.usageBySession,
+                [sessionId]: addSessionUsage(
+                  state.usageBySession[sessionId],
+                  usage,
+                ),
+              },
+            }));
+            return;
+          }
           if (
             update?.sessionUpdate === "status_message" &&
             update.status?.message
@@ -1072,6 +1099,14 @@ function createState(
       }));
       runningSessions.add(sessionId);
       syncRunning();
+      set((state) => ({
+        usageBySession: {
+          ...state.usageBySession,
+          [sessionId as string]: resetTurn(
+            state.usageBySession[sessionId as string],
+          ) ?? { session: emptyUsageTotals(), turn: emptyUsageTotals() },
+        },
+      }));
 
       const response = await promptWithWatchdog(
         conn,
@@ -1155,6 +1190,7 @@ function createState(
     currentId: null,
     items: [],
     usage: null,
+    usageBySession: {},
 
     contextReport: null,
     queued: 0,
@@ -1786,6 +1822,11 @@ function createState(
       });
       loadingSessions.set(id, done);
       cancelReconnect();
+      set((state) => {
+        const usageBySession = { ...state.usageBySession };
+        delete usageBySession[id];
+        return { usageBySession };
+      });
       set({
         currentId: id,
         items: [],
@@ -1807,6 +1848,14 @@ function createState(
           cwd,
           toAcpMcpServers(loadMcpServers()),
         );
+        set((state) => {
+          const current = state.usageBySession[id];
+          const reset = resetTurn(current);
+          if (!reset || reset === current) return {};
+          return {
+            usageBySession: { ...state.usageBySession, [id]: reset },
+          };
+        });
         let configOptions = loaded.configOptions ?? get().configOptions;
         if (!configOptions) {
           const session = get().sessions.find((item) => item.sessionId === id) as

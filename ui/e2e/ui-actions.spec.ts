@@ -51,6 +51,18 @@ test("shows the context report after a turn", async ({ page }) => {
   await expect(panel.getByText("下一轮将自动压缩")).toBeVisible();
 });
 
+test("shows turn and session cost from agent usage", async ({ page }) => {
+  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  const composer = page.getByPlaceholder("发送消息，/ 调用指令");
+  await composer.fill("你好");
+  await composer.press("Enter");
+  await expect(page.getByText("你好完成")).toBeVisible();
+
+  const cost = page.getByText("本轮 $0.0042 · 累计 $0.0042");
+  await expect(cost).toBeVisible();
+  await expect(cost).toHaveAttribute("title", /按 API 价估算/);
+});
+
 test("previews a local server from tool output", async ({ page }) => {
   await page.getByRole("button", { name: "新建会话", exact: true }).click();
   const composer = page.getByPlaceholder("发送消息，/ 调用指令");
