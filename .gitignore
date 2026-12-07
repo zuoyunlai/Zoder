@@ -2,8 +2,12 @@
 .remember/
 eval/
 参考/
-# 借鉴 / 反哺研究报告：仅本地参考，不入库
-docs/**/*borrowing-report.md
+# 研究 / 借鉴 / 反哺报告：仅本地参考，不入库
+*borrowing-report.md
+*research-report.md
+*借鉴*.md
+*反哺*.md
+*研究*.md
 .superpowers/
 .worktrees/
 .tmp_*
