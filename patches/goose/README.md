@@ -517,6 +517,11 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
 
 `0006-command-policy.patch` 在 `PermissionInspector` 之前执行命令前缀策略。
 
+工具权限与命令规则的优先级（`permission_inspector.rs` 实测）：命令规则的
+`forbidden` 始终拒绝，即使该工具被设为 `always_allow`；工具权限的 `never_allow`
+高于命令规则的 `allow`/`prompt`；没有匹配命令规则时按工具权限
+`always_allow`/`ask_before`/`never_allow` 决定，未配置则回落到模式的默认行为。
+
 规则文件：
 - 用户级：`%APPDATA%\Block\goose\config\command_rules.yaml`
 - 项目级：`<workspace>\.zoder\command_rules.yaml`
