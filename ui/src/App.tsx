@@ -206,6 +206,8 @@ export default function App() {
   const workspace = useAppStore((state) => state.workspace);
   const currentId = useAppStore((state) => state.currentId);
   const usage = useAppStore((state) => state.usage);
+  const contextReport = useAppStore((state) => state.contextReport);
+  const loadContextReport = useAppStore((state) => state.loadContextReport);
   const modes = useAppStore((state) => state.modes);
   const configOptions = useAppStore((state) => state.configOptions);
   const error = useAppStore((state) => state.error);
@@ -1348,6 +1350,8 @@ export default function App() {
         }
         model={modelState?.current}
         usage={usage}
+        contextReport={contextReport}
+        onLoadContextReport={() => void loadContextReport()}
       />
 
       <SettingsDialog
