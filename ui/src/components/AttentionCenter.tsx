@@ -35,6 +35,19 @@ function KindIcon({ kind }: { kind: AttentionKind }) {
   return <CheckCircle2 className={`mt-0.5 h-4 w-4 shrink-0 ${KIND_TONE[kind]}`} />;
 }
 
+function relativeTime(
+  createdAt: number,
+  t: (text: string, params?: Record<string, string | number>) => string,
+): string {
+  const minutes = Math.floor((Date.now() - createdAt) / 60_000);
+  if (minutes < 1) return t("刚刚");
+  if (minutes < 60) return t("{count} 分钟前", { count: minutes });
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return t("{count} 小时前", { count: hours });
+  const days = Math.floor(hours / 24);
+  return t("{count} 天前", { count: days });
+}
+
 export interface AttentionCenterProps {
   items: AttentionItem[];
   onActivate: (id: string) => void;
@@ -59,6 +72,15 @@ export function AttentionCenter({
     () => [...items].sort((left, right) => right.createdAt - left.createdAt),
     [items],
   );
+  const groups = useMemo(() => {
+    const grouped = new Map<string, AttentionItem[]>();
+    for (const item of ordered) {
+      const existing = grouped.get(item.sessionId);
+      if (existing) existing.push(item);
+      else grouped.set(item.sessionId, [item]);
+    }
+    return [...grouped.entries()];
+  }, [ordered]);
 
   useEffect(() => {
     if (!open) return;
@@ -121,50 +143,60 @@ export function AttentionCenter({
               {t("暂无通知")}
             </p>
           ) : (
-            <ul className="max-h-80 overflow-auto">
-              {ordered.map((item) => (
-                <li
-                  key={item.id}
-                  className="group flex items-start gap-2 border-b border-border/60 px-2 py-2 last:border-b-0"
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onActivate(item.id);
-                      setOpen(false);
-                    }}
-                    className="flex min-w-0 flex-1 items-start gap-2 text-left"
-                  >
-                    <KindIcon kind={item.kind} />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-2">
-                        <span className="truncate text-sm font-medium">
-                          {item.title || t(attentionTitleKey(item.kind))}
-                        </span>
-                        {!item.read ? (
-                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500" />
+            <div className="max-h-80 overflow-auto">
+              {groups.map(([sessionId, groupItems]) => (
+                <section key={sessionId}>
+                  <p className="sticky top-0 z-10 bg-card px-3 py-1 text-[11px] font-medium text-muted-foreground">
+                    {groupItems[0]?.summary || sessionId}
+                  </p>
+                  <ul>
+                    {groupItems.map((item) => (
+                      <li
+                        key={item.id}
+                        className="group flex items-start gap-2 border-b border-border/60 px-2 py-2 last:border-b-0"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onActivate(item.id);
+                            setOpen(false);
+                          }}
+                          className="flex min-w-0 flex-1 items-start gap-2 text-left"
+                        >
+                          <KindIcon kind={item.kind} />
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-2">
+                              <span className="truncate text-sm font-medium">
+                                {item.title ||
+                                  t(attentionTitleKey(item.kind))}
+                              </span>
+                              {!item.read ? (
+                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500" />
+                              ) : null}
+                            </span>
+                            <span className="block truncate text-xs text-muted-foreground">
+                              {t(KIND_LABEL[item.kind])} ·{" "}
+                              {relativeTime(item.createdAt, t)}
+                            </span>
+                          </span>
+                        </button>
+                        {item.kind !== "permission" ? (
+                          <button
+                            type="button"
+                            aria-label={t("忽略通知")}
+                            title={t("忽略通知")}
+                            onClick={() => onDismiss(item.id)}
+                            className="mt-0.5 rounded p-1 text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground focus:opacity-100 group-hover:opacity-100"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
                         ) : null}
-                      </span>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {item.summary ? `${item.summary} · ` : ""}
-                        {t(KIND_LABEL[item.kind])}
-                      </span>
-                    </span>
-                  </button>
-                  {item.kind !== "permission" ? (
-                    <button
-                      type="button"
-                      aria-label={t("忽略通知")}
-                      title={t("忽略通知")}
-                      onClick={() => onDismiss(item.id)}
-                      className="mt-0.5 rounded p-1 text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground focus:opacity-100 group-hover:opacity-100"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  ) : null}
-                </li>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
               ))}
-            </ul>
+            </div>
           )}
         </div>
       ) : null}

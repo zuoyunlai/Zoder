@@ -47,6 +47,40 @@ describe("AttentionCenter", () => {
     expect(screen.getByText("会话已完成")).toBeInTheDocument();
   });
 
+  it("groups items by session and shows relative time", () => {
+    const now = Date.now();
+    render(
+      <AttentionCenter
+        items={[
+          item({
+            id: "a1",
+            sessionId: "s1",
+            summary: "会话一",
+            title: "A",
+            createdAt: now,
+          }),
+          item({
+            id: "b1",
+            sessionId: "s2",
+            summary: "会话二",
+            title: "B",
+            createdAt: now - 3_600_000,
+          }),
+        ]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+
+    expect(screen.getByText("会话一")).toBeInTheDocument();
+    expect(screen.getByText("会话二")).toBeInTheDocument();
+    expect(screen.getByText(/刚刚/)).toBeInTheDocument();
+    expect(screen.getByText(/1 小时前/)).toBeInTheDocument();
+  });
+
   it("activates an item and closes the panel", () => {
     const onActivate = vi.fn();
     render(
