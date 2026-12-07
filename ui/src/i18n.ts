@@ -224,6 +224,7 @@ const EN: Record<string, string> = {
   "筛选符号": "Filter symbols",
   "没有匹配的符号": "No matching symbols",
   "符号": "Symbols",
+  "符号索引中…": "Indexing symbols…",
   "搜索符号": "Search symbols",
   "{count} 个符号": "{count} symbols",
   "函数": "Function",

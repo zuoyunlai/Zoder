@@ -10,6 +10,7 @@ export interface StatusBarProps {
   usage: Usage | null;
   contextReport?: ContextReport | null;
   onLoadContextReport?: () => void;
+  indexing?: boolean;
 }
 
 const STATUS_LABEL: Record<ConnectionStatus, string> = {
@@ -37,6 +38,7 @@ export function StatusBar({
   usage,
   contextReport,
   onLoadContextReport,
+  indexing = false,
 }: StatusBarProps) {
   const t = useT();
   const [copied, setCopied] = useState(false);
@@ -83,6 +85,12 @@ export function StatusBar({
         {t(STATUS_LABEL[status])}
       </span>
       <span className="flex items-center gap-4">
+        {indexing ? (
+          <span className="flex items-center gap-1.5">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" />
+            {t("符号索引中…")}
+          </span>
+        ) : null}
         {provider ? <span>{provider}</span> : null}
         {model ? <span>{model}</span> : null}
         {usage ? (

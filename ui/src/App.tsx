@@ -334,6 +334,8 @@ export default function App() {
   );
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
+  const [symbolIndexing, setSymbolIndexing] = useState(false);
+  const indexGeneration = useRef(0);
   const [drafts, setDrafts] = useState<Record<string, string>>(loadDrafts);
 
   useEffect(() => {
@@ -480,9 +482,13 @@ export default function App() {
 
   useEffect(() => {
     if (!isTauri() || !workspace) return;
-    void indexWorkspaceSymbols(workspace).catch((error) =>
-      logError("index-workspace", error),
-    );
+    const generation = ++indexGeneration.current;
+    setSymbolIndexing(true);
+    void indexWorkspaceSymbols(workspace)
+      .catch((error) => logError("index-workspace", error))
+      .finally(() => {
+        if (indexGeneration.current === generation) setSymbolIndexing(false);
+      });
   }, [workspace]);
 
   useEffect(() => {
@@ -504,9 +510,15 @@ export default function App() {
           if (bulkTimer) window.clearTimeout(bulkTimer);
           bulkTimer = window.setTimeout(() => {
             bulkTimer = undefined;
-            void indexWorkspaceSymbols(workspace).catch((error) =>
-              logError("reindex-workspace", error),
-            );
+            const generation = ++indexGeneration.current;
+            setSymbolIndexing(true);
+            void indexWorkspaceSymbols(workspace)
+              .catch((error) => logError("reindex-workspace", error))
+              .finally(() => {
+                if (indexGeneration.current === generation) {
+                  setSymbolIndexing(false);
+                }
+              });
           }, 1500);
           return;
         }
@@ -1556,6 +1568,7 @@ export default function App() {
         usage={usage}
         contextReport={contextReport}
         onLoadContextReport={() => void loadContextReport()}
+        indexing={symbolIndexing}
       />
 
       <SettingsDialog

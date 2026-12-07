@@ -32,6 +32,12 @@ describe("StatusBar", () => {
     expect(screen.getByText("deepseek-chat")).toBeInTheDocument();
   });
 
+  it("shows when the symbol index is building", () => {
+    render(<StatusBar status="ready" usage={null} indexing />);
+
+    expect(screen.getByText("符号索引中…")).toBeInTheDocument();
+  });
+
   it("shows context usage with a percentage", () => {
     render(
       <StatusBar
