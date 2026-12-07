@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { setFeatureEnabled } from "../features";
 import {
+  registerToolResultExtension,
   resolveToolResultExtensions,
   TOOL_RESULT_AFTER_OUTPUT,
   TOOL_RESULT_BEFORE_OUTPUT,
@@ -48,6 +49,30 @@ describe("tool result extensions", () => {
         },
       }),
     ).toEqual([]);
+  });
+
+  it("skips an extension whose canRender throws without hiding the others", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const dispose = registerToolResultExtension({
+      id: "custom.broken",
+      point: TOOL_RESULT_AFTER_OUTPUT,
+      priority: 100,
+      value: {
+        canRender: () => {
+          throw new Error("bad predicate");
+        },
+        render: () => null,
+      },
+    });
+
+    const extensions = resolveToolResultExtensions(TOOL_RESULT_AFTER_OUTPUT, {
+      ...cardProps,
+      diffs: [{ path: "src/a.ts", newText: "a" }],
+    });
+
+    expect(extensions.map((extension) => extension.id)).toEqual(["core.diff"]);
+    dispose();
+    vi.restoreAllMocks();
   });
 
   it("renders diffs after the output only when a diff exists", () => {

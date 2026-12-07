@@ -3,6 +3,7 @@ import type { ToolCallCardProps } from "../components/ToolCallCard";
 import { DiffView } from "../components/DiffView";
 import { SubagentTasks } from "../components/SubagentTasks";
 import { isFeatureEnabled } from "../features";
+import { logError } from "../log";
 import { ExtensionBoundary } from "./ExtensionBoundary";
 import { extensionRegistry, type Extension } from "./registry";
 
@@ -26,7 +27,14 @@ export function resolveToolResultExtensions(
 ): Extension<ToolResultExtension>[] {
   return extensionRegistry
     .request<ToolResultExtension>(point)
-    .filter((extension) => extension.value.canRender(props));
+    .filter((extension) => {
+      try {
+        return extension.value.canRender(props);
+      } catch (error) {
+        logError(`extension:${extension.id}`, error);
+        return false;
+      }
+    });
 }
 
 export function ToolResultSlot({
