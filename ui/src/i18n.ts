@@ -981,6 +981,18 @@ const EN: Record<string, string> = {
   "已清空 {count} 个日志文件": "Cleared {count} log file(s)",
   "日志为空": "No logs yet",
   "选择要查看的日志文件": "Select a log file to view",
+  "诊断": "Diagnostics",
+  "生成当前会话的 Agent 诊断报告，包含系统、扩展、日志与错误。":
+    "Generate an agent diagnostics report for the current session, including system, extensions, logs and errors.",
+  "生成摘要": "Generate summary",
+  "生成完整报告": "Generate full report",
+  "复制 JSON": "Copy JSON",
+  "完整 JSON": "Full JSON",
+  "完整报告包含配置与日志，分享前请检查。":
+    "The full report includes configuration and logs; review before sharing.",
+  "没有错误": "No errors",
+  "错误": "Errors",
+  "请先选择会话": "Select a session first",
   "工具输出、日志、通知与导出会先经过内置规则；这里可以追加自定义正则。":
     "Tool output, logs, notifications and exports pass through built-in rules first; add custom regular expressions here.",
   "自定义脱敏规则": "Custom redaction rules",

@@ -1,0 +1,98 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+
+const token = "ghp_1234567890abcdefghijklmnopqrstuvwxyz";
+
+const { storeState } = vi.hoisted(() => ({
+  storeState: {
+    currentId: "s1" as string | null,
+    getDiagnostics: vi.fn(),
+  },
+}));
+
+vi.mock("../../state/store", () => ({
+  useAppStore: (selector: (state: typeof storeState) => unknown) =>
+    selector(storeState),
+}));
+
+import { DiagnosticsSettings } from "./DiagnosticsSettings";
+
+const report = {
+  system: {
+    provider: "deepseek",
+    model: "deepseek-chat",
+    os: "windows",
+    osVersion: "11",
+    architecture: "x86_64",
+    appVersion: "1.2.0",
+  },
+  errors: [{ message: "boom" }],
+  extensions: { enabled: ["developer"] },
+  logs: {
+    cli: [{ path: "cli.log", content: `token ${token}`, truncated: false }],
+    llm: [],
+  },
+};
+
+describe("DiagnosticsSettings", () => {
+  beforeEach(() => {
+    storeState.currentId = "s1";
+    storeState.getDiagnostics.mockReset();
+    storeState.getDiagnostics.mockResolvedValue(report);
+  });
+
+  afterEach(cleanup);
+
+  it("generates a summary and a full report", async () => {
+    render(<DiagnosticsSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "生成摘要" }));
+
+    await waitFor(() =>
+      expect(storeState.getDiagnostics).toHaveBeenCalledWith("summary"),
+    );
+    expect((await screen.findAllByText(/deepseek-chat/)).length).toBeGreaterThan(0);
+    expect(screen.getByText("boom")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "生成完整报告" }));
+
+    await waitFor(() =>
+      expect(storeState.getDiagnostics).toHaveBeenCalledWith("full"),
+    );
+  });
+
+  it("copies the report with tokens redacted", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const view = render(<DiagnosticsSettings />);
+    fireEvent.click(screen.getByRole("button", { name: "生成完整报告" }));
+    await screen.findAllByText(/deepseek-chat/);
+
+    fireEvent.click(screen.getByRole("button", { name: "复制 JSON" }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copied = String(writeText.mock.calls[0][0]);
+    expect(copied).not.toContain(token);
+    expect(copied).toContain("deepseek-chat");
+    view.unmount();
+  });
+
+  it("requires an active session", () => {
+    storeState.currentId = null;
+    render(<DiagnosticsSettings />);
+
+    expect(
+      screen.getByRole("button", { name: "生成摘要" }),
+    ).toBeDisabled();
+    expect(screen.getByText("请先选择会话")).toBeInTheDocument();
+  });
+});

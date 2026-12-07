@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, Lock, MessageSquare, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Webhook, X } from "lucide-react";
+import { Activity } from "lucide-react";
 import { useT } from "../i18n";
 import { logError } from "../log";
 import {
@@ -22,6 +23,7 @@ import { ExtensionSettings } from "./settings/ExtensionSettings";
 import { FeatureSettings } from "./settings/FeatureSettings";
 import { PrivacySettings } from "./settings/PrivacySettings";
 import { LogSettings } from "./settings/LogSettings";
+import { DiagnosticsSettings } from "./settings/DiagnosticsSettings";
 import { GeneralSettings } from "./settings/GeneralSettings";
 import { HooksSettings } from "./settings/HooksSettings";
 import { McpSettings } from "./settings/McpSettings";
@@ -48,6 +50,7 @@ export type Section =
   | "features"
   | "privacy"
   | "logs"
+  | "diagnostics"
   | "chat"
   | "agent"
   | "autonomy"
@@ -88,6 +91,12 @@ const SECTIONS = [
     label: "日志",
     icon: ScrollText,
     keywords: ["日志", "诊断", "排障", "log"],
+  },
+  {
+    id: "diagnostics",
+    label: "诊断",
+    icon: Activity,
+    keywords: ["诊断", "报告", "排障", "支持", "diagnostics"],
   },
   {
     id: "chat",
@@ -300,6 +309,7 @@ export function SettingsDialog({
             {section === "features" ? <FeatureSettings /> : null}
             {section === "privacy" ? <PrivacySettings /> : null}
             {section === "logs" ? <LogSettings /> : null}
+            {section === "diagnostics" ? <DiagnosticsSettings /> : null}
             {section === "chat" ? (
               <ChatSettings
                 workspace={workspace}

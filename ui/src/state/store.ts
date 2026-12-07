@@ -162,6 +162,7 @@ export interface AppState {
   answerPermissionForSession(sessionId: string, optionId: string): boolean;
   dictationAvailability(): Promise<{ ready: boolean; message: string }>;
   transcribeAudio(audio: string, mimeType: string): Promise<string>;
+  getDiagnostics(level: "summary" | "full"): Promise<unknown>;
   rejectPermission(): void;
   elicitation: {
     sessionId: string;
@@ -2088,6 +2089,18 @@ function createState(
         throw new Error("当前后端不支持语音输入");
       }
       return conn.transcribeDictation(audio, mimeType, "model");
+    },
+
+    async getDiagnostics(level) {
+      const sessionId = get().currentId;
+      if (!sessionId) {
+        throw new Error("请先选择会话");
+      }
+      const conn = await ensureConnection();
+      if (!conn.getDiagnostics) {
+        throw new Error("当前后端不支持诊断");
+      }
+      return conn.getDiagnostics(sessionId, level);
     },
 
     rejectPermission() {

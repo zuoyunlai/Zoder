@@ -829,3 +829,27 @@ describe("dictation", () => {
     await expect(text).resolves.toBe("你好");
   });
 });
+
+describe("diagnostics", () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+  });
+
+  it("requests a session diagnostics report", async () => {
+    const { connection, socket } = await connect();
+
+    const report = connection.getDiagnostics?.("s1", "full");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+    expect(frame.method).toBe("_goose/unstable/diagnostics/get");
+    expect(frame.params).toEqual({ sessionId: "s1", level: "full" });
+    socket.respond(frame, {
+      report: { system: { provider: "deepseek" }, errors: [] },
+    });
+
+    await expect(report).resolves.toEqual({
+      system: { provider: "deepseek" },
+      errors: [],
+    });
+  });
+});
