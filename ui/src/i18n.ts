@@ -822,6 +822,10 @@ const EN: Record<string, string> = {
   "已添加扩展“{name}”": "Added extension \"{name}\"",
   "添加扩展": "Add extension",
   "工具调用": "Tool call",
+  "子代理任务": "Subagent tasks",
+  "子代理已完成": "Subagent finished",
+  "{done}/{total} 完成": "{done}/{total} done",
+  "成功率 {rate}%": "{rate}% succeeded",
   "未找到 ACP 连接信息，请从桌面端打开配对链接":
     "ACP connection info not found. Open the pairing link from the desktop app.",
   "配对失败，请重新生成配对链接":
@@ -930,6 +934,9 @@ const EN: Record<string, string> = {
   "复制": "Copy",
   "定时计划": "Schedules",
   "检查更新": "Check for updates",
+  "更新通道": "Update channel",
+  "稳定版": "Stable",
+  "预览版": "Preview",
   "检查中…": "Checking...",
   "已是最新版本（{version}）": "You're up to date ({version})",
   "发现新版本 {version}": "New version {version} is available",

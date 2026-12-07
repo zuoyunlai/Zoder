@@ -4,6 +4,11 @@ import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, G
 import { useT } from "../i18n";
 import { logError } from "../log";
 import {
+  getUpdateChannel,
+  setUpdateChannel,
+  type UpdateChannel,
+} from "../preferences";
+import {
   fetchLatestRelease,
   installNativeUpdate,
   isNewerVersion,
@@ -313,6 +318,7 @@ function AboutSettings() {
   const [versionCopied, setVersionCopied] = useState(false);
   const [checking, setChecking] = useState(false);
   const [installing, setInstalling] = useState(false);
+  const [channel, setChannel] = useState<UpdateChannel>(getUpdateChannel);
   const [installError, setInstallError] = useState<string | null>(null);
   const [diagnostics, setDiagnostics] = useState<DiagnosticsInfo | null>(null);
   const [copiedDiagnostics, setCopiedDiagnostics] = useState(false);
@@ -386,7 +392,7 @@ function AboutSettings() {
     setResult(null);
     setInstallError(null);
     try {
-      const release = await fetchLatestRelease();
+      const release = await fetchLatestRelease(undefined, channel);
       setResult(
         isNewerVersion(release.version, version)
           ? { kind: "available", release }
@@ -406,11 +412,23 @@ function AboutSettings() {
     setInstalling(true);
     setInstallError(null);
     try {
-      await installNativeUpdate();
+      await installNativeUpdate(channel);
     } catch (error) {
       setInstallError(error instanceof Error ? error.message : String(error));
     } finally {
       setInstalling(false);
+    }
+  }
+
+  function changeChannel(next: UpdateChannel) {
+    setChannel(next);
+    setUpdateChannel(next);
+    setResult(null);
+    setInstallError(null);
+    try {
+      window.localStorage.removeItem("zoder.updateCheckedAt");
+    } catch {
+      // ignore
     }
   }
 
@@ -439,6 +457,20 @@ function AboutSettings() {
         >
           {checking ? t("检查中…") : t("检查更新")}
         </button>
+        <label className="flex items-center gap-1 text-xs text-muted-foreground">
+          <span>{t("更新通道")}</span>
+          <select
+            aria-label={t("更新通道")}
+            value={channel}
+            onChange={(event) =>
+              changeChannel(event.target.value as UpdateChannel)
+            }
+            className="rounded-md border border-border bg-background px-1.5 py-1 text-xs"
+          >
+            <option value="stable">{t("稳定版")}</option>
+            <option value="preview">{t("预览版")}</option>
+          </select>
+        </label>
       </div>
       {result?.kind === "latest" ? (
         <p className="text-xs text-muted-foreground">

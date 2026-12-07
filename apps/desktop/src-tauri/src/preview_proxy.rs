@@ -1,0 +1,454 @@
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+const MAX_HEAD: usize = 32 * 1024;
+const MAX_BODY: usize = 8 * 1024 * 1024;
+const MAX_CONNECTIONS: usize = 16;
+const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub fn validate_preview_port(port: u16, blocked: &[u16]) -> Result<u16, String> {
+    if port == 0 {
+        return Err("预览端口无效".to_string());
+    }
+    if blocked.contains(&port) {
+        return Err("不能预览应用自身或控制端口".to_string());
+    }
+    Ok(port)
+}
+
+pub struct PreviewProxy {
+    pub port: u16,
+    allowed: Arc<Mutex<Vec<(String, u16)>>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl PreviewProxy {
+    pub fn start() -> std::io::Result<Self> {
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let port = listener.local_addr()?.port();
+        let allowed = Arc::new(Mutex::new(Vec::new()));
+        let active = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let accept_allowed = Arc::clone(&allowed);
+        let accept_active = Arc::clone(&active);
+        let accept_stop = Arc::clone(&stop);
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                if accept_stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = stream else { continue };
+                if accept_active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                    accept_active.fetch_sub(1, Ordering::SeqCst);
+                    let _ = respond(&mut stream, 503, "Service Unavailable", b"");
+                    continue;
+                }
+                let allowed = Arc::clone(&accept_allowed);
+                let active = Arc::clone(&accept_active);
+                thread::spawn(move || {
+                    let _guard = ActiveGuard(active);
+                    let _ = handle_client(stream, &allowed);
+                });
+            }
+        });
+        Ok(Self {
+            port,
+            allowed,
+            stop,
+        })
+    }
+
+    pub fn register(&self, port: u16, blocked: &[u16]) -> Result<PreviewTarget, String> {
+        let port = validate_preview_port(port, blocked)?;
+        let ticket = crate::goose::generate_token();
+        self.allowed
+            .lock()
+            .map_err(|_| "预览状态不可用".to_string())?
+            .push((ticket.clone(), port));
+        Ok(PreviewTarget {
+            url: format!("http://127.0.0.1:{}/{}/", self.port, ticket),
+            port,
+            ticket,
+        })
+    }
+
+    pub fn clear(&self) {
+        if let Ok(mut allowed) = self.allowed.lock() {
+            allowed.clear();
+        }
+    }
+}
+
+impl Drop for PreviewProxy {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+struct ActiveGuard(Arc<AtomicUsize>);
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct PreviewTarget {
+    pub url: String,
+    pub port: u16,
+    pub ticket: String,
+}
+
+pub struct PreviewState {
+    pub proxy: PreviewProxy,
+    last: Mutex<Option<PreviewTarget>>,
+}
+
+impl PreviewState {
+    pub fn new(proxy: PreviewProxy) -> Self {
+        Self {
+            proxy,
+            last: Mutex::new(None),
+        }
+    }
+}
+
+#[tauri::command]
+pub fn preview_open(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::goose::GooseState>,
+    preview: tauri::State<'_, PreviewState>,
+    port: u16,
+) -> Result<PreviewTarget, String> {
+    use tauri::Manager;
+
+    let mut blocked = vec![state.proxy.port];
+    let sidecar = state.port.load(Ordering::SeqCst);
+    if sidecar != 0 {
+        blocked.push(sidecar);
+    }
+    if let Some(local) = app
+        .try_state::<crate::local_control::LocalControlState>()
+        .and_then(|state| state.port())
+    {
+        blocked.push(local);
+    }
+    let target = preview.proxy.register(port, &blocked)?;
+    if let Ok(mut last) = preview.last.lock() {
+        *last = Some(target.clone());
+    }
+    Ok(target)
+}
+
+#[tauri::command]
+pub fn preview_status(preview: tauri::State<'_, PreviewState>) -> Option<PreviewTarget> {
+    preview.last.lock().ok().and_then(|last| last.clone())
+}
+
+#[tauri::command]
+pub fn preview_close(preview: tauri::State<'_, PreviewState>) {
+    preview.proxy.clear();
+    if let Ok(mut last) = preview.last.lock() {
+        *last = None;
+    }
+}
+
+fn handle_client(
+    mut client: TcpStream,
+    allowed: &Arc<Mutex<Vec<(String, u16)>>>,
+) -> std::io::Result<()> {
+    client.set_read_timeout(Some(UPSTREAM_TIMEOUT))?;
+    client.set_write_timeout(Some(UPSTREAM_TIMEOUT))?;
+    let (head, body) = read_request(&mut client)?;
+    let Some((method, target, _version)) = request_line(&head) else {
+        return respond(&mut client, 400, "Bad Request", b"");
+    };
+    let (path, query) = match target.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (target, None),
+    };
+    let mut segments = path.trim_start_matches('/').splitn(2, '/');
+    let ticket = segments.next().unwrap_or("");
+    let rest = segments.next().unwrap_or("");
+
+    let upstream_port = allowed.lock().ok().and_then(|entries| {
+        entries
+            .iter()
+            .find(|(candidate, _)| candidate == ticket)
+            .map(|(_, port)| *port)
+    });
+    let Some(port) = upstream_port else {
+        return respond(&mut client, 403, "Forbidden", b"");
+    };
+
+    let forwarded_path = match (rest.is_empty(), query) {
+        (true, None) => "/".to_string(),
+        (true, Some(query)) => format!("/?{query}"),
+        (false, None) => format!("/{rest}"),
+        (false, Some(query)) => format!("/{rest}?{query}"),
+    };
+    let rewritten = rewrite_request(&head, method, &forwarded_path, port);
+    let mut upstream = match TcpStream::connect_timeout(
+        &SocketAddr::from(([127, 0, 0, 1], port)),
+        Duration::from_secs(5),
+    ) {
+        Ok(stream) => stream,
+        Err(_) => return respond(&mut client, 502, "Bad Gateway", b""),
+    };
+    upstream.set_read_timeout(Some(UPSTREAM_TIMEOUT))?;
+    upstream.set_write_timeout(Some(UPSTREAM_TIMEOUT))?;
+    upstream.write_all(rewritten.as_bytes())?;
+    if !body.is_empty() {
+        upstream.write_all(&body)?;
+    }
+    upstream.flush()?;
+
+    let mut response = Vec::new();
+    let mut buffer = [0u8; 8192];
+    loop {
+        match upstream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                response.extend_from_slice(&buffer[..read]);
+                if response.len() > MAX_BODY {
+                    break;
+                }
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                break;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    client.write_all(&response)?;
+    client.flush()
+}
+
+fn request_line(head: &str) -> Option<(&str, &str, &str)> {
+    let line = head.lines().next()?;
+    let mut parts = line.split_whitespace();
+    Some((parts.next()?, parts.next()?, parts.next()?))
+}
+
+fn rewrite_request(head: &str, method: &str, path: &str, port: u16) -> String {
+    let mut output = format!("{method} {path} HTTP/1.1\r\n");
+    for line in head.lines().skip(1) {
+        if line.is_empty() {
+            break;
+        }
+        let lower = line.to_ascii_lowercase();
+        if lower.starts_with("host:") {
+            output.push_str(&format!("Host: 127.0.0.1:{port}\r\n"));
+        } else if lower.starts_with("connection:")
+            || lower.starts_with("proxy-connection:")
+            || lower.starts_with("keep-alive:")
+        {
+            continue;
+        } else {
+            output.push_str(line);
+            output.push_str("\r\n");
+        }
+    }
+    output.push_str("Connection: close\r\n\r\n");
+    output
+}
+
+fn content_length(head: &str) -> Option<usize> {
+    head.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.trim()
+            .eq_ignore_ascii_case("content-length")
+            .then(|| value.trim().parse::<usize>().ok())
+            .flatten()
+    })
+}
+
+fn read_request(stream: &mut TcpStream) -> std::io::Result<(String, Vec<u8>)> {
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        let read = stream.read(&mut byte)?;
+        if read == 0 {
+            break;
+        }
+        head.push(byte[0]);
+        if head.ends_with(b"\r\n\r\n") {
+            break;
+        }
+        if head.len() > MAX_HEAD {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "request head too large",
+            ));
+        }
+    }
+    let head = String::from_utf8_lossy(&head).into_owned();
+    let mut body = Vec::new();
+    if let Some(length) = content_length(&head) {
+        if length > MAX_BODY {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "request body too large",
+            ));
+        }
+        body.resize(length, 0);
+        stream.read_exact(&mut body)?;
+    }
+    Ok((head, body))
+}
+
+fn respond(stream: &mut TcpStream, status: u16, reason: &str, body: &[u8]) -> std::io::Result<()> {
+    let head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn read_response(stream: &mut TcpStream) -> String {
+        let mut out = String::new();
+        let _ = stream.read_to_string(&mut out);
+        out
+    }
+
+    fn read_request_with_body(stream: &mut TcpStream, body_len: usize) -> String {
+        let mut out = Vec::new();
+        let mut buffer = [0u8; 1024];
+        loop {
+            let read = stream.read(&mut buffer).unwrap();
+            if read == 0 {
+                break;
+            }
+            out.extend_from_slice(&buffer[..read]);
+            let text = String::from_utf8_lossy(&out);
+            if let Some(index) = text.find("\r\n\r\n") {
+                if out.len() >= index + 4 + body_len {
+                    break;
+                }
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    #[test]
+    fn rejects_invalid_and_blocked_ports() {
+        assert!(validate_preview_port(0, &[]).is_err());
+        assert!(validate_preview_port(5279, &[5279, 1234]).is_err());
+        assert_eq!(validate_preview_port(5173, &[5279]).unwrap(), 5173);
+    }
+
+    #[test]
+    fn forwards_a_registered_port_with_a_rewritten_path_and_host() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(String::new()));
+        let seen_thread = Arc::clone(&seen);
+        let server = thread::spawn(move || {
+            let (mut conn, _) = upstream.accept().unwrap();
+            let mut buffer = [0u8; 4096];
+            let read = conn.read(&mut buffer).unwrap();
+            *seen_thread.lock().unwrap() = String::from_utf8_lossy(&buffer[..read]).into_owned();
+            conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .unwrap();
+        });
+
+        let proxy = PreviewProxy::start().unwrap();
+        let target = proxy.register(upstream_port, &[]).unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        let request = format!(
+            "GET /{}/hello?x=1 HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: keep-alive\r\n\r\n",
+            target.ticket, proxy.port
+        );
+        client.write_all(request.as_bytes()).unwrap();
+        let response = read_response(&mut client);
+        assert!(response.contains("ok"), "{response}");
+
+        let head = seen.lock().unwrap().clone();
+        assert!(head.starts_with("GET /hello?x=1 HTTP/1.1"), "{head}");
+        assert!(
+            head.contains(&format!("Host: 127.0.0.1:{upstream_port}")),
+            "{head}"
+        );
+        assert!(!head.to_ascii_lowercase().contains("keep-alive"), "{head}");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn forwards_the_request_body() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(String::new()));
+        let seen_thread = Arc::clone(&seen);
+        let server = thread::spawn(move || {
+            let (mut conn, _) = upstream.accept().unwrap();
+            *seen_thread.lock().unwrap() = read_request_with_body(&mut conn, 10);
+            conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+        });
+
+        let proxy = PreviewProxy::start().unwrap();
+        let target = proxy.register(upstream_port, &[]).unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        let body = "name=zoder";
+        let request = format!(
+            "POST /{}/submit HTTP/1.1\r\nHost: example\r\nContent-Length: {}\r\n\r\n{}",
+            target.ticket,
+            body.len(),
+            body
+        );
+        client.write_all(request.as_bytes()).unwrap();
+        let _ = read_response(&mut client);
+        server.join().unwrap();
+
+        let head = seen.lock().unwrap().clone();
+        assert!(head.starts_with("POST /submit HTTP/1.1"), "{head}");
+        assert!(head.ends_with(body), "{head}");
+    }
+
+    #[test]
+    fn rejects_an_unregistered_ticket() {
+        let proxy = PreviewProxy::start().unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .write_all(b"GET /nope/index.html HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .unwrap();
+        let response = read_response(&mut client);
+        assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+    }
+
+    #[test]
+    fn clears_registered_previews() {
+        let proxy = PreviewProxy::start().unwrap();
+        let target = proxy.register(5173, &[]).unwrap();
+        proxy.clear();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .write_all(
+                format!(
+                    "GET /{}/ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                    target.ticket
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let response = read_response(&mut client);
+        assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+    }
+}

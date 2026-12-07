@@ -4,9 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag, e.g. v0.1.0 (must match project versions)'
+        description: 'Release tag, e.g. v0.1.0 (must match project versions; use "preview" for the preview channel)'
         required: true
         type: string
+      channel:
+        description: 'Update channel'
+        required: true
+        default: stable
+        type: choice
+        options:
+          - stable
+          - preview
 
 permissions:
   contents: write
@@ -53,7 +61,14 @@ jobs:
         shell: pwsh
         env:
           TAG: ${{ inputs.tag }}
-        run: ./scripts/check-versions.ps1 -Tag $env:TAG
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          if ($env:CHANNEL -eq 'preview') {
+            if ($env:TAG -ne 'preview') { throw "preview channel requires the fixed tag 'preview'" }
+            ./scripts/check-versions.ps1
+          } else {
+            ./scripts/check-versions.ps1 -Tag $env:TAG
+          }
 
       - name: Build sidecar
         shell: pwsh
@@ -112,6 +127,9 @@ jobs:
         with:
           tag_name: ${{ inputs.tag }}
           name: ${{ inputs.tag }}
+          prerelease: ${{ inputs.channel == 'preview' }}
+          overwrite_files: true
+          make_latest: ${{ inputs.channel == 'stable' && 'true' || 'false' }}
           files: |
             apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
             apps/desktop/src-tauri/target/release/bundle/nsis/*.sig

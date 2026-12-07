@@ -356,4 +356,150 @@ describe("tool call metadata", () => {
       extensionName: "developer",
     });
   });
+
+  it("captures subagent task progress from tool notifications", () => {
+    const items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "tool_call",
+        toolCallId: "t1",
+        title: "subagent · tasks",
+        status: "in_progress",
+        _meta: {
+          toolNotification: {
+            type: "message",
+            params: {
+              logger: "subagent:run",
+              data: {
+                type: "task_execution",
+                subtype: "tasks_update",
+                stats: {
+                  total: 3,
+                  pending: 0,
+                  running: 1,
+                  completed: 2,
+                  failed: 0,
+                },
+                tasks: [
+                  {
+                    id: "a",
+                    status: "Completed",
+                    duration_secs: 1.5,
+                    current_output: "done",
+                    task_name: "scan",
+                  },
+                  {
+                    id: "b",
+                    status: "Running",
+                    duration_secs: null,
+                    current_output: "working",
+                    task_name: "write",
+                  },
+                ],
+              },
+            },
+          },
+        },
+      } as never),
+    );
+
+    expect(items[0]).toMatchObject({
+      kind: "tool",
+      subagent: {
+        state: "running",
+        total: 3,
+        completed: 2,
+        failed: 0,
+        tasks: [
+          {
+            id: "a",
+            name: "scan",
+            status: "completed",
+            durationSecs: 1.5,
+          },
+          {
+            id: "b",
+            name: "write",
+            status: "running",
+            output: "working",
+          },
+        ],
+      },
+    });
+  });
+
+  it("merges the completion summary into existing subagent tasks", () => {
+    let items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "tool_call",
+        toolCallId: "t1",
+        title: "subagent · tasks",
+        status: "in_progress",
+        _meta: {
+          toolNotification: {
+            type: "message",
+            params: {
+              data: {
+                type: "task_execution",
+                subtype: "tasks_update",
+                stats: {
+                  total: 2,
+                  pending: 0,
+                  running: 1,
+                  completed: 1,
+                  failed: 0,
+                },
+                tasks: [
+                  { id: "a", status: "Completed", task_name: "scan" },
+                  { id: "b", status: "Running", task_name: "write" },
+                ],
+              },
+            },
+          },
+        },
+      } as never),
+    );
+
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "t1",
+        _meta: {
+          toolNotification: {
+            type: "message",
+            params: {
+              data: {
+                type: "task_execution",
+                subtype: "tasks_complete",
+                stats: {
+                  total: 2,
+                  completed: 1,
+                  failed: 1,
+                  success_rate: 50,
+                },
+                failed_tasks: [{ id: "b", name: "write", error: "boom" }],
+              },
+            },
+          },
+        },
+      } as never),
+    );
+
+    expect(items[0]).toMatchObject({
+      kind: "tool",
+      subagent: {
+        state: "complete",
+        total: 2,
+        completed: 1,
+        failed: 1,
+        successRate: 50,
+        tasks: [
+          { id: "a", name: "scan", status: "completed" },
+          { id: "b", name: "write", status: "failed", error: "boom" },
+        ],
+      },
+    });
+  });
 });

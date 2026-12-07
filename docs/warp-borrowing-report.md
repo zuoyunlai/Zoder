@@ -1,7 +1,7 @@
 # Warp 反哺 Zoder：可执行借鉴报告
 
 - 日期：2026-12-07
-- 核实基线：Zoder `feat/attention-queue` @ `a097585`（已包含 P0/P1 接线实现）
+- 核实基线：Zoder `feat/attention-queue` @ `0b0ccd0`（已包含 P0/P1 接线实现）
 - 对照对象：`warpdotdev/warp` `master`（AGPL-3.0，客户端源码已开放）
 - 后端基线：goose `v1.62.0`（Zoder 通过 `patches/goose/*.patch` 定制）
 - 结论性质：设计借鉴与实施建议，不包含任何 Warp 代码复制
@@ -33,13 +33,13 @@ Warp 和 Zoder 的技术栈、产品形态差异很大，**Warp 的 Rust/GPU/终
 | P0-1 注意力队列 | 完成 | 跨会话审批保留、通知中心、键盘导航、完成/错误通知 |
 | P0-2 密钥脱敏 | 完成 | 工具输出、日志、导出、通知、用户自定义规则；100 KB 性能基准待补 |
 | P0-3 命令面板 | 完成 | Ctrl/Cmd+K、搜索、设置分区跳转、最近使用 |
-| P0-4 上下文 chips | 部分 | 文件/目录引用、附件 chip、token 估算、点击打开；`@agent` 与选区 chip 待补 |
+| P0-4 上下文 chips | 部分 | 文件/目录/符号/agent 引用、附件 chip、token 估算、点击打开；选区 chip 待补 |
 | P0-5 上下文报告 | 完成 | 分段 token、自动压缩提示、provider 托管说明 |
 | P1-1 结构化提问 | 完成 | ElicitationDialog 表单与回传 |
 | P1-2 工具权限矩阵 | 完成 | 按工具 always/ask/never 设置 |
 | P1-3 符号索引 | 部分 | `@` 符号搜索与文件大纲；大仓库索引待补 |
 | P1-4 MCP 认证可见性 | 完成 | 连接测试、OAuth 提示 |
-| P1-5 本地控制协议 | 未开始 | 需要新增 loopback JSON-RPC 与 CLI |
+| P1-5 本地控制协议 | 完成 | loopback JSON-RPC、`zoderctl` CLI、配对/自动化设置开关 |
 | P2 自动更新/预览/远程 | 未开始 | 依赖签名与发布流程 |
 
 ---
@@ -788,7 +788,9 @@ Warp 的 `local_control` 是一套本地 JSON-RPC：action catalog、窗口/标�
 
 ### P2-1 子代理/多代理可视化
 
-**核实结论**：goose 有 `subagent_handler`、`subagent_execution_tool`、任务通知事件（`TaskExecutionNotificationEvent`）；ACP 目前主要把它表现为工具调用与文本输出。Zoder 的 transcript 只处理 `tool_call` / `tool_call_update`，没有父子树。
+**核实结论**：goose 有 `subagent_handler`、`subagent_execution_tool`、任务通知事件（`TaskExecutionNotificationEvent`）；ACP 会把 MCP logging 通知映射为 `tool_call_update._meta.toolNotification`（`type: "message"`，`params.data` 为 `task_execution`）。Zoder 的 transcript 原先只处理 `tool_call` / `tool_call_update` 的正文，没有读取该 meta。
+
+> 实现状态（2026-12-07，阶段 1）：已解析 `tool_call_update._meta.toolNotification` 中的 `tasks_update` 与 `tasks_complete`，工具卡显示子代理任务列表、进度条、耗时、当前输出、错误、成功率与完成状态；完成事件会与既有任务列表合并，失败任务标红。未做原生子代理树，也未接入注意力中心（需 goose patch 发出独立事件）。前端单测 627、e2e 22 通过。
 
 **建议**：
 
@@ -810,14 +812,16 @@ Warp 的 `local_control` 是一套本地 JSON-RPC：action catalog、窗口/标�
 
 ### P2-3 自动更新
 
-**现状**：`ui/src/update.ts` 只检查 GitHub Release；`Cargo.toml` 没有 updater。
+**现状**：`tauri-plugin-updater` 已接入，`tauri.conf.json` 配置了签名公钥与 stable manifest，发布工作流会生成并上传 `latest.json`；`ui/src/update.ts` 在桌面端走 `check_update` / `install_update`，失败时回退 GitHub Release。原先缺少预览通道、通道选择与开发构建禁用。
+
+> 实现状态（2026-12-07）：新增 stable / preview 通道与运行时 endpoint 选择（`updater.rs`）；设置 → 关于新增通道选择并持久化，桌面端检查与安装都会带上通道，启动检查沿用已保存通道。开发构建（`debug_assertions`）直接拒绝自动更新；签名校验仍由 updater 插件强制。发布工作流新增 `channel` 输入：stable 校验 tag 与版本一致，preview 固定使用 `preview` tag、发布为 prerelease 并覆盖资产；stable manifest 位于 `releases/latest/download/latest.json`，preview manifest 位于 `releases/download/preview/latest.json`。Rust 单测 164、前端 634、e2e 22 通过；未做真实签名更新的端到端验证。
 
 **建议**：
 
-- 接 `tauri-plugin-updater`，生成签名密钥，发布 `latest.json`。
-- 支持 stable/preview 通道；启动检查 + 手动检查。
-- 签名失败必须拒绝更新；开发构建禁用。
-- 预计 2-4 人日 + 发布流水线改造。
+- [x] 接 `tauri-plugin-updater`，生成签名密钥，发布 `latest.json`。
+- [x] 支持 stable/preview 通道；启动检查 + 手动检查。
+- [x] 签名失败必须拒绝更新；开发构建禁用。
+- [x] 发布流水线改造（stable / preview 两种发布）。
 
 ### P2-4 SSH/远程工作区（暂缓）
 

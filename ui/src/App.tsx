@@ -223,6 +223,7 @@ export default function App() {
   const currentId = useAppStore((state) => state.currentId);
   const usage = useAppStore((state) => state.usage);
   const contextReport = useAppStore((state) => state.contextReport);
+  const listAgentMentions = useAppStore((state) => state.listAgentMentions);
   const loadContextReport = useAppStore((state) => state.loadContextReport);
   const modes = useAppStore((state) => state.modes);
   const configOptions = useAppStore((state) => state.configOptions);
@@ -415,14 +416,42 @@ export default function App() {
           logError("search-symbols", error);
         }
       }
-      return [...symbols, ...entries];
+      let agents: MentionEntry[] = [];
+      if (query.trim()) {
+        try {
+          const needle = query.trim().toLowerCase();
+          agents = (
+            await listAgentMentions({
+              cwd: workspace,
+              sessionId: currentId ?? undefined,
+            })
+          )
+            .filter((agent) =>
+              `${agent.name} ${agent.description} ${agent.mention}`
+                .toLowerCase()
+                .includes(needle),
+            )
+            .slice(0, 20)
+            .map((agent) => ({
+              name: agent.name,
+              path: agent.mention,
+              isDir: false,
+              kind: "agent" as const,
+              description: agent.description,
+              mention: agent.mention,
+            }));
+        } catch (error) {
+          logError("search-agents", error);
+        }
+      }
+      return [...agents, ...symbols, ...entries];
     },
-    [workspace],
+    [workspace, currentId, listAgentMentions],
   );
 
   const attachMention = useCallback(
     async (entry: MentionEntry): Promise<PromptAttachment | null> => {
-      if (!isTauri() || !workspace) return null;
+      if (!isTauri() || !workspace || entry.kind === "agent") return null;
       if (entry.isDir) {
         const entries = await invoke<DirEntry[]>("list_workspace_dir", {
           workspace,

@@ -1,6 +1,11 @@
 import { memo, useState } from "react";
 import { Check, Copy } from "lucide-react";
-import type { DiffFile, ToolOutcome } from "../acp/transcript";
+import type {
+  DiffFile,
+  SubagentProgress,
+  SubagentTaskStatus,
+  ToolOutcome,
+} from "../acp/transcript";
 import { useT } from "../i18n";
 import { DiffView } from "./DiffView";
 
@@ -22,6 +27,20 @@ const OUTCOME_LABEL: Record<string, string> = {
   approval_expired: "审批已过期",
 };
 
+const TASK_LABEL: Record<SubagentTaskStatus, string> = {
+  pending: "等待中",
+  running: "执行中",
+  completed: "已完成",
+  failed: "失败",
+};
+
+const TASK_DOT: Record<SubagentTaskStatus, string> = {
+  pending: "bg-muted-foreground/40",
+  running: "bg-sky-500 animate-pulse",
+  completed: "bg-emerald-500",
+  failed: "bg-destructive",
+};
+
 export interface ToolCallCardProps {
   itemId?: string;
   defaultOpen?: boolean;
@@ -30,6 +49,7 @@ export interface ToolCallCardProps {
   output?: string;
   diffs?: DiffFile[];
   outcome?: ToolOutcome;
+  subagent?: SubagentProgress;
   onSwitchToApprove?: () => void;
   onAlwaysAllow?: () => void;
 }
@@ -44,6 +64,7 @@ function ToolCallCardComponent({
   output,
   diffs,
   outcome,
+  subagent,
   onSwitchToApprove,
   onAlwaysAllow,
 }: ToolCallCardProps) {
@@ -54,6 +75,11 @@ function ToolCallCardComponent({
   const longOutput = output
     ? output.split("\n").length > 16 || output.length > 1200
     : false;
+  const subagentDone = subagent ? subagent.completed + subagent.failed : 0;
+  const subagentPercent =
+    subagent && subagent.total > 0
+      ? Math.min(100, Math.round((subagentDone / subagent.total) * 100))
+      : 0;
   const outcomeTone =
     outcome?.code === "tool_error" || outcome?.code === "parse_error"
       ? "border-destructive/40 text-destructive"
@@ -81,6 +107,16 @@ function ToolCallCardComponent({
         <span className="shrink-0 text-xs text-muted-foreground">
           {t(STATUS_LABEL[status] ?? status)}
         </span>
+        {subagent ? (
+          <span className="shrink-0 text-[11px] text-muted-foreground">
+            {subagent.state === "complete"
+              ? t("子代理已完成")
+              : t("{done}/{total} 完成", {
+                  done: subagentDone,
+                  total: subagent.total,
+                })}
+          </span>
+        ) : null}
         {outcome ? (
           <span
             className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] ${outcomeTone}`}
@@ -137,6 +173,68 @@ function ToolCallCardComponent({
               {t("切换到审批模式")}
             </button>
           ) : null}
+        </div>
+      ) : null}
+      {subagent ? (
+        <div className="border-t border-border px-3 py-2 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-medium">{t("子代理任务")}</span>
+            <span className="text-muted-foreground">
+              {subagent.state === "complete" &&
+              subagent.successRate !== undefined
+                ? t("成功率 {rate}%", {
+                    rate: Math.round(subagent.successRate),
+                  })
+                : t("{done}/{total} 完成", {
+                    done: subagentDone,
+                    total: subagent.total,
+                  })}
+            </span>
+          </div>
+          <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted">
+            <span
+              className={`block h-full rounded-full ${
+                subagent.failed > 0 ? "bg-amber-500" : "bg-emerald-500"
+              }`}
+              style={{ width: `${subagentPercent}%` }}
+            />
+          </span>
+          <ul className="mt-2 space-y-1">
+            {subagent.tasks.map((task) => (
+              <li
+                key={task.id || task.name}
+                className="flex items-start gap-2"
+              >
+                <span
+                  className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
+                    TASK_DOT[task.status]
+                  }`}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2">
+                    <span className="truncate">{task.name}</span>
+                    {task.durationSecs !== undefined ? (
+                      <span className="shrink-0 text-[11px] text-muted-foreground">
+                        {task.durationSecs.toFixed(1)}s
+                      </span>
+                    ) : null}
+                  </span>
+                  {task.error ? (
+                    <span className="block text-[11px] text-destructive">
+                      {task.error}
+                    </span>
+                  ) : task.output ? (
+                    <span className="block truncate text-[11px] text-muted-foreground">
+                      {task.output}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="shrink-0 text-[11px] text-muted-foreground">
+                  {t(TASK_LABEL[task.status])}
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
       ) : null}
       {output ? (

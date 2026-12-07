@@ -91,4 +91,21 @@ mod tests {
             "value *********** end"
         );
     }
+
+    #[test]
+    fn redacts_100kb_quickly() {
+        let chunk = "key=ghp_1234567890abcdefghijklmnopqrstuvwxyz path=/tmp/a plain text\n";
+        let text = chunk.repeat(100 * 1024 / chunk.len() + 1);
+        assert!(text.len() >= 100 * 1024);
+
+        let started = std::time::Instant::now();
+        let output = redact(&text);
+        let elapsed = started.elapsed();
+
+        assert!(output.contains(&"*".repeat(40)));
+        assert!(
+            elapsed < std::time::Duration::from_millis(100),
+            "redacting 100 KB took {elapsed:?}"
+        );
+    }
 }

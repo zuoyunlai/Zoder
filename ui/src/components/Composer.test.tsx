@@ -557,6 +557,33 @@ describe("Composer", () => {
     );
   });
 
+  it("inserts an agent mention without attaching a file", async () => {
+    const attachMention = vi.fn(async () => null);
+    const searchMentions = vi.fn(async () => [
+      {
+        name: "reviewer",
+        path: "@reviewer",
+        isDir: false,
+        kind: "agent" as const,
+        description: "代码审查",
+        mention: "@reviewer",
+      },
+    ]);
+    render(
+      <MentionHarness
+        searchMentions={searchMentions}
+        attachMention={attachMention}
+      />,
+    );
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@rev" } });
+    fireEvent.mouseDown(await screen.findByText("reviewer"));
+
+    await waitFor(() => expect(composer).toHaveValue("@reviewer "));
+    expect(attachMention).not.toHaveBeenCalled();
+  });
+
   it("removes the last attachment on Backspace when the input is empty", async () => {
     const attachment: PromptAttachment = {
       id: "att-1",

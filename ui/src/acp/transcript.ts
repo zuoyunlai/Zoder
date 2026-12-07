@@ -16,6 +16,32 @@ export interface ToolOutcome {
   retryable?: boolean;
 }
 
+export type SubagentTaskStatus =
+  | "pending"
+  | "running"
+  | "completed"
+  | "failed";
+
+export interface SubagentTask {
+  id: string;
+  name: string;
+  status: SubagentTaskStatus;
+  output?: string;
+  error?: string;
+  durationSecs?: number;
+}
+
+export interface SubagentProgress {
+  state: "running" | "complete";
+  total: number;
+  pending?: number;
+  running?: number;
+  completed: number;
+  failed: number;
+  successRate?: number;
+  tasks: SubagentTask[];
+}
+
 export interface UserAttachment {
   name: string;
   kind: "image" | "text";
@@ -60,6 +86,7 @@ export type TranscriptItem =
       outcome?: ToolOutcome;
       toolName?: string;
       extensionName?: string;
+      subagent?: SubagentProgress;
     }
   | { kind: "error"; id: string; text: string };
 
@@ -316,6 +343,134 @@ function toolCallMeta(update: {
   };
 }
 
+function numberValue(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function normalizeTaskStatus(value: unknown): SubagentTaskStatus {
+  const status = typeof value === "string" ? value.toLowerCase() : "";
+  return status === "running" ||
+    status === "completed" ||
+    status === "failed"
+    ? status
+    : "pending";
+}
+
+function taskName(source: Record<string, unknown>): string {
+  const name = source.task_name ?? source.name;
+  if (typeof name === "string" && name) return name;
+  return typeof source.id === "string" ? source.id : "";
+}
+
+function subagentProgress(update: {
+  _meta?: { [key: string]: unknown } | null;
+}): SubagentProgress | undefined {
+  const notification = update._meta?.toolNotification;
+  if (!notification || typeof notification !== "object") return undefined;
+  const event = notification as Record<string, unknown>;
+  if (event.type !== "message") return undefined;
+  const params = event.params;
+  if (!params || typeof params !== "object") return undefined;
+  const data = (params as Record<string, unknown>).data;
+  if (!data || typeof data !== "object") return undefined;
+  const payload = data as Record<string, unknown>;
+  if (payload.type !== "task_execution") return undefined;
+
+  if (payload.subtype === "tasks_update") {
+    const stats =
+      payload.stats && typeof payload.stats === "object"
+        ? (payload.stats as Record<string, unknown>)
+        : {};
+    const tasks = Array.isArray(payload.tasks) ? payload.tasks : [];
+    return {
+      state: "running",
+      total: numberValue(stats.total),
+      pending: numberValue(stats.pending),
+      running: numberValue(stats.running),
+      completed: numberValue(stats.completed),
+      failed: numberValue(stats.failed),
+      tasks: tasks.map((entry) => {
+        const task =
+          entry && typeof entry === "object"
+            ? (entry as Record<string, unknown>)
+            : {};
+        return {
+          id: typeof task.id === "string" ? task.id : "",
+          name: taskName(task),
+          status: normalizeTaskStatus(task.status),
+          output:
+            typeof task.current_output === "string" && task.current_output
+              ? task.current_output
+              : undefined,
+          error:
+            typeof task.error === "string" && task.error
+              ? task.error
+              : undefined,
+          durationSecs:
+            typeof task.duration_secs === "number"
+              ? task.duration_secs
+              : undefined,
+        };
+      }),
+    };
+  }
+
+  if (payload.subtype === "tasks_complete") {
+    const stats =
+      payload.stats && typeof payload.stats === "object"
+        ? (payload.stats as Record<string, unknown>)
+        : {};
+    const failed = Array.isArray(payload.failed_tasks)
+      ? payload.failed_tasks
+      : [];
+    return {
+      state: "complete",
+      total: numberValue(stats.total),
+      completed: numberValue(stats.completed),
+      failed: numberValue(stats.failed),
+      successRate:
+        typeof stats.success_rate === "number" ? stats.success_rate : undefined,
+      tasks: failed.map((entry) => {
+        const task =
+          entry && typeof entry === "object"
+            ? (entry as Record<string, unknown>)
+            : {};
+        return {
+          id: typeof task.id === "string" ? task.id : "",
+          name: taskName(task),
+          status: "failed" as const,
+          error:
+            typeof task.error === "string" && task.error
+              ? task.error
+              : undefined,
+        };
+      }),
+    };
+  }
+
+  return undefined;
+}
+
+function mergeSubagent(
+  previous: SubagentProgress | undefined,
+  next: SubagentProgress,
+): SubagentProgress {
+  if (!previous || next.state !== "complete") return next;
+  const failedById = new Map(next.tasks.map((task) => [task.id, task]));
+  const tasks = previous.tasks.map((task) => {
+    const failed = failedById.get(task.id);
+    if (failed) return failed;
+    if (task.status === "pending" || task.status === "running") {
+      return { ...task, status: "completed" as const };
+    }
+    return task;
+  });
+  for (const task of next.tasks) {
+    if (!tasks.some((existing) => existing.id === task.id)) tasks.push(task);
+  }
+  return { ...next, tasks };
+}
+
 function upsertTool(
   items: TranscriptItem[],
   update: Extract<
@@ -330,6 +485,7 @@ function upsertTool(
   const diffs = diffsFromContent(update.content);
   const outcome = toolOutcome(update);
   const toolMeta = toolCallMeta(update);
+  const subagent = subagentProgress(update);
 
   if (existingIndex >= 0) {
     const existing = items[existingIndex];
@@ -344,6 +500,9 @@ function upsertTool(
         outcome: outcome ?? existing.outcome,
         toolName: existing.toolName ?? toolMeta.toolName,
         extensionName: existing.extensionName ?? toolMeta.extensionName,
+        subagent: subagent
+          ? mergeSubagent(existing.subagent, subagent)
+          : existing.subagent,
       };
       return next;
     }
@@ -362,6 +521,7 @@ function upsertTool(
       outcome,
       toolName: toolMeta.toolName,
       extensionName: toolMeta.extensionName,
+      subagent: subagent ? mergeSubagent(undefined, subagent) : undefined,
     },
   ];
 }

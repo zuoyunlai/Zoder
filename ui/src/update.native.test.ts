@@ -22,7 +22,9 @@ import { fetchLatestRelease } from "./update";
 describe("native updater check", () => {
   it("uses the updater command inside Tauri", async () => {
     const release = await fetchLatestRelease();
-    expect(mocks.invoke).toHaveBeenCalledWith("check_update");
+    expect(mocks.invoke).toHaveBeenCalledWith("check_update", {
+      channel: "stable",
+    });
     expect(release.version).toBe("0.2.0");
     expect(release.notes).toBe("notes");
     expect(release.installable).toBe(true);

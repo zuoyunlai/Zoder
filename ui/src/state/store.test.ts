@@ -206,6 +206,20 @@ class FakeConnection implements AcpConnection {
     this.permissionUpdates.push(entries);
   }
 
+  agentMentionQueries: unknown[] = [];
+  agentMentions = [
+    {
+      name: "reviewer",
+      description: "代码审查",
+      sourceType: "agent",
+      mention: "@reviewer",
+    },
+  ];
+  async listAgentMentions(options: unknown) {
+    this.agentMentionQueries.push(options);
+    return this.agentMentions as never;
+  }
+
   contextReport = {
     model: { modelName: "deepseek-flash", contextLimit: 131072 },
     totalTokens: 1200,
@@ -1712,6 +1726,23 @@ describe("app store tool permissions", () => {
       [{ toolName: "shell", permission: "never_allow" }],
     ]);
     expect(store.getState().notice).toBe("工具权限已更新");
+  });
+  it("lists agent mentions through the connection", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    const agents = await store.getState().listAgentMentions({
+      cwd: "C:\\",
+      sessionId: "s1",
+    });
+
+    expect(agents).toEqual([
+      expect.objectContaining({ name: "reviewer", mention: "@reviewer" }),
+    ]);
+    expect(connection.agentMentionQueries).toEqual([
+      { cwd: "C:\\", sessionId: "s1" },
+    ]);
   });
 });
 

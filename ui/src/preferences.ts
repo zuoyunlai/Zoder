@@ -4,6 +4,7 @@ export type FontSize = "small" | "default" | "large" | "xlarge";
 export type ExportFormat = "markdown" | "json";
 export type DefaultMode = "auto" | "approve" | "smart_approve";
 export type ReplyStyle = "detailed" | "compact";
+export type UpdateChannel = "stable" | "preview";
 
 const WIDTH_KEY = "zoder.chatWidth";
 const FONT_KEY = "zoder.fontSize";
@@ -290,6 +291,35 @@ export function setExportFormat(value: ExportFormat): void {
 
 export function useExportFormat(): ExportFormat {
   return useSyncExternalStore(subscribe, getExportFormat, getExportFormat);
+}
+
+const UPDATE_CHANNEL_KEY = "zoder.updateChannel";
+
+function loadUpdateChannel(): UpdateChannel {
+  try {
+    if (window.localStorage.getItem(UPDATE_CHANNEL_KEY) === "preview") {
+      return "preview";
+    }
+  } catch {
+    // ignore
+  }
+  return "stable";
+}
+
+let updateChannel = loadUpdateChannel();
+
+export function getUpdateChannel(): UpdateChannel {
+  return updateChannel;
+}
+
+export function setUpdateChannel(value: UpdateChannel): void {
+  updateChannel = value;
+  try {
+    window.localStorage.setItem(UPDATE_CHANNEL_KEY, value);
+  } catch {
+    // ignore
+  }
+  emit();
 }
 
 function emit() {

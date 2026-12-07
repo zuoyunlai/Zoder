@@ -6,6 +6,7 @@ import {
 } from "react";
 import {
   ArrowUp,
+  Bot,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -75,10 +76,12 @@ export interface MentionEntry {
   name: string;
   path: string;
   isDir: boolean;
-  kind?: "file" | "dir" | "symbol";
+  kind?: "file" | "dir" | "symbol" | "agent";
   line?: number;
   symbolKind?: string;
   signature?: string;
+  description?: string;
+  mention?: string;
 }
 
 export interface ComposerProps {
@@ -409,10 +412,12 @@ export function Composer({
     const insert =
       entry.kind === "symbol"
         ? `@${entry.path}:${entry.line ?? 1} `
-        : `@${entry.path}${entry.isDir ? "/" : ""} `;
+        : entry.kind === "agent"
+          ? `${entry.mention ?? `@${entry.name}`} `
+          : `@${entry.path}${entry.isDir ? "/" : ""} `;
     onChange(`${before}${insert}${after}`);
     setMention(null);
-    if (attachMention) {
+    if (attachMention && entry.kind !== "agent") {
       const epoch = attachmentEpoch.current;
       void attachMention(entry)
         .then((attachment) => {
@@ -580,7 +585,9 @@ export function Composer({
                         index === mention.selected ? "bg-accent" : "hover:bg-muted"
                       }`}
                     >
-                      {item.kind === "symbol" ? (
+                      {item.kind === "agent" ? (
+                        <Bot className="h-4 w-4 shrink-0 text-sky-500" />
+                      ) : item.kind === "symbol" ? (
                         <Hash className="h-4 w-4 shrink-0 text-sky-500" />
                       ) : item.isDir ? (
                         <Folder className="h-4 w-4 shrink-0 text-amber-500" />
@@ -590,11 +597,13 @@ export function Composer({
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm">{item.name}</span>
                         <span className="block truncate text-[11px] text-muted-foreground">
-                          {item.kind === "symbol"
-                            ? `${item.path}:${item.line ?? 1} · ${t(
-                                symbolKindLabel(item.symbolKind ?? "symbol"),
-                              )}`
-                            : item.path}
+                          {item.kind === "agent"
+                            ? item.description || item.path
+                            : item.kind === "symbol"
+                              ? `${item.path}:${item.line ?? 1} · ${t(
+                                  symbolKindLabel(item.symbolKind ?? "symbol"),
+                                )}`
+                              : item.path}
                         </span>
                       </span>
                     </button>

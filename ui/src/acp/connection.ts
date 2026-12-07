@@ -49,6 +49,14 @@ export interface ToolListItem {
   outputSchema?: unknown;
 }
 
+export interface AgentMention {
+  name: string;
+  description: string;
+  sourceType: string;
+  sourcePath?: string;
+  mention: string;
+}
+
 export type ContextCategory =
   | "system_prompt"
   | "extension_instructions"
@@ -138,6 +146,10 @@ export interface AcpConnection {
     format: "markdown" | "json",
   ) => Promise<string>;
   listTools?: (sessionId: string) => Promise<ToolListItem[]>;
+  listAgentMentions?: (options: {
+    cwd?: string;
+    sessionId?: string;
+  }) => Promise<AgentMention[]>;
   setToolPermissions?: (
     entries: Array<{ toolName: string; permission: ToolPermissionLevel }>,
   ) => Promise<unknown>;
@@ -381,6 +393,13 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         Record<string, unknown>
       >("_goose/unstable/tools/list", { sessionId });
       return response.tools ?? [];
+    },
+    listAgentMentions: async (options) => {
+      const response = await conn.request<
+        { agents: AgentMention[] },
+        Record<string, unknown>
+      >("_goose/unstable/agent-mentions/list", options);
+      return response.agents ?? [];
     },
     setToolPermissions: (entries) =>
       conn.request("_goose/unstable/tools/permissions/set", {

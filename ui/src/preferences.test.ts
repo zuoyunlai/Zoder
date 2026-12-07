@@ -4,10 +4,12 @@ import {
   getExportFormat,
   getFontSize,
   getShowThinking,
+  getUpdateChannel,
   setChatWidth,
   setExportFormat,
   setFontSize,
   setShowThinking,
+  setUpdateChannel,
 } from "./preferences";
 
 describe("preferences", () => {
@@ -22,6 +24,15 @@ describe("preferences", () => {
   it("starts with a centered chat width and default font size", () => {
     expect(getChatWidth()).toBe(900);
     expect(getFontSize()).toBe("default");
+  });
+
+  it("defaults to the stable update channel and persists preview", () => {
+    expect(getUpdateChannel()).toBe("stable");
+
+    setUpdateChannel("preview");
+
+    expect(getUpdateChannel()).toBe("preview");
+    expect(window.localStorage.getItem("zoder.updateChannel")).toBe("preview");
   });
 
   it("persists chat width and font size", () => {
