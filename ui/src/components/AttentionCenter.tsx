@@ -66,7 +66,14 @@ export function AttentionCenter({
   const t = useT();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const bellRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const wasOpen = useRef(false);
   const unread = items.filter((item) => !item.read).length;
+  const bellLabel =
+    unread > 0
+      ? t("通知（{count} 条未读）", { count: unread })
+      : t("通知");
   const hasRead = items.some((item) => item.read);
   const canMarkAllRead = items.some(
     (item) => !item.read && item.kind !== "permission",
@@ -106,11 +113,29 @@ export function AttentionCenter({
     };
   }, [open]);
 
+  useEffect(() => {
+    if (open) {
+      wasOpen.current = true;
+      panelRef.current
+        ?.querySelector<HTMLButtonElement>("[data-attention-item]")
+        ?.focus();
+      return;
+    }
+    if (wasOpen.current) {
+      wasOpen.current = false;
+      bellRef.current?.focus();
+    }
+  }, [open]);
+
   return (
     <div ref={containerRef} className="relative">
+      <span className="sr-only" aria-live="polite">
+        {unread > 0 ? t("{count} 条未读", { count: unread }) : ""}
+      </span>
       <button
+        ref={bellRef}
         type="button"
-        aria-label={t("通知")}
+        aria-label={bellLabel}
         title={t("通知")}
         onClick={() => setOpen((value) => !value)}
         className="relative rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -125,8 +150,44 @@ export function AttentionCenter({
 
       {open ? (
         <div
+          ref={panelRef}
           role="dialog"
           aria-label={t("通知")}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              setOpen(false);
+              return;
+            }
+            if (
+              !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)
+            ) {
+              return;
+            }
+            const buttons = [
+              ...(panelRef.current?.querySelectorAll<HTMLButtonElement>(
+                "[data-attention-item]",
+              ) ?? []),
+            ];
+            if (buttons.length === 0) return;
+            event.preventDefault();
+            const index = buttons.indexOf(
+              document.activeElement as HTMLButtonElement,
+            );
+            let next = index;
+            if (event.key === "ArrowDown") {
+              next = index < 0 ? 0 : (index + 1) % buttons.length;
+            } else if (event.key === "ArrowUp") {
+              next =
+                index < 0
+                  ? buttons.length - 1
+                  : (index - 1 + buttons.length) % buttons.length;
+            } else if (event.key === "Home") {
+              next = 0;
+            } else if (event.key === "End") {
+              next = buttons.length - 1;
+            }
+            buttons[next]?.focus();
+          }}
           className="absolute right-0 top-full z-50 mt-1 w-80 max-w-[85vw] overflow-hidden rounded-xl border border-border bg-card shadow-xl"
         >
           <div className="flex items-center justify-between border-b border-border px-3 py-2">
@@ -170,6 +231,7 @@ export function AttentionCenter({
                       >
                         <button
                           type="button"
+                          data-attention-item
                           onClick={() => {
                             onActivate(item.id);
                             setOpen(false);

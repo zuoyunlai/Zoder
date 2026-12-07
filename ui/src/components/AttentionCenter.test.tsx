@@ -19,6 +19,22 @@ function item(overrides: Partial<AttentionItem> = {}): AttentionItem {
 describe("AttentionCenter", () => {
   afterEach(cleanup);
 
+  it("announces the unread count on the bell", () => {
+    render(
+      <AttentionCenter
+        items={[item({ id: "d1" })]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "通知（1 条未读）" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("1 条未读")).toBeInTheDocument();
+  });
+
   it("shows the unread badge and opens the inbox", () => {
     const items = [
       item({
@@ -38,10 +54,10 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: "通知" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /通知/ })).toBeInTheDocument();
     expect(screen.getByText("1")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
 
     expect(screen.getByText("写文件")).toBeInTheDocument();
     expect(screen.getByText("会话已完成")).toBeInTheDocument();
@@ -73,12 +89,45 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
 
     expect(screen.getByText("会话一")).toBeInTheDocument();
     expect(screen.getByText("会话二")).toBeInTheDocument();
     expect(screen.getByText(/刚刚/)).toBeInTheDocument();
     expect(screen.getByText(/1 小时前/)).toBeInTheDocument();
+  });
+
+  it("focuses the first item and supports arrow-key navigation", () => {
+    render(
+      <AttentionCenter
+        items={[
+          item({ id: "a", title: "A", createdAt: 2 }),
+          item({ id: "b", title: "B", createdAt: 1 }),
+        ]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    const bell = screen.getByRole("button", { name: /通知/ });
+    fireEvent.click(bell);
+
+    const first = screen.getByText("A").closest("button") as HTMLElement;
+    const second = screen.getByText("B").closest("button") as HTMLElement;
+    expect(first).toHaveFocus();
+
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "ArrowDown" });
+    expect(second).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "ArrowUp" });
+    expect(first).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "End" });
+    expect(second).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Home" });
+    expect(first).toHaveFocus();
+
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(bell).toHaveFocus();
   });
 
   it("activates an item and closes the panel", () => {
@@ -92,7 +141,7 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
     fireEvent.click(screen.getByText("写文件"));
 
     expect(onActivate).toHaveBeenCalledWith("p1");
@@ -110,7 +159,7 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
     fireEvent.click(screen.getByRole("button", { name: "全部已读" }));
 
     expect(onMarkAllRead).toHaveBeenCalled();
@@ -126,7 +175,7 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
 
     expect(screen.getByRole("button", { name: "全部已读" })).toBeDisabled();
   });
@@ -143,7 +192,7 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
     fireEvent.click(screen.getByRole("button", { name: "清除已读" }));
 
     expect(onClearRead).toHaveBeenCalled();
@@ -159,7 +208,7 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
 
     expect(screen.getByRole("button", { name: "清除已读" })).toBeDisabled();
   });
@@ -176,7 +225,7 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
     fireEvent.click(screen.getByRole("button", { name: "忽略通知" }));
 
     expect(onDismiss).toHaveBeenCalledWith("d1");
@@ -193,7 +242,7 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
 
     expect(
       screen.queryByRole("button", { name: "忽略通知" }),
@@ -210,7 +259,7 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
 
     expect(screen.getByText("会话已完成")).toBeInTheDocument();
   });
@@ -227,7 +276,7 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
 
     expect(screen.getByText("工具调用")).toBeInTheDocument();
   });
@@ -242,7 +291,7 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
 
     expect(screen.getByText("暂无通知")).toBeInTheDocument();
   });
@@ -257,7 +306,7 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
     expect(screen.getByText("会话已完成")).toBeInTheDocument();
 
     fireEvent.keyDown(document, { key: "Escape" });

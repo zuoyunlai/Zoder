@@ -885,6 +885,8 @@ const EN: Record<string, string> = {
   "刷新扩展": "Refresh extensions",
   "显示思考过程": "Show thinking",
   "通知": "Notifications",
+  "通知（{count} 条未读）": "Notifications ({count} unread)",
+  "{count} 条未读": "{count} unread",
   "全部已读": "Mark all read",
   "清除已读": "Clear read",
   "暂无通知": "No notifications",

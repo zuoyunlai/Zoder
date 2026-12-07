@@ -16,12 +16,12 @@ test("keeps a background permission pending and activates it from the inbox", as
 
   await expect(page.getByRole("dialog")).toBeHidden();
 
-  const bell = page.getByRole("button", { name: "通知" });
+  const bell = page.getByRole("button", { name: /通知/ });
   await expect(bell.getByText("1")).toBeVisible();
 
   await bell.click();
   await page
-    .getByRole("dialog", { name: "通知" })
+    .getByRole("dialog", { name: /通知/ })
     .getByText("rm -rf temp")
     .click();
 
@@ -32,18 +32,36 @@ test("keeps a background permission pending and activates it from the inbox", as
   await expect(bell.getByText("1")).toBeHidden();
 });
 
+test("adds a completed notification for a background run", async ({ page }) => {
+  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByPlaceholder("发送消息，/ 调用指令").fill("background-done");
+  await page.keyboard.press("Enter");
+
+  await page
+    .getByRole("button", { name: /Fake 会话/ })
+    .first()
+    .click();
+
+  const bell = page.getByRole("button", { name: /通知/ });
+  await expect(bell.getByText("1")).toBeVisible({ timeout: 5000 });
+
+  await bell.click();
+  const panel = page.getByRole("dialog", { name: "通知" });
+  await expect(panel.getByText("会话已完成")).toBeVisible();
+});
+
 test("does not restore a pending permission after reload", async ({ page }) => {
   await page.getByRole("button", { name: "新建会话", exact: true }).click();
   await page.getByPlaceholder("发送消息，/ 调用指令").fill("background");
   await page.keyboard.press("Enter");
 
-  const bell = page.getByRole("button", { name: "通知" });
+  const bell = page.getByRole("button", { name: /通知/ });
   await expect(bell.getByText("1")).toBeVisible();
 
   await page.reload();
 
-  await expect(page.getByRole("button", { name: "通知" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /通知/ })).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "通知" }).getByText("1"),
+    page.getByRole("button", { name: /通知/ }).getByText("1"),
   ).toHaveCount(0);
 });

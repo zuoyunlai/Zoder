@@ -120,6 +120,12 @@ wss.on("connection", (socket, request) => {
       method: "session/update",
       params: { sessionId, update },
     });
+  const notifyTo = (targetSessionId, update) =>
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: { sessionId: targetSessionId, update },
+    });
   const requestPermission = (targetSessionId = sessionId) =>
     new Promise((resolve) => {
       const id = serverRequestId++;
@@ -247,6 +253,30 @@ wss.on("connection", (socket, request) => {
 
       case "session/prompt": {
         const text = message.params.prompt?.[0]?.text ?? "";
+        if (text === "background-done") {
+          const targetSessionId = sessionId;
+          const conversation = conversations.get(targetSessionId);
+          if (conversation) conversation.title = text.slice(0, 30);
+          notifyTo(targetSessionId, {
+            sessionUpdate: "session_info_update",
+            _meta: { goose: { activeRunId: "run-background" } },
+          });
+          setTimeout(() => {
+            try {
+              notifyTo(targetSessionId, {
+                sessionUpdate: "session_info_update",
+                _meta: { goose: { activeRunId: null } },
+              });
+              respond(message.id, {
+                stopReason: "end_turn",
+                _meta: { goose: { promptMessageId: `bg-${targetSessionId}` } },
+              });
+            } catch {
+              // The page may have closed before the run finished.
+            }
+          }, 2000);
+          break;
+        }
         if (text.includes("background")) {
           await requestPermission("fake-session-1");
         }
