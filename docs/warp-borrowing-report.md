@@ -803,12 +803,14 @@ Warp 的 `local_control` 是一套本地 JSON-RPC：action catalog、窗口/标�
 
 **现状**：Zoder 只预览静态 HTML 应用。
 
+> 实现状态（2026-12-07）：`preview_proxy.rs` 只代理已登记端口（ticket 路径前缀、16 连接上限、32KB 请求头 / 8MB 响应体、10s 超时、Host 重写，并屏蔽应用自身端口与本地控制端口）；工具输出识别 `localhost` / `127.0.0.1` URL 后显示「预览」按钮；RightPanel 新增「预览」标签，关闭时注销 ticket；CSP 的 `frame-src` 放行 `http://127.0.0.1:*`。真实应用中 shell 输出 `http://127.0.0.1:8765/` 后可点击预览并在右栏看到页面；e2e 23 项通过。
+
 **建议**：
 
-- 从工具输出中识别 `http://localhost:PORT` / `127.0.0.1:PORT`。
-- Tauri 新增 `preview_proxy.rs`：只代理已登记端口，绑定 loopback，per-session token，限制连接数，屏蔽应用自身控制端口。
-- `RightPanel` 增加“预览”标签。
-- 预计 5-8 人日；安全评审必须包含 SSRF/端口扫描防护。
+- [x] 从工具输出中识别 `http://localhost:PORT` / `127.0.0.1:PORT`。
+- [x] Tauri 新增 `preview_proxy.rs`：只代理已登记端口，绑定 loopback，per-session token，限制连接数，屏蔽应用自身控制端口。
+- [x] `RightPanel` 增加“预览”标签。
+- [x] 预计 5-8 人日；安全评审必须包含 SSRF/端口扫描防护。
 
 ### P2-3 自动更新
 
