@@ -1,15 +1,17 @@
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_CONNECTIONS: usize = 32;
 const MAX_HEAD: usize = 64 * 1024;
-/// Reclaim tunnels when the client has sent nothing for this long. This is a
-/// leak guard, not a protocol heartbeat; TCP keepalive covers dead peers.
+/// Reclaim tunnels when neither side sends anything for this long. This is a
+/// leak guard in addition to the WebSocket ping sent to the client.
 const TUNNEL_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
+const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Loopback WebSocket proxy for the desktop WebView. The UI holds a per-run
 /// ticket instead of the sidecar secret, and the proxy only forwards `/acp`.
@@ -28,6 +30,15 @@ impl Drop for AcpProxy {
 
 impl AcpProxy {
     pub fn start(upstream: Arc<AtomicU16>, secret: String) -> io::Result<Self> {
+        Self::start_with(upstream, secret, HEARTBEAT_INTERVAL, HEARTBEAT_TIMEOUT)
+    }
+
+    fn start_with(
+        upstream: Arc<AtomicU16>,
+        secret: String,
+        heartbeat_interval: Duration,
+        heartbeat_timeout: Duration,
+    ) -> io::Result<Self> {
         let ticket = crate::goose::generate_token();
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         listener.set_nonblocking(true)?;
@@ -58,7 +69,14 @@ impl AcpProxy {
                         let secret = secret.clone();
                         thread::spawn(move || {
                             let _slot = slot;
-                            if let Err(error) = handle_client(stream, &upstream, &secret, &ticket) {
+                            if let Err(error) = handle_client(
+                                stream,
+                                &upstream,
+                                &secret,
+                                &ticket,
+                                heartbeat_interval,
+                                heartbeat_timeout,
+                            ) {
                                 eprintln!("acp proxy connection failed: {error}");
                             }
                         });
@@ -105,6 +123,8 @@ fn handle_client(
     upstream_port: &AtomicU16,
     secret: &str,
     ticket: &str,
+    heartbeat_interval: Duration,
+    heartbeat_timeout: Duration,
 ) -> io::Result<()> {
     client.set_nonblocking(false)?;
     client.set_read_timeout(Some(Duration::from_secs(10)))?;
@@ -183,32 +203,156 @@ fn handle_client(
     client.set_read_timeout(Some(TUNNEL_IDLE_TIMEOUT))?;
     upstream.set_read_timeout(None)?;
 
+    let done = Arc::new(AtomicBool::new(false));
+    let activity = Arc::new(Mutex::new(Instant::now()));
+    let client_writer = Arc::new(Mutex::new(client.try_clone()?));
     let (done_tx, done_rx) = mpsc::channel();
+
     let mut client_reader = client.try_clone()?;
     let mut upstream_writer = upstream.try_clone()?;
     let upstream_done = done_tx.clone();
+    let upstream_activity = Arc::clone(&activity);
+    let upstream_done_flag = Arc::clone(&done);
     let to_upstream = thread::spawn(move || {
-        let _ = io::copy(&mut client_reader, &mut upstream_writer);
+        let mut buffer = [0u8; 8192];
+        loop {
+            match client_reader.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => {
+                    if upstream_writer.write_all(&buffer[..read]).is_err() {
+                        break;
+                    }
+                    if let Ok(mut last) = upstream_activity.lock() {
+                        *last = Instant::now();
+                    }
+                }
+                Err(_) => break,
+            }
+        }
         let _ = upstream_writer.shutdown(Shutdown::Write);
+        upstream_done_flag.store(true, Ordering::SeqCst);
         let _ = upstream_done.send(());
     });
-    let mut upstream_reader = upstream.try_clone()?;
-    let mut client_writer = client.try_clone()?;
+
+    let upstream_reader = BufReader::new(upstream.try_clone()?);
     let client_done = done_tx.clone();
+    let client_done_flag = Arc::clone(&done);
+    let relay_writer = Arc::clone(&client_writer);
+    let relay_activity = Arc::clone(&activity);
     let to_client = thread::spawn(move || {
-        let _ = io::copy(&mut upstream_reader, &mut client_writer);
-        let _ = client_writer.shutdown(Shutdown::Write);
+        let _ = relay_server_frames(upstream_reader, relay_writer, relay_activity);
+        client_done_flag.store(true, Ordering::SeqCst);
         let _ = client_done.send(());
     });
+
+    let ping_writer = Arc::clone(&client_writer);
+    let ping_done = Arc::clone(&done);
+    thread::spawn(move || loop {
+        thread::sleep(heartbeat_interval);
+        if ping_done.load(Ordering::SeqCst) {
+            return;
+        }
+        let Ok(mut writer) = ping_writer.lock() else {
+            return;
+        };
+        if writer.write_all(&[0x89, 0x00]).is_err() || writer.flush().is_err() {
+            return;
+        }
+    });
+
+    let watchdog_client = client.try_clone()?;
+    let watchdog_upstream = upstream.try_clone()?;
+    let watchdog_done = Arc::clone(&done);
+    let watchdog_activity = Arc::clone(&activity);
+    thread::spawn(move || {
+        let check = (heartbeat_timeout / 3).max(Duration::from_millis(20));
+        loop {
+            thread::sleep(check);
+            if watchdog_done.load(Ordering::SeqCst) {
+                return;
+            }
+            let idle = watchdog_activity
+                .lock()
+                .map(|last| last.elapsed())
+                .unwrap_or_default();
+            if idle >= heartbeat_timeout {
+                let _ = watchdog_client.shutdown(Shutdown::Both);
+                let _ = watchdog_upstream.shutdown(Shutdown::Both);
+                watchdog_done.store(true, Ordering::SeqCst);
+                return;
+            }
+        }
+    });
+
     drop(done_tx);
     // Whichever side stops first, tear down both directions so the other
     // copy cannot block forever on a half-closed socket.
     let _ = done_rx.recv();
+    done.store(true, Ordering::SeqCst);
     let _ = client.shutdown(Shutdown::Both);
     let _ = upstream.shutdown(Shutdown::Both);
     let _ = to_upstream.join();
     let _ = to_client.join();
     Ok(())
+}
+
+fn relay_server_frames(
+    mut reader: BufReader<TcpStream>,
+    writer: Arc<Mutex<TcpStream>>,
+    activity: Arc<Mutex<Instant>>,
+) -> io::Result<()> {
+    const MAX_FRAME: u64 = 64 * 1024 * 1024;
+    loop {
+        let mut first = [0u8; 2];
+        reader.read_exact(&mut first)?;
+        let length_code = first[1] & 0x7f;
+        let mut header = first.to_vec();
+        let payload_len = match length_code {
+            126 => {
+                let mut extended = [0u8; 2];
+                reader.read_exact(&mut extended)?;
+                header.extend_from_slice(&extended);
+                u16::from_be_bytes(extended) as u64
+            }
+            127 => {
+                let mut extended = [0u8; 8];
+                reader.read_exact(&mut extended)?;
+                header.extend_from_slice(&extended);
+                u64::from_be_bytes(extended)
+            }
+            value => value as u64,
+        };
+        if payload_len > MAX_FRAME {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "websocket frame too large",
+            ));
+        }
+
+        let mut guard = writer
+            .lock()
+            .map_err(|_| io::Error::other("client writer poisoned"))?;
+        guard.write_all(&header)?;
+        let mut remaining = payload_len;
+        let mut buffer = [0u8; 8192];
+        while remaining > 0 {
+            let take = remaining.min(buffer.len() as u64) as usize;
+            let read = reader.read(&mut buffer[..take])?;
+            if read == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "websocket frame truncated",
+                ));
+            }
+            guard.write_all(&buffer[..read])?;
+            remaining -= read as u64;
+        }
+        guard.flush()?;
+        drop(guard);
+        if let Ok(mut last) = activity.lock() {
+            *last = Instant::now();
+        }
+    }
 }
 
 fn rewrite_head(
@@ -411,6 +555,22 @@ mod tests {
         )
     }
 
+    fn server_frame(payload: &[u8]) -> Vec<u8> {
+        assert!(payload.len() < 126);
+        let mut frame = vec![0x81, payload.len() as u8];
+        frame.extend_from_slice(payload);
+        frame
+    }
+
+    fn read_server_frame(stream: &mut TcpStream) -> Vec<u8> {
+        let mut header = [0u8; 2];
+        stream.read_exact(&mut header).unwrap();
+        assert_eq!(header[0], 0x81);
+        let mut payload = vec![0u8; header[1] as usize];
+        stream.read_exact(&mut payload).unwrap();
+        payload
+    }
+
     #[test]
     fn forwards_handshake_with_the_sidecar_secret() {
         let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -427,7 +587,7 @@ mod tests {
             let mut ping = [0u8; 4];
             conn.read_exact(&mut ping).unwrap();
             assert_eq!(&ping, b"ping");
-            conn.write_all(b"pong").unwrap();
+            conn.write_all(&server_frame(b"pong")).unwrap();
             conn.flush().unwrap();
         });
 
@@ -443,9 +603,7 @@ mod tests {
         let response = read_test_head(&mut client);
         assert!(response.starts_with("HTTP/1.1 101"), "{response}");
         client.write_all(b"ping").unwrap();
-        let mut pong = [0u8; 4];
-        client.read_exact(&mut pong).unwrap();
-        assert_eq!(&pong, b"pong");
+        assert_eq!(read_server_frame(&mut client), b"pong");
         server.join().unwrap();
 
         let head = seen.lock().unwrap().clone();
@@ -475,7 +633,7 @@ mod tests {
                 let mut ping = [0u8; 4];
                 conn.read_exact(&mut ping).unwrap();
                 assert_eq!(&ping, b"ping");
-                conn.write_all(b"pong").unwrap();
+                conn.write_all(&server_frame(b"pong")).unwrap();
                 conn.flush().unwrap();
             }
         });
@@ -493,17 +651,13 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 101"), "{response}");
 
         client.write_all(b"ping").unwrap();
-        let mut pong = [0u8; 4];
-        client.read_exact(&mut pong).unwrap();
-        assert_eq!(&pong, b"pong");
+        assert_eq!(read_server_frame(&mut client), b"pong");
 
         // Regression guard: accepted sockets must not inherit the listener's
         // nonblocking mode, which made an idle gap tear down the tunnel.
         thread::sleep(Duration::from_millis(400));
         client.write_all(b"ping").unwrap();
-        let mut pong = [0u8; 4];
-        client.read_exact(&mut pong).unwrap();
-        assert_eq!(&pong, b"pong");
+        assert_eq!(read_server_frame(&mut client), b"pong");
         server.join().unwrap();
     }
 
@@ -584,6 +738,66 @@ mod tests {
             )),
             "{response}"
         );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn pings_the_client_and_closes_an_unresponsive_tunnel() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut conn, _) = upstream.accept().unwrap();
+            let _ = read_test_head(&mut conn);
+            conn.write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+            )
+            .unwrap();
+            let mut byte = [0u8; 1];
+            let _ = conn.read(&mut byte);
+        });
+
+        let proxy = AcpProxy::start_with(
+            Arc::new(AtomicU16::new(upstream_port)),
+            "sidecar-secret".to_string(),
+            Duration::from_millis(50),
+            Duration::from_millis(200),
+        )
+        .unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        client
+            .write_all(handshake(proxy.port, &proxy.ticket).as_bytes())
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut saw_ping = false;
+        let mut buffer = [0u8; 16];
+        loop {
+            match client.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => {
+                    if read >= 2 && buffer[0] == 0x89 {
+                        saw_ping = true;
+                    }
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        assert!(saw_ping, "proxy never sent a WebSocket ping");
         server.join().unwrap();
     }
 
