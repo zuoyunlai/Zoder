@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { isTauri, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
+import { getPlatformCapabilities } from "../../platform/policy";
 import { Download, Eye, LayoutGrid, Plus, RefreshCw, Search, Trash2, Upload, X } from "lucide-react";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
@@ -71,7 +72,7 @@ export function AppSettings() {
     setError(null);
     try {
       const html = await exportApp(app.name);
-      if (isTauri() && workspace) {
+      if (getPlatformCapabilities().desktop && workspace) {
         const relative = `${app.name.replace(/[\\/:*?"<>|\s]+/g, "-")}.html`;
         await invoke("write_workspace_file", {
           workspace,

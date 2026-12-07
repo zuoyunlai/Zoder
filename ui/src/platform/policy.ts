@@ -26,22 +26,22 @@ export function capabilitiesFor(desktop: boolean): PlatformCapabilities {
   };
 }
 
-let current = capabilitiesFor(isTauri());
+let overrides: Partial<PlatformCapabilities> | null = null;
 
 export function getPlatformCapabilities(): PlatformCapabilities {
-  return current;
+  return { ...capabilitiesFor(isTauri()), ...(overrides ?? {}) };
 }
 
 export function usePlatformCapabilities(): PlatformCapabilities {
-  return current;
+  return getPlatformCapabilities();
 }
 
 export function configurePlatformCapabilities(
-  overrides: Partial<PlatformCapabilities>,
+  values: Partial<PlatformCapabilities>,
 ): void {
-  current = { ...current, ...overrides };
+  overrides = { ...(overrides ?? {}), ...values };
 }
 
-export function resetPlatformCapabilities(desktop = isTauri()): void {
-  current = capabilitiesFor(desktop);
+export function resetPlatformCapabilities(): void {
+  overrides = null;
 }

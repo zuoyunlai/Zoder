@@ -8,7 +8,7 @@ import {
 
 describe("platform capabilities", () => {
   afterEach(() => {
-    resetPlatformCapabilities(true);
+    resetPlatformCapabilities();
   });
 
   it("grants desktop capabilities in the app and degrades in browsers", () => {
@@ -42,7 +42,7 @@ describe("platform capabilities", () => {
       voice: false,
     });
 
-    resetPlatformCapabilities(true);
-    expect(getPlatformCapabilities().desktop).toBe(true);
+    resetPlatformCapabilities();
+    expect(getPlatformCapabilities().voice).toBe(true);
   });
 });

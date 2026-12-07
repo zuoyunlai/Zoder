@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
+import { getPlatformCapabilities } from "../../platform/policy";
 import { Cpu, Pencil, Plus, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
 
@@ -119,10 +120,10 @@ export function ModelSettings() {
   }
 
   useEffect(() => {
-    if (isTauri()) void load();
+    if (getPlatformCapabilities().desktop) void load();
   }, []);
 
-  if (!isTauri()) {
+  if (!getPlatformCapabilities().desktop) {
     return (
       <p className="text-sm text-muted-foreground">
         {t("浏览器模式无法编辑模型供应商，请在桌面端操作。")}

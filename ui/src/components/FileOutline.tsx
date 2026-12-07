@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { isTauri } from "@tauri-apps/api/core";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { useT } from "../i18n";
+import { getPlatformCapabilities } from "../platform/policy";
 import { fileOutline, symbolKindLabel, type WorkspaceSymbol } from "../symbols";
 
 export interface FileOutlineProps {
@@ -16,6 +16,7 @@ export function FileOutline({
   onSelect,
 }: FileOutlineProps) {
   const t = useT();
+  const platform = getPlatformCapabilities();
   const [symbols, setSymbols] = useState<WorkspaceSymbol[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(true);
@@ -44,7 +45,7 @@ export function FileOutline({
   }, [workspace, path, reloadToken]);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!platform.workspaceFiles) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
     let timer: number | undefined;

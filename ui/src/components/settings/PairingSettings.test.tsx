@@ -13,7 +13,7 @@ import { resetPlatformCapabilities } from "../../platform/policy";
 
 describe("PairingSettings", () => {
   beforeEach(() => {
-    resetPlatformCapabilities(true);
+    resetPlatformCapabilities();
     setFeatureEnabled("LocalControl", true);
     invoke.mockReset();
     invoke.mockImplementation((command: string) => {

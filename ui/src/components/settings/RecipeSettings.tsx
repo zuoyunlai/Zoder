@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { isTauri, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
+import { getPlatformCapabilities } from "../../platform/policy";
 import {
   BookOpen,
   ChevronDown,
@@ -463,7 +464,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
     setError(null);
     try {
       const yaml = await recipeToYaml(entry.recipe);
-      if (isTauri() && workspace) {
+      if (getPlatformCapabilities().desktop && workspace) {
         const relative = `${entry.id}.yaml`;
         await invoke("write_workspace_file", {
           workspace,

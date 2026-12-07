@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
+import { getPlatformCapabilities } from "../platform/policy";
 import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, Lock, MessageSquare, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Webhook, X } from "lucide-react";
 import { Activity } from "lucide-react";
 import { useT } from "../i18n";
@@ -367,7 +368,7 @@ function AboutSettings() {
   >(null);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!getPlatformCapabilities().desktop) return;
     let cancelled = false;
     void invoke<DiagnosticsInfo>("app_diagnostics")
       .then((info) => {
@@ -417,7 +418,7 @@ function AboutSettings() {
   }
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!getPlatformCapabilities().desktop) return;
     void import("@tauri-apps/api/app")
       .then(({ getVersion }) => getVersion())
       .then((value) => setVersion(value))
@@ -519,7 +520,7 @@ function AboutSettings() {
           <p className="text-sm font-medium text-sky-700 dark:text-sky-300">
             {t("发现新版本 {version}", { version: result.release.version })}
           </p>
-          {isTauri() && result.release.installable ? (
+          {getPlatformCapabilities().desktop && result.release.installable ? (
             <button
               type="button"
               disabled={installing}
