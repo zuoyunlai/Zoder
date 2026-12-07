@@ -234,6 +234,7 @@ export default function App() {
     items,
   );
   const permission = useAppStore((state) => state.permission);
+  const elicitation = useAppStore((state) => state.elicitation);
   const attention = useAppStore((state) => state.attention);
   const activateAttention = useAppStore((state) => state.activateAttention);
   const markAllAttentionRead = useAppStore(
