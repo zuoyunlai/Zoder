@@ -1,5 +1,6 @@
 import { applyTheme } from "./apply";
 import { loadTheme } from "./storage";
+import { createVersionedStorage } from "../settings/schema";
 
 export type ThemeMode = "light" | "dark" | "system";
 
@@ -29,24 +30,22 @@ export function resolveThemeMode(mode: ThemeMode): "light" | "dark" {
   return mode;
 }
 
+const modeStorage = createVersionedStorage({
+  key: THEME_MODE_KEY,
+  version: 1,
+  empty: () => "light" as ThemeMode,
+  parse: (value) =>
+    value === "light" || value === "dark" || value === "system"
+      ? value
+      : undefined,
+});
+
 export function loadThemeMode(): ThemeMode {
-  try {
-    const raw = localStorage.getItem(THEME_MODE_KEY);
-    if (raw === "light" || raw === "dark" || raw === "system") {
-      return raw;
-    }
-  } catch {
-    // Storage may be unavailable; fall back to light.
-  }
-  return "light";
+  return modeStorage.load();
 }
 
 export function saveThemeMode(mode: ThemeMode): void {
-  try {
-    localStorage.setItem(THEME_MODE_KEY, mode);
-  } catch {
-    // Storage may be unavailable; the mode still applies for this session.
-  }
+  modeStorage.save(mode);
 }
 
 export function applyThemeMode(mode: ThemeMode): void {

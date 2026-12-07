@@ -93,7 +93,7 @@ describe("CommandPalette", () => {
     fireEvent.click(screen.getByText("设置：MCP 服务器"));
 
     expect(
-      JSON.parse(localStorage.getItem("zoder.commandRecency") ?? "[]"),
+      JSON.parse(localStorage.getItem("zoder.commandRecency") ?? "{}").value,
     ).toEqual(["settings.mcp"]);
   });
 });

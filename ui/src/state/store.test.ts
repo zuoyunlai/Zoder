@@ -1297,13 +1297,13 @@ describe("app store sessions", () => {
     await store.getState().openSession("s2");
     const saved = JSON.parse(
       localStorage.getItem("zoder.lastSessions") ?? "{}",
-    );
+    ).value;
     expect(saved["C:\\"]).toBe("s2");
 
     await store.getState().archiveSession("s2");
     const cleared = JSON.parse(
       localStorage.getItem("zoder.lastSessions") ?? "{}",
-    );
+    ).value;
     expect(cleared["C:\\"]).toBeUndefined();
     localStorage.clear();
   });

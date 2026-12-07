@@ -44,7 +44,7 @@ describe("NewProjectDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "创建工作区" }));
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
-    expect(JSON.parse(localStorage.getItem("zoder.recentProjects") ?? "[]")).toEqual([
+    expect(JSON.parse(localStorage.getItem("zoder.recentProjects") ?? "{}").value).toEqual([
       "G:\\projects\\demo",
     ]);
   });

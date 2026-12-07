@@ -1,4 +1,5 @@
 import type { McpServer } from "@agentclientprotocol/sdk";
+import { createVersionedStorage } from "./settings/schema";
 
 export type McpTransport = "stdio" | "http";
 
@@ -24,13 +25,9 @@ function record(value: unknown): Record<string, string> {
   );
 }
 
-export function loadMcpServers(): McpServerConfig[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const value: unknown = JSON.parse(raw);
-    if (!Array.isArray(value)) return [];
-    return value.flatMap((item) => {
+function parseMcpServers(value: unknown): McpServerConfig[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.flatMap((item) => {
       if (!item || typeof item !== "object") return [];
       const server = item as Partial<McpServerConfig>;
       const transport = server.transport === "http" ? "http" : "stdio";
@@ -54,17 +51,21 @@ export function loadMcpServers(): McpServerConfig[] {
       if (server.enabled === false) config.enabled = false;
       return [config];
     });
-  } catch {
-    return [];
-  }
+}
+
+const storage = createVersionedStorage({
+  key: STORAGE_KEY,
+  version: 1,
+  empty: () => [],
+  parse: parseMcpServers,
+});
+
+export function loadMcpServers(): McpServerConfig[] {
+  return storage.load();
 }
 
 export function saveMcpServers(servers: McpServerConfig[]): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(servers));
-  } catch {
-    // Storage may be unavailable; the current session still gets the servers.
-  }
+  storage.save(servers);
 }
 
 export function toAcpMcpServers(servers: McpServerConfig[]): McpServer[] {

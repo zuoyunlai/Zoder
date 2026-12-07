@@ -3,21 +3,27 @@ import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../platform/policy";
 import { useT } from "../i18n";
 import { workspaceName } from "../workspace";
+import { createVersionedStorage } from "../settings/schema";
 
 const RECENT_PROJECTS_KEY = "zoder.recentProjects";
 const MAX_RECENT_PROJECTS = 5;
 
+function parseRecentProjects(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value
+    .filter((item): item is string => typeof item === "string" && !!item)
+    .slice(0, MAX_RECENT_PROJECTS);
+}
+
+const recentProjectsStorage = createVersionedStorage({
+  key: RECENT_PROJECTS_KEY,
+  version: 1,
+  empty: () => [],
+  parse: parseRecentProjects,
+});
+
 function loadRecentProjects(): string[] {
-  try {
-    const raw = localStorage.getItem(RECENT_PROJECTS_KEY);
-    const value: unknown = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(value)) return [];
-    return value
-      .filter((item): item is string => typeof item === "string" && !!item)
-      .slice(0, MAX_RECENT_PROJECTS);
-  } catch {
-    return [];
-  }
+  return recentProjectsStorage.load();
 }
 
 function rememberRecentProject(path: string): string[] {
@@ -25,11 +31,7 @@ function rememberRecentProject(path: string): string[] {
     path,
     ...loadRecentProjects().filter((item) => item !== path),
   ].slice(0, MAX_RECENT_PROJECTS);
-  try {
-    localStorage.setItem(RECENT_PROJECTS_KEY, JSON.stringify(next));
-  } catch {
-    // Storage may be unavailable; the list still updates for this session.
-  }
+  recentProjectsStorage.save(next);
   return next;
 }
 

@@ -25,6 +25,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { createProject, type Project } from "../projects";
+import { createVersionedStorage } from "../settings/schema";
 import { useT } from "../i18n";
 import { normalizeWorkspacePath, workspaceName } from "../workspace";
 import type { AttentionKind } from "../state/attention";
@@ -93,24 +94,31 @@ function messageCount(session: SessionInfo): number | null {
 const COLLAPSED_KEY = "zoder.collapsedProjects";
 const PINNED_KEY = "zoder.pinnedSessions";
 
+function parseIds(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((item): item is string => typeof item === "string");
+}
+
+const pinnedStorage = createVersionedStorage({
+  key: PINNED_KEY,
+  version: 1,
+  empty: () => [],
+  parse: parseIds,
+});
+
+const collapsedStorage = createVersionedStorage({
+  key: COLLAPSED_KEY,
+  version: 1,
+  empty: () => [],
+  parse: parseIds,
+});
+
 function loadPinned(): Set<string> {
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(PINNED_KEY) ?? "[]");
-    if (Array.isArray(parsed)) {
-      return new Set(parsed.filter((id) => typeof id === "string"));
-    }
-  } catch {
-    // ignore unreadable state
-  }
-  return new Set();
+  return new Set(pinnedStorage.load());
 }
 
 function savePinned(pinned: Set<string>): void {
-  try {
-    window.localStorage.setItem(PINNED_KEY, JSON.stringify([...pinned]));
-  } catch {
-    // ignore storage failures
-  }
+  pinnedStorage.save([...pinned]);
 }
 
 function relativeTime(
@@ -132,24 +140,11 @@ function relativeTime(
 }
 
 function loadCollapsed(): Set<string> {
-  try {
-    const raw = window.localStorage.getItem(COLLAPSED_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    if (Array.isArray(parsed)) {
-      return new Set(parsed.filter((key) => typeof key === "string"));
-    }
-  } catch {
-    // ignore unreadable state
-  }
-  return new Set();
+  return new Set(collapsedStorage.load());
 }
 
 function saveCollapsed(collapsed: Set<string>): void {
-  try {
-    window.localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
-  } catch {
-    // ignore storage failures
-  }
+  collapsedStorage.save([...collapsed]);
 }
 
 export function SessionList({

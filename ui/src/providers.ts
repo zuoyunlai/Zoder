@@ -1,3 +1,5 @@
+import { createVersionedStorage } from "./settings/schema";
+
 export interface ProviderCapabilities {
   nativeTools: boolean;
   parallelTools: boolean;
@@ -154,18 +156,17 @@ export function saveLastModel(providerId: string, modelId: string): void {
   }
 }
 
+const providerStorage = createVersionedStorage({
+  key: PROVIDER_STORAGE_KEY,
+  version: 1,
+  empty: () => "",
+  parse: (value) => (typeof value === "string" ? value : undefined),
+});
+
 export function loadLastProvider(fallback = ""): string {
-  try {
-    return localStorage.getItem(PROVIDER_STORAGE_KEY) ?? fallback;
-  } catch {
-    return fallback;
-  }
+  return providerStorage.load() || fallback;
 }
 
 export function saveLastProvider(providerId: string): void {
-  try {
-    localStorage.setItem(PROVIDER_STORAGE_KEY, providerId);
-  } catch {
-    // Storage may be unavailable; the session still switches.
-  }
+  providerStorage.save(providerId);
 }
