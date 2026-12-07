@@ -1,0 +1,355 @@
+use crate::goose::GooseState;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+
+const REGISTRY_VERSION: u32 = 1;
+const REGISTRY_FILE: &str = "workspace-trust.json";
+
+/// Mutations read the whole registry and write it back, so serialize them
+/// within this process.
+static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrustValue {
+    Trusted,
+    Untrusted,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TrustEntry {
+    pub path: String,
+    pub trust: TrustValue,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Registry {
+    version: u32,
+    #[serde(default)]
+    workspaces: BTreeMap<String, TrustValue>,
+}
+
+/// The registry lives beside the goose home, under the app data root, so no
+/// file inside a workspace can change it.
+pub fn trust_path(goose_home: &Path) -> PathBuf {
+    goose_home
+        .parent()
+        .unwrap_or(goose_home)
+        .join(REGISTRY_FILE)
+}
+
+fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+/// Canonical form used as the registry key: absolute, no verbatim prefix, no
+/// trailing separators (except roots), lowercase on Windows. Falls back to a
+/// lexical absolute path when the target cannot be canonicalized (offline UNC,
+/// deleted directory, subst drive).
+pub fn normalize_key(path: &Path) -> String {
+    let absolute = path
+        .canonicalize()
+        .unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
+    let trimmed: PathBuf = strip_verbatim_prefix(&absolute).components().collect();
+    let text = trimmed.to_string_lossy().into_owned();
+    #[cfg(windows)]
+    let text = text.to_lowercase();
+    text
+}
+
+enum RegistryRead {
+    Missing,
+    Entries(BTreeMap<String, TrustValue>),
+    Corrupt,
+}
+
+fn read_registry(path: &Path) -> io::Result<RegistryRead> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(RegistryRead::Missing),
+        Err(error) => return Err(error),
+    };
+    match serde_json::from_str::<Registry>(&text) {
+        Ok(registry) if registry.version == REGISTRY_VERSION => {
+            Ok(RegistryRead::Entries(registry.workspaces))
+        }
+        _ => Ok(RegistryRead::Corrupt),
+    }
+}
+
+pub fn status(goose_home: &Path, workspace: &str) -> Result<Option<TrustValue>, String> {
+    let path = trust_path(goose_home);
+    match read_registry(&path) {
+        Ok(RegistryRead::Entries(entries)) => {
+            Ok(entries.get(&normalize_key(Path::new(workspace))).copied())
+        }
+        Ok(RegistryRead::Missing) => Ok(None),
+        Ok(RegistryRead::Corrupt) => {
+            crate::log_warn!(
+                "workspace-trust",
+                "ignoring corrupt registry {}",
+                path.display()
+            );
+            Ok(None)
+        }
+        Err(error) => {
+            crate::log_warn!(
+                "workspace-trust",
+                "failed to read registry {}: {error}",
+                path.display()
+            );
+            Ok(None)
+        }
+    }
+}
+
+fn backup_corrupt(goose_home: &Path, registry: &Path) -> Result<(), String> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    // Keep the backup inside the goose home so it never shadows the live
+    // registry file in the data root.
+    let backup = goose_home.join(format!("{REGISTRY_FILE}.corrupt-{stamp}"));
+    std::fs::rename(registry, &backup).map_err(|error| format!("无法备份损坏的信任配置：{error}"))
+}
+
+pub fn set(goose_home: &Path, workspace: &str, trusted: bool) -> Result<(), String> {
+    let _guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let path = trust_path(goose_home);
+    let mut entries = match read_registry(&path).map_err(|error| error.to_string())? {
+        RegistryRead::Entries(entries) => entries,
+        RegistryRead::Missing => BTreeMap::new(),
+        RegistryRead::Corrupt => {
+            crate::log_warn!(
+                "workspace-trust",
+                "registry {} is corrupt or has an unknown version; rewriting it",
+                path.display()
+            );
+            backup_corrupt(goose_home, &path)?;
+            BTreeMap::new()
+        }
+    };
+    entries.insert(
+        normalize_key(Path::new(workspace)),
+        if trusted {
+            TrustValue::Trusted
+        } else {
+            TrustValue::Untrusted
+        },
+    );
+    let registry = Registry {
+        version: REGISTRY_VERSION,
+        workspaces: entries,
+    };
+    let json = serde_json::to_vec_pretty(&registry).map_err(|error| error.to_string())?;
+    crate::fsutil::atomic_write(&path, &json).map_err(|error| error.to_string())
+}
+
+pub fn list(goose_home: &Path) -> Result<Vec<TrustEntry>, String> {
+    let path = trust_path(goose_home);
+    let entries = match read_registry(&path) {
+        Ok(RegistryRead::Entries(entries)) => entries,
+        Ok(RegistryRead::Missing) => return Ok(Vec::new()),
+        Ok(RegistryRead::Corrupt) => {
+            crate::log_warn!(
+                "workspace-trust",
+                "ignoring corrupt registry {}",
+                path.display()
+            );
+            return Ok(Vec::new());
+        }
+        Err(error) => {
+            crate::log_warn!(
+                "workspace-trust",
+                "failed to read registry {}: {error}",
+                path.display()
+            );
+            return Ok(Vec::new());
+        }
+    };
+    let mut entries: Vec<TrustEntry> = entries
+        .into_iter()
+        .map(|(path, trust)| TrustEntry { path, trust })
+        .collect();
+    entries.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(entries)
+}
+
+/// The longest trusted root that covers `workspace`, if any.
+// Part of the registry API; no command consumes it yet.
+#[allow(dead_code)]
+pub fn matching_root(goose_home: &Path, workspace: &str) -> Option<PathBuf> {
+    let entries = match read_registry(&trust_path(goose_home)) {
+        Ok(RegistryRead::Entries(entries)) => entries,
+        _ => return None,
+    };
+    let workspace_key = normalize_key(Path::new(workspace));
+    let workspace_path = Path::new(&workspace_key);
+    let mut best: Option<&String> = None;
+    for (key, trust) in &entries {
+        if *trust != TrustValue::Trusted {
+            continue;
+        }
+        let key_path = Path::new(key);
+        if !workspace_path.starts_with(key_path) {
+            continue;
+        }
+        let longer = best.map_or(true, |current| {
+            let key_components = key_path.components().count();
+            let current_path = Path::new(current);
+            let current_components = current_path.components().count();
+            key_components > current_components
+                || (key_components == current_components && key.len() > current.len())
+        });
+        if longer {
+            best = Some(key);
+        }
+    }
+    best.map(PathBuf::from)
+}
+
+#[tauri::command]
+pub fn workspace_trust_status(
+    state: tauri::State<'_, GooseState>,
+    workspace: String,
+) -> Result<Option<String>, String> {
+    status(&state.home, &workspace).map(|value| {
+        value.map(|value| match value {
+            TrustValue::Trusted => "trusted".to_string(),
+            TrustValue::Untrusted => "untrusted".to_string(),
+        })
+    })
+}
+
+#[tauri::command]
+pub fn set_workspace_trust(
+    state: tauri::State<'_, GooseState>,
+    workspace: String,
+    trusted: bool,
+) -> Result<(), String> {
+    set(&state.home, &workspace, trusted)
+}
+
+#[tauri::command]
+pub fn list_workspace_trust(
+    state: tauri::State<'_, GooseState>,
+) -> Result<Vec<TrustEntry>, String> {
+    list(&state.home)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    /// Returns a per-test goose home with a unique data root as its parent, so
+    /// `trust_path` lands inside the per-test tree. The whole tree is removed
+    /// when the guard drops.
+    struct TempHome {
+        root: PathBuf,
+        home: PathBuf,
+    }
+
+    impl std::ops::Deref for TempHome {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.home
+        }
+    }
+
+    impl AsRef<Path> for TempHome {
+        fn as_ref(&self) -> &Path {
+            &self.home
+        }
+    }
+
+    impl Drop for TempHome {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn tempdir() -> TempHome {
+        let root = std::env::temp_dir().join(format!(
+            "zoder-workspace-trust-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let home = root.join("goose-home");
+        fs::create_dir_all(&home).unwrap();
+        TempHome { root, home }
+    }
+
+    #[test]
+    fn missing_registry_is_unset() {
+        let dir = tempdir();
+        assert_eq!(status(&dir, r"C:\work\demo").unwrap(), None);
+    }
+
+    #[test]
+    fn set_and_read_trusted_and_untrusted() {
+        let dir = tempdir();
+        set(&dir, r"C:\work\demo", true).unwrap();
+        assert_eq!(
+            status(&dir, r"c:\WORK\demo\").unwrap(),
+            Some(TrustValue::Trusted)
+        );
+        set(&dir, r"C:\work\demo", false).unwrap();
+        assert_eq!(
+            status(&dir, r"C:\work\demo").unwrap(),
+            Some(TrustValue::Untrusted)
+        );
+    }
+
+    #[test]
+    fn corrupt_registry_reads_untrusted_and_set_rewrites() {
+        let dir = tempdir();
+        fs::write(trust_path(&dir), b"{not json").unwrap();
+        assert_eq!(status(&dir, r"C:\work\demo").unwrap(), None);
+        set(&dir, r"C:\work\demo", true).unwrap();
+        assert_eq!(
+            status(&dir, r"C:\work\demo").unwrap(),
+            Some(TrustValue::Trusted)
+        );
+        assert!(fs::read_dir(&dir).unwrap().flatten().any(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("workspace-trust.json.corrupt-")
+        }));
+    }
+
+    #[test]
+    fn matching_root_prefers_longest_trusted_prefix() {
+        let dir = tempdir();
+        set(&dir, r"C:\repo", true).unwrap();
+        set(&dir, r"C:\repo\sub", true).unwrap();
+        assert_eq!(
+            matching_root(&dir, r"C:\repo\sub\src"),
+            Some(PathBuf::from(r"C:\repo\sub"))
+        );
+        assert_eq!(matching_root(&dir, r"C:\repo2"), None);
+    }
+
+    #[test]
+    fn normalizes_verbatim_and_trailing_separators() {
+        assert_eq!(
+            normalize_key(Path::new(r"\\?\C:\Repo\")),
+            normalize_key(Path::new(r"C:\repo"))
+        );
+    }
+}

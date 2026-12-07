@@ -25,6 +25,7 @@ mod sidecar_events;
 mod symbol_index;
 mod updater;
 mod workspace;
+mod workspace_trust;
 mod workspace_watch;
 
 use goose::{generate_token, prepare_goose_home, spawn_goose, GooseState, SIDECAR_READY_TIMEOUT};
@@ -262,6 +263,9 @@ fn main() {
             workspace::search_workspace_contents,
             workspace::reveal_path,
             workspace::open_path,
+            workspace_trust::workspace_trust_status,
+            workspace_trust::set_workspace_trust,
+            workspace_trust::list_workspace_trust,
             workspace_watch::watch_workspace,
             workspace_watch::unwatch_workspace,
             symbol_index::index_workspace,
