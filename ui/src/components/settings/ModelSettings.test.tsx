@@ -81,6 +81,37 @@ describe("ModelSettings", () => {
     expect(screen.getByLabelText("模型名称 1")).toHaveValue("openai/gpt-4o");
   });
 
+  it("fills the context limit from bundled metadata when the model changes", async () => {
+    render(<ModelSettings />);
+    await screen.findByText("DeepSeek");
+    fireEvent.click(
+      screen.getByRole("button", { name: "编辑 OpenRouter" }),
+    );
+
+    fireEvent.change(screen.getByLabelText("模型名称 1"), {
+      target: { value: "anthropic/claude-sonnet-5" },
+    });
+
+    expect(screen.getByLabelText("上下文上限 1")).toHaveValue("200000");
+  });
+
+  it("keeps a manually edited context limit", async () => {
+    render(<ModelSettings />);
+    await screen.findByText("DeepSeek");
+    fireEvent.click(
+      screen.getByRole("button", { name: "编辑 OpenRouter" }),
+    );
+
+    fireEvent.change(screen.getByLabelText("上下文上限 1"), {
+      target: { value: "64000" },
+    });
+    fireEvent.change(screen.getByLabelText("模型名称 1"), {
+      target: { value: "anthropic/claude-sonnet-5" },
+    });
+
+    expect(screen.getByLabelText("上下文上限 1")).toHaveValue("64000");
+  });
+
   it("saves provider settings and the API key", async () => {
     render(<ModelSettings />);
     await screen.findByText("OpenRouter");

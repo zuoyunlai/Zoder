@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { suggestContextLimit } from "../../modelMetadata";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { Cpu, Pencil, Plus, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
@@ -468,9 +469,17 @@ export function ModelSettings() {
                 <input
                   aria-label={t("模型名称 {index}", { index: index + 1 })}
                   value={model.name}
-                  onChange={(event) =>
-                    updateModel(index, { name: event.target.value })
-                  }
+                  onChange={(event) => {
+                    const name = event.target.value;
+                    updateModel(index, {
+                      name,
+                      contextLimit: suggestContextLimit(
+                        model.name,
+                        model.contextLimit,
+                        name,
+                      ),
+                    });
+                  }}
                   placeholder={t("模型名称")}
                   className="min-w-40 flex-1 rounded-md border border-input bg-background p-2 text-sm"
                 />
