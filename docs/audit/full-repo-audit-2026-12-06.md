@@ -255,7 +255,6 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 - **转录分块增量存储（P1-10 剩余）**：`appendText` 仍整串拼接、每次复制 items 数组；已用 `useDeferredValue` 与 memo 缓解渲染压力，但数据模型未改为 chunks。
 - **WebSocket 应用层心跳（L10 剩余）**：代理有 TCP keepalive、30 分钟客户端空闲回收、半关闭清理与 5 秒上游连接超时，但没有 RFC 6455 ping/pong。
-- **工作区监听事件批量化（P1-4 剩余）**：400ms 合并后只发裸 `workspace-changed`，不携带变更路径；一次依赖安装仍会让前端全量刷新。
 - **Provider 密钥注入面（P1-2 剩余）**：所有已配置 provider 的 Key 仍在启动时一次性注入 sidecar；工具子进程已有 `ZODER_SECRET_ENV_NAMES` 清洗，但 sidecar 进程本身能看到全部 Key。
 - **插件 `installPath` 信任（L8 剩余）**：现在只接受绝对路径且要求目录存在，但仍信任 `installed_plugins.json` 提供的任意绝对路径；低风险，未做安装目录白名单。
 
@@ -288,3 +287,9 @@ New-Item -ItemType Directory $Replay | Out-Null
 - 新增 `THIRD_PARTY_NOTICES.md`，说明安装包内置的 goose 引擎（tag `v1.62.0`）采用 Apache-2.0。
 - 复制上游 Apache-2.0 全文到 `licenses/goose-LICENSE`，并在 `tauri.conf.json` 的 `bundle.resources` 中随安装包分发；README 许可证一节链接该说明。
 - `@tauri-apps/cli info` 可正常读取新配置；前端/Rust 依赖的完整 notice 汇总尚未接入构建。
+
+## 17. 工作区监听路径批量化（2026-12-07）
+
+- 后端 `workspace_watch` 解析 ReadDirectoryChangesW 缓冲区时收集有趣路径，400ms 合并后以 `workspace-changed: string[]` 发送；解析异常时回退发送空字符串触发全量刷新。
+- 前端只重新加载变更文件的父目录，以及本身已展开的目录；收到空路径或无 payload 时保持原来的全量刷新。
+- 验证：Rust 116 项通过（1 ignored，含变更缓冲区路径解析测试），WorkspaceTree watcher 测试 2 项通过。另有其他会话的未提交 `redact` 代码导致 clippy 出现一个 unused 警告，非本轮改动。

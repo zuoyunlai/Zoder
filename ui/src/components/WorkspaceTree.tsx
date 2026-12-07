@@ -127,15 +127,30 @@ export function WorkspaceTree({
   const loadRef = useRef(load);
   loadRef.current = load;
 
-  function refresh() {
-    const paths = [
-      "",
-      ...Object.keys(expandedRef.current).filter(
-        (path) => expandedRef.current[path],
-      ),
-    ];
+  function refresh(paths?: string[]) {
+    if (!paths || paths.length === 0 || paths.includes("")) {
+      const fullPaths = [
+        "",
+        ...Object.keys(expandedRef.current).filter(
+          (path) => expandedRef.current[path],
+        ),
+      ];
+      for (const path of fullPaths) {
+        void loadRef.current(path, true, true);
+      }
+      return;
+    }
+    const targets = new Set<string>();
     for (const path of paths) {
-      void loadRef.current(path, true, true);
+      const normalized = path.replace(/\\/g, "/");
+      const slash = normalized.lastIndexOf("/");
+      targets.add(slash < 0 ? "" : normalized.slice(0, slash));
+      if (expandedRef.current[normalized]) targets.add(normalized);
+    }
+    for (const target of targets) {
+      if (target === "" || expandedRef.current[target]) {
+        void loadRef.current(target, true, true);
+      }
     }
   }
 
@@ -187,8 +202,10 @@ export function WorkspaceTree({
       try {
         const { listen } = await import("@tauri-apps/api/event");
         if (disposed) return;
-        unlisten = await listen("workspace-changed", () => {
-          if (!disposed) refresh();
+        unlisten = await listen<string[]>("workspace-changed", (event) => {
+          if (!disposed) {
+            refresh(Array.isArray(event.payload) ? event.payload : undefined);
+          }
         });
         if (disposed) {
           unlisten();
@@ -548,7 +565,7 @@ export function WorkspaceTree({
         </button>
         <button
           type="button"
-          onClick={refresh}
+          onClick={() => refresh()}
           aria-label={t("刷新文件树")}
           title={t("刷新文件树")}
           className="rounded p-1 text-muted-foreground hover:text-foreground"

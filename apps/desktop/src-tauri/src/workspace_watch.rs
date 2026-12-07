@@ -28,7 +28,7 @@ impl WatchState {
 
 fn watch(
     root: PathBuf,
-    on_change: impl Fn() + Send + 'static,
+    on_change: impl Fn(Vec<String>) + Send + 'static,
 ) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
     let stop = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&stop);
@@ -49,8 +49,8 @@ pub fn watch_workspace(
         return Err("工作区不是目录".into());
     }
     state.stop_current();
-    let (flag, handle) = watch(root, move || {
-        let _ = app.emit("workspace-changed", ());
+    let (flag, handle) = watch(root, move |paths| {
+        let _ = app.emit("workspace-changed", paths);
     });
     if let Ok(mut guard) = state.stop.lock() {
         *guard = Some(flag);
@@ -67,7 +67,12 @@ pub fn unwatch_workspace(state: tauri::State<'_, WatchState>) {
 }
 
 #[cfg(not(windows))]
-fn run_watch(_root: PathBuf, _stop: Arc<AtomicBool>, _on_change: impl Fn() + Send + 'static) {}
+fn run_watch(
+    _root: PathBuf,
+    _stop: Arc<AtomicBool>,
+    _on_change: impl Fn(Vec<String>) + Send + 'static,
+) {
+}
 
 #[cfg(windows)]
 const HEAVY_DIRS: &[&str] = &[
@@ -132,20 +137,21 @@ impl ChangeFilter {
         true
     }
 
-    fn interesting_batch(&self, buffer: &[u8], transferred: usize) -> bool {
+    fn interesting_paths(&self, buffer: &[u8], transferred: usize) -> Vec<String> {
         if transferred < 12 {
-            return true;
+            return vec![String::new()];
         }
+        let mut paths = Vec::new();
         let mut offset = 0usize;
         loop {
             if offset + 12 > transferred {
-                return true;
+                return vec![String::new()];
             }
             let next = u32::from_ne_bytes(buffer[offset..offset + 4].try_into().unwrap()) as usize;
             let name_len =
                 u32::from_ne_bytes(buffer[offset + 8..offset + 12].try_into().unwrap()) as usize;
             if !name_len.is_multiple_of(2) || offset + 12 + name_len > transferred {
-                return true;
+                return vec![String::new()];
             }
             let units: Vec<u16> = (0..name_len / 2)
                 .map(|index| {
@@ -155,21 +161,28 @@ impl ChangeFilter {
                 .collect();
             let name = String::from_utf16_lossy(&units);
             if self.is_interesting(&name) {
-                return true;
+                paths.push(name.replace('\\', "/"));
             }
             if next == 0 {
-                return false;
+                break;
             }
             if next < 12 {
-                return true;
+                return vec![String::new()];
             }
             offset += next;
         }
+        paths.sort();
+        paths.dedup();
+        paths
     }
 }
 
 #[cfg(windows)]
-fn run_watch(root: PathBuf, stop: Arc<AtomicBool>, on_change: impl Fn() + Send + 'static) {
+fn run_watch(
+    root: PathBuf,
+    stop: Arc<AtomicBool>,
+    on_change: impl Fn(Vec<String>) + Send + 'static,
+) {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{
         CloseHandle, GetLastError, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, INVALID_HANDLE_VALUE,
@@ -273,7 +286,8 @@ fn run_watch(root: PathBuf, stop: Arc<AtomicBool>, on_change: impl Fn() + Send +
             continue;
         }
 
-        if !change_filter.interesting_batch(&buffer, transferred as usize) {
+        let paths = change_filter.interesting_paths(&buffer, transferred as usize);
+        if paths.is_empty() {
             continue;
         }
 
@@ -281,7 +295,7 @@ fn run_watch(root: PathBuf, stop: Arc<AtomicBool>, on_change: impl Fn() + Send +
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        on_change();
+        on_change(paths);
     }
 
     unsafe {
@@ -312,7 +326,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
 
         let (tx, rx) = mpsc::channel();
-        let (stop, _handle) = watch(root.clone(), move || {
+        let (stop, _handle) = watch(root.clone(), move |_| {
             let _ = tx.send(());
         });
 
@@ -356,6 +370,47 @@ mod tests {
     }
 
     #[test]
+    fn collects_interesting_paths_from_a_change_buffer() {
+        fn record(name: &str) -> Vec<u8> {
+            let units: Vec<u16> = name.encode_utf16().collect();
+            let mut buffer = Vec::new();
+            buffer.extend(0u32.to_ne_bytes());
+            buffer.extend(0u32.to_ne_bytes());
+            buffer.extend(((units.len() * 2) as u32).to_ne_bytes());
+            for unit in units {
+                buffer.extend(unit.to_ne_bytes());
+            }
+            buffer
+        }
+
+        let root = std::env::temp_dir().join(format!(
+            "zoder-watch-paths-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let filter = ChangeFilter::new(&root);
+
+        let interesting = record("src\\main.rs");
+        assert_eq!(
+            filter.interesting_paths(&interesting, interesting.len()),
+            vec!["src/main.rs"]
+        );
+        let ignored = record("target\\debug\\app.exe");
+        assert!(filter.interesting_paths(&ignored, ignored.len()).is_empty());
+        let malformed = vec![0u8; 8];
+        assert_eq!(
+            filter.interesting_paths(&malformed, malformed.len()),
+            vec![String::new()]
+        );
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn stops_while_the_workspace_is_idle() {
         let root = std::env::temp_dir().join(format!(
             "zoder-watch-stop-{}-{}",
@@ -367,7 +422,7 @@ mod tests {
         ));
         fs::create_dir_all(&root).unwrap();
 
-        let (stop, handle) = watch(root.clone(), || {});
+        let (stop, handle) = watch(root.clone(), |_| {});
         std::thread::sleep(Duration::from_millis(300));
         stop.store(true, Ordering::Relaxed);
 
