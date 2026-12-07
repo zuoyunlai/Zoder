@@ -150,7 +150,7 @@ diff --git a/crates/goose/src/agents/extension_manager/mod.rs b/crates/goose/src
 diff --git a/crates/goose/src/agents/extension_manager/tests.rs b/crates/goose/src/agents/extension_manager/tests.rs
 --- a/crates/goose/src/agents/extension_manager/tests.rs
 +++ b/crates/goose/src/agents/extension_manager/tests.rs
-@@ -1689,3 +1689,58 @@ fn redacts_secret_values_from_tool_text() {
+@@ -1689,3 +1689,86 @@ fn redacts_secret_values_from_tool_text() {
          "key=[redacted] token=[redacted]"
      );
  }
@@ -165,6 +165,34 @@ diff --git a/crates/goose/src/agents/extension_manager/tests.rs b/crates/goose/s
 +        result.content[0].as_text().unwrap().text,
 +        format!("token {} end", "*".repeat(40))
 +    );
++}
++
++#[test]
++fn redacts_every_builtin_token_pattern() {
++    let tokens = [
++        "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",
++        "sk-abcdEFGH1234ijklMNOP5678qrstUVWX",
++        "sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz012345",
++        "AIzaSyA1234567890abcdefghijklmnopqrstu",
++        "AKIAIOSFODNN7EXAMPLE",
++        "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz",
++        "ghp_1234567890abcdefghijklmnopqrstuvwxyz",
++        "sk_live_1234567890abcdefghij",
++        "xoxb-1234567890-abcdefghij",
++        "xapp-1234567890-abcdefghij",
++        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
++    ];
++    for token in tokens {
++        let mut result =
++            CallToolResult::success(vec![ContentBlock::text(format!("before {token} after"))]);
++        redact_secrets_with(&mut result, &[]);
++        let text = result.content[0].as_text().unwrap().text.clone();
++        assert!(!text.contains(token), "token leaked: {text}");
++        assert!(
++            text.contains(&"*".repeat(token.len())),
++            "wrong mask for {token}: {text}"
++        );
++    }
 +}
 +
 +#[test]
