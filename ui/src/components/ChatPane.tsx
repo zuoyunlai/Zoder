@@ -3,7 +3,7 @@ import { ArrowDown, ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { translate, useT } from "../i18n";
 import type { SlashCommand } from "../slashCommands";
 import type { PromptAttachment } from "../attachments";
-import type { TranscriptItem } from "../acp/transcript";
+import { transcriptText, type TranscriptItem } from "../acp/transcript";
 import { turnDiffs } from "../acp/turnDiff";
 import { Composer } from "./Composer";
 import type {
@@ -27,6 +27,8 @@ export interface ChatPaneProps {
   model?: ComposerModel;
   menuActions?: ComposerMenuAction[];
   searchMentions?: (query: string) => Promise<MentionEntry[]>;
+  attachMention?: (entry: MentionEntry) => Promise<PromptAttachment | null>;
+  onOpenAttachment?: (attachment: PromptAttachment) => void;
   detailedTools?: boolean;
   onQuote?: (text: string) => void;
   contentWidth?: number | null;
@@ -41,6 +43,7 @@ export interface ChatPaneProps {
   onSwitchToApprove?: () => void;
   onRegenerate?: () => void;
   onBranch?: (itemId: string) => void;
+  onAlwaysAllowTool?: (toolName: string) => void;
 }
 
 const PARSE_ERROR_MARKER = "The tool call could not be parsed";
@@ -71,6 +74,8 @@ export function ChatPane({
   model,
   menuActions,
   searchMentions,
+  attachMention,
+  onOpenAttachment,
   detailedTools = false,
   onQuote,
   contentWidth,
@@ -85,6 +90,7 @@ export function ChatPane({
   onSwitchToApprove,
   onRegenerate,
   onBranch,
+  onAlwaysAllowTool,
 }: ChatPaneProps) {
   const t = useT();
   const degraded = useMemo(() => degradationReason(items), [items]);
@@ -103,7 +109,7 @@ export function ChatPane({
       const text =
         item.kind === "tool"
           ? [item.title, item.output ?? "", ...(item.diffs ?? []).map((diff) => diff.path)].join("\n")
-          : item.text;
+          : transcriptText(item);
       const haystack = text.toLowerCase();
       let from = 0;
       while (from <= haystack.length) {
@@ -280,6 +286,11 @@ export function ChatPane({
                 diffs={item.diffs}
                 outcome={item.outcome}
                 onSwitchToApprove={onSwitchToApprove}
+                onAlwaysAllow={
+                  onAlwaysAllowTool && item.toolName
+                    ? () => onAlwaysAllowTool(item.toolName!)
+                    : undefined
+                }
               />
             ) : (
               <MessageBubble
@@ -344,6 +355,8 @@ export function ChatPane({
         model={model}
         menuActions={menuActions}
         searchMentions={searchMentions}
+        attachMention={attachMention}
+        onOpenAttachment={onOpenAttachment}
         contentWidth={contentWidth}
         commands={commands}
         lastMessage={lastMessage}

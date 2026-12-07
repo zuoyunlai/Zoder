@@ -283,7 +283,8 @@ mod windows {
             Err(error) => return Err(error),
         };
         let Some((pid, expected)) = super::parse_pid_file(&contents) else {
-            eprintln!(
+            crate::log_error!(
+                "platform",
                 "unrecognized sidecar pid file {}; moving it aside for inspection",
                 pid_file.display()
             );
@@ -369,7 +370,7 @@ mod fallback {
     }
 
     pub fn show_error_dialog(title: &str, message: &str) {
-        eprintln!("{title}: {message}");
+        crate::log_error!("platform", "{title}: {message}");
     }
 
     pub fn kill_stale_sidecar(pid_file: &Path) -> io::Result<()> {

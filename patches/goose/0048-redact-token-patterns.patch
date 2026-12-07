@@ -1,0 +1,239 @@
+diff --git a/crates/goose/src/agents/extension_manager/mod.rs b/crates/goose/src/agents/extension_manager/mod.rs
+--- a/crates/goose/src/agents/extension_manager/mod.rs
++++ b/crates/goose/src/agents/extension_manager/mod.rs
+@@ -79,9 +79,7 @@ fn remove_subagent_session_meta(result: &mut CallToolResult) {
+     }
+ }
+ 
+-fn collect_secret_values(
+-    vars: impl Iterator<Item = (String, String)>,
+-) -> Vec<String> {
++fn collect_secret_values(vars: impl Iterator<Item = (String, String)>) -> Vec<String> {
+     let mut values: Vec<String> = vars
+         .filter_map(|(name, value)| {
+             let upper = name.to_ascii_uppercase();
+@@ -90,17 +88,11 @@ fn collect_secret_values(
+                 || upper.contains("TOKEN")
+                 || upper.contains("SECRET")
+                 || upper.contains("PASSWORD");
+-            let looks_secret = value.len() >= 12
+-                && !value.chars().any(char::is_whitespace);
++            let looks_secret = value.len() >= 12 && !value.chars().any(char::is_whitespace);
+             (sensitive && looks_secret).then_some(value)
+         })
+         .collect();
+-    values.sort_by(|left, right| {
+-        right
+-            .len()
+-            .cmp(&left.len())
+-            .then_with(|| left.cmp(right))
+-    });
++    values.sort_by(|left, right| right.len().cmp(&left.len()).then_with(|| left.cmp(right)));
+     values.dedup();
+     values
+ }
+@@ -110,18 +102,105 @@ fn secret_values() -> &'static [String] {
+     VALUES.get_or_init(|| collect_secret_values(std::env::vars()))
+ }
+ 
+-fn redact_secrets_with(result: &mut CallToolResult, secrets: &[String]) {
+-    if secrets.is_empty() {
+-        return;
++fn token_pattern() -> &'static regex::Regex {
++    static PATTERN: OnceLock<regex::Regex> = OnceLock::new();
++    PATTERN.get_or_init(|| {
++        regex::Regex::new(
++            r"(?x)
++            sk-ant-[A-Za-z0-9_-]{20,}
++            | (?:sk|rk)_live_[A-Za-z0-9]{20,}
++            | sk-[A-Za-z0-9_-]{20,}
++            | AIza[0-9A-Za-z_-]{30,}
++            | (?:AKIA|ASIA)[0-9A-Z]{16}
++            | github_pat_[A-Za-z0-9_]{20,}
++            | gh[pousr]_[A-Za-z0-9]{30,}
++            | xox[baprs]-[A-Za-z0-9-]{10,}
++            | xapp-[A-Za-z0-9-]{10,}
++            | eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}
++            ",
++        )
++        .expect("valid token pattern")
++    })
++}
++
++fn apply_redaction_patterns(text: &mut String, patterns: &[regex::Regex]) {
++    for pattern in patterns {
++        if pattern.is_match(text) {
++            *text = pattern
++                .replace_all(text, |captures: &regex::Captures<'_>| {
++                    "*".repeat(captures[0].len())
++                })
++                .into_owned();
++        }
+     }
++}
++
++#[derive(serde::Deserialize, Default)]
++struct CustomRedaction {
++    #[serde(default)]
++    patterns: Vec<String>,
++}
++
++fn load_custom_patterns(path: &std::path::Path) -> Vec<regex::Regex> {
++    let Ok(content) = std::fs::read_to_string(path) else {
++        return Vec::new();
++    };
++    let rules: CustomRedaction = match serde_yaml::from_str(&content) {
++        Ok(rules) => rules,
++        Err(error) => {
++            tracing::warn!(?error, path = %path.display(), "ignoring invalid redaction rules");
++            return Vec::new();
++        }
++    };
++    rules
++        .patterns
++        .iter()
++        .filter_map(|pattern| match regex::Regex::new(pattern) {
++            Ok(regex) => Some(regex),
++            Err(error) => {
++                tracing::warn!(?error, %pattern, "ignoring invalid redaction pattern");
++                None
++            }
++        })
++        .collect()
++}
++
++fn custom_patterns() -> &'static [regex::Regex] {
++    static PATTERNS: OnceLock<Vec<regex::Regex>> = OnceLock::new();
++    PATTERNS.get_or_init(|| {
++        load_custom_patterns(&crate::config::paths::Paths::config_dir().join("redaction.yaml"))
++    })
++}
++
++fn redact_text(text: &mut String, secrets: &[String]) {
++    for secret in secrets {
++        if text.contains(secret.as_str()) {
++            *text = text.replace(secret.as_str(), "[redacted]");
++        }
++    }
++    let pattern = token_pattern();
++    if pattern.is_match(text) {
++        *text = pattern
++            .replace_all(text, |captures: &regex::Captures<'_>| {
++                "*".repeat(captures[0].len())
++            })
++            .into_owned();
++    }
++    apply_redaction_patterns(text, custom_patterns());
++}
++
++fn redact_secrets_with(result: &mut CallToolResult, secrets: &[String]) {
+     for content in &mut result.content {
+-        let ContentBlock::Text(text) = content else {
+-            continue;
+-        };
+-        for secret in secrets {
+-            if text.text.contains(secret.as_str()) {
+-                text.text = text.text.replace(secret.as_str(), "[redacted]");
++        match content {
++            ContentBlock::Text(text) => redact_text(&mut text.text, secrets),
++            ContentBlock::Resource(resource) => {
++                if let rmcp::model::ResourceContents::TextResourceContents { text, .. } =
++                    &mut resource.resource
++                {
++                    redact_text(text, secrets);
++                }
+             }
++            _ => {}
+         }
+     }
+ }
+diff --git a/crates/goose/src/agents/extension_manager/tests.rs b/crates/goose/src/agents/extension_manager/tests.rs
+--- a/crates/goose/src/agents/extension_manager/tests.rs
++++ b/crates/goose/src/agents/extension_manager/tests.rs
+@@ -1689,3 +1689,86 @@ fn redacts_secret_values_from_tool_text() {
+         "key=[redacted] token=[redacted]"
+     );
+ }
++
++#[test]
++fn redacts_builtin_token_patterns_from_tool_text() {
++    let mut result = CallToolResult::success(vec![ContentBlock::text(
++        "token ghp_1234567890abcdefghijklmnopqrstuvwxyz end",
++    )]);
++    redact_secrets_with(&mut result, &[]);
++    assert_eq!(
++        result.content[0].as_text().unwrap().text,
++        format!("token {} end", "*".repeat(40))
++    );
++}
++
++#[test]
++fn redacts_every_builtin_token_pattern() {
++    let tokens = [
++        "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",
++        "sk-abcdEFGH1234ijklMNOP5678qrstUVWX",
++        "sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz012345",
++        "AIzaSyA1234567890abcdefghijklmnopqrstu",
++        "AKIAIOSFODNN7EXAMPLE",
++        "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz",
++        "ghp_1234567890abcdefghijklmnopqrstuvwxyz",
++        "sk_live_1234567890abcdefghij",
++        "xoxb-1234567890-abcdefghij",
++        "xapp-1234567890-abcdefghij",
++        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
++    ];
++    for token in tokens {
++        let mut result =
++            CallToolResult::success(vec![ContentBlock::text(format!("before {token} after"))]);
++        redact_secrets_with(&mut result, &[]);
++        let text = result.content[0].as_text().unwrap().text.clone();
++        assert!(!text.contains(token), "token leaked: {text}");
++        assert!(
++            text.contains(&"*".repeat(token.len())),
++            "wrong mask for {token}: {text}"
++        );
++    }
++}
++
++#[test]
++fn redacts_builtin_token_patterns_from_resource_text() {
++    let mut result = CallToolResult::success(vec![ContentBlock::Resource(
++        rmcp::model::EmbeddedResource::new(rmcp::model::ResourceContents::text(
++            "AKIAIOSFODNN7EXAMPLE",
++            "file:///tmp/aws.txt",
++        )),
++    )]);
++    redact_secrets_with(&mut result, &[]);
++    let ContentBlock::Resource(resource) = &result.content[0] else {
++        panic!("expected a resource block");
++    };
++    let rmcp::model::ResourceContents::TextResourceContents { text, .. } = &resource.resource
++    else {
++        panic!("expected text resource contents");
++    };
++    assert_eq!(text, &"*".repeat(20));
++}
++
++#[test]
++fn loads_and_applies_custom_redaction_patterns() {
++    let dir = tempfile::tempdir().unwrap();
++    let path = dir.path().join("redaction.yaml");
++    std::fs::write(&path, "patterns:\n  - 'secret-[0-9]{4}'\n  - '('\n").unwrap();
++
++    let patterns = load_custom_patterns(&path);
++    assert_eq!(patterns.len(), 1);
++
++    let mut text = String::from("value secret-1234 end");
++    apply_redaction_patterns(&mut text, &patterns);
++    assert_eq!(text, format!("value {} end", "*".repeat(11)));
++}
++
++#[test]
++fn missing_or_invalid_redaction_rules_are_ignored() {
++    let dir = tempfile::tempdir().unwrap();
++    assert!(load_custom_patterns(&dir.path().join("absent.yaml")).is_empty());
++
++    let path = dir.path().join("redaction.yaml");
++    std::fs::write(&path, "not: [valid").unwrap();
++    assert!(load_custom_patterns(&path).is_empty());
++}

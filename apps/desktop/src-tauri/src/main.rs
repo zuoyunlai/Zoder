@@ -9,12 +9,18 @@ mod engine_settings;
 mod fsutil;
 mod goose;
 mod hooks_info;
+mod local_control;
+mod logging;
 mod notify;
 mod pairing;
 mod platform;
 mod provider_models;
+mod query;
+mod redaction;
 mod secrets;
 mod session_db;
+mod sidecar_events;
+mod symbol_index;
 mod updater;
 mod workspace;
 mod workspace_watch;
@@ -32,7 +38,7 @@ pub fn data_root() -> Result<std::path::PathBuf, String> {
             Ok(()) => {}
             // An older build may still hold files in the legacy directory; keep using it.
             Err(error) if legacy.is_dir() => {
-                eprintln!(
+                crate::log_error!("app", 
                     "failed to migrate data directory {} -> {}: {error}; using the legacy directory",
                     legacy.display(),
                     root.display()
@@ -64,16 +70,21 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         .join("sessions.db");
     match session_db::ensure_readable(&sessions_db, &goose_bin, &home) {
         Ok(session_db::SessionDbOutcome::Repaired { backup }) => {
-            eprintln!("repaired sessions.db; backup at {}", backup.display());
+            crate::log_error!(
+                "app",
+                "repaired sessions.db; backup at {}",
+                backup.display()
+            );
         }
         Ok(session_db::SessionDbOutcome::Quarantined { backup }) => {
-            eprintln!(
+            crate::log_error!(
+                "app",
                 "sessions.db is unrecoverable; moved aside; backup at {}",
                 backup.display()
             );
         }
         Ok(session_db::SessionDbOutcome::Untouched) => {}
-        Err(error) => eprintln!("failed to check sessions.db: {error}"),
+        Err(error) => crate::log_error!("app", "failed to check sessions.db: {error}"),
     }
 
     let token = generate_token();
@@ -133,6 +144,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     let port = std::sync::Arc::new(std::sync::atomic::AtomicU16::new(port));
     let proxy = acp_proxy::AcpProxy::start(std::sync::Arc::clone(&port), token.clone())
         .map_err(|error| format!("无法启动 ACP 票据代理：{error}"))?;
+    let sidecar_log = goose::sidecar_log_path(&home);
 
     app.manage(GooseState {
         port,
@@ -164,6 +176,8 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         }
     });
 
+    crate::sidecar_events::watch_oauth(app.handle().clone(), sidecar_log);
+
     Ok(())
 }
 
@@ -177,7 +191,9 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(pairing::PairingState::new())
+        .manage(local_control::LocalControlState::default())
         .manage(workspace_watch::WatchState::default())
+        .manage(symbol_index::SymbolIndexState::default())
         .setup(|app| {
             if let Err(message) = initialize_backend(app) {
                 platform::show_error_dialog("Zoder 启动失败", &message);
@@ -209,6 +225,10 @@ fn main() {
             pairing::pairing_status,
             pairing::pairing_clients,
             pairing::revoke_pairing_client,
+            local_control::start_local_control,
+            local_control::stop_local_control,
+            local_control::local_control_status,
+            local_control::local_control_respond,
             hooks_info::list_hooks,
             workspace::validate_workspace,
             workspace::create_workspace,
@@ -231,6 +251,10 @@ fn main() {
             workspace::open_path,
             workspace_watch::watch_workspace,
             workspace_watch::unwatch_workspace,
+            symbol_index::index_workspace,
+            symbol_index::search_symbols,
+            symbol_index::file_outline,
+            symbol_index::update_workspace_file,
             notify::notify_turn_done,
             notify::set_window_title,
             updater::check_update,

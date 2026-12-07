@@ -58,6 +58,14 @@ describe("SessionList", () => {
     expect(screen.queryByLabelText("生成中")).not.toBeInTheDocument();
   });
 
+  it("labels the session row with its title and status", () => {
+    renderList({ attentionBySession: { s1: ["permission"] } });
+
+    expect(
+      screen.getByRole("button", { name: "Alpha，等待审批" }),
+    ).toBeInTheDocument();
+  });
+
   it("groups sessions by project and opens the clicked one", () => {
     const onOpen = vi.fn();
     renderList({ onOpen });

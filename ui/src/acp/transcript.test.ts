@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
-import { applyUpdate, interruptedMarker } from "./transcript";
+import { applyUpdate, interruptedMarker, transcriptText } from "./transcript";
 
 function notification(update: SessionUpdate): SessionNotification {
   return { sessionId: "s1", update };
@@ -64,7 +64,8 @@ describe("applyUpdate", () => {
 
     expect(items).toHaveLength(3);
     expect(items[0]).toMatchObject({ kind: "user", text: "读取文件" });
-    expect(items[1]).toMatchObject({ kind: "assistant", text: "你好世界" });
+    expect(items[1]).toMatchObject({ kind: "assistant" });
+    expect(transcriptText(items[1])).toBe("你好世界");
     expect(items[2]).toMatchObject({
       kind: "tool",
       toolCallId: "tool-1",
@@ -84,10 +85,10 @@ describe("applyUpdate", () => {
     );
     expect(items[0]).toMatchObject({
       kind: "assistant",
-      text: "hi",
       messageId: "m1",
       created: 123,
     });
+    expect(transcriptText(items[0])).toBe("hi");
   });
 
   it("keeps a single tool item when updates repeat", () => {
@@ -328,6 +329,31 @@ describe("applyUpdate", () => {
       kind: "user",
       text: "insert this",
       messageId: "steer-1",
+    });
+  });
+});
+
+describe("tool call metadata", () => {
+  it("captures the goose tool name from tool calls", () => {
+    const items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "tool_call",
+        toolCallId: "t1",
+        title: "shell · ls",
+        status: "pending",
+        _meta: {
+          goose: {
+            toolCall: { toolName: "developer__shell", extensionName: "developer" },
+          },
+        },
+      } as never),
+    );
+
+    expect(items[0]).toMatchObject({
+      kind: "tool",
+      toolName: "developer__shell",
+      extensionName: "developer",
     });
   });
 });

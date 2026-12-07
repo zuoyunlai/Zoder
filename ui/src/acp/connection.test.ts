@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connectAcp } from "./connection";
 
 type Frame = {
@@ -114,6 +114,7 @@ describe("connectAcp", () => {
     expect(frame.params.clientCapabilities).toEqual({
       fs: { readTextFile: false, writeTextFile: false },
       terminal: false,
+      elicitation: { form: {} },
       _meta: { goose: { customNotifications: true } },
     });
 
@@ -540,6 +541,139 @@ describe("connectAcp", () => {
 
     socket.respond(frame, { sessionId: "s1" });
     await expect(pending).resolves.toMatchObject({ sessionId: "s1" });
+  });
+
+  it("redacts secrets from exported sessions", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.exportSession?.("s1", "markdown");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe("_goose/unstable/session/export");
+    socket.respond(frame, {
+      data: "token ghp_1234567890abcdefghijklmnopqrstuvwxyz",
+    });
+
+    await expect(pending).resolves.toBe(`token ${"*".repeat(40)}`);
+  });
+
+  it("lists tools and sets tool permissions", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.listTools?.("s1");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const listFrame = socket.lastFrame();
+
+    expect(listFrame.method).toBe("_goose/unstable/tools/list");
+    expect(listFrame.params).toEqual({ sessionId: "s1" });
+    socket.respond(listFrame, {
+      tools: [
+        {
+          name: "shell",
+          description: "Run a command",
+          parameters: ["command"],
+          permission: "ask_before",
+          inputSchema: {},
+        },
+      ],
+    });
+    await expect(pending).resolves.toEqual([
+      expect.objectContaining({ name: "shell", permission: "ask_before" }),
+    ]);
+
+    const setting = connection.setToolPermissions?.([
+      { toolName: "shell", permission: "never_allow" },
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const setFrame = socket.lastFrame();
+
+    expect(setFrame.method).toBe("_goose/unstable/tools/permissions/set");
+    expect(setFrame.params).toEqual({
+      toolPermissions: [{ toolName: "shell", permission: "never_allow" }],
+    });
+    socket.respond(setFrame, {});
+    await setting;
+  });
+
+  it("fetches the context report", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.getContextReport?.("s1");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe("_goose/unstable/context/report");
+    expect(frame.params).toEqual({ sessionId: "s1" });
+    socket.respond(frame, {
+      model: { modelName: "deepseek-flash", contextLimit: 131072 },
+      totalTokens: 1200,
+      segments: [
+        { category: "system_prompt", label: "System prompt", tokenCount: 1000 },
+      ],
+      providerManagesContext: false,
+      autoCompactionPending: true,
+    });
+
+    await expect(pending).resolves.toMatchObject({
+      totalTokens: 1200,
+      autoCompactionPending: true,
+    });
+  });
+
+  it("answers elicitation requests through the registered handler", async () => {
+    const { connection, socket } = await connect();
+    const handler = vi.fn().mockResolvedValue({
+      action: "accept",
+      content: { name: "ok" },
+    });
+    connection.onElicitationRequest?.(handler);
+
+    socket.request(77, "elicitation/create", {
+      mode: "form",
+      sessionId: "s1",
+      message: "Pick a name",
+      requestedSchema: {
+        type: "object",
+        properties: { name: { type: "string" } },
+        required: ["name"],
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const response = socket.lastFrame();
+
+    expect(handler).toHaveBeenCalledWith(
+      expect.objectContaining({ message: "Pick a name" }),
+    );
+    expect(response.id).toBe(77);
+    expect(response.result).toEqual({ action: "accept", content: { name: "ok" } });
+  });
+
+  it("cancels elicitation requests when no handler is registered", async () => {
+    const { socket } = await connect();
+
+    socket.request(78, "elicitation/create", {
+      mode: "form",
+      sessionId: "s1",
+      message: "Pick a name",
+      requestedSchema: { type: "object", properties: {} },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const response = socket.lastFrame();
+
+    expect(response.id).toBe(78);
+    expect(response.result).toEqual({ action: "cancel" });
+  });
+
+  it("returns no tools when the agent omits them", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.listTools?.("s1");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+    socket.respond(frame, {});
+
+    await expect(pending).resolves.toEqual([]);
   });
 
   it("forks a session at a message id", async () => {

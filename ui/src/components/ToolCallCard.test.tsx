@@ -1,4 +1,4 @@
-﻿import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ToolCallCard } from "./ToolCallCard";
 
@@ -89,5 +89,19 @@ describe("ToolCallCard", () => {
       screen.queryByRole("button", { name: "切换到审批模式" }),
     ).not.toBeInTheDocument();
   });
-});
 
+  it("offers to always allow the tool", () => {
+    const onAlwaysAllow = vi.fn();
+    render(
+      <ToolCallCard
+        title="shell · ls"
+        status="pending"
+        onAlwaysAllow={onAlwaysAllow}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "始终允许此工具" }));
+
+    expect(onAlwaysAllow).toHaveBeenCalledTimes(1);
+  });
+});

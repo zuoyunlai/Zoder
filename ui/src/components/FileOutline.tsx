@@ -1,0 +1,172 @@
+import { useEffect, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
+import { useT } from "../i18n";
+import { fileOutline, symbolKindLabel, type WorkspaceSymbol } from "../symbols";
+
+export interface FileOutlineProps {
+  workspace: string;
+  path: string;
+  onSelect: (line: number) => void;
+}
+
+export function FileOutline({
+  workspace,
+  path,
+  onSelect,
+}: FileOutlineProps) {
+  const t = useT();
+  const [symbols, setSymbols] = useState<WorkspaceSymbol[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [open, setOpen] = useState(true);
+  const [reloadToken, setReloadToken] = useState(0);
+  const [filter, setFilter] = useState("");
+
+  useEffect(() => {
+    setOpen(true);
+    setFilter("");
+  }, [workspace, path]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setSymbols(null);
+    setFailed(false);
+    void fileOutline(workspace, path)
+      .then((found) => {
+        if (!cancelled) setSymbols(found);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspace, path, reloadToken]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    let timer: number | undefined;
+    const target = path.replace(/\\/g, "/");
+    void (async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      if (disposed) return;
+      unlisten = await listen<string[]>("workspace-changed", (event) => {
+        const paths = Array.isArray(event.payload) ? event.payload : [];
+        if (!paths.some((entry) => entry.replace(/\\/g, "/") === target)) {
+          return;
+        }
+        if (timer) window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          timer = undefined;
+          setReloadToken((value) => value + 1);
+        }, 300);
+      });
+    })();
+    return () => {
+      disposed = true;
+      unlisten?.();
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [path]);
+
+  if (failed || (symbols !== null && symbols.length === 0)) return null;
+
+  const needle = filter.trim().toLowerCase();
+  const visible = symbols
+    ? needle
+      ? symbols.filter((symbol) => {
+          const label = t(symbolKindLabel(symbol.kind)).toLowerCase();
+          return (
+            symbol.name.toLowerCase().includes(needle) ||
+            symbol.kind.toLowerCase().includes(needle) ||
+            label.includes(needle)
+          );
+        })
+      : symbols
+    : [];
+
+  return (
+    <div className="border-b border-border">
+      <div className="flex items-center justify-between border-b border-border pr-2">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+          className="flex flex-1 items-center gap-1.5 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground"
+        >
+          {open ? (
+            <ChevronDown className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5" />
+          )}
+          <span className="font-medium">{t("大纲")}</span>
+          {symbols ? (
+            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-foreground">
+              {symbols.length}
+            </span>
+          ) : null}
+        </button>
+        <button
+          type="button"
+          aria-label={t("刷新大纲")}
+          title={t("刷新大纲")}
+          onClick={() => setReloadToken((value) => value + 1)}
+          className="rounded p-1 text-muted-foreground hover:text-foreground"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      {open ? (
+        <div>
+          {symbols && symbols.length > 0 ? (
+            <div className="px-3 pt-1">
+              <input
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+                placeholder={t("筛选符号")}
+                aria-label={t("筛选符号")}
+                className="w-full rounded-md border border-input bg-background px-2 py-0.5 text-xs"
+              />
+            </div>
+          ) : null}
+          <div className="max-h-48 overflow-auto">
+            {symbols === null ? (
+              <p className="px-3 py-1 text-[11px] text-muted-foreground">
+                {t("加载中…")}
+              </p>
+            ) : visible.length === 0 ? (
+              <p className="px-3 py-1 text-[11px] text-muted-foreground">
+                {t("没有匹配的符号")}
+              </p>
+            ) : (
+              <ul className="pb-1">
+                {visible.map((symbol, index) => (
+                  <li key={`${symbol.kind}-${symbol.name}-${symbol.line}-${index}`}>
+                    <button
+                      type="button"
+                      onClick={() => onSelect(symbol.line)}
+                      title={symbol.signature}
+                      className="flex w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-muted"
+                    >
+                      <span className="w-8 shrink-0 text-right font-mono text-[10px] text-muted-foreground">
+                        {symbol.line}
+                      </span>
+                      <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
+                        {t(symbolKindLabel(symbol.kind))}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">
+                        {symbol.name}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

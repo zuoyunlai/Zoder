@@ -1,0 +1,139 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { ElicitationDialog } from "./ElicitationDialog";
+
+const request = {
+  mode: "form",
+  sessionId: "s1",
+  message: "请填写发布信息",
+  requestedSchema: {
+    type: "object",
+    title: "发布会",
+    properties: {
+      name: { type: "string", title: "名称" },
+      channel: {
+        type: "string",
+        title: "渠道",
+        oneOf: [
+          { const: "stable", title: "稳定版" },
+          { const: "beta", title: "测试版" },
+        ],
+      },
+      urgent: { type: "boolean", title: "紧急" },
+      tags: {
+        type: "array",
+        title: "标签",
+        items: { type: "string", enum: ["a", "b"] },
+      },
+      when: { type: "number", title: "时间" },
+    },
+    required: ["name"],
+  },
+} as never;
+
+const onSubmit = vi.fn();
+const onDecline = vi.fn();
+const onCancel = vi.fn();
+
+afterEach(() => {
+  cleanup();
+  onSubmit.mockClear();
+  onDecline.mockClear();
+  onCancel.mockClear();
+});
+
+describe("ElicitationDialog", () => {
+  it("renders the form and submits the collected values", () => {
+    render(
+      <ElicitationDialog
+        request={request}
+        onSubmit={onSubmit}
+        onDecline={onDecline}
+        onCancel={onCancel}
+      />,
+    );
+
+    expect(screen.getByText("请填写发布信息")).toBeInTheDocument();
+    const submit = screen.getByRole("button", { name: "提交" });
+    expect(submit).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("名称"), {
+      target: { value: "发布" },
+    });
+    fireEvent.change(screen.getByLabelText("渠道"), {
+      target: { value: "beta" },
+    });
+    fireEvent.click(screen.getByLabelText("紧急"));
+    fireEvent.click(screen.getByLabelText("b"));
+    fireEvent.change(screen.getByLabelText("时间"), {
+      target: { value: "5" },
+    });
+
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+
+    expect(onSubmit).toHaveBeenCalledWith({
+      name: "发布",
+      channel: "beta",
+      urgent: true,
+      tags: ["b"],
+      when: 5,
+    });
+  });
+
+  it("declines and cancels", () => {
+    render(
+      <ElicitationDialog
+        request={request}
+        onSubmit={onSubmit}
+        onDecline={onDecline}
+        onCancel={onCancel}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "拒绝" }));
+    expect(onDecline).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("warns about unsupported field types without crashing", () => {
+    const unsupported = {
+      mode: "form",
+      sessionId: "s1",
+      message: "文件",
+      requestedSchema: {
+        type: "object",
+        properties: { path: { type: "file", title: "文件" } },
+      },
+    } as never;
+
+    render(
+      <ElicitationDialog
+        request={unsupported}
+        onSubmit={onSubmit}
+        onDecline={onDecline}
+        onCancel={onCancel}
+      />,
+    );
+
+    expect(screen.getByText("不支持的表单类型：file")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "提交" })).toBeDisabled();
+  });
+
+  it("explains url-mode elicitations", () => {
+    render(
+      <ElicitationDialog
+        request={{ mode: "url", sessionId: "s1", message: "打开链接" } as never}
+        onSubmit={onSubmit}
+        onDecline={onDecline}
+        onCancel={onCancel}
+      />,
+    );
+
+    expect(
+      screen.getByText("该表单需要在浏览器中完成，当前版本暂不支持"),
+    ).toBeInTheDocument();
+  });
+});

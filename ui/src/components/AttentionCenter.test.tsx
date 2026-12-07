@@ -1,5 +1,12 @@
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import type { AttentionItem } from "../state/attention";
 import { AttentionCenter } from "./AttentionCenter";
 
@@ -18,6 +25,22 @@ function item(overrides: Partial<AttentionItem> = {}): AttentionItem {
 
 describe("AttentionCenter", () => {
   afterEach(cleanup);
+
+  it("announces the unread count on the bell", () => {
+    render(
+      <AttentionCenter
+        items={[item({ id: "d1" })]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "通知（1 条未读）" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("1 条未读")).toBeInTheDocument();
+  });
 
   it("shows the unread badge and opens the inbox", () => {
     const items = [
@@ -38,13 +61,171 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: "通知" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /通知/ })).toBeInTheDocument();
     expect(screen.getByText("1")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
 
     expect(screen.getByText("写文件")).toBeInTheDocument();
     expect(screen.getByText("会话已完成")).toBeInTheDocument();
+  });
+
+  it("groups items by session and shows relative time", () => {
+    const now = Date.now();
+    render(
+      <AttentionCenter
+        items={[
+          item({
+            id: "a1",
+            sessionId: "s1",
+            summary: "会话一",
+            title: "A",
+            createdAt: now,
+          }),
+          item({
+            id: "b1",
+            sessionId: "s2",
+            summary: "会话二",
+            title: "B",
+            createdAt: now - 3_600_000,
+          }),
+        ]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
+
+    expect(screen.getByText("会话一")).toBeInTheDocument();
+    expect(screen.getByText("会话二")).toBeInTheDocument();
+    expect(screen.getByText(/刚刚/)).toBeInTheDocument();
+    expect(screen.getByText(/1 小时前/)).toBeInTheDocument();
+  });
+
+  it("focuses the first item and supports arrow-key navigation", () => {
+    render(
+      <AttentionCenter
+        items={[
+          item({ id: "a", title: "A", createdAt: 2 }),
+          item({ id: "b", title: "B", createdAt: 1 }),
+        ]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    const bell = screen.getByRole("button", { name: /通知/ });
+    fireEvent.click(bell);
+
+    const first = screen.getByText("A").closest("button") as HTMLElement;
+    const second = screen.getByText("B").closest("button") as HTMLElement;
+    expect(first).toHaveFocus();
+
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "ArrowDown" });
+    expect(second).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "ArrowUp" });
+    expect(first).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "End" });
+    expect(second).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Home" });
+    expect(first).toHaveFocus();
+
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(bell).toHaveFocus();
+  });
+
+  it("does not steal focus when closing on an outside click", () => {
+    render(
+      <>
+        <button type="button" data-testid="outside">
+          outside
+        </button>
+        <AttentionCenter
+          items={[item({ id: "d1" })]}
+          onActivate={() => {}}
+          onMarkAllRead={() => {}}
+          onDismiss={() => {}}
+        />
+      </>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
+    const outside = screen.getByTestId("outside");
+    outside.focus();
+    fireEvent.mouseDown(outside);
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(outside).toHaveFocus();
+  });
+
+  it("refreshes relative times while the inbox is open", () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    render(
+      <AttentionCenter
+        items={[item({ id: "d1", createdAt: now })]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
+    expect(screen.getByText(/刚刚/)).toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+
+    expect(screen.getByText(/1 分钟前/)).toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it("shows the unread count per session group", () => {
+    render(
+      <AttentionCenter
+        items={[
+          item({ id: "a", sessionId: "s1", summary: "会话一", createdAt: 2 }),
+          item({ id: "b", sessionId: "s1", summary: "会话一", createdAt: 1 }),
+        ]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
+
+    expect(
+      screen.getByRole("group", { name: "会话一，2 条未读" }),
+    ).toBeInTheDocument();
+  });
+
+  it("filters to unread items", () => {
+    render(
+      <AttentionCenter
+        items={[
+          item({ id: "u1", title: "Unread", read: false }),
+          item({ id: "r1", title: "Read", read: true }),
+        ]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
+    expect(screen.getByText("Unread")).toBeInTheDocument();
+    expect(screen.getByText("Read")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "只看未读" }));
+    expect(screen.getByText("Unread")).toBeInTheDocument();
+    expect(screen.queryByText("Read")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "只看未读" }));
+    expect(screen.getByText("Read")).toBeInTheDocument();
   });
 
   it("activates an item and closes the panel", () => {
@@ -58,11 +239,45 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    const bell = screen.getByRole("button", { name: /通知/ });
+    fireEvent.click(bell);
     fireEvent.click(screen.getByText("写文件"));
 
     expect(onActivate).toHaveBeenCalledWith("p1");
     expect(screen.queryByText("写文件")).not.toBeInTheDocument();
+    expect(bell).toHaveFocus();
+  });
+
+  it("moves focus to the next item after dismissing", () => {
+    function DismissHarness() {
+      const [items, setItems] = useState([
+        item({ id: "a", title: "A", createdAt: 2 }),
+        item({ id: "b", title: "B", createdAt: 1 }),
+      ]);
+      return (
+        <AttentionCenter
+          items={items}
+          onActivate={() => {}}
+          onMarkAllRead={() => {}}
+          onDismiss={(id) =>
+            setItems((previous) =>
+              previous.filter((entry) => entry.id !== id),
+            )
+          }
+        />
+      );
+    }
+
+    render(<DismissHarness />);
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "忽略通知" })[0],
+    );
+
+    expect(
+      screen.getByText("B").closest("button"),
+    ).toHaveFocus();
   });
 
   it("marks all items read", () => {
@@ -76,7 +291,7 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
     fireEvent.click(screen.getByRole("button", { name: "全部已读" }));
 
     expect(onMarkAllRead).toHaveBeenCalled();
@@ -92,9 +307,42 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
 
     expect(screen.getByRole("button", { name: "全部已读" })).toBeDisabled();
+  });
+
+  it("clears read items", () => {
+    const onClearRead = vi.fn();
+    render(
+      <AttentionCenter
+        items={[item({ id: "d1", read: true }), item({ id: "d2" })]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+        onClearRead={onClearRead}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
+    fireEvent.click(screen.getByRole("button", { name: "清除已读" }));
+
+    expect(onClearRead).toHaveBeenCalled();
+  });
+
+  it("disables clear read when nothing is read", () => {
+    render(
+      <AttentionCenter
+        items={[item({ id: "d1" })]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
+
+    expect(screen.getByRole("button", { name: "清除已读" })).toBeDisabled();
   });
 
   it("dismisses an item without activating it", () => {
@@ -109,7 +357,7 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
     fireEvent.click(screen.getByRole("button", { name: "忽略通知" }));
 
     expect(onDismiss).toHaveBeenCalledWith("d1");
@@ -126,7 +374,7 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
 
     expect(
       screen.queryByRole("button", { name: "忽略通知" }),
@@ -143,7 +391,7 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
 
     expect(screen.getByText("会话已完成")).toBeInTheDocument();
   });
@@ -160,7 +408,7 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
 
     expect(screen.getByText("工具调用")).toBeInTheDocument();
   });
@@ -175,7 +423,7 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
 
     expect(screen.getByText("暂无通知")).toBeInTheDocument();
   });
@@ -190,7 +438,7 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "通知" }));
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
     expect(screen.getByText("会话已完成")).toBeInTheDocument();
 
     fireEvent.keyDown(document, { key: "Escape" });

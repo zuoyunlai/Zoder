@@ -118,7 +118,7 @@ fn keep_walk_entry(entry: &WalkEntry) -> bool {
     }
 }
 
-fn workspace_walker(root: &Path) -> WalkBuilder {
+pub(crate) fn workspace_walker(root: &Path) -> WalkBuilder {
     let mut builder = WalkBuilder::new(root);
     builder
         .hidden(false)

@@ -1,7 +1,7 @@
 # Warp 反哺 Zoder：可执行借鉴报告
 
 - 日期：2026-12-07
-- 核实基线：Zoder `main` @ `11532f7`（含工作区未提交改动）
+- 核实基线：Zoder `feat/attention-queue` @ `a097585`（已包含 P0/P1 接线实现）
 - 对照对象：`warpdotdev/warp` `master`（AGPL-3.0，客户端源码已开放）
 - 后端基线：goose `v1.62.0`（Zoder 通过 `patches/goose/*.patch` 定制）
 - 结论性质：设计借鉴与实施建议，不包含任何 Warp 代码复制
@@ -25,6 +25,22 @@ Warp 和 Zoder 的技术栈、产品形态差异很大，**Warp 的 Rust/GPU/终
 
 - **接线类**（低风险、高回报）：goose 已有 API，Zoder 只补客户端。
 - **自建类**（中高风险）：需要新增 Tauri/Rust 模块或 goose patch。
+
+### 0.1 实施状态（2026-12-07）
+
+| 项 | 状态 | 说明 |
+| --- | --- | --- |
+| P0-1 注意力队列 | 完成 | 跨会话审批保留、通知中心、键盘导航、完成/错误通知 |
+| P0-2 密钥脱敏 | 完成 | 工具输出、日志、导出、通知、用户自定义规则；100 KB 性能基准待补 |
+| P0-3 命令面板 | 完成 | Ctrl/Cmd+K、搜索、设置分区跳转、最近使用 |
+| P0-4 上下文 chips | 部分 | 文件/目录引用、附件 chip、token 估算、点击打开；`@agent` 与选区 chip 待补 |
+| P0-5 上下文报告 | 完成 | 分段 token、自动压缩提示、provider 托管说明 |
+| P1-1 结构化提问 | 完成 | ElicitationDialog 表单与回传 |
+| P1-2 工具权限矩阵 | 完成 | 按工具 always/ask/never 设置 |
+| P1-3 符号索引 | 部分 | `@` 符号搜索与文件大纲；大仓库索引待补 |
+| P1-4 MCP 认证可见性 | 完成 | 连接测试、OAuth 提示 |
+| P1-5 本地控制协议 | 未开始 | 需要新增 loopback JSON-RPC 与 CLI |
+| P2 自动更新/预览/远程 | 未开始 | 依赖签名与发布流程 |
 
 ---
 
@@ -94,7 +110,7 @@ P0 的共同特征：**已有底层能力或已有明确代码位置，改动集
 
 ### P0-1 跨会话注意力队列与通知中心
 
-> 实现状态（2026-12-07）：已完成于分支 `feat/attention-queue`（提交 `4b8b51c`），实施记录见 `docs/superpowers/plans/2026-12-07-attention-queue.md`。后续修订：通知标题与审批标题本地化、跨工作区跳转、切换工作区保留完成/出错通知、刷新后不恢复待审批条目、注意力历史最多保留 100 条非权限记录、通知中心按会话分组并显示相对时间、打开会话清除该会话的完成/出错提醒；前端单测 520、e2e 13、Rust 单测 114 通过。
+> 实现状态（2026-12-07）：已完成于分支 `feat/attention-queue`（提交 `4b8b51c`），实施记录见 `docs/superpowers/plans/2026-12-07-attention-queue.md`。后续修订：通知标题与审批标题本地化、跨工作区跳转、切换工作区保留完成/出错通知、刷新后不恢复待审批条目、完成通知刷新后保留、注意力历史最多保留 100 条非权限记录、通知中心按会话分组并显示相对时间、分组头显示未读数、只看未读过滤、打开会话清除该会话的完成/出错提醒、通知中心支持清除已读、铃铛播报未读数量、收件箱键盘导航、激活条目后焦点返回铃铛、忽略条目后焦点移动到下一条、会话行状态无障碍标签、相对时间自动刷新、后台完成/出错/运行结束取消待审批 e2e；前端单测 569、e2e 17、Rust 单测 114 通过。
 
 **优先级**：最高
 **预计工时**：4-6 人日
@@ -633,6 +649,8 @@ setToolPermissions: (entries: { toolName: string; permission: string }[]) =>
 
 ### P1-3 代码库符号索引与大目录上下文
 
+> 实现状态（2026-12-07）：后端符号索引已完成，覆盖 Rust / TypeScript / TSX / JavaScript / Python / Go，提供 `index_workspace`、`search_symbols`、`file_outline`、`update_workspace_file` 四个 Tauri 命令；索引缓存到应用数据目录，遵循 `.gitignore`/`.ignore`，工作区文件变化时单文件增量更新（批量变更触发重建）。`@` 菜单已接入符号搜索，选中后插入 `@文件:行号` 并附带文件内容；搜索结果按精确名、前缀、包含、仅文件匹配排序。右侧面板支持文件 / 内容 / 符号三种搜索模式，符号结果按索引排序并可跳转到对应行。右侧大纲面板已接入，显示符号、行号与本地化类型，点击可跳转到对应行；符号签名作为悬停提示；大纲支持按名称/类型筛选，并在文件变化时自动刷新，也可手动刷新。状态栏在构建索引时显示“符号索引中…”，避免大仓库首次索引被误认为卡死。Rust 单测 142、前端单测 607、e2e 19 通过。
+
 **优先级**：中高
 **预计工时**：8-12 人日
 **依赖**：P0-4（chip UI）、现有 `workspace_watch`
@@ -723,6 +741,8 @@ goose 1.62 已实现 MCP OAuth：`crates/goose/src/oauth/mod.rs` 会启动本地
 
 ### P1-5 本地控制协议（CLI/自动化）
 
+> 实现状态（2026-12-07）：已实现本地 JSON-RPC 服务，默认关闭，在“设置 → 配对 → 启动本地控制”开启。服务只绑定 `127.0.0.1` 随机端口，要求 `Authorization: Bearer <token>`，拒绝带 `Origin` 的浏览器请求；发现文件 `%LOCALAPPDATA%\Zoder\local-control.json` 只含 port、instanceId、version，token 单独保存在 `local-control.token`。支持 `app.version`、`session.list`、`session.open`、`prompt.send`、`permission.answer`、`schedule.run`；UI 通过 `local-control-request` 事件处理并回传结果，超时 30 秒。`scripts/zoderctl.ps1` 提供 CLI。Rust 单测 156、前端单测 620、e2e 22 通过；桌面端真机联调尚未执行。
+
 **优先级**：中
 **预计工时**：5-8 人日
 **依赖**：P0-1（权限回答 API）
@@ -759,8 +779,8 @@ Warp 的 `local_control` 是一套本地 JSON-RPC：action catalog、窗口/标�
 
 - [ ] `zoderctl session list` 返回会话。
 - [ ] `zoderctl prompt send --session <id> "..."` 能发送。
-- [ ] 未授权请求 401；非 loopback 拒绝。
-- [ ] Token 不出现在日志/发现文件中（发现文件只存端口与实例 id）。
+- [x] 未授权请求 401；非 loopback 拒绝。
+- [x] Token 不出现在日志/发现文件中（发现文件只存端口与实例 id）。
 
 ---
 

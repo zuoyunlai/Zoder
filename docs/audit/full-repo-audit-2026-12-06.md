@@ -254,7 +254,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 ### 设计残余
 
 - **Provider 密钥注入面（P1-2 剩余）**：所有已配置 provider 的 Key 仍在启动时一次性注入 sidecar；工具子进程已有 `ZODER_SECRET_ENV_NAMES` 清洗，但 sidecar 进程本身能看到全部 Key。彻底收窄需要 sidecar 侧按需取 Key。
-- **转录数据模型**：已实现稳定前缀增量渲染与单次数组复制，但 `TranscriptItem.text` 仍是整串字符串，不是 chunks；当前渲染侧收益已覆盖主要开销。
+- **转录数据模型**：assistant/thought 以 `chunks: string[]` 累积流式增量，渲染时由 `transcriptText` 一次性 join；稳定前缀增量渲染与 memo 已就位，剩余开销主要是 items 数组的不可变复制。
 
 ### 外部/产品决策
 

@@ -13,65 +13,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ui:
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-
-      - name: Install dependencies
-        shell: pwsh
-        working-directory: ui
-        run: npm ci
-
-      - name: Typecheck
-        shell: pwsh
-        working-directory: ui
-        run: npx tsc -b
-
-      - name: Unit tests
-        shell: pwsh
-        working-directory: ui
-        run: npx vitest run
-
-  ui-e2e:
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-
-      - name: Install dependencies
-        shell: pwsh
-        working-directory: ui
-        run: npm ci
-
-      - name: Build frontend
-        shell: pwsh
-        working-directory: ui
-        run: npx vite build
-
-      - name: End-to-end tests
-        shell: pwsh
-        working-directory: ui
-        run: npx playwright test
-
-  rust:
+  presubmit:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -81,16 +33,19 @@ jobs:
         with:
           workspaces: 'apps/desktop/src-tauri -> target'
 
-      - name: Version consistency
+      - name: Install dependencies
         shell: pwsh
-        run: ./scripts/check-versions.ps1
+        working-directory: ui
+        run: npm ci
 
-      - name: Clippy
+      # The Tauri build script only needs the external binary to exist; this
+      # job never bundles, and the real sidecar is built in release.yml.
+      - name: Stub the sidecar binary
         shell: pwsh
-        working-directory: apps/desktop/src-tauri
-        run: cargo clippy --all-targets -- -D warnings
+        run: |
+          New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries | Out-Null
+          New-Item -ItemType File -Force apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe | Out-Null
 
-      - name: Tests
+      - name: Presubmit
         shell: pwsh
-        working-directory: apps/desktop/src-tauri
-        run: cargo test
+        run: ./scripts/presubmit.ps1 -SkipPatchCompat

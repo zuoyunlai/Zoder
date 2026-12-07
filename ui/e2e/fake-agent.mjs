@@ -120,6 +120,49 @@ wss.on("connection", (socket, request) => {
       method: "session/update",
       params: { sessionId, update },
     });
+  const notifyTo = (targetSessionId, update) =>
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: { sessionId: targetSessionId, update },
+    });
+  const requestElicitation = () =>
+    new Promise((resolve) => {
+      const id = serverRequestId++;
+      pendingResponses.set(id, resolve);
+      send({
+        jsonrpc: "2.0",
+        id,
+        method: "elicitation/create",
+        params: {
+          mode: "form",
+          sessionId,
+          message: "请选择发布渠道",
+          requestedSchema: {
+            type: "object",
+            title: "发布信息",
+            properties: {
+              channel: {
+                type: "string",
+                title: "渠道",
+                oneOf: [
+                  { const: "stable", title: "稳定版" },
+                  { const: "beta", title: "测试版" },
+                ],
+              },
+              urgent: { type: "boolean", title: "紧急" },
+              tags: {
+                type: "array",
+                title: "标签",
+                items: { type: "string", enum: ["a", "b"] },
+              },
+            },
+            required: ["channel"],
+          },
+        },
+      });
+    });
+
   const requestPermission = (targetSessionId = sessionId) =>
     new Promise((resolve) => {
       const id = serverRequestId++;
@@ -247,6 +290,75 @@ wss.on("connection", (socket, request) => {
 
       case "session/prompt": {
         const text = message.params.prompt?.[0]?.text ?? "";
+        if (text === "background-done") {
+          const targetSessionId = sessionId;
+          const conversation = conversations.get(targetSessionId);
+          if (conversation) conversation.title = text.slice(0, 30);
+          notifyTo(targetSessionId, {
+            sessionUpdate: "session_info_update",
+            _meta: { goose: { activeRunId: "run-background" } },
+          });
+          setTimeout(() => {
+            try {
+              notifyTo(targetSessionId, {
+                sessionUpdate: "session_info_update",
+                _meta: { goose: { activeRunId: null } },
+              });
+              respond(message.id, {
+                stopReason: "end_turn",
+                _meta: { goose: { promptMessageId: `bg-${targetSessionId}` } },
+              });
+            } catch {
+              // The page may have closed before the run finished.
+            }
+          }, 2000);
+          break;
+        }
+        if (text === "background-error") {
+          const targetSessionId = sessionId;
+          notifyTo(targetSessionId, {
+            sessionUpdate: "session_info_update",
+            _meta: { goose: { activeRunId: "run-background-error" } },
+          });
+          setTimeout(() => {
+            try {
+              notifyTo(targetSessionId, {
+                sessionUpdate: "session_info_update",
+                _meta: { goose: { activeRunId: null } },
+              });
+              send({
+                jsonrpc: "2.0",
+                id: message.id,
+                error: { code: -32000, message: "provider failed" },
+              });
+            } catch {
+              // The page may have closed before the run finished.
+            }
+          }, 2000);
+          break;
+        }
+        if (text === "background-cancel") {
+          const targetSessionId = sessionId;
+          notifyTo(targetSessionId, {
+            sessionUpdate: "session_info_update",
+            _meta: { goose: { activeRunId: "run-background-cancel" } },
+          });
+          setTimeout(() => {
+            void requestPermission(targetSessionId);
+          }, 1000);
+          setTimeout(() => {
+            try {
+              notifyTo(targetSessionId, {
+                sessionUpdate: "session_info_update",
+                _meta: { goose: { activeRunId: null } },
+              });
+              respond(message.id, { stopReason: "end_turn" });
+            } catch {
+              // The page may have closed before the run finished.
+            }
+          }, 4000);
+          break;
+        }
         if (text.includes("background")) {
           await requestPermission("fake-session-1");
         }
@@ -280,6 +392,11 @@ wss.on("connection", (socket, request) => {
           _meta: replyMeta,
         });
         notify({
+          sessionUpdate: "usage_update",
+          used: 3816,
+          size: 131072,
+        });
+        notify({
           sessionUpdate: "tool_call",
           toolCallId: "tool-1",
           title: "shell",
@@ -302,6 +419,18 @@ wss.on("connection", (socket, request) => {
 
         if (text.includes("danger")) {
           await requestPermission();
+        }
+
+        if (text.includes("ask")) {
+          const answer = await requestElicitation();
+          notify({
+            sessionUpdate: "agent_message_chunk",
+            content: {
+              type: "text",
+              text: `收到 ${answer?.action} ${JSON.stringify(answer?.content ?? {})}`,
+            },
+            _meta: replyMeta,
+          });
         }
 
         notify({
@@ -337,6 +466,57 @@ wss.on("connection", (socket, request) => {
         respond(message.id, {});
         break;
       }
+
+      case "_goose/unstable/tools/list":
+        respond(message.id, {
+          tools: [
+            {
+              name: "developer__shell",
+              description: "Run a command",
+              parameters: ["command"],
+              permission: "ask_before",
+              inputSchema: {},
+            },
+            {
+              name: "developer__tree",
+              description: "List files",
+              parameters: [],
+              permission: "always_allow",
+              inputSchema: {},
+            },
+          ],
+        });
+        break;
+
+      case "_goose/unstable/tools/permissions/set":
+        respond(message.id, {});
+        break;
+
+      case "_goose/unstable/context/report":
+        respond(message.id, {
+          model: {
+            provider: "zoder-deepseek",
+            modelName: "fake-1",
+            contextLimit: 128000,
+          },
+          totalTokens: 1200,
+          segments: [
+            {
+              category: "system_prompt",
+              label: "System prompt",
+              tokenCount: 1000,
+            },
+            {
+              category: "messages",
+              label: "Messages",
+              tokenCount: 200,
+              parts: [{ label: "#1", tokenCount: 200 }],
+            },
+          ],
+          providerManagesContext: false,
+          autoCompactionPending: true,
+        });
+        break;
 
       case "_goose/unstable/session/steer": {
         const steerText = message.params.prompt?.[0]?.text ?? "";

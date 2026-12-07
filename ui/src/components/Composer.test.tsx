@@ -10,7 +10,7 @@ import {
 import { useState } from "react";
 import { setLanguage } from "../i18n";
 import type { PromptAttachment } from "../attachments";
-import { Composer } from "./Composer";
+import { Composer, type MentionEntry } from "./Composer";
 
 function Harness({
   onSend,
@@ -142,10 +142,16 @@ function HistoryHarness() {
 
 function MentionHarness({
   searchMentions,
+  attachMention,
+  onSend,
+  onOpenAttachment,
 }: {
-  searchMentions: (
-    query: string,
-  ) => Promise<Array<{ name: string; path: string; isDir: boolean }>>;
+  searchMentions: (query: string) => Promise<MentionEntry[]>;
+  attachMention?: (
+    entry: MentionEntry,
+  ) => Promise<PromptAttachment | null>;
+  onSend?: (text: string, attachments: PromptAttachment[]) => void;
+  onOpenAttachment?: (attachment: PromptAttachment) => void;
 }) {
   const [value, setValue] = useState("");
   return (
@@ -153,9 +159,11 @@ function MentionHarness({
       streaming={false}
       value={value}
       onChange={setValue}
-      onSend={() => {}}
+      onSend={onSend ?? (() => {})}
       onCancel={() => {}}
       searchMentions={searchMentions}
+      attachMention={attachMention}
+      onOpenAttachment={onOpenAttachment}
     />
   );
 }
@@ -474,6 +482,170 @@ describe("Composer", () => {
     fireEvent.mouseDown(item);
 
     await waitFor(() => expect(composer).toHaveValue("@src/Button.tsx "));
+  });
+
+  it("attaches workspace file content chosen from the @ menu", async () => {
+    const searchMentions = vi.fn(async () => [
+      { name: "Button.tsx", path: "src/Button.tsx", isDir: false },
+    ]);
+    const attachMention = vi.fn(async () => ({
+      id: "att-1",
+      name: "src/Button.tsx",
+      mimeType: "text/plain",
+      kind: "text" as const,
+      size: 4,
+      text: "body",
+    }));
+    const onSend = vi.fn();
+    render(
+      <MentionHarness
+        searchMentions={searchMentions}
+        attachMention={attachMention}
+        onSend={onSend}
+      />,
+    );
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@but" } });
+    fireEvent.mouseDown(await screen.findByText("Button.tsx"));
+
+    await waitFor(() => expect(composer).toHaveValue("@src/Button.tsx "));
+    await waitFor(() =>
+      expect(screen.getByText("src/Button.tsx")).toBeInTheDocument(),
+    );
+
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() =>
+      expect(onSend).toHaveBeenCalledWith("@src/Button.tsx", [
+        expect.objectContaining({ name: "src/Button.tsx" }),
+      ]),
+    );
+  });
+
+  it("inserts a symbol mention with its file and line", async () => {
+    const attachMention = vi.fn(async () => null);
+    const searchMentions = vi.fn(async () => [
+      {
+        name: "greet",
+        path: "src/app.ts",
+        isDir: false,
+        kind: "symbol" as const,
+        line: 12,
+        symbolKind: "function",
+      },
+    ]);
+    render(
+      <MentionHarness
+        searchMentions={searchMentions}
+        attachMention={attachMention}
+      />,
+    );
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@gre" } });
+    const greet = await screen.findByText("greet");
+    expect(screen.getByText(/函数/)).toBeInTheDocument();
+    fireEvent.mouseDown(greet);
+
+    await waitFor(() => expect(composer).toHaveValue("@src/app.ts:12 "));
+    expect(attachMention).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "symbol",
+        path: "src/app.ts",
+        line: 12,
+      }),
+    );
+  });
+
+  it("removes the last attachment on Backspace when the input is empty", async () => {
+    const attachment: PromptAttachment = {
+      id: "att-1",
+      name: "src/Button.tsx",
+      mimeType: "text/plain",
+      kind: "text",
+      size: 4,
+      text: "body",
+    };
+    render(
+      <MentionHarness
+        searchMentions={async () => [
+          { name: "Button.tsx", path: "src/Button.tsx", isDir: false },
+        ]}
+        attachMention={async () => attachment}
+      />,
+    );
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@but" } });
+    fireEvent.mouseDown(await screen.findByText("Button.tsx"));
+    await waitFor(() =>
+      expect(screen.getByText("src/Button.tsx")).toBeInTheDocument(),
+    );
+
+    fireEvent.change(composer, { target: { value: "" } });
+    fireEvent.keyDown(composer, { key: "Backspace" });
+
+    await waitFor(() =>
+      expect(screen.queryByText("src/Button.tsx")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("opens an attachment from its chip", async () => {
+    const onOpenAttachment = vi.fn();
+    const attachment: PromptAttachment = {
+      id: "att-1",
+      name: "src/Button.tsx",
+      mimeType: "text/plain",
+      kind: "text",
+      size: 4,
+      text: "body",
+    };
+    render(
+      <MentionHarness
+        searchMentions={async () => [
+          { name: "Button.tsx", path: "src/Button.tsx", isDir: false },
+        ]}
+        attachMention={async () => attachment}
+        onOpenAttachment={onOpenAttachment}
+      />,
+    );
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@but" } });
+    fireEvent.mouseDown(await screen.findByText("Button.tsx"));
+    await waitFor(() =>
+      expect(screen.getByText("src/Button.tsx")).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByText("src/Button.tsx"));
+    expect(onOpenAttachment).toHaveBeenCalledWith(attachment);
+  });
+
+  it("shows an estimated token count on text attachment chips", async () => {
+    const attachment: PromptAttachment = {
+      id: "att-1",
+      name: "src/Big.ts",
+      mimeType: "text/plain",
+      kind: "text",
+      size: 40000,
+      text: "a".repeat(40000),
+    };
+    render(
+      <MentionHarness
+        searchMentions={async () => [
+          { name: "Big.ts", path: "src/Big.ts", isDir: false },
+        ]}
+        attachMention={async () => attachment}
+      />,
+    );
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@big" } });
+    fireEvent.mouseDown(await screen.findByText("Big.ts"));
+
+    await waitFor(() =>
+      expect(screen.getByText(/10,000 tokens/)).toBeInTheDocument(),
+    );
   });
 
   it("cycles through sent messages with ArrowUp and ArrowDown", () => {

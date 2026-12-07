@@ -1,0 +1,52 @@
+import { expect, test } from "@playwright/test";
+
+const bootstrap =
+  "/?acp=ws://127.0.0.1:4399/acp&token=test-token&cwd=C%3A%5C";
+
+test.beforeEach(async ({ page }) => {
+  await page.goto(bootstrap);
+});
+
+test("opens a settings section from the command palette", async ({ page }) => {
+  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.keyboard.press("Control+k");
+  const palette = page.getByRole("dialog", { name: "命令面板" });
+  await expect(palette).toBeVisible();
+
+  await palette.getByLabel("搜索命令").fill("mcp");
+  await palette.getByRole("option").first().click();
+
+  await expect(page.getByText("还没有配置 MCP 服务器。")).toBeVisible();
+});
+
+test("lists tools and changes a permission", async ({ page }) => {
+  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+
+  await page.keyboard.press("Control+k");
+  const palette = page.getByRole("dialog", { name: "命令面板" });
+  await palette.getByLabel("搜索命令").fill("工具权限");
+  await palette.getByRole("option").first().click();
+
+  const shell = page.getByLabel("developer__shell 权限");
+  await expect(shell).toBeVisible();
+  await expect(page.getByLabel("developer__tree 权限")).toHaveValue(
+    "always_allow",
+  );
+
+  await shell.selectOption("never_allow");
+  await expect(shell).toHaveValue("never_allow");
+});
+
+test("shows the context report after a turn", async ({ page }) => {
+  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  const composer = page.getByPlaceholder("发送消息，/ 调用指令");
+  await composer.fill("你好");
+  await composer.press("Enter");
+  await expect(page.getByText("你好完成")).toBeVisible();
+
+  await page.getByRole("button", { name: "上下文用量" }).click();
+  const panel = page.getByRole("dialog", { name: "上下文构成" });
+  await expect(panel.getByText("fake-1")).toBeVisible();
+  await expect(panel.getByText("1,200 / 128,000")).toBeVisible();
+  await expect(panel.getByText("下一轮将自动压缩")).toBeVisible();
+});

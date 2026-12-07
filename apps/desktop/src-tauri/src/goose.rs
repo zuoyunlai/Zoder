@@ -89,14 +89,19 @@ fn write_provider_preset(path: &Path, defaults: &str) -> io::Result<()> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) => {
-            eprintln!("failed to read provider preset {}: {error}", path.display());
+            crate::log_error!(
+                "goose",
+                "failed to read provider preset {}: {error}",
+                path.display()
+            );
             return Ok(());
         }
     };
     let mut existing = match serde_json::from_str::<serde_json::Value>(&text) {
         Ok(value) => value,
         Err(error) => {
-            eprintln!(
+            crate::log_error!(
+                "goose",
                 "failed to parse provider preset {}: {error}",
                 path.display()
             );
@@ -110,7 +115,7 @@ fn write_provider_preset(path: &Path, defaults: &str) -> io::Result<()> {
     let default_json: serde_json::Value = match serde_json::from_str(defaults) {
         Ok(value) => value,
         Err(error) => {
-            eprintln!("invalid provider preset defaults: {error}");
+            crate::log_error!("goose", "invalid provider preset defaults: {error}");
             return Ok(());
         }
     };
@@ -156,7 +161,8 @@ pub fn resolve_goose_binary() -> PathBuf {
         if candidate.is_file() {
             return candidate;
         }
-        eprintln!(
+        crate::log_error!(
+            "goose",
             "ignoring ZODER_GOOSE_BIN={} because it is not a file",
             candidate.display()
         );
@@ -274,7 +280,8 @@ fn open_sidecar_log(home: &Path) -> Option<File> {
     match File::options().create(true).append(true).open(&primary) {
         Ok(file) => Some(file),
         Err(error) => {
-            eprintln!(
+            crate::log_error!(
+                "goose",
                 "failed to open sidecar log {}: {error}; falling back to temp",
                 primary.display()
             );
@@ -289,7 +296,8 @@ fn open_sidecar_log(home: &Path) -> Option<File> {
                     Some(file)
                 }
                 Err(fallback_error) => {
-                    eprintln!(
+                    crate::log_error!(
+                        "goose",
                         "failed to open fallback sidecar log {}: {fallback_error}",
                         fallback.display()
                     );
@@ -371,7 +379,7 @@ fn migrate_config_provider(path: &Path) -> io::Result<()> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) => {
-            eprintln!("failed to read config {}: {error}", path.display());
+            crate::log_error!("goose", "failed to read config {}: {error}", path.display());
             return Ok(());
         }
     };
@@ -643,14 +651,22 @@ fn write_capabilities(path: &Path) -> io::Result<()> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) => {
-            eprintln!("failed to read capabilities {}: {error}", path.display());
+            crate::log_error!(
+                "goose",
+                "failed to read capabilities {}: {error}",
+                path.display()
+            );
             return Ok(());
         }
     };
     let mut existing = match serde_json::from_str::<serde_json::Value>(&text) {
         Ok(value) => value,
         Err(error) => {
-            eprintln!("failed to parse capabilities {}: {error}", path.display());
+            crate::log_error!(
+                "goose",
+                "failed to parse capabilities {}: {error}",
+                path.display()
+            );
             let backup = path.with_extension("corrupt");
             if std::fs::rename(path, &backup).is_ok() {
                 crate::fsutil::atomic_write(path, CAPABILITIES_JSON.as_bytes())?;
@@ -661,7 +677,7 @@ fn write_capabilities(path: &Path) -> io::Result<()> {
     let defaults: serde_json::Value = match serde_json::from_str(CAPABILITIES_JSON) {
         Ok(value) => value,
         Err(error) => {
-            eprintln!("invalid capability defaults: {error}");
+            crate::log_error!("goose", "invalid capability defaults: {error}");
             return Ok(());
         }
     };
@@ -672,7 +688,7 @@ fn write_capabilities(path: &Path) -> io::Result<()> {
         return Ok(());
     };
     let Some(default_models) = defaults["models"].as_object() else {
-        eprintln!("capability defaults have no models");
+        crate::log_error!("goose", "capability defaults have no models");
         return Ok(());
     };
 

@@ -12,6 +12,7 @@ import {
   type AttentionItem,
   type AttentionKind,
 } from "../state/attention";
+import type { SessionInfo } from "@agentclientprotocol/sdk";
 
 const KIND_LABEL: Record<AttentionKind, string> = {
   permission: "等待审批",
@@ -35,23 +36,57 @@ function KindIcon({ kind }: { kind: AttentionKind }) {
   return <CheckCircle2 className={`mt-0.5 h-4 w-4 shrink-0 ${KIND_TONE[kind]}`} />;
 }
 
+function relativeTime(
+  createdAt: number,
+  now: number,
+  t: (text: string, params?: Record<string, string | number>) => string,
+): string {
+  const minutes = Math.floor((now - createdAt) / 60_000);
+  if (minutes < 1) return t("刚刚");
+  if (minutes < 60) return t("{count} 分钟前", { count: minutes });
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return t("{count} 小时前", { count: hours });
+  const days = Math.floor(hours / 24);
+  return t("{count} 天前", { count: days });
+}
+
 export interface AttentionCenterProps {
   items: AttentionItem[];
+  sessions?: SessionInfo[];
   onActivate: (id: string) => void;
   onMarkAllRead: () => void;
+  onClearRead?: () => void;
   onDismiss: (id: string) => void;
 }
 
 export function AttentionCenter({
   items,
+  sessions = [],
   onActivate,
   onMarkAllRead,
+  onClearRead = () => {},
   onDismiss,
 }: AttentionCenterProps) {
   const t = useT();
+  const titleFor = (sessionId: string, fallback?: string) =>
+    sessions.find((session) => session.sessionId === sessionId)?.title?.trim() ||
+    fallback ||
+    sessionId;
   const [open, setOpen] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const bellRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const wasOpen = useRef(false);
+  const restoreFocus = useRef(false);
+  const pendingDismissFocus = useRef(false);
   const unread = items.filter((item) => !item.read).length;
+  const bellLabel =
+    unread > 0
+      ? t("通知（{count} 条未读）", { count: unread })
+      : t("通知");
+  const hasRead = items.some((item) => item.read);
   const canMarkAllRead = items.some(
     (item) => !item.read && item.kind !== "permission",
   );
@@ -59,6 +94,25 @@ export function AttentionCenter({
     () => [...items].sort((left, right) => right.createdAt - left.createdAt),
     [items],
   );
+  useEffect(() => {
+    if (!open) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, [open]);
+
+  const visible = unreadOnly
+    ? ordered.filter((item) => !item.read)
+    : ordered;
+  const groups = useMemo(() => {
+    const grouped = new Map<string, AttentionItem[]>();
+    for (const item of visible) {
+      const existing = grouped.get(item.sessionId);
+      if (existing) existing.push(item);
+      else grouped.set(item.sessionId, [item]);
+    }
+    return [...grouped.entries()];
+  }, [visible]);
 
   useEffect(() => {
     if (!open) return;
@@ -71,7 +125,10 @@ export function AttentionCenter({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        restoreFocus.current = true;
+        setOpen(false);
+      }
     };
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -81,11 +138,43 @@ export function AttentionCenter({
     };
   }, [open]);
 
+  useEffect(() => {
+    if (open) {
+      wasOpen.current = true;
+      restoreFocus.current = false;
+      panelRef.current
+        ?.querySelector<HTMLButtonElement>("[data-attention-item]")
+        ?.focus();
+      return;
+    }
+    if (wasOpen.current) {
+      wasOpen.current = false;
+      if (restoreFocus.current) bellRef.current?.focus();
+      restoreFocus.current = false;
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !pendingDismissFocus.current) return;
+    pendingDismissFocus.current = false;
+    const first = panelRef.current?.querySelector<HTMLButtonElement>(
+      "[data-attention-item]",
+    );
+    if (first) first.focus();
+    else bellRef.current?.focus();
+  }, [open, visible]);
+
   return (
     <div ref={containerRef} className="relative">
+      <span className="sr-only" aria-live="polite">
+        {unread > 0 ? t("{count} 条未读", { count: unread }) : ""}
+      </span>
       <button
+        ref={bellRef}
         type="button"
-        aria-label={t("通知")}
+        aria-label={bellLabel}
+        aria-haspopup="dialog"
+        aria-expanded={open}
         title={t("通知")}
         onClick={() => setOpen((value) => !value)}
         className="relative rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -100,71 +189,170 @@ export function AttentionCenter({
 
       {open ? (
         <div
+          ref={panelRef}
           role="dialog"
           aria-label={t("通知")}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              restoreFocus.current = true;
+              setOpen(false);
+              return;
+            }
+            if (
+              !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)
+            ) {
+              return;
+            }
+            const buttons = [
+              ...(panelRef.current?.querySelectorAll<HTMLButtonElement>(
+                "[data-attention-item]",
+              ) ?? []),
+            ];
+            if (buttons.length === 0) return;
+            event.preventDefault();
+            const index = buttons.indexOf(
+              document.activeElement as HTMLButtonElement,
+            );
+            let next = index;
+            if (event.key === "ArrowDown") {
+              next = index < 0 ? 0 : (index + 1) % buttons.length;
+            } else if (event.key === "ArrowUp") {
+              next =
+                index < 0
+                  ? buttons.length - 1
+                  : (index - 1 + buttons.length) % buttons.length;
+            } else if (event.key === "Home") {
+              next = 0;
+            } else if (event.key === "End") {
+              next = buttons.length - 1;
+            }
+            buttons[next]?.focus();
+          }}
           className="absolute right-0 top-full z-50 mt-1 w-80 max-w-[85vw] overflow-hidden rounded-xl border border-border bg-card shadow-xl"
         >
           <div className="flex items-center justify-between border-b border-border px-3 py-2">
             <span className="text-sm font-medium">{t("通知")}</span>
-            <button
-              type="button"
-              onClick={onMarkAllRead}
-              disabled={!canMarkAllRead}
-              className="text-xs text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-50"
-            >
-              {t("全部已读")}
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                aria-pressed={unreadOnly}
+                onClick={() => setUnreadOnly((value) => !value)}
+                className={`text-xs ${
+                  unreadOnly
+                    ? "text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {t("只看未读")}
+              </button>
+              <button
+                type="button"
+                onClick={onClearRead}
+                disabled={!hasRead}
+                className="text-xs text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-50"
+              >
+                {t("清除已读")}
+              </button>
+              <button
+                type="button"
+                onClick={onMarkAllRead}
+                disabled={!canMarkAllRead}
+                className="text-xs text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-50"
+              >
+                {t("全部已读")}
+              </button>
+            </div>
           </div>
 
-          {ordered.length === 0 ? (
+          {visible.length === 0 ? (
             <p className="px-3 py-6 text-center text-sm text-muted-foreground">
               {t("暂无通知")}
             </p>
           ) : (
-            <ul className="max-h-80 overflow-auto">
-              {ordered.map((item) => (
-                <li
-                  key={item.id}
-                  className="group flex items-start gap-2 border-b border-border/60 px-2 py-2 last:border-b-0"
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onActivate(item.id);
-                      setOpen(false);
-                    }}
-                    className="flex min-w-0 flex-1 items-start gap-2 text-left"
-                  >
-                    <KindIcon kind={item.kind} />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-2">
-                        <span className="truncate text-sm font-medium">
-                          {item.title || t(attentionTitleKey(item.kind))}
-                        </span>
-                        {!item.read ? (
-                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500" />
-                        ) : null}
-                      </span>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {item.summary ? `${item.summary} · ` : ""}
-                        {t(KIND_LABEL[item.kind])}
-                      </span>
-                    </span>
-                  </button>
-                  {item.kind !== "permission" ? (
-                    <button
-                      type="button"
-                      aria-label={t("忽略通知")}
-                      title={t("忽略通知")}
-                      onClick={() => onDismiss(item.id)}
-                      className="mt-0.5 rounded p-1 text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground focus:opacity-100 group-hover:opacity-100"
+            <div className="max-h-80 overflow-auto">
+              {groups.map(([sessionId, groupItems]) => {
+                const groupTitle = titleFor(
+                  sessionId,
+                  groupItems[0]?.summary,
+                );
+                const unreadInGroup = groupItems.filter(
+                  (item) => !item.read,
+                ).length;
+                return (
+                  <section key={sessionId}>
+                    <div
+                      role="group"
+                      aria-label={
+                        unreadInGroup > 0
+                          ? t("{title}，{count} 条未读", {
+                              title: groupTitle,
+                              count: unreadInGroup,
+                            })
+                          : groupTitle
+                      }
+                      className="sticky top-0 z-10 flex items-center justify-between bg-card px-3 py-1 text-[11px] font-medium text-muted-foreground"
                     >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
+                      <span>{groupTitle}</span>
+                      {unreadInGroup > 0 ? (
+                        <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-foreground">
+                          {unreadInGroup}
+                        </span>
+                      ) : null}
+                    </div>
+                    <ul>
+                    {groupItems.map((item) => (
+                      <li
+                        key={item.id}
+                        className="group flex items-start gap-2 border-b border-border/60 px-2 py-2 last:border-b-0"
+                      >
+                        <button
+                          type="button"
+                          data-attention-item
+                          onClick={() => {
+                            restoreFocus.current = true;
+                            onActivate(item.id);
+                            setOpen(false);
+                          }}
+                          className="flex min-w-0 flex-1 items-start gap-2 text-left"
+                        >
+                          <KindIcon kind={item.kind} />
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-2">
+                              <span className="truncate text-sm font-medium">
+                                {item.title ||
+                                  t(attentionTitleKey(item.kind))}
+                              </span>
+                              {!item.read ? (
+                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500" />
+                              ) : null}
+                            </span>
+                            <span className="block truncate text-xs text-muted-foreground">
+                              {t(KIND_LABEL[item.kind])} ·{" "}
+                              {relativeTime(item.createdAt, now, t)}
+                            </span>
+                          </span>
+                        </button>
+                        {item.kind !== "permission" ? (
+                          <button
+                            type="button"
+                            aria-label={t("忽略通知")}
+                            title={t("忽略通知")}
+                            onClick={() => {
+                              pendingDismissFocus.current = true;
+                              onDismiss(item.id);
+                            }}
+                            className="mt-0.5 rounded p-1 text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground focus:opacity-100 group-hover:opacity-100"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                  </section>
+                );
+              })}
+            </div>
           )}
         </div>
       ) : null}

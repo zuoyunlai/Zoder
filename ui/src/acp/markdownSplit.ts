@@ -6,7 +6,7 @@ export interface MarkdownSplit {
 function fencesBalanced(text: string): boolean {
   let fences = 0;
   for (const line of text.split("\n")) {
-    if (/^\s{0,3}```/.test(line)) fences += 1;
+    if (/^\s{0,3}(?:```|~~~)/.test(line)) fences += 1;
   }
   return fences % 2 === 0;
 }

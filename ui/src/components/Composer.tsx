@@ -13,6 +13,7 @@ import {
   Cpu,
   FileText,
   Folder,
+  Hash,
   Image as ImageIcon,
   Paperclip,
   Plus,
@@ -22,8 +23,11 @@ import {
   X,
 } from "lucide-react";
 import { useT, useLanguage } from "../i18n";
+import { symbolKindLabel } from "../symbols";
 import { useSpellCheckEnabled } from "../preferences";
 import {
+  ATTACHMENT_TOKEN_WARN,
+  estimateAttachmentTokens,
   fileToAttachment,
   type PromptAttachment,
 } from "../attachments";
@@ -71,6 +75,10 @@ export interface MentionEntry {
   name: string;
   path: string;
   isDir: boolean;
+  kind?: "file" | "dir" | "symbol";
+  line?: number;
+  symbolKind?: string;
+  signature?: string;
 }
 
 export interface ComposerProps {
@@ -86,9 +94,11 @@ export interface ComposerProps {
   model?: ComposerModel;
   menuActions?: ComposerMenuAction[];
   searchMentions?: (query: string) => Promise<MentionEntry[]>;
+  attachMention?: (entry: MentionEntry) => Promise<PromptAttachment | null>;
   onChange: (text: string) => void;
   onSend: (text: string, attachments: PromptAttachment[]) => void;
   onSteer?: (text: string, attachments: PromptAttachment[]) => void;
+  onOpenAttachment?: (attachment: PromptAttachment) => void;
   onCancel: () => void;
 }
 
@@ -105,9 +115,11 @@ export function Composer({
   model,
   menuActions = [],
   searchMentions,
+  attachMention,
   onChange,
   onSend,
   onSteer,
+  onOpenAttachment,
   onCancel,
 }: ComposerProps) {
   const t = useT();
@@ -118,6 +130,7 @@ export function Composer({
   const menuRootRef = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState(0);
   const [attachments, setAttachments] = useState<PromptAttachment[]>([]);
+  const attachmentEpoch = useRef(0);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [plusOpen, setPlusOpen] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
@@ -256,6 +269,15 @@ export function Composer({
       }
     }
     if (
+      event.key === "Backspace" &&
+      value === "" &&
+      attachments.length > 0
+    ) {
+      event.preventDefault();
+      removeAttachment(attachments[attachments.length - 1].id);
+      return;
+    }
+    if (
       event.key === "ArrowUp" &&
       (!value || historyIndex !== null) &&
       !event.shiftKey &&
@@ -384,9 +406,34 @@ export function Composer({
     if (!mention) return;
     const before = value.slice(0, mention.start);
     const after = value.slice(mention.end);
-    const insert = `@${entry.path}${entry.isDir ? "/" : ""} `;
+    const insert =
+      entry.kind === "symbol"
+        ? `@${entry.path}:${entry.line ?? 1} `
+        : `@${entry.path}${entry.isDir ? "/" : ""} `;
     onChange(`${before}${insert}${after}`);
     setMention(null);
+    if (attachMention) {
+      const epoch = attachmentEpoch.current;
+      void attachMention(entry)
+        .then((attachment) => {
+          if (!attachment || epoch !== attachmentEpoch.current) return;
+          setAttachments((previous) => {
+            if (previous.some((item) => item.name === attachment.name)) {
+              return previous;
+            }
+            if (previous.length >= 20) {
+              setAttachmentError(t("附件最多 20 个"));
+              return previous;
+            }
+            return [...previous, attachment];
+          });
+        })
+        .catch((error) => {
+          setAttachmentError(
+            error instanceof Error ? error.message : String(error),
+          );
+        });
+    }
     requestAnimationFrame(() => {
       const caret = before.length + insert.length;
       inputRef.current?.focus();
@@ -406,6 +453,7 @@ export function Composer({
     setHistoryIndex(null);
     if (!text && attachments.length === 0) return;
     setMention(null);
+    attachmentEpoch.current += 1;
     onSend(text, attachments);
     onChange("");
     setAttachments([]);
@@ -417,6 +465,7 @@ export function Composer({
     setHistoryIndex(null);
     if ((!text && attachments.length === 0) || !onSteer) return;
     setMention(null);
+    attachmentEpoch.current += 1;
     onSteer(text, attachments);
     onChange("");
     setAttachments([]);
@@ -515,8 +564,9 @@ export function Composer({
                 ) : (
                   mention.items.map((item, index) => (
                     <button
-                      key={`${item.path}-${item.isDir}`}
+                      key={`${item.path}-${item.isDir}-${item.line ?? ""}-${item.name}`}
                       type="button"
+                      title={item.kind === "symbol" ? item.signature : undefined}
                       onMouseDown={(event) => {
                         event.preventDefault();
                         selectMention(item);
@@ -530,7 +580,9 @@ export function Composer({
                         index === mention.selected ? "bg-accent" : "hover:bg-muted"
                       }`}
                     >
-                      {item.isDir ? (
+                      {item.kind === "symbol" ? (
+                        <Hash className="h-4 w-4 shrink-0 text-sky-500" />
+                      ) : item.isDir ? (
                         <Folder className="h-4 w-4 shrink-0 text-amber-500" />
                       ) : (
                         <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -538,7 +590,11 @@ export function Composer({
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm">{item.name}</span>
                         <span className="block truncate text-[11px] text-muted-foreground">
-                          {item.path}
+                          {item.kind === "symbol"
+                            ? `${item.path}:${item.line ?? 1} · ${t(
+                                symbolKindLabel(item.symbolKind ?? "symbol"),
+                              )}`
+                            : item.path}
                         </span>
                       </span>
                     </button>
@@ -559,7 +615,9 @@ export function Composer({
 
           {attachments.length > 0 || attachmentError ? (
             <div className="flex flex-wrap items-center gap-1.5 px-3 pt-3">
-              {attachments.map((attachment) => (
+              {attachments.map((attachment) => {
+                const tokens = estimateAttachmentTokens(attachment);
+                return (
                 <span
                   key={attachment.id}
                   className="flex items-center gap-1 rounded-md border border-border bg-muted px-2 py-1 text-xs"
@@ -575,7 +633,32 @@ export function Composer({
                   ) : (
                     <FileText className="h-3.5 w-3.5 text-muted-foreground" />
                   )}
-                  <span className="max-w-48 truncate">{attachment.name}</span>
+                  {onOpenAttachment ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenAttachment(attachment)}
+                      className="max-w-48 truncate hover:text-foreground"
+                    >
+                      {attachment.name}
+                    </button>
+                  ) : (
+                    <span className="max-w-48 truncate">
+                      {attachment.name}
+                    </span>
+                  )}
+                  {tokens > 0 ? (
+                    <span
+                      className={
+                        tokens >= ATTACHMENT_TOKEN_WARN
+                          ? "shrink-0 text-amber-600 dark:text-amber-400"
+                          : "shrink-0 text-muted-foreground"
+                      }
+                    >
+                      {t("约 {count} tokens", {
+                        count: tokens.toLocaleString(),
+                      })}
+                    </span>
+                  ) : null}
                   <button
                     type="button"
                     aria-label={t("移除附件 {name}", {
@@ -587,7 +670,8 @@ export function Composer({
                     <X className="h-3 w-3" />
                   </button>
                 </span>
-              ))}
+                );
+              })}
               {attachmentError ? (
                 <span role="alert" className="text-xs text-destructive">
                   {t(attachmentError)}

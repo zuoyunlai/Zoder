@@ -47,6 +47,11 @@ describe("SettingsDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Agent" }));
     expect(await screen.findByText("Agent 循环")).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole("button", { name: "工具权限" }));
+    expect(
+      await screen.findByText("选择一个会话后可配置工具权限"),
+    ).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: "提示词" }));
     expect(await screen.findByText(/自定义提示词/)).toBeInTheDocument();
 

@@ -1,6 +1,8 @@
 import { ClientSideConnection } from "@agentclientprotocol/sdk";
 import type {
   ContentBlock,
+  CreateElicitationRequest,
+  CreateElicitationResponse,
   ForkSessionResponse,
   LoadSessionResponse,
   McpServer,
@@ -24,12 +26,66 @@ import type { ExtensionList, GooseExtension } from "../extensions";
 import type { SkillEntry, SkillInput } from "../skills";
 import type { GooseApp } from "../apps";
 import type { SlashCommand } from "../slashCommands";
+import { redactText } from "../redaction";
 
 export interface ConnectOptions {
   acpUrl: string;
   token: string;
   WebSocketImpl?: typeof WebSocket;
   retryDelayMs?: number;
+}
+
+export type ToolPermissionLevel =
+  | "always_allow"
+  | "ask_before"
+  | "never_allow";
+
+export interface ToolListItem {
+  name: string;
+  description: string;
+  parameters: string[];
+  permission?: ToolPermissionLevel;
+  inputSchema: unknown;
+  outputSchema?: unknown;
+}
+
+export type ContextCategory =
+  | "system_prompt"
+  | "extension_instructions"
+  | "additional_instructions"
+  | "turn_context"
+  | "tool_definitions"
+  | "compaction_summary"
+  | "messages";
+
+export interface ContextPart {
+  label: string;
+  source?: string;
+  tokenCount: number;
+  contentPreview?: string;
+}
+
+export interface ContextSegment {
+  category: ContextCategory;
+  label: string;
+  source?: string;
+  tokenCount: number;
+  contentPreview?: string;
+  parts?: ContextPart[];
+}
+
+export interface ContextReportModel {
+  provider?: string;
+  modelName: string;
+  contextLimit: number;
+}
+
+export interface ContextReport {
+  model: ContextReportModel;
+  totalTokens: number;
+  segments: ContextSegment[];
+  providerManagesContext: boolean;
+  autoCompactionPending: boolean;
 }
 
 export interface AcpConnection {
@@ -81,6 +137,11 @@ export interface AcpConnection {
     sessionId: string,
     format: "markdown" | "json",
   ) => Promise<string>;
+  listTools?: (sessionId: string) => Promise<ToolListItem[]>;
+  setToolPermissions?: (
+    entries: Array<{ toolName: string; permission: ToolPermissionLevel }>,
+  ) => Promise<unknown>;
+  getContextReport?: (sessionId: string) => Promise<ContextReport>;
   listSchedules?: () => Promise<ScheduledJob[]>;
   createSchedule?: (input: CreateScheduleInput) => Promise<ScheduledJob>;
   updateSchedule?: (scheduleId: string, cron: string) => Promise<ScheduledJob>;
@@ -135,6 +196,11 @@ export interface AcpConnection {
   onSessionUpdate(handler: (notification: SessionNotification) => void): void;
   onCustomNotification?(handler: (params: unknown) => void): void;
   onPermissionRequest(handler: (request: unknown) => Promise<unknown>): void;
+  onElicitationRequest?(
+    handler: (
+      request: CreateElicitationRequest,
+    ) => Promise<CreateElicitationResponse>,
+  ): void;
   onClosed(handler: () => void): void;
   close(): void;
 }
@@ -197,6 +263,11 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
   let permissionHandler: (request: unknown) => Promise<unknown> = async () => ({
     outcome: { outcome: "cancelled" },
   });
+  let elicitationHandler: (
+    request: CreateElicitationRequest,
+  ) => Promise<CreateElicitationResponse> = async () => ({
+    action: "cancel",
+  });
   let closedHandler = () => {};
   let notified = false;
 
@@ -208,6 +279,8 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
 
   const clientHandler = {
     requestPermission: (params: unknown) => permissionHandler(params),
+    createElicitation: (params: CreateElicitationRequest) =>
+      elicitationHandler(params),
     sessionUpdate: async (params: SessionNotification) => {
       updateHandler(params);
     },
@@ -230,6 +303,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,
+          elicitation: { form: {} },
           _meta: { goose: { customNotifications: true } },
         },
         clientInfo: { name: "Zoder", version: "0.1.0" },
@@ -299,8 +373,24 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         "_goose/unstable/session/export",
         { sessionId, format },
       );
-      return response.data;
+      return redactText(response.data);
     },
+    listTools: async (sessionId) => {
+      const response = await conn.request<
+        { tools: ToolListItem[] },
+        Record<string, unknown>
+      >("_goose/unstable/tools/list", { sessionId });
+      return response.tools ?? [];
+    },
+    setToolPermissions: (entries) =>
+      conn.request("_goose/unstable/tools/permissions/set", {
+        toolPermissions: entries,
+      }),
+    getContextReport: (sessionId) =>
+      conn.request<ContextReport, Record<string, unknown>>(
+        "_goose/unstable/context/report",
+        { sessionId },
+      ),
     listSchedules: async () => {
       const response = await conn.request<
         { jobs: ScheduledJob[] },
@@ -530,6 +620,9 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     },
     onPermissionRequest: (handler) => {
       permissionHandler = handler;
+    },
+    onElicitationRequest: (handler) => {
+      elicitationHandler = handler;
     },
     onClosed: (handler) => {
       closedHandler = handler;

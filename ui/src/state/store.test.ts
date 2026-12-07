@@ -6,6 +6,7 @@ import type {
   SessionUpdate,
 } from "@agentclientprotocol/sdk";
 import type { AcpConnection } from "../acp/connection";
+import { transcriptText } from "../acp/transcript";
 import { branchParentId, createAppStore, nextBranchName } from "./store";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -184,6 +185,54 @@ class FakeConnection implements AcpConnection {
     return { configOptions: [] };
   }
 
+  toolList = [
+    {
+      name: "shell",
+      description: "Run a command",
+      parameters: ["command"],
+      permission: "ask_before",
+      inputSchema: {},
+    },
+  ];
+  permissionUpdates: Array<
+    Array<{ toolName: string; permission: string }>
+  > = [];
+  async listTools() {
+    return this.toolList as never;
+  }
+  async setToolPermissions(
+    entries: Array<{ toolName: string; permission: string }>,
+  ) {
+    this.permissionUpdates.push(entries);
+  }
+
+  contextReport = {
+    model: { modelName: "deepseek-flash", contextLimit: 131072 },
+    totalTokens: 1200,
+    segments: [
+      { category: "system_prompt", label: "System prompt", tokenCount: 1200 },
+    ],
+    providerManagesContext: false,
+    autoCompactionPending: false,
+  };
+  failContextReport = false;
+  async getContextReport() {
+    if (this.failContextReport) throw new Error("context report failed");
+    return this.contextReport as never;
+  }
+
+  private elicitationHandler:
+    | ((request: unknown) => Promise<unknown>)
+    | null = null;
+  onElicitationRequest(handler: (request: never) => Promise<never>) {
+    this.elicitationHandler = handler as never;
+  }
+  emitElicitation(request: unknown): Promise<unknown> {
+    return (
+      this.elicitationHandler?.(request) ?? Promise.resolve({ action: "cancel" })
+    );
+  }
+
   onSessionUpdate(handler: (notification: SessionNotification) => void) {
     this.updateHandler = handler;
   }
@@ -283,8 +332,8 @@ describe("app store sessions", () => {
     });
     expect(store.getState().items[1]).toMatchObject({
       kind: "assistant",
-      text: "历史回答",
     });
+    expect(transcriptText(store.getState().items[1])).toBe("历史回答");
 
     await store.getState().openSession("s2");
     expect(store.getState().items).toHaveLength(2);
@@ -694,10 +743,11 @@ describe("app store sessions", () => {
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: "当前会话" },
     });
-    expect(store.getState().items.at(-1)).toMatchObject({
+    const lastItem = store.getState().items.at(-1);
+    expect(lastItem).toMatchObject({
       kind: "assistant",
-      text: "当前会话",
     });
+    expect(transcriptText(lastItem!)).toBe("当前会话");
   });
 
   it("keeps permission requests from sessions that are not visible", async () => {
@@ -1073,6 +1123,84 @@ describe("app store sessions", () => {
     );
 
     await store.getState().openSession("s2");
+    store.getState().rejectPermission();
+    await pending;
+  });
+
+  it("marks done attention read when opening its session", async () => {
+    localStorage.clear();
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s1");
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: "run-2" } },
+    } as never);
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: null } },
+    } as never);
+    const item = store.getState().attention[0];
+
+    await store.getState().openSession("s2");
+
+    expect(store.getState().attention[0]).toMatchObject({
+      id: item.id,
+      read: true,
+    });
+  });
+
+  it("keeps permission attention unread when opening its session", async () => {
+    localStorage.clear();
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s1");
+    const pending = connection.requestPermission({
+      sessionId: "s2",
+      toolCall: { toolCallId: "t1", title: "写文件" },
+      options: [{ optionId: "allow", name: "允许", kind: "allow_once" }],
+    });
+    const item = store.getState().attention[0];
+
+    await store.getState().openSession("s2");
+
+    expect(store.getState().attention[0]).toMatchObject({
+      id: item.id,
+      read: false,
+    });
+    store.getState().rejectPermission();
+    await pending;
+  });
+
+  it("clears read attention and keeps pending permissions", async () => {
+    localStorage.clear();
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s1");
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: "run-2" } },
+    } as never);
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: null } },
+    } as never);
+    await store.getState().openSession("s2");
+    const pending = connection.requestPermission({
+      sessionId: "s2",
+      toolCall: { toolCallId: "t1", title: "写文件" },
+      options: [{ optionId: "allow", name: "允许", kind: "allow_once" }],
+    });
+    expect(store.getState().attention).toHaveLength(2);
+
+    store.getState().clearReadAttention();
+
+    expect(store.getState().attention).toEqual([
+      expect.objectContaining({ kind: "permission" }),
+    ]);
     store.getState().rejectPermission();
     await pending;
   });
@@ -1557,5 +1685,168 @@ describe("app store prompt message ids", () => {
       text: "你好",
       messageId: "prompt-1",
     });
+  });
+});
+
+describe("app store tool permissions", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("lists tools and saves permission changes", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().newSession();
+
+    const tools = await store.getState().listTools("s3");
+    expect(tools).toEqual([
+      expect.objectContaining({ name: "shell", permission: "ask_before" }),
+    ]);
+
+    await store.getState().setToolPermissions([
+      { toolName: "shell", permission: "never_allow" },
+    ]);
+
+    expect(connection.permissionUpdates).toEqual([
+      [{ toolName: "shell", permission: "never_allow" }],
+    ]);
+    expect(store.getState().notice).toBe("工具权限已更新");
+  });
+});
+
+describe("app store context report", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("loads the report and keeps the last one when a refresh fails", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().newSession();
+
+    await store.getState().loadContextReport("s3");
+    expect(store.getState().contextReport).toMatchObject({ totalTokens: 1200 });
+
+    connection.failContextReport = true;
+    await store.getState().loadContextReport("s3");
+    expect(store.getState().contextReport).toMatchObject({ totalTokens: 1200 });
+  });
+});
+
+describe("app store elicitations", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("shows an elicitation for the current session and answers it", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const pending = connection.emitElicitation({
+      mode: "form",
+      sessionId: "s2",
+      message: "Pick a name",
+      requestedSchema: {
+        type: "object",
+        properties: { name: { type: "string" } },
+        required: ["name"],
+      },
+    });
+
+    expect(store.getState().elicitation).toMatchObject({
+      sessionId: "s2",
+      request: { message: "Pick a name" },
+    });
+
+    await store.getState().answerElicitation({ name: "ok" });
+
+    await expect(pending).resolves.toEqual({
+      action: "accept",
+      content: { name: "ok" },
+    });
+    expect(store.getState().elicitation).toBeNull();
+  });
+
+  it("holds an elicitation for another session until it is opened", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const pending = connection.emitElicitation({
+      mode: "form",
+      sessionId: "s1",
+      message: "Pick a name",
+      requestedSchema: { type: "object", properties: {} },
+    });
+
+    expect(store.getState().elicitation).toBeNull();
+
+    await store.getState().openSession("s1");
+    expect(store.getState().elicitation).toMatchObject({ sessionId: "s1" });
+
+    await store.getState().declineElicitation();
+    await expect(pending).resolves.toEqual({ action: "decline" });
+    expect(store.getState().elicitation).toBeNull();
+  });
+});
+
+describe("app store oauth prompts", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("raises an OAuth prompt from a failed tool output", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    connection.emitUpdate("s2", {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "t1",
+      status: "failed",
+      content: [
+        {
+          type: "content",
+          content: {
+            type: "text",
+            text: "OAuth authorization for github timed out. Open this URL manually if the browser does not open: https://github.com/login/oauth/authorize?client_id=z",
+          },
+        },
+      ],
+    } as never);
+
+    expect(store.getState().oauth).toEqual({
+      url: "https://github.com/login/oauth/authorize?client_id=z",
+    });
+  });
+
+  it("raises an OAuth prompt from status notices and dismisses it", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    connection.emitCustom({
+      update: {
+        sessionUpdate: "status_message",
+        status: {
+          type: "notice",
+          message:
+            "[OAuth: github] authorize at https://github.com/login/oauth/authorize?client_id=x",
+        },
+      },
+    });
+
+    expect(store.getState().oauth).toEqual({
+      url: "https://github.com/login/oauth/authorize?client_id=x",
+    });
+
+    store.getState().dismissOAuth();
+    expect(store.getState().oauth).toBeNull();
   });
 });

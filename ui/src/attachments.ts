@@ -8,15 +8,17 @@ export interface PromptAttachment {
   size: number;
   dataUrl?: string;
   text?: string;
+  path?: string;
 }
 
 export type AttachmentInput = Pick<
   PromptAttachment,
-  "name" | "mimeType" | "kind" | "dataUrl" | "text"
+  "name" | "mimeType" | "kind" | "dataUrl" | "text" | "path"
 >;
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_TEXT_BYTES = 512 * 1024;
+export const ATTACHMENT_TOKEN_WARN = 8000;
 
 const IMAGE_TYPES = new Set([
   "image/png",
@@ -27,6 +29,9 @@ const IMAGE_TYPES = new Set([
 
 const TEXT_EXTENSION =
   /\.(txt|md|markdown|json|jsonc|yaml|yml|toml|ini|csv|ts|tsx|js|jsx|mjs|cjs|css|html|xml|rs|py|go|java|c|h|cpp|hpp|cs|rb|php|sh|ps1|bat|sql|log)$/i;
+
+const TEXT_FILENAMES =
+  /^(makefile|dockerfile|containerfile|license|readme|procfile|gemfile|rakefile|jenkinsfile)$/i;
 
 let counter = 0;
 
@@ -78,6 +83,34 @@ export async function fileToAttachment(file: File): Promise<PromptAttachment> {
 
 export function attachmentUri(name: string): string {
   return `zoder://attachment/${encodeURIComponent(name)}`;
+}
+
+export function isTextFileName(name: string): boolean {
+  const base = name.split(/[/\\]/).pop() ?? name;
+  return TEXT_EXTENSION.test(name) || TEXT_FILENAMES.test(base);
+}
+
+export function estimateAttachmentTokens(attachment: PromptAttachment): number {
+  return attachment.kind === "text"
+    ? Math.ceil((attachment.text?.length ?? 0) / 4)
+    : 0;
+}
+
+export function textAttachment(input: {
+  name: string;
+  text: string;
+  mimeType?: string;
+  path?: string;
+}): PromptAttachment {
+  return {
+    id: nextId(),
+    name: input.name,
+    mimeType: input.mimeType ?? "text/plain",
+    kind: "text",
+    size: input.text.length,
+    text: input.text,
+    path: input.path,
+  };
 }
 
 export function attachmentToContentBlock(

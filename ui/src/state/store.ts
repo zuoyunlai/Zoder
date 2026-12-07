@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import type {
+  CreateElicitationRequest,
+  CreateElicitationResponse,
   ListSessionsResponse,
   PermissionOption,
   RequestPermissionRequest,
@@ -7,7 +9,13 @@ import type {
   SessionInfo,
   SessionNotification,
 } from "@agentclientprotocol/sdk";
-import type { AcpConnection } from "../acp/connection";
+import type {
+  AcpConnection,
+  ContextReport,
+  ToolListItem,
+  ToolPermissionLevel,
+} from "../acp/connection";
+import { parseOAuthUrl } from "../mcpAuth";
 import { connectAcp } from "../acp/connection";
 import {
   applyUpdate,
@@ -27,6 +35,7 @@ import {
   markAttentionRead as markAttentionItemRead,
   removeAttentionForSession,
   removeAttentionItem,
+  removeReadAttentionItems,
   saveAttentionItems,
   type AttentionItem,
 } from "./attention";
@@ -73,6 +82,7 @@ export interface AppState {
   currentId: string | null;
   items: TranscriptItem[];
   usage: Usage | null;
+  contextReport: ContextReport | null;
   queued: number;
   running: string[];
   attention: AttentionItem[];
@@ -131,15 +141,31 @@ export interface AppState {
   exportApp(name: string): Promise<string>;
   deleteApp(name: string): Promise<void>;
   listSlashCommands(): Promise<SlashCommand[]>;
+  listTools(sessionId: string): Promise<ToolListItem[]>;
+  loadContextReport(sessionId?: string): Promise<void>;
+  setToolPermissions(
+    entries: Array<{ toolName: string; permission: ToolPermissionLevel }>,
+  ): Promise<void>;
   setWorkspace(path: string): Promise<void>;
   send(text: string, attachments?: PromptAttachment[]): Promise<void>;
   steer(text: string, attachments?: PromptAttachment[]): Promise<void>;
   regenerate(): Promise<void>;
   cancel(): Promise<void>;
   answerPermission(optionId: string): void;
+  answerPermissionForSession(sessionId: string, optionId: string): boolean;
   rejectPermission(): void;
+  elicitation: {
+    sessionId: string;
+    request: CreateElicitationRequest;
+  } | null;
+  answerElicitation(content: Record<string, unknown>): Promise<void>;
+  declineElicitation(): Promise<void>;
+  cancelElicitation(): Promise<void>;
+  oauth: { url: string } | null;
+  dismissOAuth(): void;
   markAttentionRead(id: string): void;
   markAllAttentionRead(): void;
+  clearReadAttention(): void;
   dismissAttention(id: string): void;
   activateAttention(id: string): Promise<void>;
   setProvider(providerId: string): Promise<void>;
@@ -263,6 +289,11 @@ function createState(
     sessionId: string;
     request: RequestPermissionRequest;
     resolve: (response: RequestPermissionResponse) => void;
+  }> = [];
+  const pendingElicitations: Array<{
+    sessionId: string;
+    request: CreateElicitationRequest;
+    resolve: (response: CreateElicitationResponse) => void;
   }> = [];
   let attentionItems: AttentionItem[] = loadAttentionItems();
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -555,6 +586,38 @@ function createState(
           }
         : null,
     });
+    syncElicitation();
+  }
+
+  function syncElicitation() {
+    const sessionId = get().currentId;
+    const active = sessionId
+      ? pendingElicitations.find((item) => item.sessionId === sessionId)
+      : undefined;
+    set({
+      elicitation: active
+        ? { sessionId: active.sessionId, request: active.request }
+        : null,
+    });
+  }
+
+  function resolveElicitation(
+    action: "accept" | "decline" | "cancel",
+    content?: Record<string, unknown>,
+  ) {
+    const shown = get().elicitation;
+    if (!shown) return;
+    const index = pendingElicitations.findIndex(
+      (item) => item.request === shown.request,
+    );
+    if (index < 0) return;
+    const [pending] = pendingElicitations.splice(index, 1);
+    pending.resolve(
+      action === "accept"
+        ? ({ action: "accept", content } as CreateElicitationResponse)
+        : ({ action } as CreateElicitationResponse),
+    );
+    syncElicitation();
   }
 
   function publishAttention() {
@@ -565,6 +628,22 @@ function createState(
   function addAttention(item: AttentionItem) {
     attentionItems = addAttentionItem(attentionItems, item);
     publishAttention();
+  }
+
+  function markSessionAttentionRead(sessionId: string) {
+    let changed = false;
+    attentionItems = attentionItems.map((item) => {
+      if (
+        item.sessionId === sessionId &&
+        item.kind !== "permission" &&
+        !item.read
+      ) {
+        changed = true;
+        return { ...item, read: true };
+      }
+      return item;
+    });
+    if (changed) publishAttention();
   }
 
   function sessionLabel(sessionId: string): string {
@@ -704,6 +783,18 @@ function createState(
             return;
           }
           if (notification.sessionId !== get().currentId) return;
+          if (
+            notification.update.sessionUpdate === "tool_call" ||
+            notification.update.sessionUpdate === "tool_call_update"
+          ) {
+            const content = (
+              notification.update as { content?: unknown }
+            ).content;
+            if (content !== undefined) {
+              const oauthUrl = parseOAuthUrl(JSON.stringify(content));
+              if (oauthUrl) set({ oauth: { url: oauthUrl } });
+            }
+          }
           if (notification.update.sessionUpdate === "config_option_update") {
             set({ configOptions: notification.update.configOptions });
             return;
@@ -739,7 +830,13 @@ function createState(
             update?.sessionUpdate === "status_message" &&
             update.status?.message
           ) {
-            set({ notice: update.status.message });
+            const message = update.status.message;
+            const oauthUrl = parseOAuthUrl(message);
+            set(
+              oauthUrl
+                ? { notice: message, oauth: { url: oauthUrl } }
+                : { notice: message },
+            );
           }
         });
         conn.onClosed(() => {
@@ -761,6 +858,10 @@ function createState(
           }
           const wasStreaming = get().status === "streaming";
           resolveAllPermissions({ outcome: { outcome: "cancelled" } });
+          for (const pending of pendingElicitations.splice(0)) {
+            pending.resolve({ action: "cancel" });
+          }
+          syncElicitation();
           if (wasStreaming) {
             set((state) => ({
               items: [
@@ -809,6 +910,13 @@ function createState(
               read: false,
             });
             syncPermissionState();
+          });
+        });
+        conn.onElicitationRequest?.((request) => {
+          return new Promise<CreateElicitationResponse>((resolve) => {
+            const sessionId = (request as { sessionId?: string }).sessionId ?? "";
+            pendingElicitations.push({ sessionId, request, resolve });
+            syncElicitation();
           });
         });
         connection = conn;
@@ -962,6 +1070,7 @@ function createState(
         if (get().status === "streaming") {
           set({ status: "ready" });
         }
+        void get().loadContextReport(sessionId);
         const notice = stopNotice(response);
         if (notice) set({ notice });
         await drainQueue(sessionId);
@@ -1011,6 +1120,8 @@ function createState(
     currentId: null,
     items: [],
     usage: null,
+
+    contextReport: null,
     queued: 0,
     running: [],
     attention: attentionItems,
@@ -1019,6 +1130,8 @@ function createState(
     error: null,
     notice: null,
     permission: null,
+    elicitation: null,
+    oauth: null,
 
     async init() {
       cancelReconnect();
@@ -1064,6 +1177,8 @@ function createState(
           modes: created.modes ?? null,
           configOptions: created.configOptions ?? null,
           usage: null,
+
+          contextReport: null,
           error: null,
           notice: null,
         });
@@ -1212,6 +1327,8 @@ function createState(
             currentId: null,
             items: [],
             usage: null,
+
+            contextReport: null,
             queued: 0,
             status: "ready",
           });
@@ -1248,6 +1365,8 @@ function createState(
             currentId: null,
             items: [],
             usage: null,
+
+            contextReport: null,
             queued: 0,
             status: "ready",
           });
@@ -1555,6 +1674,40 @@ function createState(
       }
     },
 
+    async listTools(sessionId) {
+      try {
+        const conn = await ensureConnection();
+        if (!conn.listTools) return [];
+        return await conn.listTools(sessionId);
+      } catch (error) {
+        set({ error: errorMessage(error) });
+        return [];
+      }
+    },
+
+    async loadContextReport(sessionId) {
+      const id = sessionId ?? get().currentId;
+      if (!id) return;
+      try {
+        const conn = await ensureConnection();
+        if (!conn.getContextReport) return;
+        set({ contextReport: await conn.getContextReport(id) });
+      } catch {
+        // The status bar keeps showing the usage number when the report fails.
+      }
+    },
+
+    async setToolPermissions(entries) {
+      try {
+        const conn = await ensureConnection();
+        if (!conn.setToolPermissions) return;
+        await conn.setToolPermissions(entries);
+        set({ notice: "工具权限已更新" });
+      } catch (error) {
+        set({ error: errorMessage(error) });
+      }
+    },
+
     async openSession(id: string) {
       if (get().currentId === id && get().status === "streaming") return;
       const inFlight = loadingSessions.get(id);
@@ -1564,12 +1717,15 @@ function createState(
             currentId: id,
             items: [],
             usage: null,
+
+            contextReport: null,
             error: null,
             notice: null,
             status: activeRunBySession.has(id) ? "streaming" : "ready",
           });
           syncQueued();
           syncPermissionState();
+          markSessionAttentionRead(id);
           resumedLoads.add(id);
         }
         return inFlight;
@@ -1584,12 +1740,15 @@ function createState(
         currentId: id,
         items: [],
         usage: null,
+
+        contextReport: null,
         error: null,
         notice: null,
         status: activeRunBySession.has(id) ? "streaming" : "ready",
       });
       syncQueued();
       syncPermissionState();
+      markSessionAttentionRead(id);
       try {
         const conn = await ensureConnection();
         const cwd = cwdForSession(id);
@@ -1690,6 +1849,8 @@ function createState(
         currentId: null,
         items: [],
         usage: null,
+
+        contextReport: null,
         queued: 0,
         permission: null,
         error: null,
@@ -1847,6 +2008,26 @@ function createState(
       syncPermissionState();
     },
 
+    answerPermissionForSession(sessionId, optionId) {
+      const index = pendingPermissions.findIndex(
+        (pending) => pending.sessionId === sessionId,
+      );
+      if (index < 0) return false;
+      const [first] = pendingPermissions.splice(index, 1);
+      attentionItems = removeAttentionItem(attentionItems, first.attentionId);
+      publishAttention();
+      const selected = first.request.options.some(
+        (option) => option.optionId === optionId,
+      );
+      first.resolve(
+        selected
+          ? { outcome: { outcome: "selected", optionId } }
+          : { outcome: { outcome: "cancelled" } },
+      );
+      syncPermissionState();
+      return true;
+    },
+
     rejectPermission() {
       const first = takeCurrentPermission();
       if (!first) return;
@@ -1867,6 +2048,22 @@ function createState(
       syncPermissionState();
     },
 
+    async answerElicitation(content) {
+      resolveElicitation("accept", content);
+    },
+
+    async declineElicitation() {
+      resolveElicitation("decline");
+    },
+
+    async cancelElicitation() {
+      resolveElicitation("cancel");
+    },
+
+    dismissOAuth() {
+      set({ oauth: null });
+    },
+
     markAttentionRead(id) {
       attentionItems = markAttentionItemRead(attentionItems, id);
       publishAttention();
@@ -1874,6 +2071,11 @@ function createState(
 
     markAllAttentionRead() {
       attentionItems = markAllAttentionItemsRead(attentionItems);
+      publishAttention();
+    },
+
+    clearReadAttention() {
+      attentionItems = removeReadAttentionItems(attentionItems);
       publishAttention();
     },
 

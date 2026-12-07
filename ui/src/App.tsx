@@ -27,11 +27,17 @@ import { ConnectionBanner } from "./components/ConnectionBanner";
 import { AttentionCenter } from "./components/AttentionCenter";
 import { NewProjectDialog } from "./components/NewProjectDialog";
 import { PermissionDialog } from "./components/PermissionDialog";
+import { ElicitationDialog } from "./components/ElicitationDialog";
 import { ResizeHandle } from "./components/ResizeHandle";
 import { RightPanel } from "./components/RightPanel";
 import { SessionList } from "./components/SessionList";
 import { SessionRenameDialog } from "./components/SessionRenameDialog";
-import { SettingsDialog } from "./components/SettingsDialog";
+import {
+  SettingsDialog,
+  SETTINGS_SECTIONS,
+  type Section,
+} from "./components/SettingsDialog";
+import { CommandPalette, type Command } from "./components/CommandPalette";
 import { StatusBar } from "./components/StatusBar";
 import type { ExtensionEntry } from "./extensions";
 import { useMediaQuery } from "./hooks/useMediaQuery";
@@ -40,8 +46,12 @@ import {
   isNewerVersion,
   type ReleaseInfo,
 } from "./update";
-import { useT } from "./i18n";
+import { setLanguage, useT } from "./i18n";
 import { logError } from "./log";
+import { errorMessage } from "./errors";
+import { dispatchLocalControl, LocalControlError } from "./localControl";
+import { listenForOAuthUrls } from "./oauthEvents";
+import { indexWorkspaceSymbols, searchWorkspaceSymbols, updateWorkspaceFile } from "./symbols";
 import { attentionKindsBySession, attentionTitleKey } from "./state/attention";
 import {
   applyFontSize,
@@ -67,6 +77,12 @@ import {
   saveArchivedWorkspaces,
   workspaceName,
 } from "./workspace";
+import {
+  isTextFileName,
+  textAttachment,
+  type PromptAttachment,
+} from "./attachments";
+import { directoryListing, truncateMentionText } from "./contextChips";
 import { useAppStore } from "./state/store";
 import { loadDrafts, saveDrafts } from "./drafts";
 
@@ -206,6 +222,8 @@ export default function App() {
   const workspace = useAppStore((state) => state.workspace);
   const currentId = useAppStore((state) => state.currentId);
   const usage = useAppStore((state) => state.usage);
+  const contextReport = useAppStore((state) => state.contextReport);
+  const loadContextReport = useAppStore((state) => state.loadContextReport);
   const modes = useAppStore((state) => state.modes);
   const configOptions = useAppStore((state) => state.configOptions);
   const error = useAppStore((state) => state.error);
@@ -220,10 +238,16 @@ export default function App() {
     items,
   );
   const permission = useAppStore((state) => state.permission);
+  const elicitation = useAppStore((state) => state.elicitation);
+  const oauth = useAppStore((state) => state.oauth);
+  const dismissOAuth = useAppStore((state) => state.dismissOAuth);
   const attention = useAppStore((state) => state.attention);
   const activateAttention = useAppStore((state) => state.activateAttention);
   const markAllAttentionRead = useAppStore(
     (state) => state.markAllAttentionRead,
+  );
+  const clearReadAttention = useAppStore(
+    (state) => state.clearReadAttention,
   );
   const dismissAttention = useAppStore((state) => state.dismissAttention);
   const attentionBySession = useMemo(
@@ -235,6 +259,9 @@ export default function App() {
   const openSession = useAppStore((state) => state.openSession);
   const renameSession = useAppStore((state) => state.renameSession);
   const forkFromMessage = useAppStore((state) => state.forkFromMessage);
+  const setToolPermissions = useAppStore(
+    (state) => state.setToolPermissions,
+  );
   const handleBranch = useCallback(
     (itemId: string) => {
       void forkFromMessage(itemId);
@@ -258,6 +285,9 @@ export default function App() {
   const cancel = useAppStore((state) => state.cancel);
   const regenerate = useAppStore((state) => state.regenerate);
   const answerPermission = useAppStore((state) => state.answerPermission);
+  const answerElicitation = useAppStore((state) => state.answerElicitation);
+  const declineElicitation = useAppStore((state) => state.declineElicitation);
+  const cancelElicitation = useAppStore((state) => state.cancelElicitation);
   const rejectPermission = useAppStore((state) => state.rejectPermission);
   const setMode = useAppStore((state) => state.setMode);
   const setModel = useAppStore((state) => state.setModel);
@@ -269,8 +299,9 @@ export default function App() {
   >([]);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<
-    "extensions" | "about" | undefined
+    Section | undefined
   >(undefined);
   const [availableRelease, setAvailableRelease] =
     useState<ReleaseInfo | null>(null);
@@ -305,6 +336,8 @@ export default function App() {
   );
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
+  const [symbolIndexing, setSymbolIndexing] = useState(false);
+  const indexGeneration = useRef(0);
   const [drafts, setDrafts] = useState<Record<string, string>>(loadDrafts);
 
   useEffect(() => {
@@ -357,14 +390,78 @@ export default function App() {
   );
 
   const searchMentions = useCallback(
-    async (query: string) =>
-      invoke<MentionEntry[]>("search_workspace_entries", {
+    async (query: string) => {
+      if (!isTauri() || !workspace) return [];
+      const entries = await invoke<MentionEntry[]>("search_workspace_entries", {
         workspace,
         query,
-        limit: 300,
-      }),
+        limit: 200,
+      });
+      let symbols: MentionEntry[] = [];
+      if (query.trim()) {
+        try {
+          symbols = (await searchWorkspaceSymbols(workspace, query)).map(
+            (symbol) => ({
+              name: symbol.name,
+              path: symbol.file,
+              isDir: false,
+              kind: "symbol" as const,
+              line: symbol.line,
+              symbolKind: symbol.kind,
+              signature: symbol.signature,
+            }),
+          );
+        } catch (error) {
+          logError("search-symbols", error);
+        }
+      }
+      return [...symbols, ...entries];
+    },
     [workspace],
   );
+
+  const attachMention = useCallback(
+    async (entry: MentionEntry): Promise<PromptAttachment | null> => {
+      if (!isTauri() || !workspace) return null;
+      if (entry.isDir) {
+        const entries = await invoke<DirEntry[]>("list_workspace_dir", {
+          workspace,
+          relative: entry.path,
+        });
+        return textAttachment({
+          name: `${entry.path}/`,
+          path: entry.path,
+          text: directoryListing(entry.path, entries),
+        });
+      }
+      if (!isTextFileName(entry.path)) return null;
+      const content = await invoke<string>("read_workspace_file", {
+        workspace,
+        relative: entry.path,
+      });
+      const limited = truncateMentionText(content);
+      return textAttachment({
+        name: entry.path,
+        path: entry.path,
+        text: limited.truncated
+          ? `${limited.text}\n\n[内容已截断]`
+          : limited.text,
+      });
+    },
+    [workspace],
+  );
+
+  const openAttachment = useCallback((attachment: PromptAttachment) => {
+    if (
+      attachment.kind !== "text" ||
+      !attachment.path ||
+      attachment.name.endsWith("/")
+    ) {
+      return;
+    }
+    setSelectedFile(attachment.path);
+    setRightOpen(true);
+  }, []);
 
   useEffect(() => {
     if (!isTauri() || !workspace) {
@@ -382,6 +479,117 @@ export default function App() {
       });
     return () => {
       cancelled = true;
+    };
+  }, [workspace]);
+
+  useEffect(() => {
+    if (!isTauri() || !workspace) return;
+    const generation = ++indexGeneration.current;
+    setSymbolIndexing(true);
+    void indexWorkspaceSymbols(workspace)
+      .catch((error) => logError("index-workspace", error))
+      .finally(() => {
+        if (indexGeneration.current === generation) setSymbolIndexing(false);
+      });
+  }, [workspace]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void (async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      if (disposed) return;
+      unlisten = await listen<{
+        requestId: number;
+        method: string;
+        params?: unknown;
+      }>("local-control-request", async (event) => {
+        const { requestId, method, params } = event.payload;
+        try {
+          const result = await dispatchLocalControl(method, params, {
+            listSessions: () => useAppStore.getState().sessions,
+            openSession: (id) => useAppStore.getState().openSession(id),
+            sendPrompt: async (sessionId, text) => {
+              const store = useAppStore.getState();
+              if (sessionId && store.currentId !== sessionId) {
+                await store.openSession(sessionId);
+              }
+              await useAppStore.getState().send(text);
+            },
+            answerPermission: (sessionId, optionId) =>
+              useAppStore
+                .getState()
+                .answerPermissionForSession(sessionId, optionId),
+            runSchedule: (id) => useAppStore.getState().runScheduleNow(id),
+          });
+          await invoke("local_control_respond", { requestId, result });
+        } catch (error) {
+          await invoke("local_control_respond", {
+            requestId,
+            error: errorMessage(error),
+            errorCode:
+              error instanceof LocalControlError ? error.code : -32000,
+          });
+        }
+      });
+    })();
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isTauri() || !workspace) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    let bulkTimer: number | undefined;
+    const timers = new Map<string, number>();
+    const sourceFile = /\.(rs|mts|cts|ts|tsx|js|jsx|mjs|cjs|py|pyi|go)$/i;
+
+    void (async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      if (disposed) return;
+      unlisten = await listen<string[]>("workspace-changed", (event) => {
+        const paths = Array.isArray(event.payload) ? event.payload : [];
+        const changed = paths.filter((relative) => sourceFile.test(relative));
+        if (changed.length === 0) return;
+        if (changed.length > 20) {
+          if (bulkTimer) window.clearTimeout(bulkTimer);
+          bulkTimer = window.setTimeout(() => {
+            bulkTimer = undefined;
+            const generation = ++indexGeneration.current;
+            setSymbolIndexing(true);
+            void indexWorkspaceSymbols(workspace)
+              .catch((error) => logError("reindex-workspace", error))
+              .finally(() => {
+                if (indexGeneration.current === generation) {
+                  setSymbolIndexing(false);
+                }
+              });
+          }, 1500);
+          return;
+        }
+        for (const relative of changed) {
+          const existing = timers.get(relative);
+          if (existing) window.clearTimeout(existing);
+          const timer = window.setTimeout(() => {
+            timers.delete(relative);
+            void updateWorkspaceFile(workspace, relative).catch((error) =>
+              logError("update-symbols", error),
+            );
+          }, 300);
+          timers.set(relative, timer);
+        }
+      });
+    })();
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+      if (bulkTimer) window.clearTimeout(bulkTimer);
+      for (const timer of timers.values()) window.clearTimeout(timer);
     };
   }, [workspace]);
 
@@ -556,6 +764,21 @@ export default function App() {
   }, [init]);
 
   useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | null = null;
+    void listenForOAuthUrls((url) => {
+      if (!cancelled) useAppStore.setState({ oauth: { url } });
+    }).then((dispose) => {
+      if (cancelled) dispose();
+      else unlisten = dispose;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (event.isComposing || event.altKey) return;
       if (!(event.ctrlKey || event.metaKey)) return;
@@ -567,6 +790,11 @@ export default function App() {
       if (!event.shiftKey && event.key.toLowerCase() === "n") {
         event.preventDefault();
         void newSession();
+        return;
+      }
+      if (!event.shiftKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
       }
     };
     window.addEventListener("keydown", handler);
@@ -1133,6 +1361,49 @@ export default function App() {
     },
   ];
 
+  const paletteCommands: Command[] = [
+    {
+      id: "session.new",
+      title: "新建会话",
+      keywords: ["new", "chat"],
+      section: "会话",
+      run: () => void newSession(),
+    },
+    ...SETTINGS_SECTIONS.map((section) => ({
+      id: `settings.${section.id}`,
+      title: t("设置：{label}", { label: t(section.label) }),
+      keywords: ["settings", section.id],
+      section: "设置",
+      run: () => {
+        setSettingsSection(section.id);
+        setSettingsOpen(true);
+      },
+    })),
+    {
+      id: "language.zh",
+      title: "切换到中文",
+      keywords: ["language", "chinese", "中文"],
+      section: "语言",
+      run: () => setLanguage("zh"),
+    },
+    {
+      id: "language.en",
+      title: "Switch to English",
+      keywords: ["language", "english"],
+      section: "语言",
+      run: () => setLanguage("en"),
+    },
+  ];
+  if (currentSession) {
+    paletteCommands.push({
+      id: "session.export",
+      title: "导出当前会话",
+      keywords: ["export", "markdown", "json"],
+      section: "会话",
+      run: () => void handleExport(currentSession),
+    });
+  }
+
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
       <div className="relative flex min-h-0 flex-1">
@@ -1188,8 +1459,10 @@ export default function App() {
             </h1>
             <AttentionCenter
               items={attention}
+              sessions={sessions}
               onActivate={(id) => void activateAttention(id)}
               onMarkAllRead={markAllAttentionRead}
+              onClearRead={clearReadAttention}
               onDismiss={dismissAttention}
             />
             {currentSession ? (
@@ -1255,6 +1528,8 @@ export default function App() {
                   )
                   .map((item) => (item.kind === "user" ? item.text : ""))}
                 searchMentions={isTauri() ? searchMentions : undefined}
+                attachMention={isTauri() ? attachMention : undefined}
+                onOpenAttachment={openAttachment}
                 onDraftChange={(text) =>
                   setDrafts((previous) => ({
                     ...previous,
@@ -1275,6 +1550,11 @@ export default function App() {
                     : handleBranch
                 }
                 onRegenerate={regenerateLast}
+                onAlwaysAllowTool={(toolName) =>
+                  void setToolPermissions([
+                    { toolName, permission: "always_allow" },
+                  ])
+                }
                 onSwitchToApprove={
                   modeState?.availableModes?.some(
                     (mode) => mode.id === "approve",
@@ -1336,6 +1616,9 @@ export default function App() {
         }
         model={modelState?.current}
         usage={usage}
+        contextReport={contextReport}
+        onLoadContextReport={() => void loadContextReport()}
+        indexing={symbolIndexing}
       />
 
       <SettingsDialog
@@ -1355,6 +1638,11 @@ export default function App() {
           setSettingsOpen(false);
           void openSession(sessionId);
         }}
+      />
+      <CommandPalette
+        open={paletteOpen}
+        commands={paletteCommands}
+        onClose={() => setPaletteOpen(false)}
       />
       <NewProjectDialog
         open={newProjectOpen}
@@ -1390,6 +1678,50 @@ export default function App() {
           onAllow={answerPermission}
           onReject={rejectPermission}
         />
+      ) : null}
+      {elicitation ? (
+        <ElicitationDialog
+          request={elicitation.request}
+          onSubmit={(content) => void answerElicitation(content)}
+          onDecline={() => void declineElicitation()}
+          onCancel={() => void cancelElicitation()}
+        />
+      ) : null}
+      {oauth ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div
+            role="dialog"
+            aria-label={t("需要完成 MCP 授权")}
+            className="w-[30rem] max-w-full rounded-xl border border-border bg-card p-4 shadow-2xl"
+          >
+            <h2 className="text-sm font-medium">
+              {t("需要完成 MCP 授权")}
+            </h2>
+            <p className="mt-2 text-xs break-all text-muted-foreground">
+              {oauth.url}
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard
+                    ?.writeText(oauth.url)
+                    .catch(() => {});
+                }}
+                className="rounded-md border border-border px-3 py-1 text-xs"
+              >
+                {t("复制链接")}
+              </button>
+              <button
+                type="button"
+                onClick={dismissOAuth}
+                className="rounded-md bg-primary px-3 py-1 text-xs text-primary-foreground"
+              >
+                {t("关闭")}
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
     </div>
   );

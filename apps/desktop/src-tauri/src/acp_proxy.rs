@@ -54,7 +54,10 @@ impl AcpProxy {
                         // Accepted sockets inherit the listener's nonblocking
                         // mode on Windows; blocking is required for timeouts.
                         if let Err(error) = stream.set_nonblocking(false) {
-                            eprintln!("acp proxy could not make the socket blocking: {error}");
+                            crate::log_error!(
+                                "acp-proxy",
+                                "acp proxy could not make the socket blocking: {error}"
+                            );
                             let _ = respond(stream, 500, "Internal Server Error", b"");
                             continue;
                         }
@@ -77,7 +80,10 @@ impl AcpProxy {
                                 heartbeat_interval,
                                 heartbeat_timeout,
                             ) {
-                                eprintln!("acp proxy connection failed: {error}");
+                                crate::log_error!(
+                                    "acp-proxy",
+                                    "acp proxy connection failed: {error}"
+                                );
                             }
                         });
                     }
@@ -95,7 +101,7 @@ impl AcpProxy {
                         thread::sleep(Duration::from_millis(10));
                     }
                     Err(error) => {
-                        eprintln!("acp proxy stopped accepting: {error}");
+                        crate::log_error!("acp-proxy", "acp proxy stopped accepting: {error}");
                         break;
                     }
                 }
@@ -147,13 +153,14 @@ fn handle_client(
     if !is_websocket_upgrade(&head) {
         return respond(client, 400, "Bad Request", b"");
     }
-    let presented = query_param(target, "token").unwrap_or_default();
+    let presented =
+        crate::query::decode_query_value(query_param(target, "token").unwrap_or_default());
     let protocol_ticket = ticket_from_protocol(&head);
     let (authorized, strip_protocol) = match protocol_ticket {
         Some((ticket_value, protocol)) if constant_time_eq(ticket_value, ticket) => {
             (true, Some(protocol))
         }
-        _ => (constant_time_eq(presented, ticket), None),
+        _ => (constant_time_eq(&presented, ticket), None),
     };
     if !authorized {
         return respond(client, 403, "Forbidden", b"");

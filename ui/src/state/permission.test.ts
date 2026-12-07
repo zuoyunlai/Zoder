@@ -231,8 +231,45 @@ describe("permission flow", () => {
     await pending;
   });
 
-  it("resolves only the current session's permission", async () => {
+  it("answers a background session's permission without switching to it", async () => {
     const connection = new PermissionConnection();
+    const store = makeStore(connection);
+    await store.getState().newSession();
+
+    const pending = connection.emitPermission("s2", "delete two");
+    await tick();
+
+    expect(store.getState().currentId).toBe("s1");
+    expect(
+      store.getState().answerPermissionForSession("s2", "allow_once"),
+    ).toBe(true);
+    await pending;
+
+    expect(connection.responsesBySession.get("s2")).toEqual({
+      outcome: { outcome: "selected", optionId: "allow_once" },
+    });
+    expect(store.getState().currentId).toBe("s1");
+    expect(store.getState().permission).toBeNull();
+    expect(
+      store
+        .getState()
+        .attention.some(
+          (item) => item.sessionId === "s2" && item.kind === "permission",
+        ),
+    ).toBe(false);
+  });
+
+  it("reports when a session has no pending permission", async () => {
+    const connection = new PermissionConnection();
+    const store = makeStore(connection);
+    await store.getState().newSession();
+
+    expect(
+      store.getState().answerPermissionForSession("s2", "allow_once"),
+    ).toBe(false);
+  });
+
+  it("resolves only the current session's permission", async () => {    const connection = new PermissionConnection();
     const store = makeStore(connection);
     await store.getState().newSession();
 

@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   attachmentToContentBlock,
+  estimateAttachmentTokens,
   fileToAttachment,
+  isTextFileName,
   promptContent,
+  textAttachment,
   type PromptAttachment,
 } from "./attachments";
 
@@ -43,6 +46,44 @@ describe("fileToAttachment", () => {
     await expect(
       fileToAttachment(imageFile("big.png", 5 * 1024 * 1024 + 1)),
     ).rejects.toThrow("图片不能超过 5 MB");
+  });
+});
+
+describe("isTextFileName", () => {
+  it("recognizes extensionless text files", () => {
+    expect(isTextFileName("Dockerfile")).toBe(true);
+    expect(isTextFileName("src/Makefile")).toBe(true);
+    expect(isTextFileName("src/Button.tsx")).toBe(true);
+    expect(isTextFileName("src/logo.png")).toBe(false);
+  });
+});
+
+describe("textAttachment", () => {
+  it("wraps workspace text for a resource block", () => {
+    const attachment = textAttachment({
+      name: "src/Button.tsx",
+      text: "export {}",
+    });
+    expect(attachment).toMatchObject({
+      name: "src/Button.tsx",
+      kind: "text",
+      mimeType: "text/plain",
+      text: "export {}",
+    });
+  });
+});
+
+describe("estimateAttachmentTokens", () => {
+  it("estimates text tokens and skips images", () => {
+    expect(
+      estimateAttachmentTokens({
+        kind: "text",
+        text: "a".repeat(400),
+      } as PromptAttachment),
+    ).toBe(100);
+    expect(
+      estimateAttachmentTokens({ kind: "image" } as PromptAttachment),
+    ).toBe(0);
   });
 });
 

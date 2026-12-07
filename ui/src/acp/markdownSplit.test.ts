@@ -31,4 +31,12 @@ describe("splitStableMarkdown", () => {
       tail: "```\nstill typing",
     });
   });
+
+  it("does not split inside a tilde fenced block", () => {
+    const text = "before\n\n~~~\ncode\n\nmore\n~~~\n\nafter";
+    expect(splitStableMarkdown(text)).toEqual({
+      stable: "before\n\n~~~\ncode\n\nmore\n~~~\n\n",
+      tail: "after",
+    });
+  });
 });
