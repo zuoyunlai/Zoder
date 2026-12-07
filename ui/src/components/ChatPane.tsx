@@ -37,6 +37,7 @@ export interface ChatPaneProps {
   onQuote?: (text: string) => void;
   contentWidth?: number | null;
   commands?: SlashCommand[];
+  commandsDisabled?: boolean;
   lastMessage?: string | null;
   history?: string[];
   showThinking?: boolean;
@@ -51,6 +52,7 @@ export interface ChatPaneProps {
   dictation?: { recording: boolean; busy: boolean; message: string | null };
   onToggleDictation?: () => void;
   onPreviewTool?: (port: number) => void;
+  onUndoFiles?: () => void;
   readOnly?: boolean;
 }
 
@@ -89,6 +91,7 @@ export function ChatPane({
   onQuote,
   contentWidth,
   commands,
+  commandsDisabled = false,
   lastMessage,
   history,
   showThinking = false,
@@ -103,6 +106,7 @@ export function ChatPane({
   dictation,
   onToggleDictation,
   onPreviewTool,
+  onUndoFiles,
   readOnly = false,
 }: ChatPaneProps) {
   const t = useT();
@@ -297,6 +301,7 @@ export function ChatPane({
                 status={item.status}
                 output={item.output}
                 diffs={item.diffs}
+                rawInput={item.rawInput}
                 outcome={item.outcome}
                 subagent={item.subagent}
                 onSwitchToApprove={onSwitchToApprove}
@@ -351,8 +356,22 @@ export function ChatPane({
           }
           className="mx-auto mb-2 w-full rounded-md border border-border bg-card text-xs"
         >
-          <summary className="cursor-pointer px-3 py-2 font-medium">
-            {t("本轮改动 {count} 个文件", { count: turn.length })}
+          <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 font-medium">
+            <span>
+              {t("本轮改动 {count} 个文件", { count: turn.length })}
+            </span>
+            {onUndoFiles ? (
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.preventDefault();
+                  onUndoFiles();
+                }}
+                className="rounded border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+              >
+                {t("撤销本轮文件")}
+              </button>
+            ) : null}
           </summary>
           <div className="border-t border-border px-3 py-2">
             {turn.map((diff) => (
@@ -393,6 +412,7 @@ export function ChatPane({
             onOpenAttachment={onOpenAttachment}
             contentWidth={contentWidth}
             commands={commands}
+            commandsDisabled={commandsDisabled}
             lastMessage={lastMessage}
             history={history}
             onChange={onDraftChange ?? (() => {})}

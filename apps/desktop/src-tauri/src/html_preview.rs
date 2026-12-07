@@ -214,6 +214,9 @@ fn handle_client(
         if relative.starts_with('/') || relative.contains('\\') {
             return respond_empty(&mut client, 403, "Forbidden");
         }
+        if relative.split('/').any(|segment| segment.starts_with('.')) {
+            return respond_empty(&mut client, 403, "Forbidden");
+        }
         if Path::new(&relative)
             .components()
             .any(|component| !matches!(component, Component::Normal(_)))
@@ -240,14 +243,14 @@ fn handle_client(
 
     let mime = mime_for_path(&file);
     let mut headers = String::from(
-        "X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nPermissions-Policy: camera=(), microphone=(), geolocation=()\r\n",
+        "Access-Control-Allow-Origin: *\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nPermissions-Policy: camera=(), microphone=(), geolocation=()\r\n",
     );
-    if mime == "text/html" {
-        let origin = &entry.origin;
-        headers.push_str(&format!(
-            "Content-Security-Policy: default-src {origin} data: blob:; script-src {origin} 'unsafe-inline' data: blob:; style-src {origin} 'unsafe-inline'; img-src {origin} data: blob:; font-src {origin} data:; media-src {origin} data: blob:; connect-src {origin}; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'\r\n"
-        ));
-    }
+    // Assets such as SVG run script when opened as a document, so every
+    // response carries the same connect-src fence as the entry page.
+    headers.push_str(&format!(
+        "Content-Security-Policy: default-src {origin} data: blob:; script-src {origin} 'unsafe-inline' data: blob:; style-src {origin} 'unsafe-inline'; img-src {origin} data: blob:; font-src {origin} data:; media-src {origin} data: blob:; connect-src {origin}; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'\r\n",
+        origin = entry.origin
+    ));
 
     respond_body(
         &mut client,
@@ -338,10 +341,12 @@ mod tests {
         assert!(page.contains("<html><link"));
         assert!(page.contains("Content-Security-Policy:"));
         assert!(page.contains(&format!("connect-src http://{host}:{port}")));
+        assert!(page.contains("Access-Control-Allow-Origin: *"));
 
         let css = get(port, &host, "/style.css");
         assert!(css.starts_with("HTTP/1.1 200 OK"));
         assert!(css.contains("Content-Type: text/css"));
+        assert!(css.contains("Content-Security-Policy:"));
         assert!(css.ends_with("body { color: red }"));
 
         let js = get(port, &host, "/assets/app.js");
@@ -369,6 +374,30 @@ mod tests {
         assert!(get(port, &host, "/../secret.txt").starts_with("HTTP/1.1 403 Forbidden"));
         assert!(get(port, &host, "/%2e%2e/secret.txt").starts_with("HTTP/1.1 403 Forbidden"));
         assert!(get(port, &host, "/..%5csecret.txt").starts_with("HTTP/1.1 403 Forbidden"));
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn refuses_dotfiles_under_the_entry_directory() {
+        let root = temp_workspace();
+        fs::write(root.join("index.html"), "<html/>").unwrap();
+        fs::write(root.join(".env"), "API_KEY=secret").unwrap();
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::write(root.join(".git/config"), "[remote]").unwrap();
+
+        let server = HtmlServer::start().unwrap();
+        let url = server.prepare(root.join("index.html")).unwrap();
+        let (ticket, port) = parts_of(&url);
+        let host = format!("{ticket}.localhost");
+
+        assert!(get(port, &host, "/.env").starts_with("HTTP/1.1 403 Forbidden"));
+        assert!(get(port, &host, "/.git/config").starts_with("HTTP/1.1 403 Forbidden"));
+        assert!(
+            get(port, &host, "/").starts_with("HTTP/1.1 200 OK"),
+            "{}",
+            get(port, &host, "/")
+        );
 
         fs::remove_dir_all(root).ok();
     }

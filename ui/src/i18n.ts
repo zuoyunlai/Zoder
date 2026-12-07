@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { createVersionedStorage } from "./settings/schema";
 
 export type Language = "zh" | "en";
 
@@ -49,6 +50,9 @@ const EN: Record<string, string> = {
   "预览 {name}": "Preview {name}",
   "导出 {name}": "Export {name}",
   "导出为 HTML": "Export as HTML",
+  "HTML 导出仅支持当前会话": "HTML export is only available for the current session",
+  "会话较大，HTML 导出已截断":
+    "The session is large; the HTML export was truncated",
   "导出": "Export",
   "关闭预览": "Close preview",
   "斜杠命令": "Slash commands",
@@ -116,6 +120,19 @@ const EN: Record<string, string> = {
     "Tool call parsing failed; the model was asked to reply in plain text",
   "回到底部": "Back to bottom",
   "本轮改动 {count} 个文件": "{count} files changed this turn",
+  "撤销本轮文件": "Undo this turn's files",
+  "原始调用": "Raw call",
+  "撤销上轮文件": "Undo last turn's files",
+  "恢复模型在上一轮改动的文件": "Restore files changed by the model in the last turn",
+  "撤销仅在桌面应用中可用": "Undo is only available in the desktop app",
+  "这一轮没有可恢复的文件改动": "This turn has no file changes to restore",
+  "有 {count} 个文件在回合后被修改。覆盖这些改动并恢复？":
+    "{count} files changed after this turn. Overwrite them and restore?",
+  "已恢复 {restored} 个文件，保留 {kept} 个用户改动":
+    "Restored {restored} files; kept {kept} user changes",
+  "已覆盖你的改动。要把覆盖前的版本放回去吗？":
+    "Your changes were overwritten. Put them back?",
+  "已放回 {count} 个文件": "Put back {count} files",
 
   "输入消息，Enter 发送": "Message... Enter to send",
   "发送消息，/ 调用指令": "Message Zoder, / for commands",
@@ -180,6 +197,9 @@ const EN: Record<string, string> = {
   "预览仅在桌面应用中可用": "Preview is only available in the desktop app",
   "添加选区": "Add selection",
   "已将选区添加到上下文": "Selection added to the context",
+  "已将本节添加到上下文": "Section added to the context",
+  "已将本节添加到上下文（已截断）":
+    "Section added to the context (truncated)",
   "还没有打开预览。在工具输出中点击「预览」开始。":
     "No preview yet. Click Preview on a tool output to start.",
   "关闭": "Close",
@@ -247,6 +267,8 @@ const EN: Record<string, string> = {
   "加载中…": "Loading...",
   "大纲": "Outline",
   "刷新大纲": "Refresh outline",
+  "Markdown 大纲": "Markdown outline",
+  "添加本节": "Add section",
   "筛选符号": "Filter symbols",
   "没有匹配的符号": "No matching symbols",
   "符号": "Symbols",
@@ -309,6 +331,8 @@ const EN: Record<string, string> = {
   "输入命令…": "Type a command...",
   "搜索命令": "Search commands",
   "未找到命令": "No commands found",
+  "接下来": "Next steps",
+  "已完成：{title}": "Done: {title}",
   "设置：{label}": "Settings: {label}",
   "导出当前会话": "Export current session",
   "切换到中文": "Switch to Chinese",
@@ -801,6 +825,32 @@ const EN: Record<string, string> = {
   "已锁定 {locked}/{total} 个项目技能":
     "{locked}/{total} project skills locked",
   "尚未锁定项目技能。": "No project skill lock yet.",
+  "不在 / 菜单": "Hidden from / menu",
+  "仅手动调用": "Manual only",
+  "工具受限": "Tools limited",
+  "本会话触发 {count} 次": "Triggered {count} time(s) this session",
+  "参数提示：{hint}": "Argument hint: {hint}",
+  "allowed-tools、paths、model、context 等字段会保存并展示，但当前后端尚未执行；user-invocable 已生效。":
+    "allowed-tools, paths, model and context are stored and shown, but the backend does not enforce them yet; user-invocable is enforced.",
+  "子代理": "Subagents",
+  "上下文已用 {percent}%，建议压缩或新开会话":
+    "Context is {percent}% full; compact or start a new session.",
+  "上下文较满，建议压缩或新开会话":
+    "Context is getting full; compact or start a new session.",
+  "读取 .claude/agents/ 下的代理定义，只读展示；修改文件后重新打开设置即可刷新。":
+    "Reads agent definitions from .claude/agents/ and shows them read-only. Reopen settings after editing files to refresh.",
+  "仅桌面版可读取代理定义。": "Agent definitions are only available in the desktop app.",
+  "无法读取代理定义：{message}": "Could not read agent definitions: {message}",
+  "还没有代理定义。在 .claude/agents/ 下新建 <name>.md。":
+    "No agent definitions yet. Create <name>.md under .claude/agents/.",
+  "后台运行": "Background",
+  "隔离": "Isolation",
+  "记忆": "Memory",
+  "权限模式": "Permission mode",
+  "工具": "Tools",
+  "已预加载技能": "Preloaded skills",
+  "当前仅展示定义；模型字段由后端执行，工具限制、预加载技能、记忆等尚未接入。":
+    "Definitions are listed only; the model field is honored by the backend, while tool restrictions, preloaded skills and memory are not wired yet.",
   "{count} 个技能已修改": "{count} skill(s) changed",
   "{count} 个锁定技能已缺失": "{count} locked skill(s) missing",
   "技能锁已更新": "Skill lock updated",
@@ -862,11 +912,21 @@ const EN: Record<string, string> = {
   "添加扩展": "Add extension",
   "工具调用": "Tool call",
   "子代理任务": "Subagent tasks",
+  "符号索引": "Symbol index",
+  "工作区符号搜索、@ 菜单与文件大纲。":
+    "Workspace symbol search, the @ menu and file outlines.",
   "子代理运行": "Subagent runs",
   "{count} 个失败": "{count} failed",
   "只读连接：可以查看会话，不能发送消息或审批。":
     "Read-only connection: you can view the session but cannot send messages or approve actions.",
   "开始只读配对": "Start read-only pairing",
+  "只读模式": "Read-only mode",
+  "只读模式下只允许查看会话与版本，发送、审批、打开会话和运行计划都会被拒绝。":
+    "In read-only mode only session listing and version are allowed; sending, approving, opening sessions and running schedules are rejected.",
+  "只读模式已启用": "Read-only mode is enabled",
+  "全部能力已启用": "All capabilities are enabled",
+  "仅启用：{groups}": "Enabled: {groups}",
+  "至少保留一个能力分组。": "Keep at least one capability group enabled.",
   "只读链接：对方可以查看会话，不能发送或审批。":
     "Read-only link: the guest can view the session but cannot send or approve.",
   "查看输出": "Show output",
@@ -889,6 +949,15 @@ const EN: Record<string, string> = {
   "复制输出": "Copy output",
   "重新生成": "Regenerate",
   "上下文用量": "Context usage",
+  "成本未知": "Cost unknown",
+  "本轮 {turn} · 累计 {total}": "This turn {turn} · total {total}",
+  "累计 {cost}": "Total {cost}",
+  "按 API 价估算": "Estimated from API pricing",
+  "供应商回报成本": "Cost reported by the provider",
+  "部分调用未返回成本": "Some calls did not return a cost",
+  "输入 {input} · 输出 {output} · 缓存读取 {cached}":
+    "Input {input} · output {output} · cached read {cached}",
+  "耗时 {seconds} 秒": "Took {seconds}s",
   "{count} 条消息": "{count} messages",
   "运行环境": "Runtime",
   "数据目录": "Data folder",
@@ -968,6 +1037,8 @@ const EN: Record<string, string> = {
   "控制智能体的轮次、上下文压缩与命令识别。":
     "Control turns, context compaction, and command recognition.",
   "识别斜杠命令": "Recognize slash commands",
+  "斜杠命令补全已关闭，可在 设置 → Agent 中开启。":
+    "Slash command completion is off. Enable it in Settings → Agent.",
   "最大轮次": "Max turns",
   "上下文窗口上限（Token）": "Context window limit (tokens)",
   "上下文压缩阈值 %": "Context compaction threshold %",
@@ -1107,24 +1178,31 @@ const EN: Record<string, string> = {
   "该审批属于其他工作区，请先切换工作区":
     "This approval belongs to another workspace; switch workspace first.",
   "子配方名称": "Sub-recipe name",
+  "LSP 诊断": "LSP diagnostics",
+  "用本机语言服务器分析当前文件并在大纲中列出问题。":
+    "Analyze the current file with a local language server and list problems in the outline.",
+  "问题": "Problems",
+  "诊断分析中…": "Analyzing diagnostics...",
+  "还有 {count} 个问题": "{count} more problem(s)",
+  "警告": "Warnings",
+  "提示": "Hints",
+  "信息": "Info",
 };
 
 export function hasEnglishTranslation(key: string): boolean {
   return key in EN;
 }
 
-let language: Language = loadLanguage();
-const listeners = new Set<() => void>();
+const languageStorage = createVersionedStorage<Language>({
+  key: STORAGE_KEY,
+  version: 1,
+  empty: () => "zh",
+  parse: (value) =>
+    value === "en" || value === "zh" ? value : undefined,
+});
 
-function loadLanguage(): Language {
-  try {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
-    if (stored === "en" || stored === "zh") return stored;
-  } catch {
-    // localStorage may be unavailable
-  }
-  return "zh";
-}
+let language: Language = languageStorage.load();
+const listeners = new Set<() => void>();
 
 export function getLanguage(): Language {
   return language;
@@ -1133,11 +1211,7 @@ export function getLanguage(): Language {
 export function setLanguage(next: Language): void {
   if (next === language) return;
   language = next;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, next);
-  } catch {
-    // ignore
-  }
+  languageStorage.save(next);
   for (const listener of listeners) listener();
 }
 

@@ -1,3 +1,4 @@
+use crate::logging::parse_log_day;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -9,13 +10,6 @@ pub struct LogFile {
     pub name: String,
     pub size: u64,
     pub day: u64,
-}
-
-pub fn parse_log_day(name: &str) -> Option<u64> {
-    name.strip_prefix("zoder-")?
-        .strip_suffix(".log")?
-        .parse()
-        .ok()
 }
 
 pub fn list_logs_in(dir: &Path) -> std::io::Result<Vec<LogFile>> {
@@ -70,8 +64,8 @@ pub fn list_logs() -> Result<Vec<LogFile>, String> {
 
 #[tauri::command]
 pub fn read_log(name: String, max_bytes: Option<u64>) -> Result<String, String> {
-    let day = parse_log_day(&name).ok_or_else(|| "无效的日志文件名".to_string())?;
-    let path = logs_dir()?.join(format!("zoder-{day}.log"));
+    parse_log_day(&name).ok_or_else(|| "无效的日志文件名".to_string())?;
+    let path = logs_dir()?.join(&name);
     let limit = max_bytes
         .map(|value| value as usize)
         .unwrap_or(MAX_READ_BYTES)
@@ -97,10 +91,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "zoder-log-viewer-{}-{name}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("zoder-log-viewer-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp dir");
         dir
@@ -109,6 +101,9 @@ mod tests {
     #[test]
     fn accepts_only_daily_log_names() {
         assert_eq!(parse_log_day("zoder-20600.log"), Some(20600));
+        assert!(parse_log_day("zoder-2026-12-07.log").is_some());
+        assert_eq!(parse_log_day("zoder-2026-02-30.log"), None);
+        assert_eq!(parse_log_day("zoder-2026-13-01.log"), None);
         assert_eq!(parse_log_day("zoder-1.log"), Some(1));
         assert_eq!(parse_log_day("../zoder-1.log"), None);
         assert_eq!(parse_log_day("zoder-1.log.bak"), None);
@@ -140,7 +135,10 @@ mod tests {
         let path = dir.join("zoder-1.log");
         std::fs::write(&path, "first\nsecond\nthird\n").unwrap();
 
-        assert_eq!(read_tail_from(&path, 1_000).unwrap(), "first\nsecond\nthird\n");
+        assert_eq!(
+            read_tail_from(&path, 1_000).unwrap(),
+            "first\nsecond\nthird\n"
+        );
         assert_eq!(read_tail_from(&path, 8).unwrap(), "third\n");
 
         let _ = std::fs::remove_dir_all(&dir);

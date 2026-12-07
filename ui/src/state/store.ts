@@ -19,9 +19,11 @@ import type {
 import { parseOAuthUrl } from "../mcpAuth";
 import { connectAcp } from "../acp/connection";
 import {
+  applyNativeSubagent,
   applyUpdate,
   interruptedMarker,
   subagentEvent,
+  subagentEventFromPayload,
   type TranscriptItem,
 } from "../acp/transcript";
 import {
@@ -44,6 +46,11 @@ import {
 } from "./attention";
 import { getDefaultMode } from "../preferences";
 import { errorMessage } from "../errors";
+import {
+  compareSkillsLock,
+  loadSkillsLock,
+  type SkillLockStatus,
+} from "../skillsLock";
 import { logError } from "../log";
 import { loadMcpServers, toAcpMcpServers } from "../mcp";
 import {
@@ -67,9 +74,21 @@ import type {
 } from "../schedules";
 import type { RecipeDefinition, RecipeEntry } from "../recipes";
 import type { ExtensionList, GooseExtension } from "../extensions";
-import type { SkillEntry, SkillInput } from "../skills";
+import {
+  filterUserInvocableCommands,
+  type SkillEntry,
+  type SkillInput,
+} from "../skills";
 import type { GooseApp } from "../apps";
 import type { SlashCommand } from "../slashCommands";
+import {
+  addSessionUsage,
+  emptyUsageTotals,
+  resetTurn,
+  type SessionUsage,
+  type WireUsage,
+} from "../usage";
+import { checkpointTurn, finishTurn } from "../snapshots";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
@@ -86,6 +105,7 @@ export interface AppState {
   currentId: string | null;
   items: TranscriptItem[];
   usage: Usage | null;
+  usageBySession: Record<string, SessionUsage>;
   contextReport: ContextReport | null;
   queued: number;
   running: string[];
@@ -163,6 +183,7 @@ export interface AppState {
   answerPermissionForSession(sessionId: string, optionId: string): boolean;
   dictationAvailability(): Promise<{ ready: boolean; message: string }>;
   transcribeAudio(audio: string, mimeType: string): Promise<string>;
+  checkSkillsLock(): Promise<SkillLockStatus[]>;
   getDiagnostics(level: "summary" | "full"): Promise<unknown>;
   rejectPermission(): void;
   elicitation: {
@@ -846,14 +867,60 @@ function createState(
           }));
         });
         conn.onCustomNotification?.((params) => {
-          const update = (
-            params as {
-              update?: {
-                sessionUpdate?: string;
-                status?: { type?: string; message?: string };
-              };
+          const custom = params as {
+            sessionId?: string;
+            update?: {
+              sessionUpdate?: string;
+              status?: { type?: string; message?: string };
+              parentToolCallId?: string;
+              event?: unknown;
+              usage?: WireUsage;
+            };
+          };
+          const update = custom.update;
+          if (
+            update?.sessionUpdate === "message_usage" &&
+            typeof custom.sessionId === "string" &&
+            update.usage
+          ) {
+            const sessionId = custom.sessionId;
+            const usage = update.usage;
+            set((state) => ({
+              usageBySession: {
+                ...state.usageBySession,
+                [sessionId]: addSessionUsage(
+                  state.usageBySession[sessionId],
+                  usage,
+                ),
+              },
+            }));
+            return;
+          }
+          if (
+            update?.sessionUpdate === "subagent_task" &&
+            typeof custom.sessionId === "string"
+          ) {
+            const toolCallId = update.parentToolCallId;
+            const event = subagentEventFromPayload(update.event);
+            if (typeof toolCallId === "string" && event) {
+              if (event.kind === "progress") {
+                const item = subagentAttentionItem(
+                  custom.sessionId,
+                  toolCallId,
+                  event.progress,
+                  sessionLabel(custom.sessionId),
+                  Date.now(),
+                );
+                if (item) addAttention(item);
+              }
+              if (custom.sessionId === get().currentId) {
+                set((state) => ({
+                  items: applyNativeSubagent(state.items, toolCallId, event),
+                }));
+              }
             }
-          ).update;
+            return;
+          }
           if (
             update?.sessionUpdate === "status_message" &&
             update.status?.message
@@ -1025,6 +1092,7 @@ function createState(
     cancelReconnect();
     const startWorkspace = get().workspace;
     let sessionId: string | null = get().currentId;
+    let snapshotId: string | null = null;
     try {
       const conn = await ensureConnection();
       if (!sessionId) {
@@ -1040,6 +1108,8 @@ function createState(
         enqueueMessage(sessionId, text, attachments);
         return;
       }
+
+      snapshotId = await checkpointTurn(startWorkspace, sessionId);
 
       const localUserId = uniqueId("user");
       set((state) => ({
@@ -1066,6 +1136,14 @@ function createState(
       }));
       runningSessions.add(sessionId);
       syncRunning();
+      set((state) => ({
+        usageBySession: {
+          ...state.usageBySession,
+          [sessionId as string]: resetTurn(
+            state.usageBySession[sessionId as string],
+          ) ?? { session: emptyUsageTotals(), turn: emptyUsageTotals() },
+        },
+      }));
 
       const response = await promptWithWatchdog(
         conn,
@@ -1138,6 +1216,9 @@ function createState(
         syncRunning();
         notifyIdle(sessionId);
       }
+      if (snapshotId && sessionId) {
+        await finishTurn(startWorkspace, sessionId, snapshotId);
+      }
     }
   }
 
@@ -1149,6 +1230,7 @@ function createState(
     currentId: null,
     items: [],
     usage: null,
+    usageBySession: {},
 
     contextReport: null,
     queued: 0,
@@ -1183,6 +1265,7 @@ function createState(
         }
         if (get().status !== "error") {
           set({ status: "ready" });
+          void get().checkSkillsLock();
         }
       } catch (error) {
         set({ status: "error", error: errorMessage(error) });
@@ -1698,10 +1781,17 @@ function createState(
         return [];
       }
       try {
-        return await conn.listSlashCommands(
+        const commands = await conn.listSlashCommands(
           get().workspace,
           get().currentId ?? undefined,
         );
+        if (!conn.listSkills) return commands;
+        try {
+          const skills = await conn.listSkills(get().workspace);
+          return filterUserInvocableCommands(commands, skills);
+        } catch {
+          return commands;
+        }
       } catch {
         return [];
       }
@@ -1779,6 +1869,11 @@ function createState(
       });
       loadingSessions.set(id, done);
       cancelReconnect();
+      set((state) => {
+        const usageBySession = { ...state.usageBySession };
+        delete usageBySession[id];
+        return { usageBySession };
+      });
       set({
         currentId: id,
         items: [],
@@ -1800,6 +1895,14 @@ function createState(
           cwd,
           toAcpMcpServers(loadMcpServers()),
         );
+        set((state) => {
+          const current = state.usageBySession[id];
+          const reset = resetTurn(current);
+          if (!reset || reset === current) return {};
+          return {
+            usageBySession: { ...state.usageBySession, [id]: reset },
+          };
+        });
         let configOptions = loaded.configOptions ?? get().configOptions;
         if (!configOptions) {
           const session = get().sessions.find((item) => item.sessionId === id) as
@@ -2108,8 +2211,28 @@ function createState(
       return conn.transcribeDictation(audio, mimeType, "model");
     },
 
-    async getDiagnostics(level) {
-      const sessionId = get().currentId;
+    async checkSkillsLock() {
+      if (get().readOnly) return [];
+      try {
+        const workspace = get().workspace;
+        if (!workspace) return [];
+        const lock = await loadSkillsLock(workspace);
+        if (!lock) return [];
+        const conn = await ensureConnection();
+        if (!conn.listSkills) return [];
+        const skills = await conn.listSkills(workspace);
+        const statuses = await compareSkillsLock(skills, lock);
+        const drift = statuses.filter((status) => status.state !== "locked");
+        if (drift.length > 0) {
+          set({ notice: `技能锁有 ${drift.length} 处变更` });
+        }
+        return statuses;
+      } catch {
+        return [];
+      }
+    },
+
+    async getDiagnostics(level) {      const sessionId = get().currentId;
       if (!sessionId) {
         throw new Error("请先选择会话");
       }

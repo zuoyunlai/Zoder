@@ -1,14 +1,25 @@
 import type { ThemeRegistry } from "./types";
+import { createVersionedStorage } from "../settings/schema";
 import { validateTheme } from "./validate";
 
 export const THEME_STORAGE_KEY = "zoder.ztheme";
 
+const themeStorage = createVersionedStorage<ThemeRegistry | null>({
+  key: THEME_STORAGE_KEY,
+  version: 1,
+  empty: () => null,
+  parse: (value) => {
+    if (!value || typeof value !== "object") return undefined;
+    try {
+      return validateTheme(value);
+    } catch {
+      return undefined;
+    }
+  },
+});
+
 export function saveTheme(theme: ThemeRegistry): void {
-  try {
-    localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(theme));
-  } catch {
-    // Storage may be unavailable or full; the theme still applies for this session.
-  }
+  themeStorage.save(theme);
 }
 
 export function removeTheme(): void {
@@ -20,13 +31,12 @@ export function removeTheme(): void {
 }
 
 export function loadTheme(): ThemeRegistry | null {
-  const raw = localStorage.getItem(THEME_STORAGE_KEY);
-  if (!raw) return null;
-
+  const theme = themeStorage.load();
+  if (theme) return theme;
   try {
-    return validateTheme(JSON.parse(raw));
-  } catch {
     localStorage.removeItem(THEME_STORAGE_KEY);
-    return null;
+  } catch {
+    // Storage may be unavailable; there is nothing to remove then.
   }
+  return null;
 }

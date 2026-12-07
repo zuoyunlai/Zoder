@@ -65,7 +65,7 @@ describe("WorkspaceTree", () => {
 
     expect(screen.queryByText("main.rs")).not.toBeInTheDocument();
     expect(
-      JSON.parse(window.localStorage.getItem("zoder.treeExpanded") ?? "{}")[
+      JSON.parse(window.localStorage.getItem("zoder.treeExpanded") ?? "{}").value[
         "C:/proj"
       ],
     ).toEqual([]);

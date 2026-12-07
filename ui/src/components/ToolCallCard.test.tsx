@@ -221,6 +221,23 @@ describe("ToolCallCard", () => {
     expect(screen.queryByRole("button", { name: "预览" })).toBeNull();
   });
 
+  it("shows the readable title and keeps the raw command", () => {
+    render(
+      <ToolCallCard
+        title="运行单元测试"
+        status="completed"
+        rawInput={{ command: "npm test -- --watch=false" }}
+        output="ok"
+      />,
+    );
+
+    expect(screen.getByText("运行单元测试")).toBeInTheDocument();
+    expect(screen.getByText("原始调用")).toBeInTheDocument();
+    expect(
+      screen.getByText("npm test -- --watch=false"),
+    ).toBeInTheDocument();
+  });
+
   it("offers to always allow the tool", () => {
     const onAlwaysAllow = vi.fn();
     render(

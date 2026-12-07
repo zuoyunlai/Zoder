@@ -114,19 +114,18 @@ export interface VersionedStorageOptions<T> {
   empty: () => T;
   parse(value: unknown): T | undefined;
   migrate?: (value: unknown, fromVersion: number) => unknown;
+  storage?: Partial<Pick<Storage, "getItem" | "setItem">>;
 }
 
 export function createVersionedStorage<T>(
   options: VersionedStorageOptions<T>,
 ): VersionedStorage<T> {
-  const { key, version, empty, parse, migrate } = options;
+  const { key, version, empty, parse, migrate, storage } = options;
+  const backing = storage ?? globalThis.localStorage;
 
   function write(value: T) {
     try {
-      globalThis.localStorage?.setItem(
-        key,
-        JSON.stringify({ version, value }),
-      );
+      backing?.setItem?.(key, JSON.stringify({ version, value }));
     } catch {
       // Storage may be unavailable or full; the caller keeps its in-memory copy.
     }
@@ -136,7 +135,7 @@ export function createVersionedStorage<T>(
     load() {
       let text: string | null = null;
       try {
-        text = globalThis.localStorage?.getItem(key) ?? null;
+        text = backing?.getItem?.(key) ?? null;
       } catch {
         return empty();
       }

@@ -3,7 +3,6 @@ import { Check, Copy } from "lucide-react";
 import type {
   DiffFile,
   SubagentProgress,
-  SubagentTaskStatus,
   ToolOutcome,
 } from "../acp/transcript";
 import { useT } from "../i18n";
@@ -12,6 +11,11 @@ import { languageFromToolTitle } from "../highlight";
 import { detectLocalPreviewUrl } from "../preview";
 import { DiffView } from "./DiffView";
 import { HighlightedCode } from "./HighlightedCode";
+import {
+  ToolResultSlot,
+  TOOL_RESULT_AFTER_OUTPUT,
+  TOOL_RESULT_BEFORE_OUTPUT,
+} from "../extensionPoints/toolResults";
 
 const STATUS_LABEL: Record<string, string> = {
   pending: "等待中",
@@ -31,20 +35,6 @@ const OUTCOME_LABEL: Record<string, string> = {
   approval_expired: "审批已过期",
 };
 
-const TASK_LABEL: Record<SubagentTaskStatus, string> = {
-  pending: "等待中",
-  running: "执行中",
-  completed: "已完成",
-  failed: "失败",
-};
-
-const TASK_DOT: Record<SubagentTaskStatus, string> = {
-  pending: "bg-muted-foreground/40",
-  running: "bg-sky-500 animate-pulse",
-  completed: "bg-emerald-500",
-  failed: "bg-destructive",
-};
-
 export interface ToolCallCardProps {
   itemId?: string;
   defaultOpen?: boolean;
@@ -52,6 +42,7 @@ export interface ToolCallCardProps {
   status: string;
   output?: string;
   diffs?: DiffFile[];
+  rawInput?: Record<string, unknown>;
   outcome?: ToolOutcome;
   subagent?: SubagentProgress;
   onSwitchToApprove?: () => void;
@@ -68,6 +59,7 @@ function ToolCallCardComponent({
   status,
   output,
   diffs,
+  rawInput,
   outcome,
   subagent,
   onSwitchToApprove,
@@ -89,10 +81,20 @@ function ToolCallCardComponent({
   const subagentDone = visibleSubagent
     ? visibleSubagent.completed + visibleSubagent.failed
     : 0;
-  const subagentPercent =
-    visibleSubagent && visibleSubagent.total > 0
-      ? Math.min(100, Math.round((subagentDone / visibleSubagent.total) * 100))
-      : 0;
+  const extensionProps: ToolCallCardProps = {
+    itemId,
+    defaultOpen,
+    title,
+    status,
+    output,
+    diffs,
+    rawInput,
+    outcome,
+    subagent,
+    onSwitchToApprove,
+    onAlwaysAllow,
+    onPreview,
+  };
   const outcomeTone =
     outcome?.code === "tool_error" || outcome?.code === "parse_error"
       ? "border-destructive/40 text-destructive"
@@ -203,85 +205,18 @@ function ToolCallCardComponent({
           ) : null}
         </div>
       ) : null}
-      {visibleSubagent ? (
-        <div className="border-t border-border px-3 py-2 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-medium">{t("子代理任务")}</span>
-            <span className="text-muted-foreground">
-              {visibleSubagent.state === "complete" &&
-              visibleSubagent.successRate !== undefined
-                ? t("成功率 {rate}%", {
-                    rate: Math.round(visibleSubagent.successRate),
-                  })
-                : t("{done}/{total} 完成", {
-                    done: subagentDone,
-                    total: visibleSubagent.total,
-                  })}
-            </span>
-          </div>
-          <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted">
-            <span
-              className={`block h-full rounded-full ${
-                visibleSubagent.failed > 0 ? "bg-amber-500" : "bg-emerald-500"
-              }`}
-              style={{ width: `${subagentPercent}%` }}
-            />
-          </span>
-          <ul
-            aria-label={t("子代理任务")}
-            className="mt-2 space-y-1 border-l border-border pl-2"
-          >
-            {visibleSubagent.tasks.map((task) => {
-              const longOutput = task.output
-                ? task.output.includes("\n") || task.output.length > 160
-                : false;
-              return (
-                <li
-                  key={task.id || task.name}
-                  className="flex items-start gap-2"
-                >
-                  <span
-                    className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
-                      TASK_DOT[task.status]
-                    }`}
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-2">
-                      <span className="truncate">{task.name}</span>
-                      {task.durationSecs !== undefined ? (
-                        <span className="shrink-0 text-[11px] text-muted-foreground">
-                          {task.durationSecs.toFixed(1)}s
-                        </span>
-                      ) : null}
-                    </span>
-                    {task.error ? (
-                      <span className="block text-[11px] text-destructive">
-                        {task.error}
-                      </span>
-                    ) : task.output ? (
-                      longOutput ? (
-                        <details className="mt-0.5">
-                          <summary className="cursor-pointer text-[11px] text-muted-foreground">
-                            {t("查看输出")}
-                          </summary>
-                          <pre className="mt-1 max-h-32 overflow-auto rounded bg-muted/50 p-1.5 font-mono text-[11px] whitespace-pre-wrap">
-                            {task.output}
-                          </pre>
-                        </details>
-                      ) : (
-                        <span className="block truncate text-[11px] text-muted-foreground">
-                          {task.output}
-                        </span>
-                      )
-                    ) : null}
-                  </span>
-                  <span className="shrink-0 text-[11px] text-muted-foreground">
-                    {t(TASK_LABEL[task.status])}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
+      <ToolResultSlot
+        point={TOOL_RESULT_BEFORE_OUTPUT}
+        props={extensionProps}
+      />
+      {rawInput && Object.keys(rawInput).length > 0 ? (
+        <div className="border-t border-border px-3 py-2">
+          <p className="text-[11px] text-muted-foreground">{t("原始调用")}</p>
+          <pre className="mt-1 max-h-48 overflow-auto font-mono text-xs whitespace-pre-wrap">
+            {typeof rawInput.command === "string" && rawInput.command.trim()
+              ? rawInput.command
+              : JSON.stringify(rawInput, null, 2)}
+          </pre>
         </div>
       ) : null}
       {output ? (
@@ -310,13 +245,7 @@ function ToolCallCardComponent({
           </pre>
         </div>
       ) : null}
-      {diffs?.length ? (
-        <div className="border-t border-border px-3 py-2">
-          {diffs.map((diff, index) => (
-            <DiffView key={`${diff.path}-${index}`} {...diff} />
-          ))}
-        </div>
-      ) : null}
+      <ToolResultSlot point={TOOL_RESULT_AFTER_OUTPUT} props={extensionProps} />
     </details>
   );
 }

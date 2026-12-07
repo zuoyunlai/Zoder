@@ -25,34 +25,41 @@ import { useT } from "../i18n";
 import { logError } from "../log";
 import { workspaceName } from "../workspace";
 import { SessionRenameDialog } from "./SessionRenameDialog";
+import { createVersionedStorage } from "../settings/schema";
 
 const EXPANDED_KEY = "zoder.treeExpanded";
 
-function loadExpanded(root: string): Record<string, boolean> {
-  try {
-    const raw = window.localStorage.getItem(EXPANDED_KEY);
-    const map = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-    const list = map[root];
-    if (!Array.isArray(list)) return {};
-    return Object.fromEntries(
-      list
-        .filter((path): path is string => typeof path === "string")
-        .map((path) => [path, true]),
-    );
-  } catch {
-    return {};
+function parseExpanded(
+  value: unknown,
+): Record<string, string[]> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
   }
+  const result: Record<string, string[]> = {};
+  for (const [root, paths] of Object.entries(value)) {
+    if (!Array.isArray(paths)) continue;
+    result[root] = paths.filter((path): path is string => typeof path === "string");
+  }
+  return result;
+}
+
+const expandedStorage = createVersionedStorage<Record<string, string[]>>({
+  key: EXPANDED_KEY,
+  version: 1,
+  empty: () => ({}),
+  parse: parseExpanded,
+});
+
+function loadExpanded(root: string): Record<string, boolean> {
+  const list = expandedStorage.load()[root];
+  if (!Array.isArray(list)) return {};
+  return Object.fromEntries(list.map((path) => [path, true]));
 }
 
 function saveExpanded(root: string, expanded: Record<string, boolean>) {
-  try {
-    const raw = window.localStorage.getItem(EXPANDED_KEY);
-    const map = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-    map[root] = Object.keys(expanded).filter((path) => expanded[path]);
-    window.localStorage.setItem(EXPANDED_KEY, JSON.stringify(map));
-  } catch {
-    // Storage may be unavailable; expansion still works in memory.
-  }
+  const map = expandedStorage.load();
+  map[root] = Object.keys(expanded).filter((path) => expanded[path]);
+  expandedStorage.save(map);
 }
 
 interface NodeState {

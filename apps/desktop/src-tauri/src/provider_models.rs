@@ -412,7 +412,11 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
     write_provider_file(&path, &format!("{output}\n"))
 }
 
-fn delete_from_dir(directory: &Path, id: &str, file: Option<&str>) -> Result<(), String> {
+fn deletable_provider_path(
+    directory: &Path,
+    id: &str,
+    file: Option<&str>,
+) -> Result<std::path::PathBuf, String> {
     let file = file.map(str::trim).filter(|file| !file.is_empty());
     let path = match file {
         Some(file) => stored_provider_path(directory, file)?,
@@ -430,7 +434,7 @@ fn delete_from_dir(directory: &Path, id: &str, file: Option<&str>) -> Result<(),
     if builtin {
         return Err("内置供应商不能删除".into());
     }
-    std::fs::remove_file(path).map_err(|error| error.to_string())
+    Ok(path)
 }
 
 #[tauri::command]
@@ -446,9 +450,19 @@ pub fn save_model_provider(provider: ProviderInput) -> Result<(), String> {
 
 #[tauri::command]
 pub fn delete_model_provider(id: String, file: Option<String>) -> Result<(), String> {
+    let file = file
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
     let directory = providers_dir()?;
-    delete_from_dir(&directory, &id, file.as_deref())?;
-    clear_key(&id)
+    let path = deletable_provider_path(&directory, &id, file)?;
+    let account = find_provider(&id, file)
+        .map(|provider| provider.key_account)
+        .unwrap_or_else(|_| id.clone());
+    if let Err(error) = clear_key(&account) {
+        crate::log_info!("provider", "clear key for {id} failed: {error}");
+    }
+    std::fs::remove_file(path).map_err(|error| error.to_string())
 }
 
 fn find_provider(id: &str, file: Option<&str>) -> Result<ProviderSummary, String> {
@@ -709,7 +723,7 @@ mod tests {
     #[test]
     fn refuses_to_delete_builtin_providers() {
         let dir = temp_dir();
-        assert!(delete_from_dir(&dir, "zoder-deepseek", None).is_err());
+        assert!(deletable_provider_path(&dir, "zoder-deepseek", None).is_err());
     }
 
     #[test]

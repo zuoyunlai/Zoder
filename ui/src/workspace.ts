@@ -1,3 +1,5 @@
+import { createVersionedStorage } from "./settings/schema";
+
 export interface DirEntry {
   name: string;
   path: string;
@@ -18,43 +20,42 @@ export function normalizeWorkspacePath(path: string): string {
   return path;
 }
 
+function parseStringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((path): path is string => typeof path === "string");
+}
+
+const archivedStorage = createVersionedStorage({
+  key: ARCHIVED_KEY,
+  version: 1,
+  empty: () => [],
+  parse: parseStringArray,
+});
+
+const workspaceStorage = createVersionedStorage({
+  key: STORAGE_KEY,
+  version: 1,
+  empty: () => "",
+  parse: (value) => (typeof value === "string" ? value : undefined),
+});
+
 export function loadArchivedWorkspaces(): string[] {
-  try {
-    const raw = localStorage.getItem(ARCHIVED_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((path): path is string => typeof path === "string")
-      .map(normalizeWorkspacePath);
-  } catch {
-    return [];
-  }
+  return archivedStorage
+    .load()
+    .filter((path) => typeof path === "string")
+    .map(normalizeWorkspacePath);
 }
 
 export function saveArchivedWorkspaces(paths: string[]): void {
-  try {
-    localStorage.setItem(ARCHIVED_KEY, JSON.stringify(paths));
-  } catch {
-    // Storage may be unavailable; the in-memory list still works.
-  }
+  archivedStorage.save(paths);
 }
 
 export function loadWorkspace(fallback: string): string {
-  try {
-    return normalizeWorkspacePath(
-      localStorage.getItem(STORAGE_KEY) ?? fallback,
-    );
-  } catch {
-    return normalizeWorkspacePath(fallback);
-  }
+  return normalizeWorkspacePath(workspaceStorage.load() || fallback);
 }
 
 export function saveWorkspace(path: string): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, normalizeWorkspacePath(path));
-  } catch {
-    // Storage may be unavailable; the in-memory workspace still works.
-  }
+  workspaceStorage.save(normalizeWorkspacePath(path));
 }
 
 export function workspaceName(path: string): string {
@@ -62,29 +63,32 @@ export function workspaceName(path: string): string {
   return parts[parts.length - 1] ?? path;
 }
 
-function loadLastSessions(): Record<string, string> {
-  try {
-    const raw = localStorage.getItem(LAST_SESSIONS_KEY);
-    const parsed = raw ? JSON.parse(raw) : null;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return {};
-    }
-    const result: Record<string, string> = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      if (typeof value === "string") result[key] = value;
-    }
-    return result;
-  } catch {
-    return {};
+function parseLastSessions(
+  value: unknown,
+): Record<string, string> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
   }
+  const result: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === "string") result[key] = item;
+  }
+  return result;
+}
+
+const lastSessionsStorage = createVersionedStorage({
+  key: LAST_SESSIONS_KEY,
+  version: 1,
+  empty: () => ({}),
+  parse: parseLastSessions,
+});
+
+function loadLastSessions(): Record<string, string> {
+  return lastSessionsStorage.load();
 }
 
 function saveLastSessions(map: Record<string, string>): void {
-  try {
-    localStorage.setItem(LAST_SESSIONS_KEY, JSON.stringify(map));
-  } catch {
-    // Storage may be unavailable; session restore simply stops working.
-  }
+  lastSessionsStorage.save(map);
 }
 
 export function loadLastSession(workspace: string): string | null {

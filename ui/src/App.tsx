@@ -37,7 +37,13 @@ import {
   SETTINGS_SECTIONS,
   type Section,
 } from "./components/SettingsDialog";
-import { CommandPalette, type Command } from "./components/CommandPalette";
+import {
+  CommandPalette,
+  type Command,
+  type CommandHandoff,
+} from "./components/CommandPalette";
+import { HandoffBar } from "./components/HandoffBar";
+import { resolveHandoff } from "./handoffs";
 import { StatusBar } from "./components/StatusBar";
 import type { ExtensionEntry } from "./extensions";
 import { useMediaQuery } from "./hooks/useMediaQuery";
@@ -49,12 +55,15 @@ import {
 import { setLanguage, useT } from "./i18n";
 import { logError } from "./log";
 import { errorMessage } from "./errors";
+import { createVersionedStorage } from "./settings/schema";
 import { dispatchLocalControl, LocalControlError } from "./localControl";
 import { useFeature } from "./features";
 import { usePlatformCapabilities } from "./platform/policy";
 import { startDictation, type DictationRecorder } from "./dictation";
 import { listenForOAuthUrls } from "./oauthEvents";
 import { closePreview, openPreview } from "./preview";
+import { planUndo, restoreOverwritten, undoSnapshot } from "./snapshots";
+import { sessionToHtml } from "./exportHtml";
 import {
   isMediaKind,
   loadPreviewForFile,
@@ -95,7 +104,13 @@ import {
   textAttachment,
   type PromptAttachment,
 } from "./attachments";
-import { directoryListing, selectionContext, truncateMentionText } from "./contextChips";
+import {
+  directoryListing,
+  selectionContext,
+  truncateMentionText,
+} from "./contextChips";
+import { sectionContext, type MarkdownSection } from "./markdownSections";
+import { searchMarkdownSectionMentions } from "./markdownMentions";
 import type { ComposerHandle } from "./components/Composer";
 import type { FileSelection } from "./components/FilePreview";
 import { useAppStore } from "./state/store";
@@ -153,29 +168,31 @@ function loadRightMode(): RightMode {
   return "home";
 }
 
+function widthStorage(key: string) {
+  return createVersionedStorage<number>({
+    key,
+    version: 1,
+    empty: () => 0,
+    parse: (value) =>
+      typeof value === "number" && Number.isFinite(value) && value > 0
+        ? value
+        : undefined,
+  });
+}
+
 function loadWidth(
   key: string,
   fallback: number,
   min: number,
   max: number,
 ): number {
-  try {
-    const value = Number(window.localStorage.getItem(key));
-    if (Number.isFinite(value) && value > 0) {
-      return Math.min(max, Math.max(min, value));
-    }
-  } catch {
-    // localStorage may be unavailable
-  }
+  const value = widthStorage(key).load();
+  if (value > 0) return Math.min(max, Math.max(min, value));
   return fallback;
 }
 
 function saveWidth(key: string, value: number) {
-  try {
-    window.localStorage.setItem(key, String(Math.round(value)));
-  } catch {
-    // ignore
-  }
+  widthStorage(key).save(Math.round(value));
 }
 
 function parseModels(value: unknown): ModelState | null {
@@ -242,6 +259,14 @@ function parseProviders(value: unknown): ProviderState | null {
   };
 }
 
+const updateCheckStorage = createVersionedStorage<number>({
+  key: "zoder.updateCheckedAt",
+  version: 1,
+  empty: () => 0,
+  parse: (value) =>
+    typeof value === "number" && Number.isFinite(value) ? value : undefined,
+});
+
 export default function App() {
   const t = useT();
   const chatWidth = useChatWidth();
@@ -255,12 +280,14 @@ export default function App() {
   const attentionCenterEnabled = useFeature("AttentionCenter");
   const contextChipsEnabled = useFeature("ContextChips");
   const elicitationEnabled = useFeature("Elicitation");
+  const symbolIndexEnabled = useFeature("SymbolIndex");
   const queued = useAppStore((state) => state.queued);
   const running = useAppStore((state) => state.running);
   const sessions = useAppStore((state) => state.sessions);
   const workspace = useAppStore((state) => state.workspace);
   const currentId = useAppStore((state) => state.currentId);
   const usage = useAppStore((state) => state.usage);
+  const usageBySession = useAppStore((state) => state.usageBySession);
   const contextReport = useAppStore((state) => state.contextReport);
   const listAgentMentions = useAppStore((state) => state.listAgentMentions);
   const loadContextReport = useAppStore((state) => state.loadContextReport);
@@ -340,6 +367,13 @@ export default function App() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [handoff, setHandoff] = useState<{
+    sourceTitle: string;
+    items: CommandHandoff[];
+  } | null>(null);
+  useEffect(() => {
+    setHandoff(null);
+  }, [currentId]);
   const [settingsSection, setSettingsSection] = useState<
     Section | undefined
   >(undefined);
@@ -364,6 +398,7 @@ export default function App() {
   const [rightMode, setRightMode] = useState<RightMode>(loadRightMode);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileLine, setFileLine] = useState<number | null>(null);
+  const [fileEpoch, setFileEpoch] = useState(0);
   const [gitBranch, setGitBranch] = useState<string | null>(null);
   const [extensionEntries, setExtensionEntries] = useState<ExtensionEntry[]>(
     [],
@@ -516,13 +551,27 @@ export default function App() {
   const searchMentions = useCallback(
     async (query: string) => {
       if (!isTauri() || !workspace) return [];
+      const sectionResults = await searchMarkdownSectionMentions(query, {
+        searchEntries: (fileQuery, limit) =>
+          invoke<MentionEntry[]>("search_workspace_entries", {
+            workspace,
+            query: fileQuery,
+            limit,
+          }),
+        readFile: (path) =>
+          invoke<string>("read_workspace_file", {
+            workspace,
+            relative: path,
+          }),
+      });
+      if (sectionResults) return sectionResults;
       const entries = await invoke<MentionEntry[]>("search_workspace_entries", {
         workspace,
         query,
         limit: 200,
       });
       let symbols: MentionEntry[] = [];
-      if (query.trim()) {
+      if (query.trim() && symbolIndexEnabled) {
         try {
           symbols = (await searchWorkspaceSymbols(workspace, query)).map(
             (symbol) => ({
@@ -575,6 +624,14 @@ export default function App() {
   const attachMention = useCallback(
     async (entry: MentionEntry): Promise<PromptAttachment | null> => {
       if (!isTauri() || !workspace || entry.kind === "agent") return null;
+      if (entry.kind === "section" && entry.section) {
+        const context = sectionContext(entry.path, entry.section);
+        return textAttachment({
+          name: context.name,
+          path: entry.path,
+          text: context.text,
+        });
+      }
       if (entry.isDir) {
         const entries = await invoke<DirEntry[]>("list_workspace_dir", {
           workspace,
@@ -632,6 +689,68 @@ export default function App() {
     showToast(t("已将选区添加到上下文"));
   }
 
+  function attachMarkdownSection(path: string, section: MarkdownSection) {
+    const context = sectionContext(path, section);
+    composerRef.current?.addAttachments([
+      textAttachment({ name: context.name, path, text: context.text }),
+    ]);
+    showToast(
+      context.truncated
+        ? t("已将本节添加到上下文（已截断）")
+        : t("已将本节添加到上下文"),
+    );
+  }
+
+  async function undoLastTurnFiles() {
+    if (!isTauri()) {
+      showToast(t("撤销仅在桌面应用中可用"));
+      return;
+    }
+    if (!workspace || !currentId) return;
+    try {
+      const plan = await planUndo(workspace, currentId);
+      if (plan.files.length === 0) {
+        showToast(t("这一轮没有可恢复的文件改动"));
+        return;
+      }
+      const conflicts = plan.files.filter(
+        (file) => file.status === "conflict",
+      ).length;
+      let force = false;
+      if (conflicts > 0) {
+        force = window.confirm(
+          t("有 {count} 个文件在回合后被修改。覆盖这些改动并恢复？", {
+            count: conflicts,
+          }),
+        );
+        if (!force) return;
+      }
+      const result = await undoSnapshot(workspace, currentId, force);
+      setFileEpoch((value) => value + 1);
+      showToast(
+        t("已恢复 {restored} 个文件，保留 {kept} 个用户改动", {
+          restored: result.restored,
+          kept: result.kept,
+        }),
+      );
+      if (force && result.restored > 0) {
+        const restore = window.confirm(
+          t("已覆盖你的改动。要把覆盖前的版本放回去吗？"),
+        );
+        if (restore) {
+          const count = await restoreOverwritten(
+            workspace,
+            plan.checkpointId,
+          );
+          setFileEpoch((value) => value + 1);
+          showToast(t("已放回 {count} 个文件", { count }));
+        }
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   useEffect(() => {
     if (!isTauri() || !workspace) {
       setGitBranch(null);
@@ -652,6 +771,10 @@ export default function App() {
   }, [workspace]);
 
   useEffect(() => {
+    if (!symbolIndexEnabled) {
+      setSymbolIndexing(false);
+      return;
+    }
     if (!isTauri() || !workspace) return;
     const generation = ++indexGeneration.current;
     setSymbolIndexing(true);
@@ -660,7 +783,7 @@ export default function App() {
       .finally(() => {
         if (indexGeneration.current === generation) setSymbolIndexing(false);
       });
-  }, [workspace]);
+  }, [workspace, symbolIndexEnabled]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -710,7 +833,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!isTauri() || !workspace) return;
+    if (!symbolIndexEnabled || !isTauri() || !workspace) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
     let bulkTimer: number | undefined;
@@ -760,7 +883,7 @@ export default function App() {
       if (bulkTimer) window.clearTimeout(bulkTimer);
       for (const timer of timers.values()) window.clearTimeout(timer);
     };
-  }, [workspace]);
+  }, [workspace, symbolIndexEnabled]);
 
   useEffect(() => {
     if (status !== "ready") return;
@@ -818,14 +941,9 @@ export default function App() {
 
   useEffect(() => {
     if (!isTauri()) return;
-    const CHECK_KEY = "zoder.updateCheckedAt";
-    try {
-      const last = Number(localStorage.getItem(CHECK_KEY));
-      if (Number.isFinite(last) && Date.now() - last < 24 * 60 * 60 * 1000) {
-        return;
-      }
-    } catch {
-      // Storage may be unavailable; still check once per launch.
+    const last = updateCheckStorage.load();
+    if (last > 0 && Date.now() - last < 24 * 60 * 60 * 1000) {
+      return;
     }
     let cancelled = false;
     const timer = window.setTimeout(() => {
@@ -842,11 +960,7 @@ export default function App() {
           if (isNewerVersion(release.version, version)) {
             setAvailableRelease(release);
           } else {
-            try {
-              localStorage.setItem(CHECK_KEY, String(Date.now()));
-            } catch {
-              // ignore
-            }
+            updateCheckStorage.save(Date.now());
           }
         } catch {
           // Offline or the repository is not reachable.
@@ -1044,7 +1158,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedFile, workspace]);
+  }, [selectedFile, workspace, fileEpoch]);
 
   useEffect(() => {
     if (!selectedFile || !isTauri()) return;
@@ -1160,6 +1274,43 @@ export default function App() {
         }),
       });
       return;
+    }
+    setSelectedFile(relative);
+    setRightOpen(true);
+  }
+
+  async function handleExportHtml(session: SessionInfo) {
+    if (session.sessionId !== currentId) {
+      useAppStore.setState({ error: t("HTML 导出仅支持当前会话") });
+      return;
+    }
+    const title = session.title ?? session.sessionId;
+    const safe =
+      title
+        .replace(/[\\/:*?"<>|\s]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "session";
+    const relative = `${safe}-${session.sessionId}.html`;
+    const { html, truncated } = sessionToHtml({
+      title,
+      exportedAt: Date.now(),
+      items: deferredItems,
+    });
+    try {
+      await invoke("write_workspace_file", {
+        workspace,
+        relative,
+        content: html,
+      });
+    } catch (error) {
+      useAppStore.setState({
+        error: t("写入导出文件失败：{message}", {
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      });
+      return;
+    }
+    if (truncated) {
+      useAppStore.setState({ error: t("会话较大，HTML 导出已截断") });
     }
     setSelectedFile(relative);
     setRightOpen(true);
@@ -1371,6 +1522,7 @@ export default function App() {
       onClosePanel={() => setRightOpen(false)}
       onSaveFile={platform.workspaceFiles ? saveFile : undefined}
       onAttachSelection={attachFileSelection}
+      onAttachSection={attachMarkdownSection}
       onSearchFiles={platform.fileSearch ? searchFiles : undefined}
       previewUrl={previewUrl}
       onClosePreview={stopPreview}
@@ -1616,6 +1768,7 @@ export default function App() {
       title: "切换到中文",
       keywords: ["language", "chinese", "中文"],
       section: "语言",
+      handoffs: [{ label: "Switch to English", commandId: "language.en" }],
       run: () => setLanguage("zh"),
     },
     {
@@ -1623,6 +1776,7 @@ export default function App() {
       title: "Switch to English",
       keywords: ["language", "english"],
       section: "语言",
+      handoffs: [{ label: "切换到中文", commandId: "language.zh" }],
       run: () => setLanguage("en"),
     },
   ];
@@ -1632,7 +1786,44 @@ export default function App() {
       title: "导出当前会话",
       keywords: ["export", "markdown", "json"],
       section: "会话",
+      handoffs: [{ label: "导出为 HTML", commandId: "session.exportHtml" }],
       run: () => void handleExport(currentSession),
+    });
+    paletteCommands.push({
+      id: "session.exportHtml",
+      title: "导出为 HTML",
+      keywords: ["export", "html", "share"],
+      section: "会话",
+      handoffs: [{ label: "导出当前会话", commandId: "session.export" }],
+      run: () => void handleExportHtml(currentSession),
+    });
+  }
+
+  function runHandoff(item: CommandHandoff) {
+    setHandoff(null);
+    const resolution = resolveHandoff(item, paletteCommands);
+    if (resolution.command) {
+      void resolution.command.run();
+      if (resolution.command.handoffs?.length) {
+        setHandoff({
+          sourceTitle: resolution.command.title,
+          items: resolution.command.handoffs,
+        });
+      }
+      return;
+    }
+    const prompt = resolution.prompt;
+    if (!prompt || !currentId || readOnly) return;
+    if (resolution.send) {
+      void send(prompt, []);
+      return;
+    }
+    setDrafts((previous) => {
+      const existing = previous[currentId] ?? "";
+      return {
+        ...previous,
+        [currentId]: existing ? `${existing}\n${prompt}` : prompt,
+      };
     });
   }
 
@@ -1737,7 +1928,15 @@ export default function App() {
             onReconnect={() => void init()}
           />
 
-          <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {handoff ? (
+              <HandoffBar
+                sourceTitle={handoff.sourceTitle}
+                items={handoff.items}
+                onRun={runHandoff}
+                onDismiss={() => setHandoff(null)}
+              />
+            ) : null}
             {currentId ? (
               <ChatPane
                 key={currentId ?? "no-session"}
@@ -1755,6 +1954,7 @@ export default function App() {
                 contentWidth={chatWidth}
                 showThinking={showThinking}
                 commands={slashCommandsEnabled ? slashCommands : []}
+                commandsDisabled={!slashCommandsEnabled}
                 detailedTools={replyStyle === "detailed"}
                 onQuote={quoteMessage}
                 lastMessage={lastUserMessage}
@@ -1798,6 +1998,9 @@ export default function App() {
                   ])
                 }
                 onPreviewTool={(port) => void startPreview(port)}
+                onUndoFiles={
+                  isTauri() ? () => void undoLastTurnFiles() : undefined
+                }
                 onSwitchToApprove={
                   modeState?.availableModes?.some(
                     (mode) => mode.id === "approve",
@@ -1859,9 +2062,15 @@ export default function App() {
         }
         model={modelState?.current}
         usage={usage}
+        sessionUsage={
+          currentId ? (usageBySession[currentId] ?? null) : null
+        }
         contextReport={contextReport}
         onLoadContextReport={() => void loadContextReport()}
         indexing={symbolIndexing}
+        onUndoFiles={
+          isTauri() ? () => void undoLastTurnFiles() : undefined
+        }
       />
 
       <SettingsDialog
@@ -1886,6 +2095,13 @@ export default function App() {
         open={paletteOpen}
         commands={paletteCommands}
         onClose={() => setPaletteOpen(false)}
+        onCommandRun={(command) => {
+          setHandoff(
+            command.handoffs?.length
+              ? { sourceTitle: command.title, items: command.handoffs }
+              : null,
+          );
+        }}
       />
       <NewProjectDialog
         open={newProjectOpen}

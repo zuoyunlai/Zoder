@@ -93,7 +93,23 @@ describe("CommandPalette", () => {
     fireEvent.click(screen.getByText("设置：MCP 服务器"));
 
     expect(
-      JSON.parse(localStorage.getItem("zoder.commandRecency") ?? "[]"),
+      JSON.parse(localStorage.getItem("zoder.commandRecency") ?? "{}").value,
     ).toEqual(["settings.mcp"]);
+  });
+
+  it("notifies the caller about the command it ran", () => {
+    const onCommandRun = vi.fn();
+    render(
+      <CommandPalette
+        open
+        commands={commands}
+        onClose={onClose}
+        onCommandRun={onCommandRun}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("新建会话"));
+
+    expect(onCommandRun).toHaveBeenCalledWith(commands[0]);
   });
 });

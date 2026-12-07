@@ -1,16 +1,20 @@
 import { useState } from "react";
+import { contextZone } from "../contextUsage";
 import { useT } from "../i18n";
 import type { ContextReport } from "../acp/connection";
 import type { ConnectionStatus, Usage } from "../state/store";
+import { formatCost, type SessionUsage, type UsageTotals } from "../usage";
 
 export interface StatusBarProps {
   status: ConnectionStatus;
   provider?: string;
   model?: string;
   usage: Usage | null;
+  sessionUsage?: SessionUsage | null;
   contextReport?: ContextReport | null;
   onLoadContextReport?: () => void;
   indexing?: boolean;
+  onUndoFiles?: () => void;
 }
 
 const STATUS_LABEL: Record<ConnectionStatus, string> = {
@@ -36,9 +40,11 @@ export function StatusBar({
   provider,
   model,
   usage,
+  sessionUsage,
   contextReport,
   onLoadContextReport,
   indexing = false,
+  onUndoFiles,
 }: StatusBarProps) {
   const t = useT();
   const [copied, setCopied] = useState(false);
@@ -47,19 +53,49 @@ export function StatusBar({
     usage && usage.size > 0
       ? Math.min(100, Math.round((usage.used / usage.size) * 100))
       : null;
+  const zone = contextZone(percent);
   const usageClass =
     percent === null
       ? ""
       : percent >= 95
         ? "text-destructive"
-        : percent >= 80
+        : zone === "critical"
           ? "text-amber-600 dark:text-amber-400"
-          : "";
+          : zone === "warning"
+            ? "text-amber-600/80 dark:text-amber-400/80"
+            : "";
   const usageText = usage
     ? `${usage.used.toLocaleString("zh-CN")} / ${usage.size.toLocaleString("zh-CN")}${
         percent !== null ? ` (${percent}%)` : ""
       }`
     : "";
+  const turnUsage = sessionUsage?.turn.messages ? sessionUsage.turn : null;
+  const totalUsage = sessionUsage?.session.messages
+    ? sessionUsage.session
+    : null;
+  const costText = (totals: UsageTotals) =>
+    totals.costKnown ? formatCost(totals.cost) : t("成本未知");
+  const costTitle = totalUsage
+    ? [
+        t("输入 {input} · 输出 {output} · 缓存读取 {cached}", {
+          input: totalUsage.input.toLocaleString("zh-CN"),
+          output: totalUsage.output.toLocaleString("zh-CN"),
+          cached: totalUsage.cacheRead.toLocaleString("zh-CN"),
+        }),
+        totalUsage.elapsedMs > 0
+          ? t("耗时 {seconds} 秒", {
+              seconds: Math.round(totalUsage.elapsedMs / 1000),
+            })
+          : null,
+        totalUsage.costKnown
+          ? totalUsage.estimated
+            ? t("按 API 价估算")
+            : t("供应商回报成本")
+          : t("部分调用未返回成本"),
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : undefined;
 
   async function copyUsage() {
     if (!usage) return;
@@ -93,11 +129,28 @@ export function StatusBar({
         ) : null}
         {provider ? <span>{provider}</span> : null}
         {model ? <span>{model}</span> : null}
+        {onUndoFiles ? (
+          <button
+            type="button"
+            onClick={onUndoFiles}
+            title={t("恢复模型在上一轮改动的文件")}
+            aria-label={t("撤销上轮文件")}
+            className="rounded border border-border px-2 py-0.5 hover:text-foreground"
+          >
+            {t("撤销上轮文件")}
+          </button>
+        ) : null}
         {usage ? (
           <button
             type="button"
             onClick={toggleReport}
-            title={t("上下文用量")}
+            title={
+              zone === "critical"
+                ? t("上下文已用 {percent}%，建议压缩或新开会话", {
+                    percent: percent ?? 0,
+                  })
+                : t("上下文用量")
+            }
             aria-label={t("上下文用量")}
             className={`flex items-center gap-1.5 ${usageClass}`}
           >
@@ -109,6 +162,21 @@ export function StatusBar({
             </span>
             {usageText}
           </button>
+        ) : null}
+        {zone === "critical" ? (
+          <span className="text-amber-600 dark:text-amber-400">
+            {t("上下文较满，建议压缩或新开会话")}
+          </span>
+        ) : null}
+        {totalUsage ? (
+          <span title={costTitle}>
+            {turnUsage
+              ? t("本轮 {turn} · 累计 {total}", {
+                  turn: costText(turnUsage),
+                  total: costText(totalUsage),
+                })
+              : t("累计 {cost}", { cost: costText(totalUsage) })}
+          </span>
         ) : null}
       </span>
       {reportOpen ? (

@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { useT, useLanguage } from "../i18n";
 import { symbolKindLabel } from "../symbols";
+import type { MarkdownSection } from "../markdownSections";
 import { useSpellCheckEnabled } from "../preferences";
 import {
   ATTACHMENT_TOKEN_WARN,
@@ -78,12 +79,13 @@ export interface MentionEntry {
   name: string;
   path: string;
   isDir: boolean;
-  kind?: "file" | "dir" | "symbol" | "agent";
+  kind?: "file" | "dir" | "symbol" | "agent" | "section";
   line?: number;
   symbolKind?: string;
   signature?: string;
   description?: string;
   mention?: string;
+  section?: MarkdownSection;
 }
 
 export interface ComposerProps {
@@ -93,6 +95,7 @@ export interface ComposerProps {
   chips?: ReactNode;
   contentWidth?: number | null;
   commands?: SlashCommand[];
+  commandsDisabled?: boolean;
   lastMessage?: string | null;
   history?: string[];
   mode?: ComposerMode;
@@ -119,6 +122,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   chips,
   contentWidth,
   commands = [],
+  commandsDisabled = false,
   lastMessage,
   history = [],
   mode,
@@ -145,7 +149,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const attachmentEpoch = useRef(0);
   useImperativeHandle(ref, () => ({
     addAttachments(items) {
-      setAttachments((previous) => [...previous, ...items]);
+      setAttachments((previous) => {
+        const seen = new Set(previous.map((item) => item.name));
+        const additions = items.filter((item) => {
+          if (seen.has(item.name)) return false;
+          seen.add(item.name);
+          return true;
+        });
+        return [...previous, ...additions];
+      });
       setAttachmentError(null);
     },
   }), []);
@@ -176,6 +188,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         .slice(0, 8)
     : [];
   const showMenu = matches.length > 0;
+  const showCommandsDisabledHint = commandsDisabled && slash;
   const menusOpen = plusOpen || modeOpen || modelOpen;
 
   useEffect(() => {
@@ -429,7 +442,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         ? `@${entry.path}:${entry.line ?? 1} `
         : entry.kind === "agent"
           ? `${entry.mention ?? `@${entry.name}`} `
-          : `@${entry.path}${entry.isDir ? "/" : ""} `;
+          : entry.kind === "section"
+            ? `@${entry.path}#${entry.section?.title ?? ""} `
+            : `@${entry.path}${entry.isDir ? "/" : ""} `;
     onChange(`${before}${insert}${after}`);
     setMention(null);
     if (attachMention && entry.kind !== "agent") {
@@ -529,6 +544,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           ref={menuRootRef}
           className="@container relative rounded-2xl border border-border bg-card shadow-sm transition-colors focus-within:border-primary/40"
         >
+          {showCommandsDisabledHint ? (
+            <p
+              role="status"
+              className="absolute bottom-full left-0 z-30 mb-2 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-muted-foreground shadow-lg"
+            >
+              {t("斜杠命令补全已关闭，可在 设置 → Agent 中开启。")}
+            </p>
+          ) : null}
+
           {showMenu ? (
             <ul
               role="listbox"
@@ -602,7 +626,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     >
                       {item.kind === "agent" ? (
                         <Bot className="h-4 w-4 shrink-0 text-sky-500" />
-                      ) : item.kind === "symbol" ? (
+                      ) : item.kind === "symbol" || item.kind === "section" ? (
                         <Hash className="h-4 w-4 shrink-0 text-sky-500" />
                       ) : item.isDir ? (
                         <Folder className="h-4 w-4 shrink-0 text-amber-500" />
@@ -614,11 +638,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         <span className="block truncate text-[11px] text-muted-foreground">
                           {item.kind === "agent"
                             ? item.description || item.path
-                            : item.kind === "symbol"
-                              ? `${item.path}:${item.line ?? 1} · ${t(
-                                  symbolKindLabel(item.symbolKind ?? "symbol"),
-                                )}`
-                              : item.path}
+                            : item.kind === "section"
+                              ? `${item.path}:${item.line ?? 1} · ${item.section?.label ?? item.name}`
+                              : item.kind === "symbol"
+                                ? `${item.path}:${item.line ?? 1} · ${t(
+                                    symbolKindLabel(item.symbolKind ?? "symbol"),
+                                  )}`
+                                : item.path}
                         </span>
                       </span>
                     </button>

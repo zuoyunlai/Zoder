@@ -3,7 +3,6 @@ import { RefreshCw, ScrollText, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
 import {
   clearLogs,
-  formatLogDay,
   formatLogSize,
   listLogs,
   readLog,
@@ -125,7 +124,7 @@ export function LogSettings() {
                 >
                   <span className="block truncate font-mono">{log.name}</span>
                   <span className="block text-[11px] text-muted-foreground">
-                    {formatLogDay(log.day)} · {formatLogSize(log.size)}
+                    {formatLogSize(log.size)}
                   </span>
                 </button>
               </li>

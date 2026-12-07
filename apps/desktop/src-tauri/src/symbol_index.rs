@@ -912,7 +912,10 @@ const Limit = 3
         let elapsed = started.elapsed();
 
         assert_eq!(symbols.len(), MAX_INDEX_FILES);
-        eprintln!("indexed {} symbols from 10k files in {elapsed:?}", symbols.len());
+        eprintln!(
+            "indexed {} symbols from 10k files in {elapsed:?}",
+            symbols.len()
+        );
         assert!(
             elapsed < std::time::Duration::from_secs(30),
             "indexing 10k files took {elapsed:?}"

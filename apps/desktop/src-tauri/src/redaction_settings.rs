@@ -42,7 +42,10 @@ pub fn normalize_patterns(patterns: &[String]) -> Result<Vec<String>, String> {
             continue;
         }
         if pattern.len() > MAX_PATTERN_LEN {
-            return Err(format!("第 {} 条规则超过 {MAX_PATTERN_LEN} 字符", index + 1));
+            return Err(format!(
+                "第 {} 条规则超过 {MAX_PATTERN_LEN} 字符",
+                index + 1
+            ));
         }
         regex::Regex::new(pattern)
             .map_err(|error| format!("第 {} 条规则无效：{error}", index + 1))?;
@@ -98,7 +101,12 @@ pub fn save_redaction_rules(patterns: Vec<String>) -> Result<RedactionInfo, Stri
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    write_rules_to(&path, &RedactionRules { patterns: patterns.clone() })?;
+    write_rules_to(
+        &path,
+        &RedactionRules {
+            patterns: patterns.clone(),
+        },
+    )?;
     Ok(info(&path, patterns))
 }
 
@@ -120,10 +128,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "zoder-redaction-{}-{name}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("zoder-redaction-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp dir");
         dir

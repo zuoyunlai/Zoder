@@ -1,4 +1,4 @@
-# Drives the running Zoder desktop app over its loopback JSON-RPC endpoint.
+﻿# Drives the running Zoder desktop app over its loopback JSON-RPC endpoint.
 # Start it first in Settings -> Pairing -> Start local control.
 $ErrorActionPreference = "Stop"
 
@@ -6,6 +6,7 @@ function Show-Usage {
   Write-Host @"
 Usage:
   zoderctl.ps1 version
+  zoderctl.ps1 capabilities
   zoderctl.ps1 session list
   zoderctl.ps1 session open <sessionId>
   zoderctl.ps1 prompt send <sessionId|-> <text...>
@@ -40,6 +41,9 @@ $params = @{}
 switch ($args[0]) {
   "version" {
     $method = "app.version"
+  }
+  "capabilities" {
+    $method = "local-control.capabilities"
   }
   "session" {
     if ($args.Count -lt 2) { Show-Usage; exit 1 }

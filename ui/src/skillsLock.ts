@@ -69,7 +69,12 @@ export async function buildSkillsLock(
   const skills: Record<string, SkillLockEntry> = {};
   for (const entry of entries) {
     if (entry.global) continue;
-    skills[entry.name] = { hash: await skillHash(entry) };
+    const lock: SkillLockEntry = { hash: await skillHash(entry) };
+    const version = entry.properties?.version;
+    if (typeof version === "string" && version) lock.version = version;
+    const source = entry.properties?.source;
+    if (typeof source === "string" && source) lock.source = source;
+    skills[entry.name] = lock;
   }
   return { version: SKILLS_LOCK_VERSION, skills };
 }

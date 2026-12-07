@@ -16,7 +16,7 @@ Zoder 是一个通过 ACP 接入内置智能体后端的桌面智能体。当前
 - 发布版启用 CSP；sidecar 就绪探测使用带 `X-Secret-Key` 的 `/ready`；shell 与 MCP stdio 子进程启动前移除注入的密钥环境变量；`ZODER_GOOSE_BIN` 仅在调试构建生效
 - 未发送的输入与排队中的消息按会话保存在本机，切换会话或重启应用后恢复
 - 后台会话的审批请求不再自动取消：顶栏通知中心汇总等待审批、已完成与出错的会话，点击可直接切换并处理
-- 工作区选择、懒加载项目树（遵循 `.gitignore` / `.ignore`）、文件搜索、文件预览与编辑；图片文件（PNG/JPEG/GIF/WebP/BMP/SVG/ICO/AVIF）可直接预览（大图自动缩放到 2048px 并缓存），打开文件时会预加载同目录相邻的文本/图片，PDF 在面板内查看，音频/视频可直接播放，HTML 在沙箱 iframe 中预览（可加载同目录资源），文件树支持新建文件/文件夹、重命名与删除（删除前确认）
+- 工作区选择、懒加载项目树（遵循 `.gitignore` / `.ignore`）、文件搜索、文件预览与编辑；图片文件（PNG/JPEG/GIF/WebP/BMP/SVG/ICO/AVIF）可直接预览（大图自动缩放到 2048px 并缓存），打开文件时会预加载同目录相邻的文本/图片，Markdown 大纲可把单节添加到上下文，`@文件#标题` 也可直接引用单节，PDF 在面板内查看，音频/视频可直接播放，HTML 在沙箱 iframe 中预览（可加载同目录资源），文件树支持新建文件/文件夹、重命名与删除（删除前确认）
 - 助手回复按 Markdown 渲染，代码块一键复制
 - 亮色 / 暗色 / 跟随系统三种主题
 - 界面默认中文，可切换英文（i18n）
@@ -248,6 +248,16 @@ powershell -File scripts/build-installer.ps1
 
 开发调试仍可用 Vite（见“开发”）。
 
+## 本地控制
+
+“设置” → “配对” 底部的“本地控制”默认关闭。启动后只监听 `127.0.0.1` 的随机端口，请求需要 `Authorization: Bearer <token>`，并拒绝带浏览器 `Origin` 的请求。端口写入 `%LOCALAPPDATA%\Zoder\local-control.json`，token 单独保存在 `local-control.token`。
+
+- 可用方法：`app.version`、`local-control.capabilities`、`session.list`、`session.open`、`prompt.send`、`permission.answer`、`schedule.run`；
+- “能力分组”可分别启停会话、提示词、审批与定时计划；未列出的分组会返回 `-32002`，`app.version` 与 `local-control.capabilities` 始终可用；
+- 勾选“只读模式”后，服务端只允许 `app.version`、`local-control.capabilities` 和 `session.list`；发送提示词、审批、打开会话和运行计划会返回 `-32001`；
+- 只读开关与能力分组在服务运行期间锁定，修改后需停止再启动；
+- `scripts/zoderctl.ps1 capabilities` 可查看当前模式和每个方法的 `readOnly` / `destructive` 注解。
+
 ## 测试
 
 ```powershell
@@ -258,7 +268,7 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 
 端到端测试使用 `ui/e2e/fake-agent.mjs`（端口 4399）和 `vite preview`（端口 5183），不依赖真实 API Key。
 
-引擎设置以 `ui/src/settings/engine.json` 为唯一清单，生成文档见 [docs/engine-settings.md](docs/engine-settings.md)；`npm run check:engine-settings` 校验清单、i18n 与文档一致性。
+引擎设置以 `ui/src/settings/engine.json` 为唯一清单，生成文档见 [docs/engine-settings.md](docs/engine-settings.md)；`npm run check:engine-settings` 校验清单、i18n 与文档一致性，`npm run test:engine-settings` 覆盖清单规则。
 
 ## 真实后端验收清单
 

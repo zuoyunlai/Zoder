@@ -9,11 +9,17 @@ import { useT } from "../i18n";
 import type { DirEntry } from "../workspace";
 import { searchWorkspaceSymbols, type WorkspaceSymbol } from "../symbols";
 import { FileOutline } from "./FileOutline";
+import { MarkdownOutline } from "./MarkdownOutline";
+import type { MarkdownSection } from "../markdownSections";
 import { FilePreview, type FileSelection } from "./FilePreview";
 import type { FileMeta } from "../filePreview/registry";
 import { useFeature } from "../features";
 import { SymbolSearchList } from "./SymbolSearchList";
 import { WorkspaceTree } from "./WorkspaceTree";
+import {
+  resolveRightPanelModes,
+  type RightPanelModeId,
+} from "../extensionPoints/rightPanelModes";
 
 export interface RightPanelProps {  workspace: string;
   listDir: (relative: string) => Promise<DirEntry[]>;
@@ -29,6 +35,7 @@ export interface RightPanelProps {  workspace: string;
   onClosePanel: () => void;
   onSaveFile?: (content: string) => Promise<void>;
   onAttachSelection?: (path: string, selection: FileSelection) => void;
+  onAttachSection?: (path: string, section: MarkdownSection) => void;
   onSearchFiles?: (query: string) => Promise<string[]>;
   previewUrl?: string | null;
   onClosePreview?: () => void;
@@ -57,6 +64,7 @@ export function RightPanel({
   onClosePanel,
   onSaveFile,
   onAttachSelection,
+  onAttachSection,
   onSearchFiles,
   previewUrl,
   onClosePreview,
@@ -71,14 +79,22 @@ export function RightPanel({
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
-  const [searchMode, setSearchMode] = useState<
-    "files" | "content" | "symbols" | "preview"
-  >("files");
+  const [searchMode, setSearchMode] = useState<RightPanelModeId>("files");
   const previewEnabled = useFeature("Preview");
+  const symbolIndexEnabled = useFeature("SymbolIndex");
 
   useEffect(() => {
     if (previewUrl && previewEnabled) setSearchMode("preview");
   }, [previewUrl, previewEnabled]);
+
+  useEffect(() => {
+    if (
+      (!symbolIndexEnabled && searchMode === "symbols") ||
+      (!previewEnabled && searchMode === "preview")
+    ) {
+      setSearchMode("files");
+    }
+  }, [symbolIndexEnabled, previewEnabled, searchMode]);
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [matches, setMatches] = useState<ContentMatch[]>([]);
   const [symbolResults, setSymbolResults] = useState<WorkspaceSymbol[]>([]);
@@ -188,7 +204,7 @@ export function RightPanel({
 
   useEffect(() => {
     const query = debouncedSearch.trim();
-    if (searchMode !== "symbols" || !query) {
+    if (searchMode !== "symbols" || !query || !symbolIndexEnabled) {
       setSymbolResults([]);
       setSearching(false);
       return;
@@ -215,10 +231,17 @@ export function RightPanel({
     return () => {
       cancelled = true;
     };
-  }, [searchMode, debouncedSearch, workspace]);
+  }, [searchMode, debouncedSearch, workspace, symbolIndexEnabled]);
 
   const activeQuery = debouncedSearch.trim();
   const showSearch = Boolean(onSearchFiles || platform.fileSearch) && !selectedFile;
+  const searchModes = resolveRightPanelModes((feature) =>
+    feature === "SymbolIndex"
+      ? symbolIndexEnabled
+      : feature === "Preview"
+        ? previewEnabled
+        : false,
+  );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
@@ -298,30 +321,19 @@ export function RightPanel({
             ) : null}
           </div>
           <div className="mt-1.5 flex items-center gap-2">
-            {(previewEnabled
-              ? (["files", "content", "symbols", "preview"] as const)
-              : (["files", "content", "symbols"] as const)
-            ).map((mode) => (
+            {searchModes.map((mode) => (
               <button
-                key={mode}
+                key={mode.id}
                 type="button"
-                aria-pressed={searchMode === mode}
-                onClick={() => setSearchMode(mode)}
+                aria-pressed={searchMode === mode.id}
+                onClick={() => setSearchMode(mode.id)}
                 className={`rounded-full border px-2 py-0.5 text-[11px] ${
-                  searchMode === mode
+                  searchMode === mode.id
                     ? "border-primary/50 bg-primary/10 text-foreground"
                     : "border-border text-muted-foreground hover:text-foreground"
                 }`}
               >
-                {t(
-                  mode === "files"
-                    ? "文件"
-                    : mode === "content"
-                      ? "内容"
-                      : mode === "symbols"
-                        ? "符号"
-                        : "预览",
-                )}
+                {t(mode.label)}
               </button>
             ))}
             {searchMode === "content" ? (
@@ -402,9 +414,22 @@ export function RightPanel({
         ) : fileContent !== null || fileImage || fileUrl || fileMeta ? (
           <>
             {!fileImage &&
-            (!fileMeta ||
-              fileMeta.kind === "text" ||
-              fileMeta.kind === "markdown") ? (
+            fileMeta?.kind === "markdown" &&
+            fileContent !== null &&
+            onAttachSection ? (
+              <MarkdownOutline
+                path={selectedFile}
+                content={fileContent}
+                onSelect={(line) => openFile(selectedFile, line)}
+                onAttach={(section) =>
+                  onAttachSection(selectedFile, section)
+                }
+              />
+            ) : !fileImage &&
+              symbolIndexEnabled &&
+              (!fileMeta ||
+                fileMeta.kind === "text" ||
+                fileMeta.kind === "markdown") ? (
               <FileOutline
                 workspace={workspace}
                 path={selectedFile}
@@ -448,7 +473,7 @@ export function RightPanel({
             <p role="alert" className="px-2 py-1 text-xs text-destructive">
               {searchError}
             </p>
-          ) : searchMode === "symbols" ? (
+          ) : searchMode === "symbols" && symbolIndexEnabled ? (
             <SymbolSearchList
               symbols={symbolResults}
               onOpen={(symbol) => openFile(symbol.file, symbol.line)}

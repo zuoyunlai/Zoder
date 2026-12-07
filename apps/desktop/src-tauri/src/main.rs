@@ -5,6 +5,7 @@ compile_error!("Zoder desktop currently supports Windows only");
 
 mod acp_proxy;
 mod bootstrap;
+mod claude_agents;
 mod engine_settings;
 mod fsutil;
 mod goose;
@@ -14,8 +15,9 @@ mod image_cache;
 mod image_preview;
 mod local_control;
 mod local_http;
-mod logging;
 mod log_viewer;
+mod logging;
+mod lsp;
 mod media;
 mod notify;
 mod pairing;
@@ -29,6 +31,7 @@ mod secret_broker;
 mod secrets;
 mod session_db;
 mod sidecar_events;
+mod snapshots;
 mod symbol_index;
 mod updater;
 mod workspace;
@@ -212,6 +215,7 @@ fn main() {
         .manage(local_control::LocalControlState::default())
         .manage(workspace_watch::WatchState::default())
         .manage(symbol_index::SymbolIndexState::default())
+        .manage(lsp::LspState::default())
         .manage(media::MediaState::default())
         .manage(image_cache::ImageCacheState::default())
         .manage(html_preview::HtmlState::default())
@@ -258,8 +262,15 @@ fn main() {
             preview_proxy::preview_open,
             preview_proxy::preview_close,
             preview_proxy::preview_status,
+            snapshots::snapshot_status,
+            snapshots::snapshot_checkpoint,
+            snapshots::snapshot_finish,
+            snapshots::snapshot_plan_undo,
+            snapshots::snapshot_undo,
+            snapshots::snapshot_restore_overwritten,
             local_control::local_control_respond,
             hooks_info::list_hooks,
+            claude_agents::list_claude_agents,
             workspace::validate_workspace,
             workspace::create_workspace,
             workspace::list_workspace_dir,
@@ -293,6 +304,7 @@ fn main() {
             symbol_index::search_symbols,
             symbol_index::file_outline,
             symbol_index::update_workspace_file,
+            lsp::lsp_diagnostics,
             notify::notify_turn_done,
             notify::set_window_title,
             updater::check_update,

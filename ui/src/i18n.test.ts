@@ -31,7 +31,7 @@ describe("i18n", () => {
     expect(translate("在 {name} 新建会话", { name: "Zoder" })).toBe(
       "New chat in Zoder",
     );
-    expect(window.localStorage.getItem("zoder.language")).toBe("en");
+    expect(JSON.parse(window.localStorage.getItem("zoder.language") ?? "{}").value).toBe("en");
   });
 
   it("falls back to the Chinese text for unknown strings", () => {

@@ -6,6 +6,43 @@ import { useT } from "../../i18n";
 import { useFeature } from "../../features";
 import { errorMessage } from "../../errors";
 import { logError } from "../../log";
+import { createSettingsStore } from "../../settings/schema";
+
+const CONTROL_GROUPS = [
+  { id: "sessions", label: "会话" },
+  { id: "prompts", label: "提示词" },
+  { id: "permissions", label: "审批" },
+  { id: "schedules", label: "定时计划" },
+] as const;
+
+const CONTROL_GROUP_IDS = CONTROL_GROUPS.map((group) => group.id);
+
+function parseGroups(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter(
+    (group): group is string =>
+      typeof group === "string" &&
+      (CONTROL_GROUP_IDS as readonly string[]).includes(group),
+  );
+}
+
+export const localControlPrefs = createSettingsStore<{
+  readOnly: boolean;
+  groups: string[];
+}>({
+  key: "zoder.localControl",
+  version: 2,
+  definitions: {
+    readOnly: {
+      defaultValue: false,
+      parse: (value) => (typeof value === "boolean" ? value : undefined),
+    },
+    groups: {
+      defaultValue: [],
+      parse: parseGroups,
+    },
+  },
+});
 
 interface PairingClientInfo {
   id: number;
@@ -17,6 +54,8 @@ interface PairingClientInfo {
 interface LocalControlStatus {
   running: boolean;
   port: number | null;
+  readOnly: boolean;
+  groups: string[];
 }
 
 export function PairingSettings() {
@@ -27,10 +66,18 @@ export function PairingSettings() {
   const [clients, setClients] = useState<PairingClientInfo[]>([]);
   const [copiedLink, setCopiedLink] = useState(false);
   const [readOnlyLink, setReadOnlyLink] = useState(false);
+  const [localControlReadOnly, setLocalControlReadOnly] = useState(
+    () => localControlPrefs.get().readOnly,
+  );
+  const [localControlGroups, setLocalControlGroups] = useState(
+    () => localControlPrefs.get().groups,
+  );
   const [message, setMessage] = useState<string | null>(null);
   const [localControl, setLocalControl] = useState<LocalControlStatus>({
     running: false,
     port: null,
+    readOnly: false,
+    groups: [],
   });
 
   useEffect(() => {
@@ -77,11 +124,38 @@ export function PairingSettings() {
       .catch((error) => logError("local-control-status", error));
   }, []);
 
+  function toggleGroup(id: string, checked: boolean) {
+    const current =
+      localControlGroups.length === 0
+        ? [...CONTROL_GROUP_IDS]
+        : localControlGroups;
+    const next = checked
+      ? [...new Set([...current, id])]
+      : current.filter((group) => group !== id);
+    if (next.length === 0) return;
+    const normalized =
+      next.length === CONTROL_GROUP_IDS.length
+        ? []
+        : CONTROL_GROUP_IDS.filter((group) => next.includes(group));
+    setLocalControlGroups(normalized);
+    localControlPrefs.set({ groups: normalized });
+  }
+
+  function isGroupChecked(id: string): boolean {
+    const active = localControl.running
+      ? localControl.groups
+      : localControlGroups;
+    return active.length === 0 || active.includes(id);
+  }
+
   async function toggleLocalControl() {
     setMessage(null);
     try {
       const status = await invoke<LocalControlStatus>(
         localControl.running ? "stop_local_control" : "start_local_control",
+        localControl.running
+          ? undefined
+          : { readOnly: localControlReadOnly, groups: localControlGroups },
       );
       setLocalControl(status);
       setMessage(
@@ -267,6 +341,71 @@ export function PairingSettings() {
               "开启后，本机脚本可通过 JSON-RPC 驱动会话与审批；仅监听回环地址，默认关闭。",
             )}
           </p>
+          <label className="mt-3 flex items-center justify-between gap-3 text-sm">
+            <span>{t("只读模式")}</span>
+            <input
+              type="checkbox"
+              checked={
+                localControl.running
+                  ? localControl.readOnly
+                  : localControlReadOnly
+              }
+              disabled={localControl.running}
+              onChange={(event) => {
+                const next = event.target.checked;
+                setLocalControlReadOnly(next);
+                localControlPrefs.set({ readOnly: next });
+              }}
+              className="h-4 w-4 accent-primary"
+            />
+          </label>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t(
+              "只读模式下只允许查看会话与版本，发送、审批、打开会话和运行计划都会被拒绝。",
+            )}
+          </p>
+          {localControl.running && localControl.readOnly ? (
+            <p className="mt-1 text-xs text-emerald-600 dark:text-emerald-400">
+              {t("只读模式已启用")}
+            </p>
+          ) : null}
+          <div className="mt-3 grid gap-1 sm:grid-cols-2">
+            {CONTROL_GROUPS.map((group) => (
+              <label
+                key={group.id}
+                className="flex items-center justify-between gap-3 text-sm"
+              >
+                <span>{t(group.label)}</span>
+                <input
+                  type="checkbox"
+                  checked={isGroupChecked(group.id)}
+                  disabled={localControl.running}
+                  onChange={(event) =>
+                    toggleGroup(group.id, event.target.checked)
+                  }
+                  className="h-4 w-4 accent-primary"
+                />
+              </label>
+            ))}
+          </div>
+          {!localControl.running ? (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t("至少保留一个能力分组。")}
+            </p>
+          ) : null}
+          {localControl.running ? (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {localControl.groups.length === 0
+                ? t("全部能力已启用")
+                : t("仅启用：{groups}", {
+                    groups: CONTROL_GROUPS.filter((group) =>
+                      localControl.groups.includes(group.id),
+                    )
+                      .map((group) => t(group.label))
+                      .join("、"),
+                  })}
+            </p>
+          ) : null}
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <button
               type="button"

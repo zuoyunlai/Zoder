@@ -1,11 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n";
+import { createVersionedStorage } from "../settings/schema";
+
+export interface CommandHandoff {
+  label: string;
+  commandId?: string;
+  prompt?: string;
+  send?: boolean;
+}
 
 export interface Command {
   id: string;
   title: string;
   keywords?: string[];
   section: string;
+  handoffs?: CommandHandoff[];
   run: () => void | Promise<void>;
 }
 
@@ -13,28 +22,29 @@ interface CommandPaletteProps {
   open: boolean;
   commands: Command[];
   onClose: () => void;
+  onCommandRun?: (command: Command) => void;
 }
 
 const RECENT_KEY = "zoder.commandRecency";
 
+function parseRecent(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((item): item is string => typeof item === "string");
+}
+
+const recentStorage = createVersionedStorage({
+  key: RECENT_KEY,
+  version: 1,
+  empty: () => [],
+  parse: parseRecent,
+});
+
 function loadRecent(): string[] {
-  try {
-    const raw = localStorage.getItem(RECENT_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed)
-      ? parsed.filter((item): item is string => typeof item === "string")
-      : [];
-  } catch {
-    return [];
-  }
+  return recentStorage.load();
 }
 
 function saveRecent(ids: string[]) {
-  try {
-    localStorage.setItem(RECENT_KEY, JSON.stringify(ids.slice(0, 5)));
-  } catch {
-    // Storage can be unavailable in some webviews.
-  }
+  recentStorage.save(ids.slice(0, 5));
 }
 
 function recentRank(recent: string[], id: string): number {
@@ -46,6 +56,7 @@ export function CommandPalette({
   open,
   commands,
   onClose,
+  onCommandRun,
 }: CommandPaletteProps) {
   const t = useT();
   const [query, setQuery] = useState("");
@@ -90,6 +101,7 @@ export function CommandPalette({
     saveRecent([command.id, ...loadRecent().filter((id) => id !== command.id)]);
     onClose();
     void command.run();
+    onCommandRun?.(command);
   }
 
   function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {

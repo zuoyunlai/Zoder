@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../platform/policy";
-import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, Lock, MessageSquare, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Webhook, X } from "lucide-react";
+import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, Lock, MessageSquare, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Users, Webhook, X } from "lucide-react";
 import { Activity } from "lucide-react";
 import { useT } from "../i18n";
+import { createVersionedStorage } from "../settings/schema";
 import { logError } from "../log";
 import {
   getUpdateChannel,
@@ -34,6 +35,7 @@ import { PromptSettings } from "./settings/PromptSettings";
 import { RecipeSettings } from "./settings/RecipeSettings";
 import { ScheduleSettings } from "./settings/ScheduleSettings";
 import { SkillSettings } from "./settings/SkillSettings";
+import { ClaudeAgentSettings } from "./settings/ClaudeAgentSettings";
 import { ThemeSettings } from "./settings/ThemeSettings";
 
 export interface SettingsDialogProps {
@@ -60,6 +62,7 @@ export type Section =
   | "schedules"
   | "recipes"
   | "skills"
+  | "subagents"
   | "extensions"
   | "mcp"
   | "hooks"
@@ -138,6 +141,12 @@ const SECTIONS = [
   { id: "recipes", label: "配方", icon: BookOpen, keywords: ["配方", "recipe"] },
   { id: "skills", label: "技能", icon: GraduationCap, keywords: ["技能", "skill"] },
   {
+    id: "subagents",
+    label: "子代理",
+    icon: Users,
+    keywords: ["子代理", "agent", "代理定义", ".claude/agents"],
+  },
+  {
     id: "extensions",
     label: "扩展",
     icon: Puzzle,
@@ -181,16 +190,18 @@ export const SETTINGS_SECTIONS: Array<{ id: Section; label: string }> =
 
 const SECTION_KEY = "zoder.settingsSection";
 
+const sectionStorage = createVersionedStorage<Section>({
+  key: SECTION_KEY,
+  version: 1,
+  empty: () => "models",
+  parse: (value) =>
+    typeof value === "string" && SECTIONS.some((item) => item.id === value)
+      ? (value as Section)
+      : undefined,
+});
+
 function loadSection(): Section | null {
-  try {
-    const raw = window.localStorage.getItem(SECTION_KEY);
-    if (raw && SECTIONS.some((item) => item.id === raw)) {
-      return raw as Section;
-    }
-  } catch {
-    // Storage may be unavailable; fall back to the default section.
-  }
-  return null;
+  return sectionStorage.load();
 }
 
 export function SettingsDialog({
@@ -220,11 +231,7 @@ export function SettingsDialog({
 
   function chooseSection(id: Section) {
     setSection(id);
-    try {
-      window.localStorage.setItem(SECTION_KEY, id);
-    } catch {
-      // Storage may be unavailable; the current section still changes.
-    }
+    sectionStorage.save(id);
   }
 
   if (!open) return null;
@@ -328,6 +335,7 @@ export function SettingsDialog({
               <RecipeSettings onStart={onStartRecipe} />
             ) : null}
             {section === "skills" ? <SkillSettings /> : null}
+            {section === "subagents" ? <ClaudeAgentSettings /> : null}
             {section === "extensions" ? <ExtensionSettings /> : null}
             {section === "apps" ? <AppSettings /> : null}
             {section === "mcp" ? <McpSettings /> : null}

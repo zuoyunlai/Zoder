@@ -1,3 +1,4 @@
+use serde_json::{json, Value};
 use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
@@ -303,6 +304,67 @@ fn handle_client(
     Ok(())
 }
 
+/// Move task_execution tool-notification data into a goose session update so
+/// the client receives one native event instead of re-parsing tool metadata.
+fn lift_subagent_task(payload: &str) -> Option<(String, Option<String>)> {
+    let mut value: Value = serde_json::from_str(payload).ok()?;
+    let session_id = value
+        .pointer("/params/sessionId")
+        .and_then(Value::as_str)?
+        .to_string();
+    let tool_call_id = value
+        .pointer("/params/update/toolCallId")
+        .and_then(Value::as_str)?
+        .to_string();
+    let data = value.pointer("/params/update/_meta/toolNotification/params/data")?;
+    if data.get("type").and_then(Value::as_str) != Some("task_execution") {
+        return None;
+    }
+    let event = data.clone();
+
+    if let Some(meta) = value
+        .pointer_mut("/params/update/_meta")
+        .and_then(Value::as_object_mut)
+    {
+        meta.remove("toolNotification");
+        if meta.is_empty() {
+            if let Some(update) = value
+                .pointer_mut("/params/update")
+                .and_then(Value::as_object_mut)
+            {
+                update.remove("_meta");
+            }
+        }
+    }
+
+    let native = json!({
+        "jsonrpc": "2.0",
+        "method": "_goose/unstable/session/update",
+        "params": {
+            "sessionId": session_id,
+            "update": {
+                "sessionUpdate": "subagent_task",
+                "parentToolCallId": tool_call_id,
+                "event": event,
+            }
+        }
+    });
+    Some((value.to_string(), Some(native.to_string())))
+}
+
+fn write_server_text_frame(writer: &mut impl Write, payload: &[u8]) -> io::Result<()> {
+    let length = payload.len();
+    if length < 126 {
+        writer.write_all(&[0x81, length as u8])?;
+    } else if length <= u16::MAX as usize {
+        writer.write_all(&[0x81, 126, (length >> 8) as u8, length as u8])?;
+    } else {
+        writer.write_all(&[0x81, 127])?;
+        writer.write_all(&(length as u64).to_be_bytes())?;
+    }
+    writer.write_all(payload)
+}
+
 fn relay_server_frames(
     mut reader: BufReader<TcpStream>,
     writer: Arc<Mutex<TcpStream>>,
@@ -336,26 +398,53 @@ fn relay_server_frames(
             ));
         }
 
-        let mut guard = writer
-            .lock()
-            .map_err(|_| io::Error::other("client writer poisoned"))?;
-        guard.write_all(&header)?;
-        let mut remaining = payload_len;
-        let mut buffer = [0u8; 8192];
-        while remaining > 0 {
-            let take = remaining.min(buffer.len() as u64) as usize;
-            let read = reader.read(&mut buffer[..take])?;
-            if read == 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "websocket frame truncated",
-                ));
+        let opcode = first[0] & 0x0f;
+        let fin = first[0] & 0x80 != 0;
+        if opcode == 0x1 && fin {
+            let mut payload = vec![0u8; payload_len as usize];
+            reader.read_exact(&mut payload)?;
+            let lifted = std::str::from_utf8(&payload)
+                .ok()
+                .and_then(lift_subagent_task);
+            let mut guard = writer
+                .lock()
+                .map_err(|_| io::Error::other("client writer poisoned"))?;
+            match lifted {
+                Some((message, native)) => {
+                    write_server_text_frame(&mut *guard, message.as_bytes())?;
+                    if let Some(native) = native {
+                        write_server_text_frame(&mut *guard, native.as_bytes())?;
+                    }
+                }
+                None => {
+                    guard.write_all(&header)?;
+                    guard.write_all(&payload)?;
+                }
             }
-            guard.write_all(&buffer[..read])?;
-            remaining -= read as u64;
+            guard.flush()?;
+            drop(guard);
+        } else {
+            let mut guard = writer
+                .lock()
+                .map_err(|_| io::Error::other("client writer poisoned"))?;
+            guard.write_all(&header)?;
+            let mut remaining = payload_len;
+            let mut buffer = [0u8; 8192];
+            while remaining > 0 {
+                let take = remaining.min(buffer.len() as u64) as usize;
+                let read = reader.read(&mut buffer[..take])?;
+                if read == 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "websocket frame truncated",
+                    ));
+                }
+                guard.write_all(&buffer[..read])?;
+                remaining -= read as u64;
+            }
+            guard.flush()?;
+            drop(guard);
         }
-        guard.flush()?;
-        drop(guard);
         if let Ok(mut last) = activity.lock() {
             *last = Instant::now();
         }
@@ -836,5 +925,76 @@ mod tests {
             .unwrap();
         let response = read_test_head(&mut client);
         assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    }
+
+    #[test]
+    fn lifts_task_execution_into_a_native_session_event() {
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": "s1",
+                "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "t1",
+                    "status": "in_progress",
+                    "_meta": {
+                        "toolNotification": {
+                            "type": "message",
+                            "params": {
+                                "data": {
+                                    "type": "task_execution",
+                                    "subtype": "tasks_update",
+                                    "stats": { "total": 1, "completed": 0 },
+                                    "tasks": []
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        .to_string();
+
+        let (message, native) = lift_subagent_task(&payload).expect("lifted");
+        let message: Value = serde_json::from_str(&message).unwrap();
+        assert!(message
+            .pointer("/params/update/_meta/toolNotification")
+            .is_none());
+
+        let native: Value = serde_json::from_str(&native.expect("native event")).unwrap();
+        assert_eq!(native["method"], "_goose/unstable/session/update");
+        assert_eq!(native["params"]["update"]["sessionUpdate"], "subagent_task");
+        assert_eq!(native["params"]["update"]["parentToolCallId"], "t1");
+        assert_eq!(
+            native["params"]["update"]["event"]["subtype"],
+            "tasks_update"
+        );
+    }
+
+    #[test]
+    fn leaves_other_tool_notifications_alone() {
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": "s1",
+                "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "t1",
+                    "_meta": {
+                        "toolNotification": {
+                            "type": "message",
+                            "params": {
+                                "data": { "type": "subagent_tool_request" }
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        .to_string();
+
+        assert!(lift_subagent_task(&payload).is_none());
     }
 }

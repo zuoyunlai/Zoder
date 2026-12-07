@@ -253,8 +253,8 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 ### 设计取舍
 
-- **Provider 密钥注入面**：所有已配置 Provider 的 Key 仍在启动时注入 sidecar；工具子进程已清洗。已确认接受现状：sidecar 与桌面同用户，可访问凭据管理器，按需 Key 文件的额外防护有限。
-- **转录数据模型**：已实现稳定前缀增量渲染、单次数组复制与 `useDeferredValue`；底层仍是整串 `text`，未改成 chunks。
+- **Provider 密钥注入面（P1-2 剩余）**：已改为按需注入（第 25 节）：启动时不再把 provider Key 写进 sidecar 环境变量，sidecar 需要时通过本机回环 broker 取用。
+- **转录数据模型**：assistant/thought 改为累积字符串 `text`（第 25 节），去掉了每帧复制 `chunks` 数组的开销；渲染仍由稳定前缀增量解析承担。
 
 ### 外部/环境
 
@@ -333,7 +333,20 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **安装按钮来源**：`ReleaseInfo.installable` 标记原生 updater 结果，GitHub 回退结果只显示下载链接，不再提供必然失败的“下载并安装”。
 - **测试**：补充无更新、双源失败、GitHub 回退不可安装断言；UI 76 文件 / 525 项、E2E 13 项通过，Rust `cargo check` 通过。
 
-## 25. v0.1.1 发布（2026-12-07）
+## 25. 密钥按需获取与转录字符串累积（2026-12-07）
+
+- **按需密钥 broker**：桌面端启动 `SecretBroker`（仅监听 `127.0.0.1`，随机 token 鉴权），sidecar 启动环境不再包含各 provider 的 Key，只带 broker 地址与 token；goose 配置补丁 `0051` 在 `get_secret`/`get_secret_uncached` 中回源 broker，成功后本地缓存。工具/MCP 子进程的环境清洗名单同时覆盖 broker token。
+- **转录模型**：`TranscriptItem` 的 assistant/thought 从 `chunks: string[]` 改为累积 `text` 字符串，流式每帧只做一次拼接，不再复制历史 chunk 数组；`transcriptText` 直接返回 `text`，稳定前缀增量解析保持不变。
+- **验证**：Rust 200 项通过；51 个补丁重放构建的 sidecar 在移除 Key 注入后仍能完成对话（tokens 持续增长）；`transcript.test.ts` 17 项通过。
+
+## 26. CI 卫生与密钥 broker 加固（2026-12-07）
+
+- **格式与 lint**：修复 `log_viewer`、`secret_broker`、`pairing`、`redaction_settings`、`symbol_index` 的 rustfmt 漂移，以及 `pairing` 的两处 clippy（`while_let_loop`、未使用函数）和 `engine_settings` 的 `collapsible_match`；`cargo fmt --check` 与 `cargo clippy --all-targets -D warnings` 通过（提交 `adebfda`）。
+- **broker 请求重组**：接受的套接字可能继承监听器的非阻塞模式，请求分包时第二次 `read` 会立即 `WouldBlock` 而丢失 `Authorization`，表现为随机 401。现在强制阻塞读取并重组到 `\r\n\r\n`（上限 8KB），只解析头部、忽略请求体，并以常量时间比较 bearer token（提交 `445c2d9`）。
+- **provider 删除顺序**：`delete_model_provider` 先在不动密钥的情况下完成路径与内置供应商校验，再用该供应商实际的 `key_account` 清除密钥（失败只记日志），最后删除文件；避免删除失败却残留密钥，以及 `key_account` 与 id 不同时清错账户。
+- **验证**：Rust 224 项通过（2 ignored）；UI 113 文件 / 789 项通过；`check-engine-settings`、`check-specs`、`check-versions`、`check-redaction-parity` 及其单测全部通过。
+
+## 27. v0.1.1 发布（2026-12-07）
 
 - v0.1.1 release workflow `47794749657` 成功：安装包 35,275,637 字节、`.sig` 432 字节、`latest.json` 707 字节。
 - 更新端点返回 `version: 0.1.1`；`v0.1.1` tag 已与 `main` 的 `e54d390` 对齐。

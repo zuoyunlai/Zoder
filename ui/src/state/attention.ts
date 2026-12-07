@@ -1,4 +1,5 @@
 import type { SubagentProgress } from "../acp/transcript";
+import { createVersionedStorage } from "../settings/schema";
 import { translate } from "../i18n";
 
 export type AttentionKind = "permission" | "done" | "error";
@@ -191,21 +192,32 @@ function parseAttentionItem(value: unknown): AttentionItem | null {
   };
 }
 
+function parseAttentionItems(value: unknown): AttentionItem[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.flatMap((entry) => {
+    const item = parseAttentionItem(entry);
+    return item ? [item] : [];
+  });
+}
+
+function attentionStorage(
+  storage: Partial<Pick<Storage, "getItem" | "setItem">>,
+) {
+  return createVersionedStorage<AttentionItem[]>({
+    key: ATTENTION_STORAGE_KEY,
+    version: 1,
+    storage,
+    empty: () => [],
+    parse: parseAttentionItems,
+  });
+}
+
 export function loadAttentionItems(
   storage: Pick<Storage, "getItem"> | null = defaultStorage(),
 ): AttentionItem[] {
   if (!storage) return [];
   try {
-    const raw = storage.getItem(ATTENTION_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return pruneAttentionItems(
-      parsed.flatMap((entry) => {
-        const item = parseAttentionItem(entry);
-        return item ? [item] : [];
-      }),
-    );
+    return pruneAttentionItems(attentionStorage(storage).load());
   } catch {
     return [];
   }
@@ -220,7 +232,7 @@ export function saveAttentionItems(
     const persisted = pruneAttentionItems(
       items.filter((item) => item.kind !== "permission"),
     );
-    storage.setItem(ATTENTION_STORAGE_KEY, JSON.stringify(persisted));
+    attentionStorage(storage).save(persisted);
   } catch {
     // Persistence is best-effort; the in-memory list still works.
   }

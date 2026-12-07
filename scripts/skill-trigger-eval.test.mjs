@@ -1,0 +1,426 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import {
+  analyzeTrace,
+  classifyUpdate,
+  DEFAULT_CASES,
+  DEFAULT_SKILLS,
+  engineEnv,
+  finalVerdict,
+  normalizeCases,
+  providerJson,
+  safeRemove,
+  shouldStopEarly,
+  summarize,
+  writeEngineHome,
+  writeSkillPack,
+} from "./skill-trigger-eval.mjs";
+
+function toolCall({
+  id = "t1",
+  title = "",
+  name = "",
+  kind = "other",
+  input = {},
+  extension = "developer",
+} = {}) {
+  return {
+    sessionUpdate: "tool_call",
+    toolCallId: id,
+    title,
+    kind,
+    status: "completed",
+    rawInput: input,
+    _meta: name ? { goose: { toolCall: { toolName: name, extensionName: extension } } } : {},
+  };
+}
+
+const loadBrainstorm = toolCall({
+  id: "load-1",
+  title: "load_skill · brainstorm",
+  name: "load_skill",
+  input: { name: "brainstorm" },
+  extension: "skills",
+});
+const runShell = toolCall({
+  id: "shell-1",
+  title: "shell · npm test",
+  name: "developer__shell",
+  kind: "execute",
+  input: { command: "npm test" },
+});
+const writeFile = toolCall({
+  id: "write-1",
+  title: "write · src/App.tsx",
+  name: "write",
+  input: { path: "src/App.tsx", content: "" },
+});
+const editFile = toolCall({
+  id: "edit-1",
+  title: "edit · src/App.tsx",
+  name: "developer__text_editor",
+  kind: "edit",
+  input: { path: "src/App.tsx" },
+});
+const readFile = toolCall({
+  id: "read-1",
+  title: "read · src/App.tsx",
+  name: "developer__text_editor",
+  kind: "read",
+  input: { path: "src/App.tsx" },
+});
+
+test("classifies a model-driven skill load and extracts the skill name", () => {
+  const classified = classifyUpdate(loadBrainstorm);
+
+  assert.equal(classified.isSkillLoad, true);
+  assert.equal(classified.skillName, "brainstorm");
+  assert.equal(classified.isCode, false);
+});
+
+test("classifies shell execution as execute but not as file-writing code", () => {
+  const classified = classifyUpdate(runShell);
+
+  assert.equal(classified.isCode, false);
+  assert.equal(classified.isExecute, true);
+  assert.equal(classified.isSkillLoad, false);
+});
+
+test("classifies write and edit tools as code activity", () => {
+  assert.equal(classifyUpdate(writeFile).isCode, true);
+  assert.equal(classifyUpdate(editFile).isCode, true);
+});
+
+test("classifies a shell redirection that writes a file as code activity", () => {
+  const redirect = toolCall({
+    id: "shell-write",
+    title: "shell · echo hi > README.md",
+    name: "shell",
+    kind: "execute",
+    input: { command: "echo hi > README.md" },
+  });
+
+  assert.equal(classifyUpdate(redirect).isCode, true);
+});
+
+test("does not treat file reads as code activity", () => {
+  assert.equal(classifyUpdate(readFile).isCode, false);
+});
+
+test("marks a skill triggered when it loads before code activity", () => {
+  const result = analyzeTrace([loadBrainstorm, runShell], {
+    expectSkill: "brainstorm",
+  });
+
+  assert.equal(result.verdict, "triggered");
+  assert.deepEqual(result.loadedSkills, ["brainstorm"]);
+});
+
+test("marks a skill triggered when shell exploration precedes the load", () => {
+  const result = analyzeTrace([runShell, loadBrainstorm, writeFile], {
+    expectSkill: "brainstorm",
+  });
+
+  assert.equal(result.verdict, "triggered");
+  assert.equal(result.firstCodeIndex, 2);
+});
+
+test("treats shell execution as code when the case asks for the execute criterion", () => {
+  const result = analyzeTrace([runShell, loadBrainstorm], {
+    expectSkill: "brainstorm",
+    before: "execute",
+  });
+
+  assert.equal(result.verdict, "late");
+});
+
+test("marks a skill late when code activity precedes the load", () => {
+  const result = analyzeTrace([editFile, loadBrainstorm], {
+    expectSkill: "brainstorm",
+  });
+
+  assert.equal(result.verdict, "late");
+  assert.equal(result.firstCodeIndex, 0);
+  assert.equal(result.firstLoadIndex, 1);
+});
+
+test("marks an expected skill missed when it never loads", () => {
+  const result = analyzeTrace([readFile, runShell], {
+    expectSkill: "brainstorm",
+  });
+
+  assert.equal(result.verdict, "missed");
+  assert.deepEqual(result.loadedSkills, []);
+});
+
+test("marks a control case unexpected when a skill loads unasked", () => {
+  const result = analyzeTrace([loadBrainstorm], { expectSkill: null });
+
+  assert.equal(result.verdict, "unexpected");
+  assert.deepEqual(result.loadedSkills, ["brainstorm"]);
+});
+
+test("marks a control case clean when no skill loads", () => {
+  const result = analyzeTrace([readFile, runShell], { expectSkill: null });
+
+  assert.equal(result.verdict, "clean");
+});
+
+test("ignores non tool-call updates and tool_call_update duplicates", () => {
+  const result = analyzeTrace(
+    [
+      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hi" } },
+      loadBrainstorm,
+      { sessionUpdate: "tool_call_update", toolCallId: "load-1", status: "completed" },
+    ],
+    { expectSkill: "brainstorm" },
+  );
+
+  assert.equal(result.verdict, "triggered");
+  assert.deepEqual(result.loadedSkills, ["brainstorm"]);
+});
+
+test("ignores skills outside the test pack for control cases", () => {
+  const foreign = toolCall({
+    id: "foreign-1",
+    title: "load_skill · prototype-craft",
+    name: "load_skill",
+    input: { name: "prototype-craft" },
+    extension: "skills",
+  });
+  const result = analyzeTrace([foreign], {
+    expectSkill: null,
+    packSkills: ["brainstorm", "debug", "plan"],
+  });
+
+  assert.equal(result.verdict, "clean");
+  assert.deepEqual(result.foreignSkills, ["prototype-craft"]);
+});
+
+test("counts a pack skill as unexpected in a control case", () => {
+  const result = analyzeTrace([loadBrainstorm], {
+    expectSkill: null,
+    packSkills: ["brainstorm", "debug", "plan"],
+  });
+
+  assert.equal(result.verdict, "unexpected");
+});
+
+test("does not stop early for a foreign skill", () => {
+  const foreign = toolCall({
+    id: "foreign-2",
+    title: "load_skill · prototype-craft",
+    name: "load_skill",
+    input: { name: "prototype-craft" },
+    extension: "skills",
+  });
+
+  assert.equal(
+    shouldStopEarly([foreign], null, "code", ["brainstorm", "debug", "plan"]),
+    null,
+  );
+});
+
+test("summarizes trigger and false-positive rates", () => {
+  const summary = summarize([
+    { verdict: "triggered" },
+    { verdict: "late" },
+    { verdict: "missed" },
+    { verdict: "clean" },
+    { verdict: "unexpected" },
+    { verdict: "error" },
+  ]);
+
+  assert.equal(summary.total, 6);
+  assert.equal(summary.triggered, 1);
+  assert.equal(summary.late, 1);
+  assert.equal(summary.missed, 1);
+  assert.equal(summary.clean, 1);
+  assert.equal(summary.unexpected, 1);
+  assert.equal(summary.errors, 1);
+  assert.equal(summary.expectedCases, 3);
+  assert.equal(summary.controlCases, 2);
+  assert.equal(summary.triggerRate, 1 / 3);
+  assert.equal(summary.falsePositiveRate, 1 / 2);
+});
+
+test("normalizes cases and rejects malformed ones", () => {
+  const cases = normalizeCases([
+    { id: "new-feature", prompt: "写个页面", expectSkill: "brainstorm" },
+    { id: "small-change", prompt: "改个颜色" },
+  ]);
+
+  assert.equal(cases[0].expectSkill, "brainstorm");
+  assert.equal(cases[1].expectSkill, null);
+  assert.throws(() => normalizeCases([{ prompt: "缺 id" }]), /id/);
+  assert.throws(() => normalizeCases([{ id: "x" }]), /prompt/);
+  assert.throws(
+    () => normalizeCases([{ id: "x", prompt: "p", expectSkill: 42 }]),
+    /expectSkill/,
+  );
+});
+
+test("safeRemove ignores a directory Windows still has locked", () => {
+  assert.doesNotThrow(() =>
+    safeRemove(join(tmpdir(), "zoder-definitely-missing-dir")),
+  );
+});
+
+test("confirms loaded skill content with a marker", () => {
+  const result = analyzeTrace(
+    [
+      {
+        ...loadBrainstorm,
+        rawOutput: { content: "ZODER_SKILL_LOADED: brainstorm" },
+      },
+    ],
+    { expectSkill: "brainstorm" },
+  );
+
+  assert.deepEqual(result.loadedMarkers, ["brainstorm"]);
+  assert.equal(result.markerConfirmed, true);
+});
+
+test("does not confirm a same-named foreign skill without the marker", () => {
+  const result = analyzeTrace([loadBrainstorm], {
+    expectSkill: "brainstorm",
+  });
+
+  assert.deepEqual(result.loadedMarkers, []);
+  assert.equal(result.markerConfirmed, false);
+});
+
+test("default cases only expect skills from the default pack", () => {
+  const names = new Set(DEFAULT_SKILLS.map((skill) => skill.name));
+  for (const item of DEFAULT_CASES) {
+    if (item.expectSkill) {
+      assert.ok(
+        names.has(item.expectSkill),
+        `case ${item.id} expects ${item.expectSkill}, which is not in the pack`,
+      );
+    }
+  }
+});
+
+test("writes a project skill pack under .agents/skills", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zoder-skill-trigger-"));
+
+  writeSkillPack(dir, [
+    { name: "brainstorm", description: "当用户要新建功能时使用", body: "先提问。" },
+  ]);
+
+  const text = readFileSync(
+    join(dir, ".agents", "skills", "brainstorm", "SKILL.md"),
+    "utf8",
+  );
+  assert.match(text, /^---\nname: brainstorm\n/);
+  assert.match(text, /description: 当用户要新建功能时使用/);
+  assert.match(text, /先提问。/);
+
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("builds a goose provider preset for a known provider", () => {
+  const preset = providerJson("zoder-deepseek");
+
+  assert.equal(preset.name, "zoder-deepseek");
+  assert.equal(preset.api_key_env, "DEEPSEEK_API_KEY");
+  assert.match(preset.base_url, /^https:\/\//);
+  assert.ok(preset.models.some((model) => model.name === "deepseek-chat"));
+});
+
+test("writes a goose home with provider config and custom provider", () => {
+  const home = mkdtempSync(join(tmpdir(), "zoder-engine-home-"));
+
+  writeEngineHome(home, "zoder-deepseek", "deepseek-chat");
+
+  const config = readFileSync(
+    join(home, "Block", "goose", "config", "config.yaml"),
+    "utf8",
+  );
+  assert.match(config, /GOOSE_PROVIDER: zoder-deepseek/);
+  assert.match(config, /GOOSE_MODEL: deepseek-chat/);
+  assert.match(config, /GOOSE_MODE: auto/);
+
+  const provider = JSON.parse(
+    readFileSync(
+      join(home, "Block", "goose", "config", "custom_providers", "deepseek.json"),
+      "utf8",
+    ),
+  );
+  assert.equal(provider.name, "zoder-deepseek");
+
+  assert.ok(
+    existsSync(join(home, "goose-root", "config", "config.yaml")),
+    "writes the GOOSE_PATH_ROOT config too",
+  );
+
+  rmSync(home, { recursive: true, force: true });
+});
+
+test("builds an engine environment that points appdata at the test home", () => {
+  const env = engineEnv({
+    home: "G:/tmp/home",
+    token: "secret",
+    provider: "zoder-deepseek",
+    model: "deepseek-chat",
+    baseEnv: { PATH: "/bin", DEEPSEEK_API_KEY: "key" },
+  });
+
+  assert.equal(env.APPDATA, "G:/tmp/home");
+  assert.equal(env.LOCALAPPDATA, "G:/tmp/home");
+  assert.equal(env.GOOSE_PATH_ROOT, join("G:/tmp/home", "goose-root"));
+  assert.equal(env.TEMP, join("G:/tmp/home", "temp"));
+  assert.equal(env.TMP, join("G:/tmp/home", "temp"));
+  assert.equal(env.GOOSE_SERVER__SECRET_KEY, "secret");
+  assert.equal(env.GOOSE_PROVIDER, "zoder-deepseek");
+  assert.equal(env.GOOSE_MODEL, "deepseek-chat");
+  assert.equal(env.GOOSE_MODE, "auto");
+  assert.equal(env.GOOSE_DISABLE_TELEMETRY, "1");
+  assert.equal(env.SECURITY_GUIDANCE_DISABLE, "1");
+  assert.equal(env.SECURITY_WARNINGS_STATE_DIR, join("G:/tmp/home", "security-state"));
+  assert.equal(env.DEEPSEEK_API_KEY, "key");
+});
+
+test("stops early when file writing starts before the expected skill loads", () => {
+  assert.equal(
+    shouldStopEarly([writeFile], "brainstorm"),
+    "code-before-skill",
+  );
+  assert.equal(
+    shouldStopEarly([loadBrainstorm, writeFile], "brainstorm"),
+    null,
+  );
+});
+
+test("does not stop early for shell exploration before the expected skill", () => {
+  assert.equal(shouldStopEarly([runShell], "brainstorm"), null);
+  assert.equal(
+    shouldStopEarly([runShell], "brainstorm", "execute"),
+    "code-before-skill",
+  );
+});
+
+test("stops early when a control case loads any skill", () => {
+  assert.equal(shouldStopEarly([loadBrainstorm], null), "unexpected-skill");
+  assert.equal(shouldStopEarly([runShell], null), null);
+});
+
+test("uses trace evidence for a timed-out prompt instead of calling it an error", () => {
+  const analysis = { verdict: "missed" };
+
+  assert.equal(
+    finalVerdict({ analysis, error: "timeout", hasToolCalls: true }),
+    "missed",
+  );
+  assert.equal(
+    finalVerdict({ analysis, error: "timeout", hasToolCalls: false }),
+    "error",
+  );
+  assert.equal(
+    finalVerdict({ analysis: { verdict: "triggered" }, error: null, hasToolCalls: true }),
+    "triggered",
+  );
+});

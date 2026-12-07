@@ -1297,13 +1297,13 @@ describe("app store sessions", () => {
     await store.getState().openSession("s2");
     const saved = JSON.parse(
       localStorage.getItem("zoder.lastSessions") ?? "{}",
-    );
+    ).value;
     expect(saved["C:\\"]).toBe("s2");
 
     await store.getState().archiveSession("s2");
     const cleared = JSON.parse(
       localStorage.getItem("zoder.lastSessions") ?? "{}",
-    );
+    ).value;
     expect(cleared["C:\\"]).toBeUndefined();
     localStorage.clear();
   });
@@ -1452,6 +1452,37 @@ describe("app store sessions", () => {
     expect(store.getState().notice).toBe(
       "Context compacted — earlier messages archived",
     );
+  });
+
+  it("accumulates message usage per session", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    connection.emitCustom({
+      sessionId: "s2",
+      update: {
+        sessionUpdate: "message_usage",
+        messageId: "m1",
+        usage: {
+          inputTokens: 1200,
+          outputTokens: 340,
+          totalTokens: 1540,
+          cacheReadTokens: 1000,
+          cost: 0.0123,
+          costSource: "estimated",
+          elapsedMs: 4200,
+          isCompaction: false,
+        },
+      },
+    });
+
+    const usage = store.getState().usageBySession.s2;
+    expect(usage.session.cost).toBeCloseTo(0.0123);
+    expect(usage.session.messages).toBe(1);
+    expect(usage.turn.messages).toBe(1);
+    expect(usage.session.cacheRead).toBe(1000);
+    expect(usage.session.estimated).toBe(true);
   });
 
   it("creates a new session and makes it current", async () => {

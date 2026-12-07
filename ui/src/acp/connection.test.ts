@@ -115,7 +115,12 @@ describe("connectAcp", () => {
       fs: { readTextFile: false, writeTextFile: false },
       terminal: false,
       elicitation: { form: {} },
-      _meta: { goose: { customNotifications: true } },
+      _meta: {
+        goose: {
+          customNotifications: true,
+          toolCallLabelEnrichment: true,
+        },
+      },
     });
 
     socket.respond(frame, {

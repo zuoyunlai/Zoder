@@ -1,0 +1,38 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { logWarn } from "./log";
+
+export type DiagnosticSeverity = "error" | "warning" | "info" | "hint";
+
+export interface LspDiagnostic {
+  line: number;
+  column: number;
+  severity: DiagnosticSeverity;
+  message: string;
+  source?: string | null;
+}
+
+export interface LspDiagnostics {
+  available: boolean;
+  server: string | null;
+  diagnostics: LspDiagnostic[];
+}
+
+const EMPTY: LspDiagnostics = { available: false, server: null, diagnostics: [] };
+
+export async function fileDiagnostics(
+  workspace: string,
+  relative: string,
+  timeoutMs?: number,
+): Promise<LspDiagnostics> {
+  if (!isTauri() || !workspace || !relative) return EMPTY;
+  try {
+    return await invoke<LspDiagnostics>("lsp_diagnostics", {
+      workspace,
+      path: relative,
+      timeoutMs,
+    });
+  } catch (error) {
+    logWarn("lsp", error);
+    return EMPTY;
+  }
+}
