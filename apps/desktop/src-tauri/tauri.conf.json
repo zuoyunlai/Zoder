@@ -36,7 +36,8 @@
     ],
     "resources": {
       "../../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
-      "../../../licenses/goose-LICENSE": "licenses/goose-LICENSE"
+      "../../../licenses/goose-LICENSE": "licenses/goose-LICENSE",
+      "../../../licenses/THIRD_PARTY_NOTICES.generated.md": "licenses/THIRD_PARTY_NOTICES.generated.md"
     },
     "publisher": "Zoder",
     "copyright": "Copyright © 2026 Zoder",

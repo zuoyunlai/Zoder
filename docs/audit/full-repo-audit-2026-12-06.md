@@ -326,3 +326,9 @@ New-Item -ItemType Directory $Replay | Out-Null
 - `release` workflow `47758422020` 成功完成：`Build sidecar`、`Build installer`、`Compose updater manifest`、发布全部通过。
 - Release `v0.1.0` 资产：`Zoder_0.1.0_x64-setup.exe`（34,749,142 字节）、`.exe.sig`（432 字节）、`latest.json`（707 字节）。
 - `https://github.com/zuoyunlai/Zoder/releases/latest/download/latest.json` 返回 200，manifest 含 `windows-x86_64` 的 URL 与签名。
+
+## 23. 完整第三方许可清单（2026-12-07）
+
+- 新增 `scripts/generate-notices.py`，从 `ui/package-lock.json` 与 `cargo metadata` 汇总 npm/Rust 依赖的许可标识、许可原文与包版本，按内容哈希去重。
+- 生成 `licenses/THIRD_PARTY_NOTICES.generated.md`（245 个 npm 包、517 个 crate、334 份去重许可文本，约 1.1 MB），并加入 Tauri `bundle.resources`。
+- release workflow 在构建安装包前重新生成清单；README 记录生成命令。

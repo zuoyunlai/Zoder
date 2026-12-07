@@ -293,4 +293,6 @@ docs/                设计与实施计划
 ## 许可证
 
 MIT，见 [LICENSE](LICENSE)。内置 goose 引擎等第三方组件的许可见
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；完整依赖清单由
+`python -I scripts/generate-notices.py` 生成到
+[licenses/THIRD_PARTY_NOTICES.generated.md](licenses/THIRD_PARTY_NOTICES.generated.md)。

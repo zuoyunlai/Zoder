@@ -59,6 +59,10 @@ jobs:
         shell: pwsh
         run: ./scripts/build-goose.ps1
 
+      - name: Refresh third-party notices
+        shell: pwsh
+        run: python -I scripts/generate-notices.py
+
       - name: Build installer
         shell: pwsh
         run: ./scripts/build-installer.ps1
