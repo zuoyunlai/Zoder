@@ -11,6 +11,7 @@ import {
   type ThemeMode,
 } from "../../theme/mode";
 import { loadTheme, removeTheme, saveTheme } from "../../theme/storage";
+import { serializeTheme, themeFileName } from "../../theme/share";
 import { ThemeValidationError, validateTheme } from "../../theme/validate";
 
 const MODES = [
@@ -47,6 +48,24 @@ export function ThemeSettings() {
     } catch {
       setMessage(t("复制失败"));
     }
+  }
+
+  function exportThemeFile() {
+    const theme = loadTheme();
+    if (!theme) {
+      setMessage(t("还没有保存的主题"));
+      return;
+    }
+    const blob = new Blob([serializeTheme(theme)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = themeFileName(theme);
+    link.click();
+    URL.revokeObjectURL(url);
+    setMessage(t("已导出主题文件"));
   }
 
   async function pasteTheme() {
@@ -180,6 +199,13 @@ export function ThemeSettings() {
           className="rounded-md border border-border px-4 py-1.5 text-sm"
         >
           {t("复制当前主题")}
+        </button>
+        <button
+          type="button"
+          onClick={exportThemeFile}
+          className="rounded-md border border-border px-4 py-1.5 text-sm"
+        >
+          {t("导出主题文件")}
         </button>
         <button
           type="button"

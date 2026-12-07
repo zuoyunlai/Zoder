@@ -829,10 +829,10 @@ Warp 的 `remote_server` 支持 SSH 远程执行与远程索引。Zoder 的“�
 
 ### P2-5 其他低优先级
 
-- 语音输入（goose 有 live-voice ACP 接口，Zoder 未接）。
-- Computer Use（Warp 有完整实现；Zoder 无，权限与安全成本高）。
-- 共享会话/只读分享（Warp 有 shared session；Zoder 有局域网配对，可后续扩展）。
-- 主题市场/分享（Zoder 已有 Ztheme 导入）。
+- [x] 主题分享：原有“复制主题 JSON”和文件导入，本次新增“导出主题文件”（`.ztheme.json`，文件名按主题名生成，非法字符替换为 `-`）。主题市场仍需一个托管索引与安全审核，暂不做。
+- 共享会话/只读分享：暂缓。配对当前是原始 WebSocket 隧道（`std::io::copy`），真正的只读需要解析并过滤客户端帧、定义允许的方法集合，并在 UI 上区分只读模式；仅隐藏客户端按钮不构成安全边界。
+- Computer Use：暂缓。需要操作系统级自动化与细粒度权限模型，安全成本高于当前优先级。
+- 语音听写：已在 `feat/attention-queue` 实现（提交 `60acf9b`），使用 goose `dictation/transcribe` 的 ModelNative（provider `"model"`）；本分支尚未合入。
 
 ---
 

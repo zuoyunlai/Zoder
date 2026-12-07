@@ -477,6 +477,8 @@ const EN: Record<string, string> = {
   "选择主题文件": "Choose theme file",
   "应用主题": "Apply theme",
   "复制当前主题": "Copy current theme",
+  "导出主题文件": "Export theme file",
+  "已导出主题文件": "Theme file exported",
   "还没有保存的主题": "No saved theme yet",
   "已复制当前主题": "Current theme copied",
   "复制失败": "Copy failed",

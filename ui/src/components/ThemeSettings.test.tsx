@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ThemeSettings } from "./settings/ThemeSettings";
 
@@ -81,5 +81,37 @@ describe("ThemeSettings", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "复制当前主题" }));
     expect(screen.getByText("还没有保存的主题")).toBeInTheDocument();
+  });
+
+  it("exports the saved theme as a file", () => {
+    const createObjectURL = vi.fn(() => "blob:theme");
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", {
+      value: createObjectURL,
+      configurable: true,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      value: revokeObjectURL,
+      configurable: true,
+    });
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    window.localStorage.setItem(
+      "zoder.ztheme",
+      JSON.stringify({
+        name: "Ocean",
+        cssVars: { light: { "--primary": "oklch(0.62 0.19 260)" } },
+      }),
+    );
+
+    render(<ThemeSettings />);
+    fireEvent.click(screen.getByRole("button", { name: "导出主题文件" }));
+
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:theme");
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("已导出主题文件")).toBeInTheDocument();
+    click.mockRestore();
   });
 });
