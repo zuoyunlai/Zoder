@@ -49,6 +49,7 @@ import {
 import { setLanguage, useT } from "./i18n";
 import { logError } from "./log";
 import { errorMessage } from "./errors";
+import { createVersionedStorage } from "./settings/schema";
 import { dispatchLocalControl, LocalControlError } from "./localControl";
 import { useFeature } from "./features";
 import { usePlatformCapabilities } from "./platform/policy";
@@ -135,29 +136,31 @@ const MODE_LABELS: Record<string, string> = {
 const LEFT_WIDTH_KEY = "zoder.layout.leftWidth";
 const RIGHT_WIDTH_KEY = "zoder.layout.rightWidth";
 
+function widthStorage(key: string) {
+  return createVersionedStorage<number>({
+    key,
+    version: 1,
+    empty: () => 0,
+    parse: (value) =>
+      typeof value === "number" && Number.isFinite(value) && value > 0
+        ? value
+        : undefined,
+  });
+}
+
 function loadWidth(
   key: string,
   fallback: number,
   min: number,
   max: number,
 ): number {
-  try {
-    const value = Number(window.localStorage.getItem(key));
-    if (Number.isFinite(value) && value > 0) {
-      return Math.min(max, Math.max(min, value));
-    }
-  } catch {
-    // localStorage may be unavailable
-  }
+  const value = widthStorage(key).load();
+  if (value > 0) return Math.min(max, Math.max(min, value));
   return fallback;
 }
 
 function saveWidth(key: string, value: number) {
-  try {
-    window.localStorage.setItem(key, String(Math.round(value)));
-  } catch {
-    // ignore
-  }
+  widthStorage(key).save(Math.round(value));
 }
 
 function parseModels(value: unknown): ModelState | null {
@@ -223,6 +226,14 @@ function parseProviders(value: unknown): ProviderState | null {
     })),
   };
 }
+
+const updateCheckStorage = createVersionedStorage<number>({
+  key: "zoder.updateCheckedAt",
+  version: 1,
+  empty: () => 0,
+  parse: (value) =>
+    typeof value === "number" && Number.isFinite(value) ? value : undefined,
+});
 
 export default function App() {
   const t = useT();
@@ -851,14 +862,9 @@ export default function App() {
 
   useEffect(() => {
     if (!isTauri()) return;
-    const CHECK_KEY = "zoder.updateCheckedAt";
-    try {
-      const last = Number(localStorage.getItem(CHECK_KEY));
-      if (Number.isFinite(last) && Date.now() - last < 24 * 60 * 60 * 1000) {
-        return;
-      }
-    } catch {
-      // Storage may be unavailable; still check once per launch.
+    const last = updateCheckStorage.load();
+    if (last > 0 && Date.now() - last < 24 * 60 * 60 * 1000) {
+      return;
     }
     let cancelled = false;
     const timer = window.setTimeout(() => {
@@ -875,11 +881,7 @@ export default function App() {
           if (isNewerVersion(release.version, version)) {
             setAvailableRelease(release);
           } else {
-            try {
-              localStorage.setItem(CHECK_KEY, String(Date.now()));
-            } catch {
-              // ignore
-            }
+            updateCheckStorage.save(Date.now());
           }
         } catch {
           // Offline or the repository is not reachable.

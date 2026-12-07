@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { createVersionedStorage } from "./settings/schema";
 
 export type Language = "zh" | "en";
 
@@ -1120,18 +1121,16 @@ export function hasEnglishTranslation(key: string): boolean {
   return key in EN;
 }
 
-let language: Language = loadLanguage();
-const listeners = new Set<() => void>();
+const languageStorage = createVersionedStorage<Language>({
+  key: STORAGE_KEY,
+  version: 1,
+  empty: () => "zh",
+  parse: (value) =>
+    value === "en" || value === "zh" ? value : undefined,
+});
 
-function loadLanguage(): Language {
-  try {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
-    if (stored === "en" || stored === "zh") return stored;
-  } catch {
-    // localStorage may be unavailable
-  }
-  return "zh";
-}
+let language: Language = languageStorage.load();
+const listeners = new Set<() => void>();
 
 export function getLanguage(): Language {
   return language;
@@ -1140,11 +1139,7 @@ export function getLanguage(): Language {
 export function setLanguage(next: Language): void {
   if (next === language) return;
   language = next;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, next);
-  } catch {
-    // ignore
-  }
+  languageStorage.save(next);
   for (const listener of listeners) listener();
 }
 
