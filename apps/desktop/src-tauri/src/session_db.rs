@@ -153,7 +153,10 @@ fn prune_backups(parent: &Path) {
     let mut backups: Vec<(SystemTime, PathBuf)> = entries
         .flatten()
         .filter(|entry| {
-            entry.file_name().to_string_lossy().starts_with("backup-auto-")
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("backup-auto-")
                 && entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false)
         })
         .filter_map(|entry| {
@@ -441,7 +444,12 @@ mod tests {
         let count = fs::read_dir(&dir)
             .unwrap()
             .flatten()
-            .filter(|entry| entry.file_name().to_string_lossy().starts_with("backup-auto-"))
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("backup-auto-")
+            })
             .count();
         assert_eq!(count, 5);
         fs::remove_dir_all(dir).ok();

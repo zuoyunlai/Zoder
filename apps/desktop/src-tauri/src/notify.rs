@@ -22,11 +22,7 @@ fn notification_body(value: &str) -> String {
 }
 
 #[tauri::command]
-pub fn notify_turn_done(
-    app: tauri::AppHandle,
-    title: String,
-    body: String,
-) -> Result<(), String> {
+pub fn notify_turn_done(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
     use tauri_plugin_notification::NotificationExt;
     let shown = app
         .notification()
