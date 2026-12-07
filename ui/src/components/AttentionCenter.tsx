@@ -80,6 +80,7 @@ export function AttentionCenter({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const wasOpen = useRef(false);
   const restoreFocus = useRef(false);
+  const pendingDismissFocus = useRef(false);
   const unread = items.filter((item) => !item.read).length;
   const bellLabel =
     unread > 0
@@ -152,6 +153,16 @@ export function AttentionCenter({
       restoreFocus.current = false;
     }
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !pendingDismissFocus.current) return;
+    pendingDismissFocus.current = false;
+    const first = panelRef.current?.querySelector<HTMLButtonElement>(
+      "[data-attention-item]",
+    );
+    if (first) first.focus();
+    else bellRef.current?.focus();
+  }, [open, visible]);
 
   return (
     <div ref={containerRef} className="relative">
@@ -326,7 +337,10 @@ export function AttentionCenter({
                             type="button"
                             aria-label={t("忽略通知")}
                             title={t("忽略通知")}
-                            onClick={() => onDismiss(item.id)}
+                            onClick={() => {
+                              pendingDismissFocus.current = true;
+                              onDismiss(item.id);
+                            }}
                             className="mt-0.5 rounded p-1 text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground focus:opacity-100 group-hover:opacity-100"
                           >
                             <X className="h-3.5 w-3.5" />
