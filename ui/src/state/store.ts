@@ -80,6 +80,7 @@ export interface Usage {
 
 export interface AppState {
   status: ConnectionStatus;
+  readOnly: boolean;
   sessions: SessionInfo[];
   workspace: string;
   currentId: string | null;
@@ -722,6 +723,7 @@ function createState(
     if (!connecting) {
       connecting = (async () => {
         bootstrap = await bootstrapProvider();
+        if (bootstrap.readOnly) set({ readOnly: true });
         if (!get().workspace) {
           set({ workspace: loadWorkspace(bootstrap.cwd) });
         }
@@ -1141,6 +1143,7 @@ function createState(
 
   return {
     status: "connecting",
+    readOnly: false,
     sessions: [],
     workspace: "",
     currentId: null,
@@ -1187,6 +1190,10 @@ function createState(
     },
 
     async newSession(recipeId) {
+      if (get().readOnly) {
+        set({ error: "只读连接无法创建会话" });
+        return;
+      }
       cancelReconnect();
       try {
         const conn = await ensureConnection();
@@ -1901,6 +1908,10 @@ function createState(
     },
 
     async send(text: string, attachments: PromptAttachment[] = []) {
+      if (get().readOnly) {
+        set({ error: "只读连接无法发送消息" });
+        return;
+      }
       if (!get().workspace) {
         set({ status: "error", error: "请先选择工作区" });
         return;
@@ -1924,6 +1935,10 @@ function createState(
     },
 
     async steer(text: string, attachments: PromptAttachment[] = []) {
+      if (get().readOnly) {
+        set({ error: "只读连接无法发送消息" });
+        return;
+      }
       if (!get().workspace) {
         set({ status: "error", error: "请先选择工作区" });
         return;
@@ -2010,6 +2025,7 @@ function createState(
     },
 
     async cancel() {
+      if (get().readOnly) return;
       const sessionId = get().currentId;
       if (sessionId) {
         activeRunBySession.delete(sessionId);
@@ -2031,6 +2047,7 @@ function createState(
     },
 
     answerPermission(optionId: string) {
+      if (get().readOnly) return;
       const first = takeCurrentPermission();
       if (!first) return;
       const selected = first.request.options.some(
@@ -2104,6 +2121,7 @@ function createState(
     },
 
     rejectPermission() {
+      if (get().readOnly) return;
       const first = takeCurrentPermission();
       if (!first) return;
       const rejectOption = first.request.options.find(

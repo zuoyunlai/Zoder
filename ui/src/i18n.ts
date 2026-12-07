@@ -843,6 +843,11 @@ const EN: Record<string, string> = {
   "子代理任务": "Subagent tasks",
   "子代理运行": "Subagent runs",
   "{count} 个失败": "{count} failed",
+  "只读连接：可以查看会话，不能发送消息或审批。":
+    "Read-only connection: you can view the session but cannot send messages or approve actions.",
+  "开始只读配对": "Start read-only pairing",
+  "只读链接：对方可以查看会话，不能发送或审批。":
+    "Read-only link: the guest can view the session but cannot send or approve.",
   "查看输出": "Show output",
   "子代理已完成": "Subagent finished",
   "子代理有 {count} 个任务失败":

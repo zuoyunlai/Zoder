@@ -26,6 +26,7 @@ export function PairingSettings() {
   const [pairingLink, setPairingLink] = useState("");
   const [clients, setClients] = useState<PairingClientInfo[]>([]);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [readOnlyLink, setReadOnlyLink] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [localControl, setLocalControl] = useState<LocalControlStatus>({
     running: false,
@@ -132,6 +133,7 @@ export function PairingSettings() {
           type="button"
           onClick={() => {
             setMessage(null);
+            setReadOnlyLink(false);
             void invoke<string>("start_pairing")
               .then((link) => setPairingLink(link))
               .catch((error) =>
@@ -144,12 +146,30 @@ export function PairingSettings() {
         >
           {t("开始局域网配对")}
         </button>
+        <button
+          type="button"
+          onClick={() => {
+            setMessage(null);
+            setReadOnlyLink(true);
+            void invoke<string>("start_pairing", { readOnly: true })
+              .then((link) => setPairingLink(link))
+              .catch((error) =>
+                setMessage(
+                  error instanceof Error ? error.message : String(error),
+                ),
+              );
+          }}
+          className="rounded-md border border-border px-3 py-1.5 text-sm"
+        >
+          {t("开始只读配对")}
+        </button>
         {pairingLink ? (
           <button
             type="button"
             onClick={() => {
               void invoke("stop_pairing");
               setPairingLink("");
+              setReadOnlyLink(false);
               setClients([]);
               setMessage(t("配对已停止"));
             }}
@@ -166,6 +186,11 @@ export function PairingSettings() {
 
       {pairingLink ? (
         <>
+          {readOnlyLink ? (
+            <p className="text-xs text-amber-600 dark:text-amber-400">
+              {t("只读链接：对方可以查看会话，不能发送或审批。")}
+            </p>
+          ) : null}
           <div className="flex gap-2">
             <input
               readOnly

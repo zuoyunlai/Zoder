@@ -51,6 +51,7 @@ export interface ChatPaneProps {
   dictation?: { recording: boolean; busy: boolean; message: string | null };
   onToggleDictation?: () => void;
   onPreviewTool?: (port: number) => void;
+  readOnly?: boolean;
 }
 
 const PARSE_ERROR_MARKER = "The tool call could not be parsed";
@@ -102,6 +103,7 @@ export function ChatPane({
   dictation,
   onToggleDictation,
   onPreviewTool,
+  readOnly = false,
 }: ChatPaneProps) {
   const t = useT();
   const degraded = useMemo(() => degradationReason(items), [items]);
@@ -368,30 +370,38 @@ export function ChatPane({
           target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
         }}
       />
-      {dictation && onToggleDictation ? (
-        <DictationButton {...dictation} onToggle={onToggleDictation} />
-      ) : null}
-      <Composer
-        ref={composerRef}
-        streaming={streaming}
-        queued={queued}
-        value={draft ?? ""}
-        chips={chips}
-        mode={mode}
-        model={model}
-        menuActions={menuActions}
-        searchMentions={searchMentions}
-        attachMention={attachMention}
-        onOpenAttachment={onOpenAttachment}
-        contentWidth={contentWidth}
-        commands={commands}
-        lastMessage={lastMessage}
-        history={history}
-        onChange={onDraftChange ?? (() => {})}
-        onSend={send}
-        onSteer={onSteer}
-        onCancel={onCancel}
-      />
+      {readOnly ? (
+        <p className="mx-auto w-full rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          {t("只读连接：可以查看会话，不能发送消息或审批。")}
+        </p>
+      ) : (
+        <>
+          {dictation && onToggleDictation ? (
+            <DictationButton {...dictation} onToggle={onToggleDictation} />
+          ) : null}
+          <Composer
+            ref={composerRef}
+            streaming={streaming}
+            queued={queued}
+            value={draft ?? ""}
+            chips={chips}
+            mode={mode}
+            model={model}
+            menuActions={menuActions}
+            searchMentions={searchMentions}
+            attachMention={attachMention}
+            onOpenAttachment={onOpenAttachment}
+            contentWidth={contentWidth}
+            commands={commands}
+            lastMessage={lastMessage}
+            history={history}
+            onChange={onDraftChange ?? (() => {})}
+            onSend={send}
+            onSteer={onSteer}
+            onCancel={onCancel}
+          />
+        </>
+      )}
     </div>
   );
 }

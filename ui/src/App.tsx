@@ -223,6 +223,7 @@ export default function App() {
   const replyStyle = useReplyStyle();
   const slashCommandsEnabled = useSlashCommandsEnabled();
   const status = useAppStore((state) => state.status);
+  const readOnly = useAppStore((state) => state.readOnly);
   const platform = usePlatformCapabilities();
   const attentionCenterEnabled = useFeature("AttentionCenter");
   const contextChipsEnabled = useFeature("ContextChips");
@@ -1671,6 +1672,7 @@ export default function App() {
                 items={deferredItems}
                 notice={notice}
                 streaming={status === "streaming"}
+                readOnly={readOnly}
                 queued={queued}
                 draft={drafts[currentId] ?? ""}
                 chips={contextChipsEnabled ? composerChips : undefined}

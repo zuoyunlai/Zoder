@@ -5,6 +5,7 @@ export interface Bootstrap {
   acpUrl: string;
   token: string;
   cwd: string;
+  readOnly?: boolean;
 }
 
 const STORAGE_KEY = "zoder.bootstrap";
@@ -60,6 +61,7 @@ export async function resolveBootstrap(): Promise<Bootstrap> {
       acpUrl,
       token: await exchangePairToken(acpUrl, token),
       cwd: params.get("cwd") ?? "",
+      ...(params.get("readonly") === "1" ? { readOnly: true } : {}),
     };
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(bootstrap));
 

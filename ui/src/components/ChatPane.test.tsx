@@ -75,6 +75,23 @@ describe("ChatPane", () => {
     expect(screen.getAllByText("scan").length).toBeGreaterThan(0);
   });
 
+  it("shows a read-only banner instead of the composer", () => {
+    render(
+      <ChatPane
+        items={items}
+        streaming={false}
+        readOnly
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    expect(screen.getByText(/只读连接/)).toBeInTheDocument();
+    expect(
+      screen.queryByPlaceholderText(/发送消息/),
+    ).not.toBeInTheDocument();
+  });
+
   it("toggles dictation from the composer area", () => {
     const onToggleDictation = vi.fn();
     render(

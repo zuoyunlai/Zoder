@@ -93,6 +93,19 @@ describe("PairingSettings", () => {
     setFeatureEnabled("LocalControl", true);
   });
 
+  it("starts a read-only pairing link", async () => {
+    render(<PairingSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "开始只读配对" }));
+
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("start_pairing", {
+        readOnly: true,
+      }),
+    );
+    expect(await screen.findByText(/只读链接/)).toBeInTheDocument();
+  });
+
   it("starts and stops local control", async () => {
     render(<PairingSettings />);
 
