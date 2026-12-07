@@ -633,7 +633,7 @@ setToolPermissions: (entries: { toolName: string; permission: string }[]) =>
 
 ### P1-3 代码库符号索引与大目录上下文
 
-> 实现状态（2026-12-07）：后端符号索引已完成，覆盖 Rust / TypeScript / TSX / JavaScript / Python / Go，提供 `index_workspace`、`search_symbols`、`file_outline`、`update_workspace_file` 四个 Tauri 命令；索引缓存到应用数据目录，遵循 `.gitignore`/`.ignore`，工作区文件变化时单文件增量更新（批量变更触发重建）。`@` 菜单已接入符号搜索，选中后插入 `@文件:行号` 并附带文件内容；搜索结果按精确名、前缀、包含、仅文件匹配排序。右侧大纲面板已接入，显示符号、行号与本地化类型，点击可跳转到对应行；符号签名作为悬停提示；大纲支持按名称/类型筛选，并在文件变化时自动刷新，也可手动刷新。Rust 单测 142 通过。
+> 实现状态（2026-12-07）：后端符号索引已完成，覆盖 Rust / TypeScript / TSX / JavaScript / Python / Go，提供 `index_workspace`、`search_symbols`、`file_outline`、`update_workspace_file` 四个 Tauri 命令；索引缓存到应用数据目录，遵循 `.gitignore`/`.ignore`，工作区文件变化时单文件增量更新（批量变更触发重建）。`@` 菜单已接入符号搜索，选中后插入 `@文件:行号` 并附带文件内容；搜索结果按精确名、前缀、包含、仅文件匹配排序。右侧面板支持文件 / 内容 / 符号三种搜索模式，符号结果按索引排序并可跳转到对应行。右侧大纲面板已接入，显示符号、行号与本地化类型，点击可跳转到对应行；符号签名作为悬停提示；大纲支持按名称/类型筛选，并在文件变化时自动刷新，也可手动刷新。Rust 单测 142 通过。
 
 **优先级**：中高
 **预计工时**：8-12 人日

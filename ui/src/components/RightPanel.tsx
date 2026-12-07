@@ -4,8 +4,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
 import type { DirEntry } from "../workspace";
+import { searchWorkspaceSymbols, type WorkspaceSymbol } from "../symbols";
 import { FileOutline } from "./FileOutline";
 import { FilePreview } from "./FilePreview";
+import { SymbolSearchList } from "./SymbolSearchList";
 import { WorkspaceTree } from "./WorkspaceTree";
 
 export interface RightPanelProps {  workspace: string;
@@ -49,9 +51,12 @@ export function RightPanel({
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
-  const [contentSearch, setContentSearch] = useState(false);
+  const [searchMode, setSearchMode] = useState<
+    "files" | "content" | "symbols"
+  >("files");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [matches, setMatches] = useState<ContentMatch[]>([]);
+  const [symbolResults, setSymbolResults] = useState<WorkspaceSymbol[]>([]);
   const [copiedMatch, setCopiedMatch] = useState<string | null>(null);
   const [pendingLine, setPendingLine] = useState<{
     path: string;
@@ -95,7 +100,7 @@ export function RightPanel({
 
   useEffect(() => {
     const query = debouncedSearch.trim();
-    if (contentSearch || !onSearchFiles || !query) {
+    if (searchMode !== "files" || !onSearchFiles || !query) {
       setResults([]);
       setSearching(false);
       setSearchError(null);
@@ -121,11 +126,11 @@ export function RightPanel({
     return () => {
       cancelled = true;
     };
-  }, [debouncedSearch, onSearchFiles, contentSearch]);
+  }, [debouncedSearch, onSearchFiles, searchMode]);
 
   useEffect(() => {
     const query = debouncedSearch.trim();
-    if (!contentSearch || !query || !isTauri()) {
+    if (searchMode !== "content" || !query || !isTauri()) {
       setMatches([]);
       return;
     }
@@ -154,7 +159,38 @@ export function RightPanel({
     return () => {
       cancelled = true;
     };
-  }, [contentSearch, debouncedSearch, workspace, caseSensitive]);
+  }, [searchMode, debouncedSearch, workspace, caseSensitive]);
+
+  useEffect(() => {
+    const query = debouncedSearch.trim();
+    if (searchMode !== "symbols" || !query) {
+      setSymbolResults([]);
+      setSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setSearching(true);
+    setSearchError(null);
+    void searchWorkspaceSymbols(workspace, query, 100)
+      .then((found) => {
+        if (!cancelled) {
+          setSymbolResults(Array.isArray(found) ? found : []);
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setSearchError(
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setSearching(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [searchMode, debouncedSearch, workspace]);
 
   const activeQuery = debouncedSearch.trim();
   const showSearch = Boolean(onSearchFiles || isTauri()) && !selectedFile;
@@ -203,16 +239,25 @@ export function RightPanel({
                 }
                 if (event.key === "Enter") {
                   event.preventDefault();
-                  if (contentSearch) {
+                  if (searchMode === "content") {
                     const first = matches[0];
                     if (first) openFile(first.path, first.line);
+                  } else if (searchMode === "symbols") {
+                    const first = symbolResults[0];
+                    if (first) openFile(first.file, first.line);
                   } else {
                     const first = results[0];
                     if (first) openFile(first);
                   }
                 }
               }}
-              placeholder={t(contentSearch ? "搜索文件内容" : "搜索文件")}
+              placeholder={t(
+                searchMode === "content"
+                  ? "搜索文件内容"
+                  : searchMode === "symbols"
+                    ? "搜索符号"
+                    : "搜索文件",
+              )}
               aria-label={t("搜索文件")}
               className="w-full rounded-md border border-input bg-background py-1.5 pl-7 pr-7 text-sm"
             />
@@ -228,19 +273,28 @@ export function RightPanel({
             ) : null}
           </div>
           <div className="mt-1.5 flex items-center gap-2">
-            <button
-              type="button"
-              aria-pressed={contentSearch}
-              onClick={() => setContentSearch((value) => !value)}
-              className={`rounded-full border px-2 py-0.5 text-[11px] ${
-                contentSearch
-                  ? "border-primary/50 bg-primary/10 text-foreground"
-                  : "border-border text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {t("搜索内容")}
-            </button>
-            {contentSearch ? (
+            {(["files", "content", "symbols"] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={searchMode === mode}
+                onClick={() => setSearchMode(mode)}
+                className={`rounded-full border px-2 py-0.5 text-[11px] ${
+                  searchMode === mode
+                    ? "border-primary/50 bg-primary/10 text-foreground"
+                    : "border-border text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {t(
+                  mode === "files"
+                    ? "文件"
+                    : mode === "content"
+                      ? "内容"
+                      : "符号",
+                )}
+              </button>
+            ))}
+            {searchMode === "content" ? (
               <button
                 type="button"
                 aria-pressed={caseSensitive}
@@ -256,9 +310,11 @@ export function RightPanel({
             ) : null}
             {activeQuery && !searching ? (
               <span className="text-[11px] text-muted-foreground">
-                {contentSearch
+                {searchMode === "content"
                   ? t("{count} 处匹配", { count: matches.length })
-                  : t("{count} 个文件", { count: results.length })}
+                  : searchMode === "symbols"
+                    ? t("{count} 个符号", { count: symbolResults.length })
+                    : t("{count} 个文件", { count: results.length })}
               </span>
             ) : null}
           </div>
@@ -318,7 +374,12 @@ export function RightPanel({
             <p role="alert" className="px-2 py-1 text-xs text-destructive">
               {searchError}
             </p>
-          ) : contentSearch ? (
+          ) : searchMode === "symbols" ? (
+            <SymbolSearchList
+              symbols={symbolResults}
+              onOpen={(symbol) => openFile(symbol.file, symbol.line)}
+            />
+          ) : searchMode === "content" ? (
             <>
               {matches.length === 0 ? (
               <p className="px-2 py-1 text-xs text-muted-foreground">

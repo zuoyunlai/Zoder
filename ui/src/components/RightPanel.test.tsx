@@ -99,6 +99,23 @@ describe("RightPanel", () => {
     );
   });
 
+  it("searches symbols from the right panel", async () => {
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "符号" }));
+    const input = screen.getByPlaceholderText("搜索符号");
+    fireEvent.change(input, { target: { value: "greet" } });
+
+    await waitFor(
+      () =>
+        expect(invokeMock).toHaveBeenCalledWith(
+          "search_symbols",
+          expect.objectContaining({ workspace: "G:\\work", query: "greet" }),
+        ),
+      { timeout: 2000 },
+    );
+    expect(screen.getByText("没有匹配的符号")).toBeInTheDocument();
+  });
+
   it("searches file contents with line numbers", async () => {
     invokeMock.mockImplementation(async (command: string) =>
       command === "search_workspace_contents"
@@ -108,7 +125,7 @@ describe("RightPanel", () => {
     const onOpenFile = vi.fn();
     const view = renderPanel({ onOpenFile });
 
-    fireEvent.click(screen.getByRole("button", { name: "搜索内容" }));
+    fireEvent.click(screen.getByRole("button", { name: "内容" }));
     fireEvent.change(screen.getByLabelText("搜索文件"), {
       target: { value: "needle" },
     });
@@ -151,7 +168,7 @@ describe("RightPanel", () => {
     invokeMock.mockResolvedValue([]);
     renderPanel();
 
-    fireEvent.click(screen.getByRole("button", { name: "搜索内容" }));
+    fireEvent.click(screen.getByRole("button", { name: "内容" }));
     fireEvent.click(screen.getByRole("button", { name: "区分大小写" }));
     fireEvent.change(screen.getByLabelText("搜索文件"), {
       target: { value: "Needle" },
@@ -171,7 +188,7 @@ describe("RightPanel", () => {
     invokeMock.mockResolvedValue([]);
     renderPanel();
 
-    fireEvent.click(screen.getByRole("button", { name: "搜索内容" }));
+    fireEvent.click(screen.getByRole("button", { name: "内容" }));
     fireEvent.change(screen.getByLabelText("搜索文件"), {
       target: { value: "missing" },
     });
@@ -221,7 +238,7 @@ describe("RightPanel", () => {
     const onOpenFile = vi.fn();
     renderPanel({ onOpenFile });
 
-    fireEvent.click(screen.getByRole("button", { name: "搜索内容" }));
+    fireEvent.click(screen.getByRole("button", { name: "内容" }));
     const input = screen.getByLabelText("搜索文件");
     fireEvent.change(input, { target: { value: "needle" } });
     await screen.findByText("src/main.rs:2");
