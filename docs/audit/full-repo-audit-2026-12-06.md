@@ -249,18 +249,23 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 ## 14. 当前未完成清单（2026-12-07）
 
-以下为截至本轮的剩余项；前文各轮的“仍未完成”以本节为准。
+以下为当前剩余项；历史轮次的“仍未完成”不再逐条维护。
 
-### 设计残余
+### 设计取舍
 
-- **Provider 密钥注入面（P1-2 剩余）**：所有已配置 provider 的 Key 仍在启动时一次性注入 sidecar；工具子进程已有 `ZODER_SECRET_ENV_NAMES` 清洗，但 sidecar 进程本身能看到全部 Key。彻底收窄需要 sidecar 侧按需取 Key。
-- **转录数据模型**：assistant/thought 以 `chunks: string[]` 累积流式增量，渲染时由 `transcriptText` 一次性 join；稳定前缀增量渲染与 memo 已就位，剩余开销主要是 items 数组的不可变复制。
+- **Provider 密钥注入面**：所有已配置 Provider 的 Key 仍在启动时注入 sidecar；工具子进程已清洗。已确认接受现状：sidecar 与桌面同用户，可访问凭据管理器，按需 Key 文件的额外防护有限。
+- **转录数据模型**：已实现稳定前缀增量渲染、单次数组复制与 `useDeferredValue`；底层仍是整串 `text`，未改成 chunks。
 
-### 外部/产品决策
+### 外部/环境
 
-- **Windows 代码签名**：按选择暂不启用；安装包仍可能触发 SmartScreen。
-- **自动升级路径**：v0.1.0 已成功发布安装包、`.sig` 与 `latest.json`，但按选择未发布 0.1.1，因此“旧版本实际升级到新版本”只在端点层面验证，未做客户端实装。
-- **构建产物**：`.build/` 与 `target/` 未清理，属于本机磁盘占用。
+- **Windows 代码签名**：按选择暂不启用。
+- **libclang 本机校验**：本机未安装 LLVM；GitHub 下载当前不可达，`cargo check -p goose-cli` 的 tree-sitter features 校验暂时跳过，CI 构建已通过。
+- **构建产物**：`target/` 仍占用磁盘；`.build/` 已在清理后按需重建。
+
+### 分支
+
+- `feat/attention-queue` 在合并后仍有新的未合并提交。
+- `feat/preview-ui` 为其他会话当前活动分支，工作树有未提交改动。
 
 ## 15. 第八轮修复（2026-12-07）
 
@@ -327,3 +332,10 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **检查超时**：Rust updater 使用 10 秒超时；前端 `invoke("check_update")` 同样 10 秒超时并回退 GitHub feed，避免永久卡在“检查中…”。
 - **安装按钮来源**：`ReleaseInfo.installable` 标记原生 updater 结果，GitHub 回退结果只显示下载链接，不再提供必然失败的“下载并安装”。
 - **测试**：补充无更新、双源失败、GitHub 回退不可安装断言；UI 76 文件 / 525 项、E2E 13 项通过，Rust `cargo check` 通过。
+
+## 25. v0.1.1 发布（2026-12-07）
+
+- v0.1.1 release workflow `47794749657` 成功：安装包 35,275,637 字节、`.sig` 432 字节、`latest.json` 707 字节。
+- 更新端点返回 `version: 0.1.1`；`v0.1.1` tag 已与 `main` 的 `e54d390` 对齐。
+- 发布前修复了两处流水线问题：缓存的 `.build/goose` 非空导致 clone 失败、`cargo metadata` 在 Windows 上按 cp1252 解码失败。
+- 许可清单已按合并后的依赖重新生成（245 npm、555 crate、267 份去重文本）。
