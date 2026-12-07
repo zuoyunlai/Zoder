@@ -543,4 +543,11 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
 `openai` 模式把 effort 选项拼成提示词，POST 到 `/v1/chat/completions` 并解析
 `{choice, confidence, probabilities}`，适用于国内可访问的兼容端点（例如蚂蚁数科 MaaS）。
 
+## 0050 自定义 Provider 的自动思考强度
+
+`0050-auto-effort-custom-providers.patch` 让未声明 thinking-effort 的 provider 也参与自动思考强度：
+`available_auto_efforts` 对 `ThinkingEffortSupport::Unspecified` 返回全部档位。是否真正把档位传给
+模型仍由 provider 决定；支持 `reasoning_effort` 的兼容端点会生效，不支持的模型会忽略该值。
+
+
 

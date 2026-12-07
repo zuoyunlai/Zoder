@@ -1,0 +1,15 @@
+diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
+--- a/crates/goose/src/agents/services.rs
++++ b/crates/goose/src/agents/services.rs
+@@ -118,9 +118,8 @@
+                 .filter(|effort| !always_on || *effort != ThinkingEffort::Off)
+                 .collect()
+         }
+-        ThinkingEffortSupport::Unspecified
+-        | ThinkingEffortSupport::Unsupported
+-        | ThinkingEffortSupport::Options(_) => Vec::new(),
++        ThinkingEffortSupport::Unspecified => AUTO_EFFORTS.into_iter().collect(),
++        ThinkingEffortSupport::Unsupported | ThinkingEffortSupport::Options(_) => Vec::new(),
+     }
+ }
+ 

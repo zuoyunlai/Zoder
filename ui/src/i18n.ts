@@ -842,6 +842,8 @@ const EN: Record<string, string> = {
   "工具调用": "Tool call",
   "子代理任务": "Subagent tasks",
   "子代理已完成": "Subagent finished",
+  "子代理有 {count} 个任务失败":
+    "Subagent finished with {count} failed task(s)",
   "{done}/{total} 完成": "{done}/{total} done",
   "成功率 {rate}%": "{rate}% succeeded",
   "未找到 ACP 连接信息，请从桌面端打开配对链接":
@@ -911,6 +913,7 @@ const EN: Record<string, string> = {
   "Base URL": "Base URL",
   "OpenAI 兼容": "OpenAI compatible",
   "决策模型": "Decision model",
+  "保存端点": "Save endpoint",
   "中转提供的模型名": "Model name provided by the relay",
   "OpenAI 兼容模式会请求 /v1/chat/completions，适用于国内中转。":
     "OpenAI-compatible mode calls /v1/chat/completions and works with domestic relays.",

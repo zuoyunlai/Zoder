@@ -140,6 +140,34 @@ export function AgentSettings() {
     }
   }
 
+  async function saveEndpoint() {
+    setError(null);
+    setMessage(null);
+    try {
+      await Promise.all([
+        invoke("save_engine_setting", {
+          key: "TYPESAFE_BASE_URL",
+          value: typesafeBaseUrl.trim(),
+        }),
+        invoke("save_engine_setting", {
+          key: "TYPESAFE_MODEL",
+          value: typesafeModel.trim(),
+        }),
+        invoke("save_engine_setting", {
+          key: "TYPESAFE_API_STYLE",
+          value: typesafeApiStyle,
+        }),
+      ]);
+      setMessage(t("已保存，重启应用后生效"));
+    } catch (endpointError) {
+      setError(
+        endpointError instanceof Error
+          ? endpointError.message
+          : String(endpointError),
+      );
+    }
+  }
+
   async function save() {
     setSaving(true);
     setError(null);
@@ -328,6 +356,13 @@ export function AgentSettings() {
                   "OpenAI 兼容模式会请求 /v1/chat/completions，适用于国内中转。",
                 )}
               </p>
+              <button
+                type="button"
+                onClick={() => void saveEndpoint()}
+                className="rounded-md border border-border px-3 py-1 text-xs"
+              >
+                {t("保存端点")}
+              </button>
               <label className="block text-xs">
                 <span>{t("TypeSafe API 密钥")}</span>
                 <input
