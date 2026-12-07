@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { useT, useLanguage } from "../i18n";
 import { symbolKindLabel } from "../symbols";
+import type { MarkdownSection } from "../markdownSections";
 import { useSpellCheckEnabled } from "../preferences";
 import {
   ATTACHMENT_TOKEN_WARN,
@@ -78,12 +79,13 @@ export interface MentionEntry {
   name: string;
   path: string;
   isDir: boolean;
-  kind?: "file" | "dir" | "symbol" | "agent";
+  kind?: "file" | "dir" | "symbol" | "agent" | "section";
   line?: number;
   symbolKind?: string;
   signature?: string;
   description?: string;
   mention?: string;
+  section?: MarkdownSection;
 }
 
 export interface ComposerProps {
@@ -429,7 +431,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         ? `@${entry.path}:${entry.line ?? 1} `
         : entry.kind === "agent"
           ? `${entry.mention ?? `@${entry.name}`} `
-          : `@${entry.path}${entry.isDir ? "/" : ""} `;
+          : entry.kind === "section"
+            ? `@${entry.path}#${entry.section?.title ?? ""} `
+            : `@${entry.path}${entry.isDir ? "/" : ""} `;
     onChange(`${before}${insert}${after}`);
     setMention(null);
     if (attachMention && entry.kind !== "agent") {
@@ -602,7 +606,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     >
                       {item.kind === "agent" ? (
                         <Bot className="h-4 w-4 shrink-0 text-sky-500" />
-                      ) : item.kind === "symbol" ? (
+                      ) : item.kind === "symbol" || item.kind === "section" ? (
                         <Hash className="h-4 w-4 shrink-0 text-sky-500" />
                       ) : item.isDir ? (
                         <Folder className="h-4 w-4 shrink-0 text-amber-500" />
@@ -614,11 +618,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         <span className="block truncate text-[11px] text-muted-foreground">
                           {item.kind === "agent"
                             ? item.description || item.path
-                            : item.kind === "symbol"
-                              ? `${item.path}:${item.line ?? 1} · ${t(
-                                  symbolKindLabel(item.symbolKind ?? "symbol"),
-                                )}`
-                              : item.path}
+                            : item.kind === "section"
+                              ? `${item.path}:${item.line ?? 1} · ${item.section?.label ?? item.name}`
+                              : item.kind === "symbol"
+                                ? `${item.path}:${item.line ?? 1} · ${t(
+                                    symbolKindLabel(item.symbolKind ?? "symbol"),
+                                  )}`
+                                : item.path}
                         </span>
                       </span>
                     </button>

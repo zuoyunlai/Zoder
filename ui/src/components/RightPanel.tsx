@@ -9,6 +9,8 @@ import { useT } from "../i18n";
 import type { DirEntry } from "../workspace";
 import { searchWorkspaceSymbols, type WorkspaceSymbol } from "../symbols";
 import { FileOutline } from "./FileOutline";
+import { MarkdownOutline } from "./MarkdownOutline";
+import type { MarkdownSection } from "../markdownSections";
 import { FilePreview, type FileSelection } from "./FilePreview";
 import type { FileMeta } from "../filePreview/registry";
 import { useFeature } from "../features";
@@ -29,6 +31,7 @@ export interface RightPanelProps {  workspace: string;
   onClosePanel: () => void;
   onSaveFile?: (content: string) => Promise<void>;
   onAttachSelection?: (path: string, selection: FileSelection) => void;
+  onAttachSection?: (path: string, section: MarkdownSection) => void;
   onSearchFiles?: (query: string) => Promise<string[]>;
   previewUrl?: string | null;
   onClosePreview?: () => void;
@@ -57,6 +60,7 @@ export function RightPanel({
   onClosePanel,
   onSaveFile,
   onAttachSelection,
+  onAttachSection,
   onSearchFiles,
   previewUrl,
   onClosePreview,
@@ -412,9 +416,21 @@ export function RightPanel({
         ) : fileContent !== null || fileImage || fileUrl || fileMeta ? (
           <>
             {!fileImage &&
-            (!fileMeta ||
-              fileMeta.kind === "text" ||
-              fileMeta.kind === "markdown") ? (
+            fileMeta?.kind === "markdown" &&
+            fileContent !== null &&
+            onAttachSection ? (
+              <MarkdownOutline
+                path={selectedFile}
+                content={fileContent}
+                onSelect={(line) => openFile(selectedFile, line)}
+                onAttach={(section) =>
+                  onAttachSection(selectedFile, section)
+                }
+              />
+            ) : !fileImage &&
+              (!fileMeta ||
+                fileMeta.kind === "text" ||
+                fileMeta.kind === "markdown") ? (
               <FileOutline
                 workspace={workspace}
                 path={selectedFile}

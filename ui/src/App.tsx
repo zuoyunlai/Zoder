@@ -97,7 +97,13 @@ import {
   textAttachment,
   type PromptAttachment,
 } from "./attachments";
-import { directoryListing, selectionContext, truncateMentionText } from "./contextChips";
+import {
+  directoryListing,
+  selectionContext,
+  truncateMentionText,
+} from "./contextChips";
+import { sectionContext, type MarkdownSection } from "./markdownSections";
+import { searchMarkdownSectionMentions } from "./markdownMentions";
 import type { ComposerHandle } from "./components/Composer";
 import type { FileSelection } from "./components/FilePreview";
 import { useAppStore } from "./state/store";
@@ -511,6 +517,20 @@ export default function App() {
   const searchMentions = useCallback(
     async (query: string) => {
       if (!isTauri() || !workspace) return [];
+      const sectionResults = await searchMarkdownSectionMentions(query, {
+        searchEntries: (fileQuery, limit) =>
+          invoke<MentionEntry[]>("search_workspace_entries", {
+            workspace,
+            query: fileQuery,
+            limit,
+          }),
+        readFile: (path) =>
+          invoke<string>("read_workspace_file", {
+            workspace,
+            relative: path,
+          }),
+      });
+      if (sectionResults) return sectionResults;
       const entries = await invoke<MentionEntry[]>("search_workspace_entries", {
         workspace,
         query,
@@ -570,6 +590,14 @@ export default function App() {
   const attachMention = useCallback(
     async (entry: MentionEntry): Promise<PromptAttachment | null> => {
       if (!isTauri() || !workspace || entry.kind === "agent") return null;
+      if (entry.kind === "section" && entry.section) {
+        const context = sectionContext(entry.path, entry.section);
+        return textAttachment({
+          name: context.name,
+          path: entry.path,
+          text: context.text,
+        });
+      }
       if (entry.isDir) {
         const entries = await invoke<DirEntry[]>("list_workspace_dir", {
           workspace,
@@ -625,6 +653,18 @@ export default function App() {
       textAttachment({ name: context.name, path, text: context.text }),
     ]);
     showToast(t("已将选区添加到上下文"));
+  }
+
+  function attachMarkdownSection(path: string, section: MarkdownSection) {
+    const context = sectionContext(path, section);
+    composerRef.current?.addAttachments([
+      textAttachment({ name: context.name, path, text: context.text }),
+    ]);
+    showToast(
+      context.truncated
+        ? t("已将本节添加到上下文（已截断）")
+        : t("已将本节添加到上下文"),
+    );
   }
 
   async function undoLastTurnFiles() {
@@ -1405,6 +1445,7 @@ export default function App() {
       onClosePanel={() => setRightOpen(false)}
       onSaveFile={platform.workspaceFiles ? saveFile : undefined}
       onAttachSelection={attachFileSelection}
+      onAttachSection={attachMarkdownSection}
       onSearchFiles={platform.fileSearch ? searchFiles : undefined}
       previewUrl={previewUrl}
       onClosePreview={stopPreview}

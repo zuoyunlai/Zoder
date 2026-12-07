@@ -107,6 +107,29 @@ describe("RightPanel", () => {
     expect(screen.getByRole("button", { name: "预览" })).toBeInTheDocument();
   });
 
+  it("attaches a markdown section from the outline", () => {
+    const onAttachSection = vi.fn();
+    renderPanel({
+      selectedFile: "README.md",
+      fileContent: "# 标题\n\n## 安装\n\n步骤",
+      fileMeta: {
+        path: "README.md",
+        mime: "text/markdown",
+        kind: "markdown",
+        size: 20,
+        mtimeMs: 1,
+      },
+      onAttachSection,
+    });
+
+    fireEvent.click(screen.getAllByRole("button", { name: "添加本节" })[1]);
+
+    expect(onAttachSection).toHaveBeenCalledWith(
+      "README.md",
+      expect.objectContaining({ title: "安装", line: 3 }),
+    );
+  });
+
   it("passes a media url to the preview", () => {
     const { container } = renderPanel({
       selectedFile: "clip.mp4",

@@ -11,6 +11,7 @@ import { createRef, useState } from "react";
 import { setLanguage } from "../i18n";
 import { textAttachment, type PromptAttachment } from "../attachments";
 import { Composer, type ComposerHandle, type MentionEntry } from "./Composer";
+import { parseMarkdownSections } from "../markdownSections";
 
 function Harness({
   onSend,
@@ -553,6 +554,43 @@ describe("Composer", () => {
         kind: "symbol",
         path: "src/app.ts",
         line: 12,
+      }),
+    );
+  });
+
+  it("inserts a markdown section mention", async () => {
+    const section = parseMarkdownSections("# Guide\n\n## Install\n\nsteps")[1];
+    const attachMention = vi.fn(async () => null);
+    const searchMentions = vi.fn(async () => [
+      {
+        name: "README.md › Install",
+        path: "README.md",
+        isDir: false,
+        kind: "section" as const,
+        line: 3,
+        section,
+      },
+    ]);
+    render(
+      <MentionHarness
+        searchMentions={searchMentions}
+        attachMention={attachMention}
+      />,
+    );
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@README#Ins" } });
+    const entry = await screen.findByText("README.md › Install");
+    fireEvent.mouseDown(entry);
+
+    await waitFor(() =>
+      expect(composer).toHaveValue("@README.md#Install "),
+    );
+    expect(attachMention).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "section",
+        path: "README.md",
+        section: expect.objectContaining({ title: "Install", line: 3 }),
       }),
     );
   });

@@ -172,6 +172,9 @@ const EN: Record<string, string> = {
   "预览仅在桌面应用中可用": "Preview is only available in the desktop app",
   "添加选区": "Add selection",
   "已将选区添加到上下文": "Selection added to the context",
+  "已将本节添加到上下文": "Section added to the context",
+  "已将本节添加到上下文（已截断）":
+    "Section added to the context (truncated)",
   "还没有打开预览。在工具输出中点击「预览」开始。":
     "No preview yet. Click Preview on a tool output to start.",
   "关闭": "Close",
@@ -239,6 +242,8 @@ const EN: Record<string, string> = {
   "加载中…": "Loading...",
   "大纲": "Outline",
   "刷新大纲": "Refresh outline",
+  "Markdown 大纲": "Markdown outline",
+  "添加本节": "Add section",
   "筛选符号": "Filter symbols",
   "没有匹配的符号": "No matching symbols",
   "符号": "Symbols",
