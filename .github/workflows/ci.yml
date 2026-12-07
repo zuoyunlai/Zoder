@@ -38,6 +38,14 @@ jobs:
         working-directory: ui
         run: npm ci
 
+      # The Tauri build script only needs the external binary to exist; this
+      # job never bundles, and the real sidecar is built in release.yml.
+      - name: Stub the sidecar binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries | Out-Null
+          New-Item -ItemType File -Force apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe | Out-Null
+
       - name: Presubmit
         shell: pwsh
         run: ./scripts/presubmit.ps1 -SkipPatchCompat
