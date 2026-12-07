@@ -7,6 +7,7 @@ import {
   markAllAttentionRead,
   markAttentionRead,
   permissionAttentionForSession,
+  pruneAttentionItems,
   removeAttentionForSession,
   removeAttentionItem,
   saveAttentionItems,
@@ -163,6 +164,61 @@ describe("attention items", () => {
 });
 
 describe("attention persistence", () => {
+  it("prunes read items beyond the cap while keeping unread", () => {
+    const items: AttentionItem[] = [];
+    for (let index = 0; index < 105; index += 1) {
+      items.push(item({ id: `r${index}`, createdAt: index, read: true }));
+    }
+    items.push(item({ id: "u1", createdAt: 200, read: false }));
+    items.push(item({ id: "u2", createdAt: 201, read: false }));
+
+    const pruned = pruneAttentionItems(items);
+
+    expect(
+      pruned.filter((entry) => entry.kind !== "permission"),
+    ).toHaveLength(100);
+    expect(pruned.some((entry) => entry.id === "u1")).toBe(true);
+    expect(pruned.some((entry) => entry.id === "u2")).toBe(true);
+    expect(pruned.some((entry) => entry.id === "r104")).toBe(true);
+    expect(pruned.some((entry) => entry.id === "r0")).toBe(false);
+  });
+
+  it("keeps every permission item when pruning", () => {
+    const items: AttentionItem[] = [];
+    for (let index = 0; index < 101; index += 1) {
+      items.push(
+        item({ id: `p${index}`, kind: "permission", createdAt: index }),
+      );
+    }
+    for (let index = 0; index < 105; index += 1) {
+      items.push(item({ id: `d${index}`, createdAt: index, read: true }));
+    }
+
+    const pruned = pruneAttentionItems(items);
+
+    expect(
+      pruned.filter((entry) => entry.kind === "permission"),
+    ).toHaveLength(101);
+    expect(
+      pruned.filter((entry) => entry.kind !== "permission"),
+    ).toHaveLength(100);
+  });
+
+  it("caps persisted non-permission items", () => {
+    let saved = "";
+    const items = Array.from({ length: 105 }, (_, index) =>
+      item({ id: `r${index}`, createdAt: index, read: true }),
+    );
+
+    saveAttentionItems(items, {
+      setItem: (_key: string, value: string) => {
+        saved = value;
+      },
+    });
+
+    expect(JSON.parse(saved)).toHaveLength(100);
+  });
+
   it("loads only valid non-permission items", () => {
     const storage = {
       getItem: vi.fn(() =>

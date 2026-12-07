@@ -11,8 +11,33 @@ export interface AttentionItem {
 }
 
 export const ATTENTION_STORAGE_KEY = "zoder.attention";
+export const MAX_ATTENTION_ITEMS = 100;
 
 const KINDS: AttentionKind[] = ["permission", "done", "error"];
+
+export function pruneAttentionItems(
+  items: AttentionItem[],
+): AttentionItem[] {
+  const nonPermissions = items.filter((item) => item.kind !== "permission");
+  if (nonPermissions.length <= MAX_ATTENTION_ITEMS) return items;
+
+  const unread = nonPermissions.filter((item) => !item.read);
+  const read = nonPermissions
+    .filter((item) => item.read)
+    .sort((left, right) => right.createdAt - left.createdAt);
+  const keepRead = read.slice(
+    0,
+    Math.max(0, MAX_ATTENTION_ITEMS - unread.length),
+  );
+  const keepIds = new Set(
+    [
+      ...items.filter((item) => item.kind === "permission"),
+      ...unread,
+      ...keepRead,
+    ].map((item) => item.id),
+  );
+  return items.filter((item) => keepIds.has(item.id));
+}
 
 export function addAttentionItem(
   items: AttentionItem[],
@@ -20,9 +45,9 @@ export function addAttentionItem(
 ): AttentionItem[] {
   const withoutSameId = items.filter((existing) => existing.id !== item.id);
   if (item.kind === "permission") {
-    return [item, ...withoutSameId];
+    return pruneAttentionItems([item, ...withoutSameId]);
   }
-  return [
+  return pruneAttentionItems([
     item,
     ...withoutSameId.filter(
       (existing) =>
@@ -32,7 +57,7 @@ export function addAttentionItem(
           !existing.read
         ),
     ),
-  ];
+  ]);
 }
 
 export function markAttentionRead(
@@ -143,10 +168,12 @@ export function loadAttentionItems(
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.flatMap((entry) => {
-      const item = parseAttentionItem(entry);
-      return item ? [item] : [];
-    });
+    return pruneAttentionItems(
+      parsed.flatMap((entry) => {
+        const item = parseAttentionItem(entry);
+        return item ? [item] : [];
+      }),
+    );
   } catch {
     return [];
   }
@@ -158,10 +185,10 @@ export function saveAttentionItems(
 ): void {
   if (!storage) return;
   try {
-    storage.setItem(
-      ATTENTION_STORAGE_KEY,
-      JSON.stringify(items.filter((item) => item.kind !== "permission")),
+    const persisted = pruneAttentionItems(
+      items.filter((item) => item.kind !== "permission"),
     );
+    storage.setItem(ATTENTION_STORAGE_KEY, JSON.stringify(persisted));
   } catch {
     // Persistence is best-effort; the in-memory list still works.
   }
