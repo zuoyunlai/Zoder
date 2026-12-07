@@ -747,10 +747,7 @@ const Limit = 3
 
     #[test]
     fn update_file_symbols_replaces_only_the_changed_file() {
-        let mut symbols = vec![
-            symbol("old", "src/a.rs", 1),
-            symbol("keep", "src/b.rs", 2),
-        ];
+        let mut symbols = vec![symbol("old", "src/a.rs", 1), symbol("keep", "src/b.rs", 2)];
 
         update_file_symbols(
             &mut symbols,
@@ -770,10 +767,7 @@ const Limit = 3
 
     #[test]
     fn update_file_symbols_removes_symbols_for_missing_files() {
-        let mut symbols = vec![
-            symbol("gone", "src/a.rs", 1),
-            symbol("keep", "src/b.rs", 2),
-        ];
+        let mut symbols = vec![symbol("gone", "src/a.rs", 1), symbol("keep", "src/b.rs", 2)];
 
         update_file_symbols(&mut symbols, "src/a.rs", SourceLanguage::Rust, None);
 
