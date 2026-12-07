@@ -1,0 +1,278 @@
+import { useState, type ReactNode } from "react";
+import {
+  FileText,
+  GitBranch,
+  Globe,
+  Home,
+  ListChecks,
+  MessageSquare,
+  PanelRightClose,
+  RefreshCw,
+  Terminal,
+} from "lucide-react";
+import type { TranscriptItem } from "../acp/transcript";
+import { turnDiffs } from "../acp/turnDiff";
+import { useT } from "../i18n";
+import { RightPanel, type RightPanelProps } from "./RightPanel";
+import { DiffView } from "./DiffView";
+import { GitPanel } from "./GitPanel";
+
+export type RightMode = "home" | "files" | "browser" | "changes" | "git";
+
+export interface RightDockProps extends RightPanelProps {
+  mode: RightMode;
+  onModeChange: (mode: RightMode) => void;
+  items: TranscriptItem[];
+}
+
+const MODE_ICONS: Record<RightMode, ReactNode> = {
+  home: <Home className="h-3.5 w-3.5" />,
+  files: <FileText className="h-3.5 w-3.5" />,
+  browser: <Globe className="h-3.5 w-3.5" />,
+  changes: <ListChecks className="h-3.5 w-3.5" />,
+  git: <GitBranch className="h-3.5 w-3.5" />,
+};
+
+export function RightDock({
+  mode,
+  onModeChange,
+  items,
+  previewUrl,
+  onClosePreview,
+  onClosePanel,
+  ...panelProps
+}: RightDockProps) {
+  const t = useT();
+
+  if (mode === "home") {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex items-center justify-between px-3 py-2">
+          <span className="text-sm font-semibold">{t("从这里开始")}</span>
+          <CloseButton label={t("关闭右侧栏")} onClick={onClosePanel} />
+        </div>
+        <div className="app-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+          <HomeItem
+            icon={<FileText className="h-4 w-4" />}
+            label={t("文件")}
+            onClick={() => onModeChange("files")}
+          />
+          <HomeItem
+            icon={<Globe className="h-4 w-4" />}
+            label={t("浏览器")}
+            description={t("本地开发服务器预览")}
+            onClick={() => onModeChange("browser")}
+          />
+          <HomeItem
+            icon={<ListChecks className="h-4 w-4" />}
+            label={t("代码变更")}
+            onClick={() => onModeChange("changes")}
+          />
+          <HomeItem
+            icon={<GitBranch className="h-4 w-4" />}
+            label={t("Git")}
+            description={t("分支、变更与提交")}
+            onClick={() => onModeChange("git")}
+          />
+          <HomeItem
+            icon={<MessageSquare className="h-4 w-4" />}
+            label={t("侧边对话")}
+            description={t("即将支持")}
+            disabled
+            onClick={() => {}}
+          />
+          <HomeItem
+            icon={<Terminal className="h-4 w-4" />}
+            label={t("终端")}
+            description={t("即将支持")}
+            disabled
+            onClick={() => {}}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
+        <button
+          type="button"
+          aria-label={t("从这里开始")}
+          title={t("从这里开始")}
+          onClick={() => onModeChange("home")}
+          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <Home className="h-3.5 w-3.5" />
+        </button>
+        {(["files", "browser", "changes", "git"] as const).map((value) => {
+          const label = t(
+            value === "files"
+              ? "文件"
+              : value === "browser"
+                ? "浏览器"
+                : value === "changes"
+                  ? "代码变更"
+                  : "Git",
+          );
+          return (
+            <button
+              key={value}
+              type="button"
+              aria-label={label}
+              title={label}
+              aria-pressed={mode === value}
+              onClick={() => onModeChange(value)}
+              className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] ${
+                mode === value
+                  ? "bg-accent text-accent-foreground"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              {MODE_ICONS[value]}
+              <span className="hidden @min-[420px]:inline">{label}</span>
+            </button>
+          );
+        })}
+        <span className="flex-1" />
+        <CloseButton label={t("关闭右侧栏")} onClick={onClosePanel} />
+      </div>
+
+      {mode === "files" ? (
+        <RightPanel
+          {...panelProps}
+          previewUrl={null}
+          onClosePreview={undefined}
+          onClosePanel={onClosePanel}
+        />
+      ) : mode === "browser" ? (
+        <BrowserPanel
+          previewUrl={previewUrl}
+          onClosePreview={onClosePreview}
+        />
+      ) : mode === "changes" ? (
+        <ChangesPanel items={items} />
+      ) : (
+        <GitPanel workspace={panelProps.workspace} />
+      )}
+    </div>
+  );
+}
+
+function CloseButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+    >
+      <PanelRightClose className="h-4 w-4" />
+    </button>
+  );
+}
+
+function HomeItem({
+  icon,
+  label,
+  description,
+  disabled,
+  onClick,
+}: {
+  icon: ReactNode;
+  label: string;
+  description?: string;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className="flex w-full items-center gap-3 rounded-md px-3 py-3 text-left text-sm text-foreground hover:bg-muted disabled:cursor-default disabled:text-muted-foreground/60 disabled:hover:bg-transparent"
+    >
+      <span className="text-muted-foreground">{icon}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block">{label}</span>
+        {description ? (
+          <span className="mt-0.5 block text-[11px] text-muted-foreground">
+            {description}
+          </span>
+        ) : null}
+      </span>
+    </button>
+  );
+}
+
+function BrowserPanel({
+  previewUrl,
+  onClosePreview,
+}: {
+  previewUrl?: string | null;
+  onClosePreview?: () => void;
+}) {
+  const t = useT();
+  const [reloadKey, setReloadKey] = useState(0);
+  if (!previewUrl) {
+    return (
+      <p className="p-3 text-xs text-muted-foreground">
+        {t("还没有打开预览。在工具输出中点击「预览」开始。")}
+      </p>
+    );
+  }
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+      <div className="flex items-center gap-1">
+        <span
+          className="min-w-0 flex-1 truncate rounded border border-border bg-muted/40 px-2 py-1 font-mono text-[11px] text-muted-foreground"
+          title={previewUrl}
+        >
+          {previewUrl}
+        </span>
+        <button
+          type="button"
+          aria-label={t("刷新预览")}
+          title={t("刷新预览")}
+          onClick={() => setReloadKey((value) => value + 1)}
+          className="rounded p-1 text-muted-foreground hover:text-foreground"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+        </button>
+        {onClosePreview ? (
+          <CloseButton label={t("关闭预览")} onClick={onClosePreview} />
+        ) : null}
+      </div>
+      <iframe
+        key={reloadKey}
+        title={t("预览")}
+        src={previewUrl}
+        referrerPolicy="no-referrer"
+        className="h-full min-h-0 w-full flex-1 rounded border border-border bg-white"
+      />
+    </div>
+  );
+}
+
+function ChangesPanel({ items }: { items: TranscriptItem[] }) {
+  const t = useT();
+  const diffs = turnDiffs(items);
+  if (diffs.length === 0) {
+    return (
+      <p className="p-3 text-xs text-muted-foreground">
+        {t("本轮还没有代码变更。")}
+      </p>
+    );
+  }
+  return (
+    <div className="app-scroll min-h-0 flex-1 overflow-y-auto p-3">
+      <p className="mb-2 text-xs text-muted-foreground">
+        {t("本轮改动 {count} 个文件", { count: diffs.length })}
+      </p>
+      {diffs.map((diff) => (
+        <DiffView key={diff.path} {...diff} />
+      ))}
+    </div>
+  );
+}

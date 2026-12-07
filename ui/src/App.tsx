@@ -29,7 +29,7 @@ import { NewProjectDialog } from "./components/NewProjectDialog";
 import { PermissionDialog } from "./components/PermissionDialog";
 import { ElicitationDialog } from "./components/ElicitationDialog";
 import { ResizeHandle } from "./components/ResizeHandle";
-import { RightPanel } from "./components/RightPanel";
+import { RightDock, type RightMode } from "./components/RightDock";
 import { SessionList } from "./components/SessionList";
 import { SessionRenameDialog } from "./components/SessionRenameDialog";
 import {
@@ -133,6 +133,25 @@ const MODE_LABELS: Record<string, string> = {
 
 const LEFT_WIDTH_KEY = "zoder.layout.leftWidth";
 const RIGHT_WIDTH_KEY = "zoder.layout.rightWidth";
+const RIGHT_MODE_KEY = "zoder.layout.rightMode";
+
+function loadRightMode(): RightMode {
+  try {
+    const value = window.localStorage.getItem(RIGHT_MODE_KEY);
+    if (
+      value === "home" ||
+      value === "files" ||
+      value === "browser" ||
+      value === "changes" ||
+      value === "git"
+    ) {
+      return value;
+    }
+  } catch {
+    // Storage may be unavailable; fall back to the home menu.
+  }
+  return "home";
+}
 
 function loadWidth(
   key: string,
@@ -342,6 +361,7 @@ export default function App() {
   const [rightWidth, setRightWidth] = useState(() =>
     loadWidth(RIGHT_WIDTH_KEY, 288, 220, 4096),
   );
+  const [rightMode, setRightMode] = useState<RightMode>(loadRightMode);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileLine, setFileLine] = useState<number | null>(null);
   const [gitBranch, setGitBranch] = useState<string | null>(null);
@@ -1318,6 +1338,12 @@ export default function App() {
       return;
     }
     setPreviewUrl(target.url);
+    setRightMode("browser");
+    try {
+      window.localStorage.setItem(RIGHT_MODE_KEY, "browser");
+    } catch {
+      // ignore
+    }
     setRightOpen(true);
   }
 
@@ -1327,7 +1353,7 @@ export default function App() {
   }
 
   const rightPanel = (
-    <RightPanel
+    <RightDock
       workspace={workspace}
       listDir={listDir}
       selectedFile={selectedFile}
@@ -1350,6 +1376,16 @@ export default function App() {
       onClosePreview={stopPreview}
       desktop={isDesktop}
       platform={platform}
+      mode={rightMode}
+      onModeChange={(mode) => {
+        setRightMode(mode);
+        try {
+          window.localStorage.setItem(RIGHT_MODE_KEY, mode);
+        } catch {
+          // ignore
+        }
+      }}
+      items={items}
     />
   );
 

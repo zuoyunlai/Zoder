@@ -1091,6 +1091,21 @@ mod tests {
     }
 
     #[test]
+    fn parses_git_status_entries() {
+        let status = parse_git_status(
+            "?? new file.txt\0 M src/main.rs\0R  new.rs\0old.rs\0",
+            "main".to_string(),
+        );
+        assert_eq!(status.branch, "main");
+        assert_eq!(status.files.len(), 3);
+        assert!(status.files[0].untracked);
+        assert_eq!(status.files[1].path, "src/main.rs");
+        assert_eq!(status.files[1].worktree_status, "M");
+        assert_eq!(status.files[2].path, "new.rs");
+        assert_eq!(status.files[2].index_status, "R");
+    }
+
+    #[test]
     fn parses_git_worktree_output() {
         let output = "worktree G:/proj\nHEAD abc\nbranch refs/heads/main\n\nworktree G:/proj-wt\nHEAD def\ndetached\n";
         assert_eq!(
@@ -1346,6 +1361,153 @@ pub fn workspace_git_branch(workspace: String) -> Option<String> {
 pub struct GitBranches {
     pub current: String,
     pub branches: Vec<String>,
+}
+
+const MAX_GIT_FILES: usize = 500;
+const MAX_GIT_DIFF_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitFileStatus {
+    pub path: String,
+    pub index_status: String,
+    pub worktree_status: String,
+    pub untracked: bool,
+    pub conflicted: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitStatus {
+    pub branch: String,
+    pub files: Vec<GitFileStatus>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommit {
+    pub hash: String,
+    pub short_hash: String,
+    pub subject: String,
+    pub author: String,
+    pub date: String,
+}
+
+fn valid_git_path(path: &str) -> bool {
+    if path.is_empty() || path.starts_with('/') || path == "-" {
+        return false;
+    }
+    !Path::new(path).components().any(|component| {
+        matches!(
+            component,
+            std::path::Component::ParentDir
+                | std::path::Component::RootDir
+                | std::path::Component::Prefix(_)
+        )
+    })
+}
+
+fn parse_git_status(output: &str, branch: String) -> GitStatus {
+    let records: Vec<&str> = output.split('\0').filter(|item| !item.is_empty()).collect();
+    let mut files = Vec::new();
+    let mut index = 0;
+    let mut truncated = false;
+    while index < records.len() {
+        let record = records[index];
+        if record.len() < 3 {
+            index += 1;
+            continue;
+        }
+        let status = &record[..2];
+        let path = record[3..].to_string();
+        if (status.starts_with('R') || status.starts_with('C')) && index + 1 < records.len() {
+            // -z rename/copy format is "R  new-path\0old-path\0".
+            index += 1;
+        }
+        if files.len() >= MAX_GIT_FILES {
+            truncated = true;
+            break;
+        }
+        let index_status = status.chars().next().unwrap_or(' ').to_string();
+        let worktree_status = status.chars().nth(1).unwrap_or(' ').to_string();
+        files.push(GitFileStatus {
+            path,
+            index_status,
+            worktree_status,
+            untracked: status == "??",
+            conflicted: matches!(status, "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU"),
+        });
+        index += 1;
+    }
+    GitStatus {
+        branch,
+        files,
+        truncated,
+    }
+}
+
+#[tauri::command]
+pub fn workspace_git_status(workspace: String) -> Result<GitStatus, String> {
+    let root = Path::new(&workspace);
+    let branch = run_git(root, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .map(|value| value.trim().to_string())
+        .unwrap_or_default();
+    let output =
+        run_git(root, &["status", "--porcelain=v1", "-z"]).map_err(|error| error.to_string())?;
+    Ok(parse_git_status(&output, branch))
+}
+
+#[tauri::command]
+pub fn workspace_git_diff(workspace: String, path: String, staged: bool) -> Result<String, String> {
+    if !valid_git_path(&path) {
+        return Err("无效的文件路径".to_string());
+    }
+    let root = Path::new(&workspace);
+    let mut args = vec!["diff", "--no-ext-diff", "--unified=3"];
+    if staged {
+        args.push("--cached");
+    }
+    args.push("--");
+    args.push(&path);
+    let output = run_git(root, &args).map_err(|error| error.to_string())?;
+    if output.len() > MAX_GIT_DIFF_BYTES {
+        let mut end = MAX_GIT_DIFF_BYTES;
+        while end > 0 && !output.is_char_boundary(end) {
+            end -= 1;
+        }
+        return Ok(format!(
+            "{}
+… diff truncated at {} bytes",
+            &output[..end],
+            MAX_GIT_DIFF_BYTES
+        ));
+    }
+    Ok(output)
+}
+
+#[tauri::command]
+pub fn workspace_git_log(workspace: String, limit: Option<u32>) -> Result<Vec<GitCommit>, String> {
+    let count = limit.unwrap_or(30).clamp(1, 100).to_string();
+    let format = "--pretty=format:%H%x1f%h%x1f%s%x1f%an%x1f%ar";
+    let output = run_git(
+        Path::new(&workspace),
+        &["log", "--max-count", &count, format, "--"],
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(output
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\x1f');
+            Some(GitCommit {
+                hash: fields.next()?.to_string(),
+                short_hash: fields.next()?.to_string(),
+                subject: fields.next()?.to_string(),
+                author: fields.next()?.to_string(),
+                date: fields.next().unwrap_or_default().to_string(),
+            })
+        })
+        .collect())
 }
 
 fn run_git(workspace: &Path, args: &[&str]) -> io::Result<String> {
