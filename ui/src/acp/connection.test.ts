@@ -596,6 +596,33 @@ describe("connectAcp", () => {
     await setting;
   });
 
+  it("lists agent mentions", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.listAgentMentions?.({
+      cwd: "C:\\work",
+      sessionId: "s1",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe("_goose/unstable/agent-mentions/list");
+    expect(frame.params).toEqual({ cwd: "C:\\work", sessionId: "s1" });
+    socket.respond(frame, {
+      agents: [
+        {
+          name: "reviewer",
+          description: "代码审查",
+          sourceType: "agent",
+          mention: "@reviewer",
+        },
+      ],
+    });
+    await expect(pending).resolves.toEqual([
+      expect.objectContaining({ name: "reviewer", mention: "@reviewer" }),
+    ]);
+  });
+
   it("fetches the context report", async () => {
     const { connection, socket } = await connect();
 

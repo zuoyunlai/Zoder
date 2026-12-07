@@ -11,6 +11,7 @@ import type {
 } from "@agentclientprotocol/sdk";
 import type {
   AcpConnection,
+  AgentMention,
   ContextReport,
   ToolListItem,
   ToolPermissionLevel,
@@ -142,6 +143,10 @@ export interface AppState {
   deleteApp(name: string): Promise<void>;
   listSlashCommands(): Promise<SlashCommand[]>;
   listTools(sessionId: string): Promise<ToolListItem[]>;
+  listAgentMentions(options: {
+    cwd?: string;
+    sessionId?: string;
+  }): Promise<AgentMention[]>;
   loadContextReport(sessionId?: string): Promise<void>;
   setToolPermissions(
     entries: Array<{ toolName: string; permission: ToolPermissionLevel }>,
@@ -1681,6 +1686,16 @@ function createState(
         return await conn.listTools(sessionId);
       } catch (error) {
         set({ error: errorMessage(error) });
+        return [];
+      }
+    },
+
+    async listAgentMentions(options) {
+      try {
+        const conn = await ensureConnection();
+        if (!conn.listAgentMentions) return [];
+        return await conn.listAgentMentions(options);
+      } catch {
         return [];
       }
     },

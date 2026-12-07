@@ -33,7 +33,7 @@ Warp 和 Zoder 的技术栈、产品形态差异很大，**Warp 的 Rust/GPU/终
 | P0-1 注意力队列 | 完成 | 跨会话审批保留、通知中心、键盘导航、完成/错误通知 |
 | P0-2 密钥脱敏 | 完成 | 工具输出、日志、导出、通知、用户自定义规则；100 KB 性能基准待补 |
 | P0-3 命令面板 | 完成 | Ctrl/Cmd+K、搜索、设置分区跳转、最近使用 |
-| P0-4 上下文 chips | 部分 | 文件/目录引用、附件 chip、token 估算、点击打开；`@agent` 与选区 chip 待补 |
+| P0-4 上下文 chips | 部分 | 文件/目录/符号/agent 引用、附件 chip、token 估算、点击打开；选区 chip 待补 |
 | P0-5 上下文报告 | 完成 | 分段 token、自动压缩提示、provider 托管说明 |
 | P1-1 结构化提问 | 完成 | ElicitationDialog 表单与回传 |
 | P1-2 工具权限矩阵 | 完成 | 按工具 always/ask/never 设置 |
