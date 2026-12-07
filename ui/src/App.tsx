@@ -51,6 +51,7 @@ import { logError } from "./log";
 import { errorMessage } from "./errors";
 import { dispatchLocalControl, LocalControlError } from "./localControl";
 import { useFeature } from "./features";
+import { usePlatformCapabilities } from "./platform/policy";
 import { startDictation, type DictationRecorder } from "./dictation";
 import { listenForOAuthUrls } from "./oauthEvents";
 import { closePreview, openPreview } from "./preview";
@@ -221,6 +222,7 @@ export default function App() {
   const replyStyle = useReplyStyle();
   const slashCommandsEnabled = useSlashCommandsEnabled();
   const status = useAppStore((state) => state.status);
+  const platform = usePlatformCapabilities();
   const attentionCenterEnabled = useFeature("AttentionCenter");
   const contextChipsEnabled = useFeature("ContextChips");
   const elicitationEnabled = useFeature("Elicitation");
@@ -1250,7 +1252,7 @@ export default function App() {
         streamingId={status === "streaming" ? currentId : null}
         runningIds={running}
         attentionBySession={attentionBySession}
-        canCreateProject={isTauri()}
+        canCreateProject={platform.workspaceFiles}
       />
       {isTauri() ? (
         <div className="border-t border-border p-2">
@@ -1294,12 +1296,13 @@ export default function App() {
       onOpenFile={setSelectedFile}
       onCloseFile={() => setSelectedFile(null)}
       onClosePanel={() => setRightOpen(false)}
-      onSaveFile={isTauri() ? saveFile : undefined}
+      onSaveFile={platform.workspaceFiles ? saveFile : undefined}
       onAttachSelection={attachFileSelection}
-      onSearchFiles={isTauri() ? searchFiles : undefined}
+      onSearchFiles={platform.fileSearch ? searchFiles : undefined}
       previewUrl={previewUrl}
       onClosePreview={stopPreview}
       desktop={isDesktop}
+      platform={platform}
     />
   );
 
@@ -1676,8 +1679,12 @@ export default function App() {
                     (item) => item.kind === "user" && item.text.trim(),
                   )
                   .map((item) => (item.kind === "user" ? item.text : ""))}
-                searchMentions={isTauri() ? searchMentions : undefined}
-                attachMention={isTauri() ? attachMention : undefined}
+                searchMentions={
+                  platform.workspaceFiles ? searchMentions : undefined
+                }
+                attachMention={
+                  platform.workspaceFiles ? attachMention : undefined
+                }
                 onOpenAttachment={openAttachment}
                 dictation={dictation}
                 onToggleDictation={() => void toggleDictation()}

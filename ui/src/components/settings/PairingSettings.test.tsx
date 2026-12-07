@@ -9,9 +9,11 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import { PairingSettings } from "./PairingSettings";
 import { setFeatureEnabled } from "../../features";
+import { resetPlatformCapabilities } from "../../platform/policy";
 
 describe("PairingSettings", () => {
   beforeEach(() => {
+    resetPlatformCapabilities(true);
     setFeatureEnabled("LocalControl", true);
     invoke.mockReset();
     invoke.mockImplementation((command: string) => {

@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, Check, Copy, Folder, FolderOpen, PanelRightClose, Search, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { isTauri } from "@tauri-apps/api/core";
+import {
+  getPlatformCapabilities,
+  type PlatformCapabilities,
+} from "../platform/policy";
 import { useT } from "../i18n";
 import type { DirEntry } from "../workspace";
 import { searchWorkspaceSymbols, type WorkspaceSymbol } from "../symbols";
@@ -26,6 +29,7 @@ export interface RightPanelProps {  workspace: string;
   previewUrl?: string | null;
   onClosePreview?: () => void;
   desktop: boolean;
+  platform?: PlatformCapabilities;
 }
 
 interface ContentMatch {
@@ -50,8 +54,10 @@ export function RightPanel({
   previewUrl,
   onClosePreview,
   desktop,
+  platform: platformOverride,
 }: RightPanelProps) {
   const t = useT();
+  const platform = platformOverride ?? getPlatformCapabilities();
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [results, setResults] = useState<string[]>([]);
@@ -142,7 +148,7 @@ export function RightPanel({
 
   useEffect(() => {
     const query = debouncedSearch.trim();
-    if (searchMode !== "content" || !query || !isTauri()) {
+    if (searchMode !== "content" || !query || !platform.fileSearch) {
       setMatches([]);
       return;
     }
@@ -205,7 +211,7 @@ export function RightPanel({
   }, [searchMode, debouncedSearch, workspace]);
 
   const activeQuery = debouncedSearch.trim();
-  const showSearch = Boolean(onSearchFiles || isTauri()) && !selectedFile;
+  const showSearch = Boolean(onSearchFiles || platform.fileSearch) && !selectedFile;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
@@ -372,7 +378,7 @@ export function RightPanel({
         fileError ? (
           <div className="space-y-2 p-3">
             <p className="text-sm text-destructive">{fileError}</p>
-            {isTauri() ? (
+            {platform.openPath ? (
               <button
                 type="button"
                 onClick={() => {
@@ -550,7 +556,7 @@ export function RightPanel({
             </ul>
           )}
         </div>
-      ) : isTauri() ? (
+      ) : platform.workspaceFiles ? (
         <WorkspaceTree
           root={workspace}
           listDir={listDir}

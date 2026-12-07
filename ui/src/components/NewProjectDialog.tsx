@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
+import { getPlatformCapabilities } from "../platform/policy";
 import { useT } from "../i18n";
 import { workspaceName } from "../workspace";
 
@@ -44,6 +45,7 @@ export function NewProjectDialog({
   onSubmit,
 }: NewProjectDialogProps) {
   const t = useT();
+  const platform = getPlatformCapabilities();
   const [name, setName] = useState("");
   const [path, setPath] = useState("");
   const [nameEdited, setNameEdited] = useState(false);
@@ -152,7 +154,7 @@ export function NewProjectDialog({
         />
         <button
           type="button"
-          disabled={!isTauri()}
+          disabled={!platform.workspaceFiles}
           onClick={() => {
             void (async () => {
               try {

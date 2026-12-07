@@ -913,11 +913,12 @@ CI 与本地共用同一个脚本；避免“本地跑一套、CI 跑另一套�
 
 Warp 的 GUI/TUI 共享核心，把视图特定决策抽成 `InputModePolicy`。Zoder 桌面/浏览器已有大量 `isTauri()` 分支。
 
-建议：
+> 实现状态（2026-12-07）：新增 `ui/src/platform/policy.ts`（`PlatformCapabilities`、`capabilitiesFor(desktop)`、可覆盖的全局能力）。App 的文件/搜索/mention/项目入口、RightPanel、PairingSettings、NewProjectDialog 改为依赖能力对象，不再直接判断 `isTauri()`；RightPanel 在无工作区能力时降级为“文件树仅桌面端可用”，并隐藏搜索与打开路径入口。
+>
+> 剩余：约 40 处 `isTauri()` 仍在数据加载/生命周期守卫中（App effects、部分设置页加载），属于运行时实现而非视图策略，后续按模块逐步迁移。
 
-- 抽出 `ui/src/platform/policy.ts`：文件读写、通知、搜索、打开路径等能力接口。
-- 组件依赖接口而不是直接 `isTauri()`；浏览器实现为降级版。
-- 为将来 TUI/CLI 留出空间。
+- 新组件不要直接调用 `isTauri()`；从 `usePlatformCapabilities()` / `capabilitiesFor()` 取能力。
+- 浏览器或其他宿主通过 `configurePlatformCapabilities()` 显式降级。
 
 ---
 

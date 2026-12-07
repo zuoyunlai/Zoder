@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
+import { getPlatformCapabilities } from "../../platform/policy";
 import { Smartphone, Terminal } from "lucide-react";
 import { useT } from "../../i18n";
 import { useFeature } from "../../features";
@@ -20,6 +21,7 @@ interface LocalControlStatus {
 
 export function PairingSettings() {
   const t = useT();
+  const platform = getPlatformCapabilities();
   const localControlEnabled = useFeature("LocalControl");
   const [pairingLink, setPairingLink] = useState("");
   const [clients, setClients] = useState<PairingClientInfo[]>([]);
@@ -31,7 +33,7 @@ export function PairingSettings() {
   });
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!platform.pairing) return;
     void invoke<string | null>("pairing_status")
       .then((link) => setPairingLink(link ?? ""))
       .catch((error) => {
@@ -41,7 +43,7 @@ export function PairingSettings() {
   }, []);
 
   useEffect(() => {
-    if (!isTauri() || !pairingLink) {
+    if (!platform.pairing || !pairingLink) {
       setClients([]);
       return;
     }
@@ -68,7 +70,7 @@ export function PairingSettings() {
   }, [pairingLink]);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!platform.pairing) return;
     void invoke<LocalControlStatus>("local_control_status")
       .then((status) => setLocalControl(status))
       .catch((error) => logError("local-control-status", error));
@@ -105,7 +107,7 @@ export function PairingSettings() {
     }
   }
 
-  if (!isTauri()) {
+  if (!platform.pairing) {
     return (
       <p className="text-sm text-muted-foreground">
         {t("浏览器模式不支持发起局域网配对，请在桌面端操作。")}

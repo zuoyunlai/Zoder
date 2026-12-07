@@ -13,6 +13,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import { RightPanel } from "./RightPanel";
 import { setFeatureEnabled } from "../features";
+import { capabilitiesFor } from "../platform/policy";
 
 const entries = [
   { name: "src", path: "src", isDir: true },
@@ -131,6 +132,15 @@ describe("RightPanel", () => {
       screen.queryByRole("button", { name: "预览" }),
     ).not.toBeInTheDocument();
     setFeatureEnabled("Preview", true);
+  });
+
+  it("degrades file tools when the host has no workspace capabilities", async () => {
+    renderPanel({ platform: capabilitiesFor(false) });
+
+    expect(
+      await screen.findByText("文件树仅桌面端可用"),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("搜索文件")).not.toBeInTheDocument();
   });
 
   it("searches symbols from the right panel", async () => {
