@@ -246,3 +246,39 @@ New-Item -ItemType Directory $Replay | Out-Null
 - 新增 MIT `LICENSE`，README、`Cargo.toml` 与 `ui/package.json` 标注 MIT。
 - 删除已合并的 `feat/command-policy` 分支。
 - 移除干净的 `.build/pkg-tree` worktree；当前只剩主工作区。
+
+## 14. 当前未完成清单（2026-12-07）
+
+以下为截至本轮仍未修订或需要外部输入的项；前文各轮的“仍未完成”以本节为准。
+
+### 需要结构性代码改动
+
+- **转录分块增量存储（P1-10 剩余）**：`appendText` 仍整串拼接、每次复制 items 数组；已用 `useDeferredValue` 与 memo 缓解渲染压力，但数据模型未改为 chunks。
+- **WebSocket 应用层心跳（L10 剩余）**：代理有 TCP keepalive、30 分钟客户端空闲回收、半关闭清理与 5 秒上游连接超时，但没有 RFC 6455 ping/pong。
+- **工作区监听事件批量化（P1-4 剩余）**：400ms 合并后只发裸 `workspace-changed`，不携带变更路径；一次依赖安装仍会让前端全量刷新。
+- **Provider 密钥注入面（P1-2 剩余）**：所有已配置 provider 的 Key 仍在启动时一次性注入 sidecar；工具子进程已有 `ZODER_SECRET_ENV_NAMES` 清洗，但 sidecar 进程本身能看到全部 Key。
+- **插件 `installPath` 信任（L8 剩余）**：现在只接受绝对路径且要求目录存在，但仍信任 `installed_plugins.json` 提供的任意绝对路径；低风险，未做安装目录白名单。
+
+### 需要外部输入或发布流程
+
+- **Windows 代码签名**：安装脚本支持指纹/时间戳/SignCommand 环境变量，但没有配置真实证书 Secrets，发布工作流尚未实际产出签名安装包。
+- **自动更新**：未集成 Tauri updater 插件，也没有更新公钥/端点；「检查更新」只打开 GitHub Releases。
+- **发布验证**：`release.yml` 是骨架，尚未用真实 tag 跑通；`check-versions.ps1` 只校验版本一致。
+
+### 测试与 CI
+
+- **E2E 已进 CI**：`ci.yml` 新增 `ui-e2e` 作业，运行 `vite build` 与 Playwright；本地 11 项通过。
+- **真实应用验证**：ACP 票据代理、空闲隧道与签名安装包均只有单元/静态验证，未在完整 GUI + sidecar 环境中手动跑通。
+
+### 仓库与其他会话
+
+- **构建产物占用**：`.build/` 与 `apps/desktop/src-tauri/target/` 未清理，仍占用磁盘。
+- **其他会话的未提交改动**：`engine_settings.rs`、`notify.rs`、`provider_models.rs`、`session_db.rs` 仅有格式化差异，尚未提交，避免与其他会话冲突未动。
+
+## 15. 第八轮修复（2026-12-07）
+
+- **ACP 票据移出 URL**：桌面端通过 `Sec-WebSocket-Protocol: zoder-ticket.<ticket>` 携带票据，代理校验后剥离该子协议再转发；查询串令牌仅保留为兼容路径。
+- **代理空闲回收**：隧道建立后客户端读超时设为 30 分钟，超时即关闭双向连接，弥补没有 ping/pong 的僵尸连接问题。
+- **E2E 进 CI**：新增 `ci.yml` 的 `ui-e2e` 作业（`vite build` + Playwright）；本地 11 项通过。
+- **插件路径**：`installed_plugins.json` 的 `installPath` 增加绝对路径校验，相对路径不再被接受。
+- **验证**：Rust 114 项通过（1 ignored），clippy 无警告；UI 连接定向测试 23 项通过；E2E 11 项通过。UI 全量 typecheck 暂时被其他会话未完成的 `attention` 文件阻塞。

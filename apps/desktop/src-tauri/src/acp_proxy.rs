@@ -7,6 +7,9 @@ use std::time::Duration;
 
 const MAX_CONNECTIONS: usize = 32;
 const MAX_HEAD: usize = 64 * 1024;
+/// Reclaim tunnels when the client has sent nothing for this long. This is a
+/// leak guard, not a protocol heartbeat; TCP keepalive covers dead peers.
+const TUNNEL_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// Loopback WebSocket proxy for the desktop WebView. The UI holds a per-run
 /// ticket instead of the sidecar secret, and the proxy only forwards `/acp`.
@@ -125,7 +128,14 @@ fn handle_client(
         return respond(client, 400, "Bad Request", b"");
     }
     let presented = query_param(target, "token").unwrap_or_default();
-    if !constant_time_eq(presented, ticket) {
+    let protocol_ticket = ticket_from_protocol(&head);
+    let (authorized, strip_protocol) = match protocol_ticket {
+        Some((ticket_value, protocol)) if constant_time_eq(ticket_value, ticket) => {
+            (true, Some(protocol))
+        }
+        _ => (constant_time_eq(presented, ticket), None),
+    };
+    if !authorized {
         return respond(client, 403, "Forbidden", b"");
     }
 
@@ -150,7 +160,7 @@ fn handle_client(
     upstream.set_read_timeout(Some(Duration::from_secs(10)))?;
     enable_keepalive(&upstream, 60, 10);
 
-    let rewritten = rewrite_head(&head, port, secret);
+    let rewritten = rewrite_head(&head, port, secret, strip_protocol);
     upstream.write_all(rewritten.as_bytes())?;
     upstream.flush()?;
 
@@ -164,7 +174,7 @@ fn handle_client(
         let _ = io::copy(&mut upstream, &mut client);
         return Ok(());
     }
-    client.set_read_timeout(None)?;
+    client.set_read_timeout(Some(TUNNEL_IDLE_TIMEOUT))?;
     upstream.set_read_timeout(None)?;
 
     let (done_tx, done_rx) = mpsc::channel();
@@ -195,7 +205,12 @@ fn handle_client(
     Ok(())
 }
 
-fn rewrite_head(head: &str, upstream_port: u16, secret: &str) -> String {
+fn rewrite_head(
+    head: &str,
+    upstream_port: u16,
+    secret: &str,
+    strip_protocol: Option<&str>,
+) -> String {
     let mut rewritten = String::new();
     for (index, line) in head.lines().enumerate() {
         if index == 0 {
@@ -207,8 +222,20 @@ fn rewrite_head(head: &str, upstream_port: u16, secret: &str) -> String {
         if line.is_empty() {
             continue;
         }
-        if line.to_ascii_lowercase().starts_with("host:") {
+        let lower = line.to_ascii_lowercase();
+        if lower.starts_with("host:") {
             rewritten.push_str(&format!("Host: 127.0.0.1:{upstream_port}\r\n"));
+        } else if lower.starts_with("sec-websocket-protocol:") {
+            let (_, value) = line.split_once(':').unwrap_or_default();
+            let kept: Vec<&str> = value
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .filter(|item| Some(*item) != strip_protocol)
+                .collect();
+            if !kept.is_empty() {
+                rewritten.push_str(&format!("Sec-WebSocket-Protocol: {}\r\n", kept.join(", ")));
+            }
         } else {
             rewritten.push_str(line);
             rewritten.push_str("\r\n");
@@ -266,6 +293,20 @@ fn query_param<'a>(target: &'a str, name: &str) -> Option<&'a str> {
         if let Some((key, value)) = pair.split_once('=') {
             if key == name {
                 return Some(value);
+            }
+        }
+    }
+    None
+}
+
+fn ticket_from_protocol(head: &str) -> Option<(&str, &str)> {
+    const PREFIX: &str = "zoder-ticket.";
+    let value = header_value(head, "sec-websocket-protocol")?;
+    for item in value.split(',') {
+        let item = item.trim();
+        if let Some(ticket) = item.strip_prefix(PREFIX) {
+            if !ticket.is_empty() {
+                return Some((ticket, item));
             }
         }
     }
@@ -446,6 +487,49 @@ mod tests {
         client.read_exact(&mut pong).unwrap();
         assert_eq!(&pong, b"pong");
         server.join().unwrap();
+    }
+
+    #[test]
+    fn accepts_the_ticket_from_a_subprotocol_and_strips_it() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(String::new()));
+        let seen_in_thread = Arc::clone(&seen);
+        let server = thread::spawn(move || {
+            let (mut conn, _) = upstream.accept().unwrap();
+            let head = read_test_head(&mut conn);
+            *seen_in_thread.lock().unwrap() = head;
+            conn.write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+            )
+            .unwrap();
+        });
+
+        let proxy = AcpProxy::start(
+            Arc::new(AtomicU16::new(upstream_port)),
+            "sidecar-secret".to_string(),
+        )
+        .unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        let request = format!(
+            "GET /acp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: zoder-ticket.{}\r\n\r\n",
+            proxy.port, proxy.ticket
+        );
+        client.write_all(request.as_bytes()).unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+        server.join().unwrap();
+
+        let head = seen.lock().unwrap().clone();
+        assert!(
+            head.starts_with("GET /acp?token=sidecar-secret HTTP/1.1"),
+            "{head}"
+        );
+        assert!(
+            !head.to_ascii_lowercase().contains("zoder-ticket"),
+            "{head}"
+        );
+        assert!(!head.contains(&proxy.ticket), "{head}");
     }
 
     #[test]

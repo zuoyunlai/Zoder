@@ -142,6 +142,7 @@ export interface AcpConnection {
 async function openSocket(
   WebSocketCtor: typeof WebSocket,
   url: string,
+  protocols: string[] | undefined,
   retryDelayMs: number,
 ): Promise<AcpSocket> {
   const attempts = 20;
@@ -150,7 +151,7 @@ async function openSocket(
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     let socket: AcpSocket | null = null;
     try {
-      socket = new WebSocketCtor(url) as unknown as AcpSocket;
+      socket = new WebSocketCtor(url, protocols) as unknown as AcpSocket;
       await new Promise<void>((resolve, reject) => {
         let settled = false;
         socket?.addEventListener("open", () => {
@@ -176,10 +177,18 @@ async function openSocket(
 }
 
 export async function connectAcp(options: ConnectOptions): Promise<AcpConnection> {
-  const url = `${options.acpUrl}?token=${encodeURIComponent(options.token)}`;
+  const parsed = new URL(options.acpUrl);
+  const ticketAuth = parsed.hash === "#ticket-auth";
+  if (ticketAuth) parsed.hash = "";
+  const url = ticketAuth
+    ? parsed.toString()
+    : `${options.acpUrl}?token=${encodeURIComponent(options.token)}`;
+  const protocols = ticketAuth
+    ? [`zoder-ticket.${options.token}`]
+    : undefined;
   const WebSocketCtor = options.WebSocketImpl ?? WebSocket;
   const retryDelay = options.retryDelayMs ?? 300;
-  const socket = await openSocket(WebSocketCtor, url, retryDelay);
+  const socket = await openSocket(WebSocketCtor, url, protocols, retryDelay);
 
   const stream = createWebSocketStream(socket);
 

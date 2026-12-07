@@ -14,7 +14,7 @@ pub struct Bootstrap {
 #[tauri::command]
 pub fn bootstrap(state: State<'_, GooseState>) -> Bootstrap {
     Bootstrap {
-        acp_url: format!("ws://127.0.0.1:{}/acp", state.proxy.port),
+        acp_url: format!("ws://127.0.0.1:{}/acp#ticket-auth", state.proxy.port),
         token: state.proxy.ticket.clone(),
         cwd: state.cwd.clone(),
     }

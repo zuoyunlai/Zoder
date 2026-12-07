@@ -40,6 +40,33 @@ jobs:
         working-directory: ui
         run: npx vitest run
 
+  ui-e2e:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install dependencies
+        shell: pwsh
+        working-directory: ui
+        run: npm ci
+
+      - name: Build frontend
+        shell: pwsh
+        working-directory: ui
+        run: npx vite build
+
+      - name: End-to-end tests
+        shell: pwsh
+        working-directory: ui
+        run: npx playwright test
+
   rust:
     runs-on: windows-latest
     timeout-minutes: 60

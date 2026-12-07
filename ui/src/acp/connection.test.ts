@@ -13,12 +13,14 @@ class FakeWebSocket {
   static instances: FakeWebSocket[] = [];
 
   url: string;
+  protocols: string[] | undefined;
   sent: string[] = [];
   readyState = 0;
   private listeners = new Map<string, Set<(event: any) => void>>();
 
-  constructor(url: string, autoOpen = true) {
+  constructor(url: string, protocols?: string[], autoOpen = true) {
     this.url = url;
+    this.protocols = protocols;
     FakeWebSocket.instances.push(this);
     if (autoOpen) {
       queueMicrotask(() => {
@@ -86,6 +88,18 @@ describe("connectAcp", () => {
     const { socket } = await connect();
 
     expect(socket.url).toBe("ws://127.0.0.1:3284/acp?token=s3cret");
+  });
+
+  it("sends the desktop ticket as a subprotocol instead of a query token", async () => {
+    await connectAcp({
+      acpUrl: "ws://127.0.0.1:3284/acp#ticket-auth",
+      token: "ticket-123",
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket,
+    });
+    const socket = FakeWebSocket.instances[0];
+
+    expect(socket.url).toBe("ws://127.0.0.1:3284/acp");
+    expect(socket.protocols).toEqual(["zoder-ticket.ticket-123"]);
   });
 
   it("sends initialize with protocol version 1", async () => {
@@ -584,7 +598,7 @@ describe("connectAcp", () => {
       static attempts = 0;
 
       constructor(url: string) {
-        super(url, false);
+        super(url, undefined, false);
         FlakyWebSocket.attempts += 1;
         const attempt = FlakyWebSocket.attempts;
         queueMicrotask(() => {

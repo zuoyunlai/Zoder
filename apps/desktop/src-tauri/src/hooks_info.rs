@@ -228,7 +228,7 @@ fn installed_plugin_paths(home: &Path) -> HashMap<String, PathBuf> {
                 return None;
             }
             let root = PathBuf::from(best.install_path);
-            root.is_dir().then_some((key, root))
+            (root.is_absolute() && root.is_dir()).then_some((key, root))
         })
         .collect()
 }
@@ -519,6 +519,47 @@ mod tests {
                 && hook.kind == "command"
                 && hook.detail == "echo plugin"
         }));
+
+        fs::remove_dir_all(workspace).ok();
+        fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn relative_plugin_install_paths_are_ignored() {
+        let workspace = temp_workspace();
+        let home = std::env::temp_dir().join(format!(
+            "zoder-hooks-relative-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(home.join(".claude/plugins")).unwrap();
+        fs::write(
+            home.join(".claude/settings.json"),
+            serde_json::json!({"enabledPlugins": {"demo@market": true}}).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            home.join(".claude/plugins/installed_plugins.json"),
+            serde_json::json!({
+                "version": 2,
+                "plugins": {
+                    "demo@market": [{
+                        "scope": "user",
+                        "installPath": "relative/plugin",
+                        "version": "1.0.0",
+                        "lastUpdated": "2026-12-01T00:00:00Z"
+                    }]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let hooks = collect_hooks_with(workspace.to_string_lossy().as_ref(), Some(&home));
+        assert!(!hooks.iter().any(|hook| hook.source.starts_with("插件")));
 
         fs::remove_dir_all(workspace).ok();
         fs::remove_dir_all(home).ok();
