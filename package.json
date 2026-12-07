@@ -12,6 +12,10 @@
     "gen:engine-settings": "node scripts/check-engine-settings.mjs --write",
     "check:specs": "node scripts/check-specs.mjs",
     "test:specs": "node --test scripts/check-specs.test.mjs",
+    "analyze:specs": "node scripts/analyze-specs.mjs",
+    "test:analyze-specs": "node --test scripts/analyze-specs.test.mjs",
+    "test:skill-trigger": "node --test scripts/skill-trigger-eval.test.mjs",
+    "eval:skill-trigger": "node scripts/skill-trigger-eval.mjs",
     "tauri:dev": "cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml"
   }
 }

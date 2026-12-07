@@ -36,8 +36,23 @@
 
 - 关闭 `ContextChips` 特性开关后隐藏 chips，输入框回退为纯文本 `@path`；已发送的历史消息不受影响。
 
+## 宪法检查
+
+- [x] I. 规格先行：PRODUCT 已记录 `@` 引用、chip、截断与选区行为。
+- [x] II. 验证门禁：`contextChips.test.ts`、`attachments.test.ts`、`Composer.test.tsx`、`FilePreview.test.tsx`、`ChatPane.test.tsx` 覆盖；同名附件去重已有用例。
+- [x] III. 安全边界：引用使用工作区相对路径，不读取工作区外文件；截断上限强制执行。
+- [x] IV. 补丁与依赖：未新增依赖；符号搜索复用 `workspace-symbols` 能力。
+- [x] V. 许可证与来源：未复制外部代码。
+- [x] VI. 界面与文案：chip 文案走 `t()`；删除、打开与键盘操作已覆盖。
+- [x] VII. 简单优先与可回滚：关闭 `ContextChips` 即隐藏 `@` 菜单与 chip 条；无投机抽象。
+
+**结论**：无违反。
+
+## 复杂度跟踪
+
+无。
+
 ## 剩余工作
 
-- 同一路径去重的显式实现与提示（当前依赖用户不重复添加）。
 - 目录 chip 展开/收起预览文件数。
 - 选区在 Markdown 预览模式下的行号映射。
