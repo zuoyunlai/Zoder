@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, MessageSquare, Palette, Puzzle, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Webhook, X } from "lucide-react";
+import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, Lock, MessageSquare, Palette, Puzzle, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Webhook, X } from "lucide-react";
 import { useT } from "../i18n";
 import { logError } from "../log";
 import {
@@ -20,6 +20,7 @@ import { AutonomySettings } from "./settings/AutonomySettings";
 import { ChatSettings } from "./settings/ChatSettings";
 import { ExtensionSettings } from "./settings/ExtensionSettings";
 import { FeatureSettings } from "./settings/FeatureSettings";
+import { PrivacySettings } from "./settings/PrivacySettings";
 import { GeneralSettings } from "./settings/GeneralSettings";
 import { HooksSettings } from "./settings/HooksSettings";
 import { McpSettings } from "./settings/McpSettings";
@@ -44,6 +45,7 @@ export interface SettingsDialogProps {
 export type Section =
   | "general"
   | "features"
+  | "privacy"
   | "chat"
   | "agent"
   | "autonomy"
@@ -72,6 +74,12 @@ const SECTIONS = [
     label: "功能开关",
     icon: SlidersHorizontal,
     keywords: ["功能", "开关", "kill switch", "特性", "实验"],
+  },
+  {
+    id: "privacy",
+    label: "隐私",
+    icon: Lock,
+    keywords: ["脱敏", "隐私", "正则", "日志", "通知", "安全"],
   },
   {
     id: "chat",
@@ -282,6 +290,7 @@ export function SettingsDialog({
           <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto p-5">
             {section === "general" ? <GeneralSettings /> : null}
             {section === "features" ? <FeatureSettings /> : null}
+            {section === "privacy" ? <PrivacySettings /> : null}
             {section === "chat" ? (
               <ChatSettings
                 workspace={workspace}

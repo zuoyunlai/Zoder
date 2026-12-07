@@ -972,6 +972,23 @@ const EN: Record<string, string> = {
   "稳定版": "Stable",
   "预览版": "Preview",
   "功能开关": "Feature flags",
+  "隐私与脱敏": "Privacy and redaction",
+  "工具输出、日志、通知与导出会先经过内置规则；这里可以追加自定义正则。":
+    "Tool output, logs, notifications and exports pass through built-in rules first; add custom regular expressions here.",
+  "自定义脱敏规则": "Custom redaction rules",
+  "一行一条正则；保存后重启后端生效。":
+    "One regular expression per line; restart the backend after saving.",
+  "测试文本": "Test text",
+  "测试脱敏": "Preview redaction",
+  "保存规则": "Save rules",
+  "已保存；重启后端后生效": "Saved; restart the backend to apply",
+  "重启后端以生效": "Restart backend",
+  "重启后端会中断正在运行的会话，确定继续？":
+    "Restarting the backend interrupts running sessions. Continue?",
+  "后端正在重启": "Backend is restarting",
+  "内置规则": "Built-in rules",
+  "规则文件": "Rules file",
+  "预览结果": "Preview result",
   "高风险功能可在此关闭；关闭后立即生效。":
     "Risky features can be turned off here; changes apply immediately.",
   "注意力中心": "Attention center",

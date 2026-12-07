@@ -18,6 +18,7 @@ mod preview_proxy;
 mod provider_models;
 mod query;
 mod redaction;
+mod redaction_settings;
 mod secrets;
 mod session_db;
 mod sidecar_events;
@@ -214,6 +215,9 @@ fn main() {
             bootstrap::clear_provider_key,
             bootstrap::restart_backend,
             bootstrap::app_diagnostics,
+            redaction_settings::get_redaction_rules,
+            redaction_settings::save_redaction_rules,
+            redaction_settings::preview_redaction,
             engine_settings::read_engine_settings,
             engine_settings::save_engine_setting,
             engine_settings::list_prompts,
