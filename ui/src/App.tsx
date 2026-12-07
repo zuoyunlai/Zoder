@@ -57,6 +57,7 @@ import { startDictation, type DictationRecorder } from "./dictation";
 import { listenForOAuthUrls } from "./oauthEvents";
 import { closePreview, openPreview } from "./preview";
 import { planUndo, restoreOverwritten, undoSnapshot } from "./snapshots";
+import { sessionToHtml } from "./exportHtml";
 import {
   isMediaKind,
   loadPreviewForFile,
@@ -1245,6 +1246,43 @@ export default function App() {
     setRightOpen(true);
   }
 
+  async function handleExportHtml(session: SessionInfo) {
+    if (session.sessionId !== currentId) {
+      useAppStore.setState({ error: t("HTML 导出仅支持当前会话") });
+      return;
+    }
+    const title = session.title ?? session.sessionId;
+    const safe =
+      title
+        .replace(/[\\/:*?"<>|\s]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "session";
+    const relative = `${safe}-${session.sessionId}.html`;
+    const { html, truncated } = sessionToHtml({
+      title,
+      exportedAt: Date.now(),
+      items: deferredItems,
+    });
+    try {
+      await invoke("write_workspace_file", {
+        workspace,
+        relative,
+        content: html,
+      });
+    } catch (error) {
+      useAppStore.setState({
+        error: t("写入导出文件失败：{message}", {
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      });
+      return;
+    }
+    if (truncated) {
+      useAppStore.setState({ error: t("会话较大，HTML 导出已截断") });
+    }
+    setSelectedFile(relative);
+    setRightOpen(true);
+  }
+
   function showToast(message: string) {
     setToast(message);
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
@@ -1698,6 +1736,13 @@ export default function App() {
       keywords: ["export", "markdown", "json"],
       section: "会话",
       run: () => void handleExport(currentSession),
+    });
+    paletteCommands.push({
+      id: "session.exportHtml",
+      title: "导出为 HTML",
+      keywords: ["export", "html", "share"],
+      section: "会话",
+      run: () => void handleExportHtml(currentSession),
     });
   }
 

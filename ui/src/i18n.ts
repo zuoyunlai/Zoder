@@ -50,6 +50,9 @@ const EN: Record<string, string> = {
   "预览 {name}": "Preview {name}",
   "导出 {name}": "Export {name}",
   "导出为 HTML": "Export as HTML",
+  "HTML 导出仅支持当前会话": "HTML export is only available for the current session",
+  "会话较大，HTML 导出已截断":
+    "The session is large; the HTML export was truncated",
   "导出": "Export",
   "关闭预览": "Close preview",
   "斜杠命令": "Slash commands",
