@@ -249,30 +249,18 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 ## 14. 当前未完成清单（2026-12-07）
 
-以下为截至本轮仍未修订或需要外部输入的项；前文各轮的“仍未完成”以本节为准。
+以下为截至本轮的剩余项；前文各轮的“仍未完成”以本节为准。
 
-### 需要结构性代码改动
+### 设计残余
 
-- **转录分块增量存储（P1-10 剩余）**：`appendText` 仍整串拼接、每次复制 items 数组；已用 `useDeferredValue` 与 memo 缓解渲染压力，但数据模型未改为 chunks。
-- **WebSocket 心跳已完成**：代理每 30 秒向客户端发送 ping，90 秒无双向流量关闭隧道；TCP keepalive 与半关闭清理保留。
-- **Provider 密钥注入面（P1-2 剩余）**：所有已配置 provider 的 Key 仍在启动时一次性注入 sidecar；工具子进程已有 `ZODER_SECRET_ENV_NAMES` 清洗，但 sidecar 进程本身能看到全部 Key。
-- **插件 `installPath` 已收紧**：路径 canonicalize 后必须位于用户 home 下，相对路径与指向 home 外的符号链接均被忽略。
+- **Provider 密钥注入面（P1-2 剩余）**：所有已配置 provider 的 Key 仍在启动时一次性注入 sidecar；工具子进程已有 `ZODER_SECRET_ENV_NAMES` 清洗，但 sidecar 进程本身能看到全部 Key。彻底收窄需要 sidecar 侧按需取 Key。
+- **转录数据模型**：已实现稳定前缀增量渲染与单次数组复制，但 `TranscriptItem.text` 仍是整串字符串，不是 chunks；当前渲染侧收益已覆盖主要开销。
 
-### 需要外部输入或发布流程
+### 外部/产品决策
 
-- **Windows 代码签名**：安装脚本支持指纹/时间戳/SignCommand 环境变量，但没有配置真实证书 Secrets，发布工作流尚未实际产出签名安装包。
-- **自动更新已接入**：Tauri updater 插件、公钥与 GitHub Releases manifest 已配置；发布时仍需配置 `TAURI_SIGNING_PRIVATE_KEY` 与密码 Secrets。
-- **发布验证**：`release.yml` 是骨架，尚未用真实 tag 跑通；`check-versions.ps1` 只校验版本一致。
-
-### 测试与 CI
-
-- **E2E 已进 CI**：`ci.yml` 新增 `ui-e2e` 作业，运行 `vite build` 与 Playwright；本地 11 项通过。
-- **真实应用验证已完成**：debug 与 release 构建均启动成功，确认 WebView→票据代理→sidecar 的已建立连接，未带票据返回 400/403；签名安装包仍未验证。
-
-### 仓库与其他会话
-
-- **构建产物占用**：`.build/` 与 `apps/desktop/src-tauri/target/` 未清理，仍占用磁盘。
-- **其他会话的未提交改动**：`engine_settings.rs`、`notify.rs`、`provider_models.rs`、`session_db.rs` 仅有格式化差异，尚未提交，避免与其他会话冲突未动。
+- **Windows 代码签名**：按选择暂不启用；安装包仍可能触发 SmartScreen。
+- **自动升级路径**：v0.1.0 已成功发布安装包、`.sig` 与 `latest.json`，但按选择未发布 0.1.1，因此“旧版本实际升级到新版本”只在端点层面验证，未做客户端实装。
+- **构建产物**：`.build/` 与 `target/` 未清理，属于本机磁盘占用。
 
 ## 15. 第八轮修复（2026-12-07）
 
