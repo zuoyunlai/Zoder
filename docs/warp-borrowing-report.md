@@ -1,7 +1,7 @@
 # Warp 反哺 Zoder：可执行借鉴报告
 
 - 日期：2026-12-07
-- 核实基线：Zoder `feat/attention-queue` @ `a097585`（已包含 P0/P1 接线实现）
+- 核实基线：Zoder `feat/attention-queue` @ `0b0ccd0`（已包含 P0/P1 接线实现）
 - 对照对象：`warpdotdev/warp` `master`（AGPL-3.0，客户端源码已开放）
 - 后端基线：goose `v1.62.0`（Zoder 通过 `patches/goose/*.patch` 定制）
 - 结论性质：设计借鉴与实施建议，不包含任何 Warp 代码复制
@@ -39,7 +39,7 @@ Warp 和 Zoder 的技术栈、产品形态差异很大，**Warp 的 Rust/GPU/终
 | P1-2 工具权限矩阵 | 完成 | 按工具 always/ask/never 设置 |
 | P1-3 符号索引 | 部分 | `@` 符号搜索与文件大纲；大仓库索引待补 |
 | P1-4 MCP 认证可见性 | 完成 | 连接测试、OAuth 提示 |
-| P1-5 本地控制协议 | 未开始 | 需要新增 loopback JSON-RPC 与 CLI |
+| P1-5 本地控制协议 | 完成 | loopback JSON-RPC、`zoderctl` CLI、配对/自动化设置开关 |
 | P2 自动更新/预览/远程 | 未开始 | 依赖签名与发布流程 |
 
 ---
