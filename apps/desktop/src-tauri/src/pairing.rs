@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, TcpListener, TcpStream, UdpSocket};
+
+use crate::query::decode_query_value;
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -697,11 +699,11 @@ fn authorize_ws_target(
     tokens: &TokenStore,
     goose_token: &str,
 ) -> Option<(String, String)> {
-    let token = query_param(target, "token")?;
-    if !tokens.contains(token) {
+    let token = decode_query_value(query_param(target, "token")?);
+    if !tokens.contains(&token) {
         return None;
     }
-    Some((token.to_string(), format!("/acp?token={goose_token}")))
+    Some((token, format!("/acp?token={goose_token}")))
 }
 
 fn proxy_websocket(
@@ -870,6 +872,24 @@ mod tests {
         let token = tokens.issue("test");
         assert_eq!(
             authorize_ws_target(&format!("/acp?foo=1&token={token}"), &tokens, "goose"),
+            Some((token, "/acp?token=goose".to_string()))
+        );
+    }
+
+    #[test]
+    fn ws_target_decodes_a_percent_encoded_token() {
+        let tokens = TokenStore::default();
+        let token = tokens.issue("test");
+        let mut encoded = String::new();
+        for (index, ch) in token.chars().enumerate() {
+            if index == 0 {
+                encoded.push_str(&format!("%{:02X}", ch as u32));
+            } else {
+                encoded.push(ch);
+            }
+        }
+        assert_eq!(
+            authorize_ws_target(&format!("/acp?token={encoded}"), &tokens, "goose"),
             Some((token, "/acp?token=goose".to_string()))
         );
     }

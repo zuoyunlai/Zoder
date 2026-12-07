@@ -153,13 +153,14 @@ fn handle_client(
     if !is_websocket_upgrade(&head) {
         return respond(client, 400, "Bad Request", b"");
     }
-    let presented = query_param(target, "token").unwrap_or_default();
+    let presented =
+        crate::query::decode_query_value(query_param(target, "token").unwrap_or_default());
     let protocol_ticket = ticket_from_protocol(&head);
     let (authorized, strip_protocol) = match protocol_ticket {
         Some((ticket_value, protocol)) if constant_time_eq(ticket_value, ticket) => {
             (true, Some(protocol))
         }
-        _ => (constant_time_eq(presented, ticket), None),
+        _ => (constant_time_eq(&presented, ticket), None),
     };
     if !authorized {
         return respond(client, 403, "Forbidden", b"");

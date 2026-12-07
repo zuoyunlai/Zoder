@@ -14,6 +14,7 @@ mod notify;
 mod pairing;
 mod platform;
 mod provider_models;
+mod query;
 mod redaction;
 mod secrets;
 mod session_db;
