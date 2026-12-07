@@ -168,6 +168,12 @@ fn handle_client(
     if response.is_empty() {
         return Ok(());
     }
+    let response = match strip_protocol {
+        Some(protocol) if response.starts_with("HTTP/1.1 101") => {
+            with_subprotocol(&response, protocol)
+        }
+        _ => response,
+    };
     client.write_all(response.as_bytes())?;
     client.flush()?;
     if !response.starts_with("HTTP/1.1 101") {
@@ -243,6 +249,18 @@ fn rewrite_head(
     }
     rewritten.push_str("\r\n");
     rewritten
+}
+
+fn with_subprotocol(head: &str, protocol: &str) -> String {
+    match head.find("\r\n\r\n") {
+        Some(index) => format!(
+            "{}\r\nSec-WebSocket-Protocol: {}{}",
+            &head[..index],
+            protocol,
+            &head[index..]
+        ),
+        None => head.to_string(),
+    }
 }
 
 fn respond(mut stream: TcpStream, status: u16, reason: &str, body: &[u8]) -> io::Result<()> {
@@ -530,6 +548,43 @@ mod tests {
             "{head}"
         );
         assert!(!head.contains(&proxy.ticket), "{head}");
+    }
+
+    #[test]
+    fn echoes_the_ticket_subprotocol_back_to_the_client() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut conn, _) = upstream.accept().unwrap();
+            let _ = read_test_head(&mut conn);
+            conn.write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+            )
+            .unwrap();
+        });
+
+        let proxy = AcpProxy::start(
+            Arc::new(AtomicU16::new(upstream_port)),
+            "sidecar-secret".to_string(),
+        )
+        .unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        let protocol = format!("zoder-ticket.{}", proxy.ticket);
+        let request = format!(
+            "GET /acp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {protocol}\r\n\r\n",
+            proxy.port
+        );
+        client.write_all(request.as_bytes()).unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+        assert!(
+            response.to_ascii_lowercase().contains(&format!(
+                "sec-websocket-protocol: {}",
+                protocol.to_ascii_lowercase()
+            )),
+            "{response}"
+        );
+        server.join().unwrap();
     }
 
     #[test]

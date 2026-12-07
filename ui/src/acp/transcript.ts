@@ -220,16 +220,14 @@ function appendText(
     const item = items[index];
     if (item.kind === "user") break;
     if (item.kind === kind) {
-      return [
-        ...items.slice(0, index),
-        {
-          ...item,
-          text: item.text + text,
-          messageId: item.messageId ?? meta.messageId,
-          created: item.created ?? meta.created,
-        },
-        ...items.slice(index + 1),
-      ];
+      const next = items.slice();
+      next[index] = {
+        ...item,
+        text: item.text + text,
+        messageId: item.messageId ?? meta.messageId,
+        created: item.created ?? meta.created,
+      };
+      return next;
     }
   }
   return [
@@ -278,26 +276,27 @@ function upsertTool(
     { sessionUpdate: "tool_call" | "tool_call_update" }
   >,
 ): TranscriptItem[] {
-  const existing = items.find(
+  const existingIndex = items.findIndex(
     (item) => item.kind === "tool" && item.toolCallId === update.toolCallId,
   );
   const output = textFromContent(update.content);
   const diffs = diffsFromContent(update.content);
   const outcome = toolOutcome(update);
 
-  if (existing && existing.kind === "tool") {
-    return items.map((item) =>
-      item === existing
-        ? {
-            ...item,
-            title: update.title ?? item.title,
-            status: update.status ?? item.status,
-            output: output || item.output,
-            diffs: diffs.length > 0 ? diffs : item.diffs,
-            outcome: outcome ?? item.outcome,
-          }
-        : item,
-    );
+  if (existingIndex >= 0) {
+    const existing = items[existingIndex];
+    if (existing.kind === "tool") {
+      const next = items.slice();
+      next[existingIndex] = {
+        ...existing,
+        title: update.title ?? existing.title,
+        status: update.status ?? existing.status,
+        output: output || existing.output,
+        diffs: diffs.length > 0 ? diffs : existing.diffs,
+        outcome: outcome ?? existing.outcome,
+      };
+      return next;
+    }
   }
 
   return [

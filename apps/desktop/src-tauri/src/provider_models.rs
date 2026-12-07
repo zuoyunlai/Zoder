@@ -162,9 +162,7 @@ fn summary_from_value(value: &Value, short: Option<&str>) -> Option<ProviderSumm
         initial_retry_interval_ms: value
             .get("initial_retry_interval_ms")
             .and_then(|v| v.as_u64()),
-        max_retry_interval_ms: value
-            .get("max_retry_interval_ms")
-            .and_then(|v| v.as_u64()),
+        max_retry_interval_ms: value.get("max_retry_interval_ms").and_then(|v| v.as_u64()),
         preserves_thinking: Some(preserves_thinking),
     })
 }
@@ -299,10 +297,7 @@ fn merge_models(value: &Value, models: &[ModelEntry]) -> Value {
                         entry.remove("thinking_preservation_format");
                     }
                     Some(format) => {
-                        entry.insert(
-                            "thinking_preservation_format".to_string(),
-                            json!(format),
-                        );
+                        entry.insert("thinking_preservation_format".to_string(), json!(format));
                     }
                     None => {}
                 }
@@ -352,9 +347,7 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
             let stem = id.trim_end_matches(".json");
             let collides = PRESETS.iter().any(|(short, file, _)| {
                 stem.eq_ignore_ascii_case(short)
-                    || file
-                        .trim_end_matches(".json")
-                        .eq_ignore_ascii_case(stem)
+                    || file.trim_end_matches(".json").eq_ignore_ascii_case(stem)
             });
             if collides {
                 return Err(format!("供应商 ID 与内置供应商冲突：{stem}"));
@@ -364,12 +357,7 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
                 let usable = std::fs::read_to_string(&path)
                     .ok()
                     .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-                    .and_then(|value| {
-                        value
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .map(|_| ())
-                    })
+                    .and_then(|value| value.get("name").and_then(Value::as_str).map(|_| ()))
                     .is_some();
                 if usable {
                     return Err(format!("供应商 ID 已存在：{id}"));
@@ -395,9 +383,7 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
             .iter()
             .any(|model| model.get("name").and_then(Value::as_str).is_none())
         {
-            return Err(
-                "供应商文件包含无法解析的模型条目，请先修复或删除".into(),
-            );
+            return Err("供应商文件包含无法解析的模型条目，请先修复或删除".into());
         }
     }
 
@@ -477,20 +463,13 @@ fn find_provider(id: &str, file: Option<&str>) -> Result<ProviderSummary, String
 }
 
 #[tauri::command]
-pub fn set_model_provider_key(
-    id: String,
-    key: String,
-    file: Option<String>,
-) -> Result<(), String> {
+pub fn set_model_provider_key(id: String, key: String, file: Option<String>) -> Result<(), String> {
     let provider = find_provider(&id, file.as_deref())?;
     set_key(&provider.key_account, &key)
 }
 
 #[tauri::command]
-pub fn clear_model_provider_key(
-    id: String,
-    file: Option<String>,
-) -> Result<(), String> {
+pub fn clear_model_provider_key(id: String, file: Option<String>) -> Result<(), String> {
     let provider = find_provider(&id, file.as_deref())?;
     clear_key(&provider.key_account)
 }
@@ -599,7 +578,10 @@ mod tests {
         let mut value: Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(value["preserves_thinking"], true);
-        assert_eq!(value["models"][0]["thinking_preservation_format"], "content_xml");
+        assert_eq!(
+            value["models"][0]["thinking_preservation_format"],
+            "content_xml"
+        );
         let summary = summary_from_value(&value, None).unwrap();
         assert_eq!(summary.preserves_thinking, Some(true));
         assert_eq!(
@@ -633,7 +615,9 @@ mod tests {
             "models": [{"name": "m"}]
         });
         assert_eq!(
-            summary_from_value(&openai, None).unwrap().preserves_thinking,
+            summary_from_value(&openai, None)
+                .unwrap()
+                .preserves_thinking,
             Some(true)
         );
 
@@ -696,8 +680,7 @@ mod tests {
 
         save_to_dir(&dir, &update_input("demo", "demo.json")).unwrap();
 
-        let saved: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved["models"][0]["preserves_thinking"], true);
         assert_eq!(saved["models"][0]["max_output_tokens"], 8192);
         assert_eq!(saved["models"][0]["context_limit"], 1024);
@@ -812,8 +795,7 @@ mod tests {
         renamed.models[0].original_name = Some("demo-1".into());
         save_to_dir(&dir, &renamed).unwrap();
 
-        let saved: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved["models"][0]["name"], "demo-renamed");
         assert_eq!(saved["models"][0]["supports_vision"], true);
         assert_eq!(saved["models"][0]["request_params"]["temperature"], 0.2);
@@ -878,7 +860,8 @@ mod tests {
         .unwrap();
 
         let value: Value =
-            serde_json::from_str(&std::fs::read_to_string(dir.join("mixed.json")).unwrap()).unwrap();
+            serde_json::from_str(&std::fs::read_to_string(dir.join("mixed.json")).unwrap())
+                .unwrap();
         let summary = summary_from_value(&value, None).unwrap();
         assert_eq!(summary.models.len(), 1);
         assert_eq!(summary.models[0].name, "ok-model");

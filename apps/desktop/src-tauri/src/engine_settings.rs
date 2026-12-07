@@ -123,22 +123,20 @@ pub fn read_engine_settings(state: State<'_, GooseState>) -> Result<EngineSettin
         auto_compact_token_limit: read_value(&content, "GOOSE_AUTO_COMPACT_TOKEN_LIMIT"),
         context_limit: read_value(&content, "GOOSE_CONTEXT_LIMIT"),
         auto_effort_enabled: read_value(&content, "GOOSE_AUTO_EFFORT_ENABLED"),
-        tool_pair_summarization: read_value(
-            &content,
-            "GOOSE_TOOL_PAIR_SUMMARIZATION",
-        ),
+        tool_pair_summarization: read_value(&content, "GOOSE_TOOL_PAIR_SUMMARIZATION"),
         tool_call_cutoff: read_value(&content, "GOOSE_TOOL_CALL_CUTOFF"),
         retry_timeout: read_value(&content, "GOOSE_RECIPE_RETRY_TIMEOUT_SECONDS"),
-        failure_timeout: read_value(
-            &content,
-            "GOOSE_RECIPE_ON_FAILURE_TIMEOUT_SECONDS",
-        ),
+        failure_timeout: read_value(&content, "GOOSE_RECIPE_ON_FAILURE_TIMEOUT_SECONDS"),
         stop_hook_block_cap: read_value(&content, "GOOSE_STOP_HOOK_BLOCK_CAP"),
     })
 }
 
 fn update_setting_content(content: &str, key: &str, value: &str) -> String {
-    let newline = if content.contains("\r\n") { "\r\n" } else { "\n" };
+    let newline = if content.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
     let prefix = format!("{key}:");
     let mut lines: Vec<String> = content
         .lines()
@@ -166,8 +164,8 @@ pub fn save_engine_setting(
         return Err("不支持的设置项".to_string());
     }
     let path = config_path(&state);
-    let content = std::fs::read_to_string(&path)
-        .map_err(|error| format!("无法读取配置：{error}"))?;
+    let content =
+        std::fs::read_to_string(&path).map_err(|error| format!("无法读取配置：{error}"))?;
     let output = update_setting_content(&content, &key, &value);
     crate::fsutil::atomic_write(&path, output.as_bytes()).map_err(|error| error.to_string())
 }
@@ -191,7 +189,11 @@ pub fn list_prompts(state: State<'_, GooseState>) -> Vec<PromptFile> {
 }
 
 #[tauri::command]
-pub fn save_prompt(state: State<'_, GooseState>, name: String, content: String) -> Result<(), String> {
+pub fn save_prompt(
+    state: State<'_, GooseState>,
+    name: String,
+    content: String,
+) -> Result<(), String> {
     if !PROMPTS.iter().any(|(prompt, _, _)| *prompt == name) {
         return Err("不支持的提示词".to_string());
     }
@@ -236,8 +238,7 @@ mod tests {
 
     #[test]
     fn updates_only_top_level_keys_and_preserves_crlf() {
-        let content =
-            "OTHER: 1\r\nGOOSE_MAX_TURNS: 2\r\nNESTED:\r\n  GOOSE_MAX_TURNS: 3\r\n";
+        let content = "OTHER: 1\r\nGOOSE_MAX_TURNS: 2\r\nNESTED:\r\n  GOOSE_MAX_TURNS: 3\r\n";
         let output = update_setting_content(content, "GOOSE_MAX_TURNS", "5");
 
         assert!(output.starts_with("OTHER: 1\r\n"));

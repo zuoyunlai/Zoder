@@ -282,3 +282,9 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **E2E 进 CI**：新增 `ci.yml` 的 `ui-e2e` 作业（`vite build` + Playwright）；本地 11 项通过。
 - **插件路径**：`installed_plugins.json` 的 `installPath` 增加绝对路径校验，相对路径不再被接受。
 - **验证**：Rust 114 项通过（1 ignored），clippy 无警告；UI 连接定向测试 23 项通过；E2E 11 项通过。UI 全量 typecheck 暂时被其他会话未完成的 `attention` 文件阻塞。
+
+## 16. 第三方许可（2026-12-07）
+
+- 新增 `THIRD_PARTY_NOTICES.md`，说明安装包内置的 goose 引擎（tag `v1.62.0`）采用 Apache-2.0。
+- 复制上游 Apache-2.0 全文到 `licenses/goose-LICENSE`，并在 `tauri.conf.json` 的 `bundle.resources` 中随安装包分发；README 许可证一节链接该说明。
+- `@tauri-apps/cli info` 可正常读取新配置；前端/Rust 依赖的完整 notice 汇总尚未接入构建。
