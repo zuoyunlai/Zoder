@@ -84,6 +84,7 @@ const EN: Record<string, string> = {
     "Trust only affects new chats. Already-open chats keep the snapshot taken when they were created.",
   "不加载并打开": "Open without loading",
   "信任并打开": "Trust and open",
+  "保存信任设置失败：{message}": "Failed to save trust setting: {message}",
   "此工作区未被信任：AGENTS.md、项目技能、hooks、插件与 MCP 不会加载。":
     "This workspace is not trusted: AGENTS.md, project skills, hooks, plugins, and MCP are not loaded.",
   "信任此工作区": "Trust this workspace",
