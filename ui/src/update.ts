@@ -1,9 +1,13 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
+
 export interface ReleaseInfo {
   version: string;
   url: string;
   name: string;
   notes: string;
   publishedAt: string;
+  installable?: boolean;
 }
 
 const RELEASE_API =
@@ -42,6 +46,31 @@ export function isNewerVersion(latest: string, current: string): boolean {
 export async function fetchLatestRelease(
   fetcher: typeof fetch = fetch,
 ): Promise<ReleaseInfo> {
+  if (isTauri()) {
+    try {
+      const update = await Promise.race([
+        invoke<{
+          version: string;
+          currentVersion: string;
+          body: string;
+        } | null>("check_update"),
+        new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error("更新检查超时")), 10_000);
+        }),
+      ]);
+      const version = update?.version ?? (await getVersion().catch(() => "0.0.0"));
+      return {
+        version: normalizeVersion(version),
+        url: RELEASE_FALLBACK,
+        name: "",
+        notes: update?.body ?? "",
+        publishedAt: "",
+        installable: Boolean(update),
+      };
+    } catch {
+      // Fall back to the public release feed when the updater is unavailable.
+    }
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
@@ -68,8 +97,16 @@ export async function fetchLatestRelease(
       notes: typeof data.body === "string" ? data.body : "",
       publishedAt:
         typeof data.published_at === "string" ? data.published_at : "",
+      installable: false,
     };
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function installNativeUpdate(): Promise<void> {
+  if (!isTauri()) {
+    throw new Error("仅桌面端支持自动安装更新");
+  }
+  await invoke("install_update");
 }

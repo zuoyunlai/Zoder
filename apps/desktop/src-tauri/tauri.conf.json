@@ -26,6 +26,7 @@
     "targets": [
       "nsis"
     ],
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/icon.ico",
       "icons/icon.png"
@@ -35,7 +36,8 @@
     ],
     "resources": {
       "../../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
-      "../../../licenses/goose-LICENSE": "licenses/goose-LICENSE"
+      "../../../licenses/goose-LICENSE": "licenses/goose-LICENSE",
+      "../../../licenses/THIRD_PARTY_NOTICES.generated.md": "licenses/THIRD_PARTY_NOTICES.generated.md"
     },
     "publisher": "Zoder",
     "copyright": "Copyright © 2026 Zoder",
@@ -49,6 +51,14 @@
         ],
         "displayLanguageSelector": false
       }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU3QTk5RDRCQjhEOUM1MjgKUldRb3hkbTRTNTJwVnlPMjYyRlFOUUp4K1hvRWE3K1pTaVBzMFU0dzdyMTFZZDNKa3VieXhSLzUK",
+      "endpoints": [
+        "https://github.com/zuoyunlai/Zoder/releases/latest/download/latest.json"
+      ]
     }
   }
 }

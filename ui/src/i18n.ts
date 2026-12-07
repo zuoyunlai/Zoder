@@ -923,6 +923,8 @@ const EN: Record<string, string> = {
   "检查中…": "Checking...",
   "已是最新版本（{version}）": "You're up to date ({version})",
   "发现新版本 {version}": "New version {version} is available",
+  "下载并安装": "Download and install",
+  "正在下载并安装…": "Downloading and installing…",
   "查看并下载": "View and download",
   "更新说明": "Release notes",
   "仓库当前为私有，无法在线检查更新；可打开「版本发布」手动查看。":

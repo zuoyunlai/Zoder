@@ -52,6 +52,7 @@ describe("fetchLatestRelease", () => {
       name: "Zoder 0.2.0",
       notes: "更新内容",
       publishedAt: "2026-12-06T00:00:00Z",
+      installable: false,
     });
   });
 

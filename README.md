@@ -234,7 +234,7 @@ powershell -File scripts/build-installer.ps1
 - `ZODER_WINDOWS_TIMESTAMP_URL`：时间戳服务（可选）；
 - `ZODER_WINDOWS_SIGN_COMMAND`：自定义签名命令（与指纹二选一）。
 
-尚未集成自动更新插件；「检查更新」只打开 GitHub Releases。
+自动更新使用 Tauri updater：应用通过签名 manifest 检查版本，发现新版本可直接下载并安装。发布时需要 `TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` Secrets；`release.yml` 会生成并上传 `latest.json`、安装包与签名。
 
 ## 浏览器/手机配对
 
@@ -280,7 +280,7 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 - MCP 服务器在设置中按会话配置（stdio/http）并保存在本机，新建或重新打开会话后生效；
 - 浏览器用配对链接换取每客户端独立令牌，可在设置中查看连接并逐个断开；校验 Origin，goose 令牌不会暴露给浏览器；停止配对后全部失效；局域网内无 TLS；
 - API Key 变更后需要重启应用；
-- 安装包可生成（NSIS），支持通过环境变量注入 Windows 代码签名；自动更新插件未集成，「关于」页仅在线检查新版本并跳转 Releases（需仓库公开）；品牌化未完成。
+- 安装包可生成（NSIS），支持通过环境变量注入 Windows 代码签名；已接入 Tauri updater（公钥在配置中，端点指向 GitHub Releases 的 `latest.json`），发布需要签名私钥 Secrets；品牌化未完成。
 
 ## 目录
 
@@ -293,4 +293,6 @@ docs/                设计与实施计划
 ## 许可证
 
 MIT，见 [LICENSE](LICENSE)。内置 goose 引擎等第三方组件的许可见
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；完整依赖清单由
+`python -I scripts/generate-notices.py` 生成到
+[licenses/THIRD_PARTY_NOTICES.generated.md](licenses/THIRD_PARTY_NOTICES.generated.md)。

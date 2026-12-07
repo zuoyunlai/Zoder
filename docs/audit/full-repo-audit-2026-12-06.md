@@ -261,7 +261,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 ### 需要外部输入或发布流程
 
 - **Windows 代码签名**：安装脚本支持指纹/时间戳/SignCommand 环境变量，但没有配置真实证书 Secrets，发布工作流尚未实际产出签名安装包。
-- **自动更新**：未集成 Tauri updater 插件，也没有更新公钥/端点；「检查更新」只打开 GitHub Releases。
+- **自动更新已接入**：Tauri updater 插件、公钥与 GitHub Releases manifest 已配置；发布时仍需配置 `TAURI_SIGNING_PRIVATE_KEY` 与密码 Secrets。
 - **发布验证**：`release.yml` 是骨架，尚未用真实 tag 跑通；`check-versions.ps1` 只校验版本一致。
 
 ### 测试与 CI
@@ -312,3 +312,30 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 - `installed_plugins.json` 的 `installPath` 现在先 canonicalize，再要求位于用户 home 目录内；相对路径、目录不存在与越界符号链接都被忽略。
 - 新增“home 外绝对路径被拒绝”测试；hooks 测试 10 项通过，clippy 无警告。
+
+## 21. 自动更新接入（2026-12-07）
+
+- 生成 Tauri updater 密钥对（公钥写入 `tauri.conf.json`，私钥保存在用户目录，不入库）。
+- 添加 `tauri-plugin-updater`、`updater:default` capability、`bundle.createUpdaterArtifacts`，端点指向 `https://github.com/zuoyunlai/Zoder/releases/latest/download/latest.json`。
+- 新增 `check_update` / `install_update` Tauri 命令；桌面端检查更新改走签名 manifest，发现新版本可在「关于」页直接下载并安装，浏览器模式仍回退 GitHub API。
+- `release.yml` 增加 updater 签名 Secrets、`latest.json` 生成与 GitHub Release 发布步骤；需要用户配置 `TAURI_SIGNING_PRIVATE_KEY` 与密码。
+- 验证：临时 worktree 中 `cargo check --features custom-protocol` 通过，UI tsc 与 76 文件/522 项测试通过。
+
+## 22. v0.1.0 发布验证（2026-12-07）
+
+- `release` workflow `47758422020` 成功完成：`Build sidecar`、`Build installer`、`Compose updater manifest`、发布全部通过。
+- Release `v0.1.0` 资产：`Zoder_0.1.0_x64-setup.exe`（34,749,142 字节）、`.exe.sig`（432 字节）、`latest.json`（707 字节）。
+- `https://github.com/zuoyunlai/Zoder/releases/latest/download/latest.json` 返回 200，manifest 含 `windows-x86_64` 的 URL 与签名。
+
+## 23. 完整第三方许可清单（2026-12-07）
+
+- 新增 `scripts/generate-notices.py`，从 `ui/package-lock.json` 与 `cargo metadata` 汇总 npm/Rust 依赖的许可标识、许可原文与包版本，按内容哈希去重。
+- 生成 `licenses/THIRD_PARTY_NOTICES.generated.md`（245 个 npm 包、517 个 crate、334 份去重许可文本，约 1.1 MB），并加入 Tauri `bundle.resources`。
+- release workflow 在构建安装包前重新生成清单；README 记录生成命令。
+
+## 24. 更新器复核修复（2026-12-07）
+
+- **24h 节流**：只有未发现新版本时才写入 `zoder.updateCheckedAt`；发现新版本后每次启动都会重新提示，避免“关掉应用再打开就看不到更新”。
+- **检查超时**：Rust updater 使用 10 秒超时；前端 `invoke("check_update")` 同样 10 秒超时并回退 GitHub feed，避免永久卡在“检查中…”。
+- **安装按钮来源**：`ReleaseInfo.installable` 标记原生 updater 结果，GitHub 回退结果只显示下载链接，不再提供必然失败的“下载并安装”。
+- **测试**：补充无更新、双源失败、GitHub 回退不可安装断言；UI 76 文件 / 525 项、E2E 13 项通过，Rust `cargo check` 通过。

@@ -5,6 +5,7 @@ import { useT } from "../i18n";
 import { logError } from "../log";
 import {
   fetchLatestRelease,
+  installNativeUpdate,
   isNewerVersion,
   type ReleaseInfo,
 } from "../update";
@@ -311,6 +312,8 @@ function AboutSettings() {
   const [version, setVersion] = useState("0.1.0");
   const [versionCopied, setVersionCopied] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [installError, setInstallError] = useState<string | null>(null);
   const [diagnostics, setDiagnostics] = useState<DiagnosticsInfo | null>(null);
   const [copiedDiagnostics, setCopiedDiagnostics] = useState(false);
   const [result, setResult] = useState<
@@ -381,6 +384,7 @@ function AboutSettings() {
   async function checkForUpdates() {
     setChecking(true);
     setResult(null);
+    setInstallError(null);
     try {
       const release = await fetchLatestRelease();
       setResult(
@@ -395,6 +399,18 @@ function AboutSettings() {
       });
     } finally {
       setChecking(false);
+    }
+  }
+
+  async function installUpdate() {
+    setInstalling(true);
+    setInstallError(null);
+    try {
+      await installNativeUpdate();
+    } catch (error) {
+      setInstallError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setInstalling(false);
     }
   }
 
@@ -434,6 +450,21 @@ function AboutSettings() {
           <p className="text-sm font-medium text-sky-700 dark:text-sky-300">
             {t("发现新版本 {version}", { version: result.release.version })}
           </p>
+          {isTauri() && result.release.installable ? (
+            <button
+              type="button"
+              disabled={installing}
+              onClick={() => void installUpdate()}
+              className="mt-2 rounded-md border border-sky-500/50 px-2.5 py-1 text-xs text-sky-700 hover:bg-sky-500/10 disabled:opacity-50 dark:text-sky-300"
+            >
+              {installing ? t("正在下载并安装…") : t("下载并安装")}
+            </button>
+          ) : null}
+          {installError ? (
+            <p role="alert" className="mt-1 text-xs text-destructive">
+              {installError}
+            </p>
+          ) : null}
           <a
             href={result.release.url}
             target="_blank"
