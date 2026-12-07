@@ -774,6 +774,17 @@ const EN: Record<string, string> = {
     "Activities, parameters, model, extensions, response schema, sub-recipes",
   "技能名称和内容不能为空": "Skill name and content are required",
   "技能已保存": "Skill saved",
+  "技能锁": "Skill lock",
+  "更新技能锁": "Update skill lock",
+  "更新中…": "Updating…",
+  "已锁定 {locked}/{total} 个项目技能":
+    "{locked}/{total} project skills locked",
+  "尚未锁定项目技能。": "No project skill lock yet.",
+  "{count} 个技能已修改": "{count} skill(s) changed",
+  "{count} 个锁定技能已缺失": "{count} locked skill(s) missing",
+  "技能锁已更新": "Skill lock updated",
+  "同名技能已存在于{scope}":
+    "A skill with this name already exists in {scope}",
   "导入技能": "Import skill",
   "选择技能 JSON 文件，或直接粘贴导出内容。":
     "Choose a skill JSON file, or paste exported content.",

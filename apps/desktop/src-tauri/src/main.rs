@@ -39,7 +39,7 @@ pub fn data_root() -> Result<std::path::PathBuf, String> {
             Ok(()) => {}
             // An older build may still hold files in the legacy directory; keep using it.
             Err(error) if legacy.is_dir() => {
-                crate::log_error!("app", 
+                crate::log_warn!("app",
                     "failed to migrate data directory {} -> {}: {error}; using the legacy directory",
                     legacy.display(),
                     root.display()
@@ -55,6 +55,7 @@ pub fn data_root() -> Result<std::path::PathBuf, String> {
 
 fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     let root = data_root()?;
+    logging::init(root.join("logs"));
 
     let goose_bin = goose::resolve_goose_binary();
     let pid_file = root.join("goose-sidecar.pid");

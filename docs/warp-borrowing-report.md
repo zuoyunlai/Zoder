@@ -891,24 +891,15 @@ CI 与本地共用同一个脚本；避免“本地跑一套、CI 跑另一套�
 
 ### 7.5 安全日志
 
-现状：Rust 大量裸 `eprintln!`，例如 `goose.rs`、`main.rs`、`secrets.rs`。
-
-建议：
-
-- 新增 `apps/desktop/src-tauri/src/log.rs`，提供 `log_info!/log_warn!/log_error!`。
-- 所有日志先过 `redaction::redact`。
-- 加级别（error/warn/info/debug）与文件轮转（按天/大小）。
-- 前端 `log.ts` 增加 `logWarn`/`logInfo` 与脱敏。
+> 实现状态（2026-12-07）：`logging.rs` 增加 Error/Warn/Info/Debug 级别、`ZODER_LOG_LEVEL` 控制（默认 info）、按天文件 `%LOCALAPPDATA%\Zoder\logs\zoder-<epoch-day>.log` 与 7 天清理；所有级别先过 `redaction::redact`。新增 `log_warn!` / `log_debug!`；前端 `log.ts` 增加 `logWarn` / `logInfo` 并脱敏。
+>
+> 剩余：没有日志查看/导出 UI；文件名使用 epoch 天而非本地日期；前端仍有少量直接 `console.*`。
 
 ### 7.6 Skills 依赖锁定
 
-Warp 用 `skills-lock.json` + `common-skills` 安装器锁定项目技能版本。Zoder 有技能管理 UI，但没有 lockfile。
-
-建议（低优先级）：
-
-- 项目技能目录 `.agents/skills/` 增加 `skills-lock.json`（name、source、version/hash）。
-- 启动时校验；不匹配提示更新。
-- 支持项目级/全局安装互斥，避免重复。
+> 实现状态（2026-12-07）：`skillsLock.ts` 读写 `.agents/skills/skills-lock.json` v1（SHA-256，非安全上下文回退 FNV），技能页显示已锁定/已修改/缺失数量并可“更新技能锁”；创建技能时拒绝与另一作用域同名。
+>
+> 剩余：不做启动时阻断，仅状态提示；锁未记录 source/version（字段已预留）。
 
 ### 7.7 视图无关的策略层
 

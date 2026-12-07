@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { logError } from "./log";
+import { logError, logInfo, logWarn } from "./log";
 
 const token = "ghp_1234567890abcdefghijklmnopqrstuvwxyz";
 
@@ -27,5 +27,20 @@ describe("logError", () => {
     const line = String(spy.mock.calls[0][0]);
     expect(line).toContain(masked);
     expect(line).not.toContain(token);
+  });
+
+  it("redacts warnings and info messages", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+    logWarn("store", `token ${token}`);
+    logInfo("sync", `token ${token}`);
+
+    expect(String(warn.mock.calls[0][0])).not.toContain(token);
+    expect(String(info.mock.calls[0][0])).not.toContain(token);
+    expect(String(info.mock.calls[0][0])).toContain("[zoder:sync]");
+
+    warn.mockRestore();
+    info.mockRestore();
   });
 });

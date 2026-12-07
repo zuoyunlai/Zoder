@@ -398,6 +398,8 @@ fn handle_connection(
         return;
     }
 
+    crate::log_debug!("local-control", "request body {} bytes", request.body.len());
+
     let rpc = match parse_rpc_request(&request.body) {
         Ok(rpc) => rpc,
         Err(error) => {

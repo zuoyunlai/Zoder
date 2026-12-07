@@ -6,6 +6,7 @@ import {
   Pencil,
   Plus,
   Search,
+  ShieldCheck,
   Trash2,
   Upload,
   X,
@@ -13,6 +14,14 @@ import {
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
 import type { SkillEntry } from "../../skills";
+import {
+  buildSkillsLock,
+  compareSkillsLock,
+  loadSkillsLock,
+  saveSkillsLock,
+  skillNameConflict,
+  type SkillLockStatus,
+} from "../../skillsLock";
 import { SessionRenameDialog } from "../SessionRenameDialog";
 
 interface Draft {
@@ -55,8 +64,12 @@ export function SkillSettings() {
   const deleteSkill = useAppStore((state) => state.deleteSkill);
   const exportSkill = useAppStore((state) => state.exportSkill);
   const importSkill = useAppStore((state) => state.importSkill);
+  const workspace = useAppStore((state) => state.workspace);
 
   const [skills, setSkills] = useState<SkillEntry[]>([]);
+  const [lockStatus, setLockStatus] = useState<SkillLockStatus[]>([]);
+  const [lockExists, setLockExists] = useState(false);
+  const [lockBusy, setLockBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [importing, setImporting] = useState<{
     data: string;
@@ -70,11 +83,24 @@ export function SkillSettings() {
   const [saving, setSaving] = useState(false);
   const [duplicating, setDuplicating] = useState<SkillEntry | null>(null);
 
+  async function refreshLock(entries: SkillEntry[]) {
+    if (!workspace) {
+      setLockStatus([]);
+      setLockExists(false);
+      return;
+    }
+    const lock = await loadSkillsLock(workspace);
+    setLockExists(lock !== null);
+    setLockStatus(lock ? await compareSkillsLock(entries, lock) : []);
+  }
+
   async function refresh() {
     setLoading(true);
     try {
-      setSkills(await listSkills());
+      const entries = await listSkills();
+      setSkills(entries);
       setError(null);
+      await refreshLock(entries);
     } catch (loadError) {
       setError(errorMessage(loadError));
     } finally {
@@ -82,9 +108,38 @@ export function SkillSettings() {
     }
   }
 
+  async function updateLock() {
+    if (!workspace) return;
+    setLockBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const lock = await buildSkillsLock(skills);
+      await saveSkillsLock(workspace, lock);
+      setLockExists(true);
+      setLockStatus(await compareSkillsLock(skills, lock));
+      setMessage(t("技能锁已更新"));
+    } catch (lockError) {
+      setError(errorMessage(lockError));
+    } finally {
+      setLockBusy(false);
+    }
+  }
+
   useEffect(() => {
     void refresh();
   }, []);
+
+  const projectSkillCount = skills.filter((skill) => !skill.global).length;
+  const lockedCount = lockStatus.filter(
+    (status) => status.state === "locked",
+  ).length;
+  const changedCount = lockStatus.filter(
+    (status) => status.state === "changed",
+  ).length;
+  const missingCount = lockStatus.filter(
+    (status) => status.state === "missing",
+  ).length;
 
   async function save() {
     if (!draft) return;
@@ -93,6 +148,17 @@ export function SkillSettings() {
     if (!name || !content) {
       setError(t("技能名称和内容不能为空"));
       return;
+    }
+    if (!draft.entry) {
+      const conflict = skillNameConflict(skills, name, draft.global);
+      if (conflict) {
+        setError(
+          t("同名技能已存在于{scope}", {
+            scope: conflict.global ? t("全局") : t("工作区"),
+          }),
+        );
+        return;
+      }
     }
     setSaving(true);
     setError(null);
@@ -395,6 +461,41 @@ export function SkillSettings() {
             {t("新建技能")}
           </button>
         </div>
+      </div>
+
+      <div className="rounded-md border border-border p-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 font-medium">
+            <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" />
+            {t("技能锁")}
+          </span>
+          <button
+            type="button"
+            onClick={() => void updateLock()}
+            disabled={lockBusy || projectSkillCount === 0}
+            className="rounded-md border border-border px-2 py-0.5 text-[11px] disabled:opacity-50"
+          >
+            {lockBusy ? t("更新中…") : t("更新技能锁")}
+          </button>
+        </div>
+        <p className="mt-1 text-muted-foreground">
+          {lockExists
+            ? t("已锁定 {locked}/{total} 个项目技能", {
+                locked: lockedCount,
+                total: projectSkillCount,
+              })
+            : t("尚未锁定项目技能。")}
+        </p>
+        {changedCount > 0 ? (
+          <p className="text-amber-600 dark:text-amber-400">
+            {t("{count} 个技能已修改", { count: changedCount })}
+          </p>
+        ) : null}
+        {missingCount > 0 ? (
+          <p className="text-amber-600 dark:text-amber-400">
+            {t("{count} 个锁定技能已缺失", { count: missingCount })}
+          </p>
+        ) : null}
       </div>
 
       <div className="relative">
