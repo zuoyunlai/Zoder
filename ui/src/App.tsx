@@ -497,12 +497,19 @@ export default function App() {
   const attentionBootAt = useRef(Date.now());
   const notifiedAttention = useRef(new Set<string>());
   useEffect(() => {
-    if (!isTauri() || document.hasFocus()) return;
+    if (!isTauri()) return;
+    const focused = document.hasFocus();
+    const liveIds = new Set(attention.map((item) => item.id));
+    for (const id of notifiedAttention.current) {
+      if (!liveIds.has(id)) notifiedAttention.current.delete(id);
+    }
     for (const item of attention) {
       if (item.read) continue;
       if (item.createdAt < attentionBootAt.current) continue;
       if (notifiedAttention.current.has(item.id)) continue;
+      // Items seen while focused must not notify later when the window loses focus.
       notifiedAttention.current.add(item.id);
+      if (focused) continue;
       const title = item.title || t(attentionTitleKey(item.kind));
       const body =
         item.kind === "permission"

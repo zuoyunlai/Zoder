@@ -285,6 +285,7 @@ function createState(
   const loadingSessions = new Map<string, Promise<void>>();
   const resumedLoads = new Set<string>();
   const runningSessions = new Set<string>();
+  const failedSessions = new Set<string>();
   const lastActivityBySession = new Map<string, number>();
   const PROMPT_INACTIVITY_MS = 10 * 60 * 1000;
   const PROMPT_WATCHDOG_INTERVAL_MS = 30 * 1000;
@@ -664,11 +665,13 @@ function createState(
               const runId = goose.activeRunId;
               const sessionId = notification.sessionId;
               if (typeof runId === "string" && runId) {
+                failedSessions.delete(sessionId);
                 activeRunBySession.set(sessionId, runId);
                 runningSessions.add(sessionId);
                 syncRunning();
               } else {
                 const hadActiveRun = activeRunBySession.has(sessionId);
+                const failed = failedSessions.delete(sessionId);
                 activeRunBySession.delete(sessionId);
                 runningSessions.delete(sessionId);
                 syncRunning();
@@ -676,7 +679,7 @@ function createState(
                 resolvePermissionsForSession(sessionId, {
                   outcome: { outcome: "cancelled" },
                 });
-                if (hadActiveRun && sessionId !== get().currentId) {
+                if (hadActiveRun && !failed && sessionId !== get().currentId) {
                   addAttention({
                     id: uniqueId("attention"),
                     sessionId,
@@ -964,9 +967,33 @@ function createState(
         await drainQueue(sessionId);
       }
     } catch (error) {
-      if (sessionId) activeRunBySession.delete(sessionId);
+      if (sessionId) {
+        activeRunBySession.delete(sessionId);
+        failedSessions.add(sessionId);
+      }
       if (get().currentId === sessionId) {
         set({ status: "error", error: errorMessage(error) });
+      } else if (
+        sessionId &&
+        get().sessions.some((session) => session.sessionId === sessionId)
+      ) {
+        resolvePermissionsForSession(sessionId, {
+          outcome: { outcome: "cancelled" },
+        });
+        attentionItems = removeAttentionForSession(
+          attentionItems,
+          sessionId,
+          "done",
+        );
+        addAttention({
+          id: uniqueId("attention"),
+          sessionId,
+          kind: "error",
+          title: "",
+          summary: sessionLabel(sessionId),
+          createdAt: Date.now(),
+          read: false,
+        });
       }
     } finally {
       if (sessionId) {
@@ -1875,8 +1902,10 @@ function createState(
         await get().setWorkspace(cwd);
       }
       await get().openSession(item.sessionId);
-      attentionItems = markAttentionItemRead(attentionItems, id);
-      publishAttention();
+      if (item.kind !== "permission") {
+        attentionItems = markAttentionItemRead(attentionItems, id);
+        publishAttention();
+      }
     },
 
     async setMode(modeId: string) {

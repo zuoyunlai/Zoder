@@ -225,12 +225,12 @@ export function SessionList({
     tone: string;
     label: string;
   } {
-    if (sessionId === streamingId || runningIds.includes(sessionId)) {
-      return { tone: "bg-sky-500", label: t("生成中") };
-    }
     const kinds = attentionBySession[sessionId] ?? [];
     if (kinds.includes("permission")) {
       return { tone: "bg-amber-500", label: t("等待审批") };
+    }
+    if (sessionId === streamingId || runningIds.includes(sessionId)) {
+      return { tone: "bg-sky-500", label: t("生成中") };
     }
     if (kinds.includes("error")) {
       return { tone: "bg-destructive", label: t("出错") };
@@ -587,15 +587,15 @@ export function SessionList({
                               onClick={() => onOpen(session)}
                               className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left text-sm transition-[padding] group-hover:pr-16"
                             >
-                              {runningIds.includes(session.sessionId) ? (
-                                <Loader2
-                                  aria-label={t("生成中")}
-                                  className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-500"
-                                />
-                              ) : kinds.includes("permission") ? (
+                              {kinds.includes("permission") ? (
                                 <ShieldCheck
                                   aria-label={t("等待审批")}
                                   className="h-3.5 w-3.5 shrink-0 text-amber-500"
+                                />
+                              ) : runningIds.includes(session.sessionId) ? (
+                                <Loader2
+                                  aria-label={t("生成中")}
+                                  className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-500"
                                 />
                               ) : kinds.includes("error") ? (
                                 <AlertTriangle

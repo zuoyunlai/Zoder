@@ -18,6 +18,7 @@ class FakeConnection implements AcpConnection {
   holdNext = false;
   holdLoads = false;
   failSteer = false;
+  failPrompt = false;
   private releasePrompt: (() => void) | null = null;
   private releaseLoad: (() => void) | null = null;
   steered: Array<{
@@ -126,6 +127,9 @@ class FakeConnection implements AcpConnection {
       await new Promise<void>((resolve) => {
         this.releasePrompt = resolve;
       });
+    }
+    if (this.failPrompt) {
+      throw new Error("prompt failed");
     }
     return {
       stopReason: this.stopReason,
@@ -818,6 +822,75 @@ describe("app store sessions", () => {
       id: item.id,
       read: true,
     });
+  });
+
+  it("keeps a permission item unread after activating it", async () => {
+    localStorage.clear();
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s1");
+
+    const pending = connection.requestPermission({
+      sessionId: "s2",
+      toolCall: { toolCallId: "t1", title: "写文件" },
+      options: [{ optionId: "allow", name: "允许", kind: "allow_once" }],
+    });
+    const item = store.getState().attention[0];
+
+    await store.getState().activateAttention(item.id);
+
+    expect(store.getState().currentId).toBe("s2");
+    expect(store.getState().permission?.title).toBe("写文件");
+    expect(store.getState().attention[0]).toMatchObject({
+      id: item.id,
+      read: false,
+    });
+
+    store.getState().answerPermission("allow");
+    await pending;
+    expect(store.getState().attention).toEqual([]);
+  });
+
+  it("adds an error attention item when a background run fails", async () => {
+    localStorage.clear();
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    connection.failPrompt = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s1");
+
+    const running = store.getState().send("hi");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    connection.emitUpdate("s1", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: "run-1" } },
+    } as never);
+    await store.getState().openSession("s2");
+    connection.emitUpdate("s1", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: null } },
+    } as never);
+    connection.releasePendingPrompt();
+    await running;
+
+    expect(store.getState().attention).toEqual([
+      expect.objectContaining({
+        sessionId: "s1",
+        kind: "error",
+        summary: "One",
+        read: false,
+      }),
+    ]);
+
+    connection.emitUpdate("s1", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: null } },
+    } as never);
+    expect(store.getState().attention).toEqual([
+      expect.objectContaining({ sessionId: "s1", kind: "error" }),
+    ]);
   });
 
   it("cancels a pending permission and clears attention when archiving a background session", async () => {
