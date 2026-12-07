@@ -78,7 +78,9 @@ fn find_header_end(buffer: &[u8]) -> Option<usize> {
 
 fn parse_parts(header_text: &str, body: &[u8]) -> Result<HttpRequest, String> {
     let mut lines = header_text.split("\r\n");
-    let request_line = lines.next().ok_or_else(|| "missing request line".to_string())?;
+    let request_line = lines
+        .next()
+        .ok_or_else(|| "missing request line".to_string())?;
     let mut parts = request_line.split_whitespace();
     let method = parts
         .next()
@@ -91,9 +93,7 @@ fn parse_parts(header_text: &str, body: &[u8]) -> Result<HttpRequest, String> {
         .next()
         .ok_or_else(|| "missing path".to_string())?
         .to_string();
-    let version = parts
-        .next()
-        .ok_or_else(|| "missing version".to_string())?;
+    let version = parts.next().ok_or_else(|| "missing version".to_string())?;
     if !version.starts_with("HTTP/1.") || parts.next().is_some() {
         return Err("malformed request line".to_string());
     }
@@ -177,15 +177,13 @@ fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, String> {
         let probe = parse_parts(&header_text, &[]);
         match probe {
             Ok(request) => request.body.len(),
-            Err(error) if error == "incomplete body" => {
-                header_text
-                    .split("\r\n")
-                    .skip(1)
-                    .filter_map(|line| line.split_once(':'))
-                    .find(|(name, _)| name.trim().eq_ignore_ascii_case("content-length"))
-                    .and_then(|(_, value)| value.trim().parse::<usize>().ok())
-                    .ok_or_else(|| "missing content-length".to_string())?
-            }
+            Err(error) if error == "incomplete body" => header_text
+                .split("\r\n")
+                .skip(1)
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.trim().eq_ignore_ascii_case("content-length"))
+                .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+                .ok_or_else(|| "missing content-length".to_string())?,
             Err(error) => return Err(error),
         }
     };
@@ -224,7 +222,11 @@ pub fn authorize(request: &HttpRequest, token: &str) -> Result<(), (u16, &'stati
         .headers
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
-        .and_then(|(_, value)| value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer ")));
+        .and_then(|(_, value)| {
+            value
+                .strip_prefix("Bearer ")
+                .or_else(|| value.strip_prefix("bearer "))
+        });
     match provided {
         Some(provided) if token_matches(token, provided.trim()) => Ok(()),
         _ => Err((401, "unauthorized")),
@@ -286,7 +288,10 @@ pub fn parse_rpc_request(body: &str) -> Result<RpcRequest, String> {
     if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
         return Err("jsonrpc must be 2.0".to_string());
     }
-    let id = object.get("id").cloned().ok_or_else(|| "missing id".to_string())?;
+    let id = object
+        .get("id")
+        .cloned()
+        .ok_or_else(|| "missing id".to_string())?;
     let method = object
         .get("method")
         .and_then(Value::as_str)
@@ -297,21 +302,13 @@ pub fn parse_rpc_request(body: &str) -> Result<RpcRequest, String> {
     if !params.is_null() && !params.is_object() && !params.is_array() {
         return Err("params must be an object, array or null".to_string());
     }
-    Ok(RpcRequest {
-        id,
-        method,
-        params,
-    })
+    Ok(RpcRequest { id, method, params })
 }
 
 fn is_ui_method(method: &str) -> bool {
     matches!(
         method,
-        "session.list"
-            | "session.open"
-            | "prompt.send"
-            | "permission.answer"
-            | "schedule.run"
+        "session.list" | "session.open" | "prompt.send" | "permission.answer" | "schedule.run"
     )
 }
 
@@ -329,10 +326,7 @@ where
         return Ok(json!({ "version": version }));
     }
     if !is_ui_method(method) {
-        return Err(RpcFault::new(
-            -32601,
-            format!("unknown method: {method}"),
-        ));
+        return Err(RpcFault::new(-32601, format!("unknown method: {method}")));
     }
     let request_id = next_request_id(json!({
         "method": method,
@@ -375,13 +369,23 @@ fn handle_connection(
     let request = match read_http_request(&mut stream) {
         Ok(request) => request,
         Err(error) => {
-            write_response(&mut stream, 400, "Bad Request", &json!({ "error": error }).to_string());
+            write_response(
+                &mut stream,
+                400,
+                "Bad Request",
+                &json!({ "error": error }).to_string(),
+            );
             return;
         }
     };
 
     if let Err((status, reason)) = authorize(&request, token) {
-        write_response(&mut stream, status, reason, &json!({ "error": reason }).to_string());
+        write_response(
+            &mut stream,
+            status,
+            reason,
+            &json!({ "error": reason }).to_string(),
+        );
         return;
     }
 
@@ -394,36 +398,40 @@ fn handle_connection(
         }
     };
 
-    let outcome = dispatch_method(&rpc.method, rpc.params, VERSION, |_| {
-        next_id.fetch_add(1, Ordering::SeqCst)
-    }, |request_id, method, params| {
-        let (sender, receiver) = mpsc::channel();
-        if let Ok(mut map) = pending.lock() {
-            map.insert(request_id, sender);
-        } else {
-            return Err(RpcFault::new(-32000, "request bridge unavailable"));
-        }
-        let payload = json!({
-            "requestId": request_id,
-            "method": method,
-            "params": params,
-        });
-        if let Err(error) = app.emit("local-control-request", payload) {
+    let outcome = dispatch_method(
+        &rpc.method,
+        rpc.params,
+        VERSION,
+        |_| next_id.fetch_add(1, Ordering::SeqCst),
+        |request_id, method, params| {
+            let (sender, receiver) = mpsc::channel();
+            if let Ok(mut map) = pending.lock() {
+                map.insert(request_id, sender);
+            } else {
+                return Err(RpcFault::new(-32000, "request bridge unavailable"));
+            }
+            let payload = json!({
+                "requestId": request_id,
+                "method": method,
+                "params": params,
+            });
+            if let Err(error) = app.emit("local-control-request", payload) {
+                if let Ok(mut map) = pending.lock() {
+                    map.remove(&request_id);
+                }
+                return Err(RpcFault::new(-32000, format!("emit failed: {error}")));
+            }
+            let result = receiver.recv_timeout(UI_TIMEOUT);
             if let Ok(mut map) = pending.lock() {
                 map.remove(&request_id);
             }
-            return Err(RpcFault::new(-32000, format!("emit failed: {error}")));
-        }
-        let result = receiver.recv_timeout(UI_TIMEOUT);
-        if let Ok(mut map) = pending.lock() {
-            map.remove(&request_id);
-        }
-        match result {
-            Ok(Ok(value)) => Ok(value),
-            Ok(Err(fault)) => Err(fault),
-            Err(_) => Err(RpcFault::new(-32000, "UI did not answer in time")),
-        }
-    });
+            match result {
+                Ok(Ok(value)) => Ok(value),
+                Ok(Err(fault)) => Err(fault),
+                Err(_) => Err(RpcFault::new(-32000, "UI did not answer in time")),
+            }
+        },
+    );
 
     crate::log_info!(
         "local-control",
@@ -454,7 +462,12 @@ fn accept_loop(
         if connections.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
             connections.fetch_sub(1, Ordering::SeqCst);
             let mut stream = stream;
-            write_response(&mut stream, 503, "Service Unavailable", "{\"error\":\"busy\"}");
+            write_response(
+                &mut stream,
+                503,
+                "Service Unavailable",
+                "{\"error\":\"busy\"}",
+            );
             continue;
         }
         let token = token.clone();
@@ -471,7 +484,9 @@ fn accept_loop(
 
 fn status(state: &LocalControlState) -> LocalControlStatus {
     let server = state.server.lock().ok();
-    let port = server.as_ref().and_then(|guard| guard.as_ref().map(|handle| handle.port));
+    let port = server
+        .as_ref()
+        .and_then(|guard| guard.as_ref().map(|handle| handle.port));
     LocalControlStatus {
         running: port.is_some(),
         port,
@@ -594,14 +609,8 @@ mod tests {
         assert!(parse_http_request("").is_err());
         assert!(parse_http_request("GET /rpc HTTP/1.1\r\n\r\n").is_err());
         assert!(parse_http_request("POST /rpc HTTP/1.1\r\n\r\n{}").is_err());
-        assert!(parse_http_request(
-            "POST /rpc HTTP/1.1\r\nContent-Length: 99\r\n\r\n{}"
-        )
-        .is_err());
-        assert!(parse_http_request(
-            "POST /rpc HTTP/1.1\r\nContent-Length: abc\r\n\r\n{}"
-        )
-        .is_err());
+        assert!(parse_http_request("POST /rpc HTTP/1.1\r\nContent-Length: 99\r\n\r\n{}").is_err());
+        assert!(parse_http_request("POST /rpc HTTP/1.1\r\nContent-Length: abc\r\n\r\n{}").is_err());
     }
 
     #[test]
@@ -641,9 +650,13 @@ mod tests {
 
     #[test]
     fn answers_app_version_without_the_ui() {
-        let value = dispatch_method("app.version", Value::Null, "0.1.0", |_| 1, |_, _, _| {
-            panic!("app.version must not reach the UI")
-        })
+        let value = dispatch_method(
+            "app.version",
+            Value::Null,
+            "0.1.0",
+            |_| 1,
+            |_, _, _| panic!("app.version must not reach the UI"),
+        )
         .unwrap();
         assert_eq!(value, json!({"version": "0.1.0"}));
     }
@@ -672,9 +685,13 @@ mod tests {
 
     #[test]
     fn rejects_unknown_methods() {
-        let fault = dispatch_method("nope", Value::Null, "0.1.0", |_| 1, |_, _, _| {
-            panic!("unknown method must not reach the UI")
-        })
+        let fault = dispatch_method(
+            "nope",
+            Value::Null,
+            "0.1.0",
+            |_| 1,
+            |_, _, _| panic!("unknown method must not reach the UI"),
+        )
         .unwrap_err();
         assert_eq!(fault.code, -32601);
     }
@@ -699,14 +716,16 @@ mod tests {
 
     #[test]
     fn parses_json_rpc_requests() {
-        let request = parse_rpc_request("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"app.version\"}")
-            .unwrap();
+        let request =
+            parse_rpc_request("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"app.version\"}").unwrap();
         assert_eq!(request.id, json!(3));
         assert_eq!(request.method, "app.version");
 
         assert!(parse_rpc_request("not json").is_err());
         assert!(parse_rpc_request("{\"jsonrpc\":\"2.0\"}").is_err());
-        assert!(parse_rpc_request("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"x\",\"params\":3}")
-            .is_err());
+        assert!(
+            parse_rpc_request("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"x\",\"params\":3}")
+                .is_err()
+        );
     }
 }
