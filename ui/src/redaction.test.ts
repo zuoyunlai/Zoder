@@ -4,6 +4,7 @@ import { redactText } from "./redaction";
 const cases: Array<[string, string]> = [
   ["anthropic", "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"],
   ["openai", "sk-AbCdEfGhIjKlMnOpQrStUvWxYz012345"],
+  ["openai-project", "sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz012345"],
   ["google", "AIzaSyA1234567890abcdefghijklmnopqrstu"],
   ["aws", "AKIAIOSFODNN7EXAMPLE"],
   ["github", "ghp_1234567890abcdefghijklmnopqrstuvwxyz"],
@@ -13,6 +14,7 @@ const cases: Array<[string, string]> = [
   ],
   ["stripe", "sk_live_1234567890abcdefghij"],
   ["slack", "xoxb-1234567890-abcdefghij"],
+  ["slack-app", "xapp-1234567890-abcdefghij"],
   [
     "jwt",
     "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
