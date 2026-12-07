@@ -8,11 +8,12 @@ export interface PromptAttachment {
   size: number;
   dataUrl?: string;
   text?: string;
+  path?: string;
 }
 
 export type AttachmentInput = Pick<
   PromptAttachment,
-  "name" | "mimeType" | "kind" | "dataUrl" | "text"
+  "name" | "mimeType" | "kind" | "dataUrl" | "text" | "path"
 >;
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -92,6 +93,7 @@ export function textAttachment(input: {
   name: string;
   text: string;
   mimeType?: string;
+  path?: string;
 }): PromptAttachment {
   return {
     id: nextId(),
@@ -100,6 +102,7 @@ export function textAttachment(input: {
     kind: "text",
     size: input.text.length,
     text: input.text,
+    path: input.path,
   };
 }
 

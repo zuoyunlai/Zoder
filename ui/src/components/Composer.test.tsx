@@ -144,6 +144,7 @@ function MentionHarness({
   searchMentions,
   attachMention,
   onSend,
+  onOpenAttachment,
 }: {
   searchMentions: (
     query: string,
@@ -152,6 +153,7 @@ function MentionHarness({
     entry: MentionEntry,
   ) => Promise<PromptAttachment | null>;
   onSend?: (text: string, attachments: PromptAttachment[]) => void;
+  onOpenAttachment?: (attachment: PromptAttachment) => void;
 }) {
   const [value, setValue] = useState("");
   return (
@@ -163,6 +165,7 @@ function MentionHarness({
       onCancel={() => {}}
       searchMentions={searchMentions}
       attachMention={attachMention}
+      onOpenAttachment={onOpenAttachment}
     />
   );
 }
@@ -519,6 +522,70 @@ describe("Composer", () => {
         expect.objectContaining({ name: "src/Button.tsx" }),
       ]),
     );
+  });
+
+  it("removes the last attachment on Backspace when the input is empty", async () => {
+    const attachment: PromptAttachment = {
+      id: "att-1",
+      name: "src/Button.tsx",
+      mimeType: "text/plain",
+      kind: "text",
+      size: 4,
+      text: "body",
+    };
+    render(
+      <MentionHarness
+        searchMentions={async () => [
+          { name: "Button.tsx", path: "src/Button.tsx", isDir: false },
+        ]}
+        attachMention={async () => attachment}
+      />,
+    );
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@but" } });
+    fireEvent.mouseDown(await screen.findByText("Button.tsx"));
+    await waitFor(() =>
+      expect(screen.getByText("src/Button.tsx")).toBeInTheDocument(),
+    );
+
+    fireEvent.change(composer, { target: { value: "" } });
+    fireEvent.keyDown(composer, { key: "Backspace" });
+
+    await waitFor(() =>
+      expect(screen.queryByText("src/Button.tsx")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("opens an attachment from its chip", async () => {
+    const onOpenAttachment = vi.fn();
+    const attachment: PromptAttachment = {
+      id: "att-1",
+      name: "src/Button.tsx",
+      mimeType: "text/plain",
+      kind: "text",
+      size: 4,
+      text: "body",
+    };
+    render(
+      <MentionHarness
+        searchMentions={async () => [
+          { name: "Button.tsx", path: "src/Button.tsx", isDir: false },
+        ]}
+        attachMention={async () => attachment}
+        onOpenAttachment={onOpenAttachment}
+      />,
+    );
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@but" } });
+    fireEvent.mouseDown(await screen.findByText("Button.tsx"));
+    await waitFor(() =>
+      expect(screen.getByText("src/Button.tsx")).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByText("src/Button.tsx"));
+    expect(onOpenAttachment).toHaveBeenCalledWith(attachment);
   });
 
   it("cycles through sent messages with ArrowUp and ArrowDown", () => {

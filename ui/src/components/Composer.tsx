@@ -90,6 +90,7 @@ export interface ComposerProps {
   onChange: (text: string) => void;
   onSend: (text: string, attachments: PromptAttachment[]) => void;
   onSteer?: (text: string, attachments: PromptAttachment[]) => void;
+  onOpenAttachment?: (attachment: PromptAttachment) => void;
   onCancel: () => void;
 }
 
@@ -110,6 +111,7 @@ export function Composer({
   onChange,
   onSend,
   onSteer,
+  onOpenAttachment,
   onCancel,
 }: ComposerProps) {
   const t = useT();
@@ -257,6 +259,15 @@ export function Composer({
           return;
         }
       }
+    }
+    if (
+      event.key === "Backspace" &&
+      value === "" &&
+      attachments.length > 0
+    ) {
+      event.preventDefault();
+      removeAttachment(attachments[attachments.length - 1].id);
+      return;
     }
     if (
       event.key === "ArrowUp" &&
@@ -602,7 +613,19 @@ export function Composer({
                   ) : (
                     <FileText className="h-3.5 w-3.5 text-muted-foreground" />
                   )}
-                  <span className="max-w-48 truncate">{attachment.name}</span>
+                  {onOpenAttachment ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenAttachment(attachment)}
+                      className="max-w-48 truncate hover:text-foreground"
+                    >
+                      {attachment.name}
+                    </button>
+                  ) : (
+                    <span className="max-w-48 truncate">
+                      {attachment.name}
+                    </span>
+                  )}
                   <button
                     type="button"
                     aria-label={t("移除附件 {name}", {

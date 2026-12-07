@@ -401,6 +401,7 @@ export default function App() {
         });
         return textAttachment({
           name: `${entry.path}/`,
+          path: entry.path,
           text: directoryListing(entry.path, entries),
         });
       }
@@ -412,6 +413,7 @@ export default function App() {
       const limited = truncateMentionText(content);
       return textAttachment({
         name: entry.path,
+        path: entry.path,
         text: limited.truncated
           ? `${limited.text}\n\n[内容已截断]`
           : limited.text,
@@ -419,6 +421,18 @@ export default function App() {
     },
     [workspace],
   );
+
+  const openAttachment = useCallback((attachment: PromptAttachment) => {
+    if (
+      attachment.kind !== "text" ||
+      !attachment.path ||
+      attachment.name.endsWith("/")
+    ) {
+      return;
+    }
+    setSelectedFile(attachment.path);
+    setRightOpen(true);
+  }, []);
 
   useEffect(() => {
     if (!isTauri() || !workspace) {
@@ -1359,6 +1373,7 @@ export default function App() {
                   .map((item) => (item.kind === "user" ? item.text : ""))}
                 searchMentions={isTauri() ? searchMentions : undefined}
                 attachMention={isTauri() ? attachMention : undefined}
+                onOpenAttachment={openAttachment}
                 onDraftChange={(text) =>
                   setDrafts((previous) => ({
                     ...previous,
