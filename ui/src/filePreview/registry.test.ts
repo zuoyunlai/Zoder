@@ -1,0 +1,304 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const { invokeMock, convertFileSrcMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
+  convertFileSrcMock: vi.fn<(path: string) => string>(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+  convertFileSrc: convertFileSrcMock,
+}));
+
+import {
+  clearPreviewCache,
+  createPreviewRegistry,
+  DEFAULT_PREVIEW_PROVIDERS,
+  IMAGE_PREVIEW_MAX_DIMENSION,
+  loadPreviewForFile,
+  releaseWorkspaceHtml,
+  releaseWorkspaceMedia,
+  resolvePreviewProvider,
+  type FileMeta,
+} from "./registry";
+
+function meta(
+  kind: FileMeta["kind"],
+  mime: string,
+  path = "file.txt",
+): FileMeta {
+  return {
+    path,
+    mime,
+    kind,
+    size: 12,
+    mtimeMs: 1_700_000_000_000,
+  };
+}
+
+afterEach(() => {
+  invokeMock.mockReset();
+  convertFileSrcMock.mockReset();
+  convertFileSrcMock.mockImplementation((path: string) => `asset://${path}`);
+  clearPreviewCache();
+});
+
+describe("preview provider registry", () => {
+  it("resolves the built-in provider for each file kind", () => {
+    expect(
+      resolvePreviewProvider(meta("markdown", "text/markdown", "a.md")).id,
+    ).toBe("markdown");
+    expect(resolvePreviewProvider(meta("text", "text/plain", "a.txt")).id).toBe(
+      "text",
+    );
+    expect(resolvePreviewProvider(meta("image", "image/png", "a.png")).id).toBe(
+      "image",
+    );
+    expect(
+      resolvePreviewProvider(meta("binary", "application/pdf", "a.pdf")).id,
+    ).toBe("binary");
+  });
+
+  it("falls back to the binary provider when a provider is disabled", () => {
+    const provider = resolvePreviewProvider(
+      meta("image", "image/png", "a.png"),
+      { disabled: ["image"] },
+    );
+
+    expect(provider.id).toBe("binary");
+  });
+
+  it("prefers a higher-priority custom provider", () => {
+    const pdf = {
+      id: "pdf",
+      kind: "binary" as const,
+      priority: 90,
+      canOpen: (candidate: FileMeta) => candidate.mime === "application/pdf",
+      load: async () => ({ content: "pdf" }),
+    };
+    const registry = createPreviewRegistry([...DEFAULT_PREVIEW_PROVIDERS, pdf]);
+
+    expect(
+      registry.resolve(meta("binary", "application/pdf", "a.pdf")).id,
+    ).toBe("pdf");
+    expect(registry.resolve(meta("binary", "application/zip", "a.zip")).id).toBe(
+      "binary",
+    );
+  });
+
+  it("loads text through read_workspace_file", async () => {
+    invokeMock.mockResolvedValue("hello");
+    const provider = resolvePreviewProvider(meta("text", "text/plain", "a.txt"));
+
+    await expect(
+      provider.load({
+        meta: meta("text", "text/plain", "a.txt"),
+        workspace: "G:/w",
+      }),
+    ).resolves.toEqual({ content: "hello" });
+    expect(invokeMock).toHaveBeenCalledWith("read_workspace_file", {
+      workspace: "G:/w",
+      relative: "a.txt",
+    });
+  });
+
+  it("loads images through read_workspace_image", async () => {
+    invokeMock.mockResolvedValue("data:image/png;base64,AAAA");
+    const provider = resolvePreviewProvider(meta("image", "image/png", "a.png"));
+
+    await expect(
+      provider.load({
+        meta: meta("image", "image/png", "a.png"),
+        workspace: "G:/w",
+      }),
+    ).resolves.toEqual({ image: "data:image/png;base64,AAAA" });
+    expect(invokeMock).toHaveBeenCalledWith("read_workspace_image", {
+      workspace: "G:/w",
+      relative: "a.png",
+      maxDimension: IMAGE_PREVIEW_MAX_DIMENSION,
+    });
+  });
+
+  it("resolves the pdf and media providers", () => {
+    expect(
+      resolvePreviewProvider(meta("pdf", "application/pdf", "a.pdf")).id,
+    ).toBe("pdf");
+    expect(
+      resolvePreviewProvider(meta("audio", "audio/mpeg", "a.mp3")).id,
+    ).toBe("audio");
+    expect(
+      resolvePreviewProvider(meta("video", "video/mp4", "a.mp4")).id,
+    ).toBe("video");
+  });
+
+  it("loads media through prepare_workspace_media and convertFileSrc", async () => {
+    invokeMock.mockResolvedValue("C:\\work\\clip.mp4");
+    const provider = resolvePreviewProvider(meta("video", "video/mp4", "clip.mp4"));
+
+    await expect(
+      provider.load({
+        meta: meta("video", "video/mp4", "clip.mp4"),
+        workspace: "C:\\work",
+      }),
+    ).resolves.toEqual({ url: "asset://C:\\work\\clip.mp4" });
+    expect(invokeMock).toHaveBeenCalledWith("prepare_workspace_media", {
+      workspace: "C:\\work",
+      relative: "clip.mp4",
+    });
+    expect(convertFileSrcMock).toHaveBeenCalledWith("C:\\work\\clip.mp4");
+  });
+
+  it("resolves the html provider", () => {
+    expect(
+      resolvePreviewProvider(meta("html", "text/html", "app.html")).id,
+    ).toBe("html");
+  });
+
+  it("loads html through prepare_workspace_html", async () => {
+    invokeMock.mockResolvedValue("http://127.0.0.1:9999/ticket/");
+    const provider = resolvePreviewProvider(meta("html", "text/html", "app.html"));
+
+    await expect(
+      provider.load({
+        meta: meta("html", "text/html", "app.html"),
+        workspace: "G:/w",
+      }),
+    ).resolves.toEqual({ url: "http://127.0.0.1:9999/ticket/" });
+    expect(invokeMock).toHaveBeenCalledWith("prepare_workspace_html", {
+      workspace: "G:/w",
+      relative: "app.html",
+    });
+  });
+
+  it("releases the html scope", async () => {
+    invokeMock.mockResolvedValue(undefined);
+
+    await releaseWorkspaceHtml();
+
+    expect(invokeMock).toHaveBeenCalledWith("release_workspace_html");
+  });
+
+  it("releases the media scope", async () => {
+    invokeMock.mockResolvedValue(undefined);
+
+    await releaseWorkspaceMedia();
+
+    expect(invokeMock).toHaveBeenCalledWith("release_workspace_media");
+  });
+
+  it("loads a file by reading its metadata first", async () => {
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "read_workspace_file_meta") {
+        return meta("markdown", "text/markdown", "README.md");
+      }
+      if (command === "read_workspace_file") {
+        return "# hi";
+      }
+      throw new Error(`unexpected command: ${command}`);
+    });
+
+    const result = await loadPreviewForFile("G:/w", "README.md");
+
+    expect(result.meta.kind).toBe("markdown");
+    expect(result.provider.id).toBe("markdown");
+    expect(result.payload).toEqual({ content: "# hi" });
+    expect(invokeMock.mock.calls.map(([command]) => command)).toEqual([
+      "read_workspace_file_meta",
+      "read_workspace_file",
+    ]);
+  });
+
+  it("caches text previews by path and mtime", async () => {
+    let mtime = 1;
+    let reads = 0;
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "read_workspace_file_meta") {
+        return { ...meta("text", "text/plain", "a.txt"), mtimeMs: mtime };
+      }
+      if (command === "read_workspace_file") {
+        reads += 1;
+        return "hello";
+      }
+      throw new Error(`unexpected command: ${command}`);
+    });
+
+    await loadPreviewForFile("G:/w", "a.txt");
+    await loadPreviewForFile("G:/w", "a.txt");
+    expect(reads).toBe(1);
+
+    mtime = 2;
+    await loadPreviewForFile("G:/w", "a.txt");
+    expect(reads).toBe(2);
+  });
+
+  it("deduplicates concurrent loads", async () => {
+    let release: (value: string) => void = () => {};
+    let reads = 0;
+    const content = new Promise<string>((resolve) => {
+      release = resolve;
+    });
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "read_workspace_file_meta") {
+        return meta("text", "text/plain", "a.txt");
+      }
+      if (command === "read_workspace_file") {
+        reads += 1;
+        return content;
+      }
+      throw new Error(`unexpected command: ${command}`);
+    });
+
+    const first = loadPreviewForFile("G:/w", "a.txt");
+    const second = loadPreviewForFile("G:/w", "a.txt");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    release("hello");
+
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      expect.objectContaining({ payload: { content: "hello" } }),
+      expect.objectContaining({ payload: { content: "hello" } }),
+    ]);
+    expect(reads).toBe(1);
+  });
+
+  it("requests a bounded thumbnail for images", async () => {
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "read_workspace_file_meta") {
+        return meta("image", "image/png", "wide.png");
+      }
+      if (command === "read_workspace_image") {
+        return "data:image/png;base64,AAAA";
+      }
+      throw new Error(`unexpected command: ${command}`);
+    });
+
+    const result = await loadPreviewForFile("G:/w", "wide.png");
+
+    expect(result.payload).toEqual({ image: "data:image/png;base64,AAAA" });
+    expect(invokeMock).toHaveBeenCalledWith("read_workspace_image", {
+      workspace: "G:/w",
+      relative: "wide.png",
+      maxDimension: IMAGE_PREVIEW_MAX_DIMENSION,
+    });
+  });
+
+  it("does not cache media previews", async () => {
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "read_workspace_file_meta") {
+        return meta("video", "video/mp4", "clip.mp4");
+      }
+      if (command === "prepare_workspace_media") {
+        return "C:\\work\\clip.mp4";
+      }
+      throw new Error(`unexpected command: ${command}`);
+    });
+
+    await loadPreviewForFile("G:/w", "clip.mp4");
+    await loadPreviewForFile("G:/w", "clip.mp4");
+
+    expect(
+      invokeMock.mock.calls.filter(
+        ([command]) => command === "prepare_workspace_media",
+      ),
+    ).toHaveLength(2);
+  });
+});

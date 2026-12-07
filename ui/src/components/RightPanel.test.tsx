@@ -90,6 +90,41 @@ describe("RightPanel", () => {
     expect(screen.getByText(/hello world/)).toBeInTheDocument();
   });
 
+  it("uses file metadata to enable the markdown preview", () => {
+    renderPanel({
+      selectedFile: "README.md",
+      fileContent: "# 标题",
+      fileMeta: {
+        path: "README.md",
+        mime: "text/markdown",
+        kind: "markdown",
+        size: 6,
+        mtimeMs: 1,
+      },
+    });
+
+    expect(screen.getByRole("button", { name: "预览" })).toBeInTheDocument();
+  });
+
+  it("passes a media url to the preview", () => {
+    const { container } = renderPanel({
+      selectedFile: "clip.mp4",
+      fileUrl: "http://127.0.0.1:9999/ticket",
+      fileMeta: {
+        path: "clip.mp4",
+        mime: "video/mp4",
+        kind: "video",
+        size: 1024,
+        mtimeMs: 1,
+      },
+    });
+
+    expect(container.querySelector("video")).toHaveAttribute(
+      "src",
+      "http://127.0.0.1:9999/ticket",
+    );
+  });
+
   it("shows a read error and offers the default app", () => {
     renderPanel({ selectedFile: "README.md", fileError: "无法读取" });
     expect(screen.getByText("无法读取")).toBeInTheDocument();

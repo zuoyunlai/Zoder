@@ -1,0 +1,386 @@
+use crate::local_http::{header_value, read_head, request_line, respond_body, respond_empty};
+use crate::workspace::{mime_for_path, preview_kind, resolve_within};
+use percent_encoding::percent_decode_str;
+use std::fs;
+use std::net::{TcpListener, TcpStream};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+const MAX_HTML_BYTES: u64 = 5 * 1024 * 1024;
+const MAX_ASSET_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_CONNECTIONS: usize = 16;
+const IO_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Clone)]
+struct HtmlEntry {
+    ticket: String,
+    origin: String,
+    root: PathBuf,
+    entry: PathBuf,
+}
+
+pub struct HtmlServer {
+    port: u16,
+    allowed: Arc<Mutex<Option<HtmlEntry>>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl HtmlServer {
+    fn start() -> std::io::Result<Self> {
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let port = listener.local_addr()?.port();
+        let allowed = Arc::new(Mutex::new(None));
+        let stop = Arc::new(AtomicBool::new(false));
+        let active = Arc::new(AtomicUsize::new(0));
+
+        let accept_allowed = Arc::clone(&allowed);
+        let accept_stop = Arc::clone(&stop);
+        let accept_active = Arc::clone(&active);
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                if accept_stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = stream else { continue };
+                if accept_active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                    accept_active.fetch_sub(1, Ordering::SeqCst);
+                    let _ = respond_empty(&mut stream, 503, "Service Unavailable");
+                    continue;
+                }
+                let allowed = Arc::clone(&accept_allowed);
+                let active = Arc::clone(&accept_active);
+                thread::spawn(move || {
+                    let _guard = ActiveGuard(active);
+                    let _ = handle_client(stream, &allowed);
+                });
+            }
+        });
+
+        Ok(Self {
+            port,
+            allowed,
+            stop,
+        })
+    }
+
+    fn prepare(&self, entry: PathBuf) -> std::io::Result<String> {
+        let root = entry
+            .parent()
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "路径无效"))?
+            .canonicalize()?;
+        let entry = entry.canonicalize()?;
+        let token = crate::goose::generate_token();
+        let ticket = token[..32].to_string();
+        let origin = format!("http://{ticket}.localhost:{}", self.port);
+        if let Ok(mut slot) = self.allowed.lock() {
+            *slot = Some(HtmlEntry {
+                ticket: ticket.clone(),
+                origin: origin.clone(),
+                root,
+                entry,
+            });
+        }
+        Ok(format!("{origin}/"))
+    }
+
+    fn clear(&self) {
+        if let Ok(mut slot) = self.allowed.lock() {
+            *slot = None;
+        }
+    }
+}
+
+impl Drop for HtmlServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+struct ActiveGuard(Arc<AtomicUsize>);
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[derive(Default)]
+pub struct HtmlState {
+    server: Mutex<Option<HtmlServer>>,
+}
+
+#[tauri::command]
+pub fn prepare_workspace_html(
+    state: tauri::State<'_, HtmlState>,
+    workspace: String,
+    relative: String,
+) -> Result<String, String> {
+    let entry =
+        resolve_html_path(Path::new(&workspace), &relative).map_err(|error| error.to_string())?;
+
+    let mut guard = state
+        .server
+        .lock()
+        .map_err(|_| "HTML 预览状态不可用".to_string())?;
+    if guard.is_none() {
+        *guard = Some(HtmlServer::start().map_err(|error| error.to_string())?);
+    }
+    guard
+        .as_ref()
+        .expect("html server was just initialized")
+        .prepare(entry)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn release_workspace_html(state: tauri::State<'_, HtmlState>) {
+    if let Ok(guard) = state.server.lock() {
+        if let Some(server) = guard.as_ref() {
+            server.clear();
+        }
+    }
+}
+
+fn resolve_html_path(root: &Path, relative: &str) -> std::io::Result<PathBuf> {
+    let path = resolve_within(root, relative)?;
+    if !path.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "目标不是文件",
+        ));
+    }
+    if preview_kind(&path) != "html" {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "该文件类型不是 HTML",
+        ));
+    }
+    let metadata = fs::metadata(&path)?;
+    if metadata.len() > MAX_HTML_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "HTML 文件超过 5 MB",
+        ));
+    }
+    Ok(path)
+}
+
+fn handle_client(
+    mut client: TcpStream,
+    allowed: &Arc<Mutex<Option<HtmlEntry>>>,
+) -> std::io::Result<()> {
+    client.set_read_timeout(Some(IO_TIMEOUT))?;
+    client.set_write_timeout(Some(IO_TIMEOUT))?;
+
+    let head = read_head(&mut client)?;
+    let Some((method, target)) = request_line(&head) else {
+        return respond_empty(&mut client, 400, "Bad Request");
+    };
+    if method != "GET" && method != "HEAD" {
+        return respond_empty(&mut client, 405, "Method Not Allowed");
+    }
+
+    let host_header = header_value(&head, "host").unwrap_or_default();
+    let host = host_header
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let Some(ticket) = host.strip_suffix(".localhost") else {
+        return respond_empty(&mut client, 403, "Forbidden");
+    };
+
+    let entry = allowed.lock().ok().and_then(|slot| slot.clone());
+    let Some(entry) = entry else {
+        return respond_empty(&mut client, 404, "Not Found");
+    };
+    if !crate::local_control::token_matches(&entry.ticket, ticket) {
+        return respond_empty(&mut client, 403, "Forbidden");
+    }
+
+    let path = target.split('?').next().unwrap_or(target);
+    let encoded = path.strip_prefix('/').unwrap_or(path);
+    let relative = match percent_decode_str(encoded).decode_utf8() {
+        Ok(value) => value.into_owned(),
+        Err(_) => return respond_empty(&mut client, 400, "Bad Request"),
+    };
+    let file = if relative.is_empty() {
+        entry.entry.clone()
+    } else {
+        if relative.starts_with('/') || relative.contains('\\') {
+            return respond_empty(&mut client, 403, "Forbidden");
+        }
+        if Path::new(&relative)
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+        {
+            return respond_empty(&mut client, 403, "Forbidden");
+        }
+        match resolve_within(&entry.root, &relative) {
+            Ok(path) => path,
+            Err(_) => return respond_empty(&mut client, 403, "Forbidden"),
+        }
+    };
+
+    let metadata = match fs::metadata(&file) {
+        Ok(metadata) if metadata.is_file() => metadata,
+        _ => return respond_empty(&mut client, 404, "Not Found"),
+    };
+    if metadata.len() > MAX_ASSET_BYTES {
+        return respond_empty(&mut client, 413, "Payload Too Large");
+    }
+    let bytes = match fs::read(&file) {
+        Ok(bytes) => bytes,
+        Err(_) => return respond_empty(&mut client, 404, "Not Found"),
+    };
+
+    let mime = mime_for_path(&file);
+    let mut headers = String::from(
+        "X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nPermissions-Policy: camera=(), microphone=(), geolocation=()\r\n",
+    );
+    if mime == "text/html" {
+        let origin = &entry.origin;
+        headers.push_str(&format!(
+            "Content-Security-Policy: default-src {origin} data: blob:; script-src {origin} 'unsafe-inline' data: blob:; style-src {origin} 'unsafe-inline'; img-src {origin} data: blob:; font-src {origin} data:; media-src {origin} data: blob:; connect-src {origin}; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'\r\n"
+        ));
+    }
+
+    respond_body(
+        &mut client,
+        200,
+        "OK",
+        mime,
+        &headers,
+        bytes.len(),
+        &bytes,
+        method == "HEAD",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::path::PathBuf;
+
+    fn temp_workspace() -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "zoder-html-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn get(port: u16, host: &str, path: &str) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(stream, "GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    }
+
+    fn parts_of(url: &str) -> (String, u16) {
+        let rest = url.strip_prefix("http://").expect("html url");
+        let (authority, _) = rest.split_once('/').expect("html url");
+        let (ticket, port) = authority.split_once(".localhost:").expect("html url");
+        (ticket.to_string(), port.parse().unwrap())
+    }
+
+    #[test]
+    fn resolves_only_html_files() {
+        let root = temp_workspace();
+        fs::write(root.join("index.html"), "<html/>").unwrap();
+        fs::write(root.join("page.htm"), "<html/>").unwrap();
+        fs::write(root.join("note.txt"), "text").unwrap();
+        fs::create_dir_all(root.join("folder.html")).unwrap();
+
+        assert!(resolve_html_path(&root, "index.html").is_ok());
+        assert!(resolve_html_path(&root, "page.htm").is_ok());
+        assert!(resolve_html_path(&root, "note.txt").is_err());
+        assert!(resolve_html_path(&root, "folder.html").is_err());
+        assert!(resolve_html_path(&root, "../outside.html").is_err());
+        assert!(resolve_html_path(&root, "missing.html").is_err());
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn serves_the_entry_and_relative_assets() {
+        let root = temp_workspace();
+        fs::write(
+            root.join("index.html"),
+            "<html><link rel=\"stylesheet\" href=\"style.css\"><script src=\"/assets/app.js\"></script></html>",
+        )
+        .unwrap();
+        fs::write(root.join("style.css"), "body { color: red }").unwrap();
+        fs::create_dir_all(root.join("assets")).unwrap();
+        fs::write(root.join("assets/app.js"), "console.log('ok')").unwrap();
+
+        let server = HtmlServer::start().unwrap();
+        let url = server.prepare(root.join("index.html")).unwrap();
+        let (ticket, port) = parts_of(&url);
+        assert_eq!(ticket.len(), 32);
+        let host = format!("{ticket}.localhost");
+
+        let page = get(port, &host, "/");
+        assert!(page.starts_with("HTTP/1.1 200 OK"));
+        assert!(page.contains("<html><link"));
+        assert!(page.contains("Content-Security-Policy:"));
+        assert!(page.contains(&format!("connect-src http://{host}:{port}")));
+
+        let css = get(port, &host, "/style.css");
+        assert!(css.starts_with("HTTP/1.1 200 OK"));
+        assert!(css.contains("Content-Type: text/css"));
+        assert!(css.ends_with("body { color: red }"));
+
+        let js = get(port, &host, "/assets/app.js");
+        assert!(js.starts_with("HTTP/1.1 200 OK"));
+        assert!(js.contains("Content-Type: text/javascript"));
+        assert!(js.ends_with("console.log('ok')"));
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rejects_traversal_and_unknown_tickets() {
+        let root = temp_workspace();
+        fs::write(root.join("index.html"), "<html/>").unwrap();
+        fs::write(root.join("secret.txt"), "secret").unwrap();
+
+        let server = HtmlServer::start().unwrap();
+        let url = server.prepare(root.join("index.html")).unwrap();
+        let (ticket, port) = parts_of(&url);
+        assert_eq!(ticket.len(), 32);
+        let host = format!("{ticket}.localhost");
+
+        assert!(get(port, "nope.localhost", "/").starts_with("HTTP/1.1 403 Forbidden"));
+        assert!(get(port, "127.0.0.1", "/").starts_with("HTTP/1.1 403 Forbidden"));
+        assert!(get(port, &host, "/../secret.txt").starts_with("HTTP/1.1 403 Forbidden"));
+        assert!(get(port, &host, "/%2e%2e/secret.txt").starts_with("HTTP/1.1 403 Forbidden"));
+        assert!(get(port, &host, "/..%5csecret.txt").starts_with("HTTP/1.1 403 Forbidden"));
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rejects_html_files_above_the_size_limit() {
+        let root = temp_workspace();
+        let file = root.join("huge.html");
+        fs::write(&file, vec![b'x'; MAX_HTML_BYTES as usize + 1]).unwrap();
+
+        assert!(resolve_html_path(&root, "huge.html").is_err());
+
+        fs::remove_dir_all(root).ok();
+    }
+}

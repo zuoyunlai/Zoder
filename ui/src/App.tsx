@@ -55,6 +55,14 @@ import { usePlatformCapabilities } from "./platform/policy";
 import { startDictation, type DictationRecorder } from "./dictation";
 import { listenForOAuthUrls } from "./oauthEvents";
 import { closePreview, openPreview } from "./preview";
+import {
+  isMediaKind,
+  loadPreviewForFile,
+  releaseWorkspaceHtml,
+  releaseWorkspaceMedia,
+  type FileMeta,
+} from "./filePreview/registry";
+import { preloadNeighborPreviews } from "./filePreview/neighbors";
 import { indexWorkspaceSymbols, searchWorkspaceSymbols, updateWorkspaceFile } from "./symbols";
 import { attentionKindsBySession, attentionTitleKey } from "./state/attention";
 import {
@@ -342,7 +350,11 @@ export default function App() {
   );
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [fileImage, setFileImage] = useState<string | null>(null);
+  const [fileUrl, setFileUrl] = useState<string | null>(null);
+  const [fileMeta, setFileMeta] = useState<FileMeta | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
+  const mediaActiveRef = useRef(false);
+  const htmlActiveRef = useRef(false);
   const [renameTarget, setRenameTarget] = useState<SessionInfo | null>(null);
   const [workspaceRenameTarget, setWorkspaceRenameTarget] =
     useState<Project | null>(null);
@@ -953,54 +965,76 @@ export default function App() {
     if (!selectedFile || !isTauri()) {
       setFileContent(null);
       setFileImage(null);
+      setFileUrl(null);
+      setFileMeta(null);
       setFileError(null);
+      if (mediaActiveRef.current) {
+        mediaActiveRef.current = false;
+        void releaseWorkspaceMedia().catch(() => {});
+      }
+      if (htmlActiveRef.current) {
+        htmlActiveRef.current = false;
+        void releaseWorkspaceHtml().catch(() => {});
+      }
       return;
     }
     let cancelled = false;
     setFileContent(null);
     setFileImage(null);
+    setFileUrl(null);
+    setFileMeta(null);
     setFileError(null);
 
-    if (/\.(png|jpe?g|gif|webp|bmp|svg|ico)$/i.test(selectedFile)) {
-      void invoke<string>("read_workspace_image", {
-        workspace,
-        relative: selectedFile,
-      })
-        .then((image) => {
-          if (!cancelled) setFileImage(image);
-        })
-        .catch((readError) => {
-          if (!cancelled) {
-            setFileError(
-              readError instanceof Error
-                ? readError.message
-                : String(readError),
-            );
-          }
-        });
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    void invoke<string>("read_workspace_file", {
-      workspace,
-      relative: selectedFile,
-    })
-      .then((text) => {
-        if (!cancelled) setFileContent(text);
+    void loadPreviewForFile(workspace, selectedFile)
+      .then(({ meta, payload }) => {
+        if (cancelled) return;
+        setFileMeta(meta);
+        setFileContent(payload.content ?? null);
+        setFileImage(payload.image ?? null);
+        setFileUrl(payload.url ?? null);
+        if (isMediaKind(meta.kind)) {
+          mediaActiveRef.current = true;
+        } else if (mediaActiveRef.current) {
+          mediaActiveRef.current = false;
+          void releaseWorkspaceMedia().catch(() => {});
+        }
+        if (meta.kind === "html") {
+          htmlActiveRef.current = true;
+        } else if (htmlActiveRef.current) {
+          htmlActiveRef.current = false;
+          void releaseWorkspaceHtml().catch(() => {});
+        }
       })
       .catch((readError) => {
         if (!cancelled) {
           setFileError(
             readError instanceof Error ? readError.message : String(readError),
           );
+          if (mediaActiveRef.current) {
+            mediaActiveRef.current = false;
+            void releaseWorkspaceMedia().catch(() => {});
+          }
+          if (htmlActiveRef.current) {
+            htmlActiveRef.current = false;
+            void releaseWorkspaceHtml().catch(() => {});
+          }
         }
       });
+
     return () => {
       cancelled = true;
     };
   }, [selectedFile, workspace]);
+
+  useEffect(() => {
+    if (!selectedFile || !isTauri()) return;
+    const controller = new AbortController();
+    void preloadNeighborPreviews(workspace, selectedFile, listDir, {
+      radius: 1,
+      signal: controller.signal,
+    });
+    return () => controller.abort();
+  }, [selectedFile, workspace, listDir]);
 
   function updateProjects(next: Project[]) {
     setProjects(next);
@@ -1299,6 +1333,8 @@ export default function App() {
       selectedFile={selectedFile}
       fileContent={fileContent}
       fileImage={fileImage}
+      fileUrl={fileUrl}
+      fileMeta={fileMeta}
       fileError={fileError}
       initialLine={fileLine}
       onOpenFile={(path) => {

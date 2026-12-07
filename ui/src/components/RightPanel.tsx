@@ -10,6 +10,7 @@ import type { DirEntry } from "../workspace";
 import { searchWorkspaceSymbols, type WorkspaceSymbol } from "../symbols";
 import { FileOutline } from "./FileOutline";
 import { FilePreview, type FileSelection } from "./FilePreview";
+import type { FileMeta } from "../filePreview/registry";
 import { useFeature } from "../features";
 import { SymbolSearchList } from "./SymbolSearchList";
 import { WorkspaceTree } from "./WorkspaceTree";
@@ -19,6 +20,8 @@ export interface RightPanelProps {  workspace: string;
   selectedFile: string | null;
   fileContent: string | null;
   fileImage?: string | null;
+  fileUrl?: string | null;
+  fileMeta?: FileMeta | null;
   fileError: string | null;
   initialLine?: number | null;
   onOpenFile: (path: string) => void;
@@ -45,6 +48,8 @@ export function RightPanel({
   selectedFile,
   fileContent,
   fileImage,
+  fileUrl,
+  fileMeta,
   fileError,
   initialLine,
   onOpenFile,
@@ -394,9 +399,12 @@ export function RightPanel({
               </button>
             ) : null}
           </div>
-        ) : fileContent !== null || fileImage ? (
+        ) : fileContent !== null || fileImage || fileUrl || fileMeta ? (
           <>
-            {!fileImage ? (
+            {!fileImage &&
+            (!fileMeta ||
+              fileMeta.kind === "text" ||
+              fileMeta.kind === "markdown") ? (
               <FileOutline
                 workspace={workspace}
                 path={selectedFile}
@@ -407,6 +415,9 @@ export function RightPanel({
               path={selectedFile}
               content={fileContent ?? ""}
               image={fileImage}
+              url={fileUrl}
+              meta={fileMeta}
+              markdownPreview={fileMeta?.kind === "markdown"}
               workspace={workspace}
               initialLine={
                 initialLine ??

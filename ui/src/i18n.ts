@@ -908,6 +908,10 @@ const EN: Record<string, string> = {
   "Agent 循环": "Agent loop",
   "输入与安全": "Input and safety",
   "暂不支持": "Not supported yet",
+  "暂不支持预览此文件类型。": "This file type cannot be previewed yet.",
+  "正在准备预览…": "Preparing preview…",
+  "无法显示该图片，当前 WebView 可能不支持该格式。":
+    "This image cannot be displayed; the WebView may not support its format.",
   "实时语音": "Live voice",
   "语音输入提供商": "Voice input provider",
   "已禁用": "Disabled",

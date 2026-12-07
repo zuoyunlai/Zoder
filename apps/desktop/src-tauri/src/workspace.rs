@@ -51,6 +51,16 @@ pub struct ContentMatch {
     pub text: String,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileMeta {
+    pub path: String,
+    pub mime: String,
+    pub kind: String,
+    pub size: u64,
+    pub mtime_ms: u64,
+}
+
 pub fn resolve_within(root: &Path, relative: &str) -> io::Result<PathBuf> {
     let root = root.canonicalize()?;
     if !root.is_dir() {
@@ -200,20 +210,119 @@ pub fn read_text_file(root: &Path, relative: &str) -> io::Result<String> {
     })
 }
 
-fn image_mime(path: &Path) -> Option<&'static str> {
-    match path.extension()?.to_string_lossy().to_lowercase().as_str() {
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "gif" => Some("image/gif"),
-        "webp" => Some("image/webp"),
-        "bmp" => Some("image/bmp"),
-        "svg" => Some("image/svg+xml"),
-        "ico" => Some("image/x-icon"),
-        _ => None,
+fn file_extension(path: &Path) -> Option<String> {
+    Some(path.extension()?.to_string_lossy().to_lowercase())
+}
+
+pub(crate) fn preview_kind(path: &Path) -> &'static str {
+    let extension = file_extension(path);
+    let extension = extension.as_deref();
+    match extension {
+        Some("png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" | "avif") => "image",
+        Some("md" | "markdown") => "markdown",
+        Some("html" | "htm") => "html",
+        Some("pdf") => "pdf",
+        Some("mp3" | "wav" | "ogg" | "flac" | "m4a") => "audio",
+        Some("mp4" | "webm" | "mov" | "mkv" | "avi") => "video",
+        Some(
+            "zip" | "7z" | "rar" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "exe" | "dll" | "so"
+            | "dylib" | "bin" | "class" | "jar" | "war" | "woff" | "woff2" | "ttf" | "otf" | "eot"
+            | "heic" | "heif" | "tiff" | "tif" | "docx" | "xlsx" | "pptx",
+        ) => "binary",
+        _ => "text",
     }
 }
 
+pub(crate) fn mime_for_path(path: &Path) -> &'static str {
+    match file_extension(path).as_deref() {
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("bmp") => "image/bmp",
+        Some("svg") => "image/svg+xml",
+        Some("ico") => "image/x-icon",
+        Some("avif") => "image/avif",
+        Some("md" | "markdown") => "text/markdown",
+        Some("json" | "jsonc") => "application/json",
+        Some("yaml" | "yml") => "text/yaml",
+        Some("toml") => "application/toml",
+        Some("xml") => "application/xml",
+        Some("html" | "htm") => "text/html",
+        Some("css") => "text/css",
+        Some("js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx") => "text/javascript",
+        Some("wasm") => "application/wasm",
+        Some("woff") => "font/woff",
+        Some("woff2") => "font/woff2",
+        Some("ttf") => "font/ttf",
+        Some("otf") => "font/otf",
+        Some("eot") => "application/vnd.ms-fontobject",
+        Some("csv") => "text/csv",
+        Some("pdf") => "application/pdf",
+        Some("zip") => "application/zip",
+        Some("7z") => "application/x-7z-compressed",
+        Some("rar") => "application/vnd.rar",
+        Some("tar") => "application/x-tar",
+        Some("gz" | "tgz") => "application/gzip",
+        Some("bz2") => "application/x-bzip2",
+        Some("xz") => "application/x-xz",
+        Some("mp3") => "audio/mpeg",
+        Some("wav") => "audio/wav",
+        Some("ogg") => "audio/ogg",
+        Some("flac") => "audio/flac",
+        Some("m4a") => "audio/mp4",
+        Some("mp4") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("mov") => "video/quicktime",
+        Some("mkv") => "video/x-matroska",
+        Some("avi") => "video/x-msvideo",
+        _ => match preview_kind(path) {
+            "text" | "markdown" => "text/plain",
+            _ => "application/octet-stream",
+        },
+    }
+}
+
+fn image_mime(path: &Path) -> Option<&'static str> {
+    (preview_kind(path) == "image").then(|| mime_for_path(path))
+}
+
+fn mtime_ms(metadata: &std::fs::Metadata) -> u64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn read_file_meta(root: &Path, relative: &str) -> io::Result<FileMeta> {
+    let path = resolve_within(root, relative)?;
+    let metadata = std::fs::metadata(&path)?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "目标不是文件"));
+    }
+
+    Ok(FileMeta {
+        path: relative.to_string(),
+        mime: mime_for_path(&path).to_string(),
+        kind: preview_kind(&path).to_string(),
+        size: metadata.len(),
+        mtime_ms: mtime_ms(&metadata),
+    })
+}
+
+#[cfg(test)]
 fn read_image_data(root: &Path, relative: &str) -> io::Result<String> {
+    read_image_data_with_options(root, relative, None, None)
+}
+
+fn read_image_data_with_options(
+    root: &Path,
+    relative: &str,
+    max_dimension: Option<u32>,
+    cache: Option<&crate::image_cache::ImageCacheState>,
+) -> io::Result<String> {
     let path = resolve_within(root, relative)?;
     let metadata = std::fs::metadata(&path)?;
     if !metadata.is_file() {
@@ -227,8 +336,38 @@ fn read_image_data(root: &Path, relative: &str) -> io::Result<String> {
             "图片超过 20 MB",
         ));
     }
+
+    let max_dimension = max_dimension.unwrap_or(0);
+    let cache_key = (max_dimension > 0).then(|| {
+        format!(
+            "{}|{}|{}|{}",
+            path.display(),
+            metadata.len(),
+            mtime_ms(&metadata),
+            max_dimension
+        )
+    });
+    if let (Some(key), Some(cache)) = (cache_key.as_ref(), cache) {
+        if let Ok(mut guard) = cache.0.lock() {
+            if let Some(cached) = guard.get(key) {
+                return Ok(cached);
+            }
+        }
+    }
+
     let bytes = std::fs::read(&path)?;
-    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+    let data_url = if max_dimension > 0 {
+        crate::image_preview::preview_data_url(&bytes, mime, max_dimension)
+    } else {
+        format!("data:{mime};base64,{}", STANDARD.encode(bytes))
+    };
+
+    if let (Some(key), Some(cache)) = (cache_key, cache) {
+        if let Ok(mut guard) = cache.0.lock() {
+            guard.insert(key, data_url.clone());
+        }
+    }
+    Ok(data_url)
 }
 
 fn resolve_for_write(root: &Path, relative: &str) -> io::Result<PathBuf> {
@@ -593,8 +732,24 @@ pub fn read_workspace_file(workspace: String, relative: String) -> Result<String
 }
 
 #[tauri::command]
-pub fn read_workspace_image(workspace: String, relative: String) -> Result<String, String> {
-    read_image_data(Path::new(&workspace), &relative).map_err(|error| error.to_string())
+pub fn read_workspace_image(
+    workspace: String,
+    relative: String,
+    max_dimension: Option<u32>,
+    cache: tauri::State<'_, crate::image_cache::ImageCacheState>,
+) -> Result<String, String> {
+    read_image_data_with_options(
+        Path::new(&workspace),
+        &relative,
+        max_dimension,
+        Some(&cache),
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn read_workspace_file_meta(workspace: String, relative: String) -> Result<FileMeta, String> {
+    read_file_meta(Path::new(&workspace), &relative).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -1001,6 +1156,62 @@ mod tests {
             .starts_with("data:image/svg+xml;base64,"));
         assert!(read_image_data(&root, "README.md").is_err());
         assert!(read_image_data(&root, "../outside.png").is_err());
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn classifies_preview_kinds() {
+        assert_eq!(preview_kind(Path::new("a.png")), "image");
+        assert_eq!(preview_kind(Path::new("a.avif")), "image");
+        assert_eq!(preview_kind(Path::new("a.md")), "markdown");
+        assert_eq!(preview_kind(Path::new("a.html")), "html");
+        assert_eq!(preview_kind(Path::new("a.rs")), "text");
+        assert_eq!(preview_kind(Path::new("Dockerfile")), "text");
+        assert_eq!(preview_kind(Path::new("a.pdf")), "pdf");
+        assert_eq!(preview_kind(Path::new("a.mp3")), "audio");
+        assert_eq!(preview_kind(Path::new("a.mp4")), "video");
+        assert_eq!(preview_kind(Path::new("a.zip")), "binary");
+    }
+
+    #[test]
+    fn reports_preview_metadata() {
+        let root = temp_workspace();
+        fs::write(root.join("notes.md"), "hello").unwrap();
+
+        let meta = read_file_meta(&root, "notes.md").unwrap();
+        assert_eq!(meta.mime, "text/markdown");
+        assert_eq!(meta.kind, "markdown");
+        assert_eq!(meta.size, 5);
+        assert!(meta.mtime_ms > 0);
+        assert!(read_file_meta(&root, "missing.md").is_err());
+        assert!(read_file_meta(&root, "../outside.md").is_err());
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn caches_resized_images() {
+        let root = temp_workspace();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(100, 50, image::Rgba([1, 2, 3, 255]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        fs::write(root.join("wide.png"), png.into_inner()).unwrap();
+
+        let cache = crate::image_cache::ImageCacheState::default();
+        let first =
+            read_image_data_with_options(&root, "wide.png", Some(40), Some(&cache)).unwrap();
+        let second =
+            read_image_data_with_options(&root, "wide.png", Some(40), Some(&cache)).unwrap();
+
+        assert_eq!(first, second);
+        assert!(first.starts_with("data:image/png;base64,"));
+        let bytes = {
+            let guard = cache.0.lock().unwrap();
+            guard.bytes()
+        };
+        assert!(bytes > 0);
 
         fs::remove_dir_all(root).ok();
     }

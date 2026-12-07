@@ -9,9 +9,14 @@ mod engine_settings;
 mod fsutil;
 mod goose;
 mod hooks_info;
+mod html_preview;
+mod image_cache;
+mod image_preview;
 mod local_control;
+mod local_http;
 mod logging;
 mod log_viewer;
+mod media;
 mod notify;
 mod pairing;
 mod platform;
@@ -207,6 +212,9 @@ fn main() {
         .manage(local_control::LocalControlState::default())
         .manage(workspace_watch::WatchState::default())
         .manage(symbol_index::SymbolIndexState::default())
+        .manage(media::MediaState::default())
+        .manage(image_cache::ImageCacheState::default())
+        .manage(html_preview::HtmlState::default())
         .setup(|app| {
             if let Err(message) = initialize_backend(app) {
                 platform::show_error_dialog("Zoder 启动失败", &message);
@@ -258,6 +266,11 @@ fn main() {
             workspace::search_workspace_files,
             workspace::read_workspace_file,
             workspace::read_workspace_image,
+            workspace::read_workspace_file_meta,
+            media::prepare_workspace_media,
+            media::release_workspace_media,
+            html_preview::prepare_workspace_html,
+            html_preview::release_workspace_html,
             workspace::write_workspace_file,
             workspace::create_workspace_entry,
             workspace::rename_workspace_entry,

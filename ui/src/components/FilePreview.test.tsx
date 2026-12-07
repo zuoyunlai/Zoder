@@ -59,6 +59,142 @@ describe("FilePreview", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("explains when the image cannot be decoded", () => {
+    render(
+      <FilePreview
+        path="shot.heic"
+        content=""
+        image="data:image/heic;base64,AAAA"
+        workspace="G:/proj"
+        onClose={() => {}}
+      />,
+    );
+
+    fireEvent.error(screen.getByRole("img", { name: "shot.heic" }));
+
+    expect(screen.getByText(/无法显示/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "用系统默认程序打开" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows file info when no preview can render the file", () => {
+    render(
+      <FilePreview
+        path="doc.pdf"
+        content=""
+        meta={{
+          path: "doc.pdf",
+          mime: "application/pdf",
+          kind: "binary",
+          size: 2048,
+          mtimeMs: 1,
+        }}
+        workspace="G:/proj"
+        onClose={() => {}}
+      />,
+    );
+
+    expect(screen.getByText(/暂不支持预览/)).toBeInTheDocument();
+    expect(screen.getByText(/2\.0 KB/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "用系统默认程序打开" }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders html in a sandboxed frame", () => {
+    const { container } = render(
+      <FilePreview
+        path="app.html"
+        content=""
+        url="http://127.0.0.1:9999/ticket/"
+        meta={{
+          path: "app.html",
+          mime: "text/html",
+          kind: "html",
+          size: 2048,
+          mtimeMs: 1,
+        }}
+        workspace="G:/proj"
+        onClose={() => {}}
+      />,
+    );
+
+    const frame = container.querySelector("iframe");
+    expect(frame).toHaveAttribute("src", "http://127.0.0.1:9999/ticket/");
+    expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+  });
+
+  it("renders a PDF with the system viewer", () => {
+    const { container } = render(
+      <FilePreview
+        path="doc.pdf"
+        content=""
+        url="http://asset.localhost/doc.pdf"
+        meta={{
+          path: "doc.pdf",
+          mime: "application/pdf",
+          kind: "pdf",
+          size: 2048,
+          mtimeMs: 1,
+        }}
+        workspace="G:/proj"
+        onClose={() => {}}
+      />,
+    );
+
+    expect(container.querySelector("iframe")).toHaveAttribute(
+      "src",
+      "http://asset.localhost/doc.pdf",
+    );
+  });
+
+  it("renders audio with controls", () => {
+    const { container } = render(
+      <FilePreview
+        path="song.mp3"
+        content=""
+        url="http://asset.localhost/song.mp3"
+        meta={{
+          path: "song.mp3",
+          mime: "audio/mpeg",
+          kind: "audio",
+          size: 4096,
+          mtimeMs: 1,
+        }}
+        workspace="G:/proj"
+        onClose={() => {}}
+      />,
+    );
+
+    const audio = container.querySelector("audio");
+    expect(audio).toHaveAttribute("src", "http://asset.localhost/song.mp3");
+    expect(audio).toHaveAttribute("controls");
+  });
+
+  it("renders video with controls", () => {
+    const { container } = render(
+      <FilePreview
+        path="clip.mp4"
+        content=""
+        url="http://asset.localhost/clip.mp4"
+        meta={{
+          path: "clip.mp4",
+          mime: "video/mp4",
+          kind: "video",
+          size: 8192,
+          mtimeMs: 1,
+        }}
+        workspace="G:/proj"
+        onClose={() => {}}
+      />,
+    );
+
+    const video = container.querySelector("video");
+    expect(video).toHaveAttribute("src", "http://asset.localhost/clip.mp4");
+    expect(video).toHaveAttribute("controls");
+  });
+
   it("copies the whole file content", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -167,6 +303,7 @@ describe("FilePreview", () => {
       <FilePreview
         path="README.md"
         content={"# 标题\n\n**加粗**"}
+        markdownPreview
         onClose={() => {}}
         onSave={vi.fn()}
       />,
@@ -184,6 +321,16 @@ describe("FilePreview", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "原文" }));
     expect(screen.getByText(/# 标题/)).toBeInTheDocument();
+  });
+
+  it("does not infer a markdown preview from the file name", () => {
+    render(
+      <FilePreview path="README.md" content="# 标题" onClose={() => {}} />,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: "预览" }),
+    ).not.toBeInTheDocument();
   });
 
   it("offers no markdown preview for plain files", () => {
