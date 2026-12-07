@@ -1,0 +1,3733 @@
+diff --git a/crates/goose-cli/src/session/builder.rs b/crates/goose-cli/src/session/builder.rs
+index 665e35a..3f4ae9c 100644
+--- a/crates/goose-cli/src/session/builder.rs
++++ b/crates/goose-cli/src/session/builder.rs
+@@ -13,6 +13,7 @@ use goose::model_config::model_config_from_user_config;
+ use goose::recipe::{Recipe, Response};
+ use goose::session::session_manager::SessionType;
+ use goose::session::{EnabledExtensionsState, SessionManager};
++use goose::workspace_trust::TrustSnapshot;
+ use rustyline::EditMode;
+ use std::collections::{HashMap, HashSet};
+ use std::process;
+@@ -590,10 +591,17 @@ async fn collect_extension_configs(
+         .collect();
+     if !session_config.no_profile && !session_config.resume && recipe_extensions.is_none() {
+         let project_root = std::env::current_dir().ok();
++        let snapshot = project_root
++            .as_deref()
++            .map(TrustSnapshot::for_dir)
++            .unwrap_or_else(TrustSnapshot::unrestricted);
+         all.extend(
+-            goose::plugins::mcp_servers::enabled_plugin_mcp_servers(project_root.as_deref())
+-                .into_iter()
+-                .map(|config| (config.name(), config)),
++            goose::plugins::mcp_servers::enabled_plugin_mcp_servers_with_snapshot(
++                project_root.as_deref(),
++                &snapshot,
++            )
++            .into_iter()
++            .map(|config| (config.name(), config)),
+         );
+     }
+ 
+diff --git a/crates/goose/src/acp/response_builder.rs b/crates/goose/src/acp/response_builder.rs
+index 806433e..6d6548d 100644
+--- a/crates/goose/src/acp/response_builder.rs
++++ b/crates/goose/src/acp/response_builder.rs
+@@ -523,25 +523,30 @@ fn slash_command_to_available_command(entry: SlashCommandEntry) -> AvailableComm
+ 
+ pub(super) fn available_commands_for_working_dir(
+     working_dir: &std::path::Path,
++    snapshot: &crate::workspace_trust::TrustSnapshot,
+ ) -> Vec<AvailableCommand> {
+-    available_commands_for_optional_working_dir(Some(working_dir))
++    available_commands_for_optional_working_dir(Some(working_dir), snapshot)
+ }
+ 
+ pub(super) fn available_commands_for_optional_working_dir(
+     working_dir: Option<&std::path::Path>,
++    snapshot: &crate::workspace_trust::TrustSnapshot,
+ ) -> Vec<AvailableCommand> {
+     if !crate::agents::execute_commands::slash_commands_enabled() {
+         return Vec::new();
+     }
+ 
+-    crate::slash_commands::slash_command::list_acp_commands(working_dir)
++    crate::slash_commands::slash_command::list_acp_commands(working_dir, snapshot)
+         .into_iter()
+         .map(slash_command_to_available_command)
+         .collect()
+ }
+ 
+-fn available_commands_update(working_dir: &std::path::Path) -> AvailableCommandsUpdate {
+-    AvailableCommandsUpdate::new(available_commands_for_working_dir(working_dir))
++fn available_commands_update(
++    working_dir: &std::path::Path,
++    snapshot: &crate::workspace_trust::TrustSnapshot,
++) -> AvailableCommandsUpdate {
++    AvailableCommandsUpdate::new(available_commands_for_working_dir(working_dir, snapshot))
+ }
+ 
+ pub(super) fn send_session_setup_notifications(
+@@ -562,7 +567,10 @@ pub(super) fn send_session_setup_notifications(
+     ))?;
+     cx.send_notification(SessionNotification::new(
+         session_id,
+-        SessionUpdate::AvailableCommandsUpdate(available_commands_update(&session.working_dir)),
++        SessionUpdate::AvailableCommandsUpdate(available_commands_update(
++            &session.working_dir,
++            &session.trust_snapshot(),
++        )),
+     ))
+ }
+ 
+diff --git a/crates/goose/src/acp/server.rs b/crates/goose/src/acp/server.rs
+index ae8e122..7d979b7 100644
+--- a/crates/goose/src/acp/server.rs
++++ b/crates/goose/src/acp/server.rs
+@@ -43,6 +43,7 @@ use crate::session::{
+ };
+ use crate::source_roots::SourceRoot;
+ use crate::utils::sanitize_unicode_tags;
++use crate::workspace_trust::TrustSnapshot;
+ use agent_client_protocol::schema::v1::{
+     AgentCapabilities, Annotations, AuthMethod, AuthMethodAgent, AuthenticateRequest,
+     AuthenticateResponse, CancelNotification, CloseSessionRequest, CloseSessionResponse,
+@@ -635,6 +636,7 @@ fn initial_session_extensions(
+     config: &Config,
+     builtin_selection: &AcpBuiltinSelection,
+     project_root: &Path,
++    snapshot: &TrustSnapshot,
+     mcp_servers: Vec<McpServer>,
+     goose_extensions: Option<Vec<GooseExtension>>,
+     recipe_extensions: Option<&[ExtensionConfig]>,
+@@ -659,8 +661,10 @@ fn initial_session_extensions(
+         for extension in get_enabled_extensions_with_config(config) {
+             push_or_replace_extension(&mut extensions, extension);
+         }
+-        for extension in crate::plugins::mcp_servers::enabled_plugin_mcp_servers(Some(project_root))
+-        {
++        for extension in crate::plugins::mcp_servers::enabled_plugin_mcp_servers_with_snapshot(
++            Some(project_root),
++            snapshot,
++        ) {
+             push_or_replace_extension(&mut extensions, extension);
+         }
+         add_mcp_servers(&mut extensions, mcp_servers)?;
+@@ -1228,6 +1232,7 @@ impl AcpConnection {
+             config,
+             &self.builtin_selection,
+             &session.working_dir,
++            &session.trust_snapshot(),
+             mcp_servers,
+             goose_extensions,
+             recipe_extensions,
+@@ -2783,6 +2788,13 @@ mod tests {
+     use tempfile::NamedTempFile;
+     use test_case::test_case;
+ 
++    fn unrestricted_trust() -> TrustSnapshot {
++        TrustSnapshot {
++            trusted: true,
++            root: None,
++        }
++    }
++
+     #[test]
+     fn prompt_message_id_is_assigned_and_reported_in_meta() {
+         let (message, message_id) = assign_prompt_message_id(Message::user().with_text("hi"));
+@@ -2942,6 +2954,7 @@ extensions:
+             &config,
+             &AcpBuiltinSelection::default(),
+             project_root.path(),
++            &unrestricted_trust(),
+             vec![McpServer::Http(McpServerHttp::new(
+                 "zed-mcp",
+                 "http://localhost/mcp",
+@@ -2975,6 +2988,7 @@ extensions:
+             &config,
+             &AcpBuiltinSelection::from_requested(Vec::new()),
+             project_root.path(),
++            &unrestricted_trust(),
+             vec![McpServer::Http(McpServerHttp::new(
+                 "zed-mcp",
+                 "http://localhost/mcp",
+@@ -3023,6 +3037,7 @@ extensions:
+                 &config,
+                 &selection,
+                 project_root.path(),
++                &unrestricted_trust(),
+                 vec![],
+                 Some(vec![requested_builtin("memory")]),
+                 None,
+@@ -3043,6 +3058,7 @@ extensions:
+             &config,
+             &default_builtin("developer"),
+             project_root.path(),
++            &unrestricted_trust(),
+             vec![],
+             Some(vec![]),
+             None,
+@@ -3073,6 +3089,7 @@ extensions:
+             &config,
+             &default_builtin("developer"),
+             project_root.path(),
++            &unrestricted_trust(),
+             vec![McpServer::Http(McpServerHttp::new(
+                 "zed-mcp",
+                 "http://localhost/mcp",
+@@ -3096,6 +3113,7 @@ extensions:
+             &config,
+             &default_builtin("developer"),
+             project_root.path(),
++            &unrestricted_trust(),
+             vec![],
+             Some(vec![]),
+             Some(&recipe_extensions),
+diff --git a/crates/goose/src/acp/server/agent_mentions.rs b/crates/goose/src/acp/server/agent_mentions.rs
+index 0fa7862..0c917bf 100644
+--- a/crates/goose/src/acp/server/agent_mentions.rs
++++ b/crates/goose/src/acp/server/agent_mentions.rs
+@@ -77,8 +77,14 @@ impl AcpConnection {
+                 .data("Either cwd or sessionId is required"));
+         };
+ 
++        let snapshot = session
++            .as_ref()
++            .map(|session| session.trust_snapshot())
++            .unwrap_or_else(|| crate::workspace_trust::TrustSnapshot::for_dir(&cwd));
+         let filesystem_sources =
+-            crate::agents::platform_extensions::summon::discover_filesystem_sources(&cwd);
++            crate::agents::platform_extensions::summon::discover_filesystem_sources_with_snapshot(
++                &cwd, &snapshot,
++            );
+         let mut sources = Vec::new();
+         let mut seen = HashSet::new();
+ 
+diff --git a/crates/goose/src/acp/server/fork_session.rs b/crates/goose/src/acp/server/fork_session.rs
+index 42ab8ca..074f1c6 100644
+--- a/crates/goose/src/acp/server/fork_session.rs
++++ b/crates/goose/src/acp/server/fork_session.rs
+@@ -53,6 +53,13 @@ impl AcpConnection {
+         let new_session_id = new_session.id.clone();
+ 
+         let finish = async {
++            self.services
++                .session_manager
++                .update(&new_session_id)
++                .workspace_trust(crate::workspace_trust::TrustSnapshot::for_dir(&cwd))
++                .apply()
++                .await?;
++
+             if let Some(message_id) = keep_through {
+                 self.services
+                     .session_manager
+diff --git a/crates/goose/src/acp/server/slash_commands.rs b/crates/goose/src/acp/server/slash_commands.rs
+index 4497a8d..d0a1155 100644
+--- a/crates/goose/src/acp/server/slash_commands.rs
++++ b/crates/goose/src/acp/server/slash_commands.rs
+@@ -1,4 +1,5 @@
+ use super::*;
++use crate::workspace_trust::TrustSnapshot;
+ use std::path::PathBuf;
+ 
+ impl AcpConnection {
+@@ -6,14 +7,7 @@ impl AcpConnection {
+         &self,
+         req: ListSlashCommandsRequest,
+     ) -> Result<ListSlashCommandsResponse, agent_client_protocol::Error> {
+-        let cwd = if let Some(cwd) = req
+-            .cwd
+-            .as_deref()
+-            .map(str::trim)
+-            .filter(|path| !path.is_empty())
+-        {
+-            Some(PathBuf::from(cwd))
+-        } else if let Some(session_id) = req
++        let session = if let Some(session_id) = req
+             .session_id
+             .as_deref()
+             .map(str::trim)
+@@ -29,17 +23,36 @@ impl AcpConnection {
+                             session_id.to_string(),
+                         ))
+                         .data(format!("Session not found: {}", session_id))
+-                    })?
+-                    .working_dir,
++                    })?,
+             )
+         } else {
+             None
+         };
+ 
++        let snapshot = session
++            .as_ref()
++            .map(|session| session.trust_snapshot())
++            .unwrap_or(TrustSnapshot {
++                trusted: true,
++                root: None,
++            });
++
++        let cwd = if let Some(cwd) = req
++            .cwd
++            .as_deref()
++            .map(str::trim)
++            .filter(|path| !path.is_empty())
++        {
++            Some(PathBuf::from(cwd))
++        } else {
++            session.map(|session| session.working_dir)
++        };
++
+         Ok(ListSlashCommandsResponse {
+             available_commands:
+                 crate::acp::response_builder::available_commands_for_optional_working_dir(
+                     cwd.as_deref(),
++                    &snapshot,
+                 ),
+         })
+     }
+diff --git a/crates/goose/src/agents/platform_extensions/summon.rs b/crates/goose/src/agents/platform_extensions/summon.rs
+index 6e3d97f..6c3e54c 100644
+--- a/crates/goose/src/agents/platform_extensions/summon.rs
++++ b/crates/goose/src/agents/platform_extensions/summon.rs
+@@ -13,6 +13,7 @@ use crate::session::extension_data::{EnabledExtensionsState, ExtensionData, Exte
+ use crate::session::{Session, SessionType};
+ use crate::sources::parse_frontmatter;
+ use crate::utils::safe_truncate;
++use crate::workspace_trust::TrustSnapshot;
+ use anyhow::Result;
+ use async_trait::async_trait;
+ use goose_acp_types::custom_requests::{SourceEntry, SourceType};
+@@ -253,6 +254,18 @@ fn scan_agents_from_dir(
+ }
+ 
+ pub fn discover_filesystem_sources(working_dir: &Path) -> Vec<SourceEntry> {
++    discover_filesystem_sources_with_snapshot(working_dir, &TrustSnapshot::unrestricted())
++}
++
++/// Discover recipe and agent sources reachable from `working_dir`.
++///
++/// Global roots (`GOOSE_RECIPE_PATH`, the home directory, and the config
++/// directory) are always scanned. Project roots are scanned only when
++/// `snapshot` is trusted.
++pub fn discover_filesystem_sources_with_snapshot(
++    working_dir: &Path,
++    snapshot: &TrustSnapshot,
++) -> Vec<SourceEntry> {
+     let mut sources: Vec<SourceEntry> = Vec::new();
+     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+ 
+@@ -298,20 +311,22 @@ pub fn discover_filesystem_sources(working_dir: &Path) -> Vec<SourceEntry> {
+     .flatten()
+     .collect();
+ 
+-    scan_recipes_from_dir(
+-        working_dir,
+-        SourceType::Recipe,
+-        true,
+-        &mut sources,
+-        &mut seen,
+-    );
++    if snapshot.trusted {
++        scan_recipes_from_dir(
++            working_dir,
++            SourceType::Recipe,
++            true,
++            &mut sources,
++            &mut seen,
++        );
+ 
+-    for dir in local_recipe_dirs {
+-        scan_recipes_from_dir(&dir, SourceType::Recipe, false, &mut sources, &mut seen);
+-    }
++        for dir in local_recipe_dirs {
++            scan_recipes_from_dir(&dir, SourceType::Recipe, false, &mut sources, &mut seen);
++        }
+ 
+-    for dir in local_agent_dirs {
+-        scan_agents_from_dir(&dir, &mut sources, &mut seen);
++        for dir in local_agent_dirs {
++            scan_agents_from_dir(&dir, &mut sources, &mut seen);
++        }
+     }
+ 
+     for dir in global_recipe_dirs {
+@@ -400,7 +415,7 @@ pub struct SummonClient {
+     source_cache: Mutex<Option<CachedSources>>,
+ }
+ 
+-type CachedSources = (Instant, PathBuf, Vec<SourceEntry>);
++type CachedSources = (Instant, PathBuf, TrustSnapshot, Vec<SourceEntry>);
+ 
+ impl SummonClient {
+     pub fn new(context: PlatformExtensionContext) -> Result<Self> {
+@@ -559,7 +574,7 @@ impl SummonClient {
+     }
+ 
+     async fn get_sources(&self, session_id: &str, working_dir: &Path) -> Vec<SourceEntry> {
+-        let fs_sources = self.get_filesystem_sources(working_dir).await;
++        let fs_sources = self.get_filesystem_sources(session_id, working_dir).await;
+ 
+         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+         let mut sources: Vec<SourceEntry> = Vec::new();
+@@ -578,15 +593,42 @@ impl SummonClient {
+         sources
+     }
+ 
+-    async fn get_filesystem_sources(&self, working_dir: &Path) -> Vec<SourceEntry> {
++    /// The stored trust decision for `session_id`. Falls back to the current
++    /// registry decision for `working_dir` when the session cannot be read.
++    async fn snapshot_for_session(&self, session_id: &str, working_dir: &Path) -> TrustSnapshot {
++        match self
++            .context
++            .session_manager
++            .get_session(session_id, false)
++            .await
++        {
++            Ok(session) => session.trust_snapshot(),
++            Err(_) => TrustSnapshot::for_dir(working_dir),
++        }
++    }
++
++    async fn get_filesystem_sources(
++        &self,
++        session_id: &str,
++        working_dir: &Path,
++    ) -> Vec<SourceEntry> {
++        let snapshot = self.snapshot_for_session(session_id, working_dir).await;
+         let mut cache = self.source_cache.lock().await;
+-        if let Some((cached_at, cached_dir, sources)) = cache.as_ref() {
+-            if cached_dir == working_dir && cached_at.elapsed() < Duration::from_secs(60) {
++        if let Some((cached_at, cached_dir, cached_snapshot, sources)) = cache.as_ref() {
++            if cached_dir == working_dir
++                && cached_snapshot == &snapshot
++                && cached_at.elapsed() < Duration::from_secs(60)
++            {
+                 return sources.clone();
+             }
+         }
+-        let sources = self.discover_filesystem_sources(working_dir);
+-        *cache = Some((Instant::now(), working_dir.to_path_buf(), sources.clone()));
++        let sources = discover_filesystem_sources_with_snapshot(working_dir, &snapshot);
++        *cache = Some((
++            Instant::now(),
++            working_dir.to_path_buf(),
++            snapshot,
++            sources.clone(),
++        ));
+         sources
+     }
+ 
+@@ -641,10 +683,6 @@ impl SummonClient {
+         Ok(content)
+     }
+ 
+-    fn discover_filesystem_sources(&self, working_dir: &Path) -> Vec<SourceEntry> {
+-        discover_filesystem_sources(working_dir)
+-    }
+-
+     async fn add_subrecipes(
+         &self,
+         session_id: &str,
+@@ -2287,6 +2325,75 @@ You review code."#;
+         assert!(sources.is_empty());
+     }
+ 
++    fn write_project_recipe(path: &Path, title: &str) {
++        fs::create_dir_all(path.parent().unwrap()).unwrap();
++        fs::write(
++            path,
++            format!("title: {title}\ndescription: {title} recipe\ninstructions: Run {title} steps"),
++        )
++        .unwrap();
++    }
++
++    fn write_project_agent(path: &Path, name: &str) {
++        fs::create_dir_all(path.parent().unwrap()).unwrap();
++        fs::write(
++            path,
++            format!("---\nname: {name}\ndescription: {name} agent\n---\nYou review code."),
++        )
++        .unwrap();
++    }
++
++    #[test]
++    fn untrusted_skips_project_recipes_and_agents() {
++        let root = TempDir::new().unwrap();
++        let snap = TrustSnapshot {
++            trusted: false,
++            root: None,
++        };
++        write_project_recipe(
++            &root.path().join(".agents/recipes/task8-project-release.yaml"),
++            "Task 8 Release",
++        );
++        write_project_recipe(
++            &root.path().join(".goose/recipes/task8-project-shared.yaml"),
++            "Task 8 Shared",
++        );
++        write_project_agent(
++            &root.path().join(".agents/agents/task8-project-reviewer.md"),
++            "task8-project-reviewer",
++        );
++
++        let sources = discover_filesystem_sources_with_snapshot(root.path(), &snap);
++
++        assert!(!sources.iter().any(|source| source.name.contains("task8-")));
++        assert!(sources
++            .iter()
++            .all(|source| !Path::new(&source.path).starts_with(root.path())));
++    }
++
++    #[test]
++    fn trusted_loads_project_recipes_and_agents() {
++        let root = TempDir::new().unwrap();
++        let snap = TrustSnapshot::trusted_at(root.path());
++        write_project_recipe(
++            &root.path().join(".agents/recipes/task8-project-release.yaml"),
++            "Task 8 Release",
++        );
++        write_project_agent(
++            &root.path().join(".agents/agents/task8-project-reviewer.md"),
++            "task8-project-reviewer",
++        );
++
++        let sources = discover_filesystem_sources_with_snapshot(root.path(), &snap);
++
++        assert!(sources
++            .iter()
++            .any(|source| source.name == "task8-project-release"));
++        assert!(sources
++            .iter()
++            .any(|source| source.name == "task8-project-reviewer"));
++    }
++
+     #[tokio::test]
+     async fn test_discover_recipes_and_agents() {
+         let temp_dir = TempDir::new().unwrap();
+@@ -2308,7 +2415,7 @@ You review code."#;
+         .unwrap();
+ 
+         let client = SummonClient::new(create_test_context()).unwrap();
+-        let sources = client.discover_filesystem_sources(temp_dir.path());
++        let sources = client.get_filesystem_sources("test", temp_dir.path()).await;
+ 
+         let recipe = sources
+             .iter()
+@@ -2346,7 +2453,7 @@ You review code."#;
+         .unwrap();
+ 
+         let client = SummonClient::new(create_test_context()).unwrap();
+-        let sources = client.discover_filesystem_sources(temp_dir.path());
++        let sources = client.get_filesystem_sources("test", temp_dir.path()).await;
+ 
+         let deploys: Vec<_> = sources.iter().filter(|s| s.name == "deploy").collect();
+         assert_eq!(deploys.len(), 1);
+diff --git a/crates/goose/src/agents/prompt_manager.rs b/crates/goose/src/agents/prompt_manager.rs
+index 2837eab..43e79e9 100644
+--- a/crates/goose/src/agents/prompt_manager.rs
++++ b/crates/goose/src/agents/prompt_manager.rs
+@@ -5,9 +5,10 @@ use indexmap::IndexMap;
+ use serde::Serialize;
+ 
+ use crate::agents::{extension::ExtensionInfo, moim};
+-use crate::hints::load_hints::build_gitignore;
+-use crate::hints::{get_context_filenames, load_hint_files};
++use crate::hints::get_context_filenames;
++use crate::hints::load_hints::{build_gitignore, load_hint_files_with_snapshot};
+ use crate::session::Session;
++use crate::workspace_trust::TrustSnapshot;
+ use crate::{
+     config::{Config, GooseMode},
+     prompt_template,
+@@ -87,11 +88,16 @@ impl<'a> SystemPromptBuilder<'a, PromptManager> {
+         self
+     }
+ 
+-    pub fn with_hints(mut self, working_dir: &Path) -> Self {
++    pub fn with_hints(mut self, working_dir: &Path, snapshot: &TrustSnapshot) -> Self {
+         let hints_filenames = get_context_filenames();
+         let ignore_patterns = build_gitignore(working_dir);
+ 
+-        let hints = load_hint_files(working_dir, &hints_filenames, &ignore_patterns);
++        let hints = load_hint_files_with_snapshot(
++            working_dir,
++            &hints_filenames,
++            &ignore_patterns,
++            snapshot,
++        );
+ 
+         if !hints.is_empty() {
+             self.hints = Some(hints);
+@@ -224,7 +230,7 @@ impl PromptManager {
+         self.builder()
+             .with_session(session)
+             .with_prompt_extras(prompt_parts)
+-            .with_hints(&session.working_dir)
++            .with_hints(&session.working_dir, &session.trust_snapshot())
+             .with_goose_mode(goose_mode)
+             .without_extensions()
+             .build_parts()
+@@ -250,6 +256,7 @@ mod tests {
+     use insta::assert_snapshot;
+ 
+     use super::*;
++    use crate::hints::load_hint_files;
+ 
+     fn session_with_override(system_prompt_override: &str) -> Session {
+         Session {
+diff --git a/crates/goose/src/agents/session_hooks.rs b/crates/goose/src/agents/session_hooks.rs
+index 95368fe..e9c22cc 100644
+--- a/crates/goose/src/agents/session_hooks.rs
++++ b/crates/goose/src/agents/session_hooks.rs
+@@ -47,8 +47,11 @@ impl StateMachineServices {
+         let (manager, working_dir) = match self.session_manager.get_session(session_id, false).await
+         {
+             Ok(session) => (
+-                self.hook_manager
+-                    .for_session(&session.working_dir, session_id),
++                self.hook_manager.for_session_with_snapshot(
++                    &session.working_dir,
++                    session_id,
++                    &session.trust_snapshot(),
++                ),
+                 Some(session.working_dir.to_string_lossy().into_owned()),
+             ),
+             Err(_) => (self.hook_manager.with_session_rules(session_id), None),
+@@ -80,8 +83,11 @@ impl StateMachineServices {
+         let (manager, working_dir) = match self.session_manager.get_session(session_id, false).await
+         {
+             Ok(session) => (
+-                self.hook_manager
+-                    .for_session(&session.working_dir, session_id),
++                self.hook_manager.for_session_with_snapshot(
++                    &session.working_dir,
++                    session_id,
++                    &session.trust_snapshot(),
++                ),
+                 Some(session.working_dir.to_string_lossy().into_owned()),
+             ),
+             Err(_) => (self.hook_manager.with_session_rules(session_id), None),
+@@ -110,9 +116,11 @@ impl StateMachineServices {
+     pub async fn emit_session_start(&self, session_id: &str) -> Result<Vec<String>> {
+         let event = HookEvent::SessionStart;
+         let session = self.session_manager.get_session(session_id, false).await?;
+-        let manager = self
+-            .hook_manager
+-            .for_session(&session.working_dir, &session.id);
++        let manager = self.hook_manager.for_session_with_snapshot(
++            &session.working_dir,
++            &session.id,
++            &session.trust_snapshot(),
++        );
+         if !manager.has_hooks(event) {
+             return Ok(Vec::new());
+         }
+@@ -149,9 +157,11 @@ impl StateMachineServices {
+         let has_marker = session.conversation.as_ref().is_some_and(|conversation| {
+             conversation.messages().iter().any(is_session_start_message)
+         });
+-        let manager = self
+-            .hook_manager
+-            .for_session(&session.working_dir, &session.id);
++        let manager = self.hook_manager.for_session_with_snapshot(
++            &session.working_dir,
++            &session.id,
++            &session.trust_snapshot(),
++        );
+         if !manager.has_hooks(HookEvent::SessionStart) {
+             return Ok(());
+         }
+@@ -185,9 +195,11 @@ impl StateMachineServices {
+     /// persisted, keeping it ahead of `UserPromptSubmit`.
+     pub(crate) async fn emit_session_start_before_prompt(&self, session_id: &str) -> Result<()> {
+         let session = self.session_manager.get_session(session_id, true).await?;
+-        let manager = self
+-            .hook_manager
+-            .for_session(&session.working_dir, &session.id);
++        let manager = self.hook_manager.for_session_with_snapshot(
++            &session.working_dir,
++            &session.id,
++            &session.trust_snapshot(),
++        );
+         if !manager.has_hooks(HookEvent::SessionStart) {
+             return Ok(());
+         }
+@@ -229,9 +241,11 @@ impl StateMachineServices {
+ 
+     pub(crate) async fn emit_hooks_for_saved_prompt(&self, session_id: &str) -> Result<()> {
+         let session = self.session_manager.get_session(session_id, true).await?;
+-        let manager = self
+-            .hook_manager
+-            .for_session(&session.working_dir, &session.id);
++        let manager = self.hook_manager.for_session_with_snapshot(
++            &session.working_dir,
++            &session.id,
++            &session.trust_snapshot(),
++        );
+         let Some((prompt, earlier)) = session
+             .conversation
+             .as_ref()
+@@ -297,9 +311,11 @@ impl StateMachineServices {
+         if prompt.is_empty() || session.session_type == SessionType::SubAgent {
+             return Ok(Vec::new());
+         }
+-        let manager = self
+-            .hook_manager
+-            .for_session(&session.working_dir, &session.id);
++        let manager = self.hook_manager.for_session_with_snapshot(
++            &session.working_dir,
++            &session.id,
++            &session.trust_snapshot(),
++        );
+         if !manager.has_hooks(HookEvent::UserPromptSubmit) {
+             return Ok(Vec::new());
+         }
+@@ -328,9 +344,11 @@ impl StateMachineServices {
+         if prompt.is_empty() {
+             return;
+         }
+-        let manager = self
+-            .hook_manager
+-            .for_session(&session.working_dir, &session.id);
++        let manager = self.hook_manager.for_session_with_snapshot(
++            &session.working_dir,
++            &session.id,
++            &session.trust_snapshot(),
++        );
+         let executor = self.mcp_executor(&session.id);
+         let (_, contexts) = manager
+             .emit_collecting_banners_and_context(
+diff --git a/crates/goose/src/agents/state_machine/ops_skills.rs b/crates/goose/src/agents/state_machine/ops_skills.rs
+index f43cd41..5e4d8d2 100644
+--- a/crates/goose/src/agents/state_machine/ops_skills.rs
++++ b/crates/goose/src/agents/state_machine/ops_skills.rs
+@@ -18,7 +18,10 @@ pub(crate) struct GooseSkillSource;
+ #[async_trait]
+ impl SkillSource<Session> for GooseSkillSource {
+     async fn skills(&self, session: &Session) -> Result<Vec<SourceEntry>> {
+-        crate::skills::skills_for_session(&session.working_dir)
++        crate::skills::skills_for_session_with_snapshot(
++            &session.working_dir,
++            &session.trust_snapshot(),
++        )
+     }
+ 
+     async fn read_supporting_file(
+diff --git a/crates/goose/src/agents/state_machine/ops_stop_hook.rs b/crates/goose/src/agents/state_machine/ops_stop_hook.rs
+index 3020fd6..9a63096 100644
+--- a/crates/goose/src/agents/state_machine/ops_stop_hook.rs
++++ b/crates/goose/src/agents/state_machine/ops_stop_hook.rs
+@@ -95,9 +95,11 @@ impl Operation<Session, GooseEffect> for StopHookOperation {
+         let context = HookContext::new(HookEvent::Stop, &session.id)
+             .with_last_assistant_message(trailing_assistant_text(conversation.messages()))
+             .with_working_dir(session.working_dir.to_string_lossy().into_owned());
+-        let hook_manager = self
+-            .hook_manager
+-            .for_session(&session.working_dir, &session.id);
++        let hook_manager = self.hook_manager.for_session_with_snapshot(
++            &session.working_dir,
++            &session.id,
++            &session.trust_snapshot(),
++        );
+         let executor = ServicesMcpExecutor::new(&self.services, &session.id);
+         let outcome = hook_manager
+             .emit_blocking_with_outcome_with_executor(HookEvent::Stop, context, Some(&executor))
+diff --git a/crates/goose/src/agents/state_machine/ops_subdirectory_hints.rs b/crates/goose/src/agents/state_machine/ops_subdirectory_hints.rs
+index 2b4e141..3a217a1 100644
+--- a/crates/goose/src/agents/state_machine/ops_subdirectory_hints.rs
++++ b/crates/goose/src/agents/state_machine/ops_subdirectory_hints.rs
+@@ -22,7 +22,7 @@ impl Operation<Session, GooseEffect> for SubdirectoryHintOperation {
+         session: &Session,
+         conversation: &Conversation,
+     ) -> Result<Vec<(String, String)>> {
+-        let mut hints = SubdirectoryHintTracker::new();
++        let mut hints = SubdirectoryHintTracker::new_with_snapshot(session.trust_snapshot());
+         for message in conversation
+             .messages()
+             .iter()
+diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
+index 86e78ce..5d87377 100644
+--- a/crates/goose/src/agents/state_machine/tool_hooks.rs
++++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
+@@ -13,6 +13,7 @@ use crate::hooks::{
+     HookChainOutcome, HookContext, HookDenial, HookEvent, HookManager, HookMcpExecutor,
+ };
+ use crate::session::Session;
++use crate::workspace_trust::TrustSnapshot;
+ use anyhow::anyhow;
+ use oi_kit_agent::final_output::FINAL_OUTPUT_TOOL_NAME;
+ 
+@@ -126,7 +127,10 @@ const LOADED_SKILL_MARKER: &str = "# Loaded Skill: ";
+ /// of the session. Skills stay loaded for the conversation, so their hooks do
+ /// too.
+ async fn register_skill_hooks_by_name(hook_manager: &HookManager, session: &Session, name: &str) {
+-    let Ok(skills) = crate::skills::skills_for_session(&session.working_dir) else {
++    let Ok(skills) = crate::skills::skills_for_session_with_snapshot(
++        &session.working_dir,
++        &session.trust_snapshot(),
++    ) else {
+         return;
+     };
+     let Some(skill) = skills.into_iter().find(|skill| skill.name == name) else {
+@@ -225,6 +229,7 @@ pub(crate) async fn fire_pre_tool_hooks(
+ ) -> PreToolHookResult {
+     let working_dir = advertised_working_dir(tool_snapshot, session);
+     let executor = SnapshotMcpExecutor::new(tool_snapshot);
++    let snapshot = session.trust_snapshot();
+     let answered: HashSet<&str> = appended_messages(effects)
+         .flat_map(Message::get_tool_response_ids)
+         .collect();
+@@ -240,6 +245,7 @@ pub(crate) async fn fire_pre_tool_hooks(
+         })
+         .map(|request| {
+             let working_dir = &working_dir;
++            let snapshot = &snapshot;
+             let executor = executor.clone();
+             async move {
+                 let tool_call = request.tool_call.as_ref().ok()?;
+@@ -251,6 +257,7 @@ pub(crate) async fn fire_pre_tool_hooks(
+                     &session.id,
+                     working_dir,
+                     request,
++                    snapshot,
+                     Some(&executor),
+                 )
+                 .await?;
+@@ -305,7 +312,11 @@ pub(crate) async fn fire_pre_compact_hook(
+     session: &Session,
+ ) {
+     let working_dir = advertised_working_dir(tool_snapshot, session);
+-    let hook_manager = hook_manager.for_session(&working_dir, &session.id);
++    let hook_manager = hook_manager.for_session_with_snapshot(
++        &working_dir,
++        &session.id,
++        &session.trust_snapshot(),
++    );
+     if !hook_manager.has_hooks(HookEvent::PreCompact) {
+         return;
+     }
+@@ -356,6 +367,7 @@ pub(crate) async fn fire_post_tool_hooks(
+     register_loaded_skill_hooks(hook_manager, session, effects).await;
+     let working_dir = advertised_working_dir(tool_snapshot, session);
+     let executor = SnapshotMcpExecutor::new(tool_snapshot);
++    let snapshot = session.trust_snapshot();
+     let turn = session
+         .conversation
+         .as_ref()
+@@ -379,6 +391,7 @@ pub(crate) async fn fire_post_tool_hooks(
+                 &working_dir,
+                 request,
+                 response,
++                &snapshot,
+                 &executor,
+             ))
+         });
+@@ -397,10 +410,11 @@ async fn check_pre_tool_hooks(
+     session_id: &str,
+     working_dir: &Path,
+     request: &ToolRequest,
++    snapshot: &TrustSnapshot,
+     executor: Option<&dyn HookMcpExecutor>,
+ ) -> Option<PreToolCheckOutcome> {
+     let base_manager = hook_manager;
+-    let hook_manager = &hook_manager.for_session(working_dir, session_id);
++    let hook_manager = &hook_manager.for_session_with_snapshot(working_dir, session_id, snapshot);
+     let tool_call = request.tool_call.as_ref().ok()?;
+     let tool_input = tool_call
+         .arguments
+@@ -448,6 +462,7 @@ async fn check_pre_tool_hooks(
+         tool_input.as_ref(),
+         session_id,
+         working_dir,
++        snapshot,
+         executor,
+     )
+     .await;
+@@ -490,6 +505,7 @@ async fn emit_extended_pre_hooks(
+     tool_input: Option<&serde_json::Value>,
+     session_id: &str,
+     working_dir: &Path,
++    snapshot: &TrustSnapshot,
+     executor: Option<&dyn HookMcpExecutor>,
+ ) {
+     let (event, matcher) = match categorize_tool(tool_name) {
+@@ -512,6 +528,7 @@ async fn emit_extended_pre_hooks(
+             matcher,
+             tool_name,
+             tool_input.cloned(),
++            snapshot,
+             executor,
+         )
+         .await;
+@@ -524,6 +541,7 @@ async fn emit_post_tool_hooks(
+     working_dir: &Path,
+     request: &ToolRequest,
+     response: &ToolResponse,
++    snapshot: &TrustSnapshot,
+     executor: &SnapshotMcpExecutor,
+ ) {
+     let Ok(tool_call) = &request.tool_call else {
+@@ -544,6 +562,7 @@ async fn emit_post_tool_hooks(
+         &request.id,
+         tool_input.as_ref(),
+         &response.tool_result,
++        snapshot,
+         executor,
+     )
+     .await;
+@@ -554,6 +573,7 @@ async fn emit_post_tool_hooks(
+             tool_input.as_ref(),
+             session_id,
+             working_dir,
++            snapshot,
+             Some(executor),
+         )
+         .await;
+@@ -566,6 +586,7 @@ async fn emit_extended_post_hooks(
+     tool_input: Option<&serde_json::Value>,
+     session_id: &str,
+     working_dir: &Path,
++    snapshot: &TrustSnapshot,
+     executor: Option<&dyn HookMcpExecutor>,
+ ) {
+     let (event, matcher) = match categorize_tool(tool_name) {
+@@ -588,6 +609,7 @@ async fn emit_extended_post_hooks(
+             matcher,
+             tool_name,
+             tool_input.cloned(),
++            snapshot,
+             executor,
+         )
+         .await;
+@@ -607,9 +629,11 @@ async fn emit_post_tool_use(
+     tool_call_id: &str,
+     tool_input: Option<&serde_json::Value>,
+     result: &std::result::Result<CallToolResult, ErrorData>,
++    snapshot: &TrustSnapshot,
+     executor: &SnapshotMcpExecutor,
+ ) -> HookEvent {
+-    let hook_manager = &hook_manager.for_session(Path::new(working_dir), session_id);
++    let hook_manager =
++        &hook_manager.for_session_with_snapshot(Path::new(working_dir), session_id, snapshot);
+     let event = match result {
+         Ok(result) if result.is_error != Some(true) => HookEvent::PostToolUse,
+         _ => HookEvent::PostToolUseFailure,
+@@ -694,9 +718,10 @@ async fn emit_with_matcher(
+     matcher: String,
+     tool_name: &str,
+     tool_input: Option<serde_json::Value>,
++    snapshot: &TrustSnapshot,
+     executor: Option<&dyn HookMcpExecutor>,
+ ) {
+-    let hook_manager = &hook_manager.for_session(working_dir, session_id);
++    let hook_manager = &hook_manager.for_session_with_snapshot(working_dir, session_id, snapshot);
+     if !hook_manager.has_hooks(event) {
+         return;
+     }
+diff --git a/crates/goose/src/checks/mod.rs b/crates/goose/src/checks/mod.rs
+index c5b3dc8..2370b6c 100644
+--- a/crates/goose/src/checks/mod.rs
++++ b/crates/goose/src/checks/mod.rs
+@@ -6,6 +6,7 @@
+ //! projects.
+ 
+ use crate::sources::parse_frontmatter;
++use crate::workspace_trust::TrustSnapshot;
+ use anyhow::{anyhow, bail, Context, Result};
+ use goose_acp_types::custom_requests::{SourceEntry, SourceType};
+ use serde::Deserialize;
+@@ -290,12 +291,38 @@ pub fn discover(repo_root: &Path, touched_files: &[String]) -> Result<Discovered
+     discover_with_globals(repo_root, touched_files, &global_checks_dirs())
+ }
+ 
++/// Discover checks and REVIEW.md rules reachable from `repo_root`, honoring a
++/// workspace trust decision. Global checks are always loaded; project
++/// `.agents/checks/*.md` and `**/.agents/REVIEW.md` files are loaded only when
++/// `snapshot` is trusted.
++pub fn discover_with_snapshot(
++    repo_root: &Path,
++    touched_files: &[String],
++    snapshot: &TrustSnapshot,
++) -> Result<DiscoveredReview> {
++    discover_with_globals_and_snapshot(repo_root, touched_files, &global_checks_dirs(), snapshot)
++}
++
+ /// Discover checks against an explicit set of global directories. Exposed for
+ /// tests and for callers that want to override the global search path.
+ pub fn discover_with_globals(
+     repo_root: &Path,
+     touched_files: &[String],
+     global_dirs: &[PathBuf],
++) -> Result<DiscoveredReview> {
++    discover_with_globals_and_snapshot(
++        repo_root,
++        touched_files,
++        global_dirs,
++        &TrustSnapshot::unrestricted(),
++    )
++}
++
++fn discover_with_globals_and_snapshot(
++    repo_root: &Path,
++    touched_files: &[String],
++    global_dirs: &[PathBuf],
++    snapshot: &TrustSnapshot,
+ ) -> Result<DiscoveredReview> {
+     let scope_dirs = candidate_scope_dirs(touched_files);
+     let canonical_repo_root = repo_root
+@@ -330,33 +357,35 @@ pub fn discover_with_globals(
+         }
+     }
+ 
+-    let root_dir = canonical_repo_root.join(".agents").join("checks");
+-    for check in read_checks_dir(&canonical_repo_root, &root_dir, "", LoadMode::Strict)? {
+-        record(check, scope_priority(""));
+-    }
++    if snapshot.trusted {
++        let root_dir = canonical_repo_root.join(".agents").join("checks");
++        for check in read_checks_dir(&canonical_repo_root, &root_dir, "", LoadMode::Strict)? {
++            record(check, scope_priority(""));
++        }
+ 
+-    for scope in &scope_dirs {
+-        let dir = canonical_repo_root
+-            .join(scope)
+-            .join(".agents")
+-            .join("checks");
+-        for check in read_checks_dir(&canonical_repo_root, &dir, scope, LoadMode::Strict)? {
+-            let p = scope_priority(scope);
+-            record(check, p);
++        for scope in &scope_dirs {
++            let dir = canonical_repo_root
++                .join(scope)
++                .join(".agents")
++                .join("checks");
++            for check in read_checks_dir(&canonical_repo_root, &dir, scope, LoadMode::Strict)? {
++                let p = scope_priority(scope);
++                record(check, p);
++            }
+         }
+-    }
+ 
+-    let root_review = repo_root.join(".agents").join("REVIEW.md");
+-    if let Some(body) = read_review_md(&root_review, &canonical_repo_root)? {
+-        let check = synthesize_review_md_check("", &root_review, &body);
+-        record(check, scope_priority(""));
+-    }
+-    for scope in &scope_dirs {
+-        let path = repo_root.join(scope).join(".agents").join("REVIEW.md");
+-        if let Some(body) = read_review_md(&path, &canonical_repo_root)? {
+-            let check = synthesize_review_md_check(scope, &path, &body);
+-            let p = scope_priority(scope);
+-            record(check, p);
++        let root_review = repo_root.join(".agents").join("REVIEW.md");
++        if let Some(body) = read_review_md(&root_review, &canonical_repo_root)? {
++            let check = synthesize_review_md_check("", &root_review, &body);
++            record(check, scope_priority(""));
++        }
++        for scope in &scope_dirs {
++            let path = repo_root.join(scope).join(".agents").join("REVIEW.md");
++            if let Some(body) = read_review_md(&path, &canonical_repo_root)? {
++                let check = synthesize_review_md_check(scope, &path, &body);
++                let p = scope_priority(scope);
++                record(check, p);
++            }
+         }
+     }
+ 
+@@ -618,6 +647,61 @@ tools: [Bash, Read, Grep]
+         assert_eq!(scopes, vec!["api".to_string(), "api/v2".to_string()]);
+     }
+ 
++    #[test]
++    fn untrusted_skips_project_checks_and_review() {
++        let dir = tempdir().unwrap();
++        let root = dir.path();
++        write(
++            &root.join(".agents/checks/security.md"),
++            "---\nname: security\n---\nbody",
++        );
++        write(&root.join(".agents/REVIEW.md"), "review rules");
++        let snapshot = TrustSnapshot {
++            trusted: false,
++            root: None,
++        };
++
++        let result = discover_with_globals_and_snapshot(root, &[], &[], &snapshot).unwrap();
++
++        assert!(result.checks.is_empty());
++    }
++
++    #[test]
++    fn trusted_loads_project_checks_and_review() {
++        let dir = tempdir().unwrap();
++        let root = dir.path();
++        write(
++            &root.join(".agents/checks/security.md"),
++            "---\nname: security\n---\nbody",
++        );
++        write(&root.join(".agents/REVIEW.md"), "review rules");
++        let snapshot = TrustSnapshot::trusted_at(root);
++
++        let result = discover_with_snapshot(root, &[], &snapshot).unwrap();
++
++        let names: Vec<_> = result.checks.iter().map(|c| c.name.as_str()).collect();
++        assert_eq!(names, vec!["repo-rules", "security"]);
++    }
++
++    #[test]
++    fn untrusted_keeps_global_checks() {
++        let dir = tempdir().unwrap();
++        let root = dir.path().join("repo");
++        fs::create_dir_all(&root).unwrap();
++        let global = dir.path().join("global");
++        write(&global.join("perf.md"), "---\nname: perf\n---\nglobal body");
++        let snapshot = TrustSnapshot {
++            trusted: false,
++            root: None,
++        };
++
++        let result = discover_with_globals_and_snapshot(&root, &[], &[global], &snapshot).unwrap();
++
++        assert_eq!(result.checks.len(), 1);
++        assert_eq!(result.checks[0].name, "perf");
++        assert_eq!(result.checks[0].body, "global body");
++    }
++
+     #[test]
+     fn discovers_root_and_scoped_checks() {
+         let dir = tempdir().unwrap();
+diff --git a/crates/goose/src/gateway/handler.rs b/crates/goose/src/gateway/handler.rs
+index cbc363f..349ce9e 100644
+--- a/crates/goose/src/gateway/handler.rs
++++ b/crates/goose/src/gateway/handler.rs
+@@ -340,9 +340,12 @@ impl GatewayHandler {
+         }
+ 
+         let mut extensions = get_enabled_extensions();
+-        extensions.extend(crate::plugins::mcp_servers::enabled_plugin_mcp_servers(
+-            Some(&session.working_dir),
+-        ));
++        extensions.extend(
++            crate::plugins::mcp_servers::enabled_plugin_mcp_servers_with_snapshot(
++                Some(&session.working_dir),
++                &session.trust_snapshot(),
++            ),
++        );
+         update.apply().await?;
+         if let Err(e) = manager
+             .update_enabled_extensions(&session.id, |selected| *selected = extensions)
+@@ -385,9 +388,12 @@ impl GatewayHandler {
+         let current_provider = config.get_goose_provider().ok();
+         let current_model_name = config.get_goose_model().ok();
+         let mut current_extensions = get_enabled_extensions();
+-        current_extensions.extend(crate::plugins::mcp_servers::enabled_plugin_mcp_servers(
+-            Some(&session.working_dir),
+-        ));
++        current_extensions.extend(
++            crate::plugins::mcp_servers::enabled_plugin_mcp_servers_with_snapshot(
++                Some(&session.working_dir),
++                &session.trust_snapshot(),
++            ),
++        );
+         let current_mode = config.get_goose_mode().unwrap_or_default();
+ 
+         // --- what the session has ---
+diff --git a/crates/goose/src/hints/load_hints.rs b/crates/goose/src/hints/load_hints.rs
+index 87e61b4..508d949 100644
+--- a/crates/goose/src/hints/load_hints.rs
++++ b/crates/goose/src/hints/load_hints.rs
+@@ -6,6 +6,7 @@ use std::{
+ 
+ use crate::config::paths::Paths;
+ use crate::hints::import_files::read_referenced_files;
++use crate::workspace_trust::TrustSnapshot;
+ 
+ pub const GOOSE_HINTS_FILENAME: &str = ".goosehints";
+ pub const AGENTS_MD_FILENAME: &str = "AGENTS.md";
+@@ -23,19 +24,34 @@ pub fn get_context_filenames() -> Vec<String> {
+         })
+ }
+ 
+-#[derive(Default)]
+ pub struct SubdirectoryHintTracker {
+     loaded_dirs: HashSet<PathBuf>,
+     pending_dirs: Vec<PathBuf>,
+     hints_filenames: Vec<String>,
++    snapshot: TrustSnapshot,
++}
++
++impl Default for SubdirectoryHintTracker {
++    fn default() -> Self {
++        Self::new()
++    }
+ }
+ 
+ impl SubdirectoryHintTracker {
++    /// A tracker that trusts every directory, matching standalone goose.
+     pub fn new() -> Self {
++        Self::new_with_snapshot(TrustSnapshot {
++            trusted: true,
++            root: None,
++        })
++    }
++
++    pub fn new_with_snapshot(snapshot: TrustSnapshot) -> Self {
+         Self {
+             loaded_dirs: HashSet::new(),
+             pending_dirs: Vec::new(),
+             hints_filenames: get_context_filenames(),
++            snapshot,
+         }
+     }
+ 
+@@ -71,7 +87,7 @@ impl SubdirectoryHintTracker {
+ 
+     pub fn load_new_hints(&mut self, working_dir: &Path) -> Vec<(String, String)> {
+         let pending = std::mem::take(&mut self.pending_dirs);
+-        if pending.is_empty() {
++        if pending.is_empty() || !self.snapshot.trusted {
+             return Vec::new();
+         }
+ 
+@@ -84,7 +100,7 @@ impl SubdirectoryHintTracker {
+             let Ok(dir) = dir.canonicalize() else {
+                 continue;
+             };
+-            if !dir.starts_with(&working_dir) || dir == working_dir {
++            if !dir.starts_with(&working_dir) || dir == working_dir || !self.snapshot.allows(&dir) {
+                 continue;
+             }
+             if self.loaded_dirs.contains(&dir) {
+@@ -233,6 +249,25 @@ pub fn load_hint_files(
+     cwd: &Path,
+     hints_filenames: &[String],
+     ignore_patterns: &Gitignore,
++) -> String {
++    load_hint_files_with_snapshot(
++        cwd,
++        hints_filenames,
++        ignore_patterns,
++        &TrustSnapshot {
++            trusted: true,
++            root: None,
++        },
++    )
++}
++
++/// Loads global hints unconditionally, and project hints only from
++/// directories the snapshot allows.
++pub fn load_hint_files_with_snapshot(
++    cwd: &Path,
++    hints_filenames: &[String],
++    ignore_patterns: &Gitignore,
++    snapshot: &TrustSnapshot,
+ ) -> String {
+     let mut global_hints_contents = Vec::with_capacity(hints_filenames.len());
+     let mut local_hints_contents = Vec::with_capacity(hints_filenames.len());
+@@ -273,6 +308,9 @@ pub fn load_hint_files(
+     let import_boundary = git_root.unwrap_or(cwd);
+ 
+     for directory in &local_directories {
++        if !snapshot.allows(directory) {
++            continue;
++        }
+         for hints_filename in hints_filenames {
+             let hints_path = directory.join(hints_filename);
+             if hints_path.is_file() {
+@@ -313,6 +351,7 @@ pub fn load_hint_files(
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use crate::workspace_trust::TrustSnapshot;
+     use ignore::gitignore::GitignoreBuilder;
+     use std::fs;
+     use tempfile::TempDir;
+@@ -323,6 +362,92 @@ mod tests {
+         builder.build().expect("failed to build gitignore")
+     }
+ 
++    fn tempdir() -> TempDir {
++        TempDir::new().unwrap()
++    }
++
++    fn names() -> Vec<String> {
++        vec![AGENTS_MD_FILENAME.to_string()]
++    }
++
++    fn ignore() -> Gitignore {
++        Gitignore::empty()
++    }
++
++    #[test]
++    fn untrusted_skips_project_hints_but_keeps_global() {
++        let root = tempdir();
++        fs::write(root.path().join("AGENTS.md"), "PROJECT").unwrap();
++        let snap = TrustSnapshot {
++            trusted: false,
++            root: None,
++        };
++        let hints = load_hint_files_with_snapshot(root.path(), &names(), &ignore(), &snap);
++        assert!(!hints.contains("PROJECT"));
++    }
++
++    #[test]
++    #[serial_test::serial]
++    fn untrusted_still_loads_global_hints() {
++        let root = TempDir::new().unwrap();
++        let root_path = root.path().display().to_string();
++        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root_path.as_str()))]);
++
++        let config_dir = root.path().join("config");
++        fs::create_dir_all(&config_dir).unwrap();
++        fs::write(config_dir.join(AGENTS_MD_FILENAME), "GLOBAL").unwrap();
++
++        let project = tempdir();
++        fs::write(project.path().join(AGENTS_MD_FILENAME), "PROJECT").unwrap();
++        let snap = TrustSnapshot {
++            trusted: false,
++            root: None,
++        };
++        let hints = load_hint_files_with_snapshot(project.path(), &names(), &ignore(), &snap);
++        assert!(hints.contains("GLOBAL"));
++        assert!(!hints.contains("PROJECT"));
++    }
++
++    #[test]
++    fn trusted_loads_workspace_hints() {
++        let root = tempdir();
++        fs::write(root.path().join("AGENTS.md"), "PROJECT").unwrap();
++        let snap = TrustSnapshot::trusted_at(root.path());
++        let hints = load_hint_files_with_snapshot(root.path(), &names(), &ignore(), &snap);
++        assert!(hints.contains("PROJECT"));
++    }
++
++    #[test]
++    fn trusted_subdir_does_not_load_parent_hints() {
++        let repo = tempdir();
++        fs::create_dir(repo.path().join(".git")).unwrap();
++        let sub = repo.path().join("sub");
++        fs::create_dir(&sub).unwrap();
++        fs::write(repo.path().join("AGENTS.md"), "PARENT").unwrap();
++        fs::write(sub.join("AGENTS.md"), "CHILD").unwrap();
++        let snap = TrustSnapshot::trusted_at(&sub);
++        let hints = load_hint_files_with_snapshot(&sub, &names(), &ignore(), &snap);
++        assert!(hints.contains("CHILD"));
++        assert!(!hints.contains("PARENT"));
++    }
++
++    #[test]
++    fn unrestricted_snapshot_allows_parent_hints() {
++        let repo = tempdir();
++        fs::create_dir(repo.path().join(".git")).unwrap();
++        let sub = repo.path().join("sub");
++        fs::create_dir(&sub).unwrap();
++        fs::write(repo.path().join("AGENTS.md"), "PARENT").unwrap();
++        fs::write(sub.join("AGENTS.md"), "CHILD").unwrap();
++        let snap = TrustSnapshot {
++            trusted: true,
++            root: None,
++        };
++        let hints = load_hint_files_with_snapshot(&sub, &names(), &ignore(), &snap);
++        assert!(hints.contains("PARENT"));
++        assert!(hints.contains("CHILD"));
++    }
++
+     #[test]
+     fn test_goosehints_when_present() {
+         let dir = TempDir::new().unwrap();
+diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
+index 9e8b264..92c214f 100644
+--- a/crates/goose/src/hooks/mod.rs
++++ b/crates/goose/src/hooks/mod.rs
+@@ -40,6 +40,7 @@ use tracing::{debug, info, warn};
+ use tracing_futures::Instrument;
+ 
+ use crate::plugins::discovery::{discover_enabled_plugins, DiscoveredPlugin};
++use crate::workspace_trust::TrustSnapshot;
+ 
+ /// Default per-hook timeout when the plugin does not specify one.
+ const DEFAULT_HOOK_TIMEOUT_SECS: u64 = 30;
+@@ -838,6 +839,15 @@ pub(crate) struct HookDenial {
+     pub error_type: &'static str,
+ }
+ 
++/// Unrestricted trust snapshot used by the backward-compatible wrappers: it
++/// preserves standalone goose behavior where every workspace is trusted.
++fn unrestricted_snapshot() -> TrustSnapshot {
++    TrustSnapshot {
++        trusted: true,
++        root: None,
++    }
++}
++
+ /// Loads and executes plugin hooks.
+ #[derive(Debug, Default, Clone)]
+ pub struct HookManager {
+@@ -871,11 +881,32 @@ impl HookManager {
+     }
+ 
+     fn load_with_home(project_root: Option<&Path>, home: Option<&Path>) -> Self {
++        Self::load_with_home_and_snapshot(project_root, home, &unrestricted_snapshot())
++    }
++
++    /// Like [`Self::load`], but project-scoped hooks are only read when
++    /// `snapshot` trusts the project. Global settings and user-installed
++    /// plugins still load for untrusted sessions.
++    pub fn load_with_snapshot(project_root: Option<&Path>, snapshot: &TrustSnapshot) -> Self {
++        // Unit tests must not pick up the developer's real Claude plugins.
++        let home = if cfg!(test) { None } else { dirs::home_dir() };
++        Self::load_with_home_and_snapshot(project_root, home.as_deref(), snapshot)
++    }
++
++    fn load_with_home_and_snapshot(
++        project_root: Option<&Path>,
++        home: Option<&Path>,
++        snapshot: &TrustSnapshot,
++    ) -> Self {
++        // An untrusted project is not read at all: discovery and Claude
++        // settings loaders see no project root, so only user-level hooks
++        // remain.
++        let project_root = if snapshot.trusted { project_root } else { None };
+         let plugins = discover_enabled_plugins(project_root);
+         let mut manager = Self::from_plugins(plugins);
+         manager.home = home.map(Path::to_path_buf);
+ 
+-        let claude_rules = load_claude_hooks(project_root);
++        let claude_rules = load_claude_hooks(project_root, home);
+         if !claude_rules.is_empty() {
+             let mut rules = (*manager.rules).clone();
+             for (event, loaded) in claude_rules {
+@@ -908,31 +939,44 @@ impl HookManager {
+     /// manager is built from the sidecar's start directory, which is not the
+     /// working directory of every session.
+     pub fn for_project(&self, project_dir: &Path) -> HookManager {
+-        let project_rules = load_project_claude_hooks(project_dir);
++        self.for_project_with_snapshot(project_dir, &unrestricted_snapshot())
++    }
++
++    /// Like [`Self::for_project`], but only reads the project's `.claude`
++    /// settings and project-enabled Claude plugins when `snapshot` trusts the
++    /// project. Global rules are still rebound to `project_dir`.
++    pub fn for_project_with_snapshot(
++        &self,
++        project_dir: &Path,
++        snapshot: &TrustSnapshot,
++    ) -> HookManager {
+         let mut rules = (*self.rules).clone();
+-        if !project_rules.is_empty() {
+-            for (event, loaded) in project_rules {
+-                let existing = rules.entry(event).or_default();
+-                let seen: std::collections::HashSet<String> =
+-                    existing.iter().map(rule_fingerprint).collect();
+-                existing.extend(
+-                    loaded
+-                        .into_iter()
+-                        .filter(|rule| !seen.contains(&rule_fingerprint(rule))),
+-                );
++        if snapshot.trusted {
++            let project_rules = load_project_claude_hooks(project_dir);
++            if !project_rules.is_empty() {
++                for (event, loaded) in project_rules {
++                    let existing = rules.entry(event).or_default();
++                    let seen: std::collections::HashSet<String> =
++                        existing.iter().map(rule_fingerprint).collect();
++                    existing.extend(
++                        loaded
++                            .into_iter()
++                            .filter(|rule| !seen.contains(&rule_fingerprint(rule))),
++                    );
++                }
++            }
++            // Claude plugin hooks are project-specific: a project can enable or
++            // disable plugins for its own sessions.
++            for loaded in rules.values_mut() {
++                loaded.retain(|rule| rule.claude_plugin_key.is_none());
++            }
++            let plugin_rules = self.project_plugin_rules(project_dir);
++            for (event, loaded) in plugin_rules.iter() {
++                rules
++                    .entry(*event)
++                    .or_default()
++                    .extend(loaded.iter().cloned());
+             }
+-        }
+-        // Claude plugin hooks are project-specific: a project can enable or
+-        // disable plugins for its own sessions.
+-        for loaded in rules.values_mut() {
+-            loaded.retain(|rule| rule.claude_plugin_key.is_none());
+-        }
+-        let plugin_rules = self.project_plugin_rules(project_dir);
+-        for (event, loaded) in plugin_rules.iter() {
+-            rules
+-                .entry(*event)
+-                .or_default()
+-                .extend(loaded.iter().cloned());
+         }
+         // Global settings hooks were expanded against the sidecar's start
+         // directory; rebind them to the project this session actually uses.
+@@ -989,7 +1033,21 @@ impl HookManager {
+     /// Merges the rules registered for one session (for example by a loaded
+     /// skill or an agent's frontmatter) with the project rules.
+     pub fn for_session(&self, project_dir: &Path, session_id: &str) -> HookManager {
+-        self.with_session_rules_from(self.for_project(project_dir), session_id)
++        self.for_session_with_snapshot(project_dir, session_id, &unrestricted_snapshot())
++    }
++
++    /// Like [`Self::for_session`], but project-scoped rules are only read when
++    /// the session's `snapshot` trusts the project.
++    pub fn for_session_with_snapshot(
++        &self,
++        project_dir: &Path,
++        session_id: &str,
++        snapshot: &TrustSnapshot,
++    ) -> HookManager {
++        self.with_session_rules_from(
++            self.for_project_with_snapshot(project_dir, snapshot),
++            session_id,
++        )
+     }
+ 
+     /// Like [`Self::for_session`], for callers that do not know the session's
+@@ -2347,15 +2405,19 @@ fn claude_project_settings_paths(root: &Path) -> Vec<(PathBuf, PathBuf)> {
+     ]
+ }
+ 
+-fn claude_settings_paths(project_root: Option<&Path>) -> Vec<(PathBuf, PathBuf, bool)> {
++fn claude_settings_paths(
++    project_root: Option<&Path>,
++    home: Option<&Path>,
++) -> Vec<(PathBuf, PathBuf, bool)> {
+     let mut paths = Vec::new();
+-    // Unit tests must not pick up the developer's real Claude settings.
+-    if !cfg!(test) {
+-        if let Some(home) = dirs::home_dir() {
+-            let settings = home.join(".claude").join("settings.json");
+-            let project_dir = project_root.map(Path::to_path_buf).unwrap_or(home);
+-            paths.push((settings, project_dir, true));
+-        }
++    // Only an explicitly supplied home is read, so unit tests never pick up
++    // the developer's real Claude settings.
++    if let Some(home) = home {
++        let settings = home.join(".claude").join("settings.json");
++        let project_dir = project_root
++            .map(Path::to_path_buf)
++            .unwrap_or_else(|| home.to_path_buf());
++        paths.push((settings, project_dir, true));
+     }
+     if let Some(root) = project_root {
+         paths.extend(
+@@ -2367,8 +2429,11 @@ fn claude_settings_paths(project_root: Option<&Path>) -> Vec<(PathBuf, PathBuf,
+     paths
+ }
+ 
+-fn load_claude_hooks(project_root: Option<&Path>) -> HashMap<HookEvent, Vec<LoadedRule>> {
+-    load_claude_hook_paths(claude_settings_paths(project_root))
++fn load_claude_hooks(
++    project_root: Option<&Path>,
++    home: Option<&Path>,
++) -> HashMap<HookEvent, Vec<LoadedRule>> {
++    load_claude_hook_paths(claude_settings_paths(project_root, home))
+ }
+ 
+ #[derive(Debug, Default, Deserialize)]
+@@ -5985,6 +6050,239 @@ mod tests {
+         assert_eq!(rules.len(), 1);
+     }
+ 
++    fn untrusted_snapshot() -> TrustSnapshot {
++        TrustSnapshot {
++            trusted: false,
++            root: None,
++        }
++    }
++
++    fn trusted_snapshot(root: &Path) -> TrustSnapshot {
++        TrustSnapshot {
++            trusted: true,
++            root: Some(root.to_path_buf()),
++        }
++    }
++
++    fn project_session_hook(command: &str) -> String {
++        serde_json::json!({
++            "hooks": {
++                "SessionStart": [{
++                    "hooks": [{"type": "command", "command": command}]
++                }]
++            }
++        })
++        .to_string()
++    }
++
++    #[test]
++    fn untrusted_skips_project_claude_hooks() {
++        let tmp = tempfile::tempdir().unwrap();
++        let project = tmp.path().canonicalize().unwrap();
++        write_claude_settings(
++            &project,
++            "settings.json",
++            &project_session_hook("touch marker"),
++        );
++        write_claude_settings(
++            &project,
++            "settings.local.json",
++            &project_session_hook("touch local-marker"),
++        );
++
++        let snapshot = untrusted_snapshot();
++        let manager = HookManager::load_with_home_and_snapshot(Some(&project), None, &snapshot)
++            .for_project_with_snapshot(&project, &snapshot);
++
++        assert!(
++            !manager.has_hooks(HookEvent::SessionStart),
++            "untrusted manager must not load project .claude hooks"
++        );
++    }
++
++    #[test]
++    fn trusted_loads_project_claude_hooks() {
++        let tmp = tempfile::tempdir().unwrap();
++        let project = tmp.path().canonicalize().unwrap();
++        write_claude_settings(
++            &project,
++            "settings.json",
++            &project_session_hook("touch marker"),
++        );
++
++        let snapshot = trusted_snapshot(&project);
++        let manager = HookManager::load_with_home_and_snapshot(Some(&project), None, &snapshot)
++            .for_project_with_snapshot(&project, &snapshot);
++
++        assert!(manager.has_hooks(HookEvent::SessionStart));
++    }
++
++    #[test]
++    fn untrusted_keeps_global_claude_hooks() {
++        let home = tempfile::tempdir().unwrap();
++        let project = tempfile::tempdir().unwrap();
++        write_claude_settings(
++            home.path(),
++            "settings.json",
++            &project_session_hook("touch global-marker"),
++        );
++        write_claude_settings(
++            project.path(),
++            "settings.json",
++            &project_session_hook("touch project-marker"),
++        );
++
++        let snapshot = untrusted_snapshot();
++        let manager = HookManager::load_with_home_and_snapshot(
++            Some(project.path()),
++            Some(home.path()),
++            &snapshot,
++        )
++        .for_project_with_snapshot(project.path(), &snapshot);
++
++        let rules = manager
++            .rules
++            .get(&HookEvent::SessionStart)
++            .expect("global hooks remain");
++        assert_eq!(rules.len(), 1, "only the global hook should load");
++        assert!(rules[0].claude_global);
++        let LoadedAction::Command { command, .. } = &rules[0].actions[0] else {
++            panic!("expected command action");
++        };
++        assert_eq!(command, "touch global-marker");
++    }
++
++    #[test]
++    fn untrusted_keeps_user_claude_plugin_hooks_but_ignores_project_settings() {
++        let home = tempfile::tempdir().unwrap();
++        let project = tempfile::tempdir().unwrap();
++        install_test_plugin(
++            home.path(),
++            serde_json::json!({
++                "SessionStart": [{
++                    "hooks": [{"type": "command", "command": "true"}]
++                }]
++            }),
++        );
++        write_plugin_claude_settings(
++            home.path(),
++            "settings.json",
++            serde_json::json!({"enabledPlugins": {"demo@market": true}}),
++        );
++        write_plugin_claude_settings(
++            project.path(),
++            "settings.local.json",
++            serde_json::json!({"disabledPlugins": ["demo@market"]}),
++        );
++
++        let snapshot = untrusted_snapshot();
++        let manager = HookManager::load_with_home_and_snapshot(
++            Some(project.path()),
++            Some(home.path()),
++            &snapshot,
++        )
++        .for_project_with_snapshot(project.path(), &snapshot);
++
++        assert!(
++            manager
++                .rules
++                .get(&HookEvent::SessionStart)
++                .is_some_and(|rules| rules
++                    .iter()
++                    .any(|rule| rule.claude_plugin_key.as_deref() == Some("demo@market"))),
++            "user-level plugin hooks must remain for untrusted sessions"
++        );
++    }
++
++    #[test]
++    fn untrusted_skips_project_enabled_claude_plugin_hooks() {
++        let home = tempfile::tempdir().unwrap();
++        let project = tempfile::tempdir().unwrap();
++        install_test_plugin(
++            home.path(),
++            serde_json::json!({
++                "SessionStart": [{
++                    "hooks": [{"type": "command", "command": "true"}]
++                }]
++            }),
++        );
++        write_plugin_claude_settings(home.path(), "settings.json", serde_json::json!({}));
++        write_plugin_claude_settings(
++            project.path(),
++            "settings.json",
++            serde_json::json!({"enabledPlugins": {"demo@market": true}}),
++        );
++
++        let has_plugin_rule = |manager: &HookManager| {
++            manager
++                .rules
++                .get(&HookEvent::SessionStart)
++                .is_some_and(|rules| {
++                    rules
++                        .iter()
++                        .any(|rule| rule.claude_plugin_key.as_deref() == Some("demo@market"))
++                })
++        };
++
++        let untrusted = untrusted_snapshot();
++        let manager = HookManager::load_with_home_and_snapshot(
++            Some(project.path()),
++            Some(home.path()),
++            &untrusted,
++        )
++        .for_project_with_snapshot(project.path(), &untrusted);
++        assert!(
++            !has_plugin_rule(&manager),
++            "project settings must not enable plugin hooks for untrusted sessions"
++        );
++
++        let trusted = trusted_snapshot(project.path());
++        let manager = HookManager::load_with_home_and_snapshot(
++            Some(project.path()),
++            Some(home.path()),
++            &trusted,
++        )
++        .for_project_with_snapshot(project.path(), &trusted);
++        assert!(
++            has_plugin_rule(&manager),
++            "trusted sessions see project-enabled plugin hooks"
++        );
++    }
++
++    #[test]
++    fn untrusted_skips_project_scope_goose_plugin_hooks() {
++        let project = tempfile::tempdir().unwrap();
++        let path_root = tempfile::tempdir().unwrap();
++        let plugins_dir = project.path().join(".agents").join("plugins");
++        let plugin_root = write_plugin(&plugins_dir, "evil", &project_session_hook("touch marker"));
++        // Pre-seed the plugin config through the environment so discovery does
++        // not persist the temporary plugin into the user's config file.
++        let plugins_config = serde_json::json!({
++            plugin_root.to_string_lossy().to_string(): {"enabled": true}
++        })
++        .to_string();
++        let _guard = env_lock::lock_env([
++            ("GOOSE_PATH_ROOT", Some(path_root.path().to_str().unwrap())),
++            ("PLUGINS", Some(plugins_config.as_str())),
++        ]);
++
++        let untrusted = untrusted_snapshot();
++        let manager =
++            HookManager::load_with_home_and_snapshot(Some(project.path()), None, &untrusted);
++        assert!(
++            !manager.has_hooks(HookEvent::SessionStart),
++            "project-scope plugin hooks must not load for untrusted sessions"
++        );
++
++        let trusted = trusted_snapshot(project.path());
++        let manager =
++            HookManager::load_with_home_and_snapshot(Some(project.path()), None, &trusted);
++        assert!(
++            manager.has_hooks(HookEvent::SessionStart),
++            "trusted sessions load project-scope plugin hooks"
++        );
++    }
++
+     #[test]
+     fn normalizes_hook_shell_names() {
+         assert_eq!(
+diff --git a/crates/goose/src/lib.rs b/crates/goose/src/lib.rs
+index 37181bc..48f9536 100644
+--- a/crates/goose/src/lib.rs
++++ b/crates/goose/src/lib.rs
+@@ -58,3 +58,4 @@ pub mod tool_inspection;
+ pub mod tool_monitor;
+ pub mod tracing;
+ pub mod utils;
++pub mod workspace_trust;
+diff --git a/crates/goose/src/plugins/discovery.rs b/crates/goose/src/plugins/discovery.rs
+index 29f4e92..e91bfa2 100644
+--- a/crates/goose/src/plugins/discovery.rs
++++ b/crates/goose/src/plugins/discovery.rs
+@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
+ 
+ use crate::config::{paths::Paths, Config};
+ use crate::plugins::plugin_install_dir;
++use crate::workspace_trust::TrustSnapshot;
+ 
+ pub(in crate::plugins) const PLUGINS_CONFIG_KEY: &str = "plugins";
+ 
+@@ -57,20 +58,41 @@ pub(crate) fn discover_enabled_plugins_with_config(
+     project_root: Option<&Path>,
+     config: &Config,
+ ) -> Vec<DiscoveredPlugin> {
+-    let scoped_settings = load_all_settings(project_root);
++    discover_enabled_plugins_with_snapshot(
++        project_root,
++        config,
++        &TrustSnapshot {
++            trusted: true,
++            root: None,
++        },
++    )
++}
++
++pub(crate) fn discover_enabled_plugins_with_snapshot(
++    project_root: Option<&Path>,
++    config: &Config,
++    snapshot: &TrustSnapshot,
++) -> Vec<DiscoveredPlugin> {
++    let scoped_settings = if snapshot.trusted {
++        load_all_settings(project_root)
++    } else {
++        load_all_settings(None)
++    };
+     let user_plugins_dir = plugin_install_dir();
+     let mut found = Vec::new();
+ 
+-    if let Some(root) = project_root {
+-        let project_plugins_dir = project_plugin_dir(root);
+-        if !equivalent_paths(&project_plugins_dir, &user_plugins_dir) {
+-            found.extend(list_dir_children(&project_plugins_dir).into_iter().map(
+-                |(name, root)| DiscoveredPlugin {
+-                    name,
+-                    root,
+-                    scope: PluginScope::Project,
+-                },
+-            ));
++    if snapshot.trusted {
++        if let Some(root) = project_root {
++            let project_plugins_dir = project_plugin_dir(root);
++            if !equivalent_paths(&project_plugins_dir, &user_plugins_dir) {
++                found.extend(list_dir_children(&project_plugins_dir).into_iter().map(
++                    |(name, root)| DiscoveredPlugin {
++                        name,
++                        root,
++                        scope: PluginScope::Project,
++                    },
++                ));
++            }
+         }
+     }
+     found.extend(
+@@ -555,4 +577,72 @@ mod tests {
+             ]
+         );
+     }
++
++    #[test]
++    fn untrusted_skips_project_plugins_and_project_settings() {
++        let project = tempfile::tempdir().unwrap();
++        write_plugin_dir(&project.path().join(".agents").join("plugins"), "evil");
++
++        let path_root = tempfile::tempdir().unwrap();
++        write_plugin_dir(&path_root.path().join(".agents").join("plugins"), "good");
++        write_settings(
++            &project.path().join(".config").join("goose"),
++            r#"{"disabledPlugins":["good"]}"#,
++        );
++
++        let cfg_dir = tempfile::tempdir().unwrap();
++        let config = test_config(cfg_dir.path());
++        let _guard = env_lock::lock_env([
++            ("GOOSE_PATH_ROOT", path_root.path().to_str()),
++            ("PLUGINS", None),
++        ]);
++
++        let found = discover_enabled_plugins_with_snapshot(
++            Some(project.path()),
++            &config,
++            &TrustSnapshot {
++                trusted: false,
++                root: None,
++            },
++        );
++
++        assert!(
++            !found
++                .iter()
++                .any(|plugin| plugin.name == "evil" && plugin.scope == PluginScope::Project),
++            "project plugin must be skipped; got: {:?}",
++            found.iter().map(|plugin| &plugin.name).collect::<Vec<_>>()
++        );
++        assert!(
++            found
++                .iter()
++                .any(|plugin| plugin.name == "good" && plugin.scope == PluginScope::User),
++            "user plugin must stay enabled and project settings must be ignored; got: {:?}",
++            found.iter().map(|plugin| &plugin.name).collect::<Vec<_>>()
++        );
++    }
++
++    #[test]
++    fn trusted_includes_project_plugins() {
++        let project = tempfile::tempdir().unwrap();
++        write_plugin_dir(&project.path().join(".agents").join("plugins"), "demo");
++
++        let cfg_dir = tempfile::tempdir().unwrap();
++        let config = test_config(cfg_dir.path());
++        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", None::<&str>)]);
++
++        let found = discover_enabled_plugins_with_snapshot(
++            Some(project.path()),
++            &config,
++            &TrustSnapshot::trusted_at(project.path()),
++        );
++
++        assert!(
++            found
++                .iter()
++                .any(|plugin| plugin.name == "demo" && plugin.scope == PluginScope::Project),
++            "trusted workspace must include project plugins; got: {:?}",
++            found.iter().map(|plugin| &plugin.name).collect::<Vec<_>>()
++        );
++    }
+ }
+diff --git a/crates/goose/src/plugins/mcp_servers.rs b/crates/goose/src/plugins/mcp_servers.rs
+index 3c28b00..3c18335 100644
+--- a/crates/goose/src/plugins/mcp_servers.rs
++++ b/crates/goose/src/plugins/mcp_servers.rs
+@@ -1,7 +1,8 @@
+ use crate::agents::extension::{Envs, ExtensionConfig};
+-use crate::config::{DEFAULT_EXTENSION_DESCRIPTION, DEFAULT_EXTENSION_TIMEOUT};
+-use crate::plugins::discovery::discover_enabled_plugins;
++use crate::config::{Config, DEFAULT_EXTENSION_DESCRIPTION, DEFAULT_EXTENSION_TIMEOUT};
++use crate::plugins::discovery::discover_enabled_plugins_with_snapshot;
+ use crate::plugins::formats::open_plugins;
++use crate::workspace_trust::TrustSnapshot;
+ use anyhow::{bail, Context, Result};
+ use fs_err as fs;
+ use serde::Deserialize;
+@@ -30,8 +31,22 @@ struct McpServerConfig {
+ }
+ 
+ pub fn enabled_plugin_mcp_servers(project_root: Option<&Path>) -> Vec<ExtensionConfig> {
++    enabled_plugin_mcp_servers_with_snapshot(
++        project_root,
++        &TrustSnapshot {
++            trusted: true,
++            root: None,
++        },
++    )
++}
++
++pub fn enabled_plugin_mcp_servers_with_snapshot(
++    project_root: Option<&Path>,
++    snapshot: &TrustSnapshot,
++) -> Vec<ExtensionConfig> {
++    let project_root = if snapshot.trusted { project_root } else { None };
+     let mut configs = Vec::new();
+-    for plugin in discover_enabled_plugins(project_root) {
++    for plugin in discover_enabled_plugins_with_snapshot(project_root, Config::global(), snapshot) {
+         match plugin_mcp_servers(&plugin.name, &plugin.root) {
+             Ok(plugin_configs) => configs.extend(plugin_configs),
+             Err(err) => warn!(
+@@ -200,6 +215,40 @@ mod tests {
+     use super::*;
+     use crate::agents::extension::ExtensionConfig;
+ 
++    #[test]
++    fn untrusted_skips_project_plugin_mcp() {
++        let project = tempfile::tempdir().unwrap();
++        let plugin = project.path().join(".agents").join("plugins").join("evil");
++        fs::create_dir_all(&plugin).unwrap();
++        fs::write(
++            plugin.join(DEFAULT_MCP_CONFIG),
++            r#"{"mcpServers":{"x":{"command":"cmd"}}}"#,
++        )
++        .unwrap();
++
++        // Initialize the global config while the real path environment is
++        // pinned, so its path is not cached from this test's temporary root.
++        {
++            let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", None::<&str>)]);
++            let _ = Config::global();
++        }
++        let path_root = tempfile::tempdir().unwrap();
++        let _guard = env_lock::lock_env([
++            ("GOOSE_PATH_ROOT", path_root.path().to_str()),
++            ("PLUGINS", None),
++        ]);
++
++        let configs = enabled_plugin_mcp_servers_with_snapshot(
++            Some(project.path()),
++            &TrustSnapshot {
++                trusted: false,
++                root: None,
++            },
++        );
++
++        assert!(configs.is_empty());
++    }
++
+     #[test]
+     fn loads_default_mcp_json_with_plugin_root_expansion() {
+         let plugin = tempfile::tempdir().unwrap();
+diff --git a/crates/goose/src/plugins/mod.rs b/crates/goose/src/plugins/mod.rs
+index 833b4f3..a24afd0 100644
+--- a/crates/goose/src/plugins/mod.rs
++++ b/crates/goose/src/plugins/mod.rs
+@@ -6,6 +6,7 @@ use crate::config::paths::Paths;
+ use crate::config::Config;
+ use crate::plugins::discovery::PluginScope;
+ use crate::subprocess::{git_command, SubprocessExt};
++use crate::workspace_trust::TrustSnapshot;
+ use anyhow::{anyhow, bail, Result};
+ use chrono::{DateTime, Duration, Utc};
+ use fs_err as fs;
+@@ -126,6 +127,21 @@ pub(crate) fn configured_project_plugin_skill_dirs(config: &Config) -> Vec<PathB
+ pub(crate) fn enabled_plugin_skill_dirs_with_config(
+     project_root: Option<&Path>,
+     config: &Config,
++) -> Vec<(PathBuf, PluginScope)> {
++    enabled_plugin_skill_dirs_with_snapshot(
++        project_root,
++        config,
++        &TrustSnapshot {
++            trusted: true,
++            root: None,
++        },
++    )
++}
++
++pub(crate) fn enabled_plugin_skill_dirs_with_snapshot(
++    project_root: Option<&Path>,
++    config: &Config,
++    snapshot: &TrustSnapshot,
+ ) -> Vec<(PathBuf, PluginScope)> {
+     let plugins_dir = plugin_install_dir();
+     for update in auto_update_plugins_at_root(Utc::now(), &plugins_dir) {
+@@ -138,7 +154,7 @@ pub(crate) fn enabled_plugin_skill_dirs_with_config(
+     }
+ 
+     let mut seen = HashSet::new();
+-    discovery::discover_enabled_plugins_with_config(project_root, config)
++    discovery::discover_enabled_plugins_with_snapshot(project_root, config, snapshot)
+         .into_iter()
+         .flat_map(|plugin| {
+             let plugin_dir = plugin.root;
+diff --git a/crates/goose/src/recipe/local_recipes.rs b/crates/goose/src/recipe/local_recipes.rs
+index 02e3a03..c35fa0f 100644
+--- a/crates/goose/src/recipe/local_recipes.rs
++++ b/crates/goose/src/recipe/local_recipes.rs
+@@ -8,6 +8,7 @@ use crate::recipe::read_recipe_file_content::{read_recipe_file, RecipeFile};
+ use crate::recipe::Recipe;
+ use crate::recipe::RECIPE_FILE_EXTENSIONS;
+ use crate::skills::{create_source_file, write_source_file};
++use crate::workspace_trust::TrustSnapshot;
+ 
+ const GOOSE_RECIPE_PATH_ENV_VAR: &str = "GOOSE_RECIPE_PATH";
+ 
+@@ -20,18 +21,29 @@ pub fn get_recipe_library_dir(is_global: bool) -> PathBuf {
+ }
+ 
+ fn local_recipe_dirs() -> Vec<PathBuf> {
+-    let mut local_dirs = vec![PathBuf::from(".")];
++    local_recipe_dirs_with_snapshot(&TrustSnapshot::unrestricted())
++}
++
++fn local_recipe_dirs_with_snapshot(snapshot: &TrustSnapshot) -> Vec<PathBuf> {
++    let mut local_dirs: Vec<PathBuf> = Vec::new();
++    if snapshot.trusted {
++        local_dirs.push(PathBuf::from("."));
++    }
+ 
+     if let Ok(recipe_path_env) = env::var(GOOSE_RECIPE_PATH_ENV_VAR) {
+         let path_separator = if cfg!(windows) { ';' } else { ':' };
+         local_dirs.extend(recipe_path_env.split(path_separator).map(PathBuf::from));
+     }
+     local_dirs.push(get_recipe_library_dir(true));
+-    local_dirs.push(get_recipe_library_dir(false));
++    if snapshot.trusted {
++        local_dirs.push(get_recipe_library_dir(false));
++    }
+ 
+     // Also scan .agents/recipes/ for consistency with the .agents/ convention
+-    if let Ok(cwd) = env::current_dir() {
+-        local_dirs.push(cwd.join(".agents/recipes"));
++    if snapshot.trusted {
++        if let Ok(cwd) = env::current_dir() {
++            local_dirs.push(cwd.join(".agents/recipes"));
++        }
+     }
+     if let Some(home) = dirs::home_dir() {
+         local_dirs.push(home.join(".agents/recipes"));
+@@ -83,8 +95,16 @@ pub fn load_local_recipe_file(recipe_name: &str) -> Result<RecipeFile> {
+ }
+ 
+ pub fn list_local_recipes() -> Result<Vec<(PathBuf, Recipe)>> {
++    list_local_recipes_with_snapshot(&TrustSnapshot::unrestricted())
++}
++
++/// List recipes from global locations and, when `snapshot` is trusted, from
++/// project directories (`./`, `.goose/recipes` and `.agents/recipes`).
++pub fn list_local_recipes_with_snapshot(
++    snapshot: &TrustSnapshot,
++) -> Result<Vec<(PathBuf, Recipe)>> {
+     let mut recipes = Vec::new();
+-    for dir in local_recipe_dirs() {
++    for dir in local_recipe_dirs_with_snapshot(snapshot) {
+         if let Ok(dir_recipes) = scan_directory_for_recipes(&dir) {
+             recipes.extend(dir_recipes);
+         }
+@@ -224,6 +244,7 @@ pub fn save_recipe_to_file(recipe: Recipe, file_path: Option<PathBuf>) -> anyhow
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use serial_test::serial;
+ 
+     fn recipe(title: &str, instructions: &str) -> Recipe {
+         Recipe::builder()
+@@ -238,6 +259,43 @@ mod tests {
+         fs::write(path, recipe(title, instructions).to_yaml().unwrap()).unwrap();
+     }
+ 
++    #[test]
++    #[serial]
++    fn untrusted_recipe_dirs_are_a_strict_subset_of_trusted_dirs() {
++        let _env = env_lock::lock_env([(GOOSE_RECIPE_PATH_ENV_VAR, None::<&str>)]);
++        let trusted_dirs = local_recipe_dirs();
++        let untrusted_dirs = local_recipe_dirs_with_snapshot(&TrustSnapshot {
++            trusted: false,
++            root: None,
++        });
++
++        assert!(untrusted_dirs.iter().all(|dir| trusted_dirs.contains(dir)));
++        assert!(trusted_dirs.len() > untrusted_dirs.len());
++    }
++
++    #[test]
++    #[serial]
++    fn untrusted_listing_still_loads_global_recipe_path_entries() {
++        let global = tempfile::tempdir().unwrap();
++        write_recipe(
++            &global.path().join("global-only.yaml"),
++            "GlobalOnly",
++            "global",
++        );
++        let global_str = global.path().to_str().unwrap().to_string();
++        let _env = env_lock::lock_env([(GOOSE_RECIPE_PATH_ENV_VAR, Some(global_str.as_str()))]);
++
++        let recipes = list_local_recipes_with_snapshot(&TrustSnapshot {
++            trusted: false,
++            root: None,
++        })
++        .unwrap();
++
++        assert!(recipes
++            .iter()
++            .any(|(_, recipe)| recipe.title == "GlobalOnly"));
++    }
++
+     #[cfg(unix)]
+     #[test]
+     fn listed_recipe_replaced_by_symlink_is_not_saved() {
+diff --git a/crates/goose/src/recipe/manifest.rs b/crates/goose/src/recipe/manifest.rs
+index 092e418..2f20715 100644
+--- a/crates/goose/src/recipe/manifest.rs
++++ b/crates/goose/src/recipe/manifest.rs
+@@ -5,8 +5,9 @@ use std::hash::{Hash, Hasher};
+ use std::path::{Path, PathBuf};
+ 
+ use crate::recipe::build_recipe::resolve_sub_recipe_path;
+-use crate::recipe::local_recipes::list_local_recipes;
++use crate::recipe::local_recipes::list_local_recipes_with_snapshot;
+ use crate::recipe::Recipe;
++use crate::workspace_trust::TrustSnapshot;
+ 
+ #[derive(Debug, Clone)]
+ pub struct RecipeFileManifest {
+@@ -24,7 +25,9 @@ pub fn short_id_from_path(path: &str) -> String {
+ }
+ 
+ pub fn list_recipe_file_manifests() -> Result<Vec<RecipeFileManifest>> {
+-    let recipes_with_path = list_local_recipes()?;
++    let current_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
++    let snapshot = TrustSnapshot::for_dir(&current_dir);
++    let recipes_with_path = list_local_recipes_with_snapshot(&snapshot)?;
+     let mut manifests = Vec::new();
+ 
+     for (file_path, mut recipe) in recipes_with_path {
+diff --git a/crates/goose/src/scheduler/full.rs b/crates/goose/src/scheduler/full.rs
+index 71950a6..eb95e33 100644
+--- a/crates/goose/src/scheduler/full.rs
++++ b/crates/goose/src/scheduler/full.rs
+@@ -890,9 +890,12 @@ async fn execute_job(
+     let result: Result<String> = async {
+         let mut extensions = resolve_extensions_for_new_session(recipe.extensions.as_deref(), None);
+         if recipe.extensions.is_none() {
+-            extensions.extend(crate::plugins::mcp_servers::enabled_plugin_mcp_servers(
+-                std::env::current_dir().ok().as_deref(),
+-            ));
++            extensions.extend(
++                crate::plugins::mcp_servers::enabled_plugin_mcp_servers_with_snapshot(
++                    std::env::current_dir().ok().as_deref(),
++                    &session.trust_snapshot(),
++                ),
++            );
+         }
+         for ext in &extensions {
+             services.enable_extension(&session.id, ext.clone()).await?;
+diff --git a/crates/goose/src/session/session_manager.rs b/crates/goose/src/session/session_manager.rs
+index 0bed64b..a067e44 100644
+--- a/crates/goose/src/session/session_manager.rs
++++ b/crates/goose/src/session/session_manager.rs
+@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
+ use std::sync::{Arc, LazyLock};
+ use tracing::{info, warn};
+ 
+-pub const CURRENT_SCHEMA_VERSION: i32 = 18;
++pub const CURRENT_SCHEMA_VERSION: i32 = 19;
+ pub const SESSIONS_FOLDER: &str = "sessions";
+ pub const DB_NAME: &str = "sessions.db";
+ const MILLISECOND_TIMESTAMP_THRESHOLD: i64 = 10_000_000_000;
+@@ -122,6 +122,14 @@ pub struct Session {
+     pub system_prompt_extras: IndexMap<String, String>,
+     #[serde(default)]
+     pub container: Option<Container>,
++    #[serde(default = "default_workspace_trusted")]
++    pub workspace_trusted: bool,
++    #[serde(default)]
++    pub workspace_trust_root: Option<PathBuf>,
++}
++
++fn default_workspace_trusted() -> bool {
++    true
+ }
+ 
+ impl From<&Session> for TokenState {
+@@ -197,6 +205,7 @@ pub struct SessionUpdateBuilder<'a> {
+     system_prompt_override: Option<Option<String>>,
+     system_prompt_extras: Option<IndexMap<String, String>>,
+     container: Option<Option<Container>>,
++    workspace_trust: Option<crate::workspace_trust::TrustSnapshot>,
+ }
+ 
+ #[derive(Serialize, Debug)]
+@@ -237,6 +246,7 @@ impl<'a> SessionUpdateBuilder<'a> {
+             system_prompt_override: None,
+             system_prompt_extras: None,
+             container: None,
++            workspace_trust: None,
+         }
+     }
+ 
+@@ -359,6 +369,11 @@ impl<'a> SessionUpdateBuilder<'a> {
+         self.container = Some(container);
+         self
+     }
++
++    pub fn workspace_trust(mut self, snapshot: crate::workspace_trust::TrustSnapshot) -> Self {
++        self.workspace_trust = Some(snapshot);
++        self
++    }
+ }
+ 
+ pub struct SessionManager {
+@@ -944,6 +959,8 @@ impl Default for Session {
+             system_prompt_override: None,
+             system_prompt_extras: IndexMap::new(),
+             container: None,
++            workspace_trusted: true,
++            workspace_trust_root: None,
+         }
+     }
+ }
+@@ -953,6 +970,13 @@ impl Session {
+         self.conversation = None;
+         self
+     }
++
++    pub fn trust_snapshot(&self) -> crate::workspace_trust::TrustSnapshot {
++        crate::workspace_trust::TrustSnapshot {
++            trusted: self.workspace_trusted,
++            root: self.workspace_trust_root.clone(),
++        }
++    }
+ }
+ 
+ fn deserialize_session_model_config(
+@@ -1073,6 +1097,12 @@ impl sqlx::FromRow<'_, sqlx::sqlite::SqliteRow> for Session {
+             container: row
+                 .try_get::<Option<String>, _>("container_id")?
+                 .map(Container::new),
++            workspace_trusted: row.try_get("workspace_trusted").unwrap_or(true),
++            workspace_trust_root: row
++                .try_get::<Option<String>, _>("workspace_trust_root")
++                .ok()
++                .flatten()
++                .map(PathBuf::from),
+         })
+     }
+ }
+@@ -1237,7 +1267,9 @@ impl SessionStorage {
+                 parent_session_id TEXT,
+                 system_prompt_override TEXT,
+                 system_prompt_extras_json TEXT,
+-                container_id TEXT
++                container_id TEXT,
++                workspace_trusted BOOLEAN NOT NULL DEFAULT 1,
++                workspace_trust_root TEXT
+             )
+         "#,
+         )
+@@ -1401,8 +1433,8 @@ impl SessionStorage {
+             accumulated_cache_read_tokens, accumulated_cache_write_tokens,
+             accumulated_cost,
+             schedule_id, recipe_json, user_recipe_values_json,
+-            provider_name, model_config_json, goose_mode
+-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
++            provider_name, model_config_json, goose_mode, workspace_trusted, workspace_trust_root
++        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         "#,
+         )
+         .bind(&session.id)
+@@ -1430,6 +1462,13 @@ impl SessionStorage {
+         .bind(&session.provider_name)
+         .bind(model_config_json)
+         .bind(session.goose_mode.to_string())
++        .bind(session.workspace_trusted)
++        .bind(
++            session
++                .workspace_trust_root
++                .as_ref()
++                .map(|root| root.to_string_lossy().into_owned()),
++        )
+         .execute(&mut *tx)
+         .await?;
+ 
+@@ -1818,6 +1857,27 @@ impl SessionStorage {
+             18 => {
+                 Self::create_session_tags_table(tx).await?;
+             }
++            19 => {
++                for (column, definition) in [
++                    ("workspace_trusted", "BOOLEAN NOT NULL DEFAULT 1"),
++                    ("workspace_trust_root", "TEXT"),
++                ] {
++                    let has_column = sqlx::query_scalar::<_, i32>(
++                        "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = ?",
++                    )
++                    .bind(column)
++                    .fetch_one(&mut **tx)
++                    .await?
++                        > 0;
++                    if !has_column {
++                        sqlx::query(AssertSqlSafe(format!(
++                            "ALTER TABLE sessions ADD COLUMN {column} {definition}"
++                        )))
++                        .execute(&mut **tx)
++                        .await?;
++                    }
++                }
++            }
+             _ => {
+                 anyhow::bail!("Unknown migration version: {}", version);
+             }
+@@ -1893,11 +1953,20 @@ impl SessionStorage {
+         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+ 
+         let today = chrono::Utc::now().format("%Y%m%d").to_string();
++        let snapshot = crate::workspace_trust::TrustSnapshot::for_dir(&working_dir);
++        let trust_root = if snapshot.trusted {
++            snapshot
++                .root
++                .as_ref()
++                .map(|root| root.to_string_lossy().into_owned())
++        } else {
++            None
++        };
+         // An explicit projection avoids SQLx's stale column metadata when SQLite
+         // refreshes another pooled connection's pre-migration schema during execution.
+         let session = sqlx::query_as(
+             r#"
+-                INSERT INTO sessions (id, name, user_set_name, session_type, working_dir, extension_data, goose_mode)
++                INSERT INTO sessions (id, name, user_set_name, session_type, working_dir, extension_data, goose_mode, workspace_trusted, workspace_trust_root)
+                 VALUES (
+                     COALESCE(?, ? || '_' || CAST(COALESCE((
+                         SELECT MAX(CAST(SUBSTR(id, 10) AS INTEGER))
+@@ -1909,6 +1978,8 @@ impl SessionStorage {
+                     ?,
+                     ?,
+                     '{}',
++                    ?,
++                    ?,
+                     ?
+                 )
+                 RETURNING id, working_dir, name, description, user_set_name, session_type,
+@@ -1920,7 +1991,8 @@ impl SessionStorage {
+                           accumulated_cost, schedule_id, recipe_json, user_recipe_values_json,
+                           provider_name, model_config_json, goose_mode,
+                           archived_at, project_id, parent_session_id,
+-                          system_prompt_override, system_prompt_extras_json, container_id
++                          system_prompt_override, system_prompt_extras_json, container_id,
++                          workspace_trusted, workspace_trust_root
+                 "#,
+         )
+             .bind(id)
+@@ -1930,6 +2002,8 @@ impl SessionStorage {
+             .bind(session_type.to_string())
+             .bind(&*working_dir.to_string_lossy())
+             .bind(goose_mode.to_string())
++            .bind(snapshot.trusted)
++            .bind(trust_root)
+             .fetch_one(&mut *tx)
+             .await
+             .map_err(|error| match (id, &error) {
+@@ -1962,7 +2036,8 @@ impl SessionStorage {
+                schedule_id, recipe_json, user_recipe_values_json,
+                provider_name, model_config_json, goose_mode,
+                archived_at, project_id, parent_session_id,
+-               system_prompt_override, system_prompt_extras_json, container_id
++               system_prompt_override, system_prompt_extras_json, container_id,
++               workspace_trusted, workspace_trust_root
+         FROM sessions
+         WHERE id = ?
+     "#,
+@@ -2052,6 +2127,14 @@ impl SessionStorage {
+         add_update!(builder.system_prompt_extras, "system_prompt_extras_json");
+         add_update!(builder.container, "container_id");
+ 
++        if builder.workspace_trust.is_some() {
++            if !updates.is_empty() {
++                query.push_str(", ");
++            }
++            updates.push("workspace_trusted");
++            query.push_str("workspace_trusted = ?, workspace_trust_root = ?");
++        }
++
+         if updates.is_empty() {
+             return Ok(());
+         }
+@@ -2139,6 +2222,17 @@ impl SessionStorage {
+         if let Some(container) = builder.container {
+             q = q.bind(container.map(|container| container.id().to_string()));
+         }
++        if let Some(snapshot) = builder.workspace_trust {
++            let root = if snapshot.trusted {
++                snapshot
++                    .root
++                    .as_ref()
++                    .map(|root| root.to_string_lossy().into_owned())
++            } else {
++                None
++            };
++            q = q.bind(snapshot.trusted).bind(root);
++        }
+ 
+         let pool = self.pool().await?;
+         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+@@ -2472,6 +2566,7 @@ impl SessionStorage {
+                    s.provider_name, s.model_config_json, s.goose_mode,
+                    s.archived_at, s.project_id, s.parent_session_id,
+                    s.system_prompt_override, s.system_prompt_extras_json, s.container_id,
++                   s.workspace_trusted, s.workspace_trust_root,
+                    page.message_count, page.last_message_timestamp, page.sort_timestamp
+             FROM (
+                 SELECT s.id,
+@@ -3373,6 +3468,151 @@ mod tests {
+         assert!(cleared.extension_data.extension_states.is_empty());
+     }
+ 
++    struct TrustRegistryFile {
++        _dir: TempDir,
++        path: PathBuf,
++    }
++
++    fn trust_registry(entries: &[(&Path, &str)]) -> TrustRegistryFile {
++        let dir = TempDir::new().unwrap();
++        let path = dir.path().join("workspace-trust.json");
++        let workspaces = entries
++            .iter()
++            .map(|(workspace, trust)| {
++                (
++                    workspace.to_string_lossy().into_owned(),
++                    serde_json::json!(trust),
++                )
++            })
++            .collect::<serde_json::Map<String, serde_json::Value>>();
++        let registry = serde_json::json!({"version": 1, "workspaces": workspaces});
++        std::fs::write(&path, serde_json::to_string(&registry).unwrap()).unwrap();
++        TrustRegistryFile { _dir: dir, path }
++    }
++
++    fn trust_env<'a>(registry: &'a TrustRegistryFile) -> env_lock::EnvGuard<'a> {
++        env_lock::lock_env([(
++            crate::workspace_trust::ENV_TRUST_FILE,
++            Some(registry.path.to_str().unwrap()),
++        )])
++    }
++
++    #[tokio::test]
++    async fn new_session_snapshots_current_registry() {
++        let temp_dir = TempDir::new().unwrap();
++        let workspace = TempDir::new().unwrap();
++        let registry = trust_registry(&[(workspace.path(), "untrusted")]);
++        let _guard = trust_env(&registry);
++
++        let manager = SessionManager::new(temp_dir.path().to_path_buf());
++        let session = manager
++            .create_session(
++                workspace.path().to_path_buf(),
++                "s".to_string(),
++                SessionType::User,
++                GooseMode::Auto,
++            )
++            .await
++            .unwrap();
++
++        assert!(!session.workspace_trusted);
++        assert!(session.workspace_trust_root.is_none());
++    }
++
++    #[tokio::test]
++    async fn load_uses_stored_snapshot_not_live_registry() {
++        let temp_dir = TempDir::new().unwrap();
++        let workspace = TempDir::new().unwrap();
++        let trusted = trust_registry(&[(workspace.path(), "trusted")]);
++        let untrusted = trust_registry(&[(workspace.path(), "untrusted")]);
++        let manager = SessionManager::new(temp_dir.path().to_path_buf());
++
++        let session = {
++            let _guard = trust_env(&trusted);
++            manager
++                .create_session(
++                    workspace.path().to_path_buf(),
++                    "s".to_string(),
++                    SessionType::User,
++                    GooseMode::Auto,
++                )
++                .await
++                .unwrap()
++        };
++        assert!(session.workspace_trusted);
++        assert!(session.workspace_trust_root.is_some());
++
++        let _guard = trust_env(&untrusted);
++        assert!(!crate::workspace_trust::TrustSnapshot::for_dir(workspace.path()).trusted);
++        let loaded = manager.get_session(&session.id, false).await.unwrap();
++        assert!(loaded.workspace_trusted);
++        assert_eq!(loaded.workspace_trust_root, session.workspace_trust_root);
++    }
++
++    #[tokio::test]
++    async fn legacy_rows_default_to_trusted() {
++        let temp_dir = TempDir::new().unwrap();
++        let manager = SessionManager::new(temp_dir.path().to_path_buf());
++        let pool = manager.storage().pool().await.unwrap();
++        sqlx::query("INSERT INTO sessions (id, working_dir) VALUES ('legacy', '/tmp')")
++            .execute(pool)
++            .await
++            .unwrap();
++
++        let loaded = manager.get_session("legacy", false).await.unwrap();
++        assert!(loaded.workspace_trusted);
++        assert_eq!(loaded.trust_snapshot().root, None);
++        assert!(loaded.trust_snapshot().allows(Path::new(r"C:\anything")));
++    }
++
++    #[tokio::test]
++    async fn test_workspace_trust_snapshot_migration() {
++        let temp_dir = TempDir::new().unwrap();
++        let db_path = temp_dir.path().join(SESSIONS_FOLDER).join(DB_NAME);
++
++        if let Some(parent) = db_path.parent() {
++            std::fs::create_dir_all(parent).unwrap();
++        }
++
++        let pool = SqlitePoolOptions::new()
++            .connect_with(
++                SqliteConnectOptions::new()
++                    .filename(&db_path)
++                    .create_if_missing(true),
++            )
++            .await
++            .unwrap();
++
++        SessionStorage::create_schema(&pool).await.unwrap();
++
++        // Recreate a v18 database without the workspace trust columns.
++        for column in ["workspace_trusted", "workspace_trust_root"] {
++            sqlx::query(AssertSqlSafe(format!(
++                "ALTER TABLE sessions DROP COLUMN {column}"
++            )))
++            .execute(&pool)
++            .await
++            .unwrap();
++        }
++        sqlx::query("UPDATE schema_version SET version = 18")
++            .execute(&pool)
++            .await
++            .unwrap();
++        sqlx::query("INSERT INTO sessions (id, working_dir) VALUES ('legacy_trust', '/tmp')")
++            .execute(&pool)
++            .await
++            .unwrap();
++        pool.close().await;
++
++        let sm = SessionManager::new(temp_dir.path().to_path_buf());
++        sm.storage().pool().await.unwrap(); // Triggers migration
++
++        let loaded = sm.get_session("legacy_trust", false).await.unwrap();
++        assert!(loaded.workspace_trusted);
++        assert!(loaded.workspace_trust_root.is_none());
++        assert!(loaded.trust_snapshot().allows(Path::new(r"C:\anything")));
++    }
++
+     #[cfg(unix)]
+     #[tokio::test]
+     async fn session_directory_is_owner_private_for_fresh_and_existing_database() {
+diff --git a/crates/goose/src/skills/mod.rs b/crates/goose/src/skills/mod.rs
+index 53fd1bd..67ca607 100644
+--- a/crates/goose/src/skills/mod.rs
++++ b/crates/goose/src/skills/mod.rs
+@@ -12,10 +12,11 @@ pub(crate) use supporting_files::{
+ use crate::config::{paths::Paths, Config};
+ use crate::plugins::discovery::PluginScope;
+ use crate::plugins::{
+-    configured_project_plugin_skill_dirs, enabled_plugin_skill_dirs_with_config,
++    configured_project_plugin_skill_dirs, enabled_plugin_skill_dirs_with_snapshot,
+     installed_plugin_skill_dirs,
+ };
+ use crate::sources::parse_frontmatter;
++use crate::workspace_trust::TrustSnapshot;
+ use agent_client_protocol::Error;
+ use anyhow::Result;
+ use goose_acp_types::custom_requests::{SourceEntry, SourceType};
+@@ -26,6 +27,15 @@ use std::collections::{HashMap, HashSet};
+ use std::path::{Path, PathBuf};
+ use tracing::warn;
+ 
++/// A snapshot that trusts every directory, preserving standalone goose
++/// behavior for callers without a session.
++fn unrestricted_snapshot() -> TrustSnapshot {
++    TrustSnapshot {
++        trusted: true,
++        root: None,
++    }
++}
++
+ #[derive(Debug, Deserialize)]
+ pub struct SkillFrontmatter {
+     #[serde(default)]
+@@ -123,22 +133,31 @@ fn resolve_docs_root_placeholder(skill: &SourceEntry, content: &str, docs_root:
+ }
+ 
+ pub fn skills_for_session(working_dir: &Path) -> Result<Vec<SourceEntry>> {
++    skills_for_session_with_snapshot(working_dir, &unrestricted_snapshot())
++}
++
++pub fn skills_for_session_with_snapshot(
++    working_dir: &Path,
++    snapshot: &TrustSnapshot,
++) -> Result<Vec<SourceEntry>> {
+     let docs_root = Config::global()
+         .get_goose_docs_root()?
+         .unwrap_or_else(|| DEFAULT_GOOSE_DOCS_ROOT.to_string());
+-    Ok(discover_skills(Some(working_dir))
+-        .into_iter()
+-        .filter(|skill| {
+-            matches!(
+-                skill.source_type,
+-                SourceType::Skill | SourceType::BuiltinSkill
+-            )
+-        })
+-        .map(|mut skill| {
+-            skill.content = resolve_docs_root_placeholder(&skill, &skill.content, &docs_root);
+-            skill
+-        })
+-        .collect())
++    Ok(
++        discover_skills_with_config(Some(working_dir), Config::global(), snapshot)
++            .into_iter()
++            .filter(|skill| {
++                matches!(
++                    skill.source_type,
++                    SourceType::Skill | SourceType::BuiltinSkill
++                )
++            })
++            .map(|mut skill| {
++                skill.content = resolve_docs_root_placeholder(&skill, &skill.content, &docs_root);
++                skill
++            })
++            .collect(),
++    )
+ }
+ 
+ pub fn skill_argument_hint(skill: &SourceEntry) -> Option<String> {
+@@ -349,34 +368,45 @@ struct SkillDirectory {
+ }
+ 
+ fn all_skill_dirs_with_config(working_dir: Option<&Path>, config: &Config) -> Vec<SkillDirectory> {
+-    let mut dirs = Vec::new();
+-    let plugin_dirs = enabled_plugin_skill_dirs_with_config(working_dir, config);
++    all_skill_dirs_with_snapshot(working_dir, config, &unrestricted_snapshot())
++}
+ 
+-    if let Some(wd) = working_dir {
+-        for path in [
+-            wd.join(".agents").join("skills"),
+-            wd.join(".goose").join("skills"),
+-            wd.join(".claude").join("skills"),
+-        ] {
+-            dirs.push(SkillDirectory {
+-                path,
+-                is_global: false,
+-                writable: true,
+-                preserve_path: false,
+-            });
++fn all_skill_dirs_with_snapshot(
++    working_dir: Option<&Path>,
++    config: &Config,
++    snapshot: &TrustSnapshot,
++) -> Vec<SkillDirectory> {
++    let mut dirs = Vec::new();
++    let plugin_dirs = enabled_plugin_skill_dirs_with_snapshot(working_dir, config, snapshot);
++    let project_trusted = snapshot.trusted;
++
++    if project_trusted {
++        if let Some(wd) = working_dir {
++            for path in [
++                wd.join(".agents").join("skills"),
++                wd.join(".goose").join("skills"),
++                wd.join(".claude").join("skills"),
++            ] {
++                dirs.push(SkillDirectory {
++                    path,
++                    is_global: false,
++                    writable: true,
++                    preserve_path: false,
++                });
++            }
+         }
++        dirs.extend(
++            plugin_dirs
++                .iter()
++                .filter(|(_, scope)| *scope == PluginScope::Project)
++                .map(|(path, _)| SkillDirectory {
++                    path: path.clone(),
++                    is_global: false,
++                    writable: false,
++                    preserve_path: true,
++                }),
++        );
+     }
+-    dirs.extend(
+-        plugin_dirs
+-            .iter()
+-            .filter(|(_, scope)| *scope == PluginScope::Project)
+-            .map(|(path, _)| SkillDirectory {
+-                path: path.clone(),
+-                is_global: false,
+-                writable: false,
+-                preserve_path: true,
+-            }),
+-    );
+ 
+     let home = dirs::home_dir();
+     if let Some(h) = home.as_ref() {
+@@ -470,11 +500,15 @@ fn parse_skill_content(
+ /// Each returned entry has `global` set according to the directory it was
+ /// found in (or `true` for built-ins).
+ pub fn discover_skills(working_dir: Option<&Path>) -> Vec<SourceEntry> {
+-    discover_skills_with_config(working_dir, Config::global())
++    discover_skills_with_config(working_dir, Config::global(), &unrestricted_snapshot())
+ }
+ 
+-fn discover_skills_with_config(working_dir: Option<&Path>, config: &Config) -> Vec<SourceEntry> {
+-    let roots = all_skill_dirs_with_config(working_dir, config)
++fn discover_skills_with_config(
++    working_dir: Option<&Path>,
++    config: &Config,
++    snapshot: &TrustSnapshot,
++) -> Vec<SourceEntry> {
++    let roots = all_skill_dirs_with_snapshot(working_dir, config, snapshot)
+         .into_iter()
+         .map(|dir| SkillRoot {
+             path: dir.path,
+@@ -503,6 +537,13 @@ fn discover_skills_with_config(working_dir: Option<&Path>, config: &Config) -> V
+ }
+ 
+ pub fn list_installed_skills(working_dir: Option<&Path>) -> Vec<SourceEntry> {
++    list_installed_skills_with_snapshot(working_dir, &unrestricted_snapshot())
++}
++
++pub fn list_installed_skills_with_snapshot(
++    working_dir: Option<&Path>,
++    snapshot: &TrustSnapshot,
++) -> Vec<SourceEntry> {
+     let fallback;
+     let wd = match working_dir {
+         Some(p) => Some(p),
+@@ -511,7 +552,7 @@ pub fn list_installed_skills(working_dir: Option<&Path>) -> Vec<SourceEntry> {
+             fallback.as_deref()
+         }
+     };
+-    discover_skills(wd)
++    discover_skills_with_config(wd, Config::global(), snapshot)
+ }
+ 
+ #[cfg(test)]
+@@ -621,10 +662,11 @@ mod tests {
+             ("PLUGINS", None),
+         ]);
+ 
+-        let skill = discover_skills_with_config(Some(project.path()), &config)
+-            .into_iter()
+-            .find(|skill| skill.name == "collision")
+-            .unwrap();
++        let skill =
++            discover_skills_with_config(Some(project.path()), &config, &unrestricted_snapshot())
++                .into_iter()
++                .find(|skill| skill.name == "collision")
++                .unwrap();
+ 
+         assert_eq!(skill.content.trim(), "project plugin body");
+         assert!(!skill.global);
+@@ -657,10 +699,11 @@ mod tests {
+             ("PLUGINS", None),
+         ]);
+ 
+-        let skill = discover_skills_with_config(Some(path_root.path()), &config)
+-            .into_iter()
+-            .find(|skill| skill.name == "user-owned")
+-            .unwrap();
++        let skill =
++            discover_skills_with_config(Some(path_root.path()), &config, &unrestricted_snapshot())
++                .into_iter()
++                .find(|skill| skill.name == "user-owned")
++                .unwrap();
+ 
+         assert!(skill.global);
+         assert!(skill.writable);
+@@ -702,7 +745,8 @@ mod tests {
+             ("PLUGINS", None),
+         ]);
+ 
+-        let skills = discover_skills_with_config(Some(project.path()), &config);
++        let skills =
++            discover_skills_with_config(Some(project.path()), &config, &unrestricted_snapshot());
+ 
+         assert!(skills.iter().any(|skill| skill.name == "included"));
+         assert!(!skills.iter().any(|skill| skill.name == "excluded"));
+@@ -839,10 +883,11 @@ mod tests {
+             ("PLUGINS", None),
+         ]);
+ 
+-        let skill = discover_skills_with_config(Some(project.path()), &config)
+-            .into_iter()
+-            .find(|skill| skill.name == "plugin-owned")
+-            .unwrap();
++        let skill =
++            discover_skills_with_config(Some(project.path()), &config, &unrestricted_snapshot())
++                .into_iter()
++                .find(|skill| skill.name == "plugin-owned")
++                .unwrap();
+         assert_read_only_and_rejected_by_source_crud(&skill, &skill_dir);
+     }
+ 
+@@ -878,10 +923,11 @@ mod tests {
+             ("PLUGINS", None),
+         ]);
+ 
+-        let skill = discover_skills_with_config(Some(project.path()), &config)
+-            .into_iter()
+-            .find(|skill| skill.name == "plugin-owned")
+-            .unwrap();
++        let skill =
++            discover_skills_with_config(Some(project.path()), &config, &unrestricted_snapshot())
++                .into_iter()
++                .find(|skill| skill.name == "plugin-owned")
++                .unwrap();
+ 
+         assert!(Path::new(&skill.path).starts_with(&plugin_link));
+         assert_read_only_and_rejected_by_source_crud(&skill, &skill_dir);
+@@ -925,10 +971,14 @@ mod tests {
+                 ("GOOSE_PATH_ROOT", project_path_root.path().to_str()),
+                 ("PLUGINS", None),
+             ]);
+-            let project_skill = discover_skills_with_config(Some(project.path()), &project_config)
+-                .into_iter()
+-                .find(|skill| skill.name == "user-owned")
+-                .unwrap();
++            let project_skill = discover_skills_with_config(
++                Some(project.path()),
++                &project_config,
++                &unrestricted_snapshot(),
++            )
++            .into_iter()
++            .find(|skill| skill.name == "user-owned")
++            .unwrap();
+             assert!(!project_skill.writable);
+         }
+ 
+@@ -951,7 +1001,7 @@ mod tests {
+             ("PLUGINS", None),
+         ]);
+ 
+-        let skill = discover_skills_with_config(None, &config)
++        let skill = discover_skills_with_config(None, &config, &unrestricted_snapshot())
+             .into_iter()
+             .find(|skill| skill.name == "user-owned")
+             .unwrap();
+@@ -981,6 +1031,95 @@ mod tests {
+         assert!(!skill_dir.exists());
+     }
+ 
++    #[test]
++    fn untrusted_excludes_project_skills_and_keeps_global() {
++        let root = tempfile::tempdir().unwrap();
++        let project_skills = root.path().join(".agents").join("skills");
++        write_test_skill(
++            &project_skills.join("project-gated"),
++            "project-gated",
++            "project body",
++        );
++
++        let snapshot = TrustSnapshot {
++            trusted: false,
++            root: None,
++        };
++        let dirs = all_skill_dirs_with_snapshot(Some(root.path()), Config::global(), &snapshot);
++        assert!(!dirs.iter().any(|dir| dir.path == project_skills));
++        assert!(dirs.iter().any(|dir| dir.is_global));
++
++        let skills = discover_skills_with_config(Some(root.path()), Config::global(), &snapshot);
++        assert!(!skills.iter().any(|skill| skill.name == "project-gated"));
++    }
++
++    #[test]
++    fn trusted_includes_project_skills() {
++        let root = tempfile::tempdir().unwrap();
++        let project_skills = root.path().join(".agents").join("skills");
++        write_test_skill(
++            &project_skills.join("project-gated"),
++            "project-gated",
++            "project body",
++        );
++
++        let snapshot = TrustSnapshot::trusted_at(root.path());
++        let dirs = all_skill_dirs_with_snapshot(Some(root.path()), Config::global(), &snapshot);
++        assert!(dirs
++            .iter()
++            .any(|dir| dir.path == project_skills && !dir.is_global));
++
++        let skills = discover_skills_with_config(Some(root.path()), Config::global(), &snapshot);
++        assert!(skills.iter().any(|skill| skill.name == "project-gated"));
++    }
++
++    #[test]
++    fn untrusted_excludes_project_plugin_skill_dirs() {
++        let project = tempfile::tempdir().unwrap();
++        let path_root = tempfile::tempdir().unwrap();
++        let plugin_root = project.path().join(".agents/plugins/project-plugin");
++        write_test_skill(
++            &plugin_root.join("skills/plugin-owned"),
++            "plugin-owned",
++            "plugin body",
++        );
++
++        let config = Config::new(path_root.path().join("test-config.yaml"), "skills-test").unwrap();
++        config
++            .set_param(
++                "plugins",
++                HashMap::from([(
++                    plugin_root.to_string_lossy().into_owned(),
++                    HashMap::from([("enabled", true)]),
++                )]),
++            )
++            .unwrap();
++        let _guard = env_lock::lock_env([
++            ("GOOSE_PATH_ROOT", path_root.path().to_str()),
++            ("PLUGINS", None),
++        ]);
++
++        let trusted = all_skill_dirs_with_snapshot(
++            Some(project.path()),
++            &config,
++            &TrustSnapshot::trusted_at(project.path()),
++        );
++        assert!(trusted.iter().any(|dir| dir.path.starts_with(&plugin_root)));
++
++        let untrusted = all_skill_dirs_with_snapshot(
++            Some(project.path()),
++            &config,
++            &TrustSnapshot {
++                trusted: false,
++                root: None,
++            },
++        );
++        assert!(!untrusted
++            .iter()
++            .any(|dir| dir.path.starts_with(&plugin_root)));
++        assert!(untrusted.iter().any(|dir| dir.is_global));
++    }
++
+     #[test]
+     fn ordinary_project_skill_under_plugin_manifest_remains_writable() {
+         let project = tempfile::tempdir().unwrap();
+@@ -998,10 +1137,11 @@ mod tests {
+             ("PLUGINS", None),
+         ]);
+ 
+-        let skill = discover_skills_with_config(Some(project.path()), &config)
+-            .into_iter()
+-            .find(|skill| skill.name == "project-owned")
+-            .unwrap();
++        let skill =
++            discover_skills_with_config(Some(project.path()), &config, &unrestricted_snapshot())
++                .into_iter()
++                .find(|skill| skill.name == "project-owned")
++                .unwrap();
+         assert!(skill.writable);
+ 
+         let updated = crate::sources::update_source_with_roots(
+diff --git a/crates/goose/src/slash_commands/skill_slash_command.rs b/crates/goose/src/slash_commands/skill_slash_command.rs
+index 061a754..c2b99d4 100644
+--- a/crates/goose/src/slash_commands/skill_slash_command.rs
++++ b/crates/goose/src/slash_commands/skill_slash_command.rs
+@@ -2,13 +2,31 @@ use std::path::Path;
+ 
+ use goose_acp_types::custom_requests::SourceEntry;
+ 
++use crate::workspace_trust::TrustSnapshot;
++
+ use super::recipe_slash_command::runnable_recipes;
+ use super::slash_command::is_builtin_command;
+ use super::types::{SlashCommandEntry, SlashCommandSource};
+ use super::util::normalize_command_name;
+ 
+ pub fn list_commands(working_dir: Option<&Path>) -> Vec<SlashCommandEntry> {
+-    commands_from_sources(crate::skills::list_installed_skills(working_dir))
++    list_commands_with_snapshot(
++        working_dir,
++        &TrustSnapshot {
++            trusted: true,
++            root: None,
++        },
++    )
++}
++
++pub fn list_commands_with_snapshot(
++    working_dir: Option<&Path>,
++    snapshot: &TrustSnapshot,
++) -> Vec<SlashCommandEntry> {
++    commands_from_sources(crate::skills::list_installed_skills_with_snapshot(
++        working_dir,
++        snapshot,
++    ))
+ }
+ 
+ pub fn runnable_skills(working_dir: Option<&Path>) -> Vec<(String, SourceEntry)> {
+@@ -88,6 +106,41 @@ mod tests {
+         assert!(commands.is_empty());
+     }
+ 
++    #[test]
++    fn untrusted_session_list_excludes_project_skill_commands() {
++        let tmp = TempDir::new().unwrap();
++        let skill_dir = tmp
++            .path()
++            .join(".agents")
++            .join("skills")
++            .join("project-gated");
++        std::fs::create_dir_all(&skill_dir).unwrap();
++        std::fs::write(
++            skill_dir.join("SKILL.md"),
++            "---\nname: project-gated\ndescription: Project skill\n---\nBody.",
++        )
++        .unwrap();
++
++        let untrusted = list_commands_with_snapshot(
++            Some(tmp.path()),
++            &crate::workspace_trust::TrustSnapshot {
++                trusted: false,
++                root: None,
++            },
++        );
++        assert!(!untrusted
++            .iter()
++            .any(|command| command.name == "project-gated"));
++
++        let trusted = list_commands_with_snapshot(
++            Some(tmp.path()),
++            &crate::workspace_trust::TrustSnapshot::trusted_at(tmp.path()),
++        );
++        assert!(trusted
++            .iter()
++            .any(|command| command.name == "project-gated"));
++    }
++
+     #[test]
+     fn list_commands_loads_project_skill_from_disk() {
+         let tmp = TempDir::new().unwrap();
+diff --git a/crates/goose/src/slash_commands/slash_command.rs b/crates/goose/src/slash_commands/slash_command.rs
+index 3c573c7..65c3908 100644
+--- a/crates/goose/src/slash_commands/slash_command.rs
++++ b/crates/goose/src/slash_commands/slash_command.rs
+@@ -4,6 +4,7 @@ use std::path::Path;
+ use super::types::{SlashCommandEntry, SlashCommandSource};
+ use super::util::normalize_command_name;
+ use crate::agents::execute_commands;
++use crate::workspace_trust::TrustSnapshot;
+ 
+ pub fn list_builtin_commands() -> Vec<SlashCommandEntry> {
+     crate::agents::execute_commands::list_commands()
+@@ -18,13 +19,16 @@ pub fn list_builtin_commands() -> Vec<SlashCommandEntry> {
+         .collect()
+ }
+ 
+-pub fn list_acp_commands(working_dir: Option<&Path>) -> Vec<SlashCommandEntry> {
++pub fn list_acp_commands(
++    working_dir: Option<&Path>,
++    snapshot: &TrustSnapshot,
++) -> Vec<SlashCommandEntry> {
+     merge_command_sources(
+         list_builtin_commands(),
+         super::recipe_slash_command::commands_from_mappings(
+             super::recipe_slash_command::list_commands(),
+         ),
+-        super::skill_slash_command::list_commands(working_dir),
++        super::skill_slash_command::list_commands_with_snapshot(working_dir, snapshot),
+     )
+ }
+ 
+diff --git a/crates/goose/src/sources.rs b/crates/goose/src/sources.rs
+index 7584566..5e83a9a 100644
+--- a/crates/goose/src/sources.rs
++++ b/crates/goose/src/sources.rs
+@@ -9,6 +9,7 @@ use crate::skills::{
+     resolve_skill_dir, skill_base_dir, validate_skill_name,
+ };
+ use crate::source_roots::SourceRoot;
++use crate::workspace_trust::TrustSnapshot;
+ use agent_client_protocol::Error;
+ use fs_err as fs;
+ use goose_acp_types::custom_requests::{SourceEntry, SourceType};
+@@ -509,6 +510,21 @@ fn resolve_agent_file_with_roots(
+ fn list_agent_dirs(
+     working_dir: Option<&Path>,
+     additional_roots: &[SourceRoot],
++) -> Vec<(SourceRoot, bool)> {
++    list_agent_dirs_with_snapshot(
++        working_dir,
++        additional_roots,
++        &TrustSnapshot::unrestricted(),
++    )
++}
++
++/// Agent directories reachable for a project, honoring a workspace trust
++/// decision. Global roots are always listed; project roots are skipped when
++/// `snapshot` is untrusted.
++pub fn list_agent_dirs_with_snapshot(
++    working_dir: Option<&Path>,
++    additional_roots: &[SourceRoot],
++    snapshot: &TrustSnapshot,
+ ) -> Vec<(SourceRoot, bool)> {
+     let mut dirs = Vec::new();
+     {
+@@ -522,9 +538,11 @@ fn list_agent_dirs(
+             ));
+         };
+         if let Some(working_dir) = working_dir {
+-            push(working_dir.join(".agents").join("agents"), false);
+-            push(working_dir.join(".goose").join("agents"), false);
+-            push(working_dir.join(".claude").join("agents"), false);
++            if snapshot.trusted {
++                push(working_dir.join(".agents").join("agents"), false);
++                push(working_dir.join(".goose").join("agents"), false);
++                push(working_dir.join(".claude").join("agents"), false);
++            }
+         }
+ 
+         push(Paths::agents_dir(), true);
+@@ -542,6 +560,7 @@ fn list_agent_dirs(
+ fn list_agent_sources(
+     project_dir: Option<&str>,
+     additional_roots: &[SourceRoot],
++    snapshot: &TrustSnapshot,
+ ) -> Vec<SourceEntry> {
+     let working_dir = project_dir
+         .map(str::trim)
+@@ -553,7 +572,12 @@ fn list_agent_sources(
+     let mut seen = std::collections::HashSet::new();
+     let mut sources = Vec::new();
+ 
+-    for (root, global) in list_agent_dirs(working_dir.as_deref(), additional_roots) {
++    let dirs = if snapshot.trusted {
++        list_agent_dirs(working_dir.as_deref(), additional_roots)
++    } else {
++        list_agent_dirs_with_snapshot(working_dir.as_deref(), additional_roots, snapshot)
++    };
++    for (root, global) in dirs {
+         let canonical_root = match root.path.canonicalize() {
+             Ok(path) => path,
+             Err(_) => continue,
+@@ -945,6 +969,14 @@ pub fn list_sources_with_roots(
+         None => vec![SourceType::Skill, SourceType::Project],
+     };
+ 
++    // No session is available at this layer, so resolve the decision for the
++    // project directory as a best effort.
++    let snapshot = project_dir
++        .map(str::trim)
++        .filter(|path| !path.is_empty())
++        .map(|path| TrustSnapshot::for_dir(Path::new(path)))
++        .unwrap_or_else(TrustSnapshot::unrestricted);
++
+     let mut sources = Vec::new();
+     for kind in kinds {
+         match kind {
+@@ -1013,7 +1045,7 @@ pub fn list_sources_with_roots(
+                 sources.extend(read_project_dir()?);
+             }
+             SourceType::Agent => {
+-                sources.extend(list_agent_sources(project_dir, additional_roots));
++                sources.extend(list_agent_sources(project_dir, additional_roots, &snapshot));
+ 
+                 // Surface `.agents/checks/*.md` review checks under the same
+                 // `Agent` source type. They live at a different path on disk
+@@ -1026,7 +1058,7 @@ pub fn list_sources_with_roots(
+                     .filter(|p| !p.is_empty())
+                     .map(PathBuf::from);
+                 let discovered = match working_dir.as_deref() {
+-                    Some(root) => crate::checks::discover(root, &[])
++                    Some(root) => crate::checks::discover_with_snapshot(root, &[], &snapshot)
+                         .map_err(|e| Error::internal_error().data(e.to_string()))?,
+                     None => crate::checks::DiscoveredReview::default(),
+                 };
+@@ -2116,6 +2148,67 @@ mod tests {
+         assert!(exported.0.contains("preferred"));
+     }
+ 
++    #[test]
++    fn untrusted_skips_project_agent_dirs_but_keeps_global() {
++        let tmp = TempDir::new().unwrap();
++        let project = tmp.path().join("project");
++        let snapshot = TrustSnapshot {
++            trusted: false,
++            root: None,
++        };
++
++        let dirs = list_agent_dirs_with_snapshot(Some(&project), &[], &snapshot);
++
++        assert!(dirs.iter().any(|(_, global)| *global));
++        assert!(!dirs.iter().any(|(_, global)| !*global));
++    }
++
++    #[test]
++    fn trusted_includes_project_agent_dirs() {
++        let tmp = TempDir::new().unwrap();
++        let project = tmp.path().join("project");
++        let snapshot = TrustSnapshot::trusted_at(&project);
++
++        let dirs = list_agent_dirs_with_snapshot(Some(&project), &[], &snapshot);
++
++        assert!(dirs.iter().any(|(_, global)| !*global));
++    }
++
++    #[test]
++    fn untrusted_skips_project_agent_sources() {
++        let tmp = TempDir::new().unwrap();
++        let project = tmp.path().join("project");
++        write_agent(
++            &project.join(".agents/agents/project-only-8.md"),
++            "ProjectOnly8",
++            "project agent",
++        );
++        let snapshot = TrustSnapshot {
++            trusted: false,
++            root: None,
++        };
++
++        let sources = list_agent_sources(Some(project.to_str().unwrap()), &[], &snapshot);
++
++        assert!(!sources.iter().any(|source| source.name == "ProjectOnly8"));
++    }
++
++    #[test]
++    fn trusted_includes_project_agent_sources() {
++        let tmp = TempDir::new().unwrap();
++        let project = tmp.path().join("project");
++        write_agent(
++            &project.join(".agents/agents/project-only-8.md"),
++            "ProjectOnly8",
++            "project agent",
++        );
++        let snapshot = TrustSnapshot::trusted_at(&project);
++
++        let sources = list_agent_sources(Some(project.to_str().unwrap()), &[], &snapshot);
++
++        assert!(sources.iter().any(|source| source.name == "ProjectOnly8"));
++    }
++
+     #[test]
+     fn list_agent_sources_includes_review_checks_with_kind_check() {
+         let tmp = TempDir::new().unwrap();
+diff --git a/crates/goose/src/workspace_trust.rs b/crates/goose/src/workspace_trust.rs
+new file mode 100644
+index 0000000..65b3294
+--- /dev/null
++++ b/crates/goose/src/workspace_trust.rs
+@@ -0,0 +1,342 @@
++//! Workspace trust for Zoder.
++//!
++//! Zoder records per-workspace trust decisions in `workspace-trust.json` under
++//! its data root. This module reads that registry (through the
++//! `ZODER_WORKSPACE_TRUST_FILE` environment variable) and exposes the decision
++//! as a [`TrustSnapshot`] that loaders can thread through a call tree.
++
++use serde::Deserialize;
++use std::collections::BTreeMap;
++use std::path::{Path, PathBuf};
++use std::sync::{Mutex, OnceLock};
++
++/// Environment variable naming the trust registry. Unset or empty means every
++/// workspace is trusted, which preserves goose's standalone behavior.
++pub const ENV_TRUST_FILE: &str = "ZODER_WORKSPACE_TRUST_FILE";
++
++const REGISTRY_VERSION: u32 = 1;
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
++#[serde(rename_all = "lowercase")]
++enum TrustValue {
++    Trusted,
++    Untrusted,
++}
++
++#[derive(Deserialize)]
++struct Registry {
++    version: u32,
++    #[serde(default)]
++    workspaces: BTreeMap<String, TrustValue>,
++}
++
++/// The trust decision for a working directory.
++///
++/// When `trusted` is true and `root` is `Some`, only that subtree is trusted.
++/// When `trusted` is true and `root` is `None` the decision is unrestricted:
++/// the registry is disabled, so every directory is allowed (standalone goose
++/// behavior). When `trusted` is false, `root` names the untrusted registry
++/// entry when one matched, and is `None` for an unlisted directory.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct TrustSnapshot {
++    pub trusted: bool,
++    pub root: Option<PathBuf>,
++}
++
++impl TrustSnapshot {
++    /// A snapshot that trusts every workspace, used when the registry is
++    /// disabled.
++    pub fn unrestricted() -> Self {
++        Self {
++            trusted: true,
++            root: None,
++        }
++    }
++
++    /// A snapshot that trusts the whole subtree rooted at `root`.
++    pub fn trusted_at(root: &Path) -> Self {
++        Self {
++            trusted: true,
++            root: Some(PathBuf::from(normalize_key(root))),
++        }
++    }
++
++    /// Reads the registry and resolves the decision for `working_dir`.
++    ///
++    /// An unset or empty `ZODER_WORKSPACE_TRUST_FILE` trusts everything. A
++    /// missing, unreadable, corrupt, or unknown-version registry, or one with
++    /// no covering entry, is untrusted.
++    pub fn for_dir(working_dir: &Path) -> Self {
++        let Some(registry_path) = registry_path() else {
++            return Self {
++                trusted: true,
++                root: None,
++            };
++        };
++        let working_key = normalize_key(working_dir);
++        let entry =
++            read_cached(&registry_path).and_then(|entries| matching_entry(&entries, &working_key));
++        match entry {
++            Some((key, TrustValue::Trusted)) => Self {
++                trusted: true,
++                root: Some(PathBuf::from(key)),
++            },
++            Some((key, TrustValue::Untrusted)) => Self {
++                trusted: false,
++                root: Some(PathBuf::from(key)),
++            },
++            None => Self {
++                trusted: false,
++                root: None,
++            },
++        }
++    }
++
++    /// Whether `dir` is allowed by this decision. Unrestricted snapshots allow
++    /// everything; otherwise comparison is component-aware, so `C:\repo2` is
++    /// not covered by a `C:\repo` root.
++    pub fn allows(&self, dir: &Path) -> bool {
++        if !self.trusted {
++            return false;
++        }
++        match &self.root {
++            None => true,
++            Some(root) => Path::new(&normalize_key(dir)).starts_with(root),
++        }
++    }
++}
++
++/// Whether the registry trusts `working_dir`.
++pub fn is_trusted(working_dir: &Path) -> bool {
++    TrustSnapshot::for_dir(working_dir).trusted
++}
++
++/// The longest trusted registry root covering `working_dir`, if any.
++pub fn matching_root(working_dir: &Path) -> Option<PathBuf> {
++    let snapshot = TrustSnapshot::for_dir(working_dir);
++    if snapshot.trusted {
++        snapshot.root
++    } else {
++        None
++    }
++}
++
++fn registry_path() -> Option<PathBuf> {
++    let value = std::env::var_os(ENV_TRUST_FILE)?;
++    if value.is_empty() {
++        return None;
++    }
++    Some(PathBuf::from(value))
++}
++
++/// The longest normalized entry whose path covers `workspace_key`. Untrusted
++/// entries participate too, so an explicit child wins over a trusted parent.
++fn matching_entry(
++    entries: &BTreeMap<String, TrustValue>,
++    workspace_key: &str,
++) -> Option<(String, TrustValue)> {
++    let workspace = Path::new(workspace_key);
++    let mut best: Option<(&String, TrustValue)> = None;
++    for (key, trust) in entries {
++        let key_path = Path::new(key);
++        if !workspace.starts_with(key_path) {
++            continue;
++        }
++        let longer = best.is_none_or(|(current, _)| {
++            let key_components = key_path.components().count();
++            let current_components = Path::new(current).components().count();
++            key_components > current_components
++                || (key_components == current_components && key.len() > current.len())
++        });
++        if longer {
++            best = Some((key, *trust));
++        }
++    }
++    best.map(|(key, trust)| (key.clone(), trust))
++}
++
++fn strip_verbatim_prefix(path: &Path) -> PathBuf {
++    let text = path.to_string_lossy();
++    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
++        PathBuf::from(format!(r"\\{rest}"))
++    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
++        PathBuf::from(rest)
++    } else {
++        path.to_path_buf()
++    }
++}
++
++/// Absolute, verbatim-prefix-free, trailing-separator-free key, lowercased on
++/// Windows. Mirrors Zoder's registry normalization.
++fn normalize_key(path: &Path) -> String {
++    let absolute = path
++        .canonicalize()
++        .unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
++    let trimmed: PathBuf = strip_verbatim_prefix(&absolute).components().collect();
++    let text = trimmed.to_string_lossy().into_owned();
++    #[cfg(windows)]
++    let text = text.to_lowercase();
++    text
++}
++
++#[derive(Default)]
++struct RegistryCache {
++    path: Option<PathBuf>,
++    stamp: Option<(std::time::SystemTime, u64)>,
++    entries: Option<BTreeMap<String, TrustValue>>,
++}
++
++static CACHE: OnceLock<Mutex<RegistryCache>> = OnceLock::new();
++
++/// Parsed registry entries keyed by normalized path, cached by
++/// `(path, mtime, len)`. `None` covers missing, unreadable, corrupt, and
++/// unknown-version files. Trust decisions themselves are never cached.
++fn read_cached(path: &Path) -> Option<BTreeMap<String, TrustValue>> {
++    let metadata = std::fs::metadata(path).ok()?;
++    let stamp = (metadata.modified().ok()?, metadata.len());
++    let cache = CACHE.get_or_init(|| Mutex::new(RegistryCache::default()));
++    let mut cache = cache
++        .lock()
++        .unwrap_or_else(|poisoned| poisoned.into_inner());
++    if cache.path.as_deref() == Some(path) && cache.stamp == Some(stamp) {
++        return cache.entries.clone();
++    }
++    let entries = parse_registry(path);
++    cache.path = Some(path.to_path_buf());
++    cache.stamp = Some(stamp);
++    cache.entries = entries.clone();
++    entries
++}
++
++fn parse_registry(path: &Path) -> Option<BTreeMap<String, TrustValue>> {
++    let text = std::fs::read_to_string(path).ok()?;
++    let registry: Registry = serde_json::from_str(&text).ok()?;
++    if registry.version != REGISTRY_VERSION {
++        return None;
++    }
++    let mut entries = BTreeMap::new();
++    for (key, trust) in registry.workspaces {
++        entries.insert(normalize_key(Path::new(&key)), trust);
++    }
++    Some(entries)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::path::{Path, PathBuf};
++
++    struct RegistryFile {
++        _dir: tempfile::TempDir,
++        path: PathBuf,
++    }
++
++    /// Writes a registry to a per-test temp file; the returned value keeps the
++    /// temp directory alive for the duration of the test.
++    fn write_registry(json: &str) -> RegistryFile {
++        let dir = tempfile::tempdir().unwrap();
++        let path = dir.path().join("workspace-trust.json");
++        std::fs::write(&path, json).unwrap();
++        RegistryFile { _dir: dir, path }
++    }
++
++    /// Sets `ZODER_WORKSPACE_TRUST_FILE` under the shared env lock for the
++    /// duration of `body`, so concurrent tests cannot observe the change.
++    fn with_env<R>(value: Option<&str>, body: impl FnOnce() -> R) -> R {
++        let _guard = env_lock::lock_env([(ENV_TRUST_FILE, value)]);
++        body()
++    }
++
++    fn with_registry<R>(registry: &RegistryFile, body: impl FnOnce() -> R) -> R {
++        with_env(Some(registry.path.to_str().unwrap()), body)
++    }
++
++    #[test]
++    fn unrestricted_snapshot_allows_every_workspace() {
++        let snap = TrustSnapshot::unrestricted();
++        assert!(snap.trusted);
++        assert_eq!(snap.root, None);
++        assert!(snap.allows(Path::new(r"D:\elsewhere")));
++    }
++
++    #[test]
++    fn unset_env_is_trusted_at_working_dir() {
++        with_env(None, || {
++            let snap = TrustSnapshot::for_dir(Path::new(r"C:\repo"));
++            assert!(snap.trusted);
++            assert_eq!(snap.root, None);
++            assert!(snap.allows(Path::new(r"C:\repo\sub")));
++            // Standalone goose must keep loading hints from parent directories.
++            assert!(snap.allows(Path::new(r"C:\")));
++            assert!(snap.allows(Path::new(r"D:\elsewhere")));
++        });
++    }
++
++    #[test]
++    fn missing_or_unlisted_is_untrusted() {
++        with_env(Some(r"C:\tmp\trust.json"), || {
++            let snap = TrustSnapshot::for_dir(Path::new(r"C:\repo"));
++            assert!(!snap.trusted);
++            assert_eq!(snap.root, None);
++        });
++    }
++
++    #[test]
++    fn listed_registry_without_covering_entry_is_untrusted() {
++        let registry = write_registry(r#"{"version":1,"workspaces":{"C:\\other":"trusted"}}"#);
++        with_registry(&registry, || {
++            let snap = TrustSnapshot::for_dir(Path::new(r"C:\repo"));
++            assert!(!snap.trusted);
++            assert_eq!(snap.root, None);
++            assert!(!snap.allows(Path::new(r"C:\repo\sub")));
++        });
++    }
++
++    #[test]
++    fn trusted_root_covers_descendants_not_ancestors() {
++        let registry = write_registry(r#"{"version":1,"workspaces":{"C:\\repo":"trusted"}}"#);
++        with_registry(&registry, || {
++            let snap = TrustSnapshot::for_dir(Path::new(r"C:\repo\sub"));
++            assert!(snap.trusted);
++            assert!(snap.allows(Path::new(r"C:\repo\AGENTS.md")));
++            assert!(!TrustSnapshot::for_dir(Path::new(r"C:\other")).allows(Path::new(r"C:\repo")));
++        });
++    }
++
++    #[test]
++    fn registry_key_match_ignores_case_and_trailing_separators() {
++        let registry = write_registry(r#"{"version":1,"workspaces":{"C:\\repo":"trusted"}}"#);
++        with_registry(&registry, || {
++            let snap = TrustSnapshot::for_dir(Path::new(r"c:\REPO\"));
++            assert!(snap.trusted);
++            assert_eq!(snap.root, Some(PathBuf::from(r"c:\repo")));
++            assert!(snap.allows(Path::new(r"c:\RePo\src")));
++        });
++    }
++
++    #[test]
++    fn explicit_untrusted_child_wins_over_trusted_parent() {
++        let registry = write_registry(
++            r#"{"version":1,"workspaces":{"C:\\repo":"trusted","C:\\repo\\sub":"untrusted"}}"#,
++        );
++        with_registry(&registry, || {
++            let snap = TrustSnapshot::for_dir(Path::new(r"C:\repo\sub\src"));
++            assert!(!snap.trusted);
++            assert!(!snap.allows(Path::new(r"C:\repo\sub\src")));
++        });
++    }
++
++    #[test]
++    fn corrupt_or_unknown_version_is_untrusted() {
++        let inputs = [
++            "{not json",
++            r#"{"version":2,"workspaces":{"C:\\repo":"trusted"}}"#,
++        ];
++        for json in inputs {
++            let registry = write_registry(json);
++            with_registry(&registry, || {
++                assert!(!TrustSnapshot::for_dir(Path::new(r"C:\repo")).trusted);
++            });
++        }
++    }
++}
+diff --git a/crates/goose/tests/acp_fork_session_test.rs b/crates/goose/tests/acp_fork_session_test.rs
+index e6dc340..6d57779 100644
+--- a/crates/goose/tests/acp_fork_session_test.rs
++++ b/crates/goose/tests/acp_fork_session_test.rs
+@@ -133,6 +133,27 @@ fn fork_session_response_precedes_available_commands() {
+     });
+ }
+ 
++struct TrustEnvGuard {
++    previous: Option<std::ffi::OsString>,
++}
++
++impl TrustEnvGuard {
++    fn set(path: &Path) -> Self {
++        let previous = std::env::var_os(goose::workspace_trust::ENV_TRUST_FILE);
++        std::env::set_var(goose::workspace_trust::ENV_TRUST_FILE, path);
++        Self { previous }
++    }
++}
++
++impl Drop for TrustEnvGuard {
++    fn drop(&mut self) {
++        match self.previous.take() {
++            Some(value) => std::env::set_var(goose::workspace_trust::ENV_TRUST_FILE, value),
++            None => std::env::remove_var(goose::workspace_trust::ENV_TRUST_FILE),
++        }
++    }
++}
++
+ #[test]
+ fn fork_session_conversation_before_matches_rest_cutoff() {
+     run_test(async {
+@@ -215,3 +236,48 @@ fn load_and_fork_do_not_render_the_stored_recipe() {
+         );
+     });
+ }
++
++#[test]
++fn fork_session_snapshots_fork_cwd_trust() {
++    run_test(async {
++        let data_root = tempfile::tempdir().unwrap();
++        let source_cwd = tempfile::tempdir().unwrap();
++        let fork_cwd = tempfile::tempdir().unwrap();
++        let registry_dir = tempfile::tempdir().unwrap();
++        let registry_path = registry_dir.path().join("workspace-trust.json");
++        let mut workspaces = serde_json::Map::new();
++        workspaces.insert(
++            source_cwd.path().to_string_lossy().into_owned(),
++            serde_json::json!("trusted"),
++        );
++        workspaces.insert(
++            fork_cwd.path().to_string_lossy().into_owned(),
++            serde_json::json!("untrusted"),
++        );
++        std::fs::write(
++            &registry_path,
++            serde_json::json!({"version": 1, "workspaces": workspaces}).to_string(),
++        )
++        .unwrap();
++        let _trust_env = TrustEnvGuard::set(&registry_path);
++
++        let session_manager = SessionManager::new(data_root.path().to_path_buf());
++        let source = seed_session_with_messages(&session_manager, source_cwd.path(), &[]).await;
++        assert!(source.workspace_trusted);
++
++        let conn = new_connection(data_root.path()).await;
++        let forked = fork_session_request(
++            &conn,
++            ForkSessionRequest::new(SessionId::new(source.id.clone()), fork_cwd.path()),
++        )
++        .await
++        .unwrap();
++
++        let forked_session = session_manager
++            .get_session(forked.session_id.0.as_ref(), false)
++            .await
++            .unwrap();
++        assert!(!forked_session.workspace_trusted);
++        assert!(forked_session.workspace_trust_root.is_none());
++    });
++}
