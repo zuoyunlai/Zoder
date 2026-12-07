@@ -782,6 +782,18 @@ function createState(
             return;
           }
           if (notification.sessionId !== get().currentId) return;
+          if (
+            notification.update.sessionUpdate === "tool_call" ||
+            notification.update.sessionUpdate === "tool_call_update"
+          ) {
+            const content = (
+              notification.update as { content?: unknown }
+            ).content;
+            if (content !== undefined) {
+              const oauthUrl = parseOAuthUrl(JSON.stringify(content));
+              if (oauthUrl) set({ oauth: { url: oauthUrl } });
+            }
+          }
           if (notification.update.sessionUpdate === "config_option_update") {
             set({ configOptions: notification.update.configOptions });
             return;

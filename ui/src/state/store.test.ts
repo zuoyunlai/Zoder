@@ -1798,6 +1798,32 @@ describe("app store oauth prompts", () => {
     localStorage.clear();
   });
 
+  it("raises an OAuth prompt from a failed tool output", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    connection.emitUpdate("s2", {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "t1",
+      status: "failed",
+      content: [
+        {
+          type: "content",
+          content: {
+            type: "text",
+            text: "OAuth authorization for github timed out. Open this URL manually if the browser does not open: https://github.com/login/oauth/authorize?client_id=z",
+          },
+        },
+      ],
+    } as never);
+
+    expect(store.getState().oauth).toEqual({
+      url: "https://github.com/login/oauth/authorize?client_id=z",
+    });
+  });
+
   it("raises an OAuth prompt from status notices and dismisses it", async () => {
     const connection = new FakeConnection();
     const store = makeStore(connection);

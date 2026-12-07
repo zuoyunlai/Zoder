@@ -20,6 +20,14 @@ describe("parseOAuthUrl", () => {
     ).toBe("https://github.com/login/oauth/authorize?client_id=x");
   });
 
+  it("extracts the URL from a tool timeout error", () => {
+    expect(
+      parseOAuthUrl(
+        "OAuth authorization for github timed out waiting for the local callback. Start the OAuth flow again and open this URL manually if the browser does not open: https://github.com/login/oauth/authorize?client_id=y",
+      ),
+    ).toBe("https://github.com/login/oauth/authorize?client_id=y");
+  });
+
   it("ignores messages without the OAuth marker", () => {
     expect(parseOAuthUrl("https://example.com")).toBeNull();
     expect(parseOAuthUrl("[OAuth: github] waiting for the browser")).toBeNull();
