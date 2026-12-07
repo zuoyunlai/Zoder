@@ -256,7 +256,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **转录分块增量存储（P1-10 剩余）**：`appendText` 仍整串拼接、每次复制 items 数组；已用 `useDeferredValue` 与 memo 缓解渲染压力，但数据模型未改为 chunks。
 - **WebSocket 心跳已完成**：代理每 30 秒向客户端发送 ping，90 秒无双向流量关闭隧道；TCP keepalive 与半关闭清理保留。
 - **Provider 密钥注入面（P1-2 剩余）**：所有已配置 provider 的 Key 仍在启动时一次性注入 sidecar；工具子进程已有 `ZODER_SECRET_ENV_NAMES` 清洗，但 sidecar 进程本身能看到全部 Key。
-- **插件 `installPath` 信任（L8 剩余）**：现在只接受绝对路径且要求目录存在，但仍信任 `installed_plugins.json` 提供的任意绝对路径；低风险，未做安装目录白名单。
+- **插件 `installPath` 已收紧**：路径 canonicalize 后必须位于用户 home 下，相对路径与指向 home 外的符号链接均被忽略。
 
 ### 需要外部输入或发布流程
 
@@ -307,3 +307,8 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **增量 Markdown**：新增 `splitStableMarkdown`，按最后一个代码围栏外的空行切分稳定前缀与尾部；`MessageBubble` 用 memo 化的 `MarkdownMessage` 分别渲染，稳定前缀不再随每个 chunk 重新解析。
 - **真实运行**：构建并启动 debug 与 release 应用，确认桌面进程同时持有 WebView→代理→sidecar 的连接；`/acp` 无票据返回 400，坏票据返回 403。release 应用已恢复运行。
 - **验证**：Rust 124 项通过（1 ignored）、clippy 无警告；UI tsc 通过，相关 23 项测试通过。
+
+## 20. 插件路径围栏（2026-12-07）
+
+- `installed_plugins.json` 的 `installPath` 现在先 canonicalize，再要求位于用户 home 目录内；相对路径、目录不存在与越界符号链接都被忽略。
+- 新增“home 外绝对路径被拒绝”测试；hooks 测试 10 项通过，clippy 无警告。
