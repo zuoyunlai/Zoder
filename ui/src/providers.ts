@@ -136,12 +136,41 @@ export function providerByShortName(
 }
 
 const PROVIDER_STORAGE_KEY = "zoder.provider";
-const MODEL_STORAGE_PREFIX = "zoder.model.";
+const MODEL_STORAGE_KEY = "zoder.lastModels";
+const LEGACY_MODEL_STORAGE_PREFIX = "zoder.model.";
+
+function parseModelMap(
+  value: unknown,
+): Record<string, string> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const map: Record<string, string> = {};
+  for (const [provider, model] of Object.entries(value)) {
+    if (typeof model === "string") map[provider] = model;
+  }
+  return map;
+}
+
+const modelStorage = createVersionedStorage<Record<string, string>>({
+  key: MODEL_STORAGE_KEY,
+  version: 1,
+  empty: () => ({}),
+  parse: parseModelMap,
+});
 
 export function loadLastModel(providerId: string): string | null {
   if (!providerId) return null;
+  const models = modelStorage.load();
+  if (models[providerId]) return models[providerId];
   try {
-    return localStorage.getItem(MODEL_STORAGE_PREFIX + providerId);
+    const legacy = localStorage.getItem(
+      LEGACY_MODEL_STORAGE_PREFIX + providerId,
+    );
+    if (!legacy) return null;
+    models[providerId] = legacy;
+    modelStorage.save(models);
+    return legacy;
   } catch {
     return null;
   }
@@ -149,8 +178,11 @@ export function loadLastModel(providerId: string): string | null {
 
 export function saveLastModel(providerId: string, modelId: string): void {
   if (!providerId) return;
+  const models = modelStorage.load();
+  models[providerId] = modelId;
+  modelStorage.save(models);
   try {
-    localStorage.setItem(MODEL_STORAGE_PREFIX + providerId, modelId);
+    localStorage.removeItem(LEGACY_MODEL_STORAGE_PREFIX + providerId);
   } catch {
     // Storage may be unavailable; the session still switches.
   }

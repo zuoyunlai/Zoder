@@ -58,4 +58,14 @@ describe("provider preferences", () => {
     expect(loadLastModel("zoder-deepseek")).toBeNull();
     expect(loadLastProvider()).toBe("zoder-glm");
   });
+
+  it("migrates legacy per-provider model keys", () => {
+    localStorage.setItem("zoder.model.zoder-glm", "glm-4-plus");
+
+    expect(loadLastModel("zoder-glm")).toBe("glm-4-plus");
+    const stored = JSON.parse(
+      localStorage.getItem("zoder.lastModels") ?? "{}",
+    ).value;
+    expect(stored["zoder-glm"]).toBe("glm-4-plus");
+  });
 });

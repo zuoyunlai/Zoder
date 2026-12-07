@@ -283,7 +283,7 @@ describe("attention persistence", () => {
       },
     });
 
-    expect(JSON.parse(saved)).toHaveLength(100);
+    expect(JSON.parse(saved).value).toHaveLength(100);
   });
 
   it("loads only valid non-permission items", () => {
@@ -320,7 +320,7 @@ describe("attention persistence", () => {
       storage,
     );
 
-    expect(JSON.parse(saved)).toEqual([item({ id: "done", kind: "done" })]);
+    expect(JSON.parse(saved).value).toEqual([item({ id: "done", kind: "done" })]);
   });
 
   it("tolerates invalid JSON and unavailable storage", () => {
