@@ -28,6 +28,9 @@ const IMAGE_TYPES = new Set([
 const TEXT_EXTENSION =
   /\.(txt|md|markdown|json|jsonc|yaml|yml|toml|ini|csv|ts|tsx|js|jsx|mjs|cjs|css|html|xml|rs|py|go|java|c|h|cpp|hpp|cs|rb|php|sh|ps1|bat|sql|log)$/i;
 
+const TEXT_FILENAMES =
+  /^(makefile|dockerfile|containerfile|license|readme|procfile|gemfile|rakefile|jenkinsfile)$/i;
+
 let counter = 0;
 
 function nextId(): string {
@@ -78,6 +81,26 @@ export async function fileToAttachment(file: File): Promise<PromptAttachment> {
 
 export function attachmentUri(name: string): string {
   return `zoder://attachment/${encodeURIComponent(name)}`;
+}
+
+export function isTextFileName(name: string): boolean {
+  const base = name.split(/[/\\]/).pop() ?? name;
+  return TEXT_EXTENSION.test(name) || TEXT_FILENAMES.test(base);
+}
+
+export function textAttachment(input: {
+  name: string;
+  text: string;
+  mimeType?: string;
+}): PromptAttachment {
+  return {
+    id: nextId(),
+    name: input.name,
+    mimeType: input.mimeType ?? "text/plain",
+    kind: "text",
+    size: input.text.length,
+    text: input.text,
+  };
 }
 
 export function attachmentToContentBlock(

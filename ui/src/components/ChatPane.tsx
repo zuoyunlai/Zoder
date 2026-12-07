@@ -27,6 +27,7 @@ export interface ChatPaneProps {
   model?: ComposerModel;
   menuActions?: ComposerMenuAction[];
   searchMentions?: (query: string) => Promise<MentionEntry[]>;
+  attachMention?: (entry: MentionEntry) => Promise<PromptAttachment | null>;
   detailedTools?: boolean;
   onQuote?: (text: string) => void;
   contentWidth?: number | null;
@@ -72,6 +73,7 @@ export function ChatPane({
   model,
   menuActions,
   searchMentions,
+  attachMention,
   detailedTools = false,
   onQuote,
   contentWidth,
@@ -351,6 +353,7 @@ export function ChatPane({
         model={model}
         menuActions={menuActions}
         searchMentions={searchMentions}
+        attachMention={attachMention}
         contentWidth={contentWidth}
         commands={commands}
         lastMessage={lastMessage}

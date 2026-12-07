@@ -103,6 +103,7 @@ const EN: Record<string, string> = {
   "仅支持图片和文本文件": "Only images and text files are supported",
   "图片不能超过 5 MB": "Images must be 5 MB or smaller",
   "文本文件不能超过 512 KB": "Text files must be 512 KB or smaller",
+  "附件最多 20 个": "At most 20 attachments",
   "读取文件失败": "Could not read the file",
   "停止": "Stop",
   "发送": "Send",

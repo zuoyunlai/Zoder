@@ -10,7 +10,7 @@ import {
 import { useState } from "react";
 import { setLanguage } from "../i18n";
 import type { PromptAttachment } from "../attachments";
-import { Composer } from "./Composer";
+import { Composer, type MentionEntry } from "./Composer";
 
 function Harness({
   onSend,
@@ -142,10 +142,16 @@ function HistoryHarness() {
 
 function MentionHarness({
   searchMentions,
+  attachMention,
+  onSend,
 }: {
   searchMentions: (
     query: string,
   ) => Promise<Array<{ name: string; path: string; isDir: boolean }>>;
+  attachMention?: (
+    entry: MentionEntry,
+  ) => Promise<PromptAttachment | null>;
+  onSend?: (text: string, attachments: PromptAttachment[]) => void;
 }) {
   const [value, setValue] = useState("");
   return (
@@ -153,9 +159,10 @@ function MentionHarness({
       streaming={false}
       value={value}
       onChange={setValue}
-      onSend={() => {}}
+      onSend={onSend ?? (() => {})}
       onCancel={() => {}}
       searchMentions={searchMentions}
+      attachMention={attachMention}
     />
   );
 }
@@ -474,6 +481,44 @@ describe("Composer", () => {
     fireEvent.mouseDown(item);
 
     await waitFor(() => expect(composer).toHaveValue("@src/Button.tsx "));
+  });
+
+  it("attaches workspace file content chosen from the @ menu", async () => {
+    const searchMentions = vi.fn(async () => [
+      { name: "Button.tsx", path: "src/Button.tsx", isDir: false },
+    ]);
+    const attachMention = vi.fn(async () => ({
+      id: "att-1",
+      name: "src/Button.tsx",
+      mimeType: "text/plain",
+      kind: "text" as const,
+      size: 4,
+      text: "body",
+    }));
+    const onSend = vi.fn();
+    render(
+      <MentionHarness
+        searchMentions={searchMentions}
+        attachMention={attachMention}
+        onSend={onSend}
+      />,
+    );
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@but" } });
+    fireEvent.mouseDown(await screen.findByText("Button.tsx"));
+
+    await waitFor(() => expect(composer).toHaveValue("@src/Button.tsx "));
+    await waitFor(() =>
+      expect(screen.getByText("src/Button.tsx")).toBeInTheDocument(),
+    );
+
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() =>
+      expect(onSend).toHaveBeenCalledWith("@src/Button.tsx", [
+        expect.objectContaining({ name: "src/Button.tsx" }),
+      ]),
+    );
   });
 
   it("cycles through sent messages with ArrowUp and ArrowDown", () => {

@@ -72,6 +72,12 @@ import {
   saveArchivedWorkspaces,
   workspaceName,
 } from "./workspace";
+import {
+  isTextFileName,
+  textAttachment,
+  type PromptAttachment,
+} from "./attachments";
+import { directoryListing, truncateMentionText } from "./contextChips";
 import { useAppStore } from "./state/store";
 import { loadDrafts, saveDrafts } from "./drafts";
 
@@ -377,6 +383,35 @@ export default function App() {
         query,
         limit: 300,
       }),
+    [workspace],
+  );
+
+  const attachMention = useCallback(
+    async (entry: MentionEntry): Promise<PromptAttachment | null> => {
+      if (!isTauri() || !workspace) return null;
+      if (entry.isDir) {
+        const entries = await invoke<DirEntry[]>("list_workspace_dir", {
+          workspace,
+          relative: entry.path,
+        });
+        return textAttachment({
+          name: `${entry.path}/`,
+          text: directoryListing(entry.path, entries),
+        });
+      }
+      if (!isTextFileName(entry.name)) return null;
+      const content = await invoke<string>("read_workspace_file", {
+        workspace,
+        relative: entry.path,
+      });
+      const limited = truncateMentionText(content);
+      return textAttachment({
+        name: entry.path,
+        text: limited.truncated
+          ? `${limited.text}\n\n[内容已截断]`
+          : limited.text,
+      });
+    },
     [workspace],
   );
 
@@ -1318,6 +1353,7 @@ export default function App() {
                   )
                   .map((item) => (item.kind === "user" ? item.text : ""))}
                 searchMentions={isTauri() ? searchMentions : undefined}
+                attachMention={isTauri() ? attachMention : undefined}
                 onDraftChange={(text) =>
                   setDrafts((previous) => ({
                     ...previous,

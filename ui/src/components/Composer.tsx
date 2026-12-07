@@ -86,6 +86,7 @@ export interface ComposerProps {
   model?: ComposerModel;
   menuActions?: ComposerMenuAction[];
   searchMentions?: (query: string) => Promise<MentionEntry[]>;
+  attachMention?: (entry: MentionEntry) => Promise<PromptAttachment | null>;
   onChange: (text: string) => void;
   onSend: (text: string, attachments: PromptAttachment[]) => void;
   onSteer?: (text: string, attachments: PromptAttachment[]) => void;
@@ -105,6 +106,7 @@ export function Composer({
   model,
   menuActions = [],
   searchMentions,
+  attachMention,
   onChange,
   onSend,
   onSteer,
@@ -118,6 +120,7 @@ export function Composer({
   const menuRootRef = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState(0);
   const [attachments, setAttachments] = useState<PromptAttachment[]>([]);
+  const attachmentEpoch = useRef(0);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [plusOpen, setPlusOpen] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
@@ -387,6 +390,28 @@ export function Composer({
     const insert = `@${entry.path}${entry.isDir ? "/" : ""} `;
     onChange(`${before}${insert}${after}`);
     setMention(null);
+    if (attachMention) {
+      const epoch = attachmentEpoch.current;
+      void attachMention(entry)
+        .then((attachment) => {
+          if (!attachment || epoch !== attachmentEpoch.current) return;
+          setAttachments((previous) => {
+            if (previous.some((item) => item.name === attachment.name)) {
+              return previous;
+            }
+            if (previous.length >= 20) {
+              setAttachmentError(t("附件最多 20 个"));
+              return previous;
+            }
+            return [...previous, attachment];
+          });
+        })
+        .catch((error) => {
+          setAttachmentError(
+            error instanceof Error ? error.message : String(error),
+          );
+        });
+    }
     requestAnimationFrame(() => {
       const caret = before.length + insert.length;
       inputRef.current?.focus();
@@ -406,6 +431,7 @@ export function Composer({
     setHistoryIndex(null);
     if (!text && attachments.length === 0) return;
     setMention(null);
+    attachmentEpoch.current += 1;
     onSend(text, attachments);
     onChange("");
     setAttachments([]);
@@ -417,6 +443,7 @@ export function Composer({
     setHistoryIndex(null);
     if ((!text && attachments.length === 0) || !onSteer) return;
     setMention(null);
+    attachmentEpoch.current += 1;
     onSteer(text, attachments);
     onChange("");
     setAttachments([]);
