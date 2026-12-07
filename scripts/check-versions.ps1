@@ -30,6 +30,15 @@ if ($cargo -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
 }
 $versions += @{ Name = 'Cargo.toml'; Value = $Matches[1] }
 
+$lock = [IO.File]::ReadAllText(
+    (Join-Path $Root 'apps\desktop\src-tauri\Cargo.lock'),
+    [Text.Encoding]::UTF8
+)
+if ($lock -notmatch '(?ms)^\[\[package\]\]\r?\nname = "zoder-desktop"\r?\nversion = "([^"]+)"') {
+    throw 'cannot read version from apps/desktop/src-tauri/Cargo.lock'
+}
+$versions += @{ Name = 'Cargo.lock'; Value = $Matches[1] }
+
 $distinct = @($versions.Value | Select-Object -Unique)
 if ($distinct.Count -ne 1) {
     $detail = ($versions | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', '
