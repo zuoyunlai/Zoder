@@ -48,6 +48,7 @@ import {
 } from "./update";
 import { setLanguage, useT } from "./i18n";
 import { logError } from "./log";
+import { listenForOAuthUrls } from "./oauthEvents";
 import { indexWorkspaceSymbols, searchWorkspaceSymbols, updateWorkspaceFile } from "./symbols";
 import { attentionKindsBySession, attentionTitleKey } from "./state/attention";
 import {
@@ -699,6 +700,21 @@ export default function App() {
   useEffect(() => {
     void init();
   }, [init]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | null = null;
+    void listenForOAuthUrls((url) => {
+      if (!cancelled) useAppStore.setState({ oauth: { url } });
+    }).then((dispose) => {
+      if (cancelled) dispose();
+      else unlisten = dispose;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {

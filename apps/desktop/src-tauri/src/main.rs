@@ -18,6 +18,7 @@ mod query;
 mod redaction;
 mod secrets;
 mod session_db;
+mod sidecar_events;
 mod symbol_index;
 mod workspace;
 mod workspace_watch;
@@ -141,6 +142,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     let port = std::sync::Arc::new(std::sync::atomic::AtomicU16::new(port));
     let proxy = acp_proxy::AcpProxy::start(std::sync::Arc::clone(&port), token.clone())
         .map_err(|error| format!("无法启动 ACP 票据代理：{error}"))?;
+    let sidecar_log = goose::sidecar_log_path(&home);
 
     app.manage(GooseState {
         port,
@@ -171,6 +173,8 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
             }
         }
     });
+
+    crate::sidecar_events::watch_oauth(app.handle().clone(), sidecar_log);
 
     Ok(())
 }
