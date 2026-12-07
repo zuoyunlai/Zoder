@@ -392,6 +392,11 @@ wss.on("connection", (socket, request) => {
           _meta: replyMeta,
         });
         notify({
+          sessionUpdate: "usage_update",
+          used: 3816,
+          size: 131072,
+        });
+        notify({
           sessionUpdate: "tool_call",
           toolCallId: "tool-1",
           title: "shell",
@@ -461,6 +466,57 @@ wss.on("connection", (socket, request) => {
         respond(message.id, {});
         break;
       }
+
+      case "_goose/unstable/tools/list":
+        respond(message.id, {
+          tools: [
+            {
+              name: "developer__shell",
+              description: "Run a command",
+              parameters: ["command"],
+              permission: "ask_before",
+              inputSchema: {},
+            },
+            {
+              name: "developer__tree",
+              description: "List files",
+              parameters: [],
+              permission: "always_allow",
+              inputSchema: {},
+            },
+          ],
+        });
+        break;
+
+      case "_goose/unstable/tools/permissions/set":
+        respond(message.id, {});
+        break;
+
+      case "_goose/unstable/context/report":
+        respond(message.id, {
+          model: {
+            provider: "zoder-deepseek",
+            modelName: "fake-1",
+            contextLimit: 128000,
+          },
+          totalTokens: 1200,
+          segments: [
+            {
+              category: "system_prompt",
+              label: "System prompt",
+              tokenCount: 1000,
+            },
+            {
+              category: "messages",
+              label: "Messages",
+              tokenCount: 200,
+              parts: [{ label: "#1", tokenCount: 200 }],
+            },
+          ],
+          providerManagesContext: false,
+          autoCompactionPending: true,
+        });
+        break;
 
       case "_goose/unstable/session/steer": {
         const steerText = message.params.prompt?.[0]?.text ?? "";

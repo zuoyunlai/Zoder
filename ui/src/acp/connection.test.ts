@@ -665,6 +665,17 @@ describe("connectAcp", () => {
     expect(response.result).toEqual({ action: "cancel" });
   });
 
+  it("returns no tools when the agent omits them", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.listTools?.("s1");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+    socket.respond(frame, {});
+
+    await expect(pending).resolves.toEqual([]);
+  });
+
   it("forks a session at a message id", async () => {
     const { connection, socket } = await connect();
 
