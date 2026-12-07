@@ -16,16 +16,22 @@ describe("PairingSettings", () => {
     resetPlatformCapabilities();
     setFeatureEnabled("LocalControl", true);
     invoke.mockReset();
-    invoke.mockImplementation((command: string) => {
+    invoke.mockImplementation((command: string, args?: unknown) => {
       if (command === "pairing_status") return Promise.resolve(null);
       if (command === "local_control_status") {
-        return Promise.resolve({ running: false, port: null });
+        return Promise.resolve({ running: false, port: null, readOnly: false });
       }
       if (command === "start_local_control") {
-        return Promise.resolve({ running: true, port: 4321 });
+        return Promise.resolve({
+          running: true,
+          port: 4321,
+          readOnly: Boolean(
+            (args as { readOnly?: boolean } | undefined)?.readOnly,
+          ),
+        });
       }
       if (command === "stop_local_control") {
-        return Promise.resolve({ running: false, port: null });
+        return Promise.resolve({ running: false, port: null, readOnly: false });
       }
       if (command === "start_pairing") {
         return Promise.resolve("http://192.168.0.5:51789/?acp=ws://x&token=t");
@@ -122,6 +128,42 @@ describe("PairingSettings", () => {
     expect(
       screen.getByRole("button", { name: "启动本地控制" }),
     ).toBeInTheDocument();
+  });
+
+  it("starts local control in read-only mode", async () => {
+    render(<PairingSettings />);
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: "只读模式" }));
+    fireEvent.click(screen.getByRole("button", { name: "启动本地控制" }));
+
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("start_local_control", {
+        readOnly: true,
+      }),
+    );
+    expect(await screen.findByText("只读模式已启用")).toBeInTheDocument();
+  });
+
+  it("shows and locks the mode while local control is running", async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === "pairing_status") return Promise.resolve(null);
+      if (command === "local_control_status") {
+        return Promise.resolve({
+          running: true,
+          port: 4321,
+          readOnly: true,
+        });
+      }
+      if (command === "pairing_clients") return Promise.resolve([]);
+      return Promise.resolve(undefined);
+    });
+
+    render(<PairingSettings />);
+
+    const checkbox = await screen.findByRole("checkbox", { name: "只读模式" });
+    expect(checkbox).toBeChecked();
+    expect(checkbox).toBeDisabled();
+    expect(screen.getByText("只读模式已启用")).toBeInTheDocument();
   });
 
   it("shows an empty state without clients", async () => {

@@ -40,16 +40,91 @@ impl RpcFault {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MethodSpec {
+    pub name: &'static str,
+    pub group: &'static str,
+    pub read_only: bool,
+    pub destructive: bool,
+    pub description: &'static str,
+}
+
+pub const METHODS: [MethodSpec; 7] = [
+    MethodSpec {
+        name: "app.version",
+        group: "app",
+        read_only: true,
+        destructive: false,
+        description: "Return the running application version.",
+    },
+    MethodSpec {
+        name: "local-control.capabilities",
+        group: "app",
+        read_only: true,
+        destructive: false,
+        description: "Return the local-control mode and method catalogue.",
+    },
+    MethodSpec {
+        name: "session.list",
+        group: "sessions",
+        read_only: true,
+        destructive: false,
+        description: "List known sessions.",
+    },
+    MethodSpec {
+        name: "session.open",
+        group: "sessions",
+        read_only: false,
+        destructive: false,
+        description: "Select a session in the desktop window.",
+    },
+    MethodSpec {
+        name: "prompt.send",
+        group: "prompts",
+        read_only: false,
+        destructive: true,
+        description: "Send a prompt to the agent.",
+    },
+    MethodSpec {
+        name: "permission.answer",
+        group: "permissions",
+        read_only: false,
+        destructive: true,
+        description: "Answer a pending permission request.",
+    },
+    MethodSpec {
+        name: "schedule.run",
+        group: "schedules",
+        read_only: false,
+        destructive: true,
+        description: "Run a scheduled prompt immediately.",
+    },
+];
+
+fn method_spec(name: &str) -> Option<&'static MethodSpec> {
+    METHODS.iter().find(|spec| spec.name == name)
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalControlMode {
+    pub read_only: bool,
+}
+
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LocalControlStatus {
     pub running: bool,
     pub port: Option<u16>,
+    pub read_only: bool,
 }
 
 struct ServerHandle {
     port: u16,
     instance_id: String,
     stop: Arc<AtomicBool>,
+    mode: LocalControlMode,
 }
 
 type PendingMap = Arc<Mutex<HashMap<u64, mpsc::Sender<Result<Value, RpcFault>>>>>;
@@ -314,28 +389,35 @@ pub fn parse_rpc_request(body: &str) -> Result<RpcRequest, String> {
     Ok(RpcRequest { id, method, params })
 }
 
-fn is_ui_method(method: &str) -> bool {
-    matches!(
-        method,
-        "session.list" | "session.open" | "prompt.send" | "permission.answer" | "schedule.run"
-    )
-}
-
 pub fn dispatch_method<F>(
     method: &str,
     params: Value,
     version: &str,
+    mode: &LocalControlMode,
     next_request_id: impl FnOnce(Value) -> u64,
     forward: F,
 ) -> Result<Value, RpcFault>
 where
     F: FnOnce(u64, &str, Value) -> Result<Value, RpcFault>,
 {
+    let Some(spec) = method_spec(method) else {
+        return Err(RpcFault::new(-32601, format!("unknown method: {method}")));
+    };
+    if mode.read_only && !spec.read_only {
+        return Err(RpcFault::new(
+            -32001,
+            format!("read-only mode: method {method} is not allowed"),
+        ));
+    }
     if method == "app.version" {
         return Ok(json!({ "version": version }));
     }
-    if !is_ui_method(method) {
-        return Err(RpcFault::new(-32601, format!("unknown method: {method}")));
+    if method == "local-control.capabilities" {
+        return Ok(json!({
+            "version": version,
+            "readOnly": mode.read_only,
+            "methods": METHODS,
+        }));
     }
     let request_id = next_request_id(json!({
         "method": method,
@@ -371,6 +453,7 @@ fn handle_connection(
     app: AppHandle,
     pending: PendingMap,
     next_id: Arc<AtomicU64>,
+    mode: LocalControlMode,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(UI_TIMEOUT + Duration::from_secs(5)));
@@ -413,6 +496,7 @@ fn handle_connection(
         &rpc.method,
         rpc.params,
         VERSION,
+        &mode,
         |_| next_id.fetch_add(1, Ordering::SeqCst),
         |request_id, method, params| {
             let (sender, receiver) = mpsc::channel();
@@ -446,9 +530,10 @@ fn handle_connection(
 
     crate::log_info!(
         "local-control",
-        "{} {}",
+        "{} {} (read_only={})",
         rpc.method,
-        if outcome.is_ok() { "ok" } else { "error" }
+        if outcome.is_ok() { "ok" } else { "error" },
+        mode.read_only
     );
     let body = response_body(&rpc.id, outcome);
     write_response(&mut stream, 200, "OK", &body);
@@ -461,6 +546,7 @@ fn accept_loop(
     pending: PendingMap,
     next_id: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
+    mode: LocalControlMode,
 ) {
     let connections = Arc::new(AtomicUsize::new(0));
     for incoming in listener.incoming() {
@@ -487,7 +573,7 @@ fn accept_loop(
         let next_id = next_id.clone();
         let connections = connections.clone();
         std::thread::spawn(move || {
-            handle_connection(stream, &token, app, pending, next_id);
+            handle_connection(stream, &token, app, pending, next_id, mode);
             connections.fetch_sub(1, Ordering::SeqCst);
         });
     }
@@ -495,25 +581,31 @@ fn accept_loop(
 
 fn status(state: &LocalControlState) -> LocalControlStatus {
     let server = state.server.lock().ok();
-    let port = server
-        .as_ref()
-        .and_then(|guard| guard.as_ref().map(|handle| handle.port));
+    let handle = server.as_ref().and_then(|guard| guard.as_ref());
     LocalControlStatus {
-        running: port.is_some(),
-        port,
+        running: handle.is_some(),
+        port: handle.map(|handle| handle.port),
+        read_only: handle.map(|handle| handle.mode.read_only).unwrap_or(false),
     }
 }
 
 #[tauri::command]
-pub fn start_local_control(app: AppHandle) -> Result<LocalControlStatus, String> {
+pub fn start_local_control(
+    app: AppHandle,
+    read_only: Option<bool>,
+) -> Result<LocalControlStatus, String> {
     let state = app.state::<LocalControlState>();
     let mut guard = state.server.lock().map_err(|error| error.to_string())?;
     if let Some(server) = guard.as_ref() {
         return Ok(LocalControlStatus {
             running: true,
             port: Some(server.port),
+            read_only: server.mode.read_only,
         });
     }
+    let mode = LocalControlMode {
+        read_only: read_only.unwrap_or(false),
+    };
     let root = crate::data_root()?;
     let token = load_or_create_token(&root)?;
     let listener = TcpListener::bind(("127.0.0.1", 0))
@@ -530,16 +622,26 @@ pub fn start_local_control(app: AppHandle) -> Result<LocalControlStatus, String>
     let app_handle = app.clone();
     let thread_stop = stop.clone();
     std::thread::spawn(move || {
-        accept_loop(listener, token, app_handle, pending, next_id, thread_stop)
+        accept_loop(
+            listener,
+            token,
+            app_handle,
+            pending,
+            next_id,
+            thread_stop,
+            mode,
+        )
     });
     *guard = Some(ServerHandle {
         port,
         instance_id,
         stop,
+        mode,
     });
     Ok(LocalControlStatus {
         running: true,
         port: Some(port),
+        read_only: mode.read_only,
     })
 }
 
@@ -661,10 +763,12 @@ mod tests {
 
     #[test]
     fn answers_app_version_without_the_ui() {
+        let mode = LocalControlMode::default();
         let value = dispatch_method(
             "app.version",
             Value::Null,
             "0.1.0",
+            &mode,
             |_| 1,
             |_, _, _| panic!("app.version must not reach the UI"),
         )
@@ -674,10 +778,12 @@ mod tests {
 
     #[test]
     fn forwards_ui_methods_with_their_request_id() {
+        let mode = LocalControlMode::default();
         let value = dispatch_method(
             "session.list",
             Value::Null,
             "0.1.0",
+            &mode,
             |payload| {
                 assert_eq!(payload["method"], "session.list");
                 assert_eq!(payload["params"], Value::Null);
@@ -696,15 +802,72 @@ mod tests {
 
     #[test]
     fn rejects_unknown_methods() {
+        let mode = LocalControlMode::default();
         let fault = dispatch_method(
             "nope",
             Value::Null,
             "0.1.0",
+            &mode,
             |_| 1,
             |_, _, _| panic!("unknown method must not reach the UI"),
         )
         .unwrap_err();
         assert_eq!(fault.code, -32601);
+    }
+
+    #[test]
+    fn read_only_allows_listing_but_rejects_writes() {
+        let mode = LocalControlMode { read_only: true };
+        let list = dispatch_method(
+            "session.list",
+            Value::Null,
+            "0.1.0",
+            &mode,
+            |_| 1,
+            |_, _, _| Ok(json!([])),
+        );
+        assert!(list.is_ok());
+
+        let fault = dispatch_method(
+            "prompt.send",
+            json!({ "text": "hello" }),
+            "0.1.0",
+            &mode,
+            |_| 1,
+            |_, _, _| panic!("read-only writes must not reach the UI"),
+        )
+        .unwrap_err();
+        assert_eq!(fault.code, -32001);
+        assert!(fault.message.contains("read-only"));
+    }
+
+    #[test]
+    fn reports_capabilities_without_the_ui() {
+        let mode = LocalControlMode { read_only: true };
+        let value = dispatch_method(
+            "local-control.capabilities",
+            Value::Null,
+            "0.1.0",
+            &mode,
+            |_| 1,
+            |_, _, _| panic!("capabilities must not reach the UI"),
+        )
+        .unwrap();
+
+        assert_eq!(value["readOnly"], true);
+        assert_eq!(value["version"], "0.1.0");
+        let methods = value["methods"].as_array().unwrap();
+        let list = methods
+            .iter()
+            .find(|method| method["name"] == "session.list")
+            .unwrap();
+        assert_eq!(list["readOnly"], true);
+        let send = methods
+            .iter()
+            .find(|method| method["name"] == "prompt.send")
+            .unwrap();
+        assert_eq!(send["readOnly"], false);
+        assert_eq!(send["destructive"], true);
     }
 
     #[test]

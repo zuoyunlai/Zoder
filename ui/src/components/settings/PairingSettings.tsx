@@ -6,6 +6,18 @@ import { useT } from "../../i18n";
 import { useFeature } from "../../features";
 import { errorMessage } from "../../errors";
 import { logError } from "../../log";
+import { createSettingsStore } from "../../settings/schema";
+
+const localControlPrefs = createSettingsStore<{ readOnly: boolean }>({
+  key: "zoder.localControl",
+  version: 1,
+  definitions: {
+    readOnly: {
+      defaultValue: false,
+      parse: (value) => (typeof value === "boolean" ? value : undefined),
+    },
+  },
+});
 
 interface PairingClientInfo {
   id: number;
@@ -17,6 +29,7 @@ interface PairingClientInfo {
 interface LocalControlStatus {
   running: boolean;
   port: number | null;
+  readOnly: boolean;
 }
 
 export function PairingSettings() {
@@ -27,10 +40,14 @@ export function PairingSettings() {
   const [clients, setClients] = useState<PairingClientInfo[]>([]);
   const [copiedLink, setCopiedLink] = useState(false);
   const [readOnlyLink, setReadOnlyLink] = useState(false);
+  const [localControlReadOnly, setLocalControlReadOnly] = useState(
+    () => localControlPrefs.get().readOnly,
+  );
   const [message, setMessage] = useState<string | null>(null);
   const [localControl, setLocalControl] = useState<LocalControlStatus>({
     running: false,
     port: null,
+    readOnly: false,
   });
 
   useEffect(() => {
@@ -82,6 +99,7 @@ export function PairingSettings() {
     try {
       const status = await invoke<LocalControlStatus>(
         localControl.running ? "stop_local_control" : "start_local_control",
+        localControl.running ? undefined : { readOnly: localControlReadOnly },
       );
       setLocalControl(status);
       setMessage(
@@ -267,6 +285,34 @@ export function PairingSettings() {
               "开启后，本机脚本可通过 JSON-RPC 驱动会话与审批；仅监听回环地址，默认关闭。",
             )}
           </p>
+          <label className="mt-3 flex items-center justify-between gap-3 text-sm">
+            <span>{t("只读模式")}</span>
+            <input
+              type="checkbox"
+              checked={
+                localControl.running
+                  ? localControl.readOnly
+                  : localControlReadOnly
+              }
+              disabled={localControl.running}
+              onChange={(event) => {
+                const next = event.target.checked;
+                setLocalControlReadOnly(next);
+                localControlPrefs.set({ readOnly: next });
+              }}
+              className="h-4 w-4 accent-primary"
+            />
+          </label>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t(
+              "只读模式下只允许查看会话与版本，发送、审批、打开会话和运行计划都会被拒绝。",
+            )}
+          </p>
+          {localControl.running && localControl.readOnly ? (
+            <p className="mt-1 text-xs text-emerald-600 dark:text-emerald-400">
+              {t("只读模式已启用")}
+            </p>
+          ) : null}
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <button
               type="button"
