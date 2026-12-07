@@ -277,6 +277,29 @@ wss.on("connection", (socket, request) => {
           }, 2000);
           break;
         }
+        if (text === "background-error") {
+          const targetSessionId = sessionId;
+          notifyTo(targetSessionId, {
+            sessionUpdate: "session_info_update",
+            _meta: { goose: { activeRunId: "run-background-error" } },
+          });
+          setTimeout(() => {
+            try {
+              notifyTo(targetSessionId, {
+                sessionUpdate: "session_info_update",
+                _meta: { goose: { activeRunId: null } },
+              });
+              send({
+                jsonrpc: "2.0",
+                id: message.id,
+                error: { code: -32000, message: "provider failed" },
+              });
+            } catch {
+              // The page may have closed before the run finished.
+            }
+          }, 2000);
+          break;
+        }
         if (text.includes("background")) {
           await requestPermission("fake-session-1");
         }
