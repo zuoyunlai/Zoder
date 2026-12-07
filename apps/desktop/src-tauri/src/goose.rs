@@ -343,6 +343,10 @@ pub fn spawn_goose(
         .env("GOOSE_SERVER__SECRET_KEY", token)
         .env("GOOSE_PROVIDER", GOOSE_PROVIDER)
         .env("GOOSE_MODEL", GOOSE_MODEL)
+        .env(
+            "ZODER_WORKSPACE_TRUST_FILE",
+            crate::workspace_trust::trust_path(home),
+        )
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(stderr);
