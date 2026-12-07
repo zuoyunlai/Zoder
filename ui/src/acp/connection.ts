@@ -33,6 +33,20 @@ export interface ConnectOptions {
   retryDelayMs?: number;
 }
 
+export type ToolPermissionLevel =
+  | "always_allow"
+  | "ask_before"
+  | "never_allow";
+
+export interface ToolListItem {
+  name: string;
+  description: string;
+  parameters: string[];
+  permission?: ToolPermissionLevel;
+  inputSchema: unknown;
+  outputSchema?: unknown;
+}
+
 export interface AcpConnection {
   initialize(): Promise<unknown>;
   listSessions(cwd: string): Promise<unknown>;
@@ -82,6 +96,10 @@ export interface AcpConnection {
     sessionId: string,
     format: "markdown" | "json",
   ) => Promise<string>;
+  listTools?: (sessionId: string) => Promise<ToolListItem[]>;
+  setToolPermissions?: (
+    entries: Array<{ toolName: string; permission: ToolPermissionLevel }>,
+  ) => Promise<unknown>;
   listSchedules?: () => Promise<ScheduledJob[]>;
   createSchedule?: (input: CreateScheduleInput) => Promise<ScheduledJob>;
   updateSchedule?: (scheduleId: string, cron: string) => Promise<ScheduledJob>;
@@ -302,6 +320,17 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       );
       return redactText(response.data);
     },
+    listTools: async (sessionId) => {
+      const response = await conn.request<
+        { tools: ToolListItem[] },
+        Record<string, unknown>
+      >("_goose/unstable/tools/list", { sessionId });
+      return response.tools;
+    },
+    setToolPermissions: (entries) =>
+      conn.request("_goose/unstable/tools/permissions/set", {
+        toolPermissions: entries,
+      }),
     listSchedules: async () => {
       const response = await conn.request<
         { jobs: ScheduledJob[] },

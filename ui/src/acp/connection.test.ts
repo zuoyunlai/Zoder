@@ -557,6 +557,44 @@ describe("connectAcp", () => {
     await expect(pending).resolves.toBe(`token ${"*".repeat(40)}`);
   });
 
+  it("lists tools and sets tool permissions", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.listTools?.("s1");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const listFrame = socket.lastFrame();
+
+    expect(listFrame.method).toBe("_goose/unstable/tools/list");
+    expect(listFrame.params).toEqual({ sessionId: "s1" });
+    socket.respond(listFrame, {
+      tools: [
+        {
+          name: "shell",
+          description: "Run a command",
+          parameters: ["command"],
+          permission: "ask_before",
+          inputSchema: {},
+        },
+      ],
+    });
+    await expect(pending).resolves.toEqual([
+      expect.objectContaining({ name: "shell", permission: "ask_before" }),
+    ]);
+
+    const setting = connection.setToolPermissions?.([
+      { toolName: "shell", permission: "never_allow" },
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const setFrame = socket.lastFrame();
+
+    expect(setFrame.method).toBe("_goose/unstable/tools/permissions/set");
+    expect(setFrame.params).toEqual({
+      toolPermissions: [{ toolName: "shell", permission: "never_allow" }],
+    });
+    socket.respond(setFrame, {});
+    await setting;
+  });
+
   it("forks a session at a message id", async () => {
     const { connection, socket } = await connect();
 
