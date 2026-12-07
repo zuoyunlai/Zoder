@@ -292,4 +292,5 @@ docs/                设计与实施计划
 
 ## 许可证
 
-MIT，见 [LICENSE](LICENSE)。
+MIT，见 [LICENSE](LICENSE)。内置 goose 引擎等第三方组件的许可见
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

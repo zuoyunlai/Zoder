@@ -33,6 +33,10 @@
     "externalBin": [
       "binaries/zoder-engine"
     ],
+    "resources": {
+      "../../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+      "../../../licenses/goose-LICENSE": "licenses/goose-LICENSE"
+    },
     "publisher": "Zoder",
     "copyright": "Copyright © 2026 Zoder",
     "category": "DeveloperTool",
