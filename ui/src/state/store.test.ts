@@ -220,6 +220,18 @@ class FakeConnection implements AcpConnection {
     return this.contextReport as never;
   }
 
+  private elicitationHandler:
+    | ((request: unknown) => Promise<unknown>)
+    | null = null;
+  onElicitationRequest(handler: (request: never) => Promise<never>) {
+    this.elicitationHandler = handler as never;
+  }
+  emitElicitation(request: unknown): Promise<unknown> {
+    return (
+      this.elicitationHandler?.(request) ?? Promise.resolve({ action: "cancel" })
+    );
+  }
+
   onSessionUpdate(handler: (notification: SessionNotification) => void) {
     this.updateHandler = handler;
   }
@@ -1718,5 +1730,65 @@ describe("app store context report", () => {
     connection.failContextReport = true;
     await store.getState().loadContextReport("s3");
     expect(store.getState().contextReport).toMatchObject({ totalTokens: 1200 });
+  });
+});
+
+describe("app store elicitations", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("shows an elicitation for the current session and answers it", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const pending = connection.emitElicitation({
+      mode: "form",
+      sessionId: "s2",
+      message: "Pick a name",
+      requestedSchema: {
+        type: "object",
+        properties: { name: { type: "string" } },
+        required: ["name"],
+      },
+    });
+
+    expect(store.getState().elicitation).toMatchObject({
+      sessionId: "s2",
+      request: { message: "Pick a name" },
+    });
+
+    await store.getState().answerElicitation({ name: "ok" });
+
+    await expect(pending).resolves.toEqual({
+      action: "accept",
+      content: { name: "ok" },
+    });
+    expect(store.getState().elicitation).toBeNull();
+  });
+
+  it("holds an elicitation for another session until it is opened", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const pending = connection.emitElicitation({
+      mode: "form",
+      sessionId: "s1",
+      message: "Pick a name",
+      requestedSchema: { type: "object", properties: {} },
+    });
+
+    expect(store.getState().elicitation).toBeNull();
+
+    await store.getState().openSession("s1");
+    expect(store.getState().elicitation).toMatchObject({ sessionId: "s1" });
+
+    await store.getState().declineElicitation();
+    await expect(pending).resolves.toEqual({ action: "decline" });
+    expect(store.getState().elicitation).toBeNull();
   });
 });

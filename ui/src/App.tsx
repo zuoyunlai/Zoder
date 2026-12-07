@@ -27,6 +27,7 @@ import { ConnectionBanner } from "./components/ConnectionBanner";
 import { AttentionCenter } from "./components/AttentionCenter";
 import { NewProjectDialog } from "./components/NewProjectDialog";
 import { PermissionDialog } from "./components/PermissionDialog";
+import { ElicitationDialog } from "./components/ElicitationDialog";
 import { ResizeHandle } from "./components/ResizeHandle";
 import { RightPanel } from "./components/RightPanel";
 import { SessionList } from "./components/SessionList";
@@ -277,6 +278,9 @@ export default function App() {
   const cancel = useAppStore((state) => state.cancel);
   const regenerate = useAppStore((state) => state.regenerate);
   const answerPermission = useAppStore((state) => state.answerPermission);
+  const answerElicitation = useAppStore((state) => state.answerElicitation);
+  const declineElicitation = useAppStore((state) => state.declineElicitation);
+  const cancelElicitation = useAppStore((state) => state.cancelElicitation);
   const rejectPermission = useAppStore((state) => state.rejectPermission);
   const setMode = useAppStore((state) => state.setMode);
   const setModel = useAppStore((state) => state.setModel);
@@ -1500,6 +1504,14 @@ export default function App() {
           permission={permission}
           onAllow={answerPermission}
           onReject={rejectPermission}
+        />
+      ) : null}
+      {elicitation ? (
+        <ElicitationDialog
+          request={elicitation.request}
+          onSubmit={(content) => void answerElicitation(content)}
+          onDecline={() => void declineElicitation()}
+          onCancel={() => void cancelElicitation()}
         />
       ) : null}
     </div>

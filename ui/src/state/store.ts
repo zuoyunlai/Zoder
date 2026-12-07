@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import type {
+  CreateElicitationRequest,
+  CreateElicitationResponse,
   ListSessionsResponse,
   PermissionOption,
   RequestPermissionRequest,
@@ -150,6 +152,13 @@ export interface AppState {
   cancel(): Promise<void>;
   answerPermission(optionId: string): void;
   rejectPermission(): void;
+  elicitation: {
+    sessionId: string;
+    request: CreateElicitationRequest;
+  } | null;
+  answerElicitation(content: Record<string, unknown>): Promise<void>;
+  declineElicitation(): Promise<void>;
+  cancelElicitation(): Promise<void>;
   markAttentionRead(id: string): void;
   markAllAttentionRead(): void;
   clearReadAttention(): void;
@@ -276,6 +285,11 @@ function createState(
     sessionId: string;
     request: RequestPermissionRequest;
     resolve: (response: RequestPermissionResponse) => void;
+  }> = [];
+  const pendingElicitations: Array<{
+    sessionId: string;
+    request: CreateElicitationRequest;
+    resolve: (response: CreateElicitationResponse) => void;
   }> = [];
   let attentionItems: AttentionItem[] = loadAttentionItems();
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -568,6 +582,38 @@ function createState(
           }
         : null,
     });
+    syncElicitation();
+  }
+
+  function syncElicitation() {
+    const sessionId = get().currentId;
+    const active = sessionId
+      ? pendingElicitations.find((item) => item.sessionId === sessionId)
+      : undefined;
+    set({
+      elicitation: active
+        ? { sessionId: active.sessionId, request: active.request }
+        : null,
+    });
+  }
+
+  function resolveElicitation(
+    action: "accept" | "decline" | "cancel",
+    content?: Record<string, unknown>,
+  ) {
+    const shown = get().elicitation;
+    if (!shown) return;
+    const index = pendingElicitations.findIndex(
+      (item) => item.request === shown.request,
+    );
+    if (index < 0) return;
+    const [pending] = pendingElicitations.splice(index, 1);
+    pending.resolve(
+      action === "accept"
+        ? ({ action: "accept", content } as CreateElicitationResponse)
+        : ({ action } as CreateElicitationResponse),
+    );
+    syncElicitation();
   }
 
   function publishAttention() {
@@ -790,6 +836,10 @@ function createState(
           }
           const wasStreaming = get().status === "streaming";
           resolveAllPermissions({ outcome: { outcome: "cancelled" } });
+          for (const pending of pendingElicitations.splice(0)) {
+            pending.resolve({ action: "cancel" });
+          }
+          syncElicitation();
           if (wasStreaming) {
             set((state) => ({
               items: [
@@ -838,6 +888,13 @@ function createState(
               read: false,
             });
             syncPermissionState();
+          });
+        });
+        conn.onElicitationRequest?.((request) => {
+          return new Promise<CreateElicitationResponse>((resolve) => {
+            const sessionId = (request as { sessionId?: string }).sessionId ?? "";
+            pendingElicitations.push({ sessionId, request, resolve });
+            syncElicitation();
           });
         });
         connection = conn;
@@ -1051,6 +1108,7 @@ function createState(
     error: null,
     notice: null,
     permission: null,
+    elicitation: null,
 
     async init() {
       cancelReconnect();
@@ -1945,6 +2003,18 @@ function createState(
           : { outcome: { outcome: "cancelled" } },
       );
       syncPermissionState();
+    },
+
+    async answerElicitation(content) {
+      resolveElicitation("accept", content);
+    },
+
+    async declineElicitation() {
+      resolveElicitation("decline");
+    },
+
+    async cancelElicitation() {
+      resolveElicitation("cancel");
     },
 
     markAttentionRead(id) {

@@ -1,6 +1,8 @@
 import { ClientSideConnection } from "@agentclientprotocol/sdk";
 import type {
   ContentBlock,
+  CreateElicitationRequest,
+  CreateElicitationResponse,
   ForkSessionResponse,
   LoadSessionResponse,
   McpServer,
@@ -194,6 +196,11 @@ export interface AcpConnection {
   onSessionUpdate(handler: (notification: SessionNotification) => void): void;
   onCustomNotification?(handler: (params: unknown) => void): void;
   onPermissionRequest(handler: (request: unknown) => Promise<unknown>): void;
+  onElicitationRequest?(
+    handler: (
+      request: CreateElicitationRequest,
+    ) => Promise<CreateElicitationResponse>,
+  ): void;
   onClosed(handler: () => void): void;
   close(): void;
 }
@@ -256,6 +263,11 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
   let permissionHandler: (request: unknown) => Promise<unknown> = async () => ({
     outcome: { outcome: "cancelled" },
   });
+  let elicitationHandler: (
+    request: CreateElicitationRequest,
+  ) => Promise<CreateElicitationResponse> = async () => ({
+    action: "cancel",
+  });
   let closedHandler = () => {};
   let notified = false;
 
@@ -267,6 +279,8 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
 
   const clientHandler = {
     requestPermission: (params: unknown) => permissionHandler(params),
+    createElicitation: (params: CreateElicitationRequest) =>
+      elicitationHandler(params),
     sessionUpdate: async (params: SessionNotification) => {
       updateHandler(params);
     },
@@ -289,6 +303,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,
+          elicitation: { form: {} },
           _meta: { goose: { customNotifications: true } },
         },
         clientInfo: { name: "Zoder", version: "0.1.0" },
@@ -605,6 +620,9 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     },
     onPermissionRequest: (handler) => {
       permissionHandler = handler;
+    },
+    onElicitationRequest: (handler) => {
+      elicitationHandler = handler;
     },
     onClosed: (handler) => {
       closedHandler = handler;

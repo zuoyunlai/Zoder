@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connectAcp } from "./connection";
 
 type Frame = {
@@ -114,6 +114,7 @@ describe("connectAcp", () => {
     expect(frame.params.clientCapabilities).toEqual({
       fs: { readTextFile: false, writeTextFile: false },
       terminal: false,
+      elicitation: { form: {} },
       _meta: { goose: { customNotifications: true } },
     });
 
@@ -618,6 +619,50 @@ describe("connectAcp", () => {
       totalTokens: 1200,
       autoCompactionPending: true,
     });
+  });
+
+  it("answers elicitation requests through the registered handler", async () => {
+    const { connection, socket } = await connect();
+    const handler = vi.fn().mockResolvedValue({
+      action: "accept",
+      content: { name: "ok" },
+    });
+    connection.onElicitationRequest?.(handler);
+
+    socket.request(77, "elicitation/create", {
+      mode: "form",
+      sessionId: "s1",
+      message: "Pick a name",
+      requestedSchema: {
+        type: "object",
+        properties: { name: { type: "string" } },
+        required: ["name"],
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const response = socket.lastFrame();
+
+    expect(handler).toHaveBeenCalledWith(
+      expect.objectContaining({ message: "Pick a name" }),
+    );
+    expect(response.id).toBe(77);
+    expect(response.result).toEqual({ action: "accept", content: { name: "ok" } });
+  });
+
+  it("cancels elicitation requests when no handler is registered", async () => {
+    const { socket } = await connect();
+
+    socket.request(78, "elicitation/create", {
+      mode: "form",
+      sessionId: "s1",
+      message: "Pick a name",
+      requestedSchema: { type: "object", properties: {} },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const response = socket.lastFrame();
+
+    expect(response.id).toBe(78);
+    expect(response.result).toEqual({ action: "cancel" });
   });
 
   it("forks a session at a message id", async () => {

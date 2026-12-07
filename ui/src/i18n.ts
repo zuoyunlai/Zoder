@@ -142,6 +142,14 @@ const EN: Record<string, string> = {
   "连接异常": "Connection error",
 
   "取消": "Cancel",
+  "提交": "Submit",
+  "拒绝": "Decline",
+  "请选择…": "Select...",
+  "需要补充信息": "More information needed",
+  "第 {index} 个，共 {total} 个": "{index} of {total}",
+  "不支持的表单类型：{type}": "Unsupported field type: {type}",
+  "该表单需要在浏览器中完成，当前版本暂不支持":
+    "This form needs a browser; it is not supported here yet",
   "保存": "Save",
   "保存中…": "Saving...",
   "编辑": "Edit",
