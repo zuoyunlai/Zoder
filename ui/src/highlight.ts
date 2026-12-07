@@ -85,6 +85,15 @@ export function languageFromPath(path: string): string | null {
   return normalizeLanguage(name.slice(dot + 1));
 }
 
+export function languageFromToolTitle(title: string): string | null {
+  const names = title.match(/[\w./\\*-]+\.[A-Za-z0-9]+/g) ?? [];
+  for (const name of names) {
+    const language = languageFromPath(name);
+    if (language) return language;
+  }
+  return null;
+}
+
 const LANGUAGE_LOADERS: Record<string, () => Promise<unknown>> = {
   bash: () => import("@shikijs/langs/bash"),
   c: () => import("@shikijs/langs/c"),

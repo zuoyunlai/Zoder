@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import { HighlightedCode } from "./HighlightedCode";
-import { highlightTokens, languageFromPath, normalizeLanguage } from "../highlight";
+import { highlightTokens, languageFromPath, languageFromToolTitle, normalizeLanguage } from "../highlight";
 
 describe("syntax highlighting", () => {
   it("maps file extensions to languages", () => {
@@ -11,6 +11,12 @@ describe("syntax highlighting", () => {
     expect(languageFromPath("Dockerfile")).toBe("dockerfile");
     expect(normalizeLanguage("js")).toBe("javascript");
     expect(normalizeLanguage("unknown")).toBeNull();
+    expect(
+      languageFromToolTitle(
+        "shell · Get-Content docs/superpowers/plans/*.md -TotalCount 20",
+      ),
+    ).toBe("markdown");
+    expect(languageFromToolTitle("shell · cat src/main.rs")).toBe("rust");
   });
 
   it("highlights directly", async () => {
