@@ -1,13 +1,14 @@
 import type { ToolListItem } from "./acp/connection";
 
 const OAUTH_MARKER = "[OAuth:";
+const URL_PATTERN = /https?:\/\/[^\s"'<>\\`]+/g;
+const OAUTH_URL_PATTERN = /oauth/i;
 
 export function parseOAuthUrl(message: string): string | null {
-  const mentionsOAuth =
-    message.includes(OAUTH_MARKER) || /oauth/i.test(message);
-  if (!mentionsOAuth) return null;
-  const match = message.match(/https?:\/\/[^\s"'<>]+/);
-  return match ? match[0] : null;
+  const urls = message.match(URL_PATTERN);
+  if (!urls) return null;
+  if (message.includes(OAUTH_MARKER)) return urls[0];
+  return urls.find((url) => OAUTH_URL_PATTERN.test(url)) ?? null;
 }
 
 export function toolsForExtension(

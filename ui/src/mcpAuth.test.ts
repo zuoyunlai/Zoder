@@ -32,6 +32,36 @@ describe("parseOAuthUrl", () => {
     expect(parseOAuthUrl("https://example.com")).toBeNull();
     expect(parseOAuthUrl("[OAuth: github] waiting for the browser")).toBeNull();
   });
+
+  it("ignores repository links that merely mention OAuth", () => {
+    expect(
+      parseOAuthUrl(
+        "cp .env.example .env.local   # 填写数据库、OAuth、支付等密钥\\ngit clone https://github.com/zuoyunlai/Ztheme.git\\ncd Ztheme",
+      ),
+    ).toBeNull();
+  });
+
+  it("finds the OAuth URL when the message also links elsewhere", () => {
+    expect(
+      parseOAuthUrl(
+        "See https://example.com/docs for setup. Then authorize at https://github.com/login/oauth/authorize?client_id=z",
+      ),
+    ).toBe("https://github.com/login/oauth/authorize?client_id=z");
+  });
+
+  it("stops the URL at an escaped newline", () => {
+    expect(
+      parseOAuthUrl(
+        "[OAuth: github] Authorize at https://github.com/login/oauth/authorize?client_id=x\\ncd",
+      ),
+    ).toBe("https://github.com/login/oauth/authorize?client_id=x");
+  });
+
+  it("trusts the OAuth marker even when the URL has no oauth path", () => {
+    expect(
+      parseOAuthUrl("[OAuth: linear] Authorize at https://linear.app/settings"),
+    ).toBe("https://linear.app/settings");
+  });
 });
 
 describe("connectionStatus", () => {
