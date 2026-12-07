@@ -380,7 +380,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         { tools: ToolListItem[] },
         Record<string, unknown>
       >("_goose/unstable/tools/list", { sessionId });
-      return response.tools;
+      return response.tools ?? [];
     },
     setToolPermissions: (entries) =>
       conn.request("_goose/unstable/tools/permissions/set", {
