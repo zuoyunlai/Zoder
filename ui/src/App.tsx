@@ -48,7 +48,7 @@ import {
 } from "./update";
 import { setLanguage, useT } from "./i18n";
 import { logError } from "./log";
-import { indexWorkspaceSymbols, searchWorkspaceSymbols } from "./symbols";
+import { indexWorkspaceSymbols, searchWorkspaceSymbols, updateWorkspaceFile } from "./symbols";
 import { attentionKindsBySession, attentionTitleKey } from "./state/attention";
 import {
   applyFontSize,
@@ -482,6 +482,53 @@ export default function App() {
     void indexWorkspaceSymbols(workspace).catch((error) =>
       logError("index-workspace", error),
     );
+  }, [workspace]);
+
+  useEffect(() => {
+    if (!isTauri() || !workspace) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    let bulkTimer: number | undefined;
+    const timers = new Map<string, number>();
+    const sourceFile = /\.(rs|mts|cts|ts|tsx|js|jsx|mjs|cjs|py|pyi|go)$/i;
+
+    void (async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      if (disposed) return;
+      unlisten = await listen<string[]>("workspace-changed", (event) => {
+        const paths = Array.isArray(event.payload) ? event.payload : [];
+        const changed = paths.filter((relative) => sourceFile.test(relative));
+        if (changed.length === 0) return;
+        if (changed.length > 20) {
+          if (bulkTimer) window.clearTimeout(bulkTimer);
+          bulkTimer = window.setTimeout(() => {
+            bulkTimer = undefined;
+            void indexWorkspaceSymbols(workspace).catch((error) =>
+              logError("reindex-workspace", error),
+            );
+          }, 1500);
+          return;
+        }
+        for (const relative of changed) {
+          const existing = timers.get(relative);
+          if (existing) window.clearTimeout(existing);
+          const timer = window.setTimeout(() => {
+            timers.delete(relative);
+            void updateWorkspaceFile(workspace, relative).catch((error) =>
+              logError("update-symbols", error),
+            );
+          }, 300);
+          timers.set(relative, timer);
+        }
+      });
+    })();
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+      if (bulkTimer) window.clearTimeout(bulkTimer);
+      for (const timer of timers.values()) window.clearTimeout(timer);
+    };
   }, [workspace]);
 
   useEffect(() => {

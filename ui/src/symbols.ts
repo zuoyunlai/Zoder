@@ -35,3 +35,11 @@ export async function fileOutline(
   if (!isTauri() || !workspace || !relative) return [];
   return invoke<WorkspaceSymbol[]>("file_outline", { workspace, relative });
 }
+
+export async function updateWorkspaceFile(
+  workspace: string,
+  relative: string,
+): Promise<void> {
+  if (!isTauri() || !workspace || !relative) return;
+  await invoke("update_workspace_file", { workspace, relative });
+}

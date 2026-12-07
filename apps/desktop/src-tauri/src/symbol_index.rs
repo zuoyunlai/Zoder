@@ -345,6 +345,21 @@ fn normalize_path(path: &str) -> String {
     path.replace('\\', "/")
 }
 
+fn sort_symbols(symbols: &mut Vec<Symbol>) {
+    symbols.sort_by(|left, right| {
+        left.file
+            .cmp(&right.file)
+            .then_with(|| left.line.cmp(&right.line))
+            .then_with(|| left.name.cmp(&right.name))
+    });
+    symbols.dedup_by(|left, right| {
+        left.file == right.file
+            && left.line == right.line
+            && left.name == right.name
+            && left.kind == right.kind
+    });
+}
+
 pub fn build_index(root: &Path) -> io::Result<Vec<Symbol>> {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut symbols = Vec::new();
@@ -385,19 +400,22 @@ pub fn build_index(root: &Path) -> io::Result<Vec<Symbol>> {
             break;
         }
     }
-    symbols.sort_by(|left, right| {
-        left.file
-            .cmp(&right.file)
-            .then_with(|| left.line.cmp(&right.line))
-            .then_with(|| left.name.cmp(&right.name))
-    });
-    symbols.dedup_by(|left, right| {
-        left.file == right.file
-            && left.line == right.line
-            && left.name == right.name
-            && left.kind == right.kind
-    });
+    sort_symbols(&mut symbols);
     Ok(symbols)
+}
+
+pub fn update_file_symbols(
+    symbols: &mut Vec<Symbol>,
+    relative: &str,
+    language: SourceLanguage,
+    source: Option<&str>,
+) {
+    let file = normalize_path(relative);
+    symbols.retain(|symbol| symbol.file != file);
+    if let Some(source) = source {
+        symbols.extend(symbols_from_source(language, relative, source));
+    }
+    sort_symbols(symbols);
 }
 
 pub fn workspace_key(root: &Path) -> String {
@@ -531,6 +549,39 @@ pub fn file_outline(workspace: String, relative: String) -> Result<Vec<Symbol>, 
     let source =
         crate::workspace::read_text_file(&root, &relative).map_err(|error| error.to_string())?;
     Ok(symbols_from_source(language, &relative, &source))
+}
+
+#[tauri::command]
+pub fn update_workspace_file(
+    workspace: String,
+    relative: String,
+    state: tauri::State<'_, SymbolIndexState>,
+) -> Result<(), String> {
+    let root = PathBuf::from(&workspace);
+    let Some(language) = language_for_path(&relative) else {
+        return Ok(());
+    };
+    let cached = {
+        let mut guard = state
+            .indexes
+            .lock()
+            .map_err(|_| "索引状态不可用".to_string())?;
+        guard.remove(&workspace)
+    };
+    let mut symbols = match cached {
+        Some(symbols) => symbols,
+        None => match load_cached(&root) {
+            Some(symbols) => symbols,
+            None => return Ok(()),
+        },
+    };
+    let source = crate::workspace::read_text_file(&root, &relative).ok();
+    update_file_symbols(&mut symbols, &relative, language, source.as_deref());
+    if let Ok(mut guard) = state.indexes.lock() {
+        guard.insert(workspace, symbols.clone());
+    }
+    let _ = save_cached(&root, &symbols);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -692,6 +743,44 @@ const Limit = 3
 
         assert!(rank_symbols(&symbols, "   ", 10).is_empty());
         assert_eq!(rank_symbols(&symbols, "user", 1).len(), 1);
+    }
+
+    #[test]
+    fn update_file_symbols_replaces_only_the_changed_file() {
+        let mut symbols = vec![
+            symbol("old", "src/a.rs", 1),
+            symbol("keep", "src/b.rs", 2),
+        ];
+
+        update_file_symbols(
+            &mut symbols,
+            "src\\a.rs",
+            SourceLanguage::Rust,
+            Some("pub fn fresh() {}\n"),
+        );
+
+        assert!(symbols
+            .iter()
+            .any(|entry| entry.name == "fresh" && entry.file == "src/a.rs"));
+        assert!(!symbols.iter().any(|entry| entry.name == "old"));
+        assert!(symbols
+            .iter()
+            .any(|entry| entry.name == "keep" && entry.file == "src/b.rs"));
+    }
+
+    #[test]
+    fn update_file_symbols_removes_symbols_for_missing_files() {
+        let mut symbols = vec![
+            symbol("gone", "src/a.rs", 1),
+            symbol("keep", "src/b.rs", 2),
+        ];
+
+        update_file_symbols(&mut symbols, "src/a.rs", SourceLanguage::Rust, None);
+
+        assert!(!symbols.iter().any(|entry| entry.file == "src/a.rs"));
+        assert!(symbols
+            .iter()
+            .any(|entry| entry.name == "keep" && entry.file == "src/b.rs"));
     }
 
     #[test]

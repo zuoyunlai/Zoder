@@ -242,6 +242,7 @@ fn main() {
             symbol_index::index_workspace,
             symbol_index::search_symbols,
             symbol_index::file_outline,
+            symbol_index::update_workspace_file,
             notify::notify_turn_done,
             notify::set_window_title
         ])
