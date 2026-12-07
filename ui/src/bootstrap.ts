@@ -1,5 +1,9 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { translate } from "./i18n";
+import {
+  loadAndApplyRuntimeConfig,
+  type RuntimeConfig,
+} from "./runtimeConfig";
 
 export interface Bootstrap {
   acpUrl: string;
@@ -9,6 +13,17 @@ export interface Bootstrap {
 }
 
 const STORAGE_KEY = "zoder.bootstrap";
+
+function httpBaseUrl(acpUrl: string): string {
+  return acpUrl.replace(/^ws/, "http");
+}
+
+async function applyRuntimeConfig(
+  acpUrl: string,
+  token: string,
+): Promise<RuntimeConfig | null> {
+  return loadAndApplyRuntimeConfig(httpBaseUrl(acpUrl), token);
+}
 
 async function exchangePairToken(acpUrl: string, token: string): Promise<string> {
   const controller = new AbortController();
@@ -63,6 +78,9 @@ export async function resolveBootstrap(): Promise<Bootstrap> {
       cwd: params.get("cwd") ?? "",
       ...(params.get("readonly") === "1" ? { readOnly: true } : {}),
     };
+    const config = await applyRuntimeConfig(acpUrl, bootstrap.token);
+    if (config?.readOnly) bootstrap.readOnly = true;
+    if (config?.workspace && !bootstrap.cwd) bootstrap.cwd = config.workspace;
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(bootstrap));
 
     const url = new URL(window.location.href);
@@ -76,7 +94,15 @@ export async function resolveBootstrap(): Promise<Bootstrap> {
 
   const stored = sessionStorage.getItem(STORAGE_KEY);
   if (stored) {
-    return JSON.parse(stored) as Bootstrap;
+    const bootstrap = JSON.parse(stored) as Bootstrap;
+    const config = await applyRuntimeConfig(
+      bootstrap.acpUrl,
+      bootstrap.token,
+    );
+    if (config?.readOnly) bootstrap.readOnly = true;
+    if (config?.workspace && !bootstrap.cwd) bootstrap.cwd = config.workspace;
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(bootstrap));
+    return bootstrap;
   }
 
   throw new Error(

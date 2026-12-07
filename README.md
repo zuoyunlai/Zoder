@@ -245,6 +245,7 @@ powershell -File scripts/build-installer.ps1
 - 配对服务只绑定链接中公布的局域网地址（无局域网地址时仅监听 127.0.0.1），ACP 仍绑定在 127.0.0.1，由应用内的 WebSocket 代理转发；
 - 桌面 WebView 不直接持有 sidecar 密钥：应用启动时生成独立票据，通过 WebSocket 子协议交给本机回环代理，票据不进入 URL；代理只接受 `/acp` 升级请求并注入真实密钥；
 - 应用退出后配对服务随之结束。
+- 配对页启动后请求 `/config.json` 获取版本、只读状态、品牌与 feature；请求失败或格式非法时回退到链接与本地设置。可在 `%LOCALAPPDATA%\Zoder\config.json` 写 `branding.name` 与 `features` 覆盖（最大 16 KB），`workspace` 只在携带有效客户端 token 时返回，响应不包含任何 token 或密钥。
 
 开发调试仍可用 Vite（见“开发”）。
 

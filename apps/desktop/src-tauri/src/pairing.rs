@@ -1,15 +1,15 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, TcpListener, TcpStream, UdpSocket};
 
 use crate::query::decode_query_value;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
 use crate::goose::GooseState;
@@ -18,6 +18,9 @@ const MAX_PAIRING_CONNECTIONS: usize = 64;
 const MAX_FAILED_PAIR_ATTEMPTS: u32 = 5;
 const MAX_TRACKED_PEERS: usize = 256;
 const PEER_IDLE_RESET: Duration = Duration::from_secs(600);
+const MAX_RUNTIME_CONFIG_BYTES: u64 = 16 * 1024;
+const MAX_RUNTIME_FEATURES: usize = 64;
+const MAX_BRANDING_CHARS: usize = 64;
 
 struct ConnectionSlot(Arc<AtomicUsize>);
 
@@ -79,6 +82,35 @@ pub struct PairingClient {
     pub label: String,
     pub created_at: u64,
     pub connections: usize,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct RuntimeConfigFile {
+    features: BTreeMap<String, bool>,
+    branding: Option<RuntimeBrandingFile>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RuntimeBrandingFile {
+    name: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeBranding {
+    name: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeConfigResponse {
+    version: &'static str,
+    read_only: bool,
+    branding: RuntimeBranding,
+    features: BTreeMap<String, bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace: Option<String>,
 }
 
 struct ClientInfo {
@@ -262,6 +294,8 @@ struct Gateway {
     pair_token: String,
     goose_token: String,
     lan_ip: String,
+    cwd: String,
+    config_path: PathBuf,
     tokens: Arc<TokenStore>,
     pair_failures: Arc<Mutex<HashMap<IpAddr, PairFailure>>>,
     read_only: bool,
@@ -292,6 +326,13 @@ pub fn start_pairing(
     let acp_port = std::sync::Arc::clone(&goose.port);
     let pair_token = crate::goose::generate_token();
     let goose_token = goose.token.clone();
+    let cwd = goose.cwd.clone();
+    let config_path = goose
+        .home
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| goose.home.clone())
+        .join("config.json");
     let stop = Arc::new(AtomicBool::new(false));
     let tokens = Arc::new(TokenStore::default());
     let gateway = Gateway {
@@ -300,6 +341,8 @@ pub fn start_pairing(
         pair_token: pair_token.clone(),
         goose_token,
         lan_ip: ip.clone(),
+        cwd,
+        config_path,
         tokens: tokens.clone(),
         pair_failures: Arc::new(Mutex::new(HashMap::new())),
         read_only,
@@ -425,6 +468,13 @@ fn handle_connection(
         };
         client.set_read_timeout(None)?;
         return proxy_websocket(client, &head, &upstream_target, &client_token, gateway);
+    }
+
+    if path == "/config.json" {
+        let include_workspace = header_value(&head, "authorization")
+            .and_then(bearer_token)
+            .is_some_and(|token| gateway.tokens.contains(token));
+        return write_config_response(&mut client, &runtime_config(gateway, include_workspace));
     }
 
     let Some(relative) = safe_asset_path(path) else {
@@ -643,6 +693,20 @@ const PAIRING_SECURITY_HEADERS: &str = concat!(
     "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss: https://api.github.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'\r\n",
 );
 
+fn write_config_response(
+    stream: &mut TcpStream,
+    config: &RuntimeConfigResponse,
+) -> std::io::Result<()> {
+    let body = serde_json::to_vec(config).unwrap_or_else(|_| b"{}".to_vec());
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{PAIRING_SECURITY_HEADERS}Cache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(&body)?;
+    stream.flush()
+}
+
 fn write_response(
     stream: &mut TcpStream,
     status: u16,
@@ -684,6 +748,70 @@ fn header_value<'a>(head: &'a str, name: &str) -> Option<&'a str> {
         let (key, value) = line.split_once(':')?;
         key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
     })
+}
+
+fn bearer_token(value: &str) -> Option<&str> {
+    let (scheme, token) = value.split_once(' ')?;
+    scheme
+        .eq_ignore_ascii_case("bearer")
+        .then(|| token.trim())
+        .filter(|token| !token.is_empty())
+}
+
+fn valid_feature_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= MAX_BRANDING_CHARS
+        && key
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+}
+
+fn valid_branding_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= MAX_BRANDING_CHARS
+        && !name.chars().any(char::is_control)
+}
+
+fn parse_runtime_config(text: &str) -> Option<RuntimeConfigFile> {
+    let mut config: RuntimeConfigFile = serde_json::from_str(text).ok()?;
+    config.features.retain(|key, _| valid_feature_key(key));
+    if config.features.len() > MAX_RUNTIME_FEATURES {
+        return None;
+    }
+    if let Some(branding) = config.branding.take() {
+        let name = branding.name.trim();
+        config.branding = valid_branding_name(name).then(|| RuntimeBrandingFile {
+            name: name.to_string(),
+        });
+    }
+    Some(config)
+}
+
+fn read_runtime_config(path: &Path) -> RuntimeConfigFile {
+    let Ok(file) = std::fs::File::open(path) else {
+        return RuntimeConfigFile::default();
+    };
+    let mut text = String::new();
+    let mut reader = file.take(MAX_RUNTIME_CONFIG_BYTES + 1);
+    if reader.read_to_string(&mut text).is_err() || text.len() as u64 > MAX_RUNTIME_CONFIG_BYTES {
+        return RuntimeConfigFile::default();
+    }
+    parse_runtime_config(&text).unwrap_or_default()
+}
+
+fn runtime_config(gateway: &Gateway, include_workspace: bool) -> RuntimeConfigResponse {
+    let config = read_runtime_config(&gateway.config_path);
+    let branding = config
+        .branding
+        .map(|branding| branding.name)
+        .unwrap_or_else(|| "Zoder".to_string());
+    RuntimeConfigResponse {
+        version: env!("CARGO_PKG_VERSION"),
+        read_only: gateway.read_only,
+        branding: RuntimeBranding { name: branding },
+        features: config.features,
+        workspace: include_workspace.then(|| gateway.cwd.clone()),
+    }
 }
 
 fn is_websocket_upgrade(head: &str) -> bool {
@@ -1086,6 +1214,8 @@ mod tests {
                 pair_token: "pair".to_string(),
                 goose_token: "goose".to_string(),
                 lan_ip: "127.0.0.1".to_string(),
+                cwd: "G:\\work".to_string(),
+                config_path: std::env::temp_dir().join("zoder-missing-config.json"),
                 tokens: Arc::new(TokenStore::default()),
                 pair_failures: Arc::new(Mutex::new(HashMap::new())),
                 read_only: false,
@@ -1294,6 +1424,91 @@ mod tests {
         assert!(response.contains("microphone=(self)"));
         assert!(response.contains("Content-Security-Policy:"));
         assert!(response.contains("frame-ancestors 'none'"));
+    }
+
+    fn runtime_gateway() -> Gateway {
+        Gateway {
+            acp_port: Arc::new(std::sync::atomic::AtomicU16::new(0)),
+            pair_port: 51789,
+            pair_token: "pair".to_string(),
+            goose_token: "goose".to_string(),
+            lan_ip: "127.0.0.1".to_string(),
+            cwd: "G:\\work".to_string(),
+            config_path: std::env::temp_dir().join(format!(
+                "zoder-runtime-config-{}.json",
+                crate::goose::generate_token()
+            )),
+            tokens: Arc::new(TokenStore::default()),
+            pair_failures: Arc::new(Mutex::new(HashMap::new())),
+            read_only: false,
+        }
+    }
+
+    #[test]
+    fn runtime_config_hides_workspace_without_a_client_token() {
+        let gateway = runtime_gateway();
+        let public = serde_json::to_value(runtime_config(&gateway, false)).unwrap();
+        assert_eq!(public["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(public["readOnly"], false);
+        assert_eq!(public["branding"]["name"], "Zoder");
+        assert_eq!(public["features"], serde_json::json!({}));
+        assert!(public.get("workspace").is_none());
+
+        let private = serde_json::to_value(runtime_config(&gateway, true)).unwrap();
+        assert_eq!(private["workspace"], "G:\\work");
+    }
+
+    #[test]
+    fn runtime_config_reads_features_and_branding_from_the_optional_file() {
+        let gateway = runtime_gateway();
+        std::fs::write(
+            &gateway.config_path,
+            r#"{"branding":{"name":"  Team Zoder  "},"features":{"Preview":false,"bad key":true}}"#,
+        )
+        .unwrap();
+
+        let config = runtime_config(&gateway, false);
+        assert_eq!(config.branding.name, "Team Zoder");
+        assert_eq!(config.features.get("Preview"), Some(&false));
+        assert!(!config.features.contains_key("bad key"));
+
+        std::fs::write(
+            &gateway.config_path,
+            r#"{"branding":{"name":"Renamed"},"features":{"Preview":true}}"#,
+        )
+        .unwrap();
+        let updated = runtime_config(&gateway, false);
+        assert_eq!(updated.branding.name, "Renamed");
+        assert_eq!(updated.features.get("Preview"), Some(&true));
+
+        std::fs::remove_file(&gateway.config_path).unwrap();
+    }
+
+    #[test]
+    fn runtime_config_ignores_an_invalid_branding_name() {
+        let config = parse_runtime_config(r#"{"branding":{"name":"   "}}"#).unwrap();
+        assert!(config.branding.is_none());
+    }
+
+    #[test]
+    fn runtime_config_response_is_not_cached() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+            let mut response = String::new();
+            let _ = stream.read_to_string(&mut response);
+            response
+        });
+
+        let (mut server, _) = listener.accept().unwrap();
+        write_config_response(&mut server, &runtime_config(&runtime_gateway(), false)).unwrap();
+        drop(server);
+
+        let response = client.join().unwrap();
+        assert!(response.contains("Content-Type: application/json"));
+        assert!(response.contains("Cache-Control: no-store"));
+        assert!(response.contains("X-Content-Type-Options: nosniff"));
     }
 }
 

@@ -6,15 +6,18 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { resolveBootstrap } from "./bootstrap";
+import { isFeatureEnabled, setFeatureEnabled } from "./features";
 
 describe("browser bootstrap", () => {
   beforeEach(() => {
     sessionStorage.clear();
     window.history.replaceState({}, "", "/");
+    document.title = "Zoder";
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    setFeatureEnabled("Preview", true);
   });
 
   it("exchanges the pairing token from the URL fragment", async () => {
@@ -61,6 +64,41 @@ describe("browser bootstrap", () => {
 
     expect(bootstrap.readOnly).toBe(true);
     expect(bootstrap.cwd).toBe("C:\\work");
+  });
+
+  it("applies runtime config after pairing without blocking on config failure", async () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/#acp=ws://192.168.0.5:51789/acp&token=pair&cwd=C%3A%5Cwork",
+    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ token: "client-token" }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          version: "0.1.1",
+          branding: { name: "Team Zoder" },
+          features: { Preview: false },
+        }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await resolveBootstrap();
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "http://192.168.0.5:51789/config.json",
+      expect.objectContaining({
+        headers: { Authorization: "Bearer client-token" },
+      }),
+    );
+    expect(isFeatureEnabled("Preview")).toBe(false);
+    expect(document.title).toBe("Team Zoder");
   });
 
   it("still accepts legacy query-string links", async () => {    window.history.replaceState(
