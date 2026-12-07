@@ -90,7 +90,6 @@ pub async fn restart_backend(state: State<'_, GooseState>) -> Result<(), String>
     crate::platform::kill_stale_sidecar(&state.pid_file).map_err(|error| error.to_string())?;
 
     let goose_bin = crate::goose::resolve_goose_binary();
-    let keys = crate::provider_models::all_env_keys();
     let mut last_error = String::from("Zoder 后端未能重新启动");
     for attempt in 0..3 {
         if aborting(&state) {
@@ -99,7 +98,12 @@ pub async fn restart_backend(state: State<'_, GooseState>) -> Result<(), String>
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_millis(300 * attempt));
         }
-        let mut child = match crate::goose::spawn_goose(&state.home, &state.token, &keys) {
+        let mut child = match crate::goose::spawn_goose(
+            &state.home,
+            &state.token,
+            &state.broker_url,
+            &state.broker_token,
+        ) {
             Ok(child) => child,
             Err(error) => {
                 last_error = format!("无法启动 Zoder 后端：{error}");

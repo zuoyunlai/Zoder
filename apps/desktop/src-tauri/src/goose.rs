@@ -15,6 +15,8 @@ pub const SIDECAR_READY_TIMEOUT: Duration = Duration::from_secs(10);
 pub struct GooseState {
     pub port: std::sync::Arc<std::sync::atomic::AtomicU16>,
     pub token: String,
+    pub broker_url: String,
+    pub broker_token: String,
     pub cwd: String,
     pub home: PathBuf,
     pub pid_file: PathBuf,
@@ -308,7 +310,12 @@ fn open_sidecar_log(home: &Path) -> Option<File> {
     }
 }
 
-pub fn spawn_goose(home: &Path, token: &str, keys: &[(String, String)]) -> io::Result<Child> {
+pub fn spawn_goose(
+    home: &Path,
+    token: &str,
+    broker_url: &str,
+    broker_token: &str,
+) -> io::Result<Child> {
     let stderr = match open_sidecar_log(home) {
         Some(mut file) => {
             let stamp = std::time::SystemTime::now()
@@ -343,16 +350,12 @@ pub fn spawn_goose(home: &Path, token: &str, keys: &[(String, String)]) -> io::R
     #[cfg(windows)]
     command.env("GOOSE_SHELL", "powershell");
 
-    for (env_var, key) in keys {
-        command.env(env_var, key);
-    }
-    let secret_names = keys
-        .iter()
-        .map(|(name, _)| name.as_str())
-        .chain(std::iter::once("GOOSE_SERVER__SECRET_KEY"))
-        .collect::<Vec<_>>()
-        .join(",");
-    command.env("ZODER_SECRET_ENV_NAMES", secret_names);
+    let mut secret_names = crate::provider_models::all_env_names();
+    secret_names.push("GOOSE_SERVER__SECRET_KEY".to_string());
+    secret_names.push("ZODER_SECRET_BROKER_TOKEN".to_string());
+    command.env("ZODER_SECRET_ENV_NAMES", secret_names.join(","));
+    command.env("ZODER_SECRET_BROKER_URL", broker_url);
+    command.env("ZODER_SECRET_BROKER_TOKEN", broker_token);
 
     #[cfg(windows)]
     {

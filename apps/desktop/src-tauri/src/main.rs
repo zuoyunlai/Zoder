@@ -20,6 +20,7 @@ mod provider_models;
 mod query;
 mod redaction;
 mod redaction_settings;
+mod secret_broker;
 mod secrets;
 mod session_db;
 mod sidecar_events;
@@ -92,6 +93,8 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     }
 
     let token = generate_token();
+    let broker = crate::secret_broker::SecretBroker::start()
+        .map_err(|error| format!("无法启动密钥代理：{error}"))?;
     let cwd = match std::env::var("ZODER_WORKSPACE") {
         Ok(path) => path,
         Err(_) => dirs::home_dir()
@@ -100,11 +103,10 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
             .into_owned(),
     };
 
-    let keys = provider_models::all_env_keys();
     let mut started: Option<(std::process::Child, u16)> = None;
     let mut last_error = String::new();
     for attempt in 0..3 {
-        match spawn_goose(&home, &token, &keys) {
+        match spawn_goose(&home, &token, &broker.url, &broker.token) {
             Ok(mut child) => {
                 if let Err(error) = platform::record_sidecar_pid(&pid_file, &child, &goose_bin) {
                     let _ = child.kill();
@@ -153,6 +155,8 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     app.manage(GooseState {
         port,
         token,
+        broker_url: broker.url.clone(),
+        broker_token: broker.token.clone(),
         cwd,
         home,
         pid_file,
@@ -161,6 +165,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         exiting: std::sync::atomic::AtomicBool::new(false),
         job: Mutex::new(job),
     });
+    app.manage(broker);
 
     let preview = preview_proxy::PreviewProxy::start()
         .map_err(|error| format!("无法启动预览代理：{error}"))?;

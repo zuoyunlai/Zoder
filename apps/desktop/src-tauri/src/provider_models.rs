@@ -474,29 +474,26 @@ pub fn clear_model_provider_key(id: String, file: Option<String>) -> Result<(), 
     clear_key(&provider.key_account)
 }
 
-pub fn all_env_keys() -> Vec<(String, String)> {
-    let Ok(providers) = list_providers() else {
-        return Vec::new();
-    };
-    let mut seen = std::collections::HashSet::new();
-    let mut keys = Vec::new();
-    for provider in providers {
-        if provider.api_key_env.is_empty() || !provider.has_key {
-            continue;
-        }
-        let Some(key) = key_for(&provider.key_account) else {
-            continue;
-        };
-        if seen.insert(provider.api_key_env.clone()) {
-            keys.push((provider.api_key_env, key));
-        }
+pub fn env_key(name: &str) -> Option<String> {
+    if name == "TYPESAFE_API_KEY" {
+        return crate::secrets::get_service_key("typesafe");
     }
-    if let Some(key) = crate::secrets::get_service_key("typesafe") {
-        if seen.insert("TYPESAFE_API_KEY".to_string()) {
-            keys.push(("TYPESAFE_API_KEY".to_string(), key));
-        }
-    }
-    keys
+    let providers = list_providers().ok()?;
+    providers
+        .into_iter()
+        .find(|provider| provider.api_key_env == name && provider.has_key)
+        .and_then(|provider| key_for(&provider.key_account))
+}
+
+pub fn all_env_names() -> Vec<String> {
+    let mut names: Vec<String> = list_providers()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|provider| provider.api_key_env)
+        .filter(|name| !name.is_empty())
+        .collect();
+    names.push("TYPESAFE_API_KEY".to_string());
+    names
 }
 
 #[cfg(test)]
