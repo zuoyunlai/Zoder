@@ -21,6 +21,12 @@ export const FEATURE_DEFINITIONS = [
     defaultValue: true,
   },
   {
+    id: "SymbolIndex",
+    label: "符号索引",
+    description: "工作区符号搜索、@ 菜单与文件大纲。",
+    defaultValue: true,
+  },
+  {
     id: "SubagentTasks",
     label: "子代理任务卡",
     description: "在工具卡中展示子代理任务进度与失败。",

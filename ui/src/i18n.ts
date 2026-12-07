@@ -854,6 +854,9 @@ const EN: Record<string, string> = {
   "添加扩展": "Add extension",
   "工具调用": "Tool call",
   "子代理任务": "Subagent tasks",
+  "符号索引": "Symbol index",
+  "工作区符号搜索、@ 菜单与文件大纲。":
+    "Workspace symbol search, the @ menu and file outlines.",
   "子代理运行": "Subagent runs",
   "{count} 个失败": "{count} failed",
   "只读连接：可以查看会话，不能发送消息或审批。":

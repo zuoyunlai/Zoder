@@ -13,6 +13,7 @@ describe("feature flags", () => {
   it("keeps shipped features on and risky ones off by default", () => {
     expect(isFeatureEnabled("AttentionCenter")).toBe(true);
     expect(isFeatureEnabled("Dictation")).toBe(true);
+    expect(isFeatureEnabled("SymbolIndex")).toBe(true);
     expect(isFeatureEnabled("LocalControl")).toBe(true);
     expect(FEATURE_DEFINITIONS.length).toBeGreaterThan(0);
   });

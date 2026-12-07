@@ -61,6 +61,7 @@ describe("RightPanel", () => {
 
   beforeEach(() => {
     setFeatureEnabled("Preview", true);
+    setFeatureEnabled("SymbolIndex", true);
     invokeMock.mockReset();
     invokeMock.mockResolvedValue(undefined);
   });
@@ -167,6 +168,7 @@ describe("RightPanel", () => {
       screen.queryByRole("button", { name: "预览" }),
     ).not.toBeInTheDocument();
     setFeatureEnabled("Preview", true);
+    setFeatureEnabled("SymbolIndex", true);
   });
 
   it("degrades file tools when the host has no workspace capabilities", async () => {
@@ -176,6 +178,16 @@ describe("RightPanel", () => {
       await screen.findByText("文件树仅桌面端可用"),
     ).toBeInTheDocument();
     expect(screen.queryByLabelText("搜索文件")).not.toBeInTheDocument();
+  });
+
+  it("hides the symbol tab when the index is disabled", () => {
+    setFeatureEnabled("SymbolIndex", false);
+    renderPanel();
+
+    expect(
+      screen.queryByRole("button", { name: "符号" }),
+    ).not.toBeInTheDocument();
+    setFeatureEnabled("SymbolIndex", true);
   });
 
   it("searches symbols from the right panel", async () => {

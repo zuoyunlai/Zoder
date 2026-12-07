@@ -248,6 +248,7 @@ export default function App() {
   const attentionCenterEnabled = useFeature("AttentionCenter");
   const contextChipsEnabled = useFeature("ContextChips");
   const elicitationEnabled = useFeature("Elicitation");
+  const symbolIndexEnabled = useFeature("SymbolIndex");
   const queued = useAppStore((state) => state.queued);
   const running = useAppStore((state) => state.running);
   const sessions = useAppStore((state) => state.sessions);
@@ -516,7 +517,7 @@ export default function App() {
         limit: 200,
       });
       let symbols: MentionEntry[] = [];
-      if (query.trim()) {
+      if (query.trim() && symbolIndexEnabled) {
         try {
           symbols = (await searchWorkspaceSymbols(workspace, query)).map(
             (symbol) => ({
@@ -696,6 +697,10 @@ export default function App() {
   }, [workspace]);
 
   useEffect(() => {
+    if (!symbolIndexEnabled) {
+      setSymbolIndexing(false);
+      return;
+    }
     if (!isTauri() || !workspace) return;
     const generation = ++indexGeneration.current;
     setSymbolIndexing(true);
@@ -704,7 +709,7 @@ export default function App() {
       .finally(() => {
         if (indexGeneration.current === generation) setSymbolIndexing(false);
       });
-  }, [workspace]);
+  }, [workspace, symbolIndexEnabled]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -754,7 +759,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!isTauri() || !workspace) return;
+    if (!symbolIndexEnabled || !isTauri() || !workspace) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
     let bulkTimer: number | undefined;
@@ -804,7 +809,7 @@ export default function App() {
       if (bulkTimer) window.clearTimeout(bulkTimer);
       for (const timer of timers.values()) window.clearTimeout(timer);
     };
-  }, [workspace]);
+  }, [workspace, symbolIndexEnabled]);
 
   useEffect(() => {
     if (status !== "ready") return;

@@ -75,10 +75,17 @@ export function RightPanel({
     "files" | "content" | "symbols" | "preview"
   >("files");
   const previewEnabled = useFeature("Preview");
+  const symbolIndexEnabled = useFeature("SymbolIndex");
 
   useEffect(() => {
     if (previewUrl && previewEnabled) setSearchMode("preview");
   }, [previewUrl, previewEnabled]);
+
+  useEffect(() => {
+    if (!symbolIndexEnabled && searchMode === "symbols") {
+      setSearchMode("files");
+    }
+  }, [symbolIndexEnabled, searchMode]);
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [matches, setMatches] = useState<ContentMatch[]>([]);
   const [symbolResults, setSymbolResults] = useState<WorkspaceSymbol[]>([]);
@@ -188,7 +195,7 @@ export function RightPanel({
 
   useEffect(() => {
     const query = debouncedSearch.trim();
-    if (searchMode !== "symbols" || !query) {
+    if (searchMode !== "symbols" || !query || !symbolIndexEnabled) {
       setSymbolResults([]);
       setSearching(false);
       return;
@@ -215,10 +222,16 @@ export function RightPanel({
     return () => {
       cancelled = true;
     };
-  }, [searchMode, debouncedSearch, workspace]);
+  }, [searchMode, debouncedSearch, workspace, symbolIndexEnabled]);
 
   const activeQuery = debouncedSearch.trim();
   const showSearch = Boolean(onSearchFiles || platform.fileSearch) && !selectedFile;
+  const searchModes: Array<"files" | "content" | "symbols" | "preview"> = [
+    "files",
+    "content",
+  ];
+  if (symbolIndexEnabled) searchModes.push("symbols");
+  if (previewEnabled) searchModes.push("preview");
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
@@ -298,10 +311,7 @@ export function RightPanel({
             ) : null}
           </div>
           <div className="mt-1.5 flex items-center gap-2">
-            {(previewEnabled
-              ? (["files", "content", "symbols", "preview"] as const)
-              : (["files", "content", "symbols"] as const)
-            ).map((mode) => (
+            {searchModes.map((mode) => (
               <button
                 key={mode}
                 type="button"
@@ -448,7 +458,7 @@ export function RightPanel({
             <p role="alert" className="px-2 py-1 text-xs text-destructive">
               {searchError}
             </p>
-          ) : searchMode === "symbols" ? (
+          ) : searchMode === "symbols" && symbolIndexEnabled ? (
             <SymbolSearchList
               symbols={symbolResults}
               onOpen={(symbol) => openFile(symbol.file, symbol.line)}
