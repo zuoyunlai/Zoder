@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, Lock, MessageSquare, Palette, Puzzle, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Webhook, X } from "lucide-react";
+import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, Lock, MessageSquare, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Webhook, X } from "lucide-react";
 import { useT } from "../i18n";
 import { logError } from "../log";
 import {
@@ -21,6 +21,7 @@ import { ChatSettings } from "./settings/ChatSettings";
 import { ExtensionSettings } from "./settings/ExtensionSettings";
 import { FeatureSettings } from "./settings/FeatureSettings";
 import { PrivacySettings } from "./settings/PrivacySettings";
+import { LogSettings } from "./settings/LogSettings";
 import { GeneralSettings } from "./settings/GeneralSettings";
 import { HooksSettings } from "./settings/HooksSettings";
 import { McpSettings } from "./settings/McpSettings";
@@ -46,6 +47,7 @@ export type Section =
   | "general"
   | "features"
   | "privacy"
+  | "logs"
   | "chat"
   | "agent"
   | "autonomy"
@@ -80,6 +82,12 @@ const SECTIONS = [
     label: "隐私",
     icon: Lock,
     keywords: ["脱敏", "隐私", "正则", "日志", "通知", "安全"],
+  },
+  {
+    id: "logs",
+    label: "日志",
+    icon: ScrollText,
+    keywords: ["日志", "诊断", "排障", "log"],
   },
   {
     id: "chat",
@@ -291,6 +299,7 @@ export function SettingsDialog({
             {section === "general" ? <GeneralSettings /> : null}
             {section === "features" ? <FeatureSettings /> : null}
             {section === "privacy" ? <PrivacySettings /> : null}
+            {section === "logs" ? <LogSettings /> : null}
             {section === "chat" ? (
               <ChatSettings
                 workspace={workspace}

@@ -11,6 +11,7 @@ mod goose;
 mod hooks_info;
 mod local_control;
 mod logging;
+mod log_viewer;
 mod notify;
 mod pairing;
 mod platform;
@@ -218,6 +219,9 @@ fn main() {
             redaction_settings::get_redaction_rules,
             redaction_settings::save_redaction_rules,
             redaction_settings::preview_redaction,
+            log_viewer::list_logs,
+            log_viewer::read_log,
+            log_viewer::clear_logs,
             engine_settings::read_engine_settings,
             engine_settings::save_engine_setting,
             engine_settings::list_prompts,

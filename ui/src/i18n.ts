@@ -973,6 +973,14 @@ const EN: Record<string, string> = {
   "预览版": "Preview",
   "功能开关": "Feature flags",
   "隐私与脱敏": "Privacy and redaction",
+  "诊断日志": "Diagnostic logs",
+  "日志文件位于数据目录的 logs 文件夹，按天轮转并保留 7 天。":
+    "Log files live in the logs folder under the data directory, rotate daily and are kept for 7 days.",
+  "清空日志": "Clear logs",
+  "清空所有诊断日志？": "Clear all diagnostic logs?",
+  "已清空 {count} 个日志文件": "Cleared {count} log file(s)",
+  "日志为空": "No logs yet",
+  "选择要查看的日志文件": "Select a log file to view",
   "工具输出、日志、通知与导出会先经过内置规则；这里可以追加自定义正则。":
     "Tool output, logs, notifications and exports pass through built-in rules first; add custom regular expressions here.",
   "自定义脱敏规则": "Custom redaction rules",
