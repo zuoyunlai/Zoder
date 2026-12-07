@@ -9,9 +9,37 @@ import { createAppStore } from "./store";
 
 class PermissionConnection implements AcpConnection {
   lastResponse: RequestPermissionResponse | null = null;
+  responsesBySession = new Map<string, RequestPermissionResponse>();
   private permissionHandler:
     | ((request: RequestPermissionRequest) => Promise<RequestPermissionResponse>)
     | null = null;
+
+  emitPermission(
+    sessionId: string,
+    title: string,
+  ): Promise<RequestPermissionResponse> {
+    if (!this.permissionHandler) {
+      throw new Error("permission handler is not registered");
+    }
+    const pending = this.permissionHandler({
+      sessionId,
+      toolCall: {
+        toolCallId: `t-${sessionId}`,
+        title,
+        kind: "execute",
+        rawInput: { command: title },
+        content: [],
+      },
+      options: [
+        { optionId: "allow_once", name: "允许一次", kind: "allow_once" },
+        { optionId: "reject_once", name: "拒绝", kind: "reject_once" },
+      ],
+    });
+    void pending.then((response) => {
+      this.responsesBySession.set(sessionId, response);
+    });
+    return pending;
+  }
 
   async initialize() {
     return { protocolVersion: 1 };
@@ -138,5 +166,98 @@ describe("permission flow", () => {
     });
     expect(store.getState().permission).toBeNull();
     expect(store.getState().status).toBe("ready");
+  });
+
+  it("keeps a permission from another session pending and surfaces it after switching", async () => {
+    const connection = new PermissionConnection();
+    const store = makeStore(connection);
+    await store.getState().newSession();
+
+    const pending = connection.emitPermission("s2", "delete two");
+    await tick();
+
+    expect(store.getState().permission).toBeNull();
+    expect(store.getState().attention).toEqual([
+      expect.objectContaining({
+        sessionId: "s2",
+        kind: "permission",
+        title: "delete two",
+      }),
+    ]);
+
+    await store.getState().openSession("s2");
+    await tick();
+    expect(store.getState().permission).toMatchObject({ title: "delete two" });
+
+    store.getState().answerPermission("allow_once");
+    await pending;
+
+    expect(connection.responsesBySession.get("s2")).toEqual({
+      outcome: { outcome: "selected", optionId: "allow_once" },
+    });
+    expect(
+      store
+        .getState()
+        .attention.some(
+          (item) => item.sessionId === "s2" && item.kind === "permission",
+        ),
+    ).toBe(false);
+  });
+
+  it("does not cancel a background permission when switching away", async () => {
+    const connection = new PermissionConnection();
+    const store = makeStore(connection);
+    await store.getState().newSession();
+
+    const pending = connection.emitPermission("s2", "delete two");
+    await tick();
+
+    await store.getState().openSession("s2");
+    await store.getState().openSession("s1");
+    await tick();
+
+    expect(connection.responsesBySession.has("s2")).toBe(false);
+    expect(store.getState().permission).toBeNull();
+    expect(
+      store
+        .getState()
+        .attention.some(
+          (item) => item.sessionId === "s2" && item.kind === "permission",
+        ),
+    ).toBe(true);
+
+    await store.getState().openSession("s2");
+    store.getState().answerPermission("allow_once");
+    await pending;
+  });
+
+  it("resolves only the current session's permission", async () => {
+    const connection = new PermissionConnection();
+    const store = makeStore(connection);
+    await store.getState().newSession();
+
+    const first = connection.emitPermission("s1", "one");
+    const second = connection.emitPermission("s2", "two");
+    await tick();
+
+    expect(store.getState().permission).toMatchObject({ title: "one" });
+
+    store.getState().answerPermission("allow_once");
+    await first;
+
+    expect(connection.responsesBySession.get("s1")).toEqual({
+      outcome: { outcome: "selected", optionId: "allow_once" },
+    });
+    expect(connection.responsesBySession.has("s2")).toBe(false);
+    expect(store.getState().permission).toBeNull();
+
+    await store.getState().openSession("s2");
+    expect(store.getState().permission).toMatchObject({ title: "two" });
+    store.getState().rejectPermission();
+    await second;
+
+    expect(connection.responsesBySession.get("s2")).toEqual({
+      outcome: { outcome: "selected", optionId: "reject_once" },
+    });
   });
 });

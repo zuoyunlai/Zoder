@@ -24,6 +24,7 @@ import { SessionBranchChip } from "./components/SessionBranchChip";
 import { ExtensionChip } from "./components/ExtensionChip";
 import { WorkspaceChip } from "./components/WorkspaceChip";
 import { ConnectionBanner } from "./components/ConnectionBanner";
+import { AttentionCenter } from "./components/AttentionCenter";
 import { NewProjectDialog } from "./components/NewProjectDialog";
 import { PermissionDialog } from "./components/PermissionDialog";
 import { ResizeHandle } from "./components/ResizeHandle";
@@ -41,6 +42,7 @@ import {
 } from "./update";
 import { useT } from "./i18n";
 import { logError } from "./log";
+import { attentionKindsBySession } from "./state/attention";
 import {
   applyFontSize,
   getExportFormat,
@@ -218,6 +220,16 @@ export default function App() {
     items,
   );
   const permission = useAppStore((state) => state.permission);
+  const attention = useAppStore((state) => state.attention);
+  const activateAttention = useAppStore((state) => state.activateAttention);
+  const markAllAttentionRead = useAppStore(
+    (state) => state.markAllAttentionRead,
+  );
+  const dismissAttention = useAppStore((state) => state.dismissAttention);
+  const attentionBySession = useMemo(
+    () => attentionKindsBySession(attention),
+    [attention],
+  );
   const init = useAppStore((state) => state.init);
   const newSession = useAppStore((state) => state.newSession);
   const openSession = useAppStore((state) => state.openSession);
@@ -481,6 +493,29 @@ export default function App() {
       body: status === "error" ? t("会话出错，请查看窗口") : t("回复已完成"),
     }).catch((error) => logError("notify-turn-done", error));
   }, [status, currentTitle, t]);
+
+  const attentionBootAt = useRef(Date.now());
+  const notifiedAttention = useRef(new Set<string>());
+  useEffect(() => {
+    if (!isTauri() || document.hasFocus()) return;
+    for (const item of attention) {
+      if (item.read) continue;
+      if (item.createdAt < attentionBootAt.current) continue;
+      if (notifiedAttention.current.has(item.id)) continue;
+      notifiedAttention.current.add(item.id);
+      const body =
+        item.kind === "permission"
+          ? `${t("需要审批")}：${item.title}`
+          : item.kind === "error"
+            ? t("会话出错，请查看窗口")
+            : t("回复已完成");
+      void invoke("notify_turn_done", {
+        title: item.summary || item.title || currentTitle,
+        body,
+      }).catch((error) => logError("notify-attention", error));
+    }
+  }, [attention, currentTitle, t]);
+
   let lastUserMessage: string | null = null;
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index];
@@ -849,6 +884,7 @@ export default function App() {
         onMoveSession={(sessionId, path) => void moveSession(sessionId, path)}
         streamingId={status === "streaming" ? currentId : null}
         runningIds={running}
+        attentionBySession={attentionBySession}
         canCreateProject={isTauri()}
       />
       {isTauri() ? (
@@ -1141,6 +1177,12 @@ export default function App() {
             >
               {currentTitle}
             </h1>
+            <AttentionCenter
+              items={attention}
+              onActivate={(id) => void activateAttention(id)}
+              onMarkAllRead={markAllAttentionRead}
+              onDismiss={dismissAttention}
+            />
             {currentSession ? (
               <SessionBranchChip
                 session={currentSession}

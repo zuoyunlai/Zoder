@@ -884,6 +884,12 @@ const EN: Record<string, string> = {
   "刷新": "Refresh",
   "刷新扩展": "Refresh extensions",
   "显示思考过程": "Show thinking",
+  "通知": "Notifications",
+  "全部已读": "Mark all read",
+  "暂无通知": "No notifications",
+  "忽略通知": "Dismiss notification",
+  "等待审批": "Waiting for approval",
+  "出错": "Error",
   "子配方名称": "Sub-recipe name",
 };
 

@@ -1,0 +1,33 @@
+import { expect, test } from "@playwright/test";
+
+const bootstrap =
+  "/?acp=ws://127.0.0.1:4399/acp&token=test-token&cwd=C%3A%5C";
+
+test.beforeEach(async ({ page }) => {
+  await page.goto(bootstrap);
+});
+
+test("keeps a background permission pending and activates it from the inbox", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByPlaceholder("发送消息，/ 调用指令").fill("background");
+  await page.keyboard.press("Enter");
+
+  await expect(page.getByRole("dialog")).toBeHidden();
+
+  const bell = page.getByRole("button", { name: "通知" });
+  await expect(bell.getByText("1")).toBeVisible();
+
+  await bell.click();
+  await page
+    .getByRole("dialog", { name: "通知" })
+    .getByText("rm -rf temp")
+    .click();
+
+  await expect(page.getByRole("dialog", { name: "需要审批" })).toBeVisible();
+  await page.getByRole("button", { name: "允许一次" }).click();
+
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(bell.getByText("1")).toBeHidden();
+});

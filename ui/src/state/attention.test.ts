@@ -1,0 +1,205 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  addAttentionItem,
+  attentionKindsBySession,
+  loadAttentionItems,
+  markAllAttentionRead,
+  markAttentionRead,
+  permissionAttentionForSession,
+  removeAttentionForSession,
+  removeAttentionItem,
+  saveAttentionItems,
+  unreadAttentionCount,
+  type AttentionItem,
+} from "./attention";
+
+function item(overrides: Partial<AttentionItem> = {}): AttentionItem {
+  return {
+    id: "a1",
+    sessionId: "s1",
+    kind: "done",
+    title: "会话一",
+    summary: "",
+    createdAt: 1,
+    read: false,
+    ...overrides,
+  };
+}
+
+describe("attention items", () => {
+  it("adds a new item at the front", () => {
+    const first = item({ id: "a1" });
+    const second = item({ id: "a2", sessionId: "s2" });
+
+    expect(addAttentionItem([first], second)).toEqual([second, first]);
+  });
+
+  it("replaces an existing unread completion for the same session and kind", () => {
+    const previous = item({ id: "old", sessionId: "s1", kind: "done" });
+    const next = item({ id: "new", sessionId: "s1", kind: "done" });
+
+    expect(addAttentionItem([previous], next)).toEqual([next]);
+  });
+
+  it("keeps completed items from different sessions", () => {
+    const one = item({ id: "a1", sessionId: "s1" });
+    const two = item({ id: "a2", sessionId: "s2" });
+
+    expect(addAttentionItem([one], two)).toEqual([two, one]);
+  });
+
+  it("keeps multiple permission items for the same session", () => {
+    const first = item({ id: "p1", sessionId: "s1", kind: "permission" });
+    const second = item({ id: "p2", sessionId: "s1", kind: "permission" });
+
+    expect(addAttentionItem([first], second)).toEqual([second, first]);
+  });
+
+  it("does not replace a read completion", () => {
+    const read = item({ id: "old", sessionId: "s1", read: true });
+    const next = item({ id: "new", sessionId: "s1" });
+
+    expect(addAttentionItem([read], next)).toEqual([next, read]);
+  });
+
+  it("marks only the requested item as read", () => {
+    const one = item({ id: "a1" });
+    const two = item({ id: "a2", sessionId: "s2" });
+
+    expect(markAttentionRead([one, two], "a1")).toEqual([
+      { ...one, read: true },
+      two,
+    ]);
+  });
+
+  it("marks all items as read", () => {
+    const one = item({ id: "a1" });
+    const two = item({ id: "a2", sessionId: "s2", read: true });
+
+    expect(markAllAttentionRead([one, two])).toEqual([
+      { ...one, read: true },
+      two,
+    ]);
+  });
+
+  it("removes one item by id", () => {
+    const one = item({ id: "a1" });
+    const two = item({ id: "a2", sessionId: "s2" });
+
+    expect(removeAttentionItem([one, two], "a1")).toEqual([two]);
+  });
+
+  it("removes only the requested kind for a session", () => {
+    const permission = item({ id: "p1", sessionId: "s1", kind: "permission" });
+    const done = item({ id: "d1", sessionId: "s1", kind: "done" });
+    const other = item({ id: "d2", sessionId: "s2", kind: "done" });
+
+    expect(
+      removeAttentionForSession([permission, done, other], "s1", "permission"),
+    ).toEqual([done, other]);
+  });
+
+  it("removes every kind for a session when no kind is given", () => {
+    const permission = item({ id: "p1", sessionId: "s1", kind: "permission" });
+    const done = item({ id: "d1", sessionId: "s1", kind: "done" });
+    const other = item({ id: "d2", sessionId: "s2", kind: "done" });
+
+    expect(removeAttentionForSession([permission, done, other], "s1")).toEqual([
+      other,
+    ]);
+  });
+
+  it("finds the pending permission for a session", () => {
+    const done = item({ id: "d1", kind: "done" });
+    const permission = item({ id: "p1", kind: "permission" });
+
+    expect(
+      permissionAttentionForSession([done, permission], "s1"),
+    ).toEqual(permission);
+    expect(permissionAttentionForSession([done], "s1")).toBeUndefined();
+  });
+
+  it("counts unread items", () => {
+    expect(
+      unreadAttentionCount([
+        item({ id: "a1" }),
+        item({ id: "a2", read: true }),
+        item({ id: "a3" }),
+      ]),
+    ).toBe(2);
+  });
+
+  it("groups unread kinds by session without duplicates", () => {
+    const items = [
+      item({ id: "p1", sessionId: "s1", kind: "permission" }),
+      item({ id: "p2", sessionId: "s1", kind: "permission" }),
+      item({ id: "d1", sessionId: "s1", kind: "done" }),
+      item({ id: "e1", sessionId: "s2", kind: "error" }),
+      item({ id: "d2", sessionId: "s2", kind: "done", read: true }),
+    ];
+
+    expect(attentionKindsBySession(items)).toEqual({
+      s1: ["permission", "done"],
+      s2: ["error"],
+    });
+  });
+});
+
+describe("attention persistence", () => {
+  it("loads only valid non-permission items", () => {
+    const storage = {
+      getItem: vi.fn(() =>
+        JSON.stringify([
+          item({ id: "done", kind: "done" }),
+          item({ id: "permission", kind: "permission" }),
+          item({ id: "bad-kind", kind: "other" as never }),
+          { id: "missing-session" },
+          "not-an-object",
+        ]),
+      ),
+    };
+
+    expect(loadAttentionItems(storage)).toEqual([
+      item({ id: "done", kind: "done" }),
+    ]);
+  });
+
+  it("drops permission items when saving", () => {
+    let saved = "";
+    const storage = {
+      setItem: vi.fn((_key: string, value: string) => {
+        saved = value;
+      }),
+    };
+
+    saveAttentionItems(
+      [
+        item({ id: "permission", kind: "permission" }),
+        item({ id: "done", kind: "done" }),
+      ],
+      storage,
+    );
+
+    expect(JSON.parse(saved)).toEqual([item({ id: "done", kind: "done" })]);
+  });
+
+  it("tolerates invalid JSON and unavailable storage", () => {
+    expect(
+      loadAttentionItems({ getItem: () => "not json" }),
+    ).toEqual([]);
+    expect(
+      loadAttentionItems({
+        getItem: () => {
+          throw new Error("unavailable");
+        },
+      }),
+    ).toEqual([]);
+    expect(() =>
+      saveAttentionItems([item()], {
+        setItem: () => {
+          throw new Error("unavailable");
+        },
+      }),
+    ).not.toThrow();
+  });
+});
