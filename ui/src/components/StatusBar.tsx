@@ -13,6 +13,7 @@ export interface StatusBarProps {
   contextReport?: ContextReport | null;
   onLoadContextReport?: () => void;
   indexing?: boolean;
+  onUndoFiles?: () => void;
 }
 
 const STATUS_LABEL: Record<ConnectionStatus, string> = {
@@ -42,6 +43,7 @@ export function StatusBar({
   contextReport,
   onLoadContextReport,
   indexing = false,
+  onUndoFiles,
 }: StatusBarProps) {
   const t = useT();
   const [copied, setCopied] = useState(false);
@@ -123,6 +125,17 @@ export function StatusBar({
         ) : null}
         {provider ? <span>{provider}</span> : null}
         {model ? <span>{model}</span> : null}
+        {onUndoFiles ? (
+          <button
+            type="button"
+            onClick={onUndoFiles}
+            title={t("恢复模型在上一轮改动的文件")}
+            aria-label={t("撤销上轮文件")}
+            className="rounded border border-border px-2 py-0.5 hover:text-foreground"
+          >
+            {t("撤销上轮文件")}
+          </button>
+        ) : null}
         {usage ? (
           <button
             type="button"

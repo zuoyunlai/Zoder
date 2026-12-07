@@ -95,6 +95,18 @@ const EN: Record<string, string> = {
     "Tool call parsing failed; the model was asked to reply in plain text",
   "回到底部": "Back to bottom",
   "本轮改动 {count} 个文件": "{count} files changed this turn",
+  "撤销本轮文件": "Undo this turn's files",
+  "撤销上轮文件": "Undo last turn's files",
+  "恢复模型在上一轮改动的文件": "Restore files changed by the model in the last turn",
+  "撤销仅在桌面应用中可用": "Undo is only available in the desktop app",
+  "这一轮没有可恢复的文件改动": "This turn has no file changes to restore",
+  "有 {count} 个文件在回合后被修改。覆盖这些改动并恢复？":
+    "{count} files changed after this turn. Overwrite them and restore?",
+  "已恢复 {restored} 个文件，保留 {kept} 个用户改动":
+    "Restored {restored} files; kept {kept} user changes",
+  "已覆盖你的改动。要把覆盖前的版本放回去吗？":
+    "Your changes were overwritten. Put them back?",
+  "已放回 {count} 个文件": "Put back {count} files",
 
   "输入消息，Enter 发送": "Message... Enter to send",
   "发送消息，/ 调用指令": "Message Zoder, / for commands",

@@ -55,6 +55,7 @@ import { usePlatformCapabilities } from "./platform/policy";
 import { startDictation, type DictationRecorder } from "./dictation";
 import { listenForOAuthUrls } from "./oauthEvents";
 import { closePreview, openPreview } from "./preview";
+import { planUndo, restoreOverwritten, undoSnapshot } from "./snapshots";
 import {
   isMediaKind,
   loadPreviewForFile,
@@ -345,6 +346,7 @@ export default function App() {
   );
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileLine, setFileLine] = useState<number | null>(null);
+  const [fileEpoch, setFileEpoch] = useState(0);
   const [gitBranch, setGitBranch] = useState<string | null>(null);
   const [extensionEntries, setExtensionEntries] = useState<ExtensionEntry[]>(
     [],
@@ -611,6 +613,56 @@ export default function App() {
       textAttachment({ name: context.name, path, text: context.text }),
     ]);
     showToast(t("已将选区添加到上下文"));
+  }
+
+  async function undoLastTurnFiles() {
+    if (!isTauri()) {
+      showToast(t("撤销仅在桌面应用中可用"));
+      return;
+    }
+    if (!workspace || !currentId) return;
+    try {
+      const plan = await planUndo(workspace, currentId);
+      if (plan.files.length === 0) {
+        showToast(t("这一轮没有可恢复的文件改动"));
+        return;
+      }
+      const conflicts = plan.files.filter(
+        (file) => file.status === "conflict",
+      ).length;
+      let force = false;
+      if (conflicts > 0) {
+        force = window.confirm(
+          t("有 {count} 个文件在回合后被修改。覆盖这些改动并恢复？", {
+            count: conflicts,
+          }),
+        );
+        if (!force) return;
+      }
+      const result = await undoSnapshot(workspace, currentId, force);
+      setFileEpoch((value) => value + 1);
+      showToast(
+        t("已恢复 {restored} 个文件，保留 {kept} 个用户改动", {
+          restored: result.restored,
+          kept: result.kept,
+        }),
+      );
+      if (force && result.restored > 0) {
+        const restore = window.confirm(
+          t("已覆盖你的改动。要把覆盖前的版本放回去吗？"),
+        );
+        if (restore) {
+          const count = await restoreOverwritten(
+            workspace,
+            plan.checkpointId,
+          );
+          setFileEpoch((value) => value + 1);
+          showToast(t("已放回 {count} 个文件", { count }));
+        }
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error));
+    }
   }
 
   useEffect(() => {
@@ -1025,7 +1077,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedFile, workspace]);
+  }, [selectedFile, workspace, fileEpoch]);
 
   useEffect(() => {
     if (!selectedFile || !isTauri()) return;
@@ -1763,6 +1815,9 @@ export default function App() {
                   ])
                 }
                 onPreviewTool={(port) => void startPreview(port)}
+                onUndoFiles={
+                  isTauri() ? () => void undoLastTurnFiles() : undefined
+                }
                 onSwitchToApprove={
                   modeState?.availableModes?.some(
                     (mode) => mode.id === "approve",
@@ -1830,6 +1885,9 @@ export default function App() {
         contextReport={contextReport}
         onLoadContextReport={() => void loadContextReport()}
         indexing={symbolIndexing}
+        onUndoFiles={
+          isTauri() ? () => void undoLastTurnFiles() : undefined
+        }
       />
 
       <SettingsDialog

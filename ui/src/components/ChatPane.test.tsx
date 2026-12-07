@@ -427,6 +427,34 @@ describe("ChatPane", () => {
     expect(screen.getAllByText("src/a.ts")).toHaveLength(2);
   });
 
+  it("offers to undo this turn's files", () => {
+    const onUndoFiles = vi.fn();
+    render(
+      <ChatPane
+        items={[
+          { kind: "user", id: "1", text: "改文件" },
+          {
+            kind: "tool",
+            id: "2",
+            toolCallId: "t1",
+            title: "edit",
+            status: "completed",
+            diffs: [{ path: "src/a.ts", oldText: "one", newText: "two" }],
+          },
+        ]}
+        streaming={false}
+        onSend={() => {}}
+        onCancel={() => {}}
+        onUndoFiles={onUndoFiles}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "撤销本轮文件" }),
+    );
+    expect(onUndoFiles).toHaveBeenCalled();
+  });
+
   it("shows the degradation reason after a parse failure", () => {
     render(
       <ChatPane

@@ -130,6 +130,16 @@ describe("StatusBar", () => {
     expect(usage.className).toContain("text-destructive");
   });
 
+  it("offers to undo the last turn's files", () => {
+    const onUndoFiles = vi.fn();
+    render(
+      <StatusBar status="ready" usage={null} onUndoFiles={onUndoFiles} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "撤销上轮文件" }));
+    expect(onUndoFiles).toHaveBeenCalled();
+  });
+
   it("shows turn and session cost with the pricing source", () => {
     const turn = {
       ...emptyUsageTotals(),

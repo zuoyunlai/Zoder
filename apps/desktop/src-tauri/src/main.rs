@@ -28,6 +28,7 @@ mod redaction_settings;
 mod secret_broker;
 mod secrets;
 mod session_db;
+mod snapshots;
 mod sidecar_events;
 mod symbol_index;
 mod updater;
@@ -258,6 +259,12 @@ fn main() {
             preview_proxy::preview_open,
             preview_proxy::preview_close,
             preview_proxy::preview_status,
+            snapshots::snapshot_status,
+            snapshots::snapshot_checkpoint,
+            snapshots::snapshot_finish,
+            snapshots::snapshot_plan_undo,
+            snapshots::snapshot_undo,
+            snapshots::snapshot_restore_overwritten,
             local_control::local_control_respond,
             hooks_info::list_hooks,
             workspace::validate_workspace,

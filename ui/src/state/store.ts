@@ -84,6 +84,7 @@ import {
   type SessionUsage,
   type WireUsage,
 } from "../usage";
+import { checkpointTurn, finishTurn } from "../snapshots";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
@@ -1087,6 +1088,7 @@ function createState(
     cancelReconnect();
     const startWorkspace = get().workspace;
     let sessionId: string | null = get().currentId;
+    let snapshotId: string | null = null;
     try {
       const conn = await ensureConnection();
       if (!sessionId) {
@@ -1102,6 +1104,8 @@ function createState(
         enqueueMessage(sessionId, text, attachments);
         return;
       }
+
+      snapshotId = await checkpointTurn(startWorkspace, sessionId);
 
       const localUserId = uniqueId("user");
       set((state) => ({
@@ -1207,6 +1211,9 @@ function createState(
         runningSessions.delete(sessionId);
         syncRunning();
         notifyIdle(sessionId);
+      }
+      if (snapshotId && sessionId) {
+        await finishTurn(startWorkspace, sessionId, snapshotId);
       }
     }
   }
