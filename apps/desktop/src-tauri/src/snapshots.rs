@@ -599,6 +599,25 @@ fn safe_join(root: &Path, relative: &str) -> Option<PathBuf> {
     Some(output)
 }
 
+/// Resolves a snapshot path for writing: the parent must still resolve inside
+/// the workspace, and a link at the path itself is replaced instead of being
+/// written through.
+fn checked_target(store: &Store, relative: &str) -> Option<PathBuf> {
+    let target = safe_join(&store.work_tree, relative)?;
+    let parent = target.parent()?;
+    let real = parent.canonicalize().ok()?;
+    if !real.starts_with(&store.work_tree) {
+        return None;
+    }
+    if fs::symlink_metadata(&target)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        fs::remove_file(&target).ok()?;
+    }
+    Some(target)
+}
+
 #[tauri::command]
 pub async fn snapshot_plan_undo(
     state: State<'_, GooseState>,
@@ -665,10 +684,18 @@ fn undo_store(
                 if let Some(parent) = target.parent() {
                     fs::create_dir_all(parent).map_err(|error| error.to_string())?;
                 }
+                let Some(target) = checked_target(store, &file.path) else {
+                    kept += 1;
+                    continue;
+                };
                 fs::write(&target, bytes).map_err(|error| error.to_string())?;
                 restored += 1;
             }
             None => {
+                let Some(target) = checked_target(store, &file.path) else {
+                    kept += 1;
+                    continue;
+                };
                 if target.exists() {
                     fs::remove_file(&target).map_err(|error| error.to_string())?;
                 }
@@ -727,15 +754,16 @@ fn restore_overwritten_store(store: &Store, checkpoint_id: &str) -> Result<u32, 
             let Ok(relative) = path.strip_prefix(&root) else {
                 continue;
             };
-            let Some(target) = safe_join(
-                &store.work_tree,
-                &relative.to_string_lossy().replace('\\', "/"),
-            ) else {
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            let Some(target) = safe_join(&store.work_tree, &relative) else {
                 continue;
             };
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
+            let Some(target) = checked_target(store, &relative) else {
+                continue;
+            };
             fs::copy(&path, &target).map_err(|error| error.to_string())?;
             restored += 1;
         }
@@ -782,10 +810,42 @@ mod tests {
         let store = Store {
             git_dir: root.join("store"),
             sessions: root.join("sessions"),
-            work_tree: work,
+            work_tree: work.canonicalize().unwrap(),
         };
         ensure_store(&store).unwrap();
         (root, store)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn refuses_to_write_through_a_junction() {
+        let root = unique_root();
+        let work = root.join("work");
+        let outside = root.join("outside");
+        fs::create_dir_all(&work).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let junction = work.join("jump");
+        let linked = Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&outside)
+            .output()
+            .map(|output| output.status.success())
+            .unwrap_or(false);
+        if !linked {
+            fs::remove_dir_all(root).ok();
+            return;
+        }
+
+        let store = Store {
+            git_dir: root.join("store"),
+            sessions: root.join("sessions"),
+            work_tree: work.canonicalize().unwrap(),
+        };
+        assert!(checked_target(&store, "jump/escape.txt").is_none());
+
+        fs::remove_dir(&junction).ok();
+        fs::remove_dir_all(root).ok();
     }
 
     fn write(store: &Store, path: &str, text: &str) {

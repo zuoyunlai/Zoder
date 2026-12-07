@@ -348,3 +348,9 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **验证**：新增 `refuses_dotfiles_under_the_entry_directory` 与 CSS 响应的 CSP 断言；Rust 242 项通过（3 ignored），clippy 无警告。
 - **预览代理请求体**：`preview_proxy.rs` 遇到 `Transfer-Encoding` 请求直接回 400（此前会连同该头转发给 dev server，但从不读取分块体，上游只能等到超时），票据比较改用常量时间，登记表上限 16 条并按先入先出淘汰，避免反复打开不同端口时无限增长。
 - **验证补充**：新增 `rejects_chunked_request_bodies`；预览相关 21 项、全量 Rust 通过（3 ignored），clippy 无警告。
+
+## 28. 回合快照撤销的路径围栏（2026-12-08）
+
+- **撤销写回**：`snapshots.rs` 的 `undo_store` 与 `restore_overwritten_store` 原本只用词法路径 `safe_join` 直接写文件；工作区内若有指向外部的 junction/符号链接，写回会穿透到工作区外。新增 `checked_target`：写前解析父目录真实路径并要求仍在工作区内，目标本身是链接时先移除再写，而不是写穿。被跳过的文件计入 `kept`。
+- **测试**：`test_store` 使用 canonical 工作区路径；新增 `refuses_to_write_through_a_junction`（无权限创建时自动跳过）。
+- **验证**：`cargo fmt --check` 干净，clippy `-D warnings` 无警告，Rust 全量通过（3 ignored），snapshots 9 项通过。
