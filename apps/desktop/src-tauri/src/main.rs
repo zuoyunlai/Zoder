@@ -13,6 +13,7 @@ mod notify;
 mod pairing;
 mod platform;
 mod provider_models;
+mod redaction;
 mod secrets;
 mod session_db;
 mod workspace;

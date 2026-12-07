@@ -24,6 +24,7 @@ import type { ExtensionList, GooseExtension } from "../extensions";
 import type { SkillEntry, SkillInput } from "../skills";
 import type { GooseApp } from "../apps";
 import type { SlashCommand } from "../slashCommands";
+import { redactText } from "../redaction";
 
 export interface ConnectOptions {
   acpUrl: string;
@@ -299,7 +300,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         "_goose/unstable/session/export",
         { sessionId, format },
       );
-      return response.data;
+      return redactText(response.data);
     },
     listSchedules: async () => {
       const response = await conn.request<

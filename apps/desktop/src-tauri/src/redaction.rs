@@ -1,0 +1,94 @@
+use regex::Regex;
+use std::sync::LazyLock;
+
+static DEFAULT_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    [
+        r"sk-ant-[A-Za-z0-9_-]{20,}",
+        r"(?:sk|rk)_live_[A-Za-z0-9]{20,}",
+        r"sk-[A-Za-z0-9_-]{20,}",
+        r"AIza[0-9A-Za-z_-]{30,}",
+        r"(?:AKIA|ASIA)[0-9A-Z]{16}",
+        r"github_pat_[A-Za-z0-9_]{20,}",
+        r"gh[pousr]_[A-Za-z0-9]{30,}",
+        r"xox[baprs]-[A-Za-z0-9-]{10,}",
+        r"xapp-[A-Za-z0-9-]{10,}",
+        r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+    ]
+    .iter()
+    .map(|pattern| Regex::new(pattern).expect("valid redaction pattern"))
+    .collect()
+});
+
+pub fn default_patterns() -> &'static [Regex] {
+    &DEFAULT_PATTERNS
+}
+
+pub fn redact(text: &str) -> String {
+    redact_with(default_patterns(), text)
+}
+
+pub fn redact_with(patterns: &[Regex], text: &str) -> String {
+    let mut output = text.to_string();
+    for pattern in patterns {
+        output = pattern
+            .replace_all(&output, |captures: &regex::Captures<'_>| {
+                "*".repeat(captures[0].len())
+            })
+            .into_owned();
+    }
+    output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{redact, redact_with};
+    use regex::Regex;
+
+    const TOKENS: &[&str] = &[
+        "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",
+        "sk-AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+        "sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+        "AIzaSyA1234567890abcdefghijklmnopqrstu",
+        "AKIAIOSFODNN7EXAMPLE",
+        "ghp_1234567890abcdefghijklmnopqrstuvwxyz",
+        "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz",
+        "sk_live_1234567890abcdefghij",
+        "xoxb-1234567890-abcdefghij",
+        "xapp-1234567890-abcdefghij",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+    ];
+
+    #[test]
+    fn masks_each_builtin_token_with_equal_length_stars() {
+        for token in TOKENS {
+            let output = redact(&format!("before {token} after"));
+            assert!(!output.contains(token), "token leaked: {output}");
+            assert!(
+                output.contains(&"*".repeat(token.len())),
+                "wrong mask for {token}: {output}"
+            );
+        }
+    }
+
+    #[test]
+    fn leaves_identifiers_phones_and_paths_alone() {
+        let text = "uuid 123e4567-e89b-12d3-a456-426614174000 phone 13800138000 path C:\\work\\src\\main.ts commit 0123456789abcdef0123456789abcdef01234567 任务描述";
+        assert_eq!(redact(text), text);
+    }
+
+    #[test]
+    fn masks_several_tokens_in_one_string() {
+        let output = redact(&format!("{} and {}", TOKENS[0], TOKENS[4]));
+        assert!(!output.contains(TOKENS[0]), "{output}");
+        assert!(!output.contains(TOKENS[4]), "{output}");
+    }
+
+    #[test]
+    fn custom_patterns_are_applied() {
+        let pattern = Regex::new(r"secret-[0-9]{4}").unwrap();
+        assert_eq!(
+            redact_with(&[pattern], "value secret-1234 end"),
+            "value *********** end"
+        );
+    }
+}

@@ -542,6 +542,21 @@ describe("connectAcp", () => {
     await expect(pending).resolves.toMatchObject({ sessionId: "s1" });
   });
 
+  it("redacts secrets from exported sessions", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.exportSession?.("s1", "markdown");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe("_goose/unstable/session/export");
+    socket.respond(frame, {
+      data: "token ghp_1234567890abcdefghijklmnopqrstuvwxyz",
+    });
+
+    await expect(pending).resolves.toBe(`token ${"*".repeat(40)}`);
+  });
+
   it("forks a session at a message id", async () => {
     const { connection, socket } = await connect();
 
