@@ -56,6 +56,8 @@ export type TranscriptItem =
       output?: string;
       diffs?: DiffFile[];
       outcome?: ToolOutcome;
+      toolName?: string;
+      extensionName?: string;
     }
   | { kind: "error"; id: string; text: string };
 
@@ -269,6 +271,26 @@ function interruptedError(): TranscriptItem {
   };
 }
 
+function toolCallMeta(update: {
+  _meta?: { [key: string]: unknown } | null;
+}): { toolName?: string; extensionName?: string } {
+  const goose = update._meta?.goose;
+  if (!goose || typeof goose !== "object") return {};
+  const toolCall = (goose as Record<string, unknown>).toolCall;
+  if (!toolCall || typeof toolCall !== "object") return {};
+  const raw = toolCall as Record<string, unknown>;
+  return {
+    toolName:
+      typeof raw.toolName === "string" && raw.toolName
+        ? raw.toolName
+        : undefined,
+    extensionName:
+      typeof raw.extensionName === "string" && raw.extensionName
+        ? raw.extensionName
+        : undefined,
+  };
+}
+
 function upsertTool(
   items: TranscriptItem[],
   update: Extract<
@@ -282,6 +304,7 @@ function upsertTool(
   const output = textFromContent(update.content);
   const diffs = diffsFromContent(update.content);
   const outcome = toolOutcome(update);
+  const toolMeta = toolCallMeta(update);
 
   if (existingIndex >= 0) {
     const existing = items[existingIndex];
@@ -294,6 +317,8 @@ function upsertTool(
         output: output || existing.output,
         diffs: diffs.length > 0 ? diffs : existing.diffs,
         outcome: outcome ?? existing.outcome,
+        toolName: existing.toolName ?? toolMeta.toolName,
+        extensionName: existing.extensionName ?? toolMeta.extensionName,
       };
       return next;
     }
@@ -310,6 +335,8 @@ function upsertTool(
       output: output || undefined,
       diffs: diffs.length > 0 ? diffs : undefined,
       outcome,
+      toolName: toolMeta.toolName,
+      extensionName: toolMeta.extensionName,
     },
   ];
 }

@@ -260,6 +260,41 @@ describe("ChatPane", () => {
     expect(onBranch.mock.calls).toEqual([["1"], ["2"]]);
   });
 
+  it("offers always-allow only for tools with a tool name", () => {
+    const onAlwaysAllowTool = vi.fn();
+    const toolItems: TranscriptItem[] = [
+      {
+        kind: "tool",
+        id: "1",
+        toolCallId: "t1",
+        title: "shell",
+        status: "pending",
+        toolName: "developer__shell",
+      },
+      {
+        kind: "tool",
+        id: "2",
+        toolCallId: "t2",
+        title: "mystery",
+        status: "pending",
+      },
+    ];
+    render(
+      <ChatPane
+        items={toolItems}
+        streaming={false}
+        onSend={() => {}}
+        onCancel={() => {}}
+        onAlwaysAllowTool={onAlwaysAllowTool}
+      />,
+    );
+
+    const buttons = screen.getAllByRole("button", { name: "始终允许此工具" });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]);
+    expect(onAlwaysAllowTool).toHaveBeenCalledWith("developer__shell");
+  });
+
   it("renders goose status notices", () => {
     render(
       <ChatPane

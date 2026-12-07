@@ -236,6 +236,7 @@ const EN: Record<string, string> = {
   "破坏性工具禁止": "Block destructive tools",
   "未找到工具": "No tools found",
   "工具权限已更新": "Tool permissions updated",
+  "始终允许此工具": "Always allow this tool",
   "读取": "Read",
   "移动": "Move",
   "搜索": "Search",

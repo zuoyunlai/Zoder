@@ -31,6 +31,7 @@ export interface ToolCallCardProps {
   diffs?: DiffFile[];
   outcome?: ToolOutcome;
   onSwitchToApprove?: () => void;
+  onAlwaysAllow?: () => void;
 }
 
 const AUTO_DENIED_MARKER = "Command policy requires approval";
@@ -44,6 +45,7 @@ function ToolCallCardComponent({
   diffs,
   outcome,
   onSwitchToApprove,
+  onAlwaysAllow,
 }: ToolCallCardProps) {
   const t = useT();
   const [copied, setCopied] = useState(false);
@@ -86,6 +88,21 @@ function ToolCallCardComponent({
           >
             {t(OUTCOME_LABEL[outcome.code] ?? outcome.code)}
           </span>
+        ) : null}
+        {onAlwaysAllow ? (
+          <button
+            type="button"
+            aria-label={t("始终允许此工具")}
+            title={t("始终允许此工具")}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onAlwaysAllow();
+            }}
+            className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+          >
+            {t("始终允许此工具")}
+          </button>
         ) : null}
         {output ? (
           <button

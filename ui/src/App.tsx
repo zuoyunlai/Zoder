@@ -238,6 +238,9 @@ export default function App() {
   const openSession = useAppStore((state) => state.openSession);
   const renameSession = useAppStore((state) => state.renameSession);
   const forkFromMessage = useAppStore((state) => state.forkFromMessage);
+  const setToolPermissions = useAppStore(
+    (state) => state.setToolPermissions,
+  );
   const handleBranch = useCallback(
     (itemId: string) => {
       void forkFromMessage(itemId);
@@ -1279,6 +1282,11 @@ export default function App() {
                     : handleBranch
                 }
                 onRegenerate={regenerateLast}
+                onAlwaysAllowTool={(toolName) =>
+                  void setToolPermissions([
+                    { toolName, permission: "always_allow" },
+                  ])
+                }
                 onSwitchToApprove={
                   modeState?.availableModes?.some(
                     (mode) => mode.id === "approve",

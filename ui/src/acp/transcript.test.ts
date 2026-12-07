@@ -331,3 +331,28 @@ describe("applyUpdate", () => {
     });
   });
 });
+
+describe("tool call metadata", () => {
+  it("captures the goose tool name from tool calls", () => {
+    const items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "tool_call",
+        toolCallId: "t1",
+        title: "shell · ls",
+        status: "pending",
+        _meta: {
+          goose: {
+            toolCall: { toolName: "developer__shell", extensionName: "developer" },
+          },
+        },
+      } as never),
+    );
+
+    expect(items[0]).toMatchObject({
+      kind: "tool",
+      toolName: "developer__shell",
+      extensionName: "developer",
+    });
+  });
+});

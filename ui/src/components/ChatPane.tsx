@@ -41,6 +41,7 @@ export interface ChatPaneProps {
   onSwitchToApprove?: () => void;
   onRegenerate?: () => void;
   onBranch?: (itemId: string) => void;
+  onAlwaysAllowTool?: (toolName: string) => void;
 }
 
 const PARSE_ERROR_MARKER = "The tool call could not be parsed";
@@ -85,6 +86,7 @@ export function ChatPane({
   onSwitchToApprove,
   onRegenerate,
   onBranch,
+  onAlwaysAllowTool,
 }: ChatPaneProps) {
   const t = useT();
   const degraded = useMemo(() => degradationReason(items), [items]);
@@ -280,6 +282,11 @@ export function ChatPane({
                 diffs={item.diffs}
                 outcome={item.outcome}
                 onSwitchToApprove={onSwitchToApprove}
+                onAlwaysAllow={
+                  onAlwaysAllowTool && item.toolName
+                    ? () => onAlwaysAllowTool(item.toolName!)
+                    : undefined
+                }
               />
             ) : (
               <MessageBubble
