@@ -29,7 +29,7 @@ pub fn get_service_key(account: &str) -> Option<String> {
         Ok(password) => return Some(password),
         Err(keyring::Error::NoEntry) => {}
         Err(error) => {
-            eprintln!("failed to read credential {account}: {error}");
+            crate::log_error!("secrets", "failed to read credential {account}: {error}");
             return None;
         }
     }
@@ -39,17 +39,23 @@ pub fn get_service_key(account: &str) -> Option<String> {
         Ok(password) => password,
         Err(keyring::Error::NoEntry) => return None,
         Err(error) => {
-            eprintln!("failed to read legacy credential {account}: {error}");
+            crate::log_error!(
+                "secrets",
+                "failed to read legacy credential {account}: {error}"
+            );
             return None;
         }
     };
     if let Err(error) = entry.set_password(&password) {
-        eprintln!("failed to migrate credential {account}: {error}");
+        crate::log_error!("secrets", "failed to migrate credential {account}: {error}");
         return Some(password);
     }
     if let Err(error) = legacy.delete_credential() {
         if !matches!(error, keyring::Error::NoEntry) {
-            eprintln!("failed to delete legacy credential {account}: {error}");
+            crate::log_error!(
+                "secrets",
+                "failed to delete legacy credential {account}: {error}"
+            );
         }
     }
     Some(password)

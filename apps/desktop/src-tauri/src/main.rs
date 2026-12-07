@@ -9,6 +9,7 @@ mod engine_settings;
 mod fsutil;
 mod goose;
 mod hooks_info;
+mod logging;
 mod notify;
 mod pairing;
 mod platform;
@@ -32,7 +33,7 @@ pub fn data_root() -> Result<std::path::PathBuf, String> {
             Ok(()) => {}
             // An older build may still hold files in the legacy directory; keep using it.
             Err(error) if legacy.is_dir() => {
-                eprintln!(
+                crate::log_error!("app", 
                     "failed to migrate data directory {} -> {}: {error}; using the legacy directory",
                     legacy.display(),
                     root.display()
@@ -64,16 +65,21 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         .join("sessions.db");
     match session_db::ensure_readable(&sessions_db, &goose_bin, &home) {
         Ok(session_db::SessionDbOutcome::Repaired { backup }) => {
-            eprintln!("repaired sessions.db; backup at {}", backup.display());
+            crate::log_error!(
+                "app",
+                "repaired sessions.db; backup at {}",
+                backup.display()
+            );
         }
         Ok(session_db::SessionDbOutcome::Quarantined { backup }) => {
-            eprintln!(
+            crate::log_error!(
+                "app",
                 "sessions.db is unrecoverable; moved aside; backup at {}",
                 backup.display()
             );
         }
         Ok(session_db::SessionDbOutcome::Untouched) => {}
-        Err(error) => eprintln!("failed to check sessions.db: {error}"),
+        Err(error) => crate::log_error!("app", "failed to check sessions.db: {error}"),
     }
 
     let token = generate_token();

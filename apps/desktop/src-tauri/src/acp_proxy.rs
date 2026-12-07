@@ -43,7 +43,10 @@ impl AcpProxy {
                         // Accepted sockets inherit the listener's nonblocking
                         // mode on Windows; blocking is required for timeouts.
                         if let Err(error) = stream.set_nonblocking(false) {
-                            eprintln!("acp proxy could not make the socket blocking: {error}");
+                            crate::log_error!(
+                                "acp-proxy",
+                                "acp proxy could not make the socket blocking: {error}"
+                            );
                             let _ = respond(stream, 500, "Internal Server Error", b"");
                             continue;
                         }
@@ -59,7 +62,10 @@ impl AcpProxy {
                         thread::spawn(move || {
                             let _slot = slot;
                             if let Err(error) = handle_client(stream, &upstream, &secret, &ticket) {
-                                eprintln!("acp proxy connection failed: {error}");
+                                crate::log_error!(
+                                    "acp-proxy",
+                                    "acp proxy connection failed: {error}"
+                                );
                             }
                         });
                     }
@@ -77,7 +83,7 @@ impl AcpProxy {
                         thread::sleep(Duration::from_millis(10));
                     }
                     Err(error) => {
-                        eprintln!("acp proxy stopped accepting: {error}");
+                        crate::log_error!("acp-proxy", "acp proxy stopped accepting: {error}");
                         break;
                     }
                 }
