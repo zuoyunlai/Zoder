@@ -219,6 +219,7 @@ const EN: Record<string, string> = {
   "自动换行": "Word wrap",
   "新版本 {version}": "New version {version}",
   "加载中…": "Loading...",
+  "大纲": "Outline",
   "搜索中…": "Searching...",
   "未找到文件": "No files found",
   "未找到匹配内容": "No matching content",

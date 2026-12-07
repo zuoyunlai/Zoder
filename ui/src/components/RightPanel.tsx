@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
 import type { DirEntry } from "../workspace";
+import { FileOutline } from "./FileOutline";
 import { FilePreview } from "./FilePreview";
 import { WorkspaceTree } from "./WorkspaceTree";
 
@@ -283,20 +284,29 @@ export function RightPanel({
             ) : null}
           </div>
         ) : fileContent !== null || fileImage ? (
-          <FilePreview
-            path={selectedFile}
-            content={fileContent ?? ""}
-            image={fileImage}
-            workspace={workspace}
-            initialLine={
-              pendingLine?.path === selectedFile ? pendingLine.line : undefined
-            }
-            onClose={() => {
-              setPendingLine(null);
-              onCloseFile();
-            }}
-            onSave={onSaveFile}
-          />
+          <>
+            {!fileImage ? (
+              <FileOutline
+                workspace={workspace}
+                path={selectedFile}
+                onSelect={(line) => openFile(selectedFile, line)}
+              />
+            ) : null}
+            <FilePreview
+              path={selectedFile}
+              content={fileContent ?? ""}
+              image={fileImage}
+              workspace={workspace}
+              initialLine={
+                pendingLine?.path === selectedFile ? pendingLine.line : undefined
+              }
+              onClose={() => {
+                setPendingLine(null);
+                onCloseFile();
+              }}
+              onSave={onSaveFile}
+            />
+          </>
         ) : (
           <p className="p-3 text-xs text-muted-foreground">{t("加载中…")}</p>
         )
