@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::path::PathBuf;
 use tauri::State;
 
-const SETTING_KEYS: [&str; 10] = [
+const SETTING_KEYS: [&str; 13] = [
     "GOOSE_MAX_TURNS",
     "GOOSE_AUTO_COMPACT_THRESHOLD",
     "GOOSE_AUTO_COMPACT_TOKEN_LIMIT",
@@ -14,6 +14,9 @@ const SETTING_KEYS: [&str; 10] = [
     "GOOSE_RECIPE_RETRY_TIMEOUT_SECONDS",
     "GOOSE_RECIPE_ON_FAILURE_TIMEOUT_SECONDS",
     "GOOSE_STOP_HOOK_BLOCK_CAP",
+    "TYPESAFE_BASE_URL",
+    "TYPESAFE_MODEL",
+    "TYPESAFE_API_STYLE",
 ];
 
 const PROMPTS: [(&str, &str, &str); 10] = [
@@ -82,6 +85,9 @@ pub struct EngineSettings {
     pub retry_timeout: String,
     pub failure_timeout: String,
     pub stop_hook_block_cap: String,
+    pub typesafe_base_url: String,
+    pub typesafe_model: String,
+    pub typesafe_api_style: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -128,6 +134,9 @@ pub fn read_engine_settings(state: State<'_, GooseState>) -> Result<EngineSettin
         retry_timeout: read_value(&content, "GOOSE_RECIPE_RETRY_TIMEOUT_SECONDS"),
         failure_timeout: read_value(&content, "GOOSE_RECIPE_ON_FAILURE_TIMEOUT_SECONDS"),
         stop_hook_block_cap: read_value(&content, "GOOSE_STOP_HOOK_BLOCK_CAP"),
+        typesafe_base_url: read_value(&content, "TYPESAFE_BASE_URL"),
+        typesafe_model: read_value(&content, "TYPESAFE_MODEL"),
+        typesafe_api_style: read_value(&content, "TYPESAFE_API_STYLE"),
     })
 }
 
@@ -149,6 +158,17 @@ fn validate_setting_value(key: &str, value: &str) -> Result<(), String> {
                 return Err(invalid());
             }
         }
+        "TYPESAFE_BASE_URL" => {
+            if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+                return Err(invalid());
+            }
+        }
+        "TYPESAFE_API_STYLE" => {
+            if !matches!(trimmed, "typesafe" | "openai") {
+                return Err(invalid());
+            }
+        }
+        "TYPESAFE_MODEL" => {}
         _ => {
             let parsed: u64 = trimmed.parse().map_err(|_| invalid())?;
             if key == "GOOSE_MAX_TURNS" && parsed == 0 {
@@ -274,6 +294,12 @@ mod tests {
             ("GOOSE_AUTO_EFFORT_ENABLED", "true"),
             ("GOOSE_TOOL_PAIR_SUMMARIZATION", "0"),
             ("GOOSE_CONTEXT_LIMIT", "128000"),
+            (
+                "TYPESAFE_BASE_URL",
+                "https://maas-api.antdigital.com/v1/chat/completions",
+            ),
+            ("TYPESAFE_API_STYLE", "openai"),
+            ("TYPESAFE_MODEL", "qwen-plus"),
         ] {
             assert!(validate_setting_value(key, value).is_ok(), "{key}={value}");
         }
@@ -285,6 +311,8 @@ mod tests {
             ("GOOSE_AUTO_EFFORT_ENABLED", "yes"),
             ("GOOSE_CONTEXT_LIMIT", "-1"),
             ("GOOSE_TOOL_CALL_CUTOFF", "1.5"),
+            ("TYPESAFE_BASE_URL", "maas-api.antdigital.com"),
+            ("TYPESAFE_API_STYLE", "other"),
         ] {
             assert!(validate_setting_value(key, value).is_err(), "{key}={value}");
         }

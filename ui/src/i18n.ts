@@ -894,6 +894,13 @@ const EN: Record<string, string> = {
   "为每个请求自动选择思考强度，需要 TypeSafe API 密钥。":
     "Choose thinking effort per request automatically. Requires a TypeSafe API key.",
   "TypeSafe API 密钥": "TypeSafe API key",
+  "接口类型": "API style",
+  "Base URL": "Base URL",
+  "OpenAI 兼容": "OpenAI compatible",
+  "决策模型": "Decision model",
+  "中转提供的模型名": "Model name provided by the relay",
+  "OpenAI 兼容模式会请求 /v1/chat/completions，适用于国内中转。":
+    "OpenAI-compatible mode calls /v1/chat/completions and works with domestic relays.",
   "已保存，输入新值可替换": "Saved. Enter a new value to replace it.",
   "输入 API 密钥": "Enter API key",
   "保存密钥": "Save key",

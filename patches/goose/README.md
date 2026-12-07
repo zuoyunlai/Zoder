@@ -532,3 +532,15 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
 
 “始终允许”不学习 shell/解释器前缀；对受内置 `prompt` 覆盖的命令也不学习 `allow` 前缀。显式 `prompt`/`forbidden` 规则优先于学习到的 `allow`。“始终拒绝”会记住命令的前 3 个 token（含参数）。`2>&1`/`1>&2` 等流合并不会让 `allow` 降级；写入文件的重定向仍会要求审批。
 
+## 0049 TypeSafe 决策端点可配置
+
+`0049-typesafe-decision-endpoint.patch` 让“自动思考强度”读取以下配置：
+
+- `TYPESAFE_BASE_URL`：官方 TypeSafe 主机或 OpenAI 兼容中转地址；
+- `TYPESAFE_API_STYLE`：`typesafe`（默认）或 `openai`；
+- `TYPESAFE_MODEL`：决策模型，默认 `jev-latest`。
+
+`openai` 模式把 effort 选项拼成提示词，POST 到 `/v1/chat/completions` 并解析
+`{choice, confidence, probabilities}`，适用于国内可访问的兼容端点（例如蚂蚁数科 MaaS）。
+
+

@@ -17,6 +17,9 @@ interface EngineSettings {
   retryTimeout: string;
   failureTimeout: string;
   stopHookBlockCap: string;
+  typesafeBaseUrl: string;
+  typesafeModel: string;
+  typesafeApiStyle: string;
 }
 
 function toPercent(value: string): string {
@@ -40,6 +43,9 @@ const SETTING_KEYS = [
   "GOOSE_RECIPE_RETRY_TIMEOUT_SECONDS",
   "GOOSE_RECIPE_ON_FAILURE_TIMEOUT_SECONDS",
   "GOOSE_STOP_HOOK_BLOCK_CAP",
+  "TYPESAFE_BASE_URL",
+  "TYPESAFE_MODEL",
+  "TYPESAFE_API_STYLE",
 ] as const;
 
 export function AgentSettings() {
@@ -61,6 +67,9 @@ export function AgentSettings() {
   const [retryTimeout, setRetryTimeout] = useState("");
   const [failureTimeout, setFailureTimeout] = useState("");
   const [stopCap, setStopCap] = useState("");
+  const [typesafeBaseUrl, setTypesafeBaseUrl] = useState("");
+  const [typesafeModel, setTypesafeModel] = useState("");
+  const [typesafeApiStyle, setTypesafeApiStyle] = useState("typesafe");
 
   useEffect(() => {
     let cancelled = false;
@@ -80,6 +89,11 @@ export function AgentSettings() {
         setRetryTimeout(settings?.retryTimeout ?? "");
         setFailureTimeout(settings?.failureTimeout ?? "");
         setStopCap(settings?.stopHookBlockCap ?? "");
+        setTypesafeBaseUrl(settings?.typesafeBaseUrl ?? "");
+        setTypesafeModel(settings?.typesafeModel ?? "");
+        setTypesafeApiStyle(
+          settings?.typesafeApiStyle === "openai" ? "openai" : "typesafe",
+        );
         setHasTypesafeKey(Boolean(hasKey));
       })
       .catch((loadError) => {
@@ -175,6 +189,18 @@ export function AgentSettings() {
           key: "GOOSE_STOP_HOOK_BLOCK_CAP",
           value: stopCap.trim(),
         }),
+        invoke("save_engine_setting", {
+          key: "TYPESAFE_BASE_URL",
+          value: typesafeBaseUrl.trim(),
+        }),
+        invoke("save_engine_setting", {
+          key: "TYPESAFE_MODEL",
+          value: typesafeModel.trim(),
+        }),
+        invoke("save_engine_setting", {
+          key: "TYPESAFE_API_STYLE",
+          value: typesafeApiStyle,
+        }),
       ]);
       setMessage(t("已保存，重启应用后生效"));
     } catch (saveError) {
@@ -207,6 +233,9 @@ export function AgentSettings() {
       setRetryTimeout("");
       setFailureTimeout("");
       setStopCap("");
+      setTypesafeBaseUrl("");
+      setTypesafeModel("");
+      setTypesafeApiStyle("typesafe");
       setMessage(t("已恢复默认设置，重启应用后生效"));
     } catch (resetError) {
       setError(
@@ -255,6 +284,50 @@ export function AgentSettings() {
           </p>
           {autoEffort ? (
             <div className="mt-2 space-y-2">
+              <label className="block text-xs">
+                <span>{t("接口类型")}</span>
+                <select
+                  value={typesafeApiStyle}
+                  onChange={(event) =>
+                    setTypesafeApiStyle(event.target.value)
+                  }
+                  className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+                >
+                  <option value="typesafe">TypeSafe</option>
+                  <option value="openai">{t("OpenAI 兼容")}</option>
+                </select>
+              </label>
+              <label className="block text-xs">
+                <span>{t("Base URL")}</span>
+                <input
+                  type="url"
+                  value={typesafeBaseUrl}
+                  onChange={(event) => setTypesafeBaseUrl(event.target.value)}
+                  placeholder={
+                    typesafeApiStyle === "openai"
+                      ? "https://maas-api.antdigital.com/v1/chat/completions"
+                      : "https://api.typesafe.ai"
+                  }
+                  className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+                />
+              </label>
+              <label className="block text-xs">
+                <span>{t("决策模型")}</span>
+                <input
+                  type="text"
+                  value={typesafeModel}
+                  onChange={(event) => setTypesafeModel(event.target.value)}
+                  placeholder={
+                    typesafeApiStyle === "openai" ? t("中转提供的模型名") : "jev-latest"
+                  }
+                  className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+                />
+              </label>
+              <p className="text-[11px] text-muted-foreground">
+                {t(
+                  "OpenAI 兼容模式会请求 /v1/chat/completions，适用于国内中转。",
+                )}
+              </p>
               <label className="block text-xs">
                 <span>{t("TypeSafe API 密钥")}</span>
                 <input
