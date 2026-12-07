@@ -253,7 +253,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 ### 需要结构性代码改动
 
-- **转录分块增量存储（P1-10 剩余）**：`appendText` 仍整串拼接、每次复制 items 数组；已用 `useDeferredValue` 与 memo 缓解渲染压力，但数据模型未改为 chunks。
+- **转录分块增量存储（P1-10 剩余）**：`appendText` 仍整串拼接；已把消息追加与工具更新的两次数组切片合并为一次 copy，并用 `useDeferredValue`/memo 缓解渲染压力，但数据模型未改为 chunks。
 - **WebSocket 应用层心跳（L10 剩余）**：代理有 TCP keepalive、30 分钟客户端空闲回收、半关闭清理与 5 秒上游连接超时，但没有 RFC 6455 ping/pong。
 - **工作区监听事件批量化（P1-4 剩余）**：400ms 合并后只发裸 `workspace-changed`，不携带变更路径；一次依赖安装仍会让前端全量刷新。
 - **Provider 密钥注入面（P1-2 剩余）**：所有已配置 provider 的 Key 仍在启动时一次性注入 sidecar；工具子进程已有 `ZODER_SECRET_ENV_NAMES` 清洗，但 sidecar 进程本身能看到全部 Key。
@@ -281,4 +281,6 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **代理空闲回收**：隧道建立后客户端读超时设为 30 分钟，超时即关闭双向连接，弥补没有 ping/pong 的僵尸连接问题。
 - **E2E 进 CI**：新增 `ci.yml` 的 `ui-e2e` 作业（`vite build` + Playwright）；本地 11 项通过。
 - **插件路径**：`installed_plugins.json` 的 `installPath` 增加绝对路径校验，相对路径不再被接受。
-- **验证**：Rust 114 项通过（1 ignored），clippy 无警告；UI 连接定向测试 23 项通过；E2E 11 项通过。UI 全量 typecheck 暂时被其他会话未完成的 `attention` 文件阻塞。
+- **验证**：Rust 114 项通过（1 ignored），clippy 无警告；UI `tsc -b` 通过，74 个文件 / 502 项测试通过；E2E 11 项通过。
+
+补充：`appendText` 与 `upsertTool` 改为单次 `slice` + 下标赋值，减少流式更新时的数组分配；转录 12 项测试通过。
