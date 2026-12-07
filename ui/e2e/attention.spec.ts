@@ -50,6 +50,25 @@ test("adds a completed notification for a background run", async ({ page }) => {
   await expect(panel.getByText("会话已完成")).toBeVisible();
 });
 
+test("restores completed notifications after reload", async ({ page }) => {
+  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByPlaceholder("发送消息，/ 调用指令").fill("background-done");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: /Fake 会话/ }).first().click();
+
+  const bell = page.getByRole("button", { name: /通知/ });
+  await expect(bell.getByText("1")).toBeVisible({ timeout: 5000 });
+
+  await page.reload();
+
+  const reloadedBell = page.getByRole("button", { name: /通知/ });
+  await expect(reloadedBell.getByText("1")).toBeVisible();
+  await reloadedBell.click();
+  await expect(
+    page.getByRole("dialog", { name: "通知" }).getByText("会话已完成"),
+  ).toBeVisible();
+});
+
 test("adds an error notification for a background failure", async ({
   page,
 }) => {
