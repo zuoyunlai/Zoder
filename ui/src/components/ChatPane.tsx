@@ -271,7 +271,7 @@ export function ChatPane({
           ref={listRef}
           data-testid="message-list"
           onScroll={handleScroll}
-          className="chat-scroll h-full w-full overflow-x-hidden overflow-y-auto"
+          className="app-scroll h-full w-full overflow-x-hidden overflow-y-auto"
         >
           <div
             className="mx-auto flex w-full flex-col gap-3 p-4"

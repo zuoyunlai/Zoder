@@ -369,7 +369,7 @@ export function FilePreview({
             </button>
           </span>
         </div>
-        <div className="scrollbar-none flex min-h-0 flex-1 items-center justify-center overflow-auto bg-muted/30 p-4">
+        <div className="app-scroll flex min-h-0 flex-1 items-center justify-center overflow-auto bg-muted/30 p-4">
           <button
             type="button"
             aria-label={t("预览")}
@@ -657,13 +657,13 @@ export function FilePreview({
           className="min-h-0 flex-1 resize-none p-3 font-mono text-xs"
         />
       ) : preview && isMarkdown ? (
-        <div className="scrollbar-none min-h-0 flex-1 overflow-auto p-4">
+        <div className="app-scroll min-h-0 flex-1 overflow-auto p-4">
           <MarkdownMessage text={content} />
         </div>
       ) : lineNumbers || targetLine !== undefined || findOpen ? (
         <div
           ref={previewRef}
-          className="scrollbar-none min-h-0 flex-1 overflow-auto py-3 font-mono text-xs"
+          className="app-scroll min-h-0 flex-1 overflow-auto py-3 font-mono text-xs"
         >
           <div className={wrapLines ? "min-w-0" : "min-w-max"}>
             {visibleLines.map((line, index) => {
@@ -703,7 +703,7 @@ export function FilePreview({
         </div>
       ) : (
         <pre
-          className={`scrollbar-none min-h-0 flex-1 overflow-auto p-3 font-mono text-xs ${
+          className={`app-scroll min-h-0 flex-1 overflow-auto p-3 font-mono text-xs ${
             wrapLines ? "whitespace-pre-wrap break-words" : "whitespace-pre"
           }`}
         >

@@ -396,7 +396,7 @@ export function SessionList({
         </div>
       </div>
 
-      <ul className="scrollbar-none min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <ul className="app-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {allGroups.length === 0 ? (
           <li className="px-3 py-6 text-center text-xs text-muted-foreground">
             {query ? t("未找到匹配的会话") : t("还没有工作区，点击“新建工作区”开始")}
