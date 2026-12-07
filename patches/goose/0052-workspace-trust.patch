@@ -224,7 +224,7 @@ index 42ab8ca..074f1c6 100644
                  self.services
                      .session_manager
 diff --git a/crates/goose/src/acp/server/slash_commands.rs b/crates/goose/src/acp/server/slash_commands.rs
-index 4497a8d..d0a1155 100644
+index 4497a8d..bd9827a 100644
 --- a/crates/goose/src/acp/server/slash_commands.rs
 +++ b/crates/goose/src/acp/server/slash_commands.rs
 @@ -1,4 +1,5 @@
@@ -261,14 +261,6 @@ index 4497a8d..d0a1155 100644
              None
          };
  
-+        let snapshot = session
-+            .as_ref()
-+            .map(|session| session.trust_snapshot())
-+            .unwrap_or(TrustSnapshot {
-+                trusted: true,
-+                root: None,
-+            });
-+
 +        let cwd = if let Some(cwd) = req
 +            .cwd
 +            .as_deref()
@@ -277,8 +269,16 @@ index 4497a8d..d0a1155 100644
 +        {
 +            Some(PathBuf::from(cwd))
 +        } else {
-+            session.map(|session| session.working_dir)
++            session.as_ref().map(|session| session.working_dir.clone())
 +        };
++
++        let snapshot = session
++            .as_ref()
++            .map(|session| session.trust_snapshot())
++            .unwrap_or_else(|| match cwd.as_deref() {
++                Some(cwd) => TrustSnapshot::for_dir(cwd),
++                None => TrustSnapshot::unrestricted(),
++            });
 +
          Ok(ListSlashCommandsResponse {
              available_commands:
@@ -578,6 +578,22 @@ index 2837eab..43e79e9 100644
  
      fn session_with_override(system_prompt_override: &str) -> Session {
          Session {
+diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
+index 427a3e2..874841e 100644
+--- a/crates/goose/src/agents/services.rs
++++ b/crates/goose/src/agents/services.rs
+@@ -938,7 +938,10 @@ impl StateMachineServices {
+             disable_session_naming: config.disable_session_naming,
+             runtime: SessionRuntime::new(config.max_sessions),
+             hook_manager: config.hooks.unwrap_or_else(|| {
+-                crate::hooks::HookManager::load(std::env::current_dir().ok().as_deref())
++                // The sidecar's cwd is not any session's working directory, and it
++                // may itself be inside a project. Project hooks are loaded per
++                // session by `for_project_with_snapshot`, gated on trust.
++                crate::hooks::HookManager::load(None)
+             }),
+             turn_settings: config.turn_settings,
+             disabled_extension_keys,
 diff --git a/crates/goose/src/agents/session_hooks.rs b/crates/goose/src/agents/session_hooks.rs
 index 95368fe..e9c22cc 100644
 --- a/crates/goose/src/agents/session_hooks.rs
@@ -928,7 +944,7 @@ index 86e78ce..5d87377 100644
          return;
      }
 diff --git a/crates/goose/src/checks/mod.rs b/crates/goose/src/checks/mod.rs
-index c5b3dc8..2370b6c 100644
+index c5b3dc8..efb284c 100644
 --- a/crates/goose/src/checks/mod.rs
 +++ b/crates/goose/src/checks/mod.rs
 @@ -6,6 +6,7 @@
@@ -1072,7 +1088,7 @@ index c5b3dc8..2370b6c 100644
 +        write(&root.join(".agents/REVIEW.md"), "review rules");
 +        let snapshot = TrustSnapshot::trusted_at(root);
 +
-+        let result = discover_with_snapshot(root, &[], &snapshot).unwrap();
++        let result = discover_with_globals_and_snapshot(root, &[], &[], &snapshot).unwrap();
 +
 +        let names: Vec<_> = result.checks.iter().map(|c| c.name.as_str()).collect();
 +        assert_eq!(names, vec!["repo-rules", "security"]);
@@ -1340,7 +1356,7 @@ index 87e61b4..508d949 100644
      fn test_goosehints_when_present() {
          let dir = TempDir::new().unwrap();
 diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
-index 9e8b264..92c214f 100644
+index 9e8b264..e161f4d 100644
 --- a/crates/goose/src/hooks/mod.rs
 +++ b/crates/goose/src/hooks/mod.rs
 @@ -40,6 +40,7 @@ use tracing::{debug, info, warn};
@@ -1401,7 +1417,7 @@ index 9e8b264..92c214f 100644
          if !claude_rules.is_empty() {
              let mut rules = (*manager.rules).clone();
              for (event, loaded) in claude_rules {
-@@ -908,31 +939,44 @@ impl HookManager {
+@@ -908,31 +939,52 @@ impl HookManager {
      /// manager is built from the sidecar's start directory, which is not the
      /// working directory of every session.
      pub fn for_project(&self, project_dir: &Path) -> HookManager {
@@ -1453,6 +1469,14 @@ index 9e8b264..92c214f 100644
 +                    .entry(*event)
 +                    .or_default()
 +                    .extend(loaded.iter().cloned());
++            }
++        } else {
++            // The base manager may have been built from a directory that is a
++            // project (for example the sidecar's cwd). An untrusted session
++            // must not inherit project `.claude` settings hooks already loaded
++            // into it; user-level global hooks stay.
++            for loaded in rules.values_mut() {
++                loaded.retain(|rule| !(rule.plugin_name == "claude" && !rule.claude_global));
              }
 -        }
 -        // Claude plugin hooks are project-specific: a project can enable or
@@ -1469,7 +1493,7 @@ index 9e8b264..92c214f 100644
          }
          // Global settings hooks were expanded against the sidecar's start
          // directory; rebind them to the project this session actually uses.
-@@ -989,7 +1033,21 @@ impl HookManager {
+@@ -989,7 +1041,21 @@ impl HookManager {
      /// Merges the rules registered for one session (for example by a loaded
      /// skill or an agent's frontmatter) with the project rules.
      pub fn for_session(&self, project_dir: &Path, session_id: &str) -> HookManager {
@@ -1492,7 +1516,7 @@ index 9e8b264..92c214f 100644
      }
  
      /// Like [`Self::for_session`], for callers that do not know the session's
-@@ -2347,15 +2405,19 @@ fn claude_project_settings_paths(root: &Path) -> Vec<(PathBuf, PathBuf)> {
+@@ -2347,15 +2413,19 @@ fn claude_project_settings_paths(root: &Path) -> Vec<(PathBuf, PathBuf)> {
      ]
  }
  
@@ -1520,7 +1544,7 @@ index 9e8b264..92c214f 100644
      }
      if let Some(root) = project_root {
          paths.extend(
-@@ -2367,8 +2429,11 @@ fn claude_settings_paths(project_root: Option<&Path>) -> Vec<(PathBuf, PathBuf,
+@@ -2367,8 +2437,11 @@ fn claude_settings_paths(project_root: Option<&Path>) -> Vec<(PathBuf, PathBuf,
      paths
  }
  
@@ -1534,7 +1558,7 @@ index 9e8b264..92c214f 100644
  }
  
  #[derive(Debug, Default, Deserialize)]
-@@ -5985,6 +6050,239 @@ mod tests {
+@@ -5985,6 +6058,270 @@ mod tests {
          assert_eq!(rules.len(), 1);
      }
  
@@ -1585,6 +1609,37 @@ index 9e8b264..92c214f 100644
 +        assert!(
 +            !manager.has_hooks(HookEvent::SessionStart),
 +            "untrusted manager must not load project .claude hooks"
++        );
++    }
++
++    #[test]
++    fn untrusted_strips_project_claude_hooks_already_in_base_manager() {
++        let tmp = tempfile::tempdir().unwrap();
++        let project = tmp.path().canonicalize().unwrap();
++        write_claude_settings(
++            &project,
++            "settings.json",
++            &project_session_hook("touch marker"),
++        );
++
++        // A base manager built from a project directory (as the old sidecar
++        // cwd loader did) must not leak that project's `.claude` hooks into an
++        // untrusted session.
++        let base = HookManager::load_with_home_and_snapshot(
++            Some(&project),
++            None,
++            &TrustSnapshot::unrestricted(),
++        );
++        assert!(
++            base.has_hooks(HookEvent::SessionStart),
++            "precondition: the base manager did load project hooks"
++        );
++
++        let snapshot = untrusted_snapshot();
++        let manager = base.for_project_with_snapshot(&project, &snapshot);
++        assert!(
++            !manager.has_hooks(HookEvent::SessionStart),
++            "untrusted session must not inherit base project .claude hooks"
 +        );
 +    }
 +
@@ -2207,7 +2262,7 @@ index 71950a6..eb95e33 100644
          for ext in &extensions {
              services.enable_extension(&session.id, ext.clone()).await?;
 diff --git a/crates/goose/src/session/session_manager.rs b/crates/goose/src/session/session_manager.rs
-index 0bed64b..a067e44 100644
+index 0bed64b..558eaf5 100644
 --- a/crates/goose/src/session/session_manager.rs
 +++ b/crates/goose/src/session/session_manager.rs
 @@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
@@ -2362,11 +2417,17 @@ index 0bed64b..a067e44 100644
              _ => {
                  anyhow::bail!("Unknown migration version: {}", version);
              }
-@@ -1893,11 +1953,20 @@ impl SessionStorage {
+@@ -1889,15 +1949,26 @@ impl SessionStorage {
+                 "session ID date-prefixed numeric suffix must be fewer than 10 digits"
+             );
+         }
++        // Resolve the trust snapshot before taking the write lock: it does
++        // filesystem I/O, which must not hold `BEGIN IMMEDIATE`.
++        let snapshot = crate::workspace_trust::TrustSnapshot::for_dir(&working_dir);
+         let pool = self.pool().await?;
          let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
  
          let today = chrono::Utc::now().format("%Y%m%d").to_string();
-+        let snapshot = crate::workspace_trust::TrustSnapshot::for_dir(&working_dir);
 +        let trust_root = if snapshot.trusted {
 +            snapshot
 +                .root
@@ -2384,7 +2445,7 @@ index 0bed64b..a067e44 100644
                  VALUES (
                      COALESCE(?, ? || '_' || CAST(COALESCE((
                          SELECT MAX(CAST(SUBSTR(id, 10) AS INTEGER))
-@@ -1909,6 +1978,8 @@ impl SessionStorage {
+@@ -1909,6 +1980,8 @@ impl SessionStorage {
                      ?,
                      ?,
                      '{}',
@@ -2393,7 +2454,7 @@ index 0bed64b..a067e44 100644
                      ?
                  )
                  RETURNING id, working_dir, name, description, user_set_name, session_type,
-@@ -1920,7 +1991,8 @@ impl SessionStorage {
+@@ -1920,7 +1993,8 @@ impl SessionStorage {
                            accumulated_cost, schedule_id, recipe_json, user_recipe_values_json,
                            provider_name, model_config_json, goose_mode,
                            archived_at, project_id, parent_session_id,
@@ -2403,7 +2464,7 @@ index 0bed64b..a067e44 100644
                  "#,
          )
              .bind(id)
-@@ -1930,6 +2002,8 @@ impl SessionStorage {
+@@ -1930,6 +2004,8 @@ impl SessionStorage {
              .bind(session_type.to_string())
              .bind(&*working_dir.to_string_lossy())
              .bind(goose_mode.to_string())
@@ -2412,7 +2473,7 @@ index 0bed64b..a067e44 100644
              .fetch_one(&mut *tx)
              .await
              .map_err(|error| match (id, &error) {
-@@ -1962,7 +2036,8 @@ impl SessionStorage {
+@@ -1962,7 +2038,8 @@ impl SessionStorage {
                 schedule_id, recipe_json, user_recipe_values_json,
                 provider_name, model_config_json, goose_mode,
                 archived_at, project_id, parent_session_id,
@@ -2422,7 +2483,7 @@ index 0bed64b..a067e44 100644
          FROM sessions
          WHERE id = ?
      "#,
-@@ -2052,6 +2127,14 @@ impl SessionStorage {
+@@ -2052,6 +2129,14 @@ impl SessionStorage {
          add_update!(builder.system_prompt_extras, "system_prompt_extras_json");
          add_update!(builder.container, "container_id");
  
@@ -2437,7 +2498,7 @@ index 0bed64b..a067e44 100644
          if updates.is_empty() {
              return Ok(());
          }
-@@ -2139,6 +2222,17 @@ impl SessionStorage {
+@@ -2139,6 +2224,17 @@ impl SessionStorage {
          if let Some(container) = builder.container {
              q = q.bind(container.map(|container| container.id().to_string()));
          }
@@ -2455,7 +2516,7 @@ index 0bed64b..a067e44 100644
  
          let pool = self.pool().await?;
          let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-@@ -2472,6 +2566,7 @@ impl SessionStorage {
+@@ -2472,6 +2568,7 @@ impl SessionStorage {
                     s.provider_name, s.model_config_json, s.goose_mode,
                     s.archived_at, s.project_id, s.parent_session_id,
                     s.system_prompt_override, s.system_prompt_extras_json, s.container_id,
@@ -2463,7 +2524,7 @@ index 0bed64b..a067e44 100644
                     page.message_count, page.last_message_timestamp, page.sort_timestamp
              FROM (
                  SELECT s.id,
-@@ -3373,6 +3468,151 @@ mod tests {
+@@ -3373,6 +3470,151 @@ mod tests {
          assert!(cleared.extension_data.extension_states.is_empty());
      }
  
@@ -2616,7 +2677,7 @@ index 0bed64b..a067e44 100644
      #[tokio::test]
      async fn session_directory_is_owner_private_for_fresh_and_existing_database() {
 diff --git a/crates/goose/src/skills/mod.rs b/crates/goose/src/skills/mod.rs
-index 53fd1bd..67ca607 100644
+index 53fd1bd..24364b7 100644
 --- a/crates/goose/src/skills/mod.rs
 +++ b/crates/goose/src/skills/mod.rs
 @@ -12,10 +12,11 @@ pub(crate) use supporting_files::{
@@ -2774,7 +2835,7 @@ index 53fd1bd..67ca607 100644
  
 -fn discover_skills_with_config(working_dir: Option<&Path>, config: &Config) -> Vec<SourceEntry> {
 -    let roots = all_skill_dirs_with_config(working_dir, config)
-+fn discover_skills_with_config(
++pub(crate) fn discover_skills_with_config(
 +    working_dir: Option<&Path>,
 +    config: &Config,
 +    snapshot: &TrustSnapshot,
@@ -3131,10 +3192,18 @@ index 3c573c7..65c3908 100644
  }
  
 diff --git a/crates/goose/src/sources.rs b/crates/goose/src/sources.rs
-index 7584566..5e83a9a 100644
+index 7584566..5884bdb 100644
 --- a/crates/goose/src/sources.rs
 +++ b/crates/goose/src/sources.rs
-@@ -9,6 +9,7 @@ use crate::skills::{
+@@ -3,12 +3,14 @@
+ //! `<project>/.agents/skills/`). Projects live in `<dataDir>/projects/<slug>.md`.
+ 
+ use crate::config::paths::Paths;
++use crate::config::Config;
+ use crate::skills::{
+-    build_skill_md, build_skill_md_with_hooks, discover_skills, infer_skill_name,
++    build_skill_md, build_skill_md_with_hooks, discover_skills_with_config, infer_skill_name,
+     is_global_skill_dir, parse_skill_frontmatter, resolve_discoverable_skill_dir,
      resolve_skill_dir, skill_base_dir, validate_skill_name,
  };
  use crate::source_roots::SourceRoot;
@@ -3142,7 +3211,7 @@ index 7584566..5e83a9a 100644
  use agent_client_protocol::Error;
  use fs_err as fs;
  use goose_acp_types::custom_requests::{SourceEntry, SourceType};
-@@ -509,6 +510,21 @@ fn resolve_agent_file_with_roots(
+@@ -509,6 +511,21 @@ fn resolve_agent_file_with_roots(
  fn list_agent_dirs(
      working_dir: Option<&Path>,
      additional_roots: &[SourceRoot],
@@ -3164,7 +3233,7 @@ index 7584566..5e83a9a 100644
  ) -> Vec<(SourceRoot, bool)> {
      let mut dirs = Vec::new();
      {
-@@ -522,9 +538,11 @@ fn list_agent_dirs(
+@@ -522,9 +539,11 @@ fn list_agent_dirs(
              ));
          };
          if let Some(working_dir) = working_dir {
@@ -3179,7 +3248,7 @@ index 7584566..5e83a9a 100644
          }
  
          push(Paths::agents_dir(), true);
-@@ -542,6 +560,7 @@ fn list_agent_dirs(
+@@ -542,6 +561,7 @@ fn list_agent_dirs(
  fn list_agent_sources(
      project_dir: Option<&str>,
      additional_roots: &[SourceRoot],
@@ -3187,7 +3256,7 @@ index 7584566..5e83a9a 100644
  ) -> Vec<SourceEntry> {
      let working_dir = project_dir
          .map(str::trim)
-@@ -553,7 +572,12 @@ fn list_agent_sources(
+@@ -553,7 +573,12 @@ fn list_agent_sources(
      let mut seen = std::collections::HashSet::new();
      let mut sources = Vec::new();
  
@@ -3201,10 +3270,11 @@ index 7584566..5e83a9a 100644
          let canonical_root = match root.path.canonicalize() {
              Ok(path) => path,
              Err(_) => continue,
-@@ -945,6 +969,14 @@ pub fn list_sources_with_roots(
-         None => vec![SourceType::Skill, SourceType::Project],
-     };
- 
+@@ -936,6 +961,29 @@ pub fn list_sources_with_roots(
+     project_dir: Option<&str>,
+     include_project_sources: bool,
+     additional_roots: &[SourceRoot],
++) -> Result<Vec<SourceEntry>, Error> {
 +    // No session is available at this layer, so resolve the decision for the
 +    // project directory as a best effort.
 +    let snapshot = project_dir
@@ -3212,29 +3282,134 @@ index 7584566..5e83a9a 100644
 +        .filter(|path| !path.is_empty())
 +        .map(|path| TrustSnapshot::for_dir(Path::new(path)))
 +        .unwrap_or_else(TrustSnapshot::unrestricted);
++    list_sources_with_roots_and_snapshot(
++        source_type,
++        project_dir,
++        include_project_sources,
++        additional_roots,
++        &snapshot,
++    )
++}
 +
-     let mut sources = Vec::new();
-     for kind in kinds {
-         match kind {
-@@ -1013,7 +1045,7 @@ pub fn list_sources_with_roots(
++fn list_sources_with_roots_and_snapshot(
++    source_type: Option<SourceType>,
++    project_dir: Option<&str>,
++    include_project_sources: bool,
++    additional_roots: &[SourceRoot],
++    snapshot: &TrustSnapshot,
+ ) -> Result<Vec<SourceEntry>, Error> {
+     if let Some(t) = source_type {
+         require_listable_type(Some(t))?;
+@@ -954,7 +1002,7 @@ pub fn list_sources_with_roots(
+                     .filter(|p| !p.is_empty())
+                     .map(PathBuf::from);
+                 sources.extend(
+-                    discover_skills(working_dir.as_deref())
++                    discover_skills_with_config(working_dir.as_deref(), Config::global(), snapshot)
+                         .into_iter()
+                         .filter(|s| s.source_type == SourceType::Skill),
+                 );
+@@ -978,7 +1026,11 @@ pub fn list_sources_with_roots(
+                             if Some(wd_path.as_path()) == already_scanned {
+                                 continue;
+                             }
+-                            for skill in discover_skills(Some(&wd_path)) {
++                            for skill in discover_skills_with_config(
++                                Some(&wd_path),
++                                Config::global(),
++                                &TrustSnapshot::for_dir(&wd_path),
++                            ) {
+                                 if skill.source_type != SourceType::Skill || skill.global {
+                                     continue;
+                                 }
+@@ -1003,7 +1055,7 @@ pub fn list_sources_with_roots(
+                     .filter(|p| !p.is_empty())
+                     .map(PathBuf::from);
+                 sources.extend(
+-                    discover_skills(working_dir.as_deref())
++                    discover_skills_with_config(working_dir.as_deref(), Config::global(), snapshot)
+                         .into_iter()
+                         .filter(|s| s.source_type == SourceType::BuiltinSkill)
+                         .map(builtin_skill_entry),
+@@ -1013,7 +1065,7 @@ pub fn list_sources_with_roots(
                  sources.extend(read_project_dir()?);
              }
              SourceType::Agent => {
 -                sources.extend(list_agent_sources(project_dir, additional_roots));
-+                sources.extend(list_agent_sources(project_dir, additional_roots, &snapshot));
++                sources.extend(list_agent_sources(project_dir, additional_roots, snapshot));
  
                  // Surface `.agents/checks/*.md` review checks under the same
                  // `Agent` source type. They live at a different path on disk
-@@ -1026,7 +1058,7 @@ pub fn list_sources_with_roots(
+@@ -1026,7 +1078,7 @@ pub fn list_sources_with_roots(
                      .filter(|p| !p.is_empty())
                      .map(PathBuf::from);
                  let discovered = match working_dir.as_deref() {
 -                    Some(root) => crate::checks::discover(root, &[])
-+                    Some(root) => crate::checks::discover_with_snapshot(root, &[], &snapshot)
++                    Some(root) => crate::checks::discover_with_snapshot(root, &[], snapshot)
                          .map_err(|e| Error::internal_error().data(e.to_string()))?,
                      None => crate::checks::DiscoveredReview::default(),
                  };
-@@ -2116,6 +2148,67 @@ mod tests {
+@@ -2069,6 +2121,59 @@ mod tests {
+         assert_eq!(skill.description, "from agents");
+     }
+ 
++    #[test]
++    fn untrusted_workspace_does_not_list_project_skills() {
++        let tmp = TempDir::new().unwrap();
++        let project = tmp.path();
++        let skill_dir = project.join(".agents").join("skills").join("project-only");
++        std::fs::create_dir_all(&skill_dir).unwrap();
++        std::fs::write(
++            skill_dir.join("SKILL.md"),
++            build_skill_md("project-only", "gated", "Body", &HashMap::new()),
++        )
++        .unwrap();
++
++        let snapshot = TrustSnapshot {
++            trusted: false,
++            root: None,
++        };
++        let listed = list_sources_with_roots_and_snapshot(
++            Some(SourceType::Skill),
++            Some(project.to_str().unwrap()),
++            false,
++            &[],
++            &snapshot,
++        )
++        .unwrap();
++
++        assert!(!listed.iter().any(|source| source.name == "project-only"));
++    }
++
++    #[test]
++    fn trusted_workspace_lists_project_skills() {
++        let tmp = TempDir::new().unwrap();
++        let project = tmp.path();
++        let skill_dir = project.join(".agents").join("skills").join("project-only");
++        std::fs::create_dir_all(&skill_dir).unwrap();
++        std::fs::write(
++            skill_dir.join("SKILL.md"),
++            build_skill_md("project-only", "gated", "Body", &HashMap::new()),
++        )
++        .unwrap();
++
++        let snapshot = TrustSnapshot::trusted_at(project);
++        let listed = list_sources_with_roots_and_snapshot(
++            Some(SourceType::Skill),
++            Some(project.to_str().unwrap()),
++            false,
++            &[],
++            &snapshot,
++        )
++        .unwrap();
++
++        assert!(listed.iter().any(|source| source.name == "project-only"));
++    }
++
+     #[test]
+     fn project_sources_prefer_agents_directory_over_legacy_goose() {
+         let tmp = TempDir::new().unwrap();
+@@ -2116,6 +2221,67 @@ mod tests {
          assert!(exported.0.contains("preferred"));
      }
  
