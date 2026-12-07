@@ -158,6 +158,8 @@ export interface AppState {
   cancel(): Promise<void>;
   answerPermission(optionId: string): void;
   answerPermissionForSession(sessionId: string, optionId: string): boolean;
+  dictationAvailability(): Promise<{ ready: boolean; message: string }>;
+  transcribeAudio(audio: string, mimeType: string): Promise<string>;
   rejectPermission(): void;
   elicitation: {
     sessionId: string;
@@ -2041,6 +2043,33 @@ function createState(
       );
       syncPermissionState();
       return true;
+    },
+
+    async dictationAvailability() {
+      try {
+        const conn = await ensureConnection();
+        if (!conn.dictationConfig) {
+          return { ready: false, message: "当前后端不支持语音输入" };
+        }
+        const config = await conn.dictationConfig();
+        if (config.providers.model?.configured) {
+          return { ready: true, message: "" };
+        }
+        return {
+          ready: false,
+          message: "当前聊天模型不接受音频输入；请切换到支持音频的模型",
+        };
+      } catch (error) {
+        return { ready: false, message: errorMessage(error) };
+      }
+    },
+
+    async transcribeAudio(audio, mimeType) {
+      const conn = await ensureConnection();
+      if (!conn.transcribeDictation) {
+        throw new Error("当前后端不支持语音输入");
+      }
+      return conn.transcribeDictation(audio, mimeType, "model");
     },
 
     rejectPermission() {

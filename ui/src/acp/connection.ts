@@ -154,6 +154,21 @@ export interface AcpConnection {
     entries: Array<{ toolName: string; permission: ToolPermissionLevel }>,
   ) => Promise<unknown>;
   getContextReport?: (sessionId: string) => Promise<ContextReport>;
+  dictationConfig?: () => Promise<{
+    providers: Record<
+      string,
+      {
+        configured: boolean;
+        description?: string;
+        selectedModel?: string;
+      }
+    >;
+  }>;
+  transcribeDictation?: (
+    audio: string,
+    mimeType: string,
+    provider: string,
+  ) => Promise<string>;
   listSchedules?: () => Promise<ScheduledJob[]>;
   createSchedule?: (input: CreateScheduleInput) => Promise<ScheduledJob>;
   updateSchedule?: (scheduleId: string, cron: string) => Promise<ScheduledJob>;
@@ -410,6 +425,31 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         "_goose/unstable/context/report",
         { sessionId },
       ),
+    dictationConfig: () =>
+      conn.request<
+        {
+          providers: Record<
+            string,
+            {
+              configured: boolean;
+              description?: string;
+              selectedModel?: string;
+            }
+          >;
+        },
+        Record<string, unknown>
+      >("_goose/unstable/dictation/config", {}),
+    transcribeDictation: async (audio, mimeType, provider) => {
+      const response = await conn.request<
+        { text: string },
+        Record<string, unknown>
+      >("_goose/unstable/dictation/transcribe", {
+        audio,
+        mimeType,
+        provider,
+      });
+      return response.text;
+    },
     listSchedules: async () => {
       const response = await conn.request<
         { jobs: ScheduledJob[] },

@@ -785,3 +785,47 @@ describe("connectAcp", () => {
     expect(connection).toBeDefined();
   });
 });
+
+describe("dictation", () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+  });
+
+  it("reads dictation provider status", async () => {
+    const { connection, socket } = await connect();
+
+    const config = connection.dictationConfig?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+    expect(frame.method).toBe("_goose/unstable/dictation/config");
+    expect(frame.params).toEqual({});
+    socket.respond(frame, {
+      providers: { model: { configured: true, description: "uses chat model" } },
+    });
+
+    await expect(config).resolves.toEqual({
+      providers: { model: { configured: true, description: "uses chat model" } },
+    });
+  });
+
+  it("transcribes audio with the selected provider", async () => {
+    const { connection, socket } = await connect();
+
+    const text = connection.transcribeDictation?.(
+      "YXVkaW8=",
+      "audio/webm;codecs=opus",
+      "model",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+    expect(frame.method).toBe("_goose/unstable/dictation/transcribe");
+    expect(frame.params).toEqual({
+      audio: "YXVkaW8=",
+      mimeType: "audio/webm;codecs=opus",
+      provider: "model",
+    });
+    socket.respond(frame, { text: "你好" });
+
+    await expect(text).resolves.toBe("你好");
+  });
+});

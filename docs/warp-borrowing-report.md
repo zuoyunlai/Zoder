@@ -829,10 +829,12 @@ Warp 的 `remote_server` 支持 SSH 远程执行与远程索引。Zoder 的“�
 
 ### P2-5 其他低优先级
 
-- [x] 主题分享：原有“复制主题 JSON”和文件导入，本次新增“导出主题文件”（`.ztheme.json`，文件名按主题名生成，非法字符替换为 `-`）。主题市场仍需一个托管索引与安全审核，暂不做。
+**语音输入核实**：goose Desktop 的听写在“设置 → Chat → Voice Dictation Provider”中选择：Local（本地 Whisper，需 `local-inference`）、ModelNative（当前聊天模型，要求 OpenAI 兼容且支持 `input_audio`）、OpenAI / Groq / ElevenLabs。另有 WebRTC Live Voice，需要 `live-voice` 特性与 `GOOSE_LIVE_VOICE_*`（官方实现为 OpenAI）。Zoder 的 goose 构建未开启 `local-inference` 与 `live-voice`，因此采用 ModelNative 听写：国产模型只要在其 OpenAI 兼容端点接受 `input_audio`（如 Qwen-Omni、GLM-4-Voice、豆包音频模型）即可直接转写，无需额外 STT 服务。
+
+- [x] 语音听写：接入 `_goose/unstable/dictation/config` 与 `_goose/unstable/dictation/transcribe`，使用 `provider: "model"` 由当前聊天模型转写；MediaRecorder 录音，转写文本追加到当前会话输入框，模型不支持音频时给出提示。前端单测 644、e2e 22 通过；未做真实麦克风与国产音频模型的端到端验证。
+- [x] 主题分享：原有“复制主题 JSON”和文件导入，另新增“导出主题文件”（`.ztheme.json`，文件名按主题名生成，非法字符替换为 `-`）。主题市场仍需一个托管索引与安全审核，暂不做。
 - 共享会话/只读分享：暂缓。配对当前是原始 WebSocket 隧道（`std::io::copy`），真正的只读需要解析并过滤客户端帧、定义允许的方法集合，并在 UI 上区分只读模式；仅隐藏客户端按钮不构成安全边界。
 - Computer Use：暂缓。需要操作系统级自动化与细粒度权限模型，安全成本高于当前优先级。
-- 语音听写：已在 `feat/attention-queue` 实现（提交 `60acf9b`），使用 goose `dictation/transcribe` 的 ModelNative（provider `"model"`）；本分支尚未合入。
 
 ---
 
