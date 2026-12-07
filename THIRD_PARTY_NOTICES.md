@@ -15,7 +15,7 @@ Release installers bundle a patched build of the goose CLI
 
 ## Frontend and Rust dependencies
 
-The UI and desktop shell link third-party npm and Rust crates. Their license
-texts are available in the corresponding package metadata (`ui/package-lock.json`
-and `apps/desktop/src-tauri/Cargo.lock`). A generated notice bundle for release
-artifacts is not yet wired into the build.
+The UI and desktop shell link third-party npm and Rust crates. Release
+installers include `licenses/THIRD_PARTY_NOTICES.generated.md`, generated with
+`python -I scripts/generate-notices.py` from the npm lockfile and Cargo
+metadata, with duplicate license texts collapsed by content hash.
