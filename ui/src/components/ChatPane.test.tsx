@@ -45,6 +45,24 @@ describe("ChatPane", () => {
     expect(screen.getByText("已完成")).toBeInTheDocument();
   });
 
+  it("toggles dictation from the composer area", () => {
+    const onToggleDictation = vi.fn();
+    render(
+      <ChatPane
+        items={items}
+        streaming={false}
+        dictation={{ recording: false, busy: false, message: null }}
+        onToggleDictation={onToggleDictation}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "语音输入" }));
+
+    expect(onToggleDictation).toHaveBeenCalledTimes(1);
+  });
+
   it("finds text in the conversation with Ctrl+F", () => {
     render(
       <ChatPane
