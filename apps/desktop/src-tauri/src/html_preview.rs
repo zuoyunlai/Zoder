@@ -240,7 +240,7 @@ fn handle_client(
 
     let mime = mime_for_path(&file);
     let mut headers = String::from(
-        "X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nPermissions-Policy: camera=(), microphone=(), geolocation=()\r\n",
+        "Access-Control-Allow-Origin: *\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nPermissions-Policy: camera=(), microphone=(), geolocation=()\r\n",
     );
     if mime == "text/html" {
         let origin = &entry.origin;
@@ -338,6 +338,7 @@ mod tests {
         assert!(page.contains("<html><link"));
         assert!(page.contains("Content-Security-Policy:"));
         assert!(page.contains(&format!("connect-src http://{host}:{port}")));
+        assert!(page.contains("Access-Control-Allow-Origin: *"));
 
         let css = get(port, &host, "/style.css");
         assert!(css.starts_with("HTTP/1.1 200 OK"));
