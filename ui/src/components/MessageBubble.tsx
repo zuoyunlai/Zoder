@@ -5,7 +5,7 @@ import {
   useState,
 } from "react";
 import { Check, Copy, FileText, GitBranch, Quote, RotateCcw } from "lucide-react";
-import type { TranscriptItem } from "../acp/transcript";
+import { transcriptText, type TranscriptItem } from "../acp/transcript";
 import { splitStableMarkdown } from "../acp/markdownSplit";
 import { useT } from "../i18n";
 import { MarkdownMessage } from "./MarkdownMessage";
@@ -61,8 +61,9 @@ function MessageBubbleComponent({
   onBranch?: (itemId: string) => void;
 }) {
   const t = useT();
+  const text = transcriptText(item);
   const deferredText = useDeferredValue(
-    item.kind === "assistant" ? item.text : "",
+    item.kind === "assistant" ? text : "",
   );
   const split = useMemo(
     () => splitStableMarkdown(deferredText),
@@ -75,7 +76,7 @@ function MessageBubbleComponent({
         data-item-id={item.id}
         className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
       >
-        {item.text}
+        {text}
       </div>
     );
   }
@@ -87,7 +88,7 @@ function MessageBubbleComponent({
           data-item-id={item.id}
           className="whitespace-pre-wrap text-xs italic text-muted-foreground"
         >
-          {item.text}
+          {text}
         </div>
       );
     }
@@ -96,7 +97,7 @@ function MessageBubbleComponent({
         <summary className="cursor-pointer select-none italic">
           {t("思考过程")}
         </summary>
-        <div className="mt-1 whitespace-pre-wrap italic">{item.text}</div>
+        <div className="mt-1 whitespace-pre-wrap italic">{text}</div>
       </details>
     );
   }
@@ -133,14 +134,14 @@ function MessageBubbleComponent({
             )}
           </div>
         ) : null}
-        {item.text ? (
+        {text ? (
           <div className="min-w-0 break-words whitespace-pre-wrap rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground">
-            {item.text}
+            {text}
           </div>
         ) : null}
-        {item.text ? (
+        {text ? (
           <span className="flex items-center gap-1">
-            <CopyButton text={item.text} dark />
+            <CopyButton text={text} dark />
             {onBranch ? (
               <button
                 type="button"
@@ -158,7 +159,7 @@ function MessageBubbleComponent({
                 type="button"
                 aria-label={t("引用消息")}
                 title={t("引用消息")}
-                onClick={() => onQuote(item.text)}
+                onClick={() => onQuote(text)}
                 className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-primary-foreground/70 opacity-0 transition-opacity hover:text-primary-foreground focus-visible:opacity-100 group-hover:opacity-100"
               >
                 <Quote className="h-3 w-3" />
@@ -181,7 +182,7 @@ function MessageBubbleComponent({
         <MarkdownMessage text={split.tail} />
       </div>
       <div className="flex items-center gap-1">
-        <CopyButton text={item.text} />
+        <CopyButton text={text} />
         {onBranch ? (
           <button
             type="button"
@@ -199,7 +200,7 @@ function MessageBubbleComponent({
             type="button"
             aria-label={t("引用消息")}
             title={t("引用消息")}
-            onClick={() => onQuote(item.text)}
+            onClick={() => onQuote(text)}
             className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
           >
             <Quote className="h-3 w-3" />

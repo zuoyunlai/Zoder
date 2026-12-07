@@ -3,7 +3,7 @@ import { ArrowDown, ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { translate, useT } from "../i18n";
 import type { SlashCommand } from "../slashCommands";
 import type { PromptAttachment } from "../attachments";
-import type { TranscriptItem } from "../acp/transcript";
+import { transcriptText, type TranscriptItem } from "../acp/transcript";
 import { turnDiffs } from "../acp/turnDiff";
 import { Composer } from "./Composer";
 import type {
@@ -109,7 +109,7 @@ export function ChatPane({
       const text =
         item.kind === "tool"
           ? [item.title, item.output ?? "", ...(item.diffs ?? []).map((diff) => diff.path)].join("\n")
-          : item.text;
+          : transcriptText(item);
       const haystack = text.toLowerCase();
       let from = 0;
       while (from <= haystack.length) {

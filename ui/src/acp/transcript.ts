@@ -36,14 +36,16 @@ export type TranscriptItem =
   | {
       kind: "assistant";
       id: string;
-      text: string;
+      chunks?: string[];
+      text?: string;
       messageId?: string;
       created?: number;
     }
   | {
       kind: "thought";
       id: string;
-      text: string;
+      chunks?: string[];
+      text?: string;
       messageId?: string;
       created?: number;
     }
@@ -60,6 +62,20 @@ export type TranscriptItem =
       extensionName?: string;
     }
   | { kind: "error"; id: string; text: string };
+
+export function transcriptText(item: TranscriptItem): string {
+  switch (item.kind) {
+    case "assistant":
+    case "thought":
+      return item.chunks && item.chunks.length > 0
+        ? item.chunks.join("")
+        : item.text ?? "";
+    case "tool":
+      return item.output ?? "";
+    default:
+      return item.text;
+  }
+}
 
 let counter = 0;
 
@@ -225,7 +241,10 @@ function appendText(
       const next = items.slice();
       next[index] = {
         ...item,
-        text: item.text + text,
+        chunks: [
+          ...(item.chunks ?? (item.text ? [item.text] : [])),
+          text,
+        ],
         messageId: item.messageId ?? meta.messageId,
         created: item.created ?? meta.created,
       };
@@ -234,7 +253,13 @@ function appendText(
   }
   return [
     ...items,
-    { kind, id: nextId(), text, messageId: meta.messageId, created: meta.created },
+    {
+      kind,
+      id: nextId(),
+      chunks: [text],
+      messageId: meta.messageId,
+      created: meta.created,
+    },
   ];
 }
 
@@ -245,7 +270,7 @@ export function interruptedMarker(
     const item = items[index];
     switch (item.kind) {
       case "assistant":
-        return item.text.trim() ? null : interruptedError();
+        return transcriptText(item).trim() ? null : interruptedError();
       case "error":
         return null;
       case "user":

@@ -253,7 +253,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 ### 需要结构性代码改动
 
-- **转录分块增量存储（P1-10 剩余）**：`appendText` 仍整串拼接、每次复制 items 数组；已用 `useDeferredValue` 与 memo 缓解渲染压力，但数据模型未改为 chunks。
+- **转录分块增量存储（已完成）**：assistant/thought 以 `chunks: string[]` 累积流式增量，渲染时由 `transcriptText` 一次性 join，不再逐 chunk 拼接整串；items 数组仍按 React 不可变更新复制。
 - **WebSocket 心跳已完成**：代理每 30 秒向客户端发送 ping，90 秒无双向流量关闭隧道；TCP keepalive 与半关闭清理保留。
 - **Provider 密钥注入面（P1-2 剩余）**：所有已配置 provider 的 Key 仍在启动时一次性注入 sidecar；工具子进程已有 `ZODER_SECRET_ENV_NAMES` 清洗，但 sidecar 进程本身能看到全部 Key。
 - **插件 `installPath` 已收紧**：路径 canonicalize 后必须位于用户 home 下，相对路径与指向 home 外的符号链接均被忽略。

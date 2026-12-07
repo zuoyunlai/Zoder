@@ -6,6 +6,7 @@ import type {
   SessionUpdate,
 } from "@agentclientprotocol/sdk";
 import type { AcpConnection } from "../acp/connection";
+import { transcriptText } from "../acp/transcript";
 import { branchParentId, createAppStore, nextBranchName } from "./store";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -331,8 +332,8 @@ describe("app store sessions", () => {
     });
     expect(store.getState().items[1]).toMatchObject({
       kind: "assistant",
-      text: "历史回答",
     });
+    expect(transcriptText(store.getState().items[1])).toBe("历史回答");
 
     await store.getState().openSession("s2");
     expect(store.getState().items).toHaveLength(2);
@@ -742,10 +743,11 @@ describe("app store sessions", () => {
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: "当前会话" },
     });
-    expect(store.getState().items.at(-1)).toMatchObject({
+    const lastItem = store.getState().items.at(-1);
+    expect(lastItem).toMatchObject({
       kind: "assistant",
-      text: "当前会话",
     });
+    expect(transcriptText(lastItem!)).toBe("当前会话");
   });
 
   it("keeps permission requests from sessions that are not visible", async () => {

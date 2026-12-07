@@ -5,6 +5,7 @@ import type {
   SessionUpdate,
 } from "@agentclientprotocol/sdk";
 import type { AcpConnection } from "../acp/connection";
+import { transcriptText } from "../acp/transcript";
 import { createAppStore } from "./store";
 
 class StreamingConnection implements AcpConnection {
@@ -94,7 +95,8 @@ describe("streaming chat", () => {
 
     const items = store.getState().items;
     expect(items[0]).toMatchObject({ kind: "user", text: "问题" });
-    expect(items[1]).toMatchObject({ kind: "assistant", text: "你好" });
+    expect(items[1]).toMatchObject({ kind: "assistant" });
+    expect(transcriptText(items[1])).toBe("你好");
     expect(
       items.find((item) => item.kind === "tool"),
     ).toMatchObject({
