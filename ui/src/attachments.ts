@@ -90,6 +90,13 @@ export function isTextFileName(name: string): boolean {
   return TEXT_EXTENSION.test(name) || TEXT_FILENAMES.test(base);
 }
 
+export function attachmentLine(name: string): number | null {
+  const match = name.match(/:(\d+)(?:-\d+)?$/);
+  if (!match) return null;
+  const line = Number(match[1]);
+  return Number.isInteger(line) && line > 0 ? line : null;
+}
+
 export function estimateAttachmentTokens(attachment: PromptAttachment): number {
   return attachment.kind === "text"
     ? Math.ceil((attachment.text?.length ?? 0) / 4)

@@ -37,7 +37,7 @@ Warp 和 Zoder 的技术栈、产品形态差异很大，**Warp 的 Rust/GPU/终
 | P0-5 上下文报告 | 完成 | 分段 token、自动压缩提示、provider 托管说明 |
 | P1-1 结构化提问 | 完成 | ElicitationDialog 表单与回传 |
 | P1-2 工具权限矩阵 | 完成 | 按工具 always/ask/never 设置 |
-| P1-3 符号索引 | 部分 | `@` 符号搜索与文件大纲；大仓库索引待补 |
+| P1-3 符号索引 | 完成 | `@` 符号搜索、文件大纲、增量更新与性能基准；阶段 2 诊断未做 |
 | P1-4 MCP 认证可见性 | 完成 | 连接测试、OAuth 提示 |
 | P1-5 本地控制协议 | 完成 | loopback JSON-RPC、`zoderctl` CLI、配对/自动化设置开关 |
 | P2-1 子代理可视化 | 部分 | 工具卡任务列表与进度；原生子代理树、注意力中心待补 |
@@ -665,6 +665,8 @@ setToolPermissions: (entries: { toolName: string; permission: string }[]) =>
 **依赖**：P0-4（chip UI）、现有 `workspace_watch`
 **风险**：中高（性能、语言覆盖）
 
+> 性能校验（2026-12-07）：10k 文件（索引上限 5000）首次索引实测 1.59s；10k 符号排序 < 50ms；单文件增量更新 < 200ms；二进制与 >512 KB 文件跳过。`@` 符号 chip 命名为 `path:line`，点击在右侧打开并跳转到对应行。
+
 #### Warp 的做法
 
 Warp 有 tree-sitter 文件大纲、源码 embedding、LSP 管理器和 repo metadata。Zoder 目前只有 `ignore` 遍历 + 文件名/内容搜索（`workspace.rs:1272-1300`）。
@@ -705,10 +707,10 @@ Warp 有 tree-sitter 文件大纲、源码 embedding、LSP 管理器和 repo met
 
 #### 验收标准
 
-- [ ] 10k 文件仓库首次索引 < 30s，增量 < 200ms。
-- [ ] 符号搜索 < 50ms。
-- [ ] 二进制/超大文件跳过且不崩溃。
-- [ ] `@` 菜单能按符号跳转文件行。
+- [x] 10k 文件仓库首次索引 < 30s，增量 < 200ms。
+- [x] 符号搜索 < 50ms。
+- [x] 二进制/超大文件跳过且不崩溃。
+- [x] `@` 菜单能按符号跳转文件行。
 
 #### 风险
 

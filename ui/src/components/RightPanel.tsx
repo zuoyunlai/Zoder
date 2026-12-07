@@ -20,6 +20,7 @@ export interface RightPanelProps {  workspace: string;
   fileContent: string | null;
   fileImage?: string | null;
   fileError: string | null;
+  initialLine?: number | null;
   onOpenFile: (path: string) => void;
   onCloseFile: () => void;
   onClosePanel: () => void;
@@ -45,6 +46,7 @@ export function RightPanel({
   fileContent,
   fileImage,
   fileError,
+  initialLine,
   onOpenFile,
   onCloseFile,
   onClosePanel,
@@ -407,7 +409,10 @@ export function RightPanel({
               image={fileImage}
               workspace={workspace}
               initialLine={
-                pendingLine?.path === selectedFile ? pendingLine.line : undefined
+                initialLine ??
+                (pendingLine?.path === selectedFile
+                  ? pendingLine.line
+                  : undefined)
               }
               onClose={() => {
                 setPendingLine(null);

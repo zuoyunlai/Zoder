@@ -82,6 +82,7 @@ import {
   workspaceName,
 } from "./workspace";
 import {
+  attachmentLine,
   isTextFileName,
   textAttachment,
   type PromptAttachment,
@@ -333,6 +334,7 @@ export default function App() {
     loadWidth(RIGHT_WIDTH_KEY, 288, 220, 4096),
   );
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [fileLine, setFileLine] = useState<number | null>(null);
   const [gitBranch, setGitBranch] = useState<string | null>(null);
   const [extensionEntries, setExtensionEntries] = useState<ExtensionEntry[]>(
     [],
@@ -558,7 +560,10 @@ export default function App() {
       });
       const limited = truncateMentionText(content);
       return textAttachment({
-        name: entry.path,
+        name:
+          entry.kind === "symbol" && entry.line
+            ? `${entry.path}:${entry.line}`
+            : entry.path,
         path: entry.path,
         text: limited.truncated
           ? `${limited.text}\n\n[内容已截断]`
@@ -576,6 +581,7 @@ export default function App() {
     ) {
       return;
     }
+    setFileLine(attachmentLine(attachment.name));
     setSelectedFile(attachment.path);
     setRightOpen(true);
   }, []);
@@ -1293,7 +1299,11 @@ export default function App() {
       fileContent={fileContent}
       fileImage={fileImage}
       fileError={fileError}
-      onOpenFile={setSelectedFile}
+      initialLine={fileLine}
+      onOpenFile={(path) => {
+        setFileLine(null);
+        setSelectedFile(path);
+      }}
       onCloseFile={() => setSelectedFile(null)}
       onClosePanel={() => setRightOpen(false)}
       onSaveFile={platform.workspaceFiles ? saveFile : undefined}
