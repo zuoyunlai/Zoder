@@ -252,6 +252,8 @@ function createState(
   let backendRestartAttempted = false;
   let actionEpoch = 0;
   let reconnectInterrupted = false;
+  const discardedConnections = new WeakSet<AcpConnection>();
+  let initRetryActive = false;
   const activeRunBySession = new Map<string, string>();
   const pendingSteerMessages = new Set<string>();
   const queuedBySession = loadQueued();
@@ -638,6 +640,9 @@ function createState(
           }
         });
         conn.onClosed(() => {
+          if (discardedConnections.has(conn) || initRetryActive) {
+            return;
+          }
           if (connection === conn) {
             connection = null;
             connecting = null;
@@ -700,6 +705,51 @@ function createState(
       });
     }
     return connecting;
+  }
+
+  function discardConnection(conn: AcpConnection) {
+    discardedConnections.add(conn);
+    if (connection === conn) connection = null;
+    connecting = null;
+    closedSignal = null;
+    try {
+      conn.close();
+    } catch {
+      // The socket may already be closed.
+    }
+  }
+
+  const CONNECT_RETRY_DELAYS_MS = [250, 500, 1000, 2000, 3000, 5000];
+
+  async function connectWithRetry(): Promise<AcpConnection> {
+    initRetryActive = true;
+    try {
+      let lastError: unknown = null;
+      for (
+        let attempt = 0;
+        attempt <= CONNECT_RETRY_DELAYS_MS.length;
+        attempt += 1
+      ) {
+        let conn: AcpConnection | null = null;
+        try {
+          conn = await ensureConnection();
+          await conn.initialize();
+          return conn;
+        } catch (error) {
+          lastError = error;
+          if (conn) discardConnection(conn);
+          if (attempt === CONNECT_RETRY_DELAYS_MS.length) break;
+          await new Promise((resolve) =>
+            setTimeout(resolve, CONNECT_RETRY_DELAYS_MS[attempt]),
+          );
+        }
+      }
+      throw lastError instanceof Error
+        ? lastError
+        : new Error("websocket error");
+    } finally {
+      initRetryActive = false;
+    }
   }
 
   async function loadSessions(conn: AcpConnection) {
@@ -835,8 +885,7 @@ function createState(
       cancelReconnect();
       set({ status: "connecting", error: null });
       try {
-        const conn = await ensureConnection();
-        await conn.initialize();
+        const conn = await connectWithRetry();
         await loadSessions(conn);
         let currentId = get().currentId;
         if (!currentId) {

@@ -43,7 +43,15 @@ class FakeConnection implements AcpConnection {
     },
   ];
 
+  initializeCalls = 0;
+  failInitializeCount = 0;
+
   async initialize() {
+    this.initializeCalls += 1;
+    if (this.failInitializeCount > 0) {
+      this.failInitializeCount -= 1;
+      throw new Error("sidecar not ready");
+    }
     return { protocolVersion: 1 };
   }
 
@@ -232,6 +240,24 @@ describe("app store sessions", () => {
 
     expect(store.getState().status).toBe("ready");
     expect(store.getState().sessions).toHaveLength(2);
+  });
+
+  it("retries the initial connection while the sidecar becomes ready", async () => {
+    vi.useFakeTimers();
+    try {
+      const conn = new FakeConnection();
+      conn.failInitializeCount = 2;
+      const store = makeStore(conn);
+
+      const init = store.getState().init();
+      await vi.advanceTimersByTimeAsync(1000);
+      await init;
+
+      expect(conn.initializeCalls).toBe(3);
+      expect(store.getState().status).toBe("ready");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("replays history when opening a session without duplicating it", async () => {
