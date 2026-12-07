@@ -238,11 +238,13 @@ describe("AttentionCenter", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
+    const bell = screen.getByRole("button", { name: /通知/ });
+    fireEvent.click(bell);
     fireEvent.click(screen.getByText("写文件"));
 
     expect(onActivate).toHaveBeenCalledWith("p1");
     expect(screen.queryByText("写文件")).not.toBeInTheDocument();
+    expect(bell).toHaveFocus();
   });
 
   it("marks all items read", () => {

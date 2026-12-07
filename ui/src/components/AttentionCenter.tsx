@@ -298,6 +298,7 @@ export function AttentionCenter({
                           type="button"
                           data-attention-item
                           onClick={() => {
+                            restoreFocus.current = true;
                             onActivate(item.id);
                             setOpen(false);
                           }}
