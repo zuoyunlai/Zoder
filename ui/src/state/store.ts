@@ -91,7 +91,6 @@ export interface AppState {
   openSession(id: string): Promise<void>;
   renameSession(id: string, title: string): Promise<void>;
   forkFromMessage(itemId: string): Promise<void>;
-  branchSiblings(sessionId: string): SessionInfo[];
   moveSession(id: string, workingDir: string): Promise<void>;
   deleteSession(id: string): Promise<void>;
   archiveSession(id: string): Promise<void>;
@@ -1127,12 +1126,12 @@ function createState(
         const source = get().sessions.find(
           (session) => session.sessionId === currentId,
         );
-        const branchCount = get().sessions.filter(
-          (session) =>
-            session.sessionId !== forked.sessionId &&
-            branchParentId(session) === currentId,
-        ).length;
-        const name = `${source?.title ?? "会话"} · 分支 ${branchCount + 1}`;
+        const name = nextBranchName(
+          source?.title ?? "会话",
+          get().sessions,
+          currentId,
+          forked.sessionId,
+        );
         if (conn.renameSession) {
           await conn.renameSession(forked.sessionId, name);
         }
@@ -1142,20 +1141,6 @@ function createState(
       } catch (error) {
         set({ error: errorMessage(error) });
       }
-    },
-
-    branchSiblings(sessionId) {
-      const sessions = get().sessions;
-      const self = sessions.find(
-        (session) => session.sessionId === sessionId,
-      );
-      const parent = self ? branchParentId(self) : undefined;
-      if (!parent) return [];
-      return sessions.filter(
-        (session) =>
-          session.sessionId !== sessionId &&
-          branchParentId(session) === parent,
-      );
     },
 
     async moveSession(id, workingDir) {
@@ -1982,6 +1967,30 @@ function createState(
 export function branchParentId(session: SessionInfo): string | undefined {
   const parent = session._meta?.parentSessionId;
   return typeof parent === "string" && parent ? parent : undefined;
+}
+
+export function nextBranchName(
+  sourceTitle: string,
+  sessions: SessionInfo[],
+  sourceId: string,
+  forkedId: string,
+): string {
+  const prefix = `${sourceTitle} · 分支 `;
+  const used = new Set(
+    sessions
+      .filter(
+        (session) =>
+          session.sessionId !== forkedId &&
+          branchParentId(session) === sourceId,
+      )
+      .map((session) => session.title ?? "")
+      .filter((title) => title.startsWith(prefix))
+      .map((title) => Number(title.slice(prefix.length)))
+      .filter((number) => Number.isInteger(number) && number > 0),
+  );
+  let branchNumber = 1;
+  while (used.has(branchNumber)) branchNumber += 1;
+  return `${prefix}${branchNumber}`;
 }
 
 export function createAppStore(

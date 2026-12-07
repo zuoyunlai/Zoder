@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   PromptResponse,
+  SessionInfo,
   SessionNotification,
   SessionUpdate,
 } from "@agentclientprotocol/sdk";
 import type { AcpConnection } from "../acp/connection";
-import { branchParentId, createAppStore } from "./store";
+import { branchParentId, createAppStore, nextBranchName } from "./store";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -1334,7 +1335,7 @@ describe("app store session branches", () => {
     expect(connection.forked).toHaveLength(0);
   });
 
-  it("reads branch parents and siblings from session meta", async () => {
+  it("reads branch parents from session meta", async () => {
     const connection = new FakeConnection();
     connection.sessionList = [
       { sessionId: "s1", cwd: "C:\\", title: "One" },
@@ -1345,24 +1346,30 @@ describe("app store session branches", () => {
         title: "Two · 分支 1",
         _meta: { parentSessionId: "s2" },
       },
-      {
-        sessionId: "s10",
-        cwd: "C:\\",
-        title: "Two · 分支 2",
-        _meta: { parentSessionId: "s2" },
-      },
     ];
     const store = makeStore(connection);
     await store.getState().init();
 
     expect(branchParentId(store.getState().sessions[2])).toBe("s2");
-    expect(
-      store
-        .getState()
-        .branchSiblings("s9")
-        .map((session) => session.sessionId),
-    ).toEqual(["s10"]);
     expect(branchParentId(store.getState().sessions[1])).toBeUndefined();
+  });
+
+  it("picks the first free branch number", () => {
+    const sessions = [
+      { sessionId: "s2", title: "Two" },
+      {
+        sessionId: "s8",
+        title: "Two · 分支 1",
+        _meta: { parentSessionId: "s2" },
+      },
+      {
+        sessionId: "s10",
+        title: "Two · 分支 3",
+        _meta: { parentSessionId: "s2" },
+      },
+    ] as unknown as SessionInfo[];
+
+    expect(nextBranchName("Two", sessions, "s2", "s9")).toBe("Two · 分支 2");
   });
 });
 

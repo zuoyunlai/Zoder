@@ -1260,7 +1260,10 @@ export default function App() {
                 }
                 onCancel={() => void cancel()}
                 onBranch={
-                  status === "streaming" ? undefined : handleBranch
+                  status === "streaming" ||
+                  (currentId !== null && running.includes(currentId))
+                    ? undefined
+                    : handleBranch
                 }
                 onRegenerate={regenerateLast}
                 onSwitchToApprove={
