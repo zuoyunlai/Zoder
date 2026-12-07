@@ -803,11 +803,13 @@ Warp 的 `local_control` 是一套本地 JSON-RPC：action catalog、窗口/标�
 
 > 实现状态（2026-12-07，阶段 1）：已解析 `tool_call_update._meta.toolNotification` 中的 `tasks_update` 与 `tasks_complete`，工具卡显示子代理任务列表、进度条、耗时、当前输出、错误、成功率与完成状态；完成事件会与既有任务列表合并，失败任务标红。未做原生子代理树，也未接入注意力中心（需 goose patch 发出独立事件）。前端单测 627、e2e 22 通过。
 
+> 实现状态（阶段 2）：`line_output` 会追加到对应任务输出（保留最近 4 KB）；工具卡任务列表改为缩进树，长输出可展开查看；`tasks_complete` 的失败/完成会进入注意力中心，使用确定性 id 去重，后台会话同样生效。原生 session 级子代理树仍需 goose patch，未做。前端单测 700、构建通过；e2e 因端口被另一会话占用未运行。
+
 **建议**：
 
-- 先做“工具卡增强”：解析 subagent 工具输出中的 `tasks_update` / `tasks_complete`，渲染任务列表。
+- [x] 先做“工具卡增强”：解析 subagent 工具输出中的 `tasks_update` / `tasks_complete` / `line_output`，渲染任务树。
 - 若需要原生树，新增 goose patch 发出 `_goose/unstable/session/update` 的 `subagent_task` 事件；UI 增加 `SubagentPanel`。
-- 与 P0-1 打通：子代理失败/完成进入注意力中心。
+- [x] 与 P0-1 打通：子代理失败/完成进入注意力中心。
 - 预计 10-15 人日（含 patch），风险中高。
 
 ### P2-2 本地 dev server 预览代理

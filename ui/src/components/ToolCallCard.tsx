@@ -224,41 +224,60 @@ function ToolCallCardComponent({
               style={{ width: `${subagentPercent}%` }}
             />
           </span>
-          <ul className="mt-2 space-y-1">
-            {visibleSubagent.tasks.map((task) => (
-              <li
-                key={task.id || task.name}
-                className="flex items-start gap-2"
-              >
-                <span
-                  className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
-                    TASK_DOT[task.status]
-                  }`}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2">
-                    <span className="truncate">{task.name}</span>
-                    {task.durationSecs !== undefined ? (
-                      <span className="shrink-0 text-[11px] text-muted-foreground">
-                        {task.durationSecs.toFixed(1)}s
+          <ul
+            aria-label={t("子代理任务")}
+            className="mt-2 space-y-1 border-l border-border pl-2"
+          >
+            {visibleSubagent.tasks.map((task) => {
+              const longOutput = task.output
+                ? task.output.includes("\n") || task.output.length > 160
+                : false;
+              return (
+                <li
+                  key={task.id || task.name}
+                  className="flex items-start gap-2"
+                >
+                  <span
+                    className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
+                      TASK_DOT[task.status]
+                    }`}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-2">
+                      <span className="truncate">{task.name}</span>
+                      {task.durationSecs !== undefined ? (
+                        <span className="shrink-0 text-[11px] text-muted-foreground">
+                          {task.durationSecs.toFixed(1)}s
+                        </span>
+                      ) : null}
+                    </span>
+                    {task.error ? (
+                      <span className="block text-[11px] text-destructive">
+                        {task.error}
                       </span>
+                    ) : task.output ? (
+                      longOutput ? (
+                        <details className="mt-0.5">
+                          <summary className="cursor-pointer text-[11px] text-muted-foreground">
+                            {t("查看输出")}
+                          </summary>
+                          <pre className="mt-1 max-h-32 overflow-auto rounded bg-muted/50 p-1.5 font-mono text-[11px] whitespace-pre-wrap">
+                            {task.output}
+                          </pre>
+                        </details>
+                      ) : (
+                        <span className="block truncate text-[11px] text-muted-foreground">
+                          {task.output}
+                        </span>
+                      )
                     ) : null}
                   </span>
-                  {task.error ? (
-                    <span className="block text-[11px] text-destructive">
-                      {task.error}
-                    </span>
-                  ) : task.output ? (
-                    <span className="block truncate text-[11px] text-muted-foreground">
-                      {task.output}
-                    </span>
-                  ) : null}
-                </span>
-                <span className="shrink-0 text-[11px] text-muted-foreground">
-                  {t(TASK_LABEL[task.status])}
-                </span>
-              </li>
-            ))}
+                  <span className="shrink-0 text-[11px] text-muted-foreground">
+                    {t(TASK_LABEL[task.status])}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </div>
       ) : null}

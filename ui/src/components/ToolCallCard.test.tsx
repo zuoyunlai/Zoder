@@ -99,6 +99,33 @@ describe("ToolCallCard", () => {
     expect(screen.getByText("drafting")).toBeInTheDocument();
   });
 
+  it("shows expandable output for a subagent task", () => {
+    render(
+      <ToolCallCard
+        title="subagent · tasks"
+        status="in_progress"
+        subagent={{
+          state: "running",
+          total: 1,
+          running: 1,
+          completed: 0,
+          failed: 0,
+          tasks: [
+            {
+              id: "a",
+              name: "scan",
+              status: "running",
+              output: "first line\nsecond line",
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.getByText("查看输出")).toBeInTheDocument();
+    expect(screen.getByText(/first line/)).toBeInTheDocument();
+  });
+
   it("shows a structured outcome label", () => {    render(
       <ToolCallCard
         title="shell · git push"

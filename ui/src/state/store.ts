@@ -21,6 +21,7 @@ import { connectAcp } from "../acp/connection";
 import {
   applyUpdate,
   interruptedMarker,
+  subagentEvent,
   type TranscriptItem,
 } from "../acp/transcript";
 import {
@@ -38,6 +39,7 @@ import {
   removeAttentionItem,
   removeReadAttentionItems,
   saveAttentionItems,
+  subagentAttentionItem,
   type AttentionItem,
 } from "./attention";
 import { getDefaultMode } from "../preferences";
@@ -740,6 +742,22 @@ function createState(
             return;
           }
           lastActivityBySession.set(notification.sessionId, Date.now());
+          if (
+            notification.update.sessionUpdate === "tool_call" ||
+            notification.update.sessionUpdate === "tool_call_update"
+          ) {
+            const event = subagentEvent(notification.update);
+            if (event?.kind === "progress") {
+              const item = subagentAttentionItem(
+                notification.sessionId,
+                notification.update.toolCallId,
+                event.progress,
+                sessionLabel(notification.sessionId),
+                Date.now(),
+              );
+              if (item) addAttention(item);
+            }
+          }
           if (notification.update.sessionUpdate === "session_info_update") {
             const goose = (
               notification.update._meta as
