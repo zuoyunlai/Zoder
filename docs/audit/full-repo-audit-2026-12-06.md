@@ -333,3 +333,9 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **按需密钥 broker**：桌面端启动 `SecretBroker`（仅监听 `127.0.0.1`，随机 token 鉴权），sidecar 启动环境不再包含各 provider 的 Key，只带 broker 地址与 token；goose 配置补丁 `0051` 在 `get_secret`/`get_secret_uncached` 中回源 broker，成功后本地缓存。工具/MCP 子进程的环境清洗名单同时覆盖 broker token。
 - **转录模型**：`TranscriptItem` 的 assistant/thought 从 `chunks: string[]` 改为累积 `text` 字符串，流式每帧只做一次拼接，不再复制历史 chunk 数组；`transcriptText` 直接返回 `text`，稳定前缀增量解析保持不变。
 - **验证**：Rust 200 项通过；51 个补丁重放构建的 sidecar 在移除 Key 注入后仍能完成对话（tokens 持续增长）；`transcript.test.ts` 17 项通过。
+
+## 26. CI 卫生与密钥 broker 加固（2026-12-07）
+
+- **格式与 lint**：修复 `log_viewer`、`secret_broker`、`pairing`、`redaction_settings`、`symbol_index` 的 rustfmt 漂移，以及 `pairing` 的两处 clippy（`while_let_loop`、未使用函数）和 `engine_settings` 的 `collapsible_match`；`cargo fmt --check` 与 `cargo clippy --all-targets -D warnings` 通过（提交 `adebfda`）。
+- **broker 请求重组**：接受的套接字可能继承监听器的非阻塞模式，请求分包时第二次 `read` 会立即 `WouldBlock` 而丢失 `Authorization`，表现为随机 401。现在强制阻塞读取并重组到 `\r\n\r\n`（上限 8KB），只解析头部、忽略请求体，并以常量时间比较 bearer token（提交 `445c2d9`）。
+- **验证**：Rust 221 项通过（2 ignored）；UI 113 文件 / 789 项通过；`check-engine-settings`、`check-specs`、`check-versions`、`check-redaction-parity` 及其单测全部通过。
