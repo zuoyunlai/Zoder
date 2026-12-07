@@ -26,4 +26,26 @@ describe("native updater check", () => {
     expect(release.version).toBe("0.2.0");
     expect(release.notes).toBe("notes");
   });
+
+  it("falls back to the GitHub release feed when the updater fails", async () => {
+    mocks.invoke.mockRejectedValueOnce(new Error("no update endpoint"));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          tag_name: "v0.3.0",
+          html_url: "https://github.com/zuoyunlai/Zoder/releases/tag/v0.3.0",
+          body: "fallback",
+        }),
+      })),
+    );
+
+    const release = await fetchLatestRelease();
+
+    expect(release.version).toBe("0.3.0");
+    expect(release.notes).toBe("fallback");
+    vi.unstubAllGlobals();
+  });
 });

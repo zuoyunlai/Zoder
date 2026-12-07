@@ -46,18 +46,23 @@ export async function fetchLatestRelease(
   fetcher: typeof fetch = fetch,
 ): Promise<ReleaseInfo> {
   if (isTauri()) {
-    const update = await invoke<{
-      version: string;
-      currentVersion: string;
-      body: string;
-    } | null>("check_update");
-    return {
-      version: normalizeVersion(update?.version ?? (await getVersion())),
-      url: RELEASE_FALLBACK,
-      name: "",
-      notes: update?.body ?? "",
-      publishedAt: "",
-    };
+    try {
+      const update = await invoke<{
+        version: string;
+        currentVersion: string;
+        body: string;
+      } | null>("check_update");
+      const version = update?.version ?? (await getVersion().catch(() => "0.0.0"));
+      return {
+        version: normalizeVersion(version),
+        url: RELEASE_FALLBACK,
+        name: "",
+        notes: update?.body ?? "",
+        publishedAt: "",
+      };
+    } catch {
+      // Fall back to the public release feed when the updater is unavailable.
+    }
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
