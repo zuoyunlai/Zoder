@@ -131,6 +131,34 @@ pub fn read_engine_settings(state: State<'_, GooseState>) -> Result<EngineSettin
     })
 }
 
+fn validate_setting_value(key: &str, value: &str) -> Result<(), String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let invalid = || format!("设置值无效：{key}={trimmed}");
+    match key {
+        "GOOSE_AUTO_EFFORT_ENABLED" | "GOOSE_TOOL_PAIR_SUMMARIZATION" => {
+            if !matches!(trimmed, "true" | "false" | "1" | "0") {
+                return Err(invalid());
+            }
+        }
+        "GOOSE_AUTO_COMPACT_THRESHOLD" => {
+            let parsed: f64 = trimmed.parse().map_err(|_| invalid())?;
+            if !(parsed > 0.0 && parsed <= 1.0) {
+                return Err(invalid());
+            }
+        }
+        _ => {
+            let parsed: u64 = trimmed.parse().map_err(|_| invalid())?;
+            if key == "GOOSE_MAX_TURNS" && parsed == 0 {
+                return Err(invalid());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn update_setting_content(content: &str, key: &str, value: &str) -> String {
     let newline = if content.contains("\r\n") {
         "\r\n"
@@ -163,6 +191,7 @@ pub fn save_engine_setting(
     if !SETTING_KEYS.contains(&key.as_str()) {
         return Err("不支持的设置项".to_string());
     }
+    validate_setting_value(&key, &value)?;
     let path = config_path(&state);
     let content =
         std::fs::read_to_string(&path).map_err(|error| format!("无法读取配置：{error}"))?;
@@ -235,6 +264,31 @@ pub fn set_typesafe_key(key: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validates_setting_values() {
+        for (key, value) in [
+            ("GOOSE_MAX_TURNS", "1"),
+            ("GOOSE_MAX_TURNS", ""),
+            ("GOOSE_AUTO_COMPACT_THRESHOLD", "0.8"),
+            ("GOOSE_AUTO_EFFORT_ENABLED", "true"),
+            ("GOOSE_TOOL_PAIR_SUMMARIZATION", "0"),
+            ("GOOSE_CONTEXT_LIMIT", "128000"),
+        ] {
+            assert!(validate_setting_value(key, value).is_ok(), "{key}={value}");
+        }
+        for (key, value) in [
+            ("GOOSE_MAX_TURNS", "0"),
+            ("GOOSE_AUTO_COMPACT_THRESHOLD", "0"),
+            ("GOOSE_AUTO_COMPACT_THRESHOLD", "1.5"),
+            ("GOOSE_AUTO_COMPACT_THRESHOLD", "fast"),
+            ("GOOSE_AUTO_EFFORT_ENABLED", "yes"),
+            ("GOOSE_CONTEXT_LIMIT", "-1"),
+            ("GOOSE_TOOL_CALL_CUTOFF", "1.5"),
+        ] {
+            assert!(validate_setting_value(key, value).is_err(), "{key}={value}");
+        }
+    }
 
     #[test]
     fn updates_only_top_level_keys_and_preserves_crlf() {
