@@ -619,6 +619,33 @@ describe("Composer", () => {
     expect(onOpenAttachment).toHaveBeenCalledWith(attachment);
   });
 
+  it("shows an estimated token count on text attachment chips", async () => {
+    const attachment: PromptAttachment = {
+      id: "att-1",
+      name: "src/Big.ts",
+      mimeType: "text/plain",
+      kind: "text",
+      size: 40000,
+      text: "a".repeat(40000),
+    };
+    render(
+      <MentionHarness
+        searchMentions={async () => [
+          { name: "Big.ts", path: "src/Big.ts", isDir: false },
+        ]}
+        attachMention={async () => attachment}
+      />,
+    );
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@big" } });
+    fireEvent.mouseDown(await screen.findByText("Big.ts"));
+
+    await waitFor(() =>
+      expect(screen.getByText(/10,000 tokens/)).toBeInTheDocument(),
+    );
+  });
+
   it("cycles through sent messages with ArrowUp and ArrowDown", () => {
     render(<HistoryHarness />);
     const composer = screen.getByPlaceholderText(/发送消息/);

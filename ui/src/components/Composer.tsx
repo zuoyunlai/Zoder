@@ -25,6 +25,8 @@ import {
 import { useT, useLanguage } from "../i18n";
 import { useSpellCheckEnabled } from "../preferences";
 import {
+  ATTACHMENT_TOKEN_WARN,
+  estimateAttachmentTokens,
   fileToAttachment,
   type PromptAttachment,
 } from "../attachments";
@@ -611,7 +613,9 @@ export function Composer({
 
           {attachments.length > 0 || attachmentError ? (
             <div className="flex flex-wrap items-center gap-1.5 px-3 pt-3">
-              {attachments.map((attachment) => (
+              {attachments.map((attachment) => {
+                const tokens = estimateAttachmentTokens(attachment);
+                return (
                 <span
                   key={attachment.id}
                   className="flex items-center gap-1 rounded-md border border-border bg-muted px-2 py-1 text-xs"
@@ -640,6 +644,19 @@ export function Composer({
                       {attachment.name}
                     </span>
                   )}
+                  {tokens > 0 ? (
+                    <span
+                      className={
+                        tokens >= ATTACHMENT_TOKEN_WARN
+                          ? "shrink-0 text-amber-600 dark:text-amber-400"
+                          : "shrink-0 text-muted-foreground"
+                      }
+                    >
+                      {t("约 {count} tokens", {
+                        count: tokens.toLocaleString(),
+                      })}
+                    </span>
+                  ) : null}
                   <button
                     type="button"
                     aria-label={t("移除附件 {name}", {
@@ -651,7 +668,8 @@ export function Composer({
                     <X className="h-3 w-3" />
                   </button>
                 </span>
-              ))}
+                );
+              })}
               {attachmentError ? (
                 <span role="alert" className="text-xs text-destructive">
                   {t(attachmentError)}
