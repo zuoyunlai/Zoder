@@ -318,7 +318,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
           elicitation: { form: {} },
           _meta: { goose: { customNotifications: true } },
         },
-        clientInfo: { name: "Zoder", version: "0.1.0" },
+        clientInfo: { name: "Zoder", version: "0.1.1" },
       }),
     listSessions: (cwd) => conn.listSessions({ cwd }),
     listAllSessions: () => conn.listSessions({}),
