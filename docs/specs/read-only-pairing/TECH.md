@@ -1,0 +1,37 @@
+# Read-only pairing — Tech
+
+- 关联 `PRODUCT.md`：`docs/specs/read-only-pairing/PRODUCT.md`
+
+## 现状代码
+
+- `apps/desktop/src-tauri/src/pairing.rs`：局域网 HTTP/WS 网关，`TokenStore` 保存客户端 token，`proxy_websocket` 原始字节转发客户端与 goose ACP。
+- `ui/src/bootstrap.ts`：从 URL hash 交换配对 token，返回 `acpUrl/token/cwd`。
+- `ui/src/state/store.ts`：所有写操作入口；`ui/src/components/ChatPane.tsx` 渲染输入区。
+
+## 方案要点
+
+- `Gateway.read_only` 决定 `/pair` 签发 token 的权限；`ClientInfo.read_only` 随 token 保存。
+- `start_pairing(read_only)` 生成带 `readonly=1` 的链接；普通配对默认可写。
+- 只读连接启用帧级过滤：解析客户端掩码帧，按文本消息累积到 FIN，解析 JSON-RPC `method`，仅放行 `readonly_allowlist()` 中的读方法；写方法返回 `-32000`，不转发上游。
+- 服务端帧按帧读取并在写锁下转发，避免与错误帧交错。
+- 浏览器端 `Bootstrap.readOnly` 进入 store；`ChatPane` 显示提示并隐藏 Composer，store 对写操作返回错误。
+
+## 风险
+
+- 客户端帧可能分片或使用控制帧；解析器需要保持帧边界与掩码正确性。
+- 遗漏某个新的只读自定义方法会被默认拒绝，需要随协议更新白名单。
+- 只读客户端对服务器请求的响应会被拒绝；当前只读端不应触发审批/elicitation。
+- 仅绑定回环上游；仍假设配对 token 不泄露。
+
+## 测试
+
+- Rust：链接标记、方法白名单、消息 method 提取、掩码帧解析。
+- 前端：bootstrap 读取 `readonly`、store 拒绝写操作、ChatPane 只读降级、配对设置生成只读链接。
+- e2e：现有配对/注意力路径回归。
+- 人工：两台设备验证只读端看不到输入框、写请求被拒绝。
+
+## 回滚
+
+- 使用普通“开始局域网配对”即可恢复可写共享。
+- 停止配对会关闭所有连接并清空 token。
+- 若过滤逻辑出现问题，可暂时只使用普通配对；只读入口不影响现有功能。

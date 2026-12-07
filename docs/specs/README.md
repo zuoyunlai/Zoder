@@ -26,5 +26,12 @@
 | `context-chips/` | `@` 引用、附件与选区 chip（P0-4） |
 | `session-elicitation/` | ACP 结构化表单（P1-1） |
 | `workspace-symbols/` | 工作区符号索引（P1-3 阶段 1） |
+| `read-only-pairing/` | 局域网只读共享（P2-5） |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
+
+## 模板与校验
+
+- `_template/PRODUCT.md` 与 `_template/TECH.md` 可直接复制；章节使用中文标题，校验器同时接受对应的英文标题。
+- 校验：`node scripts/check-specs.mjs`、`node --test scripts/check-specs.test.mjs`。
+- 两项已接入 `scripts/presubmit.ps1` 与根 `package.json` 的 `check:specs` / `test:specs`。

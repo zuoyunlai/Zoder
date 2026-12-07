@@ -10,6 +10,8 @@
     "check:engine-settings": "node scripts/check-engine-settings.mjs",
     "test:engine-settings": "node --test scripts/check-engine-settings.test.mjs",
     "gen:engine-settings": "node scripts/check-engine-settings.mjs --write",
+    "check:specs": "node scripts/check-specs.mjs",
+    "test:specs": "node --test scripts/check-specs.test.mjs",
     "tauri:dev": "cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml"
   }
 }
