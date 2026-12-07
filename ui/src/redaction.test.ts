@@ -41,4 +41,17 @@ describe("redactText", () => {
     expect(output).not.toContain(cases[0][1]);
     expect(output).not.toContain(cases[4][1]);
   });
+
+  it("redacts 100 KB quickly", () => {
+    const chunk =
+      "key=ghp_1234567890abcdefghijklmnopqrstuvwxyz path=/tmp/a plain text\n";
+    const text = chunk.repeat(Math.ceil((100 * 1024) / chunk.length));
+
+    const started = performance.now();
+    const output = redactText(text);
+    const elapsed = performance.now() - started;
+
+    expect(output).toContain("*".repeat(40));
+    expect(elapsed).toBeLessThan(100);
+  });
 });
