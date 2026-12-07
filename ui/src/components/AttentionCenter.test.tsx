@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import type { AttentionItem } from "../state/attention";
 import { AttentionCenter } from "./AttentionCenter";
 
@@ -152,6 +158,28 @@ describe("AttentionCenter", () => {
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(outside).toHaveFocus();
+  });
+
+  it("refreshes relative times while the inbox is open", () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    render(
+      <AttentionCenter
+        items={[item({ id: "d1", createdAt: now })]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
+    expect(screen.getByText(/刚刚/)).toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+
+    expect(screen.getByText(/1 分钟前/)).toBeInTheDocument();
+    vi.useRealTimers();
   });
 
   it("activates an item and closes the panel", () => {

@@ -557,6 +557,7 @@ export function SessionList({
                       const time = relativeTime(session.updatedAt, t);
                       const isPinned = pinned.has(session.sessionId);
                       const kinds = attentionBySession[session.sessionId] ?? [];
+                      const status = sessionStatus(session.sessionId);
                       return (
                         <li key={session.sessionId} className="mb-1">
                           <div
@@ -585,6 +586,7 @@ export function SessionList({
                             <button
                               type="button"
                               onClick={() => onOpen(session)}
+                              aria-label={`${title}，${status.label}`}
                               className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left text-sm transition-[padding] group-hover:pr-16"
                             >
                               {kinds.includes("permission") ? (

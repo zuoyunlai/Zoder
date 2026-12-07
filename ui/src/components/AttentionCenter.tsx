@@ -38,9 +38,10 @@ function KindIcon({ kind }: { kind: AttentionKind }) {
 
 function relativeTime(
   createdAt: number,
+  now: number,
   t: (text: string, params?: Record<string, string | number>) => string,
 ): string {
-  const minutes = Math.floor((Date.now() - createdAt) / 60_000);
+  const minutes = Math.floor((now - createdAt) / 60_000);
   if (minutes < 1) return t("刚刚");
   if (minutes < 60) return t("{count} 分钟前", { count: minutes });
   const hours = Math.floor(minutes / 60);
@@ -72,6 +73,7 @@ export function AttentionCenter({
     fallback ||
     sessionId;
   const [open, setOpen] = useState(false);
+  const [now, setNow] = useState(Date.now());
   const containerRef = useRef<HTMLDivElement | null>(null);
   const bellRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -90,6 +92,13 @@ export function AttentionCenter({
     () => [...items].sort((left, right) => right.createdAt - left.createdAt),
     [items],
   );
+  useEffect(() => {
+    if (!open) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, [open]);
+
   const groups = useMemo(() => {
     const grouped = new Map<string, AttentionItem[]>();
     for (const item of ordered) {
@@ -267,7 +276,7 @@ export function AttentionCenter({
                             </span>
                             <span className="block truncate text-xs text-muted-foreground">
                               {t(KIND_LABEL[item.kind])} ·{" "}
-                              {relativeTime(item.createdAt, t)}
+                              {relativeTime(item.createdAt, now, t)}
                             </span>
                           </span>
                         </button>
