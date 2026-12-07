@@ -15,6 +15,7 @@ import type {
   ToolListItem,
   ToolPermissionLevel,
 } from "../acp/connection";
+import { parseOAuthUrl } from "../mcpAuth";
 import { connectAcp } from "../acp/connection";
 import {
   applyUpdate,
@@ -159,6 +160,8 @@ export interface AppState {
   answerElicitation(content: Record<string, unknown>): Promise<void>;
   declineElicitation(): Promise<void>;
   cancelElicitation(): Promise<void>;
+  oauth: { url: string } | null;
+  dismissOAuth(): void;
   markAttentionRead(id: string): void;
   markAllAttentionRead(): void;
   clearReadAttention(): void;
@@ -814,7 +817,13 @@ function createState(
             update?.sessionUpdate === "status_message" &&
             update.status?.message
           ) {
-            set({ notice: update.status.message });
+            const message = update.status.message;
+            const oauthUrl = parseOAuthUrl(message);
+            set(
+              oauthUrl
+                ? { notice: message, oauth: { url: oauthUrl } }
+                : { notice: message },
+            );
           }
         });
         conn.onClosed(() => {
@@ -1109,6 +1118,7 @@ function createState(
     notice: null,
     permission: null,
     elicitation: null,
+    oauth: null,
 
     async init() {
       cancelReconnect();
@@ -2015,6 +2025,10 @@ function createState(
 
     async cancelElicitation() {
       resolveElicitation("cancel");
+    },
+
+    dismissOAuth() {
+      set({ oauth: null });
     },
 
     markAttentionRead(id) {

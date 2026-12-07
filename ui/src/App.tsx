@@ -235,6 +235,8 @@ export default function App() {
   );
   const permission = useAppStore((state) => state.permission);
   const elicitation = useAppStore((state) => state.elicitation);
+  const oauth = useAppStore((state) => state.oauth);
+  const dismissOAuth = useAppStore((state) => state.dismissOAuth);
   const attention = useAppStore((state) => state.attention);
   const activateAttention = useAppStore((state) => state.activateAttention);
   const markAllAttentionRead = useAppStore(
@@ -1529,6 +1531,42 @@ export default function App() {
           onDecline={() => void declineElicitation()}
           onCancel={() => void cancelElicitation()}
         />
+      ) : null}
+      {oauth ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div
+            role="dialog"
+            aria-label={t("需要完成 MCP 授权")}
+            className="w-[30rem] max-w-full rounded-xl border border-border bg-card p-4 shadow-2xl"
+          >
+            <h2 className="text-sm font-medium">
+              {t("需要完成 MCP 授权")}
+            </h2>
+            <p className="mt-2 text-xs break-all text-muted-foreground">
+              {oauth.url}
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard
+                    ?.writeText(oauth.url)
+                    .catch(() => {});
+                }}
+                className="rounded-md border border-border px-3 py-1 text-xs"
+              >
+                {t("复制链接")}
+              </button>
+              <button
+                type="button"
+                onClick={dismissOAuth}
+                className="rounded-md bg-primary px-3 py-1 text-xs text-primary-foreground"
+              >
+                {t("关闭")}
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
     </div>
   );

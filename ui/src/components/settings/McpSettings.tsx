@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Pencil, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
+import { connectionStatus } from "../../mcpAuth";
+import { useAppStore } from "../../state/store";
 import {
   loadMcpServers,
   parseArgs,
@@ -19,7 +21,12 @@ function formatRecord(record: Record<string, string>): string {
 
 export function McpSettings() {
   const t = useT();
+  const currentId = useAppStore((state) => state.currentId);
+  const listTools = useAppStore((state) => state.listTools);
   const [servers, setServers] = useState<McpServerConfig[]>(loadMcpServers);
+  const [statuses, setStatuses] = useState<
+    Record<string, "checking" | "connected" | "missing">
+  >({});
   const [editingName, setEditingName] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [transport, setTransport] = useState<McpTransport>("stdio");
@@ -36,6 +43,20 @@ export function McpSettings() {
   function update(next: McpServerConfig[]) {
     setServers(next);
     saveMcpServers(next);
+  }
+
+  async function testConnection(server: McpServerConfig) {
+    if (!currentId) return;
+    setStatuses((previous) => ({ ...previous, [server.name]: "checking" }));
+    try {
+      const tools = await listTools(currentId);
+      setStatuses((previous) => ({
+        ...previous,
+        [server.name]: connectionStatus(tools, server.name),
+      }));
+    } catch {
+      setStatuses((previous) => ({ ...previous, [server.name]: "missing" }));
+    }
   }
 
   function reset() {
@@ -439,6 +460,22 @@ export function McpSettings() {
                 ) : null}
               </div>
               <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-label={t("测试 {name} 的连接", { name: server.name })}
+                  title={t("测试连接")}
+                  disabled={!currentId || statuses[server.name] === "checking"}
+                  onClick={() => void testConnection(server)}
+                  className="rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+                >
+                  {statuses[server.name] === "checking"
+                    ? t("测试中…")
+                    : statuses[server.name] === "connected"
+                      ? t("已连接")
+                      : statuses[server.name] === "missing"
+                        ? t("未连接")
+                        : t("测试连接")}
+                </button>
                 <button
                   type="button"
                   aria-label={

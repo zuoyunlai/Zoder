@@ -7,6 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { loadMcpServers, saveMcpServers, type McpServerConfig } from "../../mcp";
+import { useAppStore } from "../../state/store";
 import { McpSettings } from "./McpSettings";
 
 const servers: McpServerConfig[] = [
@@ -143,5 +144,40 @@ describe("McpSettings", () => {
     expect(
       loadMcpServers().find((server) => server.name === "filesystem")?.enabled,
     ).toBe(false);
+  });
+});
+
+describe("McpSettings connection test", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    saveMcpServers(servers);
+  });
+
+  afterEach(cleanup);
+
+  it("tests a server against the session tools", async () => {
+    const listTools = vi.fn().mockResolvedValue([
+      {
+        name: "filesystem__read",
+        description: "",
+        parameters: [],
+        inputSchema: {},
+      },
+    ]);
+    useAppStore.setState({ currentId: "s1", listTools } as never);
+
+    render(<McpSettings />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "测试 filesystem 的连接" }),
+    );
+
+    await waitFor(() => expect(screen.getByText("已连接")).toBeInTheDocument());
+    expect(listTools).toHaveBeenCalledWith("s1");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "测试 remote 的连接" }),
+    );
+    await waitFor(() => expect(screen.getByText("未连接")).toBeInTheDocument());
   });
 });

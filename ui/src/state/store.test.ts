@@ -1792,3 +1792,33 @@ describe("app store elicitations", () => {
     expect(store.getState().elicitation).toBeNull();
   });
 });
+
+describe("app store oauth prompts", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("raises an OAuth prompt from status notices and dismisses it", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    connection.emitCustom({
+      update: {
+        sessionUpdate: "status_message",
+        status: {
+          type: "notice",
+          message:
+            "[OAuth: github] authorize at https://github.com/login/oauth/authorize?client_id=x",
+        },
+      },
+    });
+
+    expect(store.getState().oauth).toEqual({
+      url: "https://github.com/login/oauth/authorize?client_id=x",
+    });
+
+    store.getState().dismissOAuth();
+    expect(store.getState().oauth).toBeNull();
+  });
+});
