@@ -196,7 +196,7 @@ fn matching_entry(goose_home: &Path, workspace: &str) -> Option<(String, TrustVa
         if !workspace_path.starts_with(key_path) {
             continue;
         }
-        let longer = best.map_or(true, |(current, _)| {
+        let longer = best.is_none_or(|(current, _)| {
             let key_components = key_path.components().count();
             let current_components = Path::new(current).components().count();
             key_components > current_components
