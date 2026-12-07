@@ -62,7 +62,6 @@ export type TranscriptItem =
   | {
       kind: "assistant";
       id: string;
-      chunks?: string[];
       text?: string;
       messageId?: string;
       created?: number;
@@ -70,7 +69,6 @@ export type TranscriptItem =
   | {
       kind: "thought";
       id: string;
-      chunks?: string[];
       text?: string;
       messageId?: string;
       created?: number;
@@ -94,9 +92,7 @@ export function transcriptText(item: TranscriptItem): string {
   switch (item.kind) {
     case "assistant":
     case "thought":
-      return item.chunks && item.chunks.length > 0
-        ? item.chunks.join("")
-        : item.text ?? "";
+      return item.text ?? "";
     case "tool":
       return item.output ?? "";
     default:
@@ -268,10 +264,7 @@ function appendText(
       const next = items.slice();
       next[index] = {
         ...item,
-        chunks: [
-          ...(item.chunks ?? (item.text ? [item.text] : [])),
-          text,
-        ],
+        text: (item.text ?? "") + text,
         messageId: item.messageId ?? meta.messageId,
         created: item.created ?? meta.created,
       };
@@ -283,7 +276,7 @@ function appendText(
     {
       kind,
       id: nextId(),
-      chunks: [text],
+      text,
       messageId: meta.messageId,
       created: meta.created,
     },

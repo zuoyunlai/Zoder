@@ -253,8 +253,8 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 ### 设计残余
 
-- **Provider 密钥注入面（P1-2 剩余）**：所有已配置 provider 的 Key 仍在启动时一次性注入 sidecar；工具子进程已有 `ZODER_SECRET_ENV_NAMES` 清洗，但 sidecar 进程本身能看到全部 Key。彻底收窄需要 sidecar 侧按需取 Key。
-- **转录数据模型**：assistant/thought 以 `chunks: string[]` 累积流式增量，渲染时由 `transcriptText` 一次性 join；稳定前缀增量渲染与 memo 已就位，剩余开销主要是 items 数组的不可变复制。
+- **Provider 密钥注入面（P1-2 剩余）**：已改为按需注入（第 25 节）：启动时不再把 provider Key 写进 sidecar 环境变量，sidecar 需要时通过本机回环 broker 取用。
+- **转录数据模型**：assistant/thought 改为累积字符串 `text`（第 25 节），去掉了每帧复制 `chunks` 数组的开销；渲染仍由稳定前缀增量解析承担。
 
 ### 外部/产品决策
 
@@ -327,3 +327,9 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **检查超时**：Rust updater 使用 10 秒超时；前端 `invoke("check_update")` 同样 10 秒超时并回退 GitHub feed，避免永久卡在“检查中…”。
 - **安装按钮来源**：`ReleaseInfo.installable` 标记原生 updater 结果，GitHub 回退结果只显示下载链接，不再提供必然失败的“下载并安装”。
 - **测试**：补充无更新、双源失败、GitHub 回退不可安装断言；UI 76 文件 / 525 项、E2E 13 项通过，Rust `cargo check` 通过。
+
+## 25. 密钥按需获取与转录字符串累积（2026-12-07）
+
+- **按需密钥 broker**：桌面端启动 `SecretBroker`（仅监听 `127.0.0.1`，随机 token 鉴权），sidecar 启动环境不再包含各 provider 的 Key，只带 broker 地址与 token；goose 配置补丁 `0051` 在 `get_secret`/`get_secret_uncached` 中回源 broker，成功后本地缓存。工具/MCP 子进程的环境清洗名单同时覆盖 broker token。
+- **转录模型**：`TranscriptItem` 的 assistant/thought 从 `chunks: string[]` 改为累积 `text` 字符串，流式每帧只做一次拼接，不再复制历史 chunk 数组；`transcriptText` 直接返回 `text`，稳定前缀增量解析保持不变。
+- **验证**：Rust 200 项通过；51 个补丁重放构建的 sidecar 在移除 Key 注入后仍能完成对话（tokens 持续增长）；`transcript.test.ts` 17 项通过。
