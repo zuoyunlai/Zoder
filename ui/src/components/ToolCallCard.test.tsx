@@ -24,8 +24,43 @@ describe("ToolCallCard", () => {
     expect(onSwitchToApprove).toHaveBeenCalled();
   });
 
-  it("shows a structured outcome label", () => {
+  it("renders subagent task progress", () => {
     render(
+      <ToolCallCard
+        title="subagent · tasks"
+        status="in_progress"
+        subagent={{
+          state: "running",
+          total: 2,
+          running: 1,
+          completed: 1,
+          failed: 0,
+          tasks: [
+            {
+              id: "a",
+              name: "scan repo",
+              status: "completed",
+              durationSecs: 1.2,
+            },
+            {
+              id: "b",
+              name: "write docs",
+              status: "running",
+              output: "drafting",
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.getByText("子代理任务")).toBeInTheDocument();
+    expect(screen.getByText("scan repo")).toBeInTheDocument();
+    expect(screen.getByText("write docs")).toBeInTheDocument();
+    expect(screen.getAllByText("1/2 完成").length).toBeGreaterThan(0);
+    expect(screen.getByText("drafting")).toBeInTheDocument();
+  });
+
+  it("shows a structured outcome label", () => {    render(
       <ToolCallCard
         title="shell · git push"
         status="failed"

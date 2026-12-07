@@ -285,6 +285,7 @@ export function ChatPane({
                 output={item.output}
                 diffs={item.diffs}
                 outcome={item.outcome}
+                subagent={item.subagent}
                 onSwitchToApprove={onSwitchToApprove}
                 onAlwaysAllow={
                   onAlwaysAllowTool && item.toolName

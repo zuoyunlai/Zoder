@@ -788,7 +788,9 @@ Warp 的 `local_control` 是一套本地 JSON-RPC：action catalog、窗口/标�
 
 ### P2-1 子代理/多代理可视化
 
-**核实结论**：goose 有 `subagent_handler`、`subagent_execution_tool`、任务通知事件（`TaskExecutionNotificationEvent`）；ACP 目前主要把它表现为工具调用与文本输出。Zoder 的 transcript 只处理 `tool_call` / `tool_call_update`，没有父子树。
+**核实结论**：goose 有 `subagent_handler`、`subagent_execution_tool`、任务通知事件（`TaskExecutionNotificationEvent`）；ACP 会把 MCP logging 通知映射为 `tool_call_update._meta.toolNotification`（`type: "message"`，`params.data` 为 `task_execution`）。Zoder 的 transcript 原先只处理 `tool_call` / `tool_call_update` 的正文，没有读取该 meta。
+
+> 实现状态（2026-12-07，阶段 1）：已解析 `tool_call_update._meta.toolNotification` 中的 `tasks_update` 与 `tasks_complete`，工具卡显示子代理任务列表、进度条、耗时、当前输出、错误、成功率与完成状态；完成事件会与既有任务列表合并，失败任务标红。未做原生子代理树，也未接入注意力中心（需 goose patch 发出独立事件）。前端单测 627、e2e 22 通过。
 
 **建议**：
 
