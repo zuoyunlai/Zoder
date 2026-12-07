@@ -51,6 +51,40 @@ describe("FileOutline", () => {
     expect(onSelect).toHaveBeenCalledWith(12);
   });
 
+  it("refreshes the outline on demand", async () => {
+    vi.mocked(fileOutline)
+      .mockResolvedValueOnce([
+        {
+          name: "old",
+          kind: "function",
+          file: "src/app.ts",
+          line: 1,
+          signature: "fn old()",
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          name: "fresh",
+          kind: "function",
+          file: "src/app.ts",
+          line: 2,
+          signature: "fn fresh()",
+        },
+      ]);
+    render(
+      <FileOutline
+        workspace="C:\\work"
+        path="src/app.ts"
+        onSelect={() => {}}
+      />,
+    );
+
+    expect(await screen.findByText("old")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "刷新大纲" }));
+    expect(await screen.findByText("fresh")).toBeInTheDocument();
+    expect(screen.queryByText("old")).not.toBeInTheDocument();
+  });
+
   it("renders nothing when the outline is empty", async () => {
     vi.mocked(fileOutline).mockResolvedValue([]);
     const { container } = render(

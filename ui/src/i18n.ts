@@ -220,6 +220,7 @@ const EN: Record<string, string> = {
   "新版本 {version}": "New version {version}",
   "加载中…": "Loading...",
   "大纲": "Outline",
+  "刷新大纲": "Refresh outline",
   "函数": "Function",
   "方法": "Method",
   "类": "Class",
