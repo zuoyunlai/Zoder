@@ -1077,6 +1077,53 @@ describe("app store sessions", () => {
     await pending;
   });
 
+  it("marks done attention read when opening its session", async () => {
+    localStorage.clear();
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s1");
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: "run-2" } },
+    } as never);
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: null } },
+    } as never);
+    const item = store.getState().attention[0];
+
+    await store.getState().openSession("s2");
+
+    expect(store.getState().attention[0]).toMatchObject({
+      id: item.id,
+      read: true,
+    });
+  });
+
+  it("keeps permission attention unread when opening its session", async () => {
+    localStorage.clear();
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s1");
+    const pending = connection.requestPermission({
+      sessionId: "s2",
+      toolCall: { toolCallId: "t1", title: "写文件" },
+      options: [{ optionId: "allow", name: "允许", kind: "allow_once" }],
+    });
+    const item = store.getState().attention[0];
+
+    await store.getState().openSession("s2");
+
+    expect(store.getState().attention[0]).toMatchObject({
+      id: item.id,
+      read: false,
+    });
+    store.getState().rejectPermission();
+    await pending;
+  });
+
   it("shows permission requests for the visible session", async () => {
     const connection = new FakeConnection();
     const store = makeStore(connection);

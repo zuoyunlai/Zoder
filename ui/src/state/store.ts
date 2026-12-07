@@ -567,6 +567,22 @@ function createState(
     publishAttention();
   }
 
+  function markSessionAttentionRead(sessionId: string) {
+    let changed = false;
+    attentionItems = attentionItems.map((item) => {
+      if (
+        item.sessionId === sessionId &&
+        item.kind !== "permission" &&
+        !item.read
+      ) {
+        changed = true;
+        return { ...item, read: true };
+      }
+      return item;
+    });
+    if (changed) publishAttention();
+  }
+
   function sessionLabel(sessionId: string): string {
     const session = get().sessions.find((item) => item.sessionId === sessionId);
     const title = session?.title?.trim();
@@ -1570,6 +1586,7 @@ function createState(
           });
           syncQueued();
           syncPermissionState();
+          markSessionAttentionRead(id);
           resumedLoads.add(id);
         }
         return inFlight;
@@ -1590,6 +1607,7 @@ function createState(
       });
       syncQueued();
       syncPermissionState();
+      markSessionAttentionRead(id);
       try {
         const conn = await ensureConnection();
         const cwd = cwdForSession(id);
