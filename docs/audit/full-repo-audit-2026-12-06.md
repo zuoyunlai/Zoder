@@ -255,7 +255,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 - **转录分块增量存储（已完成）**：assistant/thought 以 `chunks: string[]` 累积流式增量，渲染时由 `transcriptText` 一次性 join，不再逐 chunk 拼接整串；items 数组仍按 React 不可变更新复制。
 - **WebSocket 心跳已完成**：代理每 30 秒向客户端发送 ping，90 秒无双向流量关闭隧道；TCP keepalive 与半关闭清理保留。
-- **Provider 密钥注入面（P1-2 剩余）**：所有已配置 provider 的 Key 仍在启动时一次性注入 sidecar；工具子进程已有 `ZODER_SECRET_ENV_NAMES` 清洗，但 sidecar 进程本身能看到全部 Key。
+- **Provider 密钥注入面（已评估，暂缓）**：sidecar 必须持有全部已配置供应商密钥，才能在不重启的情况下切换供应商并运行定时任务；工具与 MCP 子进程已通过 `ZODER_SECRET_ENV_NAMES` 清洗，剩余暴露面是可信的 sidecar 进程本身。彻底收敛需要 sidecar 按请求取密钥的代理补丁，单列后续工作。
 - **插件 `installPath` 已收紧**：路径 canonicalize 后必须位于用户 home 下，相对路径与指向 home 外的符号链接均被忽略。
 
 ### 需要外部输入或发布流程
