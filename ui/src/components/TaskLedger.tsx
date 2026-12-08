@@ -6,6 +6,7 @@ import {
   parseLedger,
   type Ledger,
   type LedgerReview,
+  type LedgerTask,
   type LedgerTaskStatus,
 } from "../ledger";
 
@@ -30,6 +31,68 @@ const REVIEW_LABEL: Record<LedgerReview, string> = {
   clean: "通过",
   issues: "有问题",
 };
+
+function TaskReview({
+  workspace,
+  task,
+}: {
+  workspace: string;
+  task: LedgerTask;
+}) {
+  const t = useT();
+  const [result, setResult] = useState<{
+    path: string;
+    truncated: boolean;
+  } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const generate = () => {
+    setBusy(true);
+    setError(null);
+    invoke<{ path: string; bytes: number; truncated: boolean }>(
+      "write_review_package",
+      {
+        workspace,
+        taskId: task.id,
+        base: task.base,
+        head: task.head,
+      },
+    )
+      .then((value) =>
+        setResult({ path: value.path, truncated: value.truncated }),
+      )
+      .catch(() => setError(t("生成审查包失败")))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <span className="mt-1 block">
+      <button
+        type="button"
+        onClick={generate}
+        disabled={busy}
+        className="text-[11px] text-muted-foreground hover:underline disabled:opacity-50"
+      >
+        {t("生成审查包")}
+      </button>
+      {error ? (
+        <span role="alert" className="block text-[11px] text-destructive">
+          {error}
+        </span>
+      ) : null}
+      {result ? (
+        <span className="block text-[11px] text-muted-foreground">
+          {t("审查包已生成")} ·{" "}
+          <span className="font-mono">{result.path}</span>
+          {result.truncated ? (
+            <> · {t("审查包已截断（超过 256 KiB）")}</>
+          ) : null}
+        </span>
+      ) : null}
+    </span>
+  );
+}
 
 export interface TaskLedgerProps {
   workspace: string | null;
@@ -177,6 +240,9 @@ export function TaskLedger({ workspace, revision = 0 }: TaskLedgerProps) {
               ) : null}
               {task.brief && workspace ? (
                 <TaskBrief workspace={workspace} path={task.brief} />
+              ) : null}
+              {task.base && task.head && workspace ? (
+                <TaskReview workspace={workspace} task={task} />
               ) : null}
             </span>
           </li>

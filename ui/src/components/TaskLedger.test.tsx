@@ -106,4 +106,52 @@ describe("TaskLedger", () => {
 
     expect(await screen.findByText("Goal: do the thing")).toBeInTheDocument();
   });
+
+  it("generates a review package for a task with a range", async () => {
+    invokeMock.mockImplementation(
+      (command: string, args: Record<string, string>) => {
+        if (
+          command === "read_workspace_file" &&
+          args.relative === ".zoder/sdd/ledger.json"
+        ) {
+          return Promise.resolve(
+            JSON.stringify({
+              version: 1,
+              tasks: [
+                {
+                  id: "1",
+                  title: "Task one",
+                  status: "done",
+                  base: "abc1234",
+                  head: "def5678",
+                },
+              ],
+            }),
+          );
+        }
+        if (command === "write_review_package") {
+          return Promise.resolve({
+            path: ".zoder/sdd/reviews/1.review.md",
+            bytes: 120,
+            truncated: true,
+          });
+        }
+        return Promise.reject(new Error("unexpected"));
+      },
+    );
+
+    render(<TaskLedger workspace={"G:\\work"} revision={1} />);
+    fireEvent.click(await screen.findByRole("button", { name: "生成审查包" }));
+
+    expect(
+      await screen.findByText(".zoder/sdd/reviews/1.review.md"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/已截断/)).toBeInTheDocument();
+    expect(invokeMock).toHaveBeenCalledWith("write_review_package", {
+      workspace: "G:\\work",
+      taskId: "1",
+      base: "abc1234",
+      head: "def5678",
+    });
+  });
 });
