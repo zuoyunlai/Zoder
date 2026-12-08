@@ -39,6 +39,7 @@ export interface RightPanelProps {  workspace: string;
   onSaveFile?: (content: string) => Promise<void>;
   onAttachSelection?: (path: string, selection: FileSelection) => void;
   onAttachSection?: (path: string, section: MarkdownSection) => void;
+  onFileDirtyChange?: (dirty: boolean) => void;
   onSearchFiles?: (query: string) => Promise<string[]>;
   previewUrl?: string | null;
   onClosePreview?: () => void;
@@ -68,6 +69,7 @@ export function RightPanel({
   onSaveFile,
   onAttachSelection,
   onAttachSection,
+  onFileDirtyChange,
   onSearchFiles,
   previewUrl,
   onClosePreview,
@@ -126,8 +128,11 @@ export function RightPanel({
   const [fileDirty, setFileDirty] = useState(false);
 
   useEffect(() => {
-    if (!selectedFile) setFileDirty(false);
-  }, [selectedFile]);
+    if (!selectedFile) {
+      setFileDirty(false);
+      onFileDirtyChange?.(false);
+    }
+  }, [selectedFile, onFileDirtyChange]);
 
   function confirmDiscardFile() {
     return !fileDirty || window.confirm(t("放弃未保存的修改？"));
@@ -474,6 +479,7 @@ export function RightPanel({
             <iframe
               title={t("预览")}
               src={previewUrl}
+              sandbox="allow-scripts allow-same-origin allow-forms allow-modals"
               className="h-full min-h-0 w-full flex-1 rounded border border-border bg-white"
             />
           </div>
@@ -552,7 +558,10 @@ export function RightPanel({
                 onCloseFile();
               }}
               onSave={onSaveFile}
-              onDirtyChange={setFileDirty}
+              onDirtyChange={(dirty) => {
+                setFileDirty(dirty);
+                onFileDirtyChange?.(dirty);
+              }}
               onAttachSelection={
                 onAttachSelection
                   ? (selection) => onAttachSelection(selectedFile, selection)

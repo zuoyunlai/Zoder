@@ -419,6 +419,32 @@ describe("FilePreview", () => {
     expect(screen.queryByLabelText("查找内容")).not.toBeInTheDocument();
   });
 
+  it("finds matches beyond the collapsed preview", async () => {
+    const lines = Array.from({ length: 600 }, (_, index) =>
+      index === 549 ? "needle here" : `line ${index}`,
+    );
+    const { container } = render(
+      <FilePreview
+        path="big.txt"
+        content={lines.join("\n")}
+        onClose={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "在文件中查找" }));
+    fireEvent.change(screen.getByLabelText("查找内容"), {
+      target: { value: "needle" },
+    });
+
+    expect(screen.getByText("1 / 1")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        container.querySelector('mark[data-find-active="true"]'),
+      ).not.toBeNull(),
+    );
+    expect(container.textContent).toContain("needle here");
+  });
+
   it("jumps to a line number", () => {
     const lines = Array.from({ length: 100 }, (_, index) => `line ${index + 1}`);
     render(
