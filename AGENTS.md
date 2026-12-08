@@ -4,6 +4,8 @@ Zoder 是 Tauri 2 + React 的桌面智能体，通过 ACP 连接内置 goose 后
 
 - 项目宪法：`docs/specs/CONSTITUTION.md`
 - 规格约定：`docs/specs/README.md`
+- 架构决策：`docs/adr/README.md`
+- 构建 / 补丁 / 发布手册：`docs/runbook.md`
 - 用户可见功能说明：`README.md`
 
 ## 硬约束

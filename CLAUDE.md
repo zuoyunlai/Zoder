@@ -67,6 +67,8 @@ powershell -File scripts/test-goose-patches.ps1 -Full
 | `patches/goose/` | 对 goose v1.62.0 的补丁，按文件名顺序应用 |
 | `scripts/` | 构建、校验、评测脚本 |
 | `docs/specs/` | 结构化规格（`check-specs.mjs` 校验章节） |
+| `docs/adr/` | 架构决策记录：背景、决策、替代方案、影响、回滚 |
+| `docs/runbook.md` | 构建、验证、补丁、发布与故障恢复手册 |
 | `docs/compatibility/claude-code-compat.md` | Claude Code 格式与事件的事实基线 |
 | `docs/superpowers/plans/` | 实施计划 |
 
@@ -74,7 +76,7 @@ powershell -File scripts/test-goose-patches.ps1 -Full
 
 - **i18n**：任何用户可见字符串都走 `ui/src/i18n.ts`，中英文成对添加；`i18n.test.ts` 会扫描源码检查漏译。
 - **脱敏三处一致**：`ui/src/redaction.ts`、`apps/desktop/src-tauri/src/redaction.rs`、`patches/goose/*-redact-token-patterns.patch` 的规则必须同步，`scripts/check-redaction-parity.ps1` 会比对。
-- **引擎设置**：`ui/src/settings/engine.json` 由 `scripts/check-engine-settings.mjs --write` 生成，改定义而不是改生成物。
+- **引擎设置**：`ui/src/settings/engine.json` 是唯一清单；`docs/engine-settings.md` 由 `scripts/check-engine-settings.mjs --write` 生成，改清单而不是改生成物。
 - **UI 测试**：与源码同目录的 `*.test.ts(x)`，用 Testing Library；不要只测纯函数而漏掉交互路径。
 - **Rust**：命令注册在 `main.rs`；新增命令要有对应测试或说明为什么不需要。
 - **shell / 进程**：不要覆盖正在运行的二进制，构建脚本已用临时文件 + 原子替换，绕开它会导致文件锁。
