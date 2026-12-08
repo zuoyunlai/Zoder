@@ -560,7 +560,9 @@ describe("SkillSettings", () => {
     expect(await screen.findByText(/写代码前加载/)).toBeInTheDocument();
     expect(invokeMock).toHaveBeenCalledWith(
       "start_skill_probe",
-      expect.objectContaining({ name: "代码审查" }),
+      expect.objectContaining({
+        request: expect.objectContaining({ name: "代码审查" }),
+      }),
     );
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("stop_skill_probe", {

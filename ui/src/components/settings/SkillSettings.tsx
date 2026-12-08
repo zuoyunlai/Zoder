@@ -220,11 +220,13 @@ export function SkillSettings() {
         cwd: string;
         timeoutSecs: number;
       }>("start_skill_probe", {
-        name,
-        description: draft.description.trim(),
-        content,
-        provider: configOptionValue(configOptions, "provider"),
-        model: configOptionValue(configOptions, "model"),
+        request: {
+          name,
+          description: draft.description.trim(),
+          content,
+          provider: configOptionValue(configOptions, "provider"),
+          model: configOptionValue(configOptions, "model"),
+        },
       });
       probeId = session.probeId;
       activeProbe.current = probeId;
