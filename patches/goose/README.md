@@ -572,3 +572,9 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 - 代理 `.md` 的 `memory: user|project|local` 生效：委派时读取 `MEMORY.md` 前 200 行注入指令，文件缺失时创建，并要求子代理完成后更新；
 - 技能编辑保存时，已知顶层字段写回顶层而不是塞进 `metadata`；
 - `allowed-tools` / `disallowed-tools` / 技能级 `model` / `context: fork` 仍未执行，只保留字段供 UI 展示。
+
+## 0055 自动思考强度测试期望
+
+`0055-auto-effort-test-expectations.patch` 更新上游 `auto_effort_is_scoped_to_each_turn_and_reused_across_inferences` 测试：
+0050 已让 `ThinkingEffortSupport::Unspecified` 的 provider 返回全部档位，测试仍断言结果为空；
+改为断言返回全部 5 个档位，使 `-Full` 补丁测试与实现一致。

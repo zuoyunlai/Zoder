@@ -26,6 +26,9 @@ if ($running) {
 
 $env:AWS_LC_SYS_PREBUILT_NASM = '1'
 $env:CARGO_HTTP_PROXY = ''
+# Rust tests start local mock servers; keep them off the Windows system proxy.
+$env:NO_PROXY = '127.0.0.1,localhost,::1'
+$env:no_proxy = $env:NO_PROXY
 
 Step 'version consistency' { & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-versions.ps1 }
 Step 'redaction parity' {

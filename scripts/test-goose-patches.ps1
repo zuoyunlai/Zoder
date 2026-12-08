@@ -16,6 +16,9 @@ $env:CARGO_HTTP_PROXY = ''
 $env:CARGO_NET_GIT_FETCH_WITH_CLI = 'true'
 $env:GOOSE_DISABLE_KEYRING = '1'
 $env:AWS_LC_SYS_PREBUILT_NASM = '1'
+# Local mock servers must bypass the Windows system proxy.
+$env:NO_PROXY = '127.0.0.1,localhost,::1'
+$env:no_proxy = $env:NO_PROXY
 
 Push-Location $Clone
 try {
