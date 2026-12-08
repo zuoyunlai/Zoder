@@ -80,6 +80,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         .map_err(|error| format!("无法清理旧的 Zoder 后端进程：{error}"))?;
 
     let home = prepare_goose_home(&root).map_err(|error| error.to_string())?;
+    crate::skill_probe::sweep_stale_probes(&root, std::time::Duration::from_secs(24 * 60 * 60));
 
     let sessions_db = home
         .join("Block")
@@ -285,6 +286,8 @@ fn main() {
             drafts::draft_delete,
             hooks_info::list_hooks,
             skill_collection::fetch_skill_collection,
+            skill_probe::start_skill_probe,
+            skill_probe::stop_skill_probe,
             claude_agents::list_claude_agents,
             workspace::validate_workspace,
             workspace::create_workspace,
@@ -340,6 +343,7 @@ fn main() {
     };
     app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {
+            crate::skill_probe::stop_all();
             if let Some(state) = app.try_state::<GooseState>() {
                 state
                     .exiting

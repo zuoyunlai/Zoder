@@ -1,6 +1,21 @@
+use crate::acp_proxy::AcpProxy;
+use crate::goose::{
+    configure_goose_command, generate_token, prepare_goose_home, resolve_goose_binary,
+    wait_for_discovered_sidecar, GooseState, SIDECAR_READY_TIMEOUT,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::AtomicU16;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use tauri::State;
+
+const MAX_PROBES: usize = 2;
+const PROBE_TIMEOUT_SECS: u64 = 60;
+const STALE_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub struct ProbePaths {
     pub root: PathBuf,
@@ -103,6 +118,169 @@ pub fn sweep_stale_probes(base: &Path, max_age: Duration) {
     }
 }
 
+struct Probe {
+    child: Child,
+    proxy: AcpProxy,
+    paths: ProbePaths,
+}
+
+static PROBES: OnceLock<Mutex<HashMap<String, Probe>>> = OnceLock::new();
+
+fn probes() -> &'static Mutex<HashMap<String, Probe>> {
+    PROBES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillProbeRequest {
+    pub name: String,
+    pub description: String,
+    pub content: String,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillProbeSession {
+    pub probe_id: String,
+    pub acp_url: String,
+    pub ticket: String,
+    pub cwd: String,
+    pub timeout_secs: u64,
+}
+
+pub fn probe_env() -> Vec<(&'static str, &'static str)> {
+    vec![("GOOSE_DISABLE_GLOBAL_SKILLS", "1")]
+}
+
+#[tauri::command(async)]
+pub fn start_skill_probe(
+    state: State<'_, GooseState>,
+    request: SkillProbeRequest,
+) -> Result<SkillProbeSession, String> {
+    {
+        let map = probes().lock().map_err(|_| "探测状态不可用".to_string())?;
+        if map.len() >= MAX_PROBES {
+            return Err("同时最多运行两个技能探测".to_string());
+        }
+    }
+
+    let base = state
+        .home
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| state.home.clone());
+    sweep_stale_probes(&base, STALE_AFTER);
+
+    let probe_id = generate_token();
+    let paths = probe_paths(&base, &probe_id);
+    prepare_goose_home(&paths.root).map_err(|error| format!("无法准备探测配置：{error}"))?;
+    copy_probe_config(&state.home, &paths.home)?;
+    if let Err(error) = write_probe_workspace(
+        &paths.workspace,
+        &request.name,
+        &request.description,
+        &request.content,
+    ) {
+        let _ = fs::remove_dir_all(&paths.root);
+        return Err(error);
+    }
+
+    let token = generate_token();
+    let mut extra = probe_env();
+    if let Some(provider) = request.provider.as_deref() {
+        extra.push(("GOOSE_PROVIDER", provider));
+    }
+    if let Some(model) = request.model.as_deref() {
+        extra.push(("GOOSE_MODEL", model));
+    }
+    let mut command = configure_goose_command(
+        Command::new(resolve_goose_binary()),
+        &paths.home,
+        &token,
+        &state.broker_url,
+        &state.broker_token,
+        &extra,
+    );
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("无法启动探测引擎：{error}"))?;
+
+    let Some(port) = wait_for_discovered_sidecar(&mut child, &token, SIDECAR_READY_TIMEOUT) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = fs::remove_dir_all(&paths.root);
+        return Err("探测引擎启动超时".to_string());
+    };
+    let upstream = Arc::new(AtomicU16::new(port));
+    let proxy = AcpProxy::start(upstream, token).map_err(|error| {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = fs::remove_dir_all(&paths.root);
+        format!("无法启动探测代理：{error}")
+    })?;
+
+    let session = SkillProbeSession {
+        probe_id: probe_id.clone(),
+        acp_url: format!("ws://127.0.0.1:{}/acp#ticket-auth", proxy.port),
+        ticket: proxy.ticket.clone(),
+        cwd: paths.workspace.to_string_lossy().to_string(),
+        timeout_secs: PROBE_TIMEOUT_SECS,
+    };
+
+    probes()
+        .lock()
+        .map_err(|_| "探测状态不可用".to_string())?
+        .insert(
+            probe_id,
+            Probe {
+                child,
+                proxy,
+                paths,
+            },
+        );
+
+    Ok(session)
+}
+
+#[tauri::command(async)]
+pub fn stop_skill_probe(probe_id: String) {
+    let probe = probes()
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(&probe_id));
+    if let Some(probe) = probe {
+        stop_probe(probe);
+    }
+}
+
+pub fn stop_all() {
+    let drained: Vec<Probe> = probes()
+        .lock()
+        .map(|mut map| map.drain().map(|(_, probe)| probe).collect())
+        .unwrap_or_default();
+    for probe in drained {
+        stop_probe(probe);
+    }
+}
+
+fn stop_probe(mut probe: Probe) {
+    let _ = probe.child.kill();
+    let _ = probe.child.wait();
+    drop(probe.proxy);
+    let _ = fs::remove_dir_all(&probe.paths.root);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,5 +365,15 @@ mod tests {
         sweep_stale_probes(&base, Duration::from_secs(0));
         assert!(!stale.root.exists());
         fs::remove_dir_all(base).ok();
+    }
+
+    #[test]
+    fn probe_env_disables_global_skills() {
+        assert!(probe_env().contains(&("GOOSE_DISABLE_GLOBAL_SKILLS", "1")));
+    }
+
+    #[test]
+    fn unknown_probe_ids_are_ignored() {
+        stop_skill_probe("missing".to_string());
     }
 }
