@@ -12,7 +12,7 @@ eval/
 .worktrees/
 .claude/worktrees/
 .claude/focus-zoder.ps1
-.claude/zoder-trust-screen.png
+.claude/*.png
 .playwright-mcp/
 .tmp_*
 .video_agent/
