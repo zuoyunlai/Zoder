@@ -2,8 +2,12 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use ignore::{DirEntry as WalkEntry, WalkBuilder};
 use serde::Serialize;
-use std::io;
+use std::collections::HashMap;
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 const MAX_ENTRIES: usize = 500;
 const MAX_FILE_BYTES: u64 = 200 * 1024;
@@ -17,6 +21,9 @@ const MAX_CONTENT_FILES: usize = 2000;
 const MAX_CONTENT_VISITED: usize = 20_000;
 const MAX_CONTENT_FILE_BYTES: u64 = 512 * 1024;
 const CONTENT_LINE_PREVIEW: usize = 240;
+const MAX_PREVIEW_CANCELS: usize = 128;
+const MAX_PREVIEW_REQUEST_ID: usize = 128;
+const PREVIEW_READ_CHUNK: usize = 64 * 1024;
 
 const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -34,6 +41,88 @@ const IGNORED_DIRS: &[&str] = &[
 ];
 
 const IGNORED_FILES: &[&str] = &[".DS_Store", "Thumbs.db"];
+
+static PREVIEW_CANCELS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+
+struct CancelRegistration {
+    id: String,
+    flag: Arc<AtomicBool>,
+}
+
+impl CancelRegistration {
+    fn flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.flag)
+    }
+
+    fn flag_ref(&self) -> &AtomicBool {
+        self.flag.as_ref()
+    }
+}
+
+impl Drop for CancelRegistration {
+    fn drop(&mut self) {
+        if let Ok(mut cancels) = PREVIEW_CANCELS
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+        {
+            cancels.remove(&self.id);
+        }
+    }
+}
+
+fn register_preview_cancel(request_id: Option<&str>) -> Option<CancelRegistration> {
+    let id = request_id?.trim();
+    if id.is_empty() || id.len() > MAX_PREVIEW_REQUEST_ID {
+        return None;
+    }
+    let mut cancels = PREVIEW_CANCELS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .ok()?;
+    if cancels.len() >= MAX_PREVIEW_CANCELS {
+        return None;
+    }
+    let flag = Arc::new(AtomicBool::new(false));
+    cancels.insert(id.to_string(), Arc::clone(&flag));
+    Some(CancelRegistration {
+        id: id.to_string(),
+        flag,
+    })
+}
+
+fn is_cancelled(flag: Option<&AtomicBool>) -> bool {
+    flag.is_some_and(|flag| flag.load(Ordering::SeqCst))
+}
+
+fn cancelled_error() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "预览已取消")
+}
+
+fn read_file_bytes(
+    path: &Path,
+    max_bytes: u64,
+    cancel: Option<&AtomicBool>,
+) -> io::Result<Vec<u8>> {
+    let mut file = std::fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; PREVIEW_READ_CHUNK];
+    loop {
+        if is_cancelled(cancel) {
+            return Err(cancelled_error());
+        }
+        let read = file.read(&mut chunk)?;
+        if read == 0 {
+            return Ok(bytes);
+        }
+        bytes.extend_from_slice(&chunk[..read]);
+        if bytes.len() as u64 > max_bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "文件超过大小限制",
+            ));
+        }
+    }
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -191,6 +280,14 @@ pub fn list_dir(root: &Path, relative: &str) -> io::Result<Vec<DirEntry>> {
 }
 
 pub fn read_text_file(root: &Path, relative: &str) -> io::Result<String> {
+    read_text_file_with_cancel(root, relative, None)
+}
+
+fn read_text_file_with_cancel(
+    root: &Path,
+    relative: &str,
+    cancel: Option<&AtomicBool>,
+) -> io::Result<String> {
     let path = resolve_within(root, relative)?;
     let metadata = std::fs::metadata(&path)?;
     if !metadata.is_file() {
@@ -202,7 +299,8 @@ pub fn read_text_file(root: &Path, relative: &str) -> io::Result<String> {
             "文件超过 200 KB",
         ));
     }
-    std::fs::read_to_string(&path).map_err(|error| {
+    let bytes = read_file_bytes(&path, MAX_FILE_BYTES, cancel)?;
+    String::from_utf8(bytes).map_err(|error| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!("不是 UTF-8 文本: {error}"),
@@ -317,11 +415,22 @@ fn read_image_data(root: &Path, relative: &str) -> io::Result<String> {
     read_image_data_with_options(root, relative, None, None)
 }
 
+#[cfg(test)]
 fn read_image_data_with_options(
     root: &Path,
     relative: &str,
     max_dimension: Option<u32>,
     cache: Option<&crate::image_cache::ImageCacheState>,
+) -> io::Result<String> {
+    read_image_data_with_options_and_cancel(root, relative, max_dimension, cache, None)
+}
+
+fn read_image_data_with_options_and_cancel(
+    root: &Path,
+    relative: &str,
+    max_dimension: Option<u32>,
+    cache: Option<&crate::image_cache::ImageCacheState>,
+    cancel: Option<Arc<AtomicBool>>,
 ) -> io::Result<String> {
     let path = resolve_within(root, relative)?;
     let metadata = std::fs::metadata(&path)?;
@@ -355,19 +464,66 @@ fn read_image_data_with_options(
         }
     }
 
-    let bytes = std::fs::read(&path)?;
-    let data_url = if max_dimension > 0 {
-        crate::image_preview::preview_data_url(&bytes, mime, max_dimension)
-    } else {
-        format!("data:{mime};base64,{}", STANDARD.encode(bytes))
+    let bytes = read_file_bytes(&path, MAX_IMAGE_BYTES, cancel.as_deref())?;
+    if is_cancelled(cancel.as_deref()) {
+        return Err(cancelled_error());
+    }
+    let data_url = match cancel.as_ref() {
+        Some(cancel) => render_image_with_cancel(bytes, mime, max_dimension, Arc::clone(cancel))?,
+        None => render_image_data(bytes, mime, max_dimension),
     };
 
     if let (Some(key), Some(cache)) = (cache_key, cache) {
-        if let Ok(mut guard) = cache.0.lock() {
-            guard.insert(key, data_url.clone());
+        if !is_cancelled(cancel.as_deref()) {
+            if let Ok(mut guard) = cache.0.lock() {
+                guard.insert(key, data_url.clone());
+            }
         }
     }
     Ok(data_url)
+}
+
+fn render_image_data(bytes: Vec<u8>, mime: &str, max_dimension: u32) -> String {
+    if max_dimension > 0 {
+        crate::image_preview::preview_data_url(&bytes, mime, max_dimension)
+    } else {
+        format!("data:{mime};base64,{}", STANDARD.encode(bytes))
+    }
+}
+
+fn render_image_with_cancel(
+    bytes: Vec<u8>,
+    mime: &'static str,
+    max_dimension: u32,
+    cancel: Arc<AtomicBool>,
+) -> io::Result<String> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker_cancel = Arc::clone(&cancel);
+    std::thread::spawn(move || {
+        if is_cancelled(Some(worker_cancel.as_ref())) {
+            let _ = sender.send(Err(cancelled_error()));
+            return;
+        }
+        let result = render_image_data(bytes, mime, max_dimension);
+        if is_cancelled(Some(worker_cancel.as_ref())) {
+            let _ = sender.send(Err(cancelled_error()));
+        } else {
+            let _ = sender.send(Ok(result));
+        }
+    });
+
+    loop {
+        if is_cancelled(Some(cancel.as_ref())) {
+            return Err(cancelled_error());
+        }
+        match receiver.recv_timeout(Duration::from_millis(25)) {
+            Ok(result) => return result,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(io::Error::other("图片预览线程退出"))
+            }
+        }
+    }
 }
 
 fn resolve_for_write(root: &Path, relative: &str) -> io::Result<PathBuf> {
@@ -726,23 +882,50 @@ pub fn list_workspace_dir(workspace: String, relative: String) -> Result<Vec<Dir
     list_dir(Path::new(&workspace), &relative).map_err(|error| error.to_string())
 }
 
-#[tauri::command]
-pub fn read_workspace_file(workspace: String, relative: String) -> Result<String, String> {
-    read_text_file(Path::new(&workspace), &relative).map_err(|error| error.to_string())
+#[tauri::command(async)]
+pub fn read_workspace_file(
+    workspace: String,
+    relative: String,
+    request_id: Option<String>,
+) -> Result<String, String> {
+    let cancellation = register_preview_cancel(request_id.as_deref());
+    read_text_file_with_cancel(
+        Path::new(&workspace),
+        &relative,
+        cancellation.as_ref().map(CancelRegistration::flag_ref),
+    )
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
+pub fn cancel_workspace_read(request_id: String) -> bool {
+    let Ok(cancels) = PREVIEW_CANCELS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+    else {
+        return false;
+    };
+    cancels.get(request_id.trim()).is_some_and(|flag| {
+        flag.store(true, Ordering::SeqCst);
+        true
+    })
+}
+
+#[tauri::command(async)]
 pub fn read_workspace_image(
     workspace: String,
     relative: String,
     max_dimension: Option<u32>,
+    request_id: Option<String>,
     cache: tauri::State<'_, crate::image_cache::ImageCacheState>,
 ) -> Result<String, String> {
-    read_image_data_with_options(
+    let cancellation = register_preview_cancel(request_id.as_deref());
+    read_image_data_with_options_and_cancel(
         Path::new(&workspace),
         &relative,
         max_dimension,
         Some(&cache),
+        cancellation.as_ref().map(CancelRegistration::flag),
     )
     .map_err(|error| error.to_string())
 }
@@ -817,6 +1000,54 @@ mod tests {
         let root = temp_workspace();
         assert_eq!(read_text_file(&root, "README.md").unwrap(), "hello");
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn cancelled_text_read_stops_before_reading() {
+        let root = temp_workspace();
+        let cancel = AtomicBool::new(true);
+
+        let error = read_text_file_with_cancel(&root, "README.md", Some(&cancel)).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn cancelled_image_read_stops_before_rendering() {
+        let root = temp_workspace();
+        fs::write(root.join("pixel.png"), [0x89, 0x50, 0x4e, 0x47]).unwrap();
+        let cancel = Arc::new(AtomicBool::new(true));
+
+        let error = read_image_data_with_options_and_cancel(
+            &root,
+            "pixel.png",
+            Some(40),
+            None,
+            Some(cancel),
+        )
+        .unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn preview_cancel_registry_sets_the_flag_and_cleans_up() {
+        let request_id = format!(
+            "test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let registration = register_preview_cancel(Some(&request_id)).unwrap();
+
+        assert!(cancel_workspace_read(request_id.clone()));
+        assert!(registration.flag().load(Ordering::SeqCst));
+
+        drop(registration);
+        assert!(!cancel_workspace_read(request_id));
     }
 
     #[test]

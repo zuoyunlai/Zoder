@@ -36,6 +36,7 @@ export interface PreviewContext {
   workspace: string;
   maxDimension?: number;
   signal?: AbortSignal;
+  requestId?: string;
 }
 
 export interface PreviewProvider {
@@ -59,11 +60,18 @@ export interface PreviewRegistry {
 async function loadText({
   meta,
   workspace,
+  signal,
+  requestId,
 }: PreviewContext): Promise<PreviewPayload> {
-  const content = await invoke<string>("read_workspace_file", {
+  throwIfAborted(signal);
+  const args = {
     workspace,
     relative: meta.path,
-  });
+  };
+  const content =
+    signal && requestId
+      ? await invokeCancellable<string>("read_workspace_file", args, requestId, signal)
+      : await invoke<string>("read_workspace_file", args);
   return { content };
 }
 
@@ -71,19 +79,28 @@ async function loadImage({
   meta,
   workspace,
   maxDimension,
+  signal,
+  requestId,
 }: PreviewContext): Promise<PreviewPayload> {
-  const image = await invoke<string>("read_workspace_image", {
+  throwIfAborted(signal);
+  const args = {
     workspace,
     relative: meta.path,
     maxDimension: maxDimension ?? IMAGE_PREVIEW_MAX_DIMENSION,
-  });
+  };
+  const image =
+    signal && requestId
+      ? await invokeCancellable<string>("read_workspace_image", args, requestId, signal)
+      : await invoke<string>("read_workspace_image", args);
   return { image };
 }
 
 async function loadMedia({
   meta,
   workspace,
+  signal,
 }: PreviewContext): Promise<PreviewPayload> {
+  throwIfAborted(signal);
   const url = await invoke<string>("prepare_workspace_media", {
     workspace,
     relative: meta.path,
@@ -94,12 +111,60 @@ async function loadMedia({
 async function loadHtml({
   meta,
   workspace,
+  signal,
 }: PreviewContext): Promise<PreviewPayload> {
+  throwIfAborted(signal);
   const url = await invoke<string>("prepare_workspace_html", {
     workspace,
     relative: meta.path,
   });
   return { url };
+}
+
+function abortError(): Error {
+  const error = new Error("preview aborted");
+  error.name = "AbortError";
+  return error;
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw abortError();
+}
+
+function newRequestId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function invokeCancellable<T>(
+  command: string,
+  args: Record<string, unknown>,
+  requestId: string,
+  signal: AbortSignal,
+): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortError());
+
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const finish = (callback: () => void) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      callback();
+    };
+    const onAbort = () => {
+      void invoke("cancel_workspace_read", { requestId }).catch(() => {});
+      finish(() => reject(abortError()));
+    };
+
+    signal.addEventListener("abort", onAbort, { once: true });
+    invoke<T>(command, { ...args, requestId }).then(
+      (value) => finish(() => resolve(value)),
+      (error) => finish(() => reject(error)),
+    );
+  });
 }
 
 const binaryProvider: PreviewProvider = {
@@ -278,6 +343,7 @@ export function clearPreviewCache(): void {
 
 export interface LoadPreviewOptions {
   maxDimension?: number;
+  signal?: AbortSignal;
 }
 
 export async function readFileMeta(
@@ -295,6 +361,8 @@ export async function loadPreviewForMeta(
   meta: FileMeta,
   options: LoadPreviewOptions = {},
 ): Promise<LoadedPreview> {
+  const { signal } = options;
+  throwIfAborted(signal);
   const provider = previewRegistry.resolve(meta);
   const maxDimension = options.maxDimension ?? IMAGE_PREVIEW_MAX_DIMENSION;
   const key = [
@@ -312,20 +380,34 @@ export async function loadPreviewForMeta(
     if (cached) return cached;
   }
 
-  const pending = inFlightPreviews.get(key);
-  if (pending) return pending;
+  if (!signal) {
+    const pending = inFlightPreviews.get(key);
+    if (pending) return pending;
 
-  const request = (async () => {
-    const payload = await provider.load({ meta, workspace, maxDimension });
-    const result = { meta, provider, payload };
-    if (cacheable) previewCache.set(key, result);
-    return result;
-  })().finally(() => {
-    inFlightPreviews.delete(key);
+    const request = (async () => {
+      const payload = await provider.load({ meta, workspace, maxDimension });
+      const result = { meta, provider, payload };
+      if (cacheable) previewCache.set(key, result);
+      return result;
+    })().finally(() => {
+      inFlightPreviews.delete(key);
+    });
+
+    inFlightPreviews.set(key, request);
+    return request;
+  }
+
+  const payload = await provider.load({
+    meta,
+    workspace,
+    maxDimension,
+    signal,
+    requestId: newRequestId(),
   });
-
-  inFlightPreviews.set(key, request);
-  return request;
+  throwIfAborted(signal);
+  const result = { meta, provider, payload };
+  if (cacheable) previewCache.set(key, result);
+  return result;
 }
 
 export async function loadPreviewForFile(
@@ -333,6 +415,8 @@ export async function loadPreviewForFile(
   path: string,
   options: LoadPreviewOptions = {},
 ): Promise<LoadedPreview> {
+  throwIfAborted(options.signal);
   const meta = await readFileMeta(workspace, path);
+  throwIfAborted(options.signal);
   return loadPreviewForMeta(workspace, meta, options);
 }

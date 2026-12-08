@@ -280,6 +280,7 @@ fn main() {
             workspace::read_workspace_file,
             workspace::read_workspace_image,
             workspace::read_workspace_file_meta,
+            workspace::cancel_workspace_read,
             media::prepare_workspace_media,
             media::release_workspace_media,
             html_preview::prepare_workspace_html,

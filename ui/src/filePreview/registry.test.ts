@@ -276,6 +276,51 @@ describe("preview provider registry", () => {
     });
   });
 
+  it("cancels an in-flight text read and rejects with AbortError", async () => {
+    let resolveRead: (value: string) => void = () => {};
+    const read = new Promise<string>((resolve) => {
+      resolveRead = resolve;
+    });
+    invokeMock.mockImplementation((command: string, args?: unknown) => {
+      if (command === "read_workspace_file_meta") {
+        return Promise.resolve(meta("text", "text/plain", "a.txt"));
+      }
+      if (command === "read_workspace_file") {
+        expect(args).toMatchObject({ requestId: expect.any(String) });
+        return read;
+      }
+      if (command === "cancel_workspace_read") {
+        expect(args).toMatchObject({ requestId: expect.any(String) });
+        return Promise.resolve(true);
+      }
+      return Promise.reject(new Error(`unexpected command: ${command}`));
+    });
+
+    const controller = new AbortController();
+    const pending = loadPreviewForFile("G:/w", "a.txt", {
+      signal: controller.signal,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(invokeMock).toHaveBeenCalledWith(
+      "cancel_workspace_read",
+      expect.objectContaining({ requestId: expect.any(String) }),
+    );
+    resolveRead("late");
+  });
+
+  it("does not start a read when the signal is already aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      loadPreviewForFile("G:/w", "a.txt", { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
   it("does not cache media previews", async () => {
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "read_workspace_file_meta") {

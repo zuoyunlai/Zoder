@@ -1164,13 +1164,16 @@ export default function App() {
       return;
     }
     let cancelled = false;
+    const controller = new AbortController();
     setFileContent(null);
     setFileImage(null);
     setFileUrl(null);
     setFileMeta(null);
     setFileError(null);
 
-    void loadPreviewForFile(workspace, selectedFile)
+    void loadPreviewForFile(workspace, selectedFile, {
+      signal: controller.signal,
+    })
       .then(({ meta, payload }) => {
         if (cancelled) return;
         setFileMeta(meta);
@@ -1208,6 +1211,7 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [selectedFile, workspace, fileEpoch]);
 

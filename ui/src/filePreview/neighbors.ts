@@ -77,7 +77,7 @@ export async function preloadNeighborPreviews(
         if (meta.kind === "image" && meta.size > PRELOAD_MAX_IMAGE_BYTES) {
           continue;
         }
-        await loadPreviewForMeta(workspace, meta);
+        await loadPreviewForMeta(workspace, meta, { signal });
         loaded.push(path);
       } catch {
         // Neighbor preloading is best effort; the selected file still loads normally.
