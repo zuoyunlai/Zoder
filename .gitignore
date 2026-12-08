@@ -11,6 +11,8 @@ eval/
 .superpowers/
 .worktrees/
 .claude/worktrees/
+.claude/focus-zoder.ps1
+.claude/zoder-trust-screen.png
 .playwright-mcp/
 .tmp_*
 .video_agent/
