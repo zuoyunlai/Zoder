@@ -1,3 +1,5 @@
+use serde::Serialize;
+use std::fs;
 use std::path::Path;
 use std::process::Command;
 
@@ -80,9 +82,10 @@ fn review_package_with_limit(
     }
 
     let range = format!("{base}..{head}");
-    let log = String::from_utf8_lossy(&run_git(workspace, &["log", "--format=%h %s", &range])?.stdout)
-        .trim_end()
-        .to_string();
+    let log =
+        String::from_utf8_lossy(&run_git(workspace, &["log", "--format=%h %s", &range])?.stdout)
+            .trim_end()
+            .to_string();
     let stat = String::from_utf8_lossy(&run_git(workspace, &["diff", "--stat", &range])?.stdout)
         .trim_end()
         .to_string();
@@ -96,9 +99,7 @@ fn review_package_with_limit(
         "# 审查包：{task_id}\n\n- base: {base}\n- head: {head}\n\n## 提交\n{log}\n\n## 变更统计\n{stat}\n\n## 差异\n{diff}"
     );
     if truncated {
-        content.push_str(&format!(
-            "\n\n[已截断：diff 超过 {max_diff_bytes} 字节]\n"
-        ));
+        content.push_str(&format!("\n\n[已截断：diff 超过 {max_diff_bytes} 字节]\n"));
     }
 
     Ok(ReviewPackage {
@@ -106,6 +107,42 @@ fn review_package_with_limit(
         content,
         truncated,
     })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewPackageResult {
+    pub path: String,
+    pub bytes: usize,
+    pub truncated: bool,
+}
+
+fn write_review_package_at(
+    workspace: &Path,
+    task_id: &str,
+    base: &str,
+    head: &str,
+) -> Result<ReviewPackageResult, String> {
+    let package = review_package(workspace, task_id, base, head)?;
+    let directory = workspace.join(".zoder").join("sdd").join("reviews");
+    fs::create_dir_all(&directory).map_err(|error| format!("无法创建审查包目录：{error}"))?;
+    let target = workspace.join(&package.relative);
+    fs::write(&target, &package.content).map_err(|error| format!("无法写入审查包：{error}"))?;
+    Ok(ReviewPackageResult {
+        path: package.relative,
+        bytes: package.content.len(),
+        truncated: package.truncated,
+    })
+}
+
+#[tauri::command(async)]
+pub fn write_review_package(
+    workspace: String,
+    task_id: String,
+    base: String,
+    head: String,
+) -> Result<ReviewPackageResult, String> {
+    write_review_package_at(Path::new(&workspace), &task_id, &base, &head)
 }
 
 #[cfg(test)]
@@ -222,5 +259,17 @@ mod tests {
         assert_eq!(safe_task_id("a/b c"), "a-b-c");
         assert_eq!(safe_task_id("../x"), "..-x");
         assert_eq!(safe_task_id(""), "task");
+    }
+
+    #[test]
+    fn writes_the_package_under_the_workspace() {
+        let (root, base, head) = repo_with_two_commits();
+        let result = write_review_package_at(&root, "task 1", &base, &head).unwrap();
+
+        assert_eq!(result.path, ".zoder/sdd/reviews/task-1.review.md");
+        assert!(result.bytes > 0);
+        let written = fs::read_to_string(root.join(&result.path)).unwrap();
+        assert!(written.contains("## 差异"));
+        fs::remove_dir_all(root).ok();
     }
 }
