@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  formatArgs,
   loadMcpServers,
   parseArgs,
   parseEnv,
@@ -198,5 +199,13 @@ describe("mcp settings", () => {
   it("parses arguments and environment lines", () => {
     expect(parseArgs("  -y   server  ")).toEqual(["-y", "server"]);
     expect(parseEnv("A=1\n\nBAD\nB = two\n")).toEqual({ A: "1", B: "two" });
+  });
+
+  it("round-trips arguments that contain spaces", () => {
+    const args = ["--root", "C:\\Program Files\\tool", "--say", 'a "quote"'];
+    const line = formatArgs(args);
+
+    expect(parseArgs(line)).toEqual(args);
+    expect(line).toContain('"C:\\Program Files\\tool"');
   });
 });

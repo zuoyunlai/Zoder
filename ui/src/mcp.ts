@@ -93,7 +93,52 @@ export function toAcpMcpServers(servers: McpServerConfig[]): McpServer[] {
 }
 
 export function parseArgs(value: string): string[] {
-  return value.split(/\s+/).filter(Boolean);
+  const tokens: string[] = [];
+  let current = "";
+  let hasCurrent = false;
+  let quote: '"' | "'" | null = null;
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index];
+    if (quote) {
+      if (char === "\\" && value[index + 1] === quote) {
+        current += quote;
+        index += 1;
+        continue;
+      }
+      if (char === quote) {
+        quote = null;
+        continue;
+      }
+      current += char;
+      hasCurrent = true;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      hasCurrent = true;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      if (hasCurrent) {
+        tokens.push(current);
+        current = "";
+        hasCurrent = false;
+      }
+      continue;
+    }
+    current += char;
+    hasCurrent = true;
+  }
+  if (hasCurrent) tokens.push(current);
+  return tokens;
+}
+
+export function formatArgs(args: string[]): string {
+  return args
+    .map((arg) =>
+      /[\s"']/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg,
+    )
+    .join(" ");
 }
 
 export function parseMcpConfig(raw: string): McpServerConfig[] | null {

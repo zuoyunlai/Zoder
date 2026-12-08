@@ -184,11 +184,13 @@ export function SkillSettings() {
     setError(null);
     setMessage(null);
     try {
+      const entries = await listSkills();
+      setSkills(entries);
       const previous = await loadSkillsLock(workspace);
-      const lock = await buildSkillsLock(skills, previous ?? undefined);
+      const lock = await buildSkillsLock(entries, previous ?? undefined);
       await saveSkillsLock(workspace, lock);
       setLockExists(true);
-      setLockStatus(await compareSkillsLock(skills, lock));
+      setLockStatus(await compareSkillsLock(entries, lock));
       setMessage(t("技能锁已更新"));
     } catch (lockError) {
       setError(errorMessage(lockError));
@@ -327,6 +329,7 @@ export function SkillSettings() {
           lockError = error;
         }
       }
+      await refresh();
       setMessage(t("已删除技能“{name}”", { name: entry.name }));
       if (lockError) {
         setError(
@@ -335,7 +338,6 @@ export function SkillSettings() {
           }),
         );
       }
-      await refresh();
     } catch (deleteError) {
       setError(errorMessage(deleteError));
     }
@@ -489,7 +491,11 @@ export function SkillSettings() {
             if (!file) return;
             void file
               .text()
-              .then((text) => setImporting({ ...importing, data: text }));
+              .then((text) =>
+                setImporting((previous) =>
+                  previous ? { ...previous, data: text } : previous,
+                ),
+              );
           }}
         />
         <textarea

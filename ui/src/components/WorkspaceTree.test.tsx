@@ -100,6 +100,33 @@ describe("WorkspaceTree", () => {
     expect(onOpenFile).toHaveBeenCalledWith("README.md");
   });
 
+  it("drops entries that arrive after the workspace changed", async () => {
+    let releaseOld: (entries: DirEntry[]) => void = () => {};
+    const oldListing = new Promise<DirEntry[]>((resolve) => {
+      releaseOld = resolve;
+    });
+    const oldListDir = vi.fn((relative: string) =>
+      relative === "" ? oldListing : Promise.resolve([]),
+    );
+    const newListDir = vi.fn(async () => [
+      { name: "new.txt", path: "new.txt", isDir: false },
+    ]);
+
+    const { rerender } = render(
+      <WorkspaceTree root="C:/old" listDir={oldListDir} onOpenFile={() => {}} />,
+    );
+    rerender(
+      <WorkspaceTree root="C:/new" listDir={newListDir} onOpenFile={() => {}} />,
+    );
+    expect(await screen.findByText("new.txt")).toBeInTheDocument();
+
+    releaseOld([{ name: "old.txt", path: "old.txt", isDir: false }]);
+    await waitFor(() =>
+      expect(screen.queryByText("old.txt")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("new.txt")).toBeInTheDocument();
+  });
+
   it("shows an error with a retry action", async () => {
     let failed = false;
     const listDir = vi.fn(async (relative: string) => {

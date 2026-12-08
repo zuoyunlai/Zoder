@@ -103,8 +103,10 @@ export function WorkspaceTree({
   const contextRef = useRef<HTMLDivElement>(null);
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
+  const rootEpoch = useRef(0);
 
   async function load(relative: string, force = false, silent = false) {
+    const epoch = rootEpoch.current;
     const existing = nodes[relative];
     if (!force && (existing?.entries || existing?.loading)) return;
 
@@ -116,11 +118,13 @@ export function WorkspaceTree({
     }
     try {
       const entries = await listDirRef.current(relative);
+      if (rootEpoch.current !== epoch) return;
       setNodes((previous) => ({
         ...previous,
         [relative]: { entries, loading: false },
       }));
     } catch (error) {
+      if (rootEpoch.current !== epoch) return;
       if (silent) return;
       setNodes((previous) => ({
         ...previous,
@@ -163,6 +167,7 @@ export function WorkspaceTree({
   }
 
   useEffect(() => {
+    rootEpoch.current += 1;
     const stored = loadExpanded(root);
     setNodes({});
     setExpanded(stored);

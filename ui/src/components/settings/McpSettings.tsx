@@ -4,6 +4,7 @@ import { useT } from "../../i18n";
 import { connectionStatus } from "../../mcpAuth";
 import { useAppStore } from "../../state/store";
 import {
+  formatArgs,
   loadMcpServers,
   parseArgs,
   parseEnv,
@@ -146,7 +147,7 @@ export function McpSettings() {
     setName(server.name);
     setTransport(server.transport);
     setCommand(server.command);
-    setArgs(server.args.join(" "));
+    setArgs(formatArgs(server.args));
     setEnv(formatRecord(server.env));
     setUrl(server.url);
     setHeaders(formatRecord(server.headers));
@@ -160,6 +161,9 @@ export function McpSettings() {
   }
 
   function remove(serverName: string) {
+    if (!window.confirm(t("移除 MCP 服务器“{name}”？", { name: serverName }))) {
+      return;
+    }
     update(servers.filter((server) => server.name !== serverName));
     if (editingName === serverName) cancelEdit();
     setMessage(t("已移除，新建或重新打开会话后生效"));

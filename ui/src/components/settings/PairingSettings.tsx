@@ -241,11 +241,20 @@ export function PairingSettings() {
           <button
             type="button"
             onClick={() => {
-              void invoke("stop_pairing");
-              setPairingLink("");
-              setReadOnlyLink(false);
-              setClients([]);
-              setMessage(t("配对已停止"));
+              void (async () => {
+                setMessage(null);
+                try {
+                  await invoke("stop_pairing");
+                  setPairingLink("");
+                  setReadOnlyLink(false);
+                  setClients([]);
+                  setMessage(t("配对已停止"));
+                } catch (error) {
+                  setMessage(
+                    error instanceof Error ? error.message : String(error),
+                  );
+                }
+              })();
             }}
             className="rounded-md border border-border px-3 py-1.5 text-sm"
           >

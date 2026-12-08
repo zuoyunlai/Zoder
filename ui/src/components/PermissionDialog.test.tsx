@@ -112,6 +112,29 @@ describe("PermissionDialog", () => {
     }
   });
 
+  it("sends the reject option that was clicked", () => {
+    const onAllow = vi.fn();
+    const onReject = vi.fn();
+    render(
+      <PermissionDialog
+        permission={{
+          ...permission,
+          options: [
+            { optionId: "reject_once", name: "reject_once", kind: "reject_once" },
+            { optionId: "reject_always", name: "reject_always", kind: "reject_always" },
+          ],
+        }}
+        onAllow={onAllow}
+        onReject={onReject}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "始终拒绝" }));
+
+    expect(onAllow).toHaveBeenCalledWith("reject_always");
+    expect(onReject).not.toHaveBeenCalled();
+  });
+
   it("falls back to the localized tool label for an empty title", () => {
     render(
       <PermissionDialog

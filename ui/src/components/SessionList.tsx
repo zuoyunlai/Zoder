@@ -94,6 +94,25 @@ function messageCount(session: SessionInfo): number | null {
 const COLLAPSED_KEY = "zoder.collapsedProjects";
 const PINNED_KEY = "zoder.pinnedSessions";
 
+const WORKSPACE_MENU_WIDTH = 192;
+const WORKSPACE_MENU_HEIGHT = 260;
+const SESSION_MENU_WIDTH = 208;
+const SESSION_MENU_HEIGHT = 420;
+const HOVER_CARD_WIDTH = 256;
+const HOVER_CARD_HEIGHT = 140;
+
+function clampToViewport(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): { left: number; top: number } {
+  return {
+    left: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
+    top: Math.max(8, Math.min(y, window.innerHeight - height - 8)),
+  };
+}
+
 function parseIds(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   return value.filter((item): item is string => typeof item === "string");
@@ -179,8 +198,16 @@ export function SessionList({
   const t = useT();
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
   const [archivedWorkspacesOpen, setArchivedWorkspacesOpen] = useState(false);
-  const [menuFor, setMenuFor] = useState<string | null>(null);
-  const [sessionMenu, setSessionMenu] = useState<string | null>(null);
+  const [menuFor, setMenuFor] = useState<{
+    group: SessionGroup;
+    left: number;
+    top: number;
+  } | null>(null);
+  const [sessionMenu, setSessionMenu] = useState<{
+    session: SessionInfo;
+    left: number;
+    top: number;
+  } | null>(null);
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const [pinned, setPinned] = useState<Set<string>>(loadPinned);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -323,6 +350,11 @@ export function SessionList({
   const allGroups = [...groups.filter((group) => group.visible), ...extra];
   const activeGroup =
     allGroups.find((group) => group.path === normalizedActive) ?? allGroups[0];
+  const menuGroup = menuFor?.group ?? null;
+  const menuSession = sessionMenu?.session ?? null;
+  const menuSessionPinned = menuSession
+    ? pinned.has(menuSession.sessionId)
+    : false;
 
   function metaLine(session: SessionInfo, time: string) {
     const count = messageCount(session);
@@ -408,7 +440,15 @@ export function SessionList({
                 }`}
                 onContextMenu={(event) => {
                   event.preventDefault();
-                  setMenuFor(group.key);
+                  setMenuFor({
+                    group,
+                    ...clampToViewport(
+                      event.clientX,
+                      event.clientY,
+                      WORKSPACE_MENU_WIDTH,
+                      WORKSPACE_MENU_HEIGHT,
+                    ),
+                  });
                 }}
               >
                 <button
@@ -432,11 +472,22 @@ export function SessionList({
                   type="button"
                   aria-label={t("工作区操作 {name}", { name: group.name })}
                   title={t("工作区操作")}
-                  onClick={() =>
-                    setMenuFor((previous) =>
-                      previous === group.key ? null : group.key,
-                    )
-                  }
+                  onClick={(event) => {
+                    if (menuFor?.group.key === group.key) {
+                      setMenuFor(null);
+                      return;
+                    }
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setMenuFor({
+                      group,
+                      ...clampToViewport(
+                        rect.right - WORKSPACE_MENU_WIDTH,
+                        rect.bottom + 4,
+                        WORKSPACE_MENU_WIDTH,
+                        WORKSPACE_MENU_HEIGHT,
+                      ),
+                    });
+                  }}
                   className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
                 >
                   <MoreHorizontal className="h-4 w-4" />
@@ -452,86 +503,6 @@ export function SessionList({
                 >
                   <Plus className="h-4 w-4" />
                 </button>
-
-                {menuFor === group.key ? (
-                  <>
-                    <div
-                      className="fixed inset-0 z-20"
-                      onClick={() => setMenuFor(null)}
-                    />
-                    <div className="absolute right-0 top-full z-30 mt-1 w-48 rounded-lg border border-border bg-card py-1 text-sm shadow-xl">
-                      {group.project && onRenameWorkspace ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMenuFor(null);
-                            onRenameWorkspace(group.project as Project);
-                          }}
-                          className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                          {t("重命名")}
-                        </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMenuFor(null);
-                          onRevealWorkspace?.(group.path);
-                        }}
-                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        {t("在文件夹显示")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMenuFor(null);
-                          onCopyWorkspace?.(group.path);
-                        }}
-                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
-                      >
-                        <Copy className="h-3.5 w-3.5" />
-                        {t("复制目录")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMenuFor(null);
-                          onOpenWorkspace?.(group.path);
-                        }}
-                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
-                      >
-                        <FolderOpen className="h-3.5 w-3.5" />
-                        {t("打开目录")}
-                      </button>
-                      <div className="my-1 border-t border-border" />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMenuFor(null);
-                          onArchiveWorkspace?.(group.path);
-                        }}
-                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
-                      >
-                        <Archive className="h-3.5 w-3.5" />
-                        {t("归档工作区")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMenuFor(null);
-                          onDeleteWorkspace?.(group.path);
-                        }}
-                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-muted"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        {t("删除工作区")}
-                      </button>
-                    </div>
-                  </>
-                ) : null}
               </div>
 
               {isOpen ? (
@@ -566,8 +537,12 @@ export function SessionList({
                                 event.currentTarget.getBoundingClientRect();
                               setHoverInfo({
                                 session,
-                                top: rect.top,
-                                left: rect.right + 8,
+                                ...clampToViewport(
+                                  rect.right + 8,
+                                  rect.top,
+                                  HOVER_CARD_WIDTH,
+                                  HOVER_CARD_HEIGHT,
+                                ),
                               });
                             }}
                             onMouseLeave={() => setHoverInfo(null)}
@@ -575,7 +550,15 @@ export function SessionList({
                               event.preventDefault();
                               setHoverInfo(null);
                               setMoveMenuOpen(false);
-                              setSessionMenu(session.sessionId);
+                              setSessionMenu({
+                                session,
+                                ...clampToViewport(
+                                  event.clientX,
+                                  event.clientY,
+                                  SESSION_MENU_WIDTH,
+                                  SESSION_MENU_HEIGHT,
+                                ),
+                              });
                             }}
                           >
                             <button
@@ -630,14 +613,27 @@ export function SessionList({
                                 type="button"
                                 aria-label={t("会话操作 {title}", { title })}
                                 title={t("会话操作")}
-                                onClick={() => {
+                                onClick={(event) => {
                                   setHoverInfo(null);
                                   setMoveMenuOpen(false);
-                                  setSessionMenu((previous) =>
-                                    previous === session.sessionId
-                                      ? null
-                                      : session.sessionId,
-                                  );
+                                  if (
+                                    sessionMenu?.session.sessionId ===
+                                    session.sessionId
+                                  ) {
+                                    setSessionMenu(null);
+                                    return;
+                                  }
+                                  const rect =
+                                    event.currentTarget.getBoundingClientRect();
+                                  setSessionMenu({
+                                    session,
+                                    ...clampToViewport(
+                                      rect.right - SESSION_MENU_WIDTH,
+                                      rect.bottom + 4,
+                                      SESSION_MENU_WIDTH,
+                                      SESSION_MENU_HEIGHT,
+                                    ),
+                                  });
                                 }}
                                 className="rounded p-1 text-muted-foreground hover:text-foreground"
                               >
@@ -671,140 +667,6 @@ export function SessionList({
                               </button>
                             </span>
 
-                            {sessionMenu === session.sessionId ? (
-                              <>
-                                <div
-                                  className="fixed inset-0 z-20"
-                                  onClick={() => setSessionMenu(null)}
-                                />
-                                <div
-                                  data-testid="session-menu"
-                                  className="absolute right-1 top-full z-30 mt-1 w-52 rounded-lg border border-border bg-card py-1 text-sm shadow-xl"
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSessionMenu(null);
-                                      togglePin(session.sessionId);
-                                    }}
-                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
-                                  >
-                                    <Pin className="h-3.5 w-3.5" />
-                                    {isPinned ? t("取消置顶") : t("置顶会话")}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSessionMenu(null);
-                                      onRename(session);
-                                    }}
-                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
-                                  >
-                                    <Pencil className="h-3.5 w-3.5" />
-                                    {t("重命名")}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSessionMenu(null);
-                                      void copySessionId(session.sessionId);
-                                    }}
-                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
-                                  >
-                                    <Copy className="h-3.5 w-3.5" />
-                                    {t("复制 Session ID")}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSessionMenu(null);
-                                      onExport(session);
-                                    }}
-                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
-                                  >
-                                    <Download className="h-3.5 w-3.5" />
-                                    {t("导出 Markdown")}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setMoveMenuOpen((open) => !open)}
-                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
-                                  >
-                                    <FolderOpen className="h-3.5 w-3.5" />
-                                    <span className="flex-1">
-                                      {t("移动到工作区")}
-                                    </span>
-                                    <ChevronRight className="h-3 w-3 text-muted-foreground" />
-                                  </button>
-                                  {moveMenuOpen ? (
-                                    <div className="ml-6 border-l border-border pl-1">
-                                      {workspaces.filter(
-                                        (workspace) =>
-                                          normalizeWorkspacePath(
-                                            workspace.path,
-                                          ) !==
-                                          normalizeWorkspacePath(session.cwd),
-                                      ).length === 0 ? (
-                                        <p className="px-3 py-1 text-xs text-muted-foreground">
-                                          {t("没有其他工作区")}
-                                        </p>
-                                      ) : (
-                                        workspaces
-                                          .filter(
-                                            (workspace) =>
-                                              normalizeWorkspacePath(
-                                                workspace.path,
-                                              ) !==
-                                              normalizeWorkspacePath(
-                                                session.cwd,
-                                              ),
-                                          )
-                                          .map((workspace) => (
-                                            <button
-                                              key={workspace.path}
-                                              type="button"
-                                              onClick={() => {
-                                                setSessionMenu(null);
-                                                setMoveMenuOpen(false);
-                                                onMoveSession?.(
-                                                  session.sessionId,
-                                                  workspace.path,
-                                                );
-                                              }}
-                                              className="flex w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-muted"
-                                            >
-                                              {workspace.name}
-                                            </button>
-                                          ))
-                                      )}
-                                    </div>
-                                  ) : null}
-                                  <div className="my-1 border-t border-border" />
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSessionMenu(null);
-                                      onArchive(session);
-                                    }}
-                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
-                                  >
-                                    <Archive className="h-3.5 w-3.5" />
-                                    {t("归档会话")}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSessionMenu(null);
-                                      onDelete(session);
-                                    }}
-                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-muted"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                    {t("删除会话")}
-                                  </button>
-                                </div>
-                              </>
-                            ) : null}
                           </div>
                         </li>
                       );
@@ -935,6 +797,221 @@ export function SessionList({
           </li>
         ) : null}
       </ul>
+      {menuFor || sessionMenu ? (
+        <div
+          className="fixed inset-0 z-20"
+          onClick={() => {
+            setMenuFor(null);
+            setSessionMenu(null);
+            setMoveMenuOpen(false);
+          }}
+        />
+      ) : null}
+      {menuGroup && menuFor ? (
+        <div
+          className="fixed z-30 rounded-lg border border-border bg-card py-1 text-sm shadow-xl"
+          style={{
+            left: menuFor.left,
+            top: menuFor.top,
+            width: WORKSPACE_MENU_WIDTH,
+          }}
+        >
+          {menuGroup.project && onRenameWorkspace ? (
+            <button
+              type="button"
+              onClick={() => {
+                setMenuFor(null);
+                onRenameWorkspace(menuGroup.project as Project);
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              {t("重命名")}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => {
+              setMenuFor(null);
+              onRevealWorkspace?.(menuGroup.path);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            {t("在文件夹显示")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMenuFor(null);
+              onCopyWorkspace?.(menuGroup.path);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            {t("复制目录")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMenuFor(null);
+              onOpenWorkspace?.(menuGroup.path);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            {t("打开目录")}
+          </button>
+          <div className="my-1 border-t border-border" />
+          <button
+            type="button"
+            onClick={() => {
+              setMenuFor(null);
+              onArchiveWorkspace?.(menuGroup.path);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+          >
+            <Archive className="h-3.5 w-3.5" />
+            {t("归档工作区")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMenuFor(null);
+              onDeleteWorkspace?.(menuGroup.path);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-muted"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {t("删除工作区")}
+          </button>
+        </div>
+      ) : null}
+      {sessionMenu ? (
+        <div
+          data-testid="session-menu"
+          className="fixed z-30 rounded-lg border border-border bg-card py-1 text-sm shadow-xl"
+          style={{
+            left: sessionMenu.left,
+            top: sessionMenu.top,
+            width: SESSION_MENU_WIDTH,
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setSessionMenu(null);
+              togglePin(sessionMenu.session.sessionId);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+          >
+            <Pin className="h-3.5 w-3.5" />
+            {menuSessionPinned ? t("取消置顶") : t("置顶会话")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSessionMenu(null);
+              onRename(sessionMenu.session);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+            {t("重命名")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSessionMenu(null);
+              void copySessionId(sessionMenu.session.sessionId);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            {t("复制 Session ID")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSessionMenu(null);
+              onExport(sessionMenu.session);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {t("导出 Markdown")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setMoveMenuOpen((open) => !open)}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            <span className="flex-1">{t("移动到工作区")}</span>
+            <ChevronRight className="h-3 w-3 text-muted-foreground" />
+          </button>
+          {moveMenuOpen ? (
+            <div className="ml-6 border-l border-border pl-1">
+              {workspaces.filter(
+                (workspace) =>
+                  normalizeWorkspacePath(workspace.path) !==
+                  normalizeWorkspacePath(sessionMenu.session.cwd),
+              ).length === 0 ? (
+                <p className="px-3 py-1 text-xs text-muted-foreground">
+                  {t("没有其他工作区")}
+                </p>
+              ) : (
+                workspaces
+                  .filter(
+                    (workspace) =>
+                      normalizeWorkspacePath(workspace.path) !==
+                      normalizeWorkspacePath(sessionMenu.session.cwd),
+                  )
+                  .map((workspace) => (
+                    <button
+                      key={workspace.path}
+                      type="button"
+                      onClick={() => {
+                        setSessionMenu(null);
+                        setMoveMenuOpen(false);
+                        onMoveSession?.(
+                          sessionMenu.session.sessionId,
+                          workspace.path,
+                        );
+                      }}
+                      className="flex w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-muted"
+                    >
+                      {workspace.name}
+                    </button>
+                  ))
+              )}
+            </div>
+          ) : null}
+          <div className="my-1 border-t border-border" />
+          <button
+            type="button"
+            onClick={() => {
+              setSessionMenu(null);
+              onArchive(sessionMenu.session);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+          >
+            <Archive className="h-3.5 w-3.5" />
+            {t("归档会话")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSessionMenu(null);
+              onDelete(sessionMenu.session);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-muted"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {t("删除会话")}
+          </button>
+        </div>
+      ) : null}
       {hoverInfo ? (
         <div
           className="pointer-events-none fixed z-40 w-64 rounded-xl border border-border bg-card p-3 text-sm shadow-xl"

@@ -111,6 +111,32 @@ describe("RightPanel", () => {
     expect(screen.getByText(/hello world/)).toBeInTheDocument();
   });
 
+  it("asks before leaving an edited file", async () => {
+    setFeatureEnabled("SymbolIndex", false);
+    const onCloseFile = vi.fn();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    renderPanel({
+      selectedFile: "README.md",
+      fileContent: "hello",
+      onSaveFile: async () => {},
+      onCloseFile,
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+    fireEvent.change(await screen.findByRole("textbox"), {
+      target: { value: "changed" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "返回文件列表" }));
+
+    expect(confirm).toHaveBeenCalled();
+    expect(onCloseFile).not.toHaveBeenCalled();
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "返回文件列表" }));
+    expect(onCloseFile).toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
   it("uses file metadata to enable the markdown preview", () => {
     renderPanel({
       selectedFile: "README.md",

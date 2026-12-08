@@ -32,6 +32,7 @@ export interface FilePreviewProps {
   onClose: () => void;
   onSave?: (content: string) => Promise<void>;
   onAttachSelection?: (selection: FileSelection) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 const MAX_PREVIEW_LINES = 500;
@@ -54,6 +55,7 @@ export function FilePreview({
   onClose,
   onSave,
   onAttachSelection,
+  onDirtyChange,
 }: FilePreviewProps) {
   const t = useT();
   const lineNumbers = useLineNumbersEnabled();
@@ -80,10 +82,21 @@ export function FilePreview({
   const previewRef = useRef<HTMLDivElement | null>(null);
   const plainRef = useRef<HTMLPreElement | null>(null);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
-  const targetLine = initialLine ?? jumpLine ?? undefined;
+  const targetLine = jumpLine ?? initialLine ?? undefined;
 
   const isMarkdown = markdownPreview ?? false;
   const dirty = editing && draft !== content;
+  const dirtyNotified = useRef(false);
+
+  useEffect(() => {
+    if (dirty === dirtyNotified.current) return;
+    dirtyNotified.current = dirty;
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
+    setJumpLine(null);
+  }, [initialLine]);
 
   useEffect(() => {
     setEditing(false);
