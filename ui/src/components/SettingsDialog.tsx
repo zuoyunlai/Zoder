@@ -37,7 +37,6 @@ import { ScheduleSettings } from "./settings/ScheduleSettings";
 import { SkillSettings } from "./settings/SkillSettings";
 import { ClaudeAgentSettings } from "./settings/ClaudeAgentSettings";
 import { ThemeSettings } from "./settings/ThemeSettings";
-import { WorkspaceTrustSettings } from "./settings/WorkspaceTrustSettings";
 
 export interface SettingsDialogProps {
   open: boolean;
@@ -78,12 +77,6 @@ const SECTIONS = [
     label: "通用",
     icon: Languages,
     keywords: ["语言", "字号", "字体", "导出", "聊天宽度", "外观"],
-  },
-  {
-    id: "trust",
-    label: "工作区信任",
-    icon: ShieldCheck,
-    keywords: ["信任", "工作区", "trust", "AGENTS.md", "指令", "安全"],
   },
   {
     id: "features",
@@ -321,7 +314,6 @@ export function SettingsDialog({
           </header>
           <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto p-5">
             {section === "general" ? <GeneralSettings /> : null}
-            {section === "trust" ? <WorkspaceTrustSettings /> : null}
             {section === "features" ? <FeatureSettings /> : null}
             {section === "privacy" ? <PrivacySettings /> : null}
             {section === "logs" ? <LogSettings /> : null}
