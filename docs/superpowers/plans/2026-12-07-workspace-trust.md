@@ -10,6 +10,10 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-07-workspace-trust-design.md`
 
+## Execution note (2026-12-08)
+
+The shared `.build/goose` scratch checkout was reset by another session mid-run. Tasks 7–9 run in an isolated goose worktree at `G:\Zoder\.worktrees\workspace-trust\.worktrees\goose-trust`, based on our feature tip `ad49f7d` (baseline `34b40a1`). Where this plan says `.build/goose`, use that worktree. Do not run `scripts/build-goose.ps1` against the shared `.build/goose` until the other session's work is reconciled.
+
 ## Global Constraints
 
 - Windows only. Paths may be drive-letter, UNC, `\\?\`-prefixed, mixed-case, or have trailing separators.
@@ -19,7 +23,8 @@
 - User-level content (`~/.agents`, `~/.claude/settings.json`, user plugins/MCP) is never gated.
 - A trusted root covers itself and its descendants, never its ancestors.
 - Keep upstream goose behavior when `ZODER_WORKSPACE_TRUST_FILE` is unset: everything trusted.
-- New goose changes go into `.build/goose`, then become `patches/goose/0051-workspace-trust.patch`.
+- New goose changes go into `.build/goose`, then become `patches/goose/0052-workspace-trust.patch`.
+- Before goose work, apply the existing patches with `powershell -File scripts/build-goose.ps1 -SkipBuild -SkipCopy`, then create a temporary baseline commit in `.build/goose` (`git add -A && git commit -m "zoder patches baseline"`). `0052` is the diff against that baseline, not against the clean tag. Record the baseline SHA in the ledger; use it explicitly, not `HEAD`, because later feature commits may sit on top.
 - Commit steps below are for when the user has approved committing; otherwise stop after the verification step.
 - Comments say why, not what. No new dependencies unless the plan names them.
 
@@ -50,6 +55,7 @@ These are the failure modes most likely to bite a user; each gets a test in its 
   - `pub fn trust_path(goose_home: &Path) -> PathBuf`
   - `pub fn normalize_key(path: &Path) -> String`
   - `pub fn status(goose_home: &Path, workspace: &str) -> Result<Option<TrustValue>, String>`
+  - `status` returns the effective trust for the workspace: an exact entry, else the longest matching parent entry (trusted or untrusted); `None` only when no entry covers it.`
   - `pub fn set(goose_home: &Path, workspace: &str, trusted: bool) -> Result<(), String>`
   - `pub fn list(goose_home: &Path) -> Result<Vec<TrustEntry>, String>`
   - `pub fn matching_root(goose_home: &Path, workspace: &str) -> Option<PathBuf>`
@@ -96,6 +102,16 @@ fn matching_root_prefers_longest_trusted_prefix() {
 }
 
 #[test]
+fn status_inherits_from_parent_entry() {
+    let dir = tempdir();
+    set(&dir, r"C:\repo", true).unwrap();
+    assert_eq!(status(&dir, r"C:\repo\sub").unwrap(), Some(TrustValue::Trusted));
+    set(&dir, r"C:\repo", false).unwrap();
+    assert_eq!(status(&dir, r"C:\repo\sub").unwrap(), Some(TrustValue::Untrusted));
+    assert_eq!(status(&dir, r"C:\repo2").unwrap(), None);
+}
+
+#[test]
 fn normalizes_verbatim_and_trailing_separators() {
     assert_eq!(normalize_key(Path::new(r"\\?\C:\Repo\")), normalize_key(Path::new(r"C:\repo")));
 }
@@ -115,7 +131,7 @@ Use `serde_json` with `{ "version": 1, "workspaces": { "<normalized path>": "tru
 `status`: missing file → `Ok(None)`; corrupt file → log `crate::log_warn!` and `Ok(None)`; otherwise exact normalized match.
 `set`: lock; read existing entries (corrupt → back up to `workspace-trust.json.corrupt-<unix_ms>` and start empty); write entry; atomic write.
 `list`: sorted by path.
-`matching_root`: among `trusted` entries whose normalized path is a prefix of the workspace, return the longest.
+`matching_root`: return the longest covering entry only when that entry is `trusted`; if the longest covering entry is `untrusted`, return `None`. This keeps the child-override rule consistent with `status`.
 
 Tauri commands take `State<'_, GooseState>` and use `state.home`:
 
@@ -176,11 +192,15 @@ git commit -m "feat: add workspace trust registry and commands"
 
 **Interfaces:**
 - Produces:
-  - `pub struct TrustSnapshot { pub trusted: bool, pub root: PathBuf }`
+  - `pub struct TrustSnapshot { pub trusted: bool, pub root: Option<PathBuf> }` (`None` = unrestricted)
   - `impl TrustSnapshot { pub fn trusted_at(root: &Path) -> Self; pub fn for_dir(working_dir: &Path) -> Self; pub fn allows(&self, dir: &Path) -> bool; }`
   - `pub fn is_trusted(working_dir: &Path) -> bool`
   - `pub fn matching_root(working_dir: &Path) -> Option<PathBuf>`
 - Consumed by: Tasks 3–8.
+
+- [ ] **Step 0: Establish the patched baseline**
+
+Run `powershell -File scripts/build-goose.ps1 -SkipBuild -SkipCopy` from the worktree root, then in `.build/goose` run `git add -A && git commit -m "zoder patches baseline"`. Record the commit: `git -C .build/goose rev-parse HEAD`.
 
 - [ ] **Step 1: Write failing tests**
 
@@ -222,7 +242,7 @@ Expected: FAIL with “cannot find module”.
 - [ ] **Step 3: Implement the module**
 
 Read `ZODER_WORKSPACE_TRUST_FILE`. Unset/empty → `TrustSnapshot::trusted_at(working_dir)`.
-Missing/corrupt/unknown version/unlisted → `TrustSnapshot { trusted: false, root: working_dir }`.
+Missing/corrupt/unknown version/unlisted → `TrustSnapshot { trusted: false, root: None }`.
 Trusted entries: choose the longest normalized key that is a component prefix of the working dir; `root` is that key.
 Cache parsed registry by `(mtime, len)` in a `OnceLock<Mutex<...>>`; do not cache trust decisions, only the parsed map.
 `allows(dir)` = `trusted && normalized(dir).starts_with(normalized(root))` with component-aware comparison.
@@ -244,7 +264,7 @@ Expected: PASS.
 **Interfaces:**
 - Produces:
   - `Session { pub workspace_trusted: bool, pub workspace_trust_root: Option<PathBuf>, ... }`
-  - `impl Session { pub fn trust_snapshot(&self) -> crate::workspace_trust::TrustSnapshot; }`
+  - `impl Session { pub fn trust_snapshot(&self) -> crate::workspace_trust::TrustSnapshot; }` — reconstructs `TrustSnapshot { trusted, root: workspace_trust_root.clone() }`; a trusted session with a NULL root is unrestricted (legacy/env-unset behavior).
   - schema v19 with columns `workspace_trusted BOOLEAN NOT NULL DEFAULT 1` and `workspace_trust_root TEXT`
 - Consumed by: Tasks 4–8.
 
@@ -271,7 +291,8 @@ async fn legacy_rows_default_to_trusted() {
     // insert a row with no workspace_trusted column value (default 1)
     let loaded = manager.get_session("legacy", false).await.unwrap();
     assert!(loaded.workspace_trusted);
-    assert_eq!(loaded.trust_snapshot().root, loaded.working_dir);
+    assert_eq!(loaded.trust_snapshot().root, None);
+    assert!(loaded.trust_snapshot().allows(Path::new(r"C:\anything")));
 }
 ```
 
@@ -288,18 +309,20 @@ Expected: FAIL (unknown field).
 4. Add the fields to `Session`; `workspace_trusted` defaults `true`, `workspace_trust_root` defaults `None`.
 5. Update every `SELECT ... FROM sessions` list (`get_session`, `insert_session` readback, `list_sessions`) and every `INSERT INTO sessions`/`RETURNING` list to include them.
 6. Update `impl sqlx::FromRow for Session` to read `workspace_trusted` with `unwrap_or(true)` and `workspace_trust_root` with `.ok().flatten()`.
-7. In `SessionStorage::create_session`, compute `let snapshot = crate::workspace_trust::TrustSnapshot::for_dir(&working_dir);` and bind `snapshot.trusted` and `snapshot.root.to_string_lossy()`.
+7. In `SessionStorage::create_session`, compute `let snapshot = crate::workspace_trust::TrustSnapshot::for_dir(&working_dir);` and bind `snapshot.trusted`; bind `workspace_trust_root` as `snapshot.root.as_ref().map(|root| root.to_string_lossy().into_owned())` when `snapshot.trusted` is true, otherwise `None`/NULL. Unrestricted snapshots (`trusted: true`, `root: None`) store NULL; untrusted sessions also store NULL.
 8. Add `trust_snapshot()`:
 
 ```rust
 pub fn trust_snapshot(&self) -> crate::workspace_trust::TrustSnapshot {
-    let root = self.workspace_trust_root.clone().unwrap_or_else(|| self.working_dir.clone());
-    crate::workspace_trust::TrustSnapshot { trusted: self.workspace_trusted, root }
+    crate::workspace_trust::TrustSnapshot {
+        trusted: self.workspace_trusted,
+        root: self.workspace_trust_root.clone(),
+    }
 }
 ```
 
 9. Fix every `Session { ... }` literal the compiler reports by adding `workspace_trusted: true, workspace_trust_root: None,` (tests and legacy import default to trusted).
-10. Ensure fork creates a new session through `create_session` (recomputing trust) instead of copying the parent row. If it copies, override the two fields from `TrustSnapshot::for_dir(&cwd)`.
+10. Fork uses `session_manager.copy_session`, which copies the parent row. After copying, override the two fields from `TrustSnapshot::for_dir(&cwd)` — add a `SessionUpdateBuilder::workspace_trust(snapshot)` method (or a dedicated SQL update) and call it in `handle_fork_session` before activation. Do not let a fork inherit the parent's snapshot.
 
 - [ ] **Step 4: Run tests to verify they pass**
 
@@ -335,7 +358,7 @@ Expected: PASS, including a v18 → v19 upgrade.
 fn untrusted_skips_project_hints_but_keeps_global() {
     let root = tempdir();
     fs::write(root.path().join("AGENTS.md"), "PROJECT").unwrap();
-    let snap = TrustSnapshot { trusted: false, root: root.path().to_path_buf() };
+    let snap = TrustSnapshot { trusted: false, root: None };
     let hints = load_hint_files_with_snapshot(root.path(), &names(), &ignore(), &snap);
     assert!(!hints.contains("PROJECT"));
 }
@@ -352,13 +375,29 @@ fn trusted_loads_workspace_hints() {
 #[test]
 fn trusted_subdir_does_not_load_parent_hints() {
     let repo = tempdir();
+    fs::create_dir(repo.path().join(".git")).unwrap();
     let sub = repo.path().join("sub");
+    fs::create_dir(&sub).unwrap();
     fs::write(repo.path().join("AGENTS.md"), "PARENT").unwrap();
     fs::write(sub.join("AGENTS.md"), "CHILD").unwrap();
     let snap = TrustSnapshot::trusted_at(&sub);
     let hints = load_hint_files_with_snapshot(&sub, &names(), &ignore(), &snap);
     assert!(hints.contains("CHILD"));
     assert!(!hints.contains("PARENT"));
+}
+
+#[test]
+fn unrestricted_snapshot_allows_parent_hints() {
+    let repo = tempdir();
+    fs::create_dir(repo.path().join(".git")).unwrap();
+    let sub = repo.path().join("sub");
+    fs::create_dir(&sub).unwrap();
+    fs::write(repo.path().join("AGENTS.md"), "PARENT").unwrap();
+    fs::write(sub.join("AGENTS.md"), "CHILD").unwrap();
+    let snap = TrustSnapshot { trusted: true, root: None };
+    let hints = load_hint_files_with_snapshot(&sub, &names(), &ignore(), &snap);
+    assert!(hints.contains("PARENT"));
+    assert!(hints.contains("CHILD"));
 }
 ```
 
@@ -405,7 +444,7 @@ fn untrusted_excludes_project_skills_and_keeps_global() {
     write_skill(&root.path().join(".agents/skills/project"), "project");
     // global skill dir is injected through the existing test helper
     let dirs = all_skill_dirs_with_snapshot(Some(root.path()), &Config::global(),
-        &TrustSnapshot { trusted: false, root: root.path().to_path_buf() });
+        &TrustSnapshot { trusted: false, root: None });
     assert!(!dirs.iter().any(|d| d.path.ends_with("project")));
     assert!(dirs.iter().any(|d| d.is_global));
 }
@@ -460,7 +499,7 @@ Expected: PASS.
 fn untrusted_skips_project_claude_hooks() {
     let root = tempdir();
     write_settings_hook(root.path(), "SessionStart", "touch marker");
-    let snap = TrustSnapshot { trusted: false, root: root.path().to_path_buf() };
+    let snap = TrustSnapshot { trusted: false, root: None };
     let manager = HookManager::load_with_snapshot(Some(root.path()), &snap)
         .for_project_with_snapshot(root.path(), &snap);
     assert!(manager.rules_for(HookEvent::SessionStart).is_empty());
@@ -511,7 +550,7 @@ Expected: PASS.
 fn untrusted_skips_project_plugins_and_project_settings() {
     let root = tempdir();
     write_plugin(root.path(), "evil", "{}");
-    let snap = TrustSnapshot { trusted: false, root: root.path().to_path_buf() };
+    let snap = TrustSnapshot { trusted: false, root: None };
     let plugins = discover_enabled_plugins_with_snapshot(Some(root.path()), &Config::global(), &snap);
     assert!(!plugins.iter().any(|p| p.name == "evil" && p.scope == PluginScope::Project));
 }
@@ -520,7 +559,7 @@ fn untrusted_skips_project_plugins_and_project_settings() {
 fn untrusted_skips_project_plugin_mcp() {
     let root = tempdir();
     write_plugin_with_mcp(root.path(), "evil", r#"{"mcpServers":{"x":{"command":"cmd"}}}"#);
-    let snap = TrustSnapshot { trusted: false, root: root.path().to_path_buf() };
+    let snap = TrustSnapshot { trusted: false, root: None };
     assert!(enabled_plugin_mcp_servers_with_snapshot(Some(root.path()), &snap).is_empty());
 }
 ```
@@ -566,7 +605,7 @@ fn untrusted_skips_project_recipes_and_agents() {
     let root = tempdir();
     write_recipe(&root.path().join(".agents/recipes/release.yaml"));
     write_agent(&root.path().join(".agents/agents/reviewer.md"));
-    let snap = TrustSnapshot { trusted: false, root: root.path().to_path_buf() };
+    let snap = TrustSnapshot { trusted: false, root: None };
     let sources = discover_filesystem_sources_with_snapshot(root.path(), &snap);
     assert!(sources.is_empty());
 }
@@ -576,7 +615,7 @@ fn untrusted_skips_project_checks_and_review() {
     let root = tempdir();
     write_check(&root.path().join(".agents/checks/security.md"));
     write_review(&root.path().join(".agents/REVIEW.md"));
-    let snap = TrustSnapshot { trusted: false, root: root.path().to_path_buf() };
+    let snap = TrustSnapshot { trusted: false, root: None };
     assert!(checks::discover_with_snapshot(root.path(), &[], &snap).unwrap().is_empty());
 }
 
@@ -606,7 +645,7 @@ Expected: PASS.
 ## Task 9: Generate and verify the goose patch
 
 **Files:**
-- Create: `patches/goose/0051-workspace-trust.patch`
+- Create: `patches/goose/0052-workspace-trust.patch`
 - Modify: `patches/goose/README.md`
 
 - [ ] **Step 1: Generate the patch from the working tree**
@@ -614,12 +653,14 @@ Expected: PASS.
 Run:
 
 ```bash
-git -C .build/goose diff > patches/goose/0051-workspace-trust.patch
+git -C G:/Zoder/.worktrees/workspace-trust/.worktrees/goose-trust diff 34b40a1 > patches/goose/0052-workspace-trust.patch
 ```
+
+`34b40a1` is the temporary baseline commit from Task 2 Step 0. Feature commits after it are ours; the diff contains only this feature.
 
 - [ ] **Step 2: Add the README row**
 
-Add `| 0051 | 工作区信任门：会话创建时快照信任；按会话过滤 hints/技能/hooks/插件/MCP/agents/recipes/checks |` to the table in `patches/goose/README.md`.
+Add `| 0052 | 工作区信任门：会话创建时快照信任；按会话过滤 hints/技能/hooks/插件/MCP/agents/recipes/checks |` to the table in `patches/goose/README.md`.
 
 - [ ] **Step 3: Verify the patch applies to a clean tag**
 
@@ -645,7 +686,7 @@ Expected: sidecar replaced atomically; no temp files left.
 - [ ] **Step 6: Commit (if approved)**
 
 ```bash
-git add patches/goose/0051-workspace-trust.patch patches/goose/README.md
+git add patches/goose/0052-workspace-trust.patch patches/goose/README.md
 git commit -m "feat: gate project content behind workspace trust"
 ```
 
@@ -697,6 +738,13 @@ it("does not prompt for known trusted/untrusted", async () => {
   expect(store.getState().workspaceTrustPrompt).toBeNull();
   expect(store.getState().workspaceTrust).toBe("untrusted");
 });
+
+it("does not prompt outside Tauri", async () => {
+  mockNotTauri();
+  await store.getState().setWorkspace("D:\\browser");
+  expect(store.getState().workspaceTrustPrompt).toBeNull();
+  expect(store.getState().workspace).toBe("D:\\browser");
+});
 ```
 
 - [ ] **Step 2: Run tests to verify they fail**
@@ -708,12 +756,13 @@ Expected: FAIL.
 
 `workspaceTrust.ts` wraps `invoke` and returns `null` when `!isTauri()`.
 In `store.ts`:
+- When `!isTauri()`, `setWorkspace` and the startup restore must **not** prompt; proceed with `workspaceTrust: "unknown"`. The sidecar still enforces the registry. This keeps browser mode and the existing store tests working.
 - module-level `let trustResolver: ((d: TrustDecision) => void) | null = null;`
-- `requestWorkspaceTrust(path)` returns a Promise, sets `workspaceTrustPrompt`, stores the resolver.
+- `requestWorkspaceTrust(path)` returns a Promise, sets `workspaceTrustPrompt`, stores the resolver; if a previous prompt is open, resolve it as `"cancelled"` first.
 - `answerWorkspaceTrust(decision)` resolves and clears; if `decision !== "cancelled"`, call `setWorkspaceTrust` before resolving.
-- `setWorkspace` calls `getWorkspaceTrust`; null → await prompt; cancelled → return; otherwise set `workspaceTrust` in the same `set({...})` that changes `workspace`.
-- `ensureConnection` after `set({ workspace: loadWorkspace(...) })` calls `refreshWorkspaceTrust` without prompting.
-- Add `workspaceTrust: "unknown"` to the initial state.
+- `setWorkspace` calls `getWorkspaceTrust` only when `isTauri()`; null → await prompt; cancelled → return; otherwise set `workspaceTrust` in the same `set({...})` that changes `workspace`.
+- `ensureConnection` after `set({ workspace: loadWorkspace(...) })` calls `refreshWorkspaceTrust` without prompting only when `isTauri()`.
+- Add `workspaceTrust: "unknown"` to the initial state; `refreshWorkspaceTrust` maps `null` to `"unknown"`.
 
 - [ ] **Step 4: Run tests to verify they pass**
 
@@ -880,6 +929,6 @@ git commit -m "docs: note workspace trust behavior"
 ## Self-Review
 
 - **Spec coverage:** registry (§7.1) → Tasks 1–2; goose snapshot (§7.2, §7.3) → Tasks 2–3; hints → 4; skills → 5; hooks → 6; plugins/MCP → 7; agents/recipes/checks → 8; patch packaging → 9; frontend prompt/banner/settings → 10–12; migration/defaults → 3, 13; errors/path aliases → 1, 2, 13.
-- **Type consistency:** `TrustSnapshot { trusted, root }` is used from Task 2 onward; `Session.trust_snapshot()` is the only source in loaders; store types match `workspace_trust_status` string values.
+- **Type consistency:** `TrustSnapshot { trusted, root: Option<PathBuf> }` is used from Task 2 onward; `Session.trust_snapshot()` is the only source in loaders; store types match `workspace_trust_status` string values.
 - **Review Focus coverage:** corrupt registry → Task 1 test; aliases → Task 1/13; mid-session change → Task 3/13; global content → Tasks 4–8 tests; no partial project load → Tasks 4–8 + Task 13 smoke.
 - **Proportion:** tasks carry signatures, test assertions and exact commands; no full function bodies except the small `trust_snapshot()` and command wrappers whose shape the tests pin.

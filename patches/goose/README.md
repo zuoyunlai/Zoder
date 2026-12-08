@@ -57,7 +57,7 @@
 | 0046 | logging 测试使用临时根 + `env_lock` |
 | 0047 | ACP session/fork：按 `keepThroughMessageId` 精确分支、写 `parent_session_id` 并清除定时/配方/扩展继承；prompt 响应返回 `promptMessageId` |
 | 0048 | 工具输出补全脱敏：内置 token 模式 + 用户级 `redaction.yaml` 自定义规则（文本与 resource），等长掩码 |
-| 0053 | 工作区信任门：按桌面端注册表裁剪项目指令、技能、hooks 与插件（含 MCP） |
+| 0052 | 工作区信任门：会话创建时快照信任；按会话过滤 hints/技能/hooks/插件/MCP/agents/recipes/checks |
 
 ## 使用
 
@@ -559,26 +559,4 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 
 
 
-
-
-## 0052 技能 frontmatter 执行与子代理记忆
-
-`0052-skill-frontmatter-execution.patch`：
-
-- `SKILL.md` 顶层字段（`user-invocable`、`disable-model-invocation`、`allowed-tools`、`paths`、`model` 等）不再丢弃，进入 `SourceEntry.properties`；嵌套 `metadata` 仍保留，顶层字段优先；
-- 注入给模型的技能列表跳过 `disable-model-invocation: true`；`paths` 非空时，只在会话已出现的文件路径匹配 glob 时才注入；
-- 斜杠命令列表跳过 `user-invocable: false` 的技能；
-- 代理 `.md` 的 `memory: user|project|local` 生效：委派时读取 `MEMORY.md` 前 200 行注入指令，文件缺失时创建，并要求子代理完成后更新；
-- `allowed-tools` / `disallowed-tools` / 技能级 `model` / `context: fork` 仍未执行，只保留字段供 UI 展示。
-
-
-## 0053 工作区信任门
-
-`0053-workspace-trust.patch`：
-
-- 新增 `workspace_trust` 模块，读取桌面端经 `ZODER_WORKSPACE_TRUST_FILE` 传入的注册表；环境变量缺失时保持旧行为，存在注册表时未记录的工作区视为不受信任，最长前缀匹配、父目录继承；
-- 不受信任时跳过项目 `AGENTS.md`/`.goosehints` 与子目录 hints；
-- 跳过项目技能：会话技能列表、`@` 来源、斜杠命令与技能管理页统一过滤，全局与内置技能保留；
-- 跳过项目 `.claude/settings.json` hooks 与项目插件，插件携带的 MCP 服务器随之不加载；
-- 注册表损坏或版本不符时按未信任处理；信任判定为纯函数，测试不修改进程环境。
 

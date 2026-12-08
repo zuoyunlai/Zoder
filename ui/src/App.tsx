@@ -11,12 +11,10 @@ import {
   PanelRight,
   Settings,
   ShieldCheck,
-  ShieldAlert,
   Stethoscope,
 } from "lucide-react";
 import { visibleTranscript } from "./transcriptView";
 import { ChatPane } from "./components/ChatPane";
-import { WorkspaceTrustDialog } from "./components/WorkspaceTrustDialog";
 import type {
   ComposerMenuAction,
   MentionEntry,
@@ -26,6 +24,8 @@ import { SessionBranchChip } from "./components/SessionBranchChip";
 import { ExtensionChip } from "./components/ExtensionChip";
 import { WorkspaceChip } from "./components/WorkspaceChip";
 import { ConnectionBanner } from "./components/ConnectionBanner";
+import { WorkspaceTrustBannerGate } from "./components/WorkspaceTrustBannerGate";
+import { WorkspaceTrustDialog } from "./components/WorkspaceTrustDialog";
 import { AttentionCenter } from "./components/AttentionCenter";
 import { NewProjectDialog } from "./components/NewProjectDialog";
 import { PermissionDialog } from "./components/PermissionDialog";
@@ -123,6 +123,7 @@ import type { ComposerHandle } from "./components/Composer";
 import type { FileSelection } from "./components/FilePreview";
 import { useAppStore } from "./state/store";
 import { loadDrafts, saveDrafts } from "./drafts";
+import { setWorkspaceTrust } from "./workspaceTrust";
 
 interface ModeState {
   currentModeId?: string;
@@ -274,6 +275,18 @@ export default function App() {
   const running = useAppStore((state) => state.running);
   const sessions = useAppStore((state) => state.sessions);
   const workspace = useAppStore((state) => state.workspace);
+  const workspaceTrustPrompt = useAppStore(
+    (state) => state.workspaceTrustPrompt,
+  );
+  const workspaceTrustError = useAppStore(
+    (state) => state.workspaceTrustError,
+  );
+  const answerWorkspaceTrust = useAppStore(
+    (state) => state.answerWorkspaceTrust,
+  );
+  const refreshWorkspaceTrust = useAppStore(
+    (state) => state.refreshWorkspaceTrust,
+  );
   const currentId = useAppStore((state) => state.currentId);
   const usage = useAppStore((state) => state.usage);
   const usageBySession = useAppStore((state) => state.usageBySession);
@@ -418,6 +431,7 @@ export default function App() {
   const [availableRelease, setAvailableRelease] =
     useState<ReleaseInfo | null>(null);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [trustExplainOpen, setTrustExplainOpen] = useState(false);
   const [projects, setProjects] = useState<Project[]>(() => loadProjects());
   const isDesktop = useMediaQuery("(min-width: 800px)") || isTauri();
   const [leftOpen, setLeftOpen] = useState(
@@ -436,9 +450,6 @@ export default function App() {
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileLine, setFileLine] = useState<number | null>(null);
   const [fileEpoch, setFileEpoch] = useState(0);
-  const [workspaceTrust, setWorkspaceTrust] = useState<
-    "trusted" | "untrusted" | null | undefined
-  >(undefined);
   const [gitBranch, setGitBranch] = useState<string | null>(null);
   const [extensionEntries, setExtensionEntries] = useState<ExtensionEntry[]>(
     [],
@@ -1356,51 +1367,30 @@ export default function App() {
     setRightOpen(true);
   }
 
-  useEffect(() => {
-    if (!isTauri() || !workspace) {
-      setWorkspaceTrust(undefined);
-      return;
-    }
-    let cancelled = false;
-    setWorkspaceTrust(undefined);
-    void invoke<string | null>("workspace_trust_status", { workspace })
-      .then((status) => {
-        if (cancelled) return;
-        setWorkspaceTrust(
-          status === "trusted" || status === "untrusted" ? status : null,
-        );
-      })
-      .catch(() => {
-        if (!cancelled) setWorkspaceTrust(undefined);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [workspace]);
-
-  async function decideWorkspaceTrust(trusted: boolean) {
-    if (!workspace) return;
-    try {
-      await invoke("set_workspace_trust", { workspace, trusted });
-      setWorkspaceTrust(trusted ? "trusted" : "untrusted");
-      showToast(
-        trusted
-          ? t("已信任此工作区，项目内容将在下一轮或新会话生效")
-          : t("已设为不受信任，项目内容不会加载"),
-      );
-    } catch (error) {
-      useAppStore.setState({
-        error: t("更新工作区信任失败：{message}", {
-          message: error instanceof Error ? error.message : String(error),
-        }),
-      });
-    }
-  }
-
   function showToast(message: string) {
     setToast(message);
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 2500);
+  }
+
+  async function trustWorkspaceFromBanner() {
+    try {
+      await setWorkspaceTrust(workspace, true);
+      await refreshWorkspaceTrust();
+      showToast(t("已信任；新建会话后生效"));
+    } catch (error) {
+      showToast(errorMessage(error));
+    }
+  }
+
+  async function decideWorkspaceTrust(decision: "trusted" | "untrusted") {
+    try {
+      await setWorkspaceTrust(workspace, decision === "trusted");
+      await refreshWorkspaceTrust();
+      setTrustExplainOpen(false);
+    } catch (error) {
+      showToast(errorMessage(error));
+    }
   }
 
   async function submitWorkspaceRename(title: string) {
@@ -1905,30 +1895,6 @@ export default function App() {
 
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
-      {workspaceTrust === "untrusted" && workspace ? (
-        <div
-          role="status"
-          className="flex items-center gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-700 dark:text-amber-300"
-        >
-          <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1 truncate">
-            {t("此工作区未受信任，项目指令、技能、hooks 与插件不会加载。")}
-          </span>
-          <button
-            type="button"
-            onClick={() => void decideWorkspaceTrust(true)}
-            className="shrink-0 rounded border border-amber-500/40 px-2 py-0.5 hover:bg-amber-500/10"
-          >
-            {t("信任此目录")}
-          </button>
-        </div>
-      ) : null}
-      {workspaceTrust === null && workspace ? (
-        <WorkspaceTrustDialog
-          workspace={workspace}
-          onDecide={(trusted) => void decideWorkspaceTrust(trusted)}
-        />
-      ) : null}
       <div className="relative flex min-h-0 flex-1">
         {isDesktop && leftOpen ? (
           <>
@@ -2026,6 +1992,11 @@ export default function App() {
             status={status}
             error={error}
             onReconnect={() => void init()}
+          />
+
+          <WorkspaceTrustBannerGate
+            onTrust={() => void trustWorkspaceFromBanner()}
+            onExplain={() => setTrustExplainOpen(true)}
           />
 
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -2221,6 +2192,19 @@ export default function App() {
         open={newProjectOpen}
         onClose={() => setNewProjectOpen(false)}
         onSubmit={submitNewProject}
+      />
+      <WorkspaceTrustDialog
+        open={workspaceTrustPrompt !== null}
+        path={workspaceTrustPrompt?.path ?? ""}
+        error={workspaceTrustError}
+        onDecide={(decision) => void answerWorkspaceTrust(decision)}
+        onCancel={() => void answerWorkspaceTrust("cancelled")}
+      />
+      <WorkspaceTrustDialog
+        open={trustExplainOpen && workspaceTrustPrompt === null}
+        path={workspace}
+        onDecide={(decision) => void decideWorkspaceTrust(decision)}
+        onCancel={() => setTrustExplainOpen(false)}
       />
       <SessionRenameDialog
         open={renameTarget !== null}

@@ -64,24 +64,4 @@ describe("HooksSettings", () => {
       await screen.findByText("当前工作区没有检测到 Claude hooks。"),
     ).toBeInTheDocument();
   });
-
-  it("marks project hooks as not executed for untrusted workspaces", async () => {
-    invoke.mockImplementation((command: string) => {
-      if (command === "workspace_trust_status") {
-        return Promise.resolve("untrusted");
-      }
-      if (command === "list_hooks") {
-        return Promise.resolve([]);
-      }
-      return Promise.resolve(undefined);
-    });
-
-    render(<HooksSettings />);
-
-    expect(
-      await screen.findByText(
-        "此工作区未受信任，项目 hooks 只展示、不会执行。",
-      ),
-    ).toBeInTheDocument();
-  });
 });

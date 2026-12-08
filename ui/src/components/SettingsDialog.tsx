@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../platform/policy";
-import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, Lock, MessageSquare, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Users, Webhook, X } from "lucide-react";
+import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderLock, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, Lock, MessageSquare, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Users, Webhook, X } from "lucide-react";
 import { Activity } from "lucide-react";
 import { useT } from "../i18n";
 import { createVersionedStorage } from "../settings/schema";
@@ -55,6 +55,7 @@ export type Section =
   | "privacy"
   | "logs"
   | "diagnostics"
+  | "workspace"
   | "chat"
   | "agent"
   | "autonomy"
@@ -80,12 +81,6 @@ const SECTIONS = [
     keywords: ["语言", "字号", "字体", "导出", "聊天宽度", "外观"],
   },
   {
-    id: "trust",
-    label: "工作区信任",
-    icon: ShieldCheck,
-    keywords: ["信任", "工作区", "trust", "AGENTS.md", "指令", "安全"],
-  },
-  {
     id: "features",
     label: "功能开关",
     icon: SlidersHorizontal,
@@ -108,6 +103,12 @@ const SECTIONS = [
     label: "诊断",
     icon: Activity,
     keywords: ["诊断", "报告", "排障", "支持", "diagnostics"],
+  },
+  {
+    id: "workspace",
+    label: "工作区",
+    icon: FolderLock,
+    keywords: ["信任", "工作区", "AGENTS.md", "hooks", "插件", "MCP"],
   },
   {
     id: "chat",
@@ -321,11 +322,11 @@ export function SettingsDialog({
           </header>
           <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto p-5">
             {section === "general" ? <GeneralSettings /> : null}
-            {section === "trust" ? <WorkspaceTrustSettings /> : null}
             {section === "features" ? <FeatureSettings /> : null}
             {section === "privacy" ? <PrivacySettings /> : null}
             {section === "logs" ? <LogSettings /> : null}
             {section === "diagnostics" ? <DiagnosticsSettings /> : null}
+            {section === "workspace" ? <WorkspaceTrustSettings /> : null}
             {section === "chat" ? (
               <ChatSettings
                 workspace={workspace}

@@ -1,56 +1,102 @@
-import { ShieldAlert } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { useT } from "../i18n";
 
+export interface WorkspaceTrustDialogProps {
+  open: boolean;
+  path: string;
+  error?: string | null;
+  onDecide: (decision: "trusted" | "untrusted") => void | Promise<void>;
+  onCancel: () => void;
+}
+
 export function WorkspaceTrustDialog({
-  workspace,
+  open,
+  path,
+  error,
   onDecide,
-}: {
-  workspace: string;
-  onDecide: (trusted: boolean) => void;
-}) {
+  onCancel,
+}: WorkspaceTrustDialogProps) {
   const t = useT();
+  const trustRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (open) trustRef.current?.focus();
+  }, [open]);
+
+  if (!open) return null;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6">
+      <section
         role="dialog"
         aria-modal="true"
         aria-labelledby="workspace-trust-title"
-        className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onCancel();
+        }}
+        className="w-full max-w-md rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xl"
       >
-        <div className="flex items-center gap-2">
-          <ShieldAlert className="h-5 w-5 text-amber-500" aria-hidden />
-          <h2 id="workspace-trust-title" className="text-base font-semibold">
-            {t("是否信任此工作区？")}
-          </h2>
-        </div>
-        <p className="mt-3 text-sm text-muted-foreground">
-          {t(
-            "信任后，项目内的 AGENTS.md / CLAUDE.md、技能、hooks 与插件 MCP 服务器会进入会话；不加载则只使用用户级内容。命令仍以你的权限运行。",
-          )}
+        <h2 id="workspace-trust-title" className="text-lg font-semibold">
+          {t("是否信任此工作区？")}
+        </h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {t("信任后才会加载此工作区中项目可控的指令、技能、hooks、插件与 MCP。")}
         </p>
-        <code className="mt-3 block truncate rounded bg-muted px-2 py-1 text-xs">
-          {workspace}
-        </code>
+        <p className="mt-3 break-all rounded-md border border-border bg-muted/40 px-2 py-1 text-xs text-muted-foreground">
+          {path}
+        </p>
+
+        <div className="mt-4 space-y-3 text-sm">
+          <div>
+            <p className="font-medium">{t("会加载：")}</p>
+            <p className="mt-1 text-muted-foreground">
+              {t(
+                "AGENTS.md / CLAUDE.md / .goosehints、项目技能、.claude/settings.json 的 hooks、.agents/plugins 的 hooks/MCP/skills。",
+              )}
+            </p>
+          </div>
+          <div>
+            <p className="font-medium">{t("不会做：")}</p>
+            <p className="mt-1 text-muted-foreground">
+              {t("不是沙箱；命令仍以你的权限运行；工具权限与审批仍然生效。")}
+            </p>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {t("信任只影响新会话；已经打开的会话保留创建时的快照。")}
+          </p>
+        </div>
+
+        {error ? (
+          <p role="alert" className="mt-3 text-xs text-red-600 dark:text-red-400">
+            {t("保存信任设置失败：{message}", { message: error })}
+          </p>
+        ) : null}
+
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
-            onClick={() => onDecide(false)}
-            className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted"
+            onClick={onCancel}
+            className="rounded-md border border-border px-3 py-1.5 text-sm"
           >
-            {t("不加载")}
+            {t("取消")}
           </button>
           <button
             type="button"
-            onClick={() => onDecide(true)}
-            className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground hover:opacity-90"
+            onClick={() => void onDecide("untrusted")}
+            className="rounded-md border border-border px-3 py-1.5 text-sm"
           >
-            {t("信任并加载")}
+            {t("不加载并打开")}
+          </button>
+          <button
+            ref={trustRef}
+            type="button"
+            onClick={() => void onDecide("trusted")}
+            className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground"
+          >
+            {t("信任并打开")}
           </button>
         </div>
-        <p className="mt-3 text-[11px] text-muted-foreground">
-          {t("可在 设置 → 工作区信任 中撤销。")}
-        </p>
-      </div>
+      </section>
     </div>
   );
 }

@@ -7,56 +7,106 @@ import {
   waitFor,
 } from "@testing-library/react";
 
-const invoke = vi.fn();
-vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (...args: unknown[]) => invoke(...args),
+const { listMock, setMock } = vi.hoisted(() => ({
+  listMock: vi.fn<() => Promise<unknown>>(),
+  setMock: vi.fn<(workspace: string, trusted: boolean) => Promise<void>>(),
 }));
 
-vi.mock("../../platform/policy", () => ({
-  getPlatformCapabilities: () => ({ desktop: true }),
+vi.mock("../../workspaceTrust", () => ({
+  listWorkspaceTrust: listMock,
+  setWorkspaceTrust: setMock,
 }));
 
 import { WorkspaceTrustSettings } from "./WorkspaceTrustSettings";
 
 describe("WorkspaceTrustSettings", () => {
   beforeEach(() => {
-    invoke.mockReset();
-    invoke.mockImplementation((command: string) => {
-      if (command === "list_workspace_trust") {
-        return Promise.resolve([
-          { path: "G:\\trusted", trust: "trusted" },
-          { path: "G:\\blocked", trust: "untrusted" },
-        ]);
-      }
-      return Promise.resolve(undefined);
-    });
+    listMock.mockReset();
+    setMock.mockReset();
+    setMock.mockResolvedValue(undefined);
   });
 
   afterEach(cleanup);
 
-  it("lists entries and revokes trust", async () => {
+  it("lists entries with their trust status", async () => {
+    listMock.mockResolvedValue([
+      { path: "D:\\repo", trust: "untrusted" },
+      { path: "D:\\other", trust: "trusted" },
+    ]);
+
     render(<WorkspaceTrustSettings />);
 
-    expect(await screen.findByText("G:\\trusted")).toBeTruthy();
-    expect(screen.getByText("G:\\blocked")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "撤销信任" }));
-    await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("set_workspace_trust", {
-        workspace: "G:\\trusted",
-        trusted: false,
-      }),
-    );
+    expect(await screen.findByText("D:\\repo")).toBeInTheDocument();
+    expect(screen.getByText("D:\\other")).toBeInTheDocument();
+    expect(screen.getByText("未信任")).toBeInTheDocument();
+    expect(screen.getByText("已信任")).toBeInTheDocument();
   });
 
-  it("reports an empty registry", async () => {
-    invoke.mockImplementation((command: string) =>
-      command === "list_workspace_trust"
-        ? Promise.resolve([])
-        : Promise.resolve(undefined),
-    );
+  it("trusts an untrusted entry and reloads", async () => {
+    listMock.mockResolvedValue([{ path: "D:\\repo", trust: "untrusted" }]);
+
     render(<WorkspaceTrustSettings />);
 
-    expect(await screen.findByText("暂无工作区信任记录。")).toBeTruthy();
+    expect(await screen.findByText("D:\\repo")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "信任" }));
+
+    await waitFor(() =>
+      expect(setMock).toHaveBeenCalledWith("D:\\repo", true),
+    );
+    await waitFor(() => expect(listMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("untrusts a trusted entry and reloads", async () => {
+    listMock.mockResolvedValue([{ path: "D:\\repo", trust: "trusted" }]);
+
+    render(<WorkspaceTrustSettings />);
+
+    expect(await screen.findByText("D:\\repo")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "不信任" }));
+
+    await waitFor(() =>
+      expect(setMock).toHaveBeenCalledWith("D:\\repo", false),
+    );
+    await waitFor(() => expect(listMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("disables a row's button while the write is in flight", async () => {
+    listMock.mockResolvedValue([{ path: "D:\\repo", trust: "untrusted" }]);
+    let resolveWrite: (() => void) | undefined;
+    setMock.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveWrite = resolve;
+        }),
+    );
+
+    render(<WorkspaceTrustSettings />);
+
+    expect(await screen.findByText("D:\\repo")).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "信任" });
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+
+    resolveWrite?.();
+    await waitFor(() => expect(button).toBeEnabled());
+  });
+
+  it("shows an empty state when there are no entries", async () => {
+    listMock.mockResolvedValue([]);
+
+    render(<WorkspaceTrustSettings />);
+
+    expect(
+      await screen.findByText("还没有工作区信任记录。"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows an error state when loading fails", async () => {
+    listMock.mockRejectedValue(new Error("boom"));
+
+    render(<WorkspaceTrustSettings />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("加载失败：boom");
   });
 });
