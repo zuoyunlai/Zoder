@@ -63,6 +63,17 @@ describe("TaskLedger", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("renders nothing when the ledger path does not exist", async () => {
+    invokeMock.mockRejectedValue("系统找不到指定的路径。 (os error 3)");
+
+    const { container } = render(
+      <TaskLedger workspace="G:\\work" revision={1} />,
+    );
+
+    await waitFor(() => expect(invokeMock).toHaveBeenCalled());
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it("shows a parse error for a malformed ledger", async () => {
     invokeMock.mockResolvedValue("{");
 

@@ -5,6 +5,9 @@ import { useT } from "./i18n";
 
 export const LEDGER_PATH = ".zoder/sdd/ledger.json";
 
+const MISSING_FILE =
+  /not found|no such file|不存在|找不到指定的文件|找不到指定的路径|os error 2|os error 3/i;
+
 export function useLedger(workspace: string | null, revision = 0) {
   const t = useT();
   const [ledger, setLedger] = useState<Ledger | null>(null);
@@ -32,7 +35,7 @@ export function useLedger(workspace: string | null, revision = 0) {
         setLedger(null);
         const message =
           loadError instanceof Error ? loadError.message : String(loadError);
-        if (!/not found|no such file|不存在/i.test(message)) {
+        if (!MISSING_FILE.test(message)) {
           setError(message);
         }
       });
