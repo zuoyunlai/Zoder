@@ -3,9 +3,9 @@ use serde::{Deserialize, Serialize};
 use similar::{DiffOp, TextDiff};
 use std::collections::HashSet;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::State;
@@ -600,6 +600,11 @@ fn merge_undo_content(
     path: &str,
     current_path: &Path,
 ) -> Result<Option<String>, String> {
+    if blob_mode(store, end_commit, path)?.as_deref() == Some("120000")
+        || blob_mode(store, checkpoint_commit, path)?.as_deref() == Some("120000")
+    {
+        return Ok(None);
+    }
     let Some(end_bytes) = blob_bytes(store, end_commit, path)? else {
         return Ok(None);
     };
@@ -727,8 +732,12 @@ fn strip_extended(path: &Path) -> PathBuf {
 }
 
 fn hash_file(store: &Store, path: &Path) -> Result<Option<String>, String> {
-    if !path.exists() {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
         return Ok(None);
+    };
+    if metadata.file_type().is_symlink() {
+        let target = fs::read_link(path).map_err(|error| error.to_string())?;
+        return hash_symlink(store, &target);
     }
     let plain = strip_extended(path);
     let output = run_git(
@@ -742,6 +751,68 @@ fn hash_file(store: &Store, path: &Path) -> Result<Option<String>, String> {
     }
     Ok(Some(
         String::from_utf8_lossy(&output.stdout).trim().to_string(),
+    ))
+}
+
+/// `git hash-object` follows links, so hash the link text directly.
+fn hash_symlink(store: &Store, target: &Path) -> Result<Option<String>, String> {
+    let mut child = Command::new("git")
+        .arg("--git-dir")
+        .arg(&store.git_dir)
+        .arg("--work-tree")
+        .arg(&store.work_tree)
+        .args(["hash-object", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("无法计算链接哈希：{error}"))?;
+    let Some(mut stdin) = child.stdin.take() else {
+        return Ok(None);
+    };
+    stdin
+        .write_all(target.to_string_lossy().as_bytes())
+        .map_err(|error| error.to_string())?;
+    drop(stdin);
+    let output = child
+        .wait_with_output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    Ok(Some(
+        String::from_utf8_lossy(&output.stdout).trim().to_string(),
+    ))
+}
+
+fn blob_mode(store: &Store, commit: &str, path: &str) -> Result<Option<String>, String> {
+    let output = run_git(
+        &store.git_dir,
+        &store.work_tree,
+        &["ls-tree", commit, "--", path],
+    )
+    .map_err(|error| format!("无法读取快照模式：{error}"))?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(text.split_whitespace().next().map(str::to_string))
+}
+
+#[cfg(windows)]
+fn create_symlink(link: &Path, target: &str) -> io::Result<()> {
+    use std::os::windows::fs::{symlink_dir, symlink_file};
+    match symlink_file(target, link) {
+        Ok(()) => Ok(()),
+        Err(file_error) => symlink_dir(target, link)
+            .map_err(|dir_error| io::Error::other(format!("{file_error}; {dir_error}"))),
+    }
+}
+
+#[cfg(not(windows))]
+fn create_symlink(_link: &Path, _target: &str) -> io::Result<()> {
+    Err(io::Error::other(
+        "symbolic links are only supported on Windows",
     ))
 }
 
@@ -867,6 +938,16 @@ fn undo_store(
                     kept += 1;
                     continue;
                 };
+                if blob_mode(store, &checkpoint.commit, &file.path)?.as_deref() == Some("120000") {
+                    let link_text = String::from_utf8_lossy(&bytes).into_owned();
+                    if fs::symlink_metadata(&target).is_ok() {
+                        fs::remove_file(&target).map_err(|error| error.to_string())?;
+                    }
+                    create_symlink(&target, &link_text)
+                        .map_err(|error| format!("无法恢复符号链接 {}：{error}", file.path))?;
+                    restored += 1;
+                    continue;
+                }
                 fs::write(&target, bytes).map_err(|error| error.to_string())?;
                 restored += 1;
             }
@@ -1213,6 +1294,39 @@ mod tests {
         let _id = checkpoint_store(&store, "s1").unwrap();
         let error = undo_store(&store, "s1", None, false).unwrap_err();
         assert!(error.contains("尚未结束"));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn undo_restores_symbolic_links() {
+        use std::os::windows::fs::symlink_file;
+
+        let (root, store) = test_store();
+        write(&store, "target.txt", "hi\n");
+        let link = safe_join(&store.work_tree, "link.txt").unwrap();
+        if symlink_file("target.txt", &link).is_err() {
+            fs::remove_dir_all(root).ok();
+            return;
+        }
+        let id = checkpoint_store(&store, "s1").unwrap();
+        fs::remove_file(&link).unwrap();
+        finish_store(&store, "s1", &id).unwrap();
+
+        let plan = plan(&store, "s1");
+        assert_eq!(
+            plan.files
+                .iter()
+                .map(|file| file.status.as_str())
+                .collect::<Vec<_>>(),
+            vec!["restore"]
+        );
+
+        let result = undo_store(&store, "s1", None, false).unwrap();
+        assert_eq!(result.restored, 1);
+        let metadata = fs::symlink_metadata(&link).unwrap();
+        assert!(metadata.file_type().is_symlink());
+        assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from("target.txt"));
         fs::remove_dir_all(root).ok();
     }
 
