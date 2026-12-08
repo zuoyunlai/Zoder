@@ -8,7 +8,28 @@ use tauri::State;
 const MAX_DRAFT_CHARS: usize = 200_000;
 const MAX_TOTAL_CHARS: usize = 2_000_000;
 const MAX_SESSION_ID: usize = 200;
+const MAX_ATTACHMENTS: usize = 20;
+const MAX_ATTACHMENT_TEXT_BYTES: usize = 512 * 1024;
+const MAX_ATTACHMENT_DATA_URL_BYTES: usize = 7_000_000;
+const MAX_ATTACHMENT_TOTAL_BYTES: usize = 12_000_000;
+const MAX_ATTACHMENT_NAME_CHARS: usize = 256;
 const DRAFT_FILE: &str = "drafts.json";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftAttachment {
+    pub id: String,
+    pub name: String,
+    pub mime_type: String,
+    pub kind: String,
+    pub size: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,6 +38,8 @@ pub struct DraftEntry {
     pub text: String,
     pub seq: u64,
     pub updated_at: u64,
+    #[serde(default)]
+    pub attachments: Vec<DraftAttachment>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -25,6 +48,8 @@ struct StoredDraft {
     seq: u64,
     #[serde(default)]
     updated_at: u64,
+    #[serde(default)]
+    attachments: Vec<DraftAttachment>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -77,7 +102,48 @@ fn entry(session_id: &str, draft: &StoredDraft) -> DraftEntry {
         text: draft.text.clone(),
         seq: draft.seq,
         updated_at: draft.updated_at,
+        attachments: draft.attachments.clone(),
     }
+}
+
+fn validate_attachments(attachments: &[DraftAttachment]) -> Result<(), String> {
+    if attachments.len() > MAX_ATTACHMENTS {
+        return Err(format!("附件数量超过 {MAX_ATTACHMENTS} 个上限"));
+    }
+    let mut total = 0;
+    for attachment in attachments {
+        if attachment.id.trim().is_empty() || attachment.name.trim().is_empty() {
+            return Err("附件缺少名称".to_string());
+        }
+        if attachment.name.chars().count() > MAX_ATTACHMENT_NAME_CHARS {
+            return Err("附件名称过长".to_string());
+        }
+        match attachment.kind.as_str() {
+            "text" => {
+                let Some(text) = attachment.text.as_deref() else {
+                    return Err("文本附件缺少内容".to_string());
+                };
+                if text.len() > MAX_ATTACHMENT_TEXT_BYTES {
+                    return Err("文本附件超过 512 KB 上限".to_string());
+                }
+                total += text.len();
+            }
+            "image" => {
+                let Some(data) = attachment.data_url.as_deref() else {
+                    return Err("图片附件缺少数据".to_string());
+                };
+                if data.len() > MAX_ATTACHMENT_DATA_URL_BYTES {
+                    return Err("图片附件超过 5 MB 上限".to_string());
+                }
+                total += data.len();
+            }
+            other => return Err(format!("不支持的附件类型：{other}")),
+        }
+    }
+    if total > MAX_ATTACHMENT_TOTAL_BYTES {
+        return Err("附件总大小超过上限".to_string());
+    }
+    Ok(())
 }
 
 fn valid_session_id(session_id: &str) -> Result<(), String> {
@@ -147,9 +213,11 @@ fn set(
     session_id: &str,
     text: &str,
     seq: u64,
+    attachments: Vec<DraftAttachment>,
 ) -> Result<DraftSaveResult, String> {
     let _guard = state.lock.lock().map_err(|error| error.to_string())?;
     valid_session_id(session_id)?;
+    validate_attachments(&attachments)?;
     let path = drafts_path(root);
     let mut file = load_file(&path);
     if let Some(existing) = file.drafts.get(session_id) {
@@ -160,7 +228,7 @@ fn set(
             });
         }
     }
-    if text.trim().is_empty() {
+    if text.trim().is_empty() && attachments.is_empty() {
         file.drafts.remove(session_id);
         write_file(&path, &file)?;
         return Ok(DraftSaveResult {
@@ -170,6 +238,7 @@ fn set(
                 text: String::new(),
                 seq,
                 updated_at: now_ms(),
+                attachments: Vec::new(),
             },
         });
     }
@@ -190,6 +259,7 @@ fn set(
         text: text.to_string(),
         seq,
         updated_at: now_ms(),
+        attachments,
     };
     file.drafts.insert(session_id.to_string(), stored.clone());
     write_file(&path, &file)?;
@@ -229,8 +299,16 @@ pub fn draft_set(
     session_id: String,
     text: String,
     seq: u64,
+    attachments: Option<Vec<DraftAttachment>>,
 ) -> Result<DraftSaveResult, String> {
-    set(&state, &crate::data_root()?, &session_id, &text, seq)
+    set(
+        &state,
+        &crate::data_root()?,
+        &session_id,
+        &text,
+        seq,
+        attachments.unwrap_or_default(),
+    )
 }
 
 #[tauri::command]
@@ -262,7 +340,7 @@ mod tests {
         let root = temp_root();
         let state = DraftsState::default();
 
-        let saved = set(&state, &root, "s1", "hello", 10).unwrap();
+        let saved = set(&state, &root, "s1", "hello", 10, Vec::new()).unwrap();
         assert!(saved.accepted);
         assert_eq!(saved.entry.text, "hello");
 
@@ -279,8 +357,8 @@ mod tests {
         let root = temp_root();
         let state = DraftsState::default();
 
-        set(&state, &root, "s1", "new", 20).unwrap();
-        let stale = set(&state, &root, "s1", "old", 10).unwrap();
+        set(&state, &root, "s1", "new", 20, Vec::new()).unwrap();
+        let stale = set(&state, &root, "s1", "old", 10, Vec::new()).unwrap();
         assert!(!stale.accepted);
         assert_eq!(stale.entry.text, "new");
         assert_eq!(get(&state, &root, "s1").unwrap().unwrap().text, "new");
@@ -293,8 +371,8 @@ mod tests {
         let root = temp_root();
         let state = DraftsState::default();
 
-        set(&state, &root, "s1", "hello", 10).unwrap();
-        let cleared = set(&state, &root, "s1", "   ", 20).unwrap();
+        set(&state, &root, "s1", "hello", 10, Vec::new()).unwrap();
+        let cleared = set(&state, &root, "s1", "   ", 20, Vec::new()).unwrap();
         assert!(cleared.accepted);
         assert!(get(&state, &root, "s1").unwrap().is_none());
 
@@ -307,8 +385,8 @@ mod tests {
         let state = DraftsState::default();
 
         let big = "x".repeat(MAX_DRAFT_CHARS + 1);
-        assert!(set(&state, &root, "s1", &big, 1).is_err());
-        assert!(set(&state, &root, "", "x", 1).is_err());
+        assert!(set(&state, &root, "s1", &big, 1, Vec::new()).is_err());
+        assert!(set(&state, &root, "", "x", 1, Vec::new()).is_err());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -326,8 +404,80 @@ mod tests {
                 .starts_with("drafts.json.corrupt-")
         }));
 
-        set(&state, &root, "s1", "ok", 1).unwrap();
+        set(&state, &root, "s1", "ok", 1, Vec::new()).unwrap();
         assert_eq!(get(&state, &root, "s1").unwrap().unwrap().text, "ok");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn sample_attachments() -> Vec<DraftAttachment> {
+        vec![
+            DraftAttachment {
+                id: "a1".to_string(),
+                name: "note.txt".to_string(),
+                mime_type: "text/plain".to_string(),
+                kind: "text".to_string(),
+                size: 4,
+                data_url: None,
+                text: Some("note".to_string()),
+                path: None,
+            },
+            DraftAttachment {
+                id: "a2".to_string(),
+                name: "pic.png".to_string(),
+                mime_type: "image/png".to_string(),
+                kind: "image".to_string(),
+                size: 10,
+                data_url: Some("data:image/png;base64,AAAA".to_string()),
+                text: None,
+                path: None,
+            },
+        ]
+    }
+
+    #[test]
+    fn stores_attachments_and_keeps_drafts_without_text() {
+        let root = temp_root();
+        let state = DraftsState::default();
+        let attachments = sample_attachments();
+
+        set(&state, &root, "s1", "hello", 10, attachments.clone()).unwrap();
+        assert_eq!(
+            get(&state, &root, "s1").unwrap().unwrap().attachments,
+            attachments
+        );
+
+        let kept = set(&state, &root, "s1", "   ", 20, attachments.clone()).unwrap();
+        assert!(kept.accepted);
+        assert_eq!(
+            get(&state, &root, "s1").unwrap().unwrap().attachments.len(),
+            2
+        );
+
+        let cleared = set(&state, &root, "s1", "", 30, Vec::new()).unwrap();
+        assert!(cleared.accepted);
+        assert!(get(&state, &root, "s1").unwrap().is_none());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_invalid_or_oversized_attachments() {
+        let root = temp_root();
+        let state = DraftsState::default();
+        let base = sample_attachments();
+
+        let mut attachment = base[0].clone();
+        attachment.text = Some("x".repeat(MAX_ATTACHMENT_TEXT_BYTES + 1));
+        assert!(set(&state, &root, "s1", "x", 1, vec![attachment]).is_err());
+
+        let mut attachment = base[1].clone();
+        attachment.data_url = Some("x".repeat(MAX_ATTACHMENT_DATA_URL_BYTES + 1));
+        assert!(set(&state, &root, "s1", "x", 2, vec![attachment]).is_err());
+
+        let mut attachment = base[0].clone();
+        attachment.kind = "binary".to_string();
+        assert!(set(&state, &root, "s1", "x", 3, vec![attachment]).is_err());
 
         let _ = fs::remove_dir_all(&root);
     }

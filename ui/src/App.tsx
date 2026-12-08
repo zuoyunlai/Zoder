@@ -503,6 +503,9 @@ export default function App() {
   const [symbolIndexing, setSymbolIndexing] = useState(false);
   const indexGeneration = useRef(0);
   const [drafts, setDrafts] = useState<Record<string, string>>(loadDrafts);
+  const [attachmentsBySession, setAttachmentsBySession] = useState<
+    Record<string, PromptAttachment[]>
+  >({});
   const draftNotice = useRef<string | null>(null);
 
   function notifyDraftNotice(message: string) {
@@ -510,6 +513,18 @@ export default function App() {
     draftNotice.current = message;
     useAppStore.setState({ notice: message });
   }
+
+  const updateSessionAttachments = useCallback(
+    (items: PromptAttachment[]) => {
+      const sessionId = useAppStore.getState().currentId;
+      if (!sessionId) return;
+      setAttachmentsBySession((previous) => ({
+        ...previous,
+        [sessionId]: items,
+      }));
+    },
+    [],
+  );
   const [dictation, setDictation] = useState<{
     recording: boolean;
     busy: boolean;
@@ -592,21 +607,39 @@ export default function App() {
     if (dropped > 0) {
       notifyDraftNotice(t("草稿总长度超过上限，较早的草稿未保存"));
     }
-    scheduleRemoteDraftSave(drafts, {
-      onAdopt: (adopted) => {
-        setDrafts((previous) => ({ ...previous, ...adopted }));
+    scheduleRemoteDraftSave(
+      { drafts, attachments: attachmentsBySession },
+      {
+        onAdopt: (adopted) => {
+          setDrafts((previous) => {
+            const next = { ...previous };
+            for (const [sessionId, value] of Object.entries(adopted)) {
+              next[sessionId] = value.text;
+            }
+            return next;
+          });
+          setAttachmentsBySession((previous) => {
+            const next = { ...previous };
+            for (const [sessionId, value] of Object.entries(adopted)) {
+              next[sessionId] = value.attachments;
+            }
+            return next;
+          });
+        },
+        onError: (message) => {
+          notifyDraftNotice(t("草稿保存失败：{message}", { message }));
+        },
       },
-      onError: (message) => {
-        notifyDraftNotice(t("草稿保存失败：{message}", { message }));
-      },
-    });
+    );
     // Language changes must not reschedule the debounced save.
-  }, [drafts]);
+  }, [drafts, attachmentsBySession]);
 
   useEffect(() => {
     let cancelled = false;
     void hydrateDrafts().then((merged) => {
-      if (!cancelled) setDrafts(merged);
+      if (cancelled) return;
+      setDrafts(merged.drafts);
+      setAttachmentsBySession(merged.attachments);
     });
     return () => {
       cancelled = true;
@@ -2120,6 +2153,10 @@ export default function App() {
                 readOnly={readOnly}
                 queued={queued}
                 draft={drafts[currentId] ?? ""}
+                attachments={
+                  currentId ? attachmentsBySession[currentId] ?? [] : []
+                }
+                onAttachmentsChange={updateSessionAttachments}
                 chips={contextChipsEnabled ? composerChips : undefined}
                 mode={composerMode}
                 model={composerModel}

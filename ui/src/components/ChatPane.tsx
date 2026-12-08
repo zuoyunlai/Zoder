@@ -28,6 +28,8 @@ export interface ChatPaneProps {
   streaming: boolean;
   queued?: number;
   draft?: string;
+  attachments?: PromptAttachment[];
+  onAttachmentsChange?: (items: PromptAttachment[]) => void;
   chips?: ReactNode;
   mode?: ComposerMode;
   model?: ComposerModel;
@@ -82,6 +84,8 @@ export function ChatPane({
   streaming,
   queued = 0,
   draft,
+  attachments,
+  onAttachmentsChange,
   chips,
   mode,
   model,
@@ -417,6 +421,8 @@ export function ChatPane({
             streaming={streaming}
             queued={queued}
             value={draft ?? ""}
+            initialAttachments={attachments}
+            onAttachmentsChange={onAttachmentsChange}
             chips={chips}
             mode={mode}
             model={model}
