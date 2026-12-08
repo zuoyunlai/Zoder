@@ -104,6 +104,7 @@ describe("StatusBar", () => {
         status="ready"
         usage={{ used: 32_000, size: 128_000 }}
         contextReport={report}
+        messageEstimates={[{ label: "1. 用户消息", tokens: 100 }]}
       />,
     );
 
@@ -115,6 +116,7 @@ describe("StatusBar", () => {
     expect(
       screen.getByRole("dialog", { name: "上下文检查器" }),
     ).toBeInTheDocument();
+    expect(screen.getByText("会话消息（估算）")).toBeInTheDocument();
   });
 
   it("explains when the provider manages the context", () => {

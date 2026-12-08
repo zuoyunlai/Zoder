@@ -4,7 +4,7 @@ import { useT } from "../i18n";
 import type { ContextReport } from "../acp/connection";
 import type { ConnectionStatus, Usage } from "../state/store";
 import { formatCost, type SessionUsage, type UsageTotals } from "../usage";
-import { ContextInspector } from "./ContextInspector";
+import { ContextInspector, type MessageEstimate } from "./ContextInspector";
 
 export interface StatusBarProps {
   status: ConnectionStatus;
@@ -14,6 +14,7 @@ export interface StatusBarProps {
   sessionUsage?: SessionUsage | null;
   contextReport?: ContextReport | null;
   onLoadContextReport?: () => void;
+  messageEstimates?: MessageEstimate[];
   indexing?: boolean;
   onUndoFiles?: () => void;
 }
@@ -44,6 +45,7 @@ export function StatusBar({
   sessionUsage,
   contextReport,
   onLoadContextReport,
+  messageEstimates,
   indexing = false,
   onUndoFiles,
 }: StatusBarProps) {
@@ -275,6 +277,7 @@ export function StatusBar({
       {inspectorOpen && contextReport ? (
         <ContextInspector
           report={contextReport}
+          messageEstimates={messageEstimates}
           onClose={() => setInspectorOpen(false)}
         />
       ) : null}

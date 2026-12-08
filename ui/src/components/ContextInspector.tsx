@@ -4,8 +4,14 @@ import type { ContextReport } from "../acp/connection";
 import { useT } from "../i18n";
 import { redactText } from "../redaction";
 
+export interface MessageEstimate {
+  label: string;
+  tokens: number;
+}
+
 export interface ContextInspectorProps {
   report: ContextReport;
+  messageEstimates?: MessageEstimate[];
   onClose: () => void;
 }
 
@@ -13,10 +19,19 @@ function formatTokens(value: number): string {
   return value.toLocaleString("zh-CN");
 }
 
-export function ContextInspector({ report, onClose }: ContextInspectorProps) {
+export function ContextInspector({
+  report,
+  messageEstimates,
+  onClose,
+}: ContextInspectorProps) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const estimates = messageEstimates ?? [];
+  const estimateTotal = estimates.reduce(
+    (sum, estimate) => sum + estimate.tokens,
+    0,
+  );
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -46,6 +61,10 @@ export function ContextInspector({ report, onClose }: ContextInspectorProps) {
       totalTokens: report.totalTokens,
       autoCompactionPending: report.autoCompactionPending,
       providerManagesContext: report.providerManagesContext,
+      messageEstimates: estimates.map((estimate) => ({
+        label: redactText(estimate.label),
+        tokens: estimate.tokens,
+      })),
       segments: report.segments.map((segment) => ({
         category: segment.category,
         label: segment.label,
@@ -206,6 +225,47 @@ export function ContextInspector({ report, onClose }: ContextInspectorProps) {
               );
             })}
           </ul>
+          {estimates.length > 0 ? (
+            <section className="mt-4 border-t border-border pt-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-medium">
+                  {t("会话消息（估算）")}
+                </h3>
+                <span className="text-[11px] text-muted-foreground">
+                  {formatTokens(estimateTotal)}
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                {t("按字符数估算，与 goose 统计可能不同")}
+              </p>
+              <ul className="mt-2 space-y-1">
+                {estimates.map((estimate, index) => {
+                  const share =
+                    estimateTotal > 0
+                      ? Math.round((estimate.tokens / estimateTotal) * 100)
+                      : 0;
+                  return (
+                    <li key={`${estimate.label}-${index}`} className="text-[11px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="min-w-0 flex-1 truncate">
+                          {estimate.label}
+                        </span>
+                        <span className="shrink-0 text-muted-foreground">
+                          {formatTokens(estimate.tokens)} · {share}%
+                        </span>
+                      </div>
+                      <span className="mt-0.5 block h-1 overflow-hidden rounded-full bg-muted">
+                        <span
+                          className="block h-full rounded-full bg-sky-500/60"
+                          style={{ width: `${share}%` }}
+                        />
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ) : null}
         </div>
       </div>
     </div>
