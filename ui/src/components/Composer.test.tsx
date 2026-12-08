@@ -615,6 +615,21 @@ describe("Composer", () => {
     );
   });
 
+  it("explains when no markdown heading matches", async () => {
+    const searchMentions = vi.fn(async () => []);
+    render(
+      <MentionHarness
+        searchMentions={searchMentions}
+        attachMention={vi.fn()}
+      />,
+    );
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@README#missing" } });
+
+    expect(await screen.findByText("没有匹配的标题")).toBeInTheDocument();
+  });
+
   it("inserts an agent mention without attaching a file", async () => {
     const attachMention = vi.fn(async () => null);
     const searchMentions = vi.fn(async () => [

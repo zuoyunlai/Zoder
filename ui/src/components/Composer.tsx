@@ -632,7 +632,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <div className="max-h-40 overflow-y-auto py-1">
                 {!mention.loading && mention.items.length === 0 ? (
                   <p className="px-3 py-2 text-xs text-muted-foreground">
-                    {t("未找到文件")}
+                    {mention.query.includes("#")
+                      ? t("没有匹配的标题")
+                      : t("未找到文件")}
                   </p>
                 ) : (
                   mention.items.map((item, index) => (

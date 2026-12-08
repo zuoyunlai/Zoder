@@ -316,6 +316,7 @@ const EN: Record<string, string> = {
   "实现": "Impl",
   "搜索中…": "Searching...",
   "未找到文件": "No files found",
+  "没有匹配的标题": "No matching headings",
   "未找到匹配内容": "No matching content",
   "文件树仅桌面端可用": "The file tree is only available in the desktop app",
   "刷新文件树": "Refresh file tree",
