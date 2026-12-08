@@ -44,6 +44,47 @@ function fallbackHash(bytes: Uint8Array): string {
     .join("");
 }
 
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value) ?? "null";
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map(stableStringify).join(",")}]`;
+  }
+  const record = value as Record<string, unknown>;
+  const fields = Object.keys(record)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`);
+  return `{${fields.join(",")}}`;
+}
+
+function sanitizeSource(source: string): string {
+  try {
+    const url = new URL(source);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return source;
+    url.username = "";
+    url.password = "";
+    for (const key of [...url.searchParams.keys()]) {
+      if (/token|key|secret|auth|sig/i.test(key)) url.searchParams.delete(key);
+    }
+    url.hash = "";
+    return url.toString();
+  } catch {
+    return source;
+  }
+}
+
+let writeQueue: Promise<void> = Promise.resolve();
+
+function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+  const run = writeQueue.then(task, task);
+  writeQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
 async function digest(payload: string): Promise<string> {
   const bytes = new TextEncoder().encode(payload);
   if (globalThis.crypto?.subtle) {
@@ -57,7 +98,8 @@ export async function skillHash(entry: SkillEntry): Promise<string> {
   const payload = [
     entry.name,
     entry.description,
-    entry.content,
+    entry.content.trim(),
+    entry.properties ? stableStringify(entry.properties) : "",
     ...(entry.supportingFiles ?? []).slice().sort(),
   ].join("\u0000");
   return digest(payload);
@@ -79,7 +121,7 @@ export async function buildSkillsLock(
     const propertySource = entry.properties?.source;
     const resolvedSource =
       typeof propertySource === "string" && propertySource
-        ? propertySource
+        ? sanitizeSource(propertySource)
         : prior?.source;
     if (resolvedSource) lock.source = resolvedSource;
     skills[entry.name] = lock;
@@ -87,34 +129,38 @@ export async function buildSkillsLock(
   return { version: SKILLS_LOCK_VERSION, skills };
 }
 
-export async function recordSkillLocks(
+export function recordSkillLocks(
   workspace: string,
   entries: SkillEntry[],
   source?: string,
 ): Promise<void> {
   const project = entries.filter((entry) => !entry.global);
-  if (project.length === 0) return;
-  const lock =
-    (await loadSkillsLock(workspace)) ?? {
-      version: SKILLS_LOCK_VERSION,
-      skills: {},
-    };
-  for (const entry of project) {
-    const previous = lock.skills[entry.name];
-    const lockEntry: SkillLockEntry = { hash: await skillHash(entry) };
-    const version = entry.properties?.version;
-    const resolvedVersion =
-      typeof version === "string" && version ? version : previous?.version;
-    if (resolvedVersion) lockEntry.version = resolvedVersion;
-    const propertySource =
-      typeof entry.properties?.source === "string"
-        ? entry.properties.source
-        : undefined;
-    const entrySource = source ?? propertySource ?? previous?.source;
-    if (entrySource) lockEntry.source = entrySource;
-    lock.skills[entry.name] = lockEntry;
-  }
-  await saveSkillsLock(workspace, lock);
+  if (project.length === 0) return Promise.resolve();
+  return enqueueWrite(async () => {
+    const lock =
+      (await loadSkillsLock(workspace)) ?? {
+        version: SKILLS_LOCK_VERSION,
+        skills: {},
+      };
+    for (const entry of project) {
+      const previous = lock.skills[entry.name];
+      const lockEntry: SkillLockEntry = { hash: await skillHash(entry) };
+      const version = entry.properties?.version;
+      const resolvedVersion =
+        typeof version === "string" && version ? version : previous?.version;
+      if (resolvedVersion) lockEntry.version = resolvedVersion;
+      const propertySource =
+        typeof entry.properties?.source === "string"
+          ? sanitizeSource(entry.properties.source)
+          : undefined;
+      const entrySource = sanitizeSource(
+        source ?? propertySource ?? previous?.source ?? "",
+      );
+      if (entrySource) lockEntry.source = entrySource;
+      lock.skills[entry.name] = lockEntry;
+    }
+    await saveSkillsLock(workspace, lock);
+  });
 }
 
 export async function recordSkillLock(
@@ -125,14 +171,23 @@ export async function recordSkillLock(
   await recordSkillLocks(workspace, [entry], source);
 }
 
-export async function removeSkillLock(
+export function removeSkillLock(
   workspace: string,
   name: string,
 ): Promise<void> {
-  const lock = await loadSkillsLock(workspace);
-  if (!lock || !(name in lock.skills)) return;
-  delete lock.skills[name];
-  await saveSkillsLock(workspace, lock);
+  return enqueueWrite(async () => {
+    const lock = await loadSkillsLock(workspace);
+    if (!lock || !(name in lock.skills)) return;
+    delete lock.skills[name];
+    await saveSkillsLock(workspace, lock);
+  });
+}
+
+export function replaceSkillsLock(
+  workspace: string,
+  lock: SkillsLock,
+): Promise<void> {
+  return enqueueWrite(() => saveSkillsLock(workspace, lock));
 }
 
 export function parseSkillsLock(text: string): SkillsLock | null {

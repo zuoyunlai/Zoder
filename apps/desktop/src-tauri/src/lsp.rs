@@ -3,14 +3,15 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::ffi::OsString;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 const DEFAULT_TIMEOUT_MS: u64 = 20_000;
@@ -54,6 +55,20 @@ struct CachedResult {
 #[derive(Default)]
 pub struct LspState {
     cache: Mutex<HashMap<PathBuf, CachedResult>>,
+    running: Mutex<HashSet<PathBuf>>,
+}
+
+struct RunningGuard<'a> {
+    state: &'a LspState,
+    file: PathBuf,
+}
+
+impl Drop for RunningGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut running) = self.state.running.lock() {
+            running.remove(&self.file);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -123,18 +138,35 @@ fn find_executable_in(
         .map(|entry| entry.to_ascii_lowercase())
         .collect();
     for directory in env::split_paths(&path) {
-        let direct = directory.join(name);
-        if direct.is_file() {
-            return Some(direct);
-        }
+        // npm installs an extensionless sh shim next to the .cmd batch file;
+        // the sh shim is not executable on Windows, so prefer PATHEXT first.
         for extension in &extensions {
             let candidate = directory.join(format!("{name}{extension}"));
             if candidate.is_file() {
                 return Some(candidate);
             }
         }
+        let direct = directory.join(name);
+        if direct.is_file() && is_native_executable(&direct, &extensions) {
+            return Some(direct);
+        }
     }
     None
+}
+
+fn is_native_executable(path: &Path, extensions: &[String]) -> bool {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.to_ascii_lowercase());
+    if let Some(extension) = extension {
+        return extensions.iter().any(|item| item == &extension);
+    }
+    let mut magic = [0u8; 2];
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut magic))
+        .map(|()| &magic == b"MZ")
+        .unwrap_or(false)
 }
 
 /// Drops the `\\?\` verbatim prefix so the path becomes a normal file URI.
@@ -347,7 +379,7 @@ fn collect_diagnostics<W: Write>(
     quiet: Duration,
     empty_quiet: Duration,
     writer: &mut W,
-) -> Vec<Diagnostic> {
+) -> Option<Vec<Diagnostic>> {
     let mut latest = Vec::new();
     let mut received_publish = false;
     let mut last_publish_at: Option<Instant> = None;
@@ -392,7 +424,7 @@ fn collect_diagnostics<W: Write>(
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
-    latest
+    received_publish.then_some(latest)
 }
 
 /// Batch shims installed by npm must run through `cmd.exe`.
@@ -419,7 +451,7 @@ fn run_lsp(
     file: &Path,
     source: &str,
     timeout: Duration,
-) -> io::Result<Vec<Diagnostic>> {
+) -> io::Result<Option<Vec<Diagnostic>>> {
     let root_uri = file_uri(root)?;
     let file_uri = file_uri(file)?;
     let workspace_name = root
@@ -427,24 +459,42 @@ fn run_lsp(
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "workspace".to_string());
 
-    let mut child = build_command(binary, spec.args)
-        .current_dir(root)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let Some(mut stdin) = child.stdin.take() else {
-        let _ = child.kill();
+    let child = Arc::new(Mutex::new(
+        build_command(binary, spec.args)
+            .current_dir(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?,
+    ));
+    let (stdin, stdout) = {
+        let mut guard = child
+            .lock()
+            .map_err(|_| io::Error::other("语言服务器状态不可用"))?;
+        (guard.stdin.take(), guard.stdout.take())
+    };
+    let Some(mut stdin) = stdin else {
+        kill_child(&child);
         return Err(io::Error::other("语言服务器缺少 stdin"));
     };
-    let Some(stdout) = child.stdout.take() else {
-        let _ = child.kill();
+    let Some(stdout) = stdout else {
+        kill_child(&child);
         return Err(io::Error::other("语言服务器缺少 stdout"));
     };
+    // A server that stops reading stdin would block write_message forever;
+    // kill it once the deadline passes so the blocked write returns.
+    let killer = Arc::clone(&child);
+    thread::spawn(move || {
+        thread::sleep(timeout + Duration::from_secs(2));
+        if let Ok(mut guard) = killer.lock() {
+            let _ = guard.kill();
+            let _ = guard.wait();
+        }
+    });
     let receiver = spawn_reader(stdout);
     let deadline = Instant::now() + timeout;
 
-    let outcome = (|| -> io::Result<Vec<Diagnostic>> {
+    let outcome = (|| -> io::Result<Option<Vec<Diagnostic>>> {
         write_message(
             &mut stdin,
             &json!({
@@ -505,9 +555,15 @@ fn run_lsp(
         &json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
     );
     drop(stdin);
-    let _ = child.kill();
-    let _ = child.wait();
+    kill_child(&child);
     outcome
+}
+
+fn kill_child(child: &Arc<Mutex<Child>>) {
+    if let Ok(mut guard) = child.lock() {
+        let _ = guard.kill();
+        let _ = guard.wait();
+    }
 }
 
 fn unavailable() -> DiagnosticsResult {
@@ -563,6 +619,19 @@ fn diagnose(
 ) -> Result<DiagnosticsResult, String> {
     let root = PathBuf::from(workspace);
     let file = crate::workspace::resolve_within(&root, path).map_err(|error| error.to_string())?;
+    {
+        let mut running = state
+            .running
+            .lock()
+            .map_err(|_| "LSP 状态不可用".to_string())?;
+        if !running.insert(file.clone()) {
+            return Ok(unavailable());
+        }
+    }
+    let _running = RunningGuard {
+        state,
+        file: file.clone(),
+    };
     let metadata = std::fs::metadata(&file).map_err(|error| error.to_string())?;
     if !metadata.is_file() || metadata.len() > MAX_SOURCE_BYTES {
         return Ok(unavailable());
@@ -585,7 +654,8 @@ fn diagnose(
             .clamp(1_000, MAX_TIMEOUT_MS),
     );
     let diagnostics = match run_lsp(&binary, spec, &root, &file, &source, timeout) {
-        Ok(diagnostics) => diagnostics,
+        Ok(Some(diagnostics)) => diagnostics,
+        Ok(None) => return Ok(unavailable()),
         Err(error) => {
             crate::log_debug!("lsp", "{}: {}", path, error);
             return Ok(unavailable());
@@ -752,6 +822,14 @@ mod tests {
         );
         assert!(find_executable_in("missing-lsp", Some(path), Some(".EXE".to_string())).is_none());
 
+        std::fs::write(dir.join("shim-lsp"), b"#!/bin/sh\n").unwrap();
+        std::fs::write(dir.join("shim-lsp.cmd"), b"").unwrap();
+        let path = std::env::join_paths([dir.as_os_str()]).unwrap();
+        assert_eq!(
+            find_executable_in("shim-lsp", Some(path), Some(".EXE;.CMD".to_string())),
+            Some(dir.join("shim-lsp.cmd"))
+        );
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -823,7 +901,8 @@ mod tests {
             Duration::from_millis(30),
             Duration::from_millis(30),
             &mut replies,
-        );
+        )
+        .expect("diagnostics");
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].message, "boom");
 
@@ -907,7 +986,7 @@ process.stdin.on("data", (chunk) => {
         let _ = std::fs::remove_dir_all(&dir);
 
         assert_eq!(
-            diagnostics,
+            diagnostics.expect("diagnostics"),
             vec![Diagnostic {
                 line: 3,
                 column: 2,
@@ -945,7 +1024,8 @@ process.stdin.on("data", (chunk) => {
             source,
             Duration::from_secs(90),
         )
-        .unwrap();
+        .unwrap()
+        .expect("diagnostics");
 
         let _ = std::fs::remove_dir_all(&dir);
         assert!(

@@ -385,3 +385,13 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **查找**：匹配统计覆盖全部行，命中位于折叠区时自动展开后再定位，不再静默漏掉 500 行之后的内容。
 - **预览 iframe**：加 `sandbox="allow-scripts allow-same-origin allow-forms allow-modals"`，阻止本地 dev server 页面导航整个应用、弹窗与下载，同时保留页面正常运行所需能力。
 - **验证**：`tsc -b` 与 `npm run build` 通过；UI 全量 152 文件 / 1032 项通过。
+
+## 32. 新功能审查与修订：LSP、技能锁、上下文用量、快照（2026-12-08）
+
+- **LSP 可执行文件解析**：PATH 解析改为先按 `PATHEXT` 找 `.exe/.cmd/.bat`，再接受同名无扩展名文件（仅当扩展名受支持或文件头是 `MZ`）。此前 npm 生成的 `typescript-language-server`（sh 垫片无扩展名）会先被命中，`Command::new` 无法执行，JS/TS 诊断永久静默失效。
+- **LSP 超时与资源**：`stdin` 写入新增看门狗——超过总超时 2 秒后终止子进程，卡死的语言服务器不再让 `write_all` 永久阻塞、占住 blocking 线程；未收到任何 `publishDiagnostics` 时返回 unavailable 而不是缓存空结果（避免冷启动超时被记成「0 个问题」300 秒）；同一文件的并发请求在 LspState 里去重，快速切换文件不再并发拉起多个语言服务器。
+- **技能锁完整性**：哈希纳入 frontmatter `properties`（allowed-tools、model、hooks 等），并对正文做 `trim` 归一化，消除导入后立即误报「已修改」；锁写入（记录/删除/整体更新）串行化，避免读-改-写交错覆盖；写入锁的 `source` 会去掉 URL 用户名密码、疑似凭据查询参数与 fragment。
+- **上下文用量**：切换模型或供应商时清空 `usage` 与 `contextReport`，避免用旧模型的窗口大小计算百分比；`loadContextReport` 在结果返回后校验会话未变，迟到的报告不会写进新会话。
+- **快照大文件**：`scan_large_files` 去掉一次性标记，每个回合重新扫描并去重追加，之后新建的 >1 MB 文件不会再进入快照。
+- **仍存在**：LSP 缓存只按当前文件 mtime 与 5 分钟 TTL 失效，跨文件改动最长 5 分钟后才反映；后端列出的 `supporting_files` 恒为空，技能附属文件内容仍未纳入锁校验。
+- **验证**：Rust fmt/clippy 通过，287 项测试通过（3 ignored）；UI `tsc -b` 与构建通过，152 文件 / 1035 项测试通过。

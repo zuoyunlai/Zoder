@@ -25,7 +25,7 @@ import {
   recordSkillLock,
   recordSkillLocks,
   removeSkillLock,
-  saveSkillsLock,
+  replaceSkillsLock,
   skillNameConflict,
   type SkillLockStatus,
 } from "../../skillsLock";
@@ -188,7 +188,7 @@ export function SkillSettings() {
       setSkills(entries);
       const previous = await loadSkillsLock(workspace);
       const lock = await buildSkillsLock(entries, previous ?? undefined);
-      await saveSkillsLock(workspace, lock);
+      await replaceSkillsLock(workspace, lock);
       setLockExists(true);
       setLockStatus(await compareSkillsLock(entries, lock));
       setMessage(t("技能锁已更新"));

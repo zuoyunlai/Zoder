@@ -1,5 +1,6 @@
 use crate::goose::GooseState;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -217,10 +218,9 @@ fn ensure_store(store: &Store) -> Result<(), String> {
 }
 
 fn scan_large_files(store: &Store) {
-    let marker = store.git_dir.join("zoder-large-files");
-    if marker.exists() {
-        return;
-    }
+    let path = store.git_dir.join("info").join("exclude");
+    let mut content = fs::read_to_string(&path).unwrap_or_default();
+    let mut known: HashSet<String> = content.lines().map(str::trim).map(str::to_string).collect();
     let mut extra = Vec::new();
     for entry in crate::workspace::workspace_walker(&store.work_tree).build() {
         let Ok(entry) = entry else { continue };
@@ -239,19 +239,21 @@ fn scan_large_files(store: &Store) {
         let Ok(relative) = entry.path().strip_prefix(&store.work_tree) else {
             continue;
         };
-        extra.push(escape_exclude(&relative.to_string_lossy()));
-    }
-    if !extra.is_empty() {
-        let path = store.git_dir.join("info").join("exclude");
-        let mut content = fs::read_to_string(&path).unwrap_or_default();
-        if !content.ends_with('\n') && !content.is_empty() {
-            content.push('\n');
+        let line = escape_exclude(&relative.to_string_lossy());
+        if !known.insert(line.clone()) {
+            continue;
         }
-        content.push_str(&extra.join("\n"));
-        content.push('\n');
-        let _ = fs::write(path, content);
+        extra.push(line);
     }
-    let _ = fs::write(marker, b"1");
+    if extra.is_empty() {
+        return;
+    }
+    if !content.ends_with('\n') && !content.is_empty() {
+        content.push('\n');
+    }
+    content.push_str(&extra.join("\n"));
+    content.push('\n');
+    let _ = fs::write(path, content);
 }
 
 fn stage_all(store: &Store) -> Result<(), String> {
@@ -815,6 +817,26 @@ mod tests {
         };
         ensure_store(&store).unwrap();
         (root, store)
+    }
+
+    #[test]
+    fn rescans_and_excludes_new_large_files() {
+        let (root, store) = test_store();
+        write(&store, "small.txt", "x");
+        scan_large_files(&store);
+
+        write(
+            &store,
+            "new.bin",
+            &"y".repeat(MAX_SNAPSHOT_BYTES as usize + 1),
+        );
+        scan_large_files(&store);
+        scan_large_files(&store);
+
+        let exclude = fs::read_to_string(store.git_dir.join("info").join("exclude")).unwrap();
+        assert_eq!(exclude.matches("/new.bin").count(), 1);
+
+        fs::remove_dir_all(root).ok();
     }
 
     #[cfg(windows)]

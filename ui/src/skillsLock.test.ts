@@ -46,6 +46,22 @@ describe("skill locks", () => {
     expect(first).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it("hashes frontmatter properties and ignores surrounding whitespace", async () => {
+    const base = {
+      ...skill("review", "check the diff"),
+      properties: { "allowed-tools": ["read"], model: "sonnet" },
+    };
+    const changed = {
+      ...base,
+      properties: { "allowed-tools": ["write"], model: "sonnet" },
+    };
+
+    expect(await skillHash(base)).not.toBe(await skillHash(changed));
+    expect(await skillHash(skill("review", "\n\ncheck the diff\n"))).toBe(
+      await skillHash(skill("review", "check the diff")),
+    );
+  });
+
   it("captures only project skills", async () => {
     const lock = await buildSkillsLock([
       skill("review", "global", true),

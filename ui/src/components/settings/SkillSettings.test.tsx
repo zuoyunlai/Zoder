@@ -44,6 +44,7 @@ vi.mock("../../skillsLock", async (importOriginal) => {
     ...actual,
     loadSkillsLock: lockMocks.load,
     saveSkillsLock: lockMocks.save,
+    replaceSkillsLock: lockMocks.save,
     recordSkillLock: lockMocks.record,
     recordSkillLocks: lockMocks.recordMany,
     removeSkillLock: lockMocks.remove,
