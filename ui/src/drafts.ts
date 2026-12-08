@@ -28,15 +28,25 @@ export function loadDrafts(): Record<string, string> {
   return storage.load();
 }
 
-export function saveDrafts(drafts: Record<string, string>) {
+export function saveDrafts(drafts: Record<string, string>): {
+  dropped: number;
+} {
   const entries: Array<[string, string]> = [];
   let total = 0;
+  let dropped = 0;
   for (const [sessionId, text] of Object.entries(drafts)) {
-    if (!text.trim() || total + text.length > MAX_TOTAL_CHARS) continue;
+    if (!text.trim()) continue;
+    if (total + text.length > MAX_TOTAL_CHARS) {
+      dropped += 1;
+      continue;
+    }
     entries.push([sessionId, text]);
     total += text.length;
   }
-  storage.save(Object.fromEntries(entries.slice(-MAX_DRAFTS)));
+  const kept = entries.slice(-MAX_DRAFTS);
+  dropped += entries.length - kept.length;
+  storage.save(Object.fromEntries(kept));
+  return { dropped };
 }
 
 export interface RemoteDraft {
@@ -62,6 +72,7 @@ function nextSeq(): number {
 async function pushDraft(
   sessionId: string,
   text: string,
+  onError?: (message: string) => void,
 ): Promise<DraftSaveResult | null> {
   try {
     const result = await invoke<DraftSaveResult>("draft_set", {
@@ -73,6 +84,7 @@ async function pushDraft(
     return result;
   } catch (error) {
     logWarn("drafts", error);
+    onError?.(error instanceof Error ? error.message : String(error));
     return null;
   }
 }
@@ -113,6 +125,7 @@ export async function hydrateDrafts(): Promise<Record<string, string>> {
 
 export async function flushRemoteDrafts(
   drafts: Record<string, string>,
+  onError?: (message: string) => void,
 ): Promise<Record<string, string>> {
   const adopted: Record<string, string> = {};
   if (!isTauri()) return adopted;
@@ -122,7 +135,7 @@ export async function flushRemoteDrafts(
       if (synced.has(sessionId)) await deleteDraft(sessionId);
       continue;
     }
-    const result = await pushDraft(sessionId, text);
+    const result = await pushDraft(sessionId, text, onError);
     if (result && !result.accepted) {
       adopted[sessionId] = result.entry.text;
     }
@@ -133,9 +146,14 @@ export async function flushRemoteDrafts(
 let saveTimer: number | undefined;
 let pendingDrafts: Record<string, string> | null = null;
 
+export interface DraftSyncHandlers {
+  onAdopt?: (adopted: Record<string, string>) => void;
+  onError?: (message: string) => void;
+}
+
 export function scheduleRemoteDraftSave(
   drafts: Record<string, string>,
-  onAdopt?: (adopted: Record<string, string>) => void,
+  handlers: DraftSyncHandlers = {},
 ): void {
   if (!isTauri()) return;
   pendingDrafts = drafts;
@@ -145,8 +163,10 @@ export function scheduleRemoteDraftSave(
     const snapshot = pendingDrafts;
     pendingDrafts = null;
     if (!snapshot) return;
-    void flushRemoteDrafts(snapshot).then((adopted) => {
-      if (onAdopt && Object.keys(adopted).length > 0) onAdopt(adopted);
+    void flushRemoteDrafts(snapshot, handlers.onError).then((adopted) => {
+      if (handlers.onAdopt && Object.keys(adopted).length > 0) {
+        handlers.onAdopt(adopted);
+      }
     });
   }, 600);
 }

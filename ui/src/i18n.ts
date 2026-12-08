@@ -1365,6 +1365,9 @@ const EN: Record<string, string> = {
     "Prune file snapshots older than 30 days? This cannot be undone.",
   "已清理 {count} 个工作区快照，释放 {size}":
     "Pruned {count} workspace snapshot(s), freed {size}",
+  "草稿总长度超过上限，较早的草稿未保存":
+    "The draft total exceeded the limit; older drafts were not saved",
+  "草稿保存失败：{message}": "Failed to save the draft: {message}",
 };
 
 export function hasEnglishTranslation(key: string): boolean {

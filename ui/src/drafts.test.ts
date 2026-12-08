@@ -43,11 +43,26 @@ describe("drafts", () => {
     const many = Object.fromEntries(
       Array.from({ length: 210 }, (_, index) => [`s${index}`, `draft ${index}`]),
     );
-    saveDrafts(many);
+    const manyResult = saveDrafts(many);
     expect(Object.keys(loadDrafts())).toHaveLength(200);
+    expect(manyResult.dropped).toBe(10);
 
-    saveDrafts({ big: "x".repeat(150_000), tooBig: "y".repeat(150_000) });
+    const sizeResult = saveDrafts({
+      big: "x".repeat(150_000),
+      tooBig: "y".repeat(150_000),
+    });
     expect(Object.keys(loadDrafts())).toEqual(["big"]);
+    expect(sizeResult.dropped).toBe(1);
+  });
+
+  it("reports remote save failures", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    invoke.mockRejectedValue(new Error("磁盘已满"));
+    const onError = vi.fn();
+
+    await flushRemoteDrafts({ "error-1": "text" }, onError);
+
+    expect(onError).toHaveBeenCalledWith("磁盘已满");
   });
 
   it("merges remote drafts over local and pushes local-only ones", async () => {

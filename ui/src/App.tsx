@@ -503,6 +503,13 @@ export default function App() {
   const [symbolIndexing, setSymbolIndexing] = useState(false);
   const indexGeneration = useRef(0);
   const [drafts, setDrafts] = useState<Record<string, string>>(loadDrafts);
+  const draftNotice = useRef<string | null>(null);
+
+  function notifyDraftNotice(message: string) {
+    if (draftNotice.current === message) return;
+    draftNotice.current = message;
+    useAppStore.setState({ notice: message });
+  }
   const [dictation, setDictation] = useState<{
     recording: boolean;
     busy: boolean;
@@ -581,10 +588,19 @@ export default function App() {
   }
 
   useEffect(() => {
-    saveDrafts(drafts);
-    scheduleRemoteDraftSave(drafts, (adopted) => {
-      setDrafts((previous) => ({ ...previous, ...adopted }));
+    const { dropped } = saveDrafts(drafts);
+    if (dropped > 0) {
+      notifyDraftNotice(t("草稿总长度超过上限，较早的草稿未保存"));
+    }
+    scheduleRemoteDraftSave(drafts, {
+      onAdopt: (adopted) => {
+        setDrafts((previous) => ({ ...previous, ...adopted }));
+      },
+      onError: (message) => {
+        notifyDraftNotice(t("草稿保存失败：{message}", { message }));
+      },
     });
+    // Language changes must not reschedule the debounced save.
   }, [drafts]);
 
   useEffect(() => {
