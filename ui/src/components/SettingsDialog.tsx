@@ -263,7 +263,7 @@ export function SettingsDialog({
         }}
         className="flex h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-xl md:flex-row"
       >
-        <aside className="flex shrink-0 flex-col border-b border-border bg-muted/30 md:w-56 md:border-b-0 md:border-r">
+        <aside className="app-scroll flex max-h-[40vh] shrink-0 flex-col overflow-y-auto border-b border-border bg-muted/30 md:max-h-none md:w-56 md:border-b-0 md:border-r">
           <div className="px-4 py-3">
             <h2 id="settings-dialog-title" className="text-base font-semibold">
               {t("设置")}
@@ -320,7 +320,7 @@ export function SettingsDialog({
               <X className="h-4 w-4" />
             </button>
           </header>
-          <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto p-5">
+          <div ref={contentRef} className="app-scroll min-h-0 flex-1 overflow-y-auto p-5">
             {section === "general" ? <GeneralSettings /> : null}
             {section === "features" ? <FeatureSettings /> : null}
             {section === "privacy" ? <PrivacySettings /> : null}

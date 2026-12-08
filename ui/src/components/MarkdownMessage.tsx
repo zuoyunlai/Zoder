@@ -3,6 +3,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Copy } from "lucide-react";
 import { useT } from "../i18n";
+import { HighlightedCode } from "./HighlightedCode";
 
 function CodeBlock({ code, language }: { code: string; language?: string }) {
   const t = useT();
@@ -51,7 +52,11 @@ function CodeBlock({ code, language }: { code: string; language?: string }) {
           wrap ? "whitespace-pre-wrap break-words" : ""
         }`}
       >
-        <code>{code}</code>
+        <HighlightedCode
+          code={code}
+          language={language}
+          className="shiki-code"
+        />
       </pre>
     </div>
   );

@@ -515,7 +515,7 @@ export function WorkspaceTree({
   const rootNode = nodes[""] ?? {};
 
   return (
-    <div className="scrollbar-none min-h-0 flex-1 overflow-auto p-2 text-sm">
+    <div className="app-scroll min-h-0 flex-1 overflow-auto p-2 text-sm">
       <div className="mb-2 flex items-center gap-1.5 truncate px-2 font-medium">
         <FolderOpen className="h-4 w-4 text-amber-500" />
         <span className="flex-1 truncate">{workspaceName(root)}</span>

@@ -249,18 +249,23 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 ## 14. 当前未完成清单（2026-12-07）
 
-以下为截至本轮的剩余项；前文各轮的“仍未完成”以本节为准。
+以下为当前剩余项；历史轮次的“仍未完成”不再逐条维护。
 
-### 设计残余
+### 设计取舍
 
 - **Provider 密钥注入面（P1-2 剩余）**：已改为按需注入（第 25 节）：启动时不再把 provider Key 写进 sidecar 环境变量，sidecar 需要时通过本机回环 broker 取用。
 - **转录数据模型**：assistant/thought 改为累积字符串 `text`（第 25 节），去掉了每帧复制 `chunks` 数组的开销；渲染仍由稳定前缀增量解析承担。
 
-### 外部/产品决策
+### 外部/环境
 
-- **Windows 代码签名**：按选择暂不启用；安装包仍可能触发 SmartScreen。
-- **自动升级路径**：v0.1.0 已成功发布安装包、`.sig` 与 `latest.json`，但按选择未发布 0.1.1，因此“旧版本实际升级到新版本”只在端点层面验证，未做客户端实装。
-- **构建产物**：`.build/` 与 `target/` 未清理，属于本机磁盘占用。
+- **Windows 代码签名**：按选择暂不启用。
+- **libclang 本机校验**：本机未安装 LLVM；GitHub 下载当前不可达，`cargo check -p goose-cli` 的 tree-sitter features 校验暂时跳过，CI 构建已通过。
+- **构建产物**：`target/` 仍占用磁盘；`.build/` 已在清理后按需重建。
+
+### 分支
+
+- `feat/attention-queue` 在合并后仍有新的未合并提交。
+- `feat/preview-ui` 为其他会话当前活动分支，工作树有未提交改动。
 
 ## 15. 第八轮修复（2026-12-07）
 
@@ -360,3 +365,10 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **媒体/PDF 预览实际不可用**：`prepare_workspace_media` 返回的是本机媒体服务器地址 `http://127.0.0.1:<port>/<ticket>`，前端 `filePreview/registry.ts` 却又用 `convertFileSrc` 把它包成 `asset.localhost` 路径；应用未启用 asset 协议、CSP 的 `media-src` 也不含 `asset.localhost`，因此 `<audio>`/`<video>`/PDF iframe 都加载不到资源。单元测试里 mock 返回的是文件路径，掩盖了契约不一致。
 - **修复**：`loadMedia` 直接返回后端 URL（`media-src` 已放行 `http://127.0.0.1:*`），删除 `convertFileSrc` 依赖与对应 mock；测试改为断言后端 URL 原样透传。
 - **验证**：`registry.test.ts` 与 `FilePreview.test.tsx` 共 44 项通过，`npm run build` 通过；全量 UI 测试 901/904 通过，3 项失败来自并行会话未完成的 `WorkspaceTrustDialog` 与 i18n 新键，与本改动无关。真实应用内的媒体预览未做人工点验。
+
+## 30. v0.1.1 发布（2026-12-07）
+
+- v0.1.1 release workflow `47794749657` 成功：安装包 35,275,637 字节、`.sig` 432 字节、`latest.json` 707 字节。
+- 更新端点返回 `version: 0.1.1`；`v0.1.1` tag 已与 `main` 的 `e54d390` 对齐。
+- 发布前修复了两处流水线问题：缓存的 `.build/goose` 非空导致 clone 失败、`cargo metadata` 在 Windows 上按 cp1252 解码失败。
+- 许可清单已按合并后的依赖重新生成（245 npm、555 crate、267 份去重文本）。

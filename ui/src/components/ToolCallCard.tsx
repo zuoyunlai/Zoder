@@ -7,7 +7,9 @@ import type {
 } from "../acp/transcript";
 import { useT } from "../i18n";
 import { useFeature } from "../features";
+import { languageFromToolTitle } from "../highlight";
 import { detectLocalPreviewUrl } from "../preview";
+import { HighlightedCode } from "./HighlightedCode";
 import {
   ToolResultSlot,
   TOOL_RESULT_AFTER_OUTPUT,
@@ -70,6 +72,7 @@ function ToolCallCardComponent({
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const autoDenied = output?.includes(AUTO_DENIED_MARKER) ?? false;
+  const outputLanguage = output ? languageFromToolTitle(title) : null;
   const previewTarget = output ? detectLocalPreviewUrl(output) : null;
   const longOutput = output
     ? output.split("\n").length > 16 || output.length > 1200
@@ -233,7 +236,11 @@ function ToolCallCardComponent({
               expanded ? "" : "max-h-64"
             }`}
           >
-            {output}
+            {outputLanguage ? (
+              <HighlightedCode code={output} language={outputLanguage} />
+            ) : (
+              output
+            )}
           </pre>
         </div>
       ) : null}

@@ -84,6 +84,8 @@ def cargo_packages(index: TextIndex) -> list[str]:
         ],
         cwd=ROOT,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         env={**os.environ, "CARGO_HTTP_PROXY": ""},
     )
     data = json.loads(output)

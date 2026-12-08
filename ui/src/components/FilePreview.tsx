@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import type { ThemedToken } from "shiki";
 import { Check, Copy, ExternalLink, FolderOpen, Search } from "lucide-react";
 import { useT } from "../i18n";
+import { languageFromPath, tokenStyle, useHighlightedTokens } from "../highlight";
 import {
   setLineNumbersEnabled,
   setWrapLinesEnabled,
@@ -9,6 +11,7 @@ import {
   useWrapLinesEnabled,
 } from "../preferences";
 import { MarkdownMessage } from "./MarkdownMessage";
+import { HighlightedCode, TokenLine } from "./HighlightedCode";
 import type { FileMeta } from "../filePreview/registry";
 
 export interface FileSelection {
@@ -161,11 +164,73 @@ export function FilePreview({
     return parts;
   }
 
+  function renderTokenLine(
+    tokens: ThemedToken[],
+    lineIndex: number,
+    line: string,
+    starts: number[],
+  ): ReactNode {
+    if (starts.length === 0) return <TokenLine tokens={tokens} fallback={line} />;
+    const elements: ReactNode[] = [];
+    let lineOffset = 0;
+    tokens.forEach((token, tokenIndex) => {
+      const content = token.content;
+      const segments: ReactNode[] = [];
+      let position = 0;
+      while (position < content.length) {
+        const absolute = lineOffset + position;
+        const matchIndex = starts.findIndex(
+          (start) => absolute >= start && absolute < start + findNeedle.length,
+        );
+        if (matchIndex >= 0) {
+          const end = starts[matchIndex] + findNeedle.length;
+          const take = Math.min(content.length - position, end - absolute);
+          const active =
+            matchOffsets[lineIndex] + matchIndex === currentMatch;
+          segments.push(
+            <mark
+              key={`${position}-${matchIndex}`}
+              data-find-active={active ? "true" : undefined}
+              className={
+                active
+                  ? "rounded bg-amber-400 text-foreground"
+                  : "rounded bg-amber-500/30"
+              }
+            >
+              {content.slice(position, position + take)}
+            </mark>,
+          );
+          position += take;
+        } else {
+          const next = starts.find((start) => start > absolute);
+          const take = next
+            ? Math.min(content.length - position, next - absolute)
+            : content.length - position;
+          segments.push(content.slice(position, position + take));
+          position += take;
+        }
+      }
+      elements.push(
+        <span
+          key={tokenIndex}
+          className="shiki-token"
+          style={tokenStyle(token)}
+        >
+          {segments}
+        </span>,
+      );
+      lineOffset += content.length;
+    });
+    return elements;
+  }
+
   const allLines = content.split("\n");
   const visible = showAll
     ? content
     : allLines.slice(0, MAX_PREVIEW_LINES).join("\n");
   const visibleLines = visible.split("\n");
+  const codeLanguage = languageFromPath(path);
+  const tokenRows = useHighlightedTokens(visible, codeLanguage);
   const findNeedle = findQuery.trim().toLowerCase();
   const matchStarts = visibleLines.map((line) => {
     if (!findNeedle) return [];
@@ -398,7 +463,7 @@ export function FilePreview({
             </button>
           </span>
         </div>
-        <div className="scrollbar-none flex min-h-0 flex-1 items-center justify-center overflow-auto bg-muted/30 p-4">
+        <div className="app-scroll flex min-h-0 flex-1 items-center justify-center overflow-auto bg-muted/30 p-4">
           {imageError ? (
             <div className="flex max-w-md flex-col items-center gap-3 text-center">
               <p role="alert" className="text-sm text-muted-foreground">
@@ -828,13 +893,13 @@ export function FilePreview({
           className="min-h-0 flex-1 resize-none p-3 font-mono text-xs"
         />
       ) : preview && isMarkdown ? (
-        <div className="scrollbar-none min-h-0 flex-1 overflow-auto p-4">
+        <div className="app-scroll min-h-0 flex-1 overflow-auto p-4">
           <MarkdownMessage text={content} />
         </div>
       ) : lineNumbers || targetLine !== undefined || findOpen ? (
         <div
           ref={previewRef}
-          className="scrollbar-none min-h-0 flex-1 overflow-auto py-3 font-mono text-xs"
+          className="app-scroll min-h-0 flex-1 overflow-auto py-3 font-mono text-xs"
           onMouseUp={() => captureReadSelection(previewRef.current)}
         >
           <div className={wrapLines ? "min-w-0" : "min-w-max"}>
@@ -859,7 +924,14 @@ export function FilePreview({
                         : "flex-1 whitespace-pre pr-3"
                     }
                   >
-                    {renderLine(line, index)}
+                    {tokenRows?.[index]
+                      ? renderTokenLine(
+                          tokenRows[index],
+                          index,
+                          line,
+                          matchStarts[index] ?? [],
+                        )
+                      : renderLine(line, index)}
                   </span>
                 </div>
               );
@@ -870,11 +942,15 @@ export function FilePreview({
         <pre
           ref={plainRef}
           onMouseUp={() => captureReadSelection(plainRef.current)}
-          className={`scrollbar-none min-h-0 flex-1 overflow-auto p-3 font-mono text-xs ${
+          className={`app-scroll min-h-0 flex-1 overflow-auto p-3 font-mono text-xs ${
             wrapLines ? "whitespace-pre-wrap break-words" : "whitespace-pre"
           }`}
         >
-          {visible}
+          {tokenRows ? (
+            <HighlightedCode code={visible} language={codeLanguage} />
+          ) : (
+            visible
+          )}
         </pre>
       )}
 
