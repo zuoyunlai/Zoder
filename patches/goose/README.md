@@ -65,6 +65,7 @@
 | 0059 | plan 技能引用 SDD 账本 |
 | 0064 | 可视化 companion 技能：`.zoder/companion/*` 约定 |
 | 0065 | 全局技能隔离：`GOOSE_DISABLE_GLOBAL_SKILLS=1` |
+| 0068 | 超时测试改用 `ping`，避免 Windows `timeout.exe` 在 stdin 重定向下立即退出 |
 
 ## 使用
 
@@ -636,3 +637,10 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 - 代理 frontmatter 的 `isolation: worktree` 会在父工作区的 git 仓库中创建临时 detached worktree，子代理在其中运行；
 - 子代理结束释放会话时，worktree 无改动则自动删除；有改动则保留并在日志中给出路径；
 - 非 git 工作区或 git 不可用时返回明确错误，不再静默回退。
+
+## 0068 超时测试命令
+
+`0068-timeout-test-command.patch`：
+
+- 上游 `test_shell_command_timeout` 使用 `timeout /t 1`；Windows 的 `timeout.exe` 在 stdin 被重定向时立即退出，测试在 CI 上随机失败；
+- 改为 `ping -n 2 127.0.0.1 >NUL`，系统与 Git 两套实现都能稳定超过 100 ms 超时。
