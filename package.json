@@ -14,6 +14,8 @@
     "test:specs": "node --test scripts/check-specs.test.mjs",
     "analyze:specs": "node scripts/analyze-specs.mjs",
     "test:analyze-specs": "node --test scripts/analyze-specs.test.mjs",
+    "check:model-surface": "node scripts/check-model-surface.mjs",
+    "test:model-surface": "node --test scripts/check-model-surface.test.mjs",
     "test:skill-trigger": "node --test scripts/skill-trigger-eval.test.mjs",
     "eval:skill-trigger": "node scripts/skill-trigger-eval.mjs",
     "tauri:dev": "cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml"
