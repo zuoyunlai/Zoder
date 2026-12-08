@@ -134,7 +134,7 @@ const FIELD_SUPPORT: Record<string, SkillFieldSupport> = {
   model: "enforced",
   effort: "enforced",
   context: "enforced",
-  agent: "stored",
+  agent: "enforced",
 };
 
 export function skillFieldSupport(field: string): SkillFieldSupport {

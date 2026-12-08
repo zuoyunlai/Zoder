@@ -644,3 +644,12 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 
 - 上游 `test_shell_command_timeout` 使用 `timeout /t 1`；Windows 的 `timeout.exe` 在 stdin 被重定向时立即退出，测试在 CI 上随机失败；
 - 改为 `ping -n 2 127.0.0.1 >NUL`，系统与 Git 两套实现都能稳定超过 100 ms 超时。
+
+## 0069 fork 技能的 agent 选择
+
+`0069-skill-fork-agent.patch`：
+
+- `context: fork` 的技能可通过 `agent: <name>` 选择 `.claude/agents`、`.agents/agents`、`.goose/agents`（项目或用户级）中的代理定义；
+- 继承该代理的指令、`model`、`maxTurns`、`tools`/`disallowedTools`、`permissionMode`、`skills` 预加载和 `memory`；
+- 技能自身的 `allowed-tools` / `model` / `effort` 仍叠加到子代理作用域；
+- 代理名做路径穿越校验，找不到代理时明确报错而不是静默降级。

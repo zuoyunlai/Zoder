@@ -134,6 +134,12 @@ try {
     & $Cargo test -p goose --lib -- subagent_worktree
     if ($LASTEXITCODE -ne 0) { throw "subagent worktree tests failed" }
 
+    & $Cargo test -p goose --lib -- resolves_agent_definition_for_forked_skill
+    if ($LASTEXITCODE -ne 0) { throw "forked skill agent tests failed" }
+
+    & $Cargo test -p goose --lib -- rejects_invalid_and_unknown_agent_names
+    if ($LASTEXITCODE -ne 0) { throw "agent name validation tests failed" }
+
     & $Cargo test -p oi-kit-agent --lib -- skills::operation::tests::detects_fork_context
     if ($LASTEXITCODE -ne 0) { throw "forked skill tests failed" }
 

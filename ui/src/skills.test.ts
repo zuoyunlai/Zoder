@@ -180,6 +180,7 @@ describe("skillFieldSupport", () => {
     expect(skillFieldSupport("model")).toBe("enforced");
     expect(skillFieldSupport("effort")).toBe("enforced");
     expect(skillFieldSupport("context")).toBe("enforced");
+    expect(skillFieldSupport("agent")).toBe("enforced");
     expect(skillFieldSupport("unknown")).toBe("ignored");
   });
 });

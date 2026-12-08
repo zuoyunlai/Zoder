@@ -946,7 +946,7 @@ export function SkillSettings() {
 
       <p className="text-[11px] text-muted-foreground">
         {t(
-          "user-invocable、disable-model-invocation、paths、allowed-tools、model、effort、context: fork 已由后端执行；agent 仍只保存。",
+          "user-invocable、disable-model-invocation、paths、allowed-tools、model、effort、context: fork、agent 已由后端执行。",
         )}
       </p>
 
