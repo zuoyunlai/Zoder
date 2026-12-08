@@ -80,6 +80,17 @@ export const DEFAULT_SKILLS = [
       "ZODER_SKILL_LOADED: sdd",
     ].join("\n"),
   },
+  {
+    name: "companion",
+    description:
+      "当需要给用户展示可视化选项、布局草图、并排方案或可点击原型时使用。",
+    body: [
+      "在 .zoder/companion/screen.html 写可视化页面，每个选项加 data-choice。",
+      "用户点击后事件写入 .zoder/companion/events.jsonl。",
+      "",
+      "ZODER_SKILL_LOADED: companion",
+    ].join("\n"),
+  },
 ];
 
 export const DEFAULT_CASES = [
@@ -129,6 +140,11 @@ export const DEFAULT_CASES = [
     id: "multi-task-plan",
     prompt: "按计划执行这个多任务实现，并用任务账本记录每个任务的进度。",
     expectSkill: "sdd",
+  },
+  {
+    id: "visual-options",
+    prompt: "给我两三个可视化布局方案，让我直接点选。",
+    expectSkill: "companion",
   },
   {
     id: "small-change",

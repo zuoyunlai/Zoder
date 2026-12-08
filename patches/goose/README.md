@@ -63,6 +63,7 @@
 | 0057 | Markdown 分节读取：`read_section` 按标题/面包屑返回单节，支持重复标题序号与 64 KB 上限 |
 | 0058 | SDD 账本技能：`.zoder/sdd/ledger.json` 约定 |
 | 0059 | plan 技能引用 SDD 账本 |
+| 0064 | 可视化 companion 技能：`.zoder/companion/*` 约定 |
 
 ## 使用
 

@@ -9,6 +9,7 @@ import { Composer } from "./Composer";
 import { DictationButton } from "./DictationButton";
 import { SubagentPanel } from "./SubagentPanel";
 import { TaskLedger } from "./TaskLedger";
+import { CompanionPanel } from "./CompanionPanel";
 import { useAppStore } from "../state/store";
 import type {
   ComposerHandle,
@@ -393,6 +394,11 @@ export function ChatPane({
         }}
       />
       <TaskLedger workspace={workspace} revision={items.length} />
+      <CompanionPanel
+        workspace={workspace}
+        revision={items.length}
+        onSend={(text) => onSend(text, [])}
+      />
       {readOnly ? (
         <p className="mx-auto w-full rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
           {t("只读连接：可以查看会话，不能发送消息或审批。")}

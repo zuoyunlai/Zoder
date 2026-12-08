@@ -102,6 +102,16 @@ bootstrap 都通过工作区 `AGENTS.md` 注入；探针已确认模型能复述
 - 测试：账本解析器 6 条、任务面板组件 3 条，全量 UI 测试通过。
 - 已验证：内置 `sdd` 技能在 DeepSeek 上 1/1 触发（仅内置技能 + 全局 v4，37 秒）。
 
+### 可视化 companion
+
+- 约定：模型写 `.zoder/companion/screen.html`；用户在聊天区沙箱 iframe 中查看并点击；
+  点击事件追加到 `.zoder/companion/events.jsonl`。
+- UI：`CompanionPanel` 注入 postMessage 桥，只接受带 `data-choice` 的点击；
+  iframe 使用 `sandbox="allow-scripts"`，不启用同源；选择可一键发送给智能体。
+- 内置 `companion` 技能（补丁 0064）说明页面与事件约定。
+- 测试：包装/事件校验 5 条、面板 2 条；工作区包触发 1/1（DeepSeek）。
+- 已验证：内置 `companion` 在 DeepSeek 上 1/1 触发（仅内置技能 + 全局 v4，35 秒）。
+
 ## 结论
 
 1. **v1 的强规则最可靠，但会过度触发**：所有预期用例 100% 触发，代价是 small-change 偶尔加载 brainstorm（2/12）。

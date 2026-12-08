@@ -927,6 +927,11 @@ const EN: Record<string, string> = {
   "通过": "Passed",
   "有问题": "Issues",
   "账本格式无法解析": "Could not parse the ledger",
+  "可视化选项": "Visual options",
+  "已选择 {choice}": "Selected {choice}",
+  "发送给智能体": "Send to agent",
+  "可视化选择：{choice}": "Visual choice: {choice}",
+  "无法写入可视化选择": "Could not record the visual choice",
   "上下文已用 {percent}%，建议压缩或新开会话":
     "Context is {percent}% full; compact or start a new session.",
   "上下文较满，建议压缩或新开会话":
