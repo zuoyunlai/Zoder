@@ -765,6 +765,7 @@ export function engineEnv({
   provider,
   model,
   baseEnv = process.env,
+  isolateGlobalSkills = false,
 }) {
   const env = {
     ...baseEnv,
@@ -786,6 +787,7 @@ export function engineEnv({
     GOOSE_MODEL: model,
     GOOSE_MODE: "auto",
   };
+  if (isolateGlobalSkills) env.GOOSE_DISABLE_GLOBAL_SKILLS = "1";
   if (process.platform === "win32") env.GOOSE_SHELL = "powershell";
   return env;
 }
@@ -832,6 +834,7 @@ async function startEngine({
   provider,
   model,
   logPath,
+  isolateGlobalSkills = false,
   timeoutMs = 30000,
 }) {
   const token = randomBytes(32).toString("hex");
@@ -841,7 +844,13 @@ async function startEngine({
     engineBin,
     ["serve", "--host", "127.0.0.1", "--port", String(port), "--enable-scheduler"],
     {
-      env: engineEnv({ home, token, provider, model }),
+      env: engineEnv({
+        home,
+        token,
+        provider,
+        model,
+        isolateGlobalSkills,
+      }),
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     },
@@ -1223,6 +1232,7 @@ async function runTarget({
   baseline,
   bootstrap,
   bootstrapGlobal,
+  isolateGlobalSkills,
   timeoutMs,
   keep,
   logDir,
@@ -1254,6 +1264,7 @@ async function runTarget({
       provider,
       model,
       logPath,
+      isolateGlobalSkills,
     });
     const client = new AcpClient(
       `ws://127.0.0.1:${engine.port}/acp?token=${encodeURIComponent(engine.token)}`,
@@ -1313,6 +1324,7 @@ function parseArgs(argv) {
     baseline: false,
     bootstrap: false,
     bootstrapGlobal: false,
+    isolateGlobalSkills: false,
     keep: false,
     timeoutMs: 120000,
     reps: 1,
@@ -1363,6 +1375,9 @@ function parseArgs(argv) {
       }
       case "--bootstrap-global":
         options.bootstrapGlobal = true;
+        break;
+      case "--isolate-global-skills":
+        options.isolateGlobalSkills = true;
         break;
       case "--keep":
         options.keep = true;
@@ -1422,6 +1437,7 @@ Options:
   --baseline                   Run without installing the skill pack.
   --bootstrap [v1|v2|v3|v4]    Add an AGENTS.md bootstrap (default v1; v2/v3/v4 exempt small changes).
   --bootstrap-global           Write the bootstrap into the engine config dirs instead of the workspace.
+  --isolate-global-skills      Hide user-global skills and user plugin skills for the run.
   --timeout <seconds>          Per-case timeout (default 120).
   --reps <n>                   Repeat every case n times (default 1; use 3+ for a stable rate).
   --engine <path>              Engine binary (default: bundled zoder-engine).
@@ -1518,7 +1534,7 @@ async function main() {
   const startedAt = new Date().toISOString();
   const engineBin = options.engine || defaultEngineBin();
   console.log(
-    `engine: ${engineBin} | baseline: ${options.baseline} | bootstrap: ${options.bootstrap || false}${options.bootstrapGlobal ? " (global)" : ""} | targets: ${targets.join(", ")}`,
+    `engine: ${engineBin} | baseline: ${options.baseline} | bootstrap: ${options.bootstrap || false}${options.bootstrapGlobal ? " (global)" : ""}${options.isolateGlobalSkills ? " | global skills: disabled" : ""} | targets: ${targets.join(", ")}`,
   );
 
   const runs = [];
@@ -1532,6 +1548,7 @@ async function main() {
         baseline: options.baseline,
         bootstrap: options.bootstrap,
         bootstrapGlobal: options.bootstrapGlobal,
+        isolateGlobalSkills: options.isolateGlobalSkills,
         timeoutMs: options.timeoutMs,
         keep: options.keep,
         logDir,
@@ -1592,6 +1609,7 @@ async function main() {
     baseline: options.baseline,
     bootstrap: options.bootstrap,
     bootstrapGlobal: options.bootstrapGlobal,
+    isolateGlobalSkills: options.isolateGlobalSkills,
     engine: engineBin,
     reps: options.reps,
     cases,
@@ -1607,7 +1625,9 @@ async function main() {
       outDir,
       `skill-trigger-${startedAt.replace(/[:.]/g, "-")}${
         options.baseline ? "-baseline" : ""
-      }${options.bootstrap ? `-bootstrap-${options.bootstrap}` : ""}.json`,
+      }${options.bootstrap ? `-bootstrap-${options.bootstrap}` : ""}${
+        options.isolateGlobalSkills ? "-isolated" : ""
+      }.json`,
     );
   writeFileSync(outPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
   console.log(`\nreport: ${outPath}`);

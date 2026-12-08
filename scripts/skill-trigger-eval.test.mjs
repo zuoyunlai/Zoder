@@ -598,6 +598,27 @@ test("builds an engine environment that points appdata at the test home", () => 
   assert.equal(env.DEEPSEEK_API_KEY, "key");
 });
 
+test("can disable global skills for isolation", () => {
+  const env = engineEnv({
+    home: "G:/tmp/home",
+    token: "secret",
+    provider: "zoder-deepseek",
+    model: "deepseek-chat",
+    baseEnv: {},
+    isolateGlobalSkills: true,
+  });
+  assert.equal(env.GOOSE_DISABLE_GLOBAL_SKILLS, "1");
+
+  const without = engineEnv({
+    home: "G:/tmp/home",
+    token: "secret",
+    provider: "zoder-deepseek",
+    model: "deepseek-chat",
+    baseEnv: {},
+  });
+  assert.equal(without.GOOSE_DISABLE_GLOBAL_SKILLS, undefined);
+});
+
 test("stops early when file writing starts before the expected skill loads", () => {
   assert.equal(
     shouldStopEarly([writeFile], "brainstorm"),

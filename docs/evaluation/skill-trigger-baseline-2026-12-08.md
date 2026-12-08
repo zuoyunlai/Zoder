@@ -112,6 +112,23 @@ bootstrap 都通过工作区 `AGENTS.md` 注入；探针已确认模型能复述
 - 测试：包装/事件校验 5 条、面板 2 条；工作区包触发 1/1（DeepSeek）。
 - 已验证：内置 `companion` 在 DeepSeek 上 1/1 触发（仅内置技能 + 全局 v4，35 秒）。
 
+### 全局技能隔离
+
+- 补丁 0065 新增 `GOOSE_DISABLE_GLOBAL_SKILLS=1`：`all_skill_dirs_with_snapshot`
+  跳过用户主目录下的 `.agents/skills`、`.claude/skills`、
+  `.config/agents/skills`、`Paths::config_dir()/skills`，以及 User 作用域的插件技能；
+  项目内技能目录和内置技能不受影响。
+- 评测器新增 `--isolate-global-skills`，通过 `engineEnv` 设置该变量，
+  并写入报告的 `isolateGlobalSkills` 字段。
+- 端到端验证（DeepSeek，1 次，内置技能 + 全局 v4 + 隔离）：
+  - new-feature 1/1 加载 brainstorm（此前该用例被用户全局的 `prototype-craft` 抢走）
+  - debug 1/1、refactor → plan 1/1
+  - small-change / explain 0/2，无误触发
+- 报告中 `goose-doc-guide` 被记为 foreign 是分类口径问题：它是 goose 自带的内置技能，
+  不在评测测试包里；隔离后没有任何用户全局技能出现在技能列表中。
+- 结果 JSON：`eval/skill-trigger-results/skill-trigger-2026-12-08T08-20-47-154Z-baseline-bootstrap-v4-isolated.json`
+  （`eval/` 已忽略，不入库）。
+
 ## 结论
 
 1. **v1 的强规则最可靠，但会过度触发**：所有预期用例 100% 触发，代价是 small-change 偶尔加载 brainstorm（2/12）。
@@ -121,6 +138,8 @@ bootstrap 都通过工作区 `AGENTS.md` 注入；探针已确认模型能复述
 5. **v3 还降低了 DeepSeek 的耗时**：多数用例从 60 秒降到 14–39 秒。
 6. 真实环境里还有 18 个全局/插件技能同时出现在列表里，会稀释注意力；评测器已把它们单独记为 `foreignSkills`，不污染误触发率。
 7. TDD / verify 两个内置技能和 v4 bootstrap 已落地；五个内置技能端到端可用。
+8. 全局技能隔离（补丁 0065）已落地：设置 `GOOSE_DISABLE_GLOBAL_SKILLS=1` 后
+   用户级技能和用户插件技能不再出现在列表中，new-feature 能在 DeepSeek 上稳定加载 brainstorm。
 
 ## 环境说明
 
@@ -147,6 +166,11 @@ node scripts/skill-trigger-eval.mjs --target zoder-deepseek:deepseek-chat --time
 ```
 
 ```powershell
+# 内置技能 + 全局 v4 + 隔离用户全局技能
+node scripts/skill-trigger-eval.mjs --target zoder-deepseek:deepseek-chat --cases G:/tmp/original-5.json --timeout 60 --reps 1 --baseline --bootstrap v4 --bootstrap-global --isolate-global-skills
+```
+
+```powershell
 # GLM Coding（需要在本机设置 ZHIPU_API_KEY）
 node scripts/skill-trigger-eval.mjs --target zoder-glm-coding-anthropic:glm-5.4 --cases G:/tmp/original-5.json --timeout 60 --reps 1 --bootstrap v3
 ```
@@ -159,6 +183,6 @@ node scripts/skill-trigger-eval.mjs --target zoder-glm-coding-anthropic:glm-5.4 
 1. **采用 v3 作为产品 bootstrap 的起点**：通过项目 `AGENTS.md` 或 SessionStart hook 注入。
 2. GLM `glm-5.4` 用 1 次重复补跑，确认 Coding Plan 在真实引擎里的触发率。
 3. 评测器增加长跑恢复：`session/new` 超时或连接关闭后自动重启引擎并继续。
-4. 把 6 个 provider 都纳入矩阵，观察 v3 在不同模型上的稳定性。
-5. 若要完全隔离用户全局技能，需要给 goose 增加技能根目录/禁用全局技能的开关
-   （需要 patch 并重建 sidecar）。
+4. 把 6 个 provider 都纳入矩阵，观察 v3/v4 在不同模型上的稳定性。
+5. ~~若要完全隔离用户全局技能，需要给 goose 增加技能根目录/禁用全局技能的开关~~
+   已完成：补丁 0065 + 评测器 `--isolate-global-skills`，端到端验证 global 技能不再出现。

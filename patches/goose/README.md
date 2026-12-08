@@ -64,6 +64,7 @@
 | 0058 | SDD 账本技能：`.zoder/sdd/ledger.json` 约定 |
 | 0059 | plan 技能引用 SDD 账本 |
 | 0064 | 可视化 companion 技能：`.zoder/companion/*` 约定 |
+| 0065 | 全局技能隔离：`GOOSE_DISABLE_GLOBAL_SKILLS=1` |
 
 ## 使用
 
