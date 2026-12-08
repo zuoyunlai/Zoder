@@ -1,5 +1,6 @@
 use crate::goose::GooseState;
 use serde::{Deserialize, Serialize};
+use similar::{DiffOp, TextDiff};
 use std::collections::HashSet;
 use std::fs;
 use std::io;
@@ -56,6 +57,8 @@ pub struct SnapshotPlanFile {
     pub path: String,
     pub status: String,
     pub change: String,
+    #[serde(skip)]
+    pub merged: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -481,6 +484,141 @@ fn overlap_message(root: &Path, current_session: &str, checkpoint: &Checkpoint) 
     None
 }
 
+struct MergeHunk {
+    start: usize,
+    len: usize,
+    lines: Vec<String>,
+}
+
+fn split_lines(text: &str) -> Vec<String> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    text.split_inclusive('\n').map(str::to_string).collect()
+}
+
+fn side_hunks(base: &[String], side: &[String]) -> Vec<MergeHunk> {
+    let base_refs: Vec<&str> = base.iter().map(String::as_str).collect();
+    let side_refs: Vec<&str> = side.iter().map(String::as_str).collect();
+    let diff = TextDiff::from_slices(&base_refs, &side_refs);
+    let mut hunks = Vec::new();
+    for op in diff.ops() {
+        match op {
+            DiffOp::Equal { .. } => {}
+            DiffOp::Delete {
+                old_index, old_len, ..
+            } => hunks.push(MergeHunk {
+                start: *old_index,
+                len: *old_len,
+                lines: Vec::new(),
+            }),
+            DiffOp::Insert {
+                old_index,
+                new_index,
+                new_len,
+            } => hunks.push(MergeHunk {
+                start: *old_index,
+                len: 0,
+                lines: side[*new_index..*new_index + *new_len].to_vec(),
+            }),
+            DiffOp::Replace {
+                old_index,
+                old_len,
+                new_index,
+                new_len,
+            } => hunks.push(MergeHunk {
+                start: *old_index,
+                len: *old_len,
+                lines: side[*new_index..*new_index + *new_len].to_vec(),
+            }),
+        }
+    }
+    hunks
+}
+
+fn merge_hunks(ours: Vec<MergeHunk>, theirs: Vec<MergeHunk>) -> Option<Vec<MergeHunk>> {
+    let mut all: Vec<MergeHunk> = ours.into_iter().chain(theirs).collect();
+    all.sort_by_key(|hunk| (hunk.start, hunk.len));
+    let mut merged: Vec<MergeHunk> = Vec::new();
+    for hunk in all {
+        if let Some(last) = merged.last() {
+            let last_end = last.start + last.len;
+            let same_insert_point = last.len == 0 && hunk.len == 0 && last.start == hunk.start;
+            if hunk.start < last_end || same_insert_point {
+                if last.start == hunk.start && last.len == hunk.len && last.lines == hunk.lines {
+                    continue;
+                }
+                return None;
+            }
+        }
+        merged.push(hunk);
+    }
+    Some(merged)
+}
+
+fn apply_hunks(base: &[String], hunks: &[MergeHunk]) -> String {
+    let mut output = String::new();
+    let mut position = 0;
+    for hunk in hunks {
+        for line in &base[position..hunk.start] {
+            output.push_str(line);
+        }
+        for line in &hunk.lines {
+            output.push_str(line);
+        }
+        position = hunk.start + hunk.len;
+    }
+    for line in &base[position..] {
+        output.push_str(line);
+    }
+    output
+}
+
+/// Merges independent line changes. `ours` and `theirs` are both expressed
+/// relative to `base`; overlapping changes return `None`.
+fn merge_three_way(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    if ours == theirs {
+        return Some(ours.to_string());
+    }
+    if ours == base {
+        return Some(theirs.to_string());
+    }
+    if theirs == base {
+        return Some(ours.to_string());
+    }
+    let base_lines = split_lines(base);
+    let our_hunks = side_hunks(&base_lines, &split_lines(ours));
+    let their_hunks = side_hunks(&base_lines, &split_lines(theirs));
+    let merged = merge_hunks(our_hunks, their_hunks)?;
+    Some(apply_hunks(&base_lines, &merged))
+}
+
+fn merge_undo_content(
+    store: &Store,
+    checkpoint_commit: &str,
+    end_commit: &str,
+    path: &str,
+    current_path: &Path,
+) -> Result<Option<String>, String> {
+    let Some(end_bytes) = blob_bytes(store, end_commit, path)? else {
+        return Ok(None);
+    };
+    let Some(base_bytes) = blob_bytes(store, checkpoint_commit, path)? else {
+        return Ok(None);
+    };
+    let Ok(current_bytes) = fs::read(current_path) else {
+        return Ok(None);
+    };
+    let (Ok(end_text), Ok(base_text), Ok(current_text)) = (
+        std::str::from_utf8(&end_bytes),
+        std::str::from_utf8(&base_bytes),
+        std::str::from_utf8(&current_bytes),
+    ) else {
+        return Ok(None);
+    };
+    Ok(merge_three_way(end_text, current_text, base_text))
+}
+
 fn compute_plan(
     store: &Store,
     session: &SessionCheckpoints,
@@ -526,15 +664,28 @@ fn compute_plan(
         };
         let current_oid = hash_file(store, &current_path)?;
         let conflict = current_oid != end_oid;
+        let merged = if conflict {
+            merge_undo_content(store, &checkpoint.commit, &end, &path, &current_path)?
+        } else {
+            None
+        };
+        let status = if !conflict {
+            "restore"
+        } else if merged.is_some() {
+            "merge"
+        } else {
+            "conflict"
+        };
         files.push(SnapshotPlanFile {
             path,
-            status: if conflict { "conflict" } else { "restore" }.to_string(),
+            status: status.to_string(),
             change: match status.chars().next() {
                 Some('A') => "added",
                 Some('D') => "deleted",
                 _ => "modified",
             }
             .to_string(),
+            merged,
         });
     }
     Ok((
@@ -555,6 +706,13 @@ fn blob_at(store: &Store, commit: &str, path: &str) -> Result<Option<String>, St
     }
     let oid = git_text(store, &["rev-parse", &spec])?;
     Ok(Some(oid))
+}
+
+fn blob_bytes(store: &Store, commit: &str, path: &str) -> Result<Option<Vec<u8>>, String> {
+    match blob_at(store, commit, path)? {
+        Some(oid) => Ok(Some(git_ok(store, &["cat-file", "blob", &oid])?)),
+        None => Ok(None),
+    }
 }
 
 fn strip_extended(path: &Path) -> PathBuf {
@@ -662,7 +820,9 @@ fn undo_store(
     let mut kept = 0u32;
 
     for file in &plan.files {
-        let eligible = file.status == "restore" || (force && file.status == "conflict");
+        let eligible = file.status == "restore"
+            || file.status == "merge"
+            || (force && file.status == "conflict");
         if !eligible {
             kept += 1;
             continue;
@@ -679,6 +839,22 @@ fn undo_store(
                 let _ = fs::create_dir_all(parent);
                 let _ = fs::write(&backup, bytes);
             }
+        }
+        if file.status == "merge" {
+            let Some(merged) = file.merged.as_deref() else {
+                kept += 1;
+                continue;
+            };
+            let Some(target) = checked_target(store, &file.path) else {
+                kept += 1;
+                continue;
+            };
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            }
+            fs::write(&target, merged.as_bytes()).map_err(|error| error.to_string())?;
+            restored += 1;
+            continue;
         }
         let pre = blob_at(store, &checkpoint.commit, &file.path)?;
         match pre {
@@ -1038,5 +1214,60 @@ mod tests {
         let error = undo_store(&store, "s1", None, false).unwrap_err();
         assert!(error.contains("尚未结束"));
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn merges_independent_line_changes() {
+        let base = "a\nb\nc\n";
+        let ours = "a\nB-user\nc\n";
+        let theirs = "a\nb\nC-agent\n";
+
+        assert_eq!(
+            merge_three_way(base, ours, theirs).as_deref(),
+            Some("a\nB-user\nC-agent\n")
+        );
+    }
+
+    #[test]
+    fn rejects_overlapping_line_changes() {
+        let base = "a\nb\nc\n";
+
+        assert_eq!(merge_three_way(base, "a\nX\nc\n", "a\nY\nc\n"), None);
+    }
+
+    #[test]
+    fn merges_a_deletion_with_another_edit() {
+        let base = "a\nb\nc\n";
+        let ours = "a\nb\nc-user\n";
+        let theirs = "a\nc\n";
+
+        assert_eq!(
+            merge_three_way(base, ours, theirs).as_deref(),
+            Some("a\nc-user\n")
+        );
+    }
+
+    #[test]
+    fn merges_an_insertion_with_another_edit() {
+        let base = "a\nb\n";
+        let ours = "a\nb\nuser\n";
+        let theirs = "a\nnew\nb\n";
+
+        assert_eq!(
+            merge_three_way(base, ours, theirs).as_deref(),
+            Some("a\nnew\nb\nuser\n")
+        );
+    }
+
+    #[test]
+    fn preserves_crlf_line_endings() {
+        let base = "a\r\nb\r\n";
+        let ours = "a\r\nB\r\n";
+        let theirs = "a\r\nb\r\nc\r\n";
+
+        assert_eq!(
+            merge_three_way(base, ours, theirs).as_deref(),
+            Some("a\r\nB\r\nc\r\n")
+        );
     }
 }

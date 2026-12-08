@@ -2,7 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 
 export interface SnapshotPlanFile {
   path: string;
-  status: "restore" | "conflict";
+  status: "restore" | "merge" | "conflict";
   change: "modified" | "added" | "deleted";
 }
 
