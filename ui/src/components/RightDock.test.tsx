@@ -59,4 +59,14 @@ describe("RightDock companion mode", () => {
     expect(isRightMode("companion")).toBe(true);
     expect(isRightMode("nope")).toBe(false);
   });
+
+  it("lets the companion iframe fill the dock", async () => {
+    invokeMock.mockResolvedValue('<button data-choice="a">A</button>');
+
+    render(<RightDock {...props} mode="companion" onModeChange={() => {}} />);
+    const frame = await screen.findByTitle("可视化选项");
+
+    expect(frame.className).toContain("flex-1");
+    expect(frame.className).not.toContain("h-[360px]");
+  });
 });
