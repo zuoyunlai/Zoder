@@ -17,6 +17,96 @@ export interface SkillInput {
   global: boolean;
 }
 
+export type SkillLintLevel = "error" | "warning";
+
+export interface SkillLintIssue {
+  level: SkillLintLevel;
+  field: "name" | "description" | "content";
+  message: string;
+}
+
+const WORKFLOW_WORDS =
+  /(步骤|流程|第[一二三四五]步|首先|然后|最后|step\s*\d|first,|then|workflow)/i;
+const TRIGGER_PREFIX = /^(当|用于|需要|Use when|Use this when|when\b)/i;
+const TOOL_NAMES = /\b(load_skill|read_file|write_file|apply_patch|bash|shell)\b/i;
+
+export function lintSkill(
+  input: Pick<SkillInput, "name" | "description" | "content">,
+): SkillLintIssue[] {
+  const issues: SkillLintIssue[] = [];
+  const name = input.name.trim();
+  const description = input.description.trim();
+  const content = input.content.trim();
+
+  if (!name) {
+    issues.push({
+      level: "error",
+      field: "name",
+      message: "技能名称不能为空",
+    });
+  } else if (!/^[A-Za-z0-9-]+$/.test(name)) {
+    issues.push({
+      level: "warning",
+      field: "name",
+      message: "技能名称建议只使用字母、数字和连字符",
+    });
+  }
+
+  if (!description) {
+    issues.push({
+      level: "warning",
+      field: "description",
+      message: "建议填写描述，模型靠描述判断何时加载",
+    });
+  } else {
+    if (description.length > 1024) {
+      issues.push({
+        level: "warning",
+        field: "description",
+        message: "描述过长，建议控制在 1024 字符以内",
+      });
+    }
+    if (WORKFLOW_WORDS.test(description)) {
+      issues.push({
+        level: "warning",
+        field: "description",
+        message: "描述只写何时使用，不要总结流程",
+      });
+    } else if (!TRIGGER_PREFIX.test(description)) {
+      issues.push({
+        level: "warning",
+        field: "description",
+        message: "描述建议以“当…时使用”开头，写清触发条件",
+      });
+    }
+  }
+
+  if (!content) {
+    issues.push({
+      level: "error",
+      field: "content",
+      message: "技能内容不能为空",
+    });
+  } else {
+    if (content.split("\n").length > 300) {
+      issues.push({
+        level: "warning",
+        field: "content",
+        message: "技能内容较长，建议拆分到支持文件",
+      });
+    }
+    if (TOOL_NAMES.test(content)) {
+      issues.push({
+        level: "warning",
+        field: "content",
+        message: "技能正文建议描述动作而不是具体工具名，便于跨后端复用",
+      });
+    }
+  }
+
+  return issues;
+}
+
 export interface SkillMeta {
   userInvocable: boolean;
   modelInvocable: boolean;

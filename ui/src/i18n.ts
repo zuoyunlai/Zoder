@@ -887,6 +887,23 @@ const EN: Record<string, string> = {
   "活动、参数、模型、扩展、响应 schema、子配方":
     "Activities, parameters, model, extensions, response schema, sub-recipes",
   "技能名称和内容不能为空": "Skill name and content are required",
+  "技能检查": "Skill checks",
+  "技能名称不能为空": "Skill name is required",
+  "技能名称建议只使用字母、数字和连字符":
+    "Use only letters, numbers and hyphens in the skill name",
+  "建议填写描述，模型靠描述判断何时加载":
+    "Add a description; the model uses it to decide when to load the skill",
+  "描述过长，建议控制在 1024 字符以内":
+    "Description is long; keep it under 1024 characters",
+  "描述只写何时使用，不要总结流程":
+    "Describe when to use the skill, not its workflow",
+  "描述建议以“当…时使用”开头，写清触发条件":
+    "Start the description with a trigger such as “Use when…”",
+  "技能内容不能为空": "Skill content is required",
+  "技能内容较长，建议拆分到支持文件":
+    "Skill content is long; split it into supporting files",
+  "技能正文建议描述动作而不是具体工具名，便于跨后端复用":
+    "Describe actions rather than tool names so the skill works across backends",
   "技能已保存": "Skill saved",
   "技能锁": "Skill lock",
   "更新技能锁": "Update skill lock",

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   filterUserInvocableCommands,
+  lintSkill,
   skillFieldSupport,
   skillMeta,
   type SkillEntry,
@@ -18,6 +19,70 @@ function entry(properties: Record<string, unknown> = {}): SkillEntry {
     properties,
   };
 }
+
+describe("lintSkill", () => {
+  it("accepts a skill whose description only states the trigger", () => {
+    expect(
+      lintSkill({
+        name: "review-code",
+        description: "当用户要求审查代码时使用。",
+        content: "先阅读 diff，再列出问题。",
+      }),
+    ).toEqual([]);
+  });
+
+  it("warns when the description summarizes a workflow", () => {
+    const issues = lintSkill({
+      name: "review",
+      description: "审查代码：第一步阅读 diff，然后列出问题。",
+      content: "先阅读 diff，再列出问题。",
+    });
+
+    expect(
+      issues.some((issue) => issue.message.includes("不要总结流程")),
+    ).toBe(true);
+  });
+
+  it("warns on invalid names and missing trigger prefixes", () => {
+    const issues = lintSkill({
+      name: "审查 代码",
+      description: "审查代码",
+      content: "先阅读 diff。",
+    });
+
+    expect(issues.some((issue) => issue.field === "name")).toBe(true);
+    expect(issues.some((issue) => issue.message.includes("开头"))).toBe(true);
+  });
+
+  it("warns on long content and concrete tool names", () => {
+    const content =
+      `${Array.from({ length: 301 }, () => "行").join("\n")}\n` +
+      "调用 bash 和 write_file。";
+    const issues = lintSkill({
+      name: "demo",
+      description: "当需要演示时使用。",
+      content,
+    });
+
+    expect(issues.some((issue) => issue.message.includes("较长"))).toBe(true);
+    expect(issues.some((issue) => issue.message.includes("工具名"))).toBe(true);
+  });
+
+  it("reports empty name and content as errors", () => {
+    const issues = lintSkill({ name: "", description: "", content: "" });
+
+    expect(
+      issues.some(
+        (issue) => issue.level === "error" && issue.field === "name",
+      ),
+    ).toBe(true);
+    expect(
+      issues.some(
+        (issue) => issue.level === "error" && issue.field === "content",
+      ),
+    ).toBe(true);
+  });
+});
 
 describe("skillMeta", () => {
   it("defaults to user-invocable and model-invocable", () => {

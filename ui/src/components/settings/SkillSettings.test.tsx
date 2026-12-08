@@ -149,6 +149,26 @@ describe("SkillSettings", () => {
     expect(storeState.createSkill).not.toHaveBeenCalled();
   });
 
+  it("shows skill lint warnings before saving", async () => {
+    render(<SkillSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "新建技能" }));
+    fireEvent.change(screen.getByLabelText("技能描述"), {
+      target: { value: "审查代码：第一步阅读 diff，然后列出问题。" },
+    });
+    fireEvent.change(screen.getByLabelText("技能内容"), {
+      target: { value: "调用 bash 执行检查。" },
+    });
+
+    expect(screen.getByLabelText("技能检查")).toHaveTextContent(
+      "描述只写何时使用，不要总结流程",
+    );
+    expect(screen.getByLabelText("技能检查")).toHaveTextContent(
+      "技能正文建议描述动作而不是具体工具名，便于跨后端复用",
+    );
+  });
+
   it("filters skills by name or description", async () => {    render(<SkillSettings />);
     await screen.findByText("代码审查");
 

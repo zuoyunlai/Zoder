@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
-import { skillMeta, type SkillEntry } from "../../skills";
+import { lintSkill, skillMeta, type SkillEntry } from "../../skills";
 import { skillUsage } from "../../skillUsage";
 import {
   buildSkillsLock,
@@ -326,6 +326,7 @@ export function SkillSettings() {
   }
 
   if (draft) {
+    const lintIssues = lintSkill(draft);
     return (
       <div className="space-y-4">
         <h3 className="flex items-center gap-2 text-sm font-medium">
@@ -370,6 +371,23 @@ export function SkillSettings() {
             className="mt-1 w-full resize-y rounded-md border border-input bg-background p-2 text-sm"
           />
         </label>
+        {lintIssues.length > 0 ? (
+          <ul
+            aria-label={t("技能检查")}
+            className="space-y-1 text-[11px] text-muted-foreground"
+          >
+            {lintIssues.map((issue) => (
+              <li
+                key={`${issue.field}-${issue.message}`}
+                className={
+                  issue.level === "error" ? "text-destructive" : undefined
+                }
+              >
+                {t(issue.message)}
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {draft.entry === null ? (
           <label className="block text-sm">
             <span>{t("保存位置")}</span>
