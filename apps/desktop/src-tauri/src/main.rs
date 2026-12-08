@@ -34,6 +34,7 @@ mod secrets;
 mod session_db;
 mod sidecar_events;
 mod skill_collection;
+mod skill_probe;
 mod snapshot_maintenance;
 mod snapshots;
 mod symbol_index;
