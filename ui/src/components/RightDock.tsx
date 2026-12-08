@@ -27,6 +27,22 @@ export type RightMode =
   | "git"
   | "companion";
 
+const RIGHT_MODES = [
+  "home",
+  "files",
+  "browser",
+  "changes",
+  "git",
+  "companion",
+] as const;
+
+export function isRightMode(value: unknown): value is RightMode {
+  return (
+    typeof value === "string" &&
+    (RIGHT_MODES as readonly string[]).includes(value)
+  );
+}
+
 export interface RightDockProps extends RightPanelProps {
   mode: RightMode;
   onModeChange: (mode: RightMode) => void;

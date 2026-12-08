@@ -5,7 +5,7 @@ const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
-import { RightDock } from "./RightDock";
+import { RightDock, isRightMode } from "./RightDock";
 
 const props = {
   workspace: "G:\\work",
@@ -53,5 +53,10 @@ describe("RightDock companion mode", () => {
     fireEvent.click(screen.getByText("可视化"));
 
     expect(onModeChange).toHaveBeenCalledWith("companion");
+  });
+
+  it("accepts companion as a persisted mode", () => {
+    expect(isRightMode("companion")).toBe(true);
+    expect(isRightMode("nope")).toBe(false);
   });
 });

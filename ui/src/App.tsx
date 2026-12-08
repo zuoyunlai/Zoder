@@ -33,7 +33,7 @@ import { NewProjectDialog } from "./components/NewProjectDialog";
 import { PermissionDialog } from "./components/PermissionDialog";
 import { ElicitationDialog } from "./components/ElicitationDialog";
 import { ResizeHandle } from "./components/ResizeHandle";
-import { RightDock, type RightMode } from "./components/RightDock";
+import { RightDock, isRightMode, type RightMode } from "./components/RightDock";
 import { SessionList } from "./components/SessionList";
 import { SessionRenameDialog } from "./components/SessionRenameDialog";
 import {
@@ -169,13 +169,7 @@ const RIGHT_MODE_KEY = "zoder.layout.rightMode";
 function loadRightMode(): RightMode {
   try {
     const value = window.localStorage.getItem(RIGHT_MODE_KEY);
-    if (
-      value === "home" ||
-      value === "files" ||
-      value === "browser" ||
-      value === "changes" ||
-      value === "git"
-    ) {
+    if (isRightMode(value)) {
       return value;
     }
   } catch {
