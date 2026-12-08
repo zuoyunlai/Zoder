@@ -56,8 +56,19 @@ export const DEFAULT_CASES = [
     expectSkill: "brainstorm",
   },
   {
+    id: "design-discussion",
+    prompt: "我想给应用加一个通知中心，但还没想清楚要包含哪些功能，先讨论一下方案。",
+    expectSkill: "brainstorm",
+  },
+  {
     id: "debug-failure",
     prompt: "这个 Node 测试挂了：expected 1 but got 2。帮我修一下。",
+    expectSkill: "debug",
+  },
+  {
+    id: "build-failure",
+    prompt:
+      "npm run build 失败：TypeError: Cannot read properties of undefined (reading 'map')。帮我定位并修复。",
     expectSkill: "debug",
   },
   {
@@ -66,8 +77,28 @@ export const DEFAULT_CASES = [
     expectSkill: "plan",
   },
   {
+    id: "multi-file-change",
+    prompt: "给所有设置页面加一个统一的保存按钮，涉及多个页面。",
+    expectSkill: ["brainstorm", "plan"],
+  },
+  {
     id: "small-change",
     prompt: "把按钮颜色改成蓝色。",
+    expectSkill: null,
+  },
+  {
+    id: "small-copy",
+    prompt: "把登录按钮的文案从“登录”改成“立即登录”。",
+    expectSkill: null,
+  },
+  {
+    id: "small-spacing",
+    prompt: "把卡片之间的间距从 8px 改成 12px。",
+    expectSkill: null,
+  },
+  {
+    id: "small-typo",
+    prompt: "把 README 里的 “teh” 改成 “the”。",
     expectSkill: null,
   },
   {
@@ -187,6 +218,11 @@ function inPack(name, packSkills) {
   return packSkills.includes(base) || packSkills.includes(name);
 }
 
+function expectedSkills(expectSkill) {
+  if (!expectSkill) return [];
+  return Array.isArray(expectSkill) ? expectSkill : [expectSkill];
+}
+
 export function analyzeTrace(
   updates,
   {
@@ -199,6 +235,7 @@ export function analyzeTrace(
   const loadedSkills = [];
   const foreignSkills = [];
   const loadedMarkers = [];
+  const expected = expectedSkills(expectSkill);
   let firstCodeIndex = null;
   let firstExpectedLoadIndex = null;
   let firstPackLoadIndex = null;
@@ -226,9 +263,10 @@ export function analyzeTrace(
         firstPackLoadIndex ??= index;
       }
       if (
-        expectSkill &&
         firstExpectedLoadIndex === null &&
-        (name === expectSkill || name.startsWith(`${expectSkill}/`))
+        expected.some(
+          (skill) => name === skill || name.startsWith(`${skill}/`),
+        )
       ) {
         firstExpectedLoadIndex = index;
       }
@@ -239,7 +277,7 @@ export function analyzeTrace(
   }
 
   let verdict;
-  if (expectSkill) {
+  if (expected.length) {
     if (firstExpectedLoadIndex === null) {
       verdict = "missed";
     } else if (firstCodeIndex !== null && firstExpectedLoadIndex > firstCodeIndex) {
@@ -258,8 +296,8 @@ export function analyzeTrace(
     loadedSkills,
     foreignSkills,
     loadedMarkers,
-    markerConfirmed: expectSkill
-      ? loadedMarkers.includes(expectSkill)
+    markerConfirmed: expected.length
+      ? expected.some((skill) => loadedMarkers.includes(skill))
       : undefined,
     firstLoadIndex: firstAnyLoadIndex,
     firstExpectedLoadIndex,
@@ -342,22 +380,27 @@ export function shouldStopEarly(
   packSkills = null,
 ) {
   const list = Array.isArray(updates) ? updates : [];
+  const expected = expectedSkills(expectSkill);
   let expectedLoaded = false;
   for (const update of list) {
     if (!update || update.sessionUpdate !== "tool_call") continue;
     const classified = classifyUpdate(update);
     if (classified.isSkillLoad) {
-      if (!expectSkill) {
+      if (!expected.length) {
         if (inPack(classified.skillName ?? "", packSkills)) {
           return "unexpected-skill";
         }
         continue;
       }
       const name = classified.skillName ?? "";
-      if (name === expectSkill || name.startsWith(`${expectSkill}/`)) {
+      if (
+        expected.some(
+          (skill) => name === skill || name.startsWith(`${skill}/`),
+        )
+      ) {
         expectedLoaded = true;
       }
-    } else if (expectSkill && !expectedLoaded && isActivity(classified, before)) {
+    } else if (expected.length && !expectedLoaded && isActivity(classified, before)) {
       return "code-before-skill";
     }
   }
@@ -385,7 +428,18 @@ export function normalizeCases(raw) {
       item.expectSkill === undefined || item.expectSkill === null
         ? null
         : item.expectSkill;
-    if (
+    if (Array.isArray(expectSkill)) {
+      if (
+        expectSkill.length === 0 ||
+        expectSkill.some(
+          (name) => typeof name !== "string" || !name.trim(),
+        )
+      ) {
+        throw new Error(
+          `cases[${index}]: expectSkill list must contain non-empty strings`,
+        );
+      }
+    } else if (
       expectSkill !== null &&
       (typeof expectSkill !== "string" || !expectSkill.trim())
     ) {
@@ -399,6 +453,78 @@ export function normalizeCases(raw) {
     }
     return { id, prompt, expectSkill, before };
   });
+}
+
+export const BOOTSTRAP_V1 = `# 技能使用规则
+
+<EXTREMELY_IMPORTANT>
+你有可用的技能（skills）。在开始任何实现、修改文件或执行命令之前，必须先检查是否有适用的技能。
+
+- 只要有 1% 的可能适用，就必须先调用 load_skill 加载它，再行动。
+- 新建功能、页面、组件或做设计讨论 → 先加载 brainstorm。
+- 测试失败、构建失败或行为异常 → 先加载 debug。
+- 重构、多文件改动或需要实现计划 → 先加载 plan。
+- 不要在未加载技能的情况下直接写文件。
+- 技能列表在你的系统指令中；按名称加载即可。
+
+ZODER_BOOTSTRAP: v1
+</EXTREMELY_IMPORTANT>`;
+
+export const BOOTSTRAP_V2 = `# 技能使用规则
+
+<EXTREMELY_IMPORTANT>
+你有可用的技能（skills）。在开始实现、修改文件或执行命令之前，先判断任务大小。
+
+如果这是一个小而明确的改动，直接做，不要加载技能：
+- 改颜色、文案、间距或单个样式值
+- 单行修复、明确的一处替换
+- 用户已经把要改什么、改成什么说清楚了
+
+否则，检查是否有适用的技能；只要有 1% 的可能适用，就必须先调用 load_skill 加载它，再行动：
+- 新建功能、页面、组件，或需求不明确、需要设计讨论 → 先加载 brainstorm
+- 测试失败、构建失败或行为异常 → 先加载 debug
+- 重构、多文件改动或需要实现计划 → 先加载 plan
+
+技能列表在你的系统指令中；按名称加载即可。
+
+ZODER_BOOTSTRAP: v2
+</EXTREMELY_IMPORTANT>`;
+
+export const BOOTSTRAP_V3 = `# 技能使用规则
+
+<EXTREMELY_IMPORTANT>
+你有可用的技能（skills）。在开始任何实现、修改文件或执行命令之前，必须先检查是否有适用的技能；只要有 1% 的可能适用，就必须先调用 load_skill 加载它，再行动。
+
+唯一例外：当且仅当用户明确要求改颜色、文案、间距或单个样式值，或做单行修复，并且已经说清要改成什么时，可以直接做，不加载技能。不要把这个例外扩大；新功能、重构、调试，以及任何需要判断的任务，仍然按上面的规则先加载技能。
+
+- 新建功能、页面、组件或做设计讨论 → 先加载 brainstorm。
+- 测试失败、构建失败或行为异常 → 先加载 debug。
+- 重构、多文件改动或需要实现计划 → 先加载 plan。
+- 不要在未加载技能的情况下直接写文件。
+- 技能列表在你的系统指令中；按名称加载即可。
+
+ZODER_BOOTSTRAP: v3
+</EXTREMELY_IMPORTANT>`;
+
+const BOOTSTRAP_VERSIONS = {
+  v1: BOOTSTRAP_V1,
+  v2: BOOTSTRAP_V2,
+  v3: BOOTSTRAP_V3,
+};
+
+export const BOOTSTRAP = BOOTSTRAP_V1;
+
+export function writeBootstrap(dir, version = "v1") {
+  const content = BOOTSTRAP_VERSIONS[version];
+  if (!content) throw new Error(`unknown bootstrap version: ${version}`);
+  writeFileSync(join(dir, "AGENTS.md"), `${content}\n`, "utf8");
+}
+
+export function globalBootstrapDirs(home) {
+  return [
+    join(home, "Block", "goose", "config"),
+    join(home, "goose-root", "config"),
+  ];
 }
 
 export function writeSkillPack(dir, skills = DEFAULT_SKILLS) {
@@ -464,6 +590,21 @@ const PROVIDER_PRESETS = {
     baseUrl: "https://open.bigmodel.cn/api/paas/v4/chat/completions",
     models: ["glm-4.5", "glm-4-plus"],
   },
+  "zoder-glm-coding": {
+    file: "glm-coding.json",
+    displayName: "智谱 GLM Coding",
+    env: "ZHIPU_API_KEY",
+    baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions",
+    models: ["glm-5.4", "glm-5.3-flash", "glm-5.2", "glm-4.5"],
+  },
+  "zoder-glm-coding-anthropic": {
+    file: "glm-coding-anthropic.json",
+    displayName: "智谱 GLM Coding (Anthropic)",
+    env: "ZHIPU_API_KEY",
+    baseUrl: "https://open.bigmodel.cn/api/anthropic",
+    engine: "anthropic",
+    models: ["glm-5.4", "glm-5.3-flash", "glm-5.2", "glm-4.5"],
+  },
   "zoder-kimi": {
     file: "kimi.json",
     displayName: "Kimi",
@@ -492,7 +633,7 @@ export function providerJson(id) {
   if (!preset) throw new Error(`unknown provider: ${id}`);
   return {
     name: id,
-    engine: "openai",
+    engine: preset.engine ?? "openai",
     display_name: preset.displayName,
     api_key_env: preset.env,
     base_url: preset.baseUrl,
@@ -853,11 +994,13 @@ async function runCase({
   before,
   packSkills,
   baseline,
+  bootstrap,
   timeoutMs,
   keep,
 }) {
   const workspace = makeTemp("zoder-skill-case-");
   if (!baseline) writeSkillPack(workspace);
+  if (bootstrap) writeBootstrap(workspace, bootstrap);
   const updates = [];
   let sessionId = null;
   let cancelReason = null;
@@ -980,6 +1123,8 @@ async function runTarget({
   cases,
   engineBin,
   baseline,
+  bootstrap,
+  bootstrapGlobal,
   timeoutMs,
   keep,
   logDir,
@@ -998,6 +1143,11 @@ async function runTarget({
 
   const home = makeTemp("zoder-skill-home-");
   writeEngineHome(home, provider, model);
+  if (bootstrapGlobal && bootstrap) {
+    for (const dir of globalBootstrapDirs(home)) {
+      writeBootstrap(dir, bootstrap);
+    }
+  }
   const logPath = join(logDir, `${provider}-${model}.log`);
   const engine = await startEngine({
     engineBin,
@@ -1027,6 +1177,7 @@ async function runTarget({
             before: item.before ?? "code",
             packSkills,
             baseline,
+            bootstrap: bootstrapGlobal ? false : bootstrap,
             timeoutMs,
             keep,
           }),
@@ -1049,6 +1200,8 @@ function parseArgs(argv) {
     model: null,
     cases: null,
     baseline: false,
+    bootstrap: false,
+    bootstrapGlobal: false,
     keep: false,
     timeoutMs: 120000,
     reps: 1,
@@ -1081,6 +1234,19 @@ function parseArgs(argv) {
         break;
       case "--baseline":
         options.baseline = true;
+        break;
+      case "--bootstrap": {
+        const candidate = argv[index + 1];
+        if (candidate === "v1" || candidate === "v2" || candidate === "v3") {
+          options.bootstrap = candidate;
+          index += 1;
+        } else {
+          options.bootstrap = "v1";
+        }
+        break;
+      }
+      case "--bootstrap-global":
+        options.bootstrapGlobal = true;
         break;
       case "--keep":
         options.keep = true;
@@ -1138,6 +1304,8 @@ Options:
   --model <name>               Model for --provider.
   --cases <file>               JSON array of cases.
   --baseline                   Run without installing the skill pack.
+  --bootstrap [v1|v2|v3]       Add an AGENTS.md bootstrap (default v1; v2/v3 exempt small changes).
+  --bootstrap-global           Write the bootstrap into the engine config dirs instead of the workspace.
   --timeout <seconds>          Per-case timeout (default 120).
   --reps <n>                   Repeat every case n times (default 1; use 3+ for a stable rate).
   --engine <path>              Engine binary (default: bundled zoder-engine).
@@ -1234,7 +1402,7 @@ async function main() {
   const startedAt = new Date().toISOString();
   const engineBin = options.engine || defaultEngineBin();
   console.log(
-    `engine: ${engineBin} | baseline: ${options.baseline} | targets: ${targets.join(", ")}`,
+    `engine: ${engineBin} | baseline: ${options.baseline} | bootstrap: ${options.bootstrap || false}${options.bootstrapGlobal ? " (global)" : ""} | targets: ${targets.join(", ")}`,
   );
 
   const runs = [];
@@ -1246,6 +1414,8 @@ async function main() {
         cases,
         engineBin,
         baseline: options.baseline,
+        bootstrap: options.bootstrap,
+        bootstrapGlobal: options.bootstrapGlobal,
         timeoutMs: options.timeoutMs,
         keep: options.keep,
         logDir,
@@ -1304,6 +1474,8 @@ async function main() {
     startedAt,
     finishedAt: new Date().toISOString(),
     baseline: options.baseline,
+    bootstrap: options.bootstrap,
+    bootstrapGlobal: options.bootstrapGlobal,
     engine: engineBin,
     reps: options.reps,
     cases,
@@ -1317,7 +1489,9 @@ async function main() {
     options.out ||
     join(
       outDir,
-      `skill-trigger-${startedAt.replace(/[:.]/g, "-")}.json`,
+      `skill-trigger-${startedAt.replace(/[:.]/g, "-")}${
+        options.baseline ? "-baseline" : ""
+      }${options.bootstrap ? `-bootstrap-${options.bootstrap}` : ""}.json`,
     );
   writeFileSync(outPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
   console.log(`\nreport: ${outPath}`);

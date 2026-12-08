@@ -10,12 +10,14 @@ import {
   DEFAULT_SKILLS,
   engineEnv,
   finalVerdict,
+  globalBootstrapDirs,
   makeTemp,
   normalizeCases,
   providerJson,
   safeRemove,
   shouldStopEarly,
   summarize,
+  writeBootstrap,
   writeEngineHome,
   writeSkillPack,
 } from "./skill-trigger-eval.mjs";
@@ -342,16 +344,135 @@ test("does not confirm a same-named foreign skill without the marker", () => {
   assert.equal(result.markerConfirmed, false);
 });
 
+test("accepts any skill from an expected list", () => {
+  const result = analyzeTrace(
+    [
+      {
+        ...loadBrainstorm,
+        rawOutput: { content: "ZODER_SKILL_LOADED: brainstorm" },
+      },
+    ],
+    { expectSkill: ["plan", "brainstorm"] },
+  );
+
+  assert.equal(result.verdict, "triggered");
+  assert.equal(result.markerConfirmed, true);
+});
+
+test("misses when none of the expected list loads", () => {
+  const result = analyzeTrace([readFile], {
+    expectSkill: ["plan", "brainstorm"],
+  });
+
+  assert.equal(result.verdict, "missed");
+});
+
+test("does not stop early when one expected skill loads", () => {
+  assert.equal(
+    shouldStopEarly([loadBrainstorm], ["plan", "brainstorm"]),
+    null,
+  );
+});
+
+test("normalizes an expected skill list", () => {
+  const [item] = normalizeCases([
+    {
+      id: "multi",
+      prompt: "改多个页面",
+      expectSkill: ["plan", "brainstorm"],
+    },
+  ]);
+
+  assert.deepEqual(item.expectSkill, ["plan", "brainstorm"]);
+  assert.throws(
+    () =>
+      normalizeCases([
+        { id: "bad", prompt: "p", expectSkill: ["plan", 3] },
+      ]),
+    /expectSkill/,
+  );
+});
+
 test("default cases only expect skills from the default pack", () => {
   const names = new Set(DEFAULT_SKILLS.map((skill) => skill.name));
   for (const item of DEFAULT_CASES) {
-    if (item.expectSkill) {
+    const expected = Array.isArray(item.expectSkill)
+      ? item.expectSkill
+      : item.expectSkill
+        ? [item.expectSkill]
+        : [];
+    for (const name of expected) {
       assert.ok(
-        names.has(item.expectSkill),
-        `case ${item.id} expects ${item.expectSkill}, which is not in the pack`,
+        names.has(name),
+        `case ${item.id} expects ${name}, which is not in the pack`,
       );
     }
   }
+});
+
+test("computes the global bootstrap directories under both config roots", () => {
+  assert.deepEqual(globalBootstrapDirs("G:/tmp/home"), [
+    join("G:/tmp/home", "Block", "goose", "config"),
+    join("G:/tmp/home", "goose-root", "config"),
+  ]);
+});
+
+test("writes a bootstrap context file that demands a skill check first", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zoder-bootstrap-"));
+
+  writeBootstrap(dir);
+
+  const text = readFileSync(join(dir, "AGENTS.md"), "utf8");
+  assert.match(text, /1%/);
+  assert.match(text, /load_skill/);
+  assert.match(text, /ZODER_BOOTSTRAP: v1/);
+
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("writes a v2 bootstrap that exempts small, clearly-scoped changes", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zoder-bootstrap-v2-"));
+
+  writeBootstrap(dir, "v2");
+
+  const text = readFileSync(join(dir, "AGENTS.md"), "utf8");
+  assert.match(text, /ZODER_BOOTSTRAP: v2/);
+  assert.match(text, /改颜色/);
+  assert.match(text, /直接做/);
+
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("writes a v3 bootstrap with a narrow, explicit exception", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zoder-bootstrap-v3-"));
+
+  writeBootstrap(dir, "v3");
+
+  const text = readFileSync(join(dir, "AGENTS.md"), "utf8");
+  assert.match(text, /ZODER_BOOTSTRAP: v3/);
+  assert.match(text, /当且仅当/);
+  assert.match(text, /不要把这个例外扩大/);
+
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("rejects an unknown bootstrap version", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zoder-bootstrap-bad-"));
+
+  assert.throws(() => writeBootstrap(dir, "v9"), /bootstrap version/);
+
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("default suite has enough small-change controls", () => {
+  const controls = DEFAULT_CASES.filter((item) => !item.expectSkill).map(
+    (item) => item.id,
+  );
+
+  assert.ok(
+    controls.length >= 4,
+    `expected at least 4 controls, got: ${controls.join(", ")}`,
+  );
 });
 
 test("writes a project skill pack under .agents/skills", () => {
@@ -379,6 +500,20 @@ test("builds a goose provider preset for a known provider", () => {
   assert.equal(preset.api_key_env, "DEEPSEEK_API_KEY");
   assert.match(preset.base_url, /^https:\/\//);
   assert.ok(preset.models.some((model) => model.name === "deepseek-chat"));
+});
+
+test("builds a GLM Coding Plan provider preset", () => {
+  const preset = providerJson("zoder-glm-coding");
+
+  assert.match(preset.base_url, /\/coding\/paas\/v4/);
+  assert.ok(preset.models.some((model) => model.name === "glm-5.4"));
+});
+
+test("builds an Anthropic-compatible GLM Coding preset", () => {
+  const preset = providerJson("zoder-glm-coding-anthropic");
+
+  assert.equal(preset.engine, "anthropic");
+  assert.match(preset.base_url, /\/api\/anthropic$/);
 });
 
 test("writes a goose home with provider config and custom provider", () => {

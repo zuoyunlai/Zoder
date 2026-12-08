@@ -1,0 +1,58 @@
+diff --git a/crates/goose/src/skills/builtins/brainstorm.md b/crates/goose/src/skills/builtins/brainstorm.md
+new file mode 100644
+index 0000000..a5ab981
+--- /dev/null
++++ b/crates/goose/src/skills/builtins/brainstorm.md
+@@ -0,0 +1,13 @@
++---
++name: brainstorm
++description: 当用户要新建功能、页面、组件，或想对需求做设计讨论时使用。
++---
++
++在写任何代码之前，先弄清用户真正想要什么。
++
++1. 用一两句话复述你理解的目标，让用户可以纠正。
++2. 如果目标、范围或成功标准还不清楚，只问一个最关键的澄清问题。
++3. 有多个合理方案时，列出两三个，说明各自的取舍，并给出你的推荐。
++4. 用户确认方向后再开始实现。
++
++不要在这个阶段创建文件或修改代码。小的、已经说清楚的改动不适用本流程。
+diff --git a/crates/goose/src/skills/builtins/debug.md b/crates/goose/src/skills/builtins/debug.md
+new file mode 100644
+index 0000000..946dc26
+--- /dev/null
++++ b/crates/goose/src/skills/builtins/debug.md
+@@ -0,0 +1,14 @@
++---
++name: debug
++description: 当用户报告测试失败、构建失败或行为异常时使用。
++---
++
++按顺序排查，不要先猜一个补丁。
++
++1. 复现：运行失败的命令或测试，确认失败信息和触发条件。
++2. 定位：缩小到具体文件、函数或输入；阅读相关代码和最近的改动。
++3. 根因：说明为什么会失败，以及影响范围。
++4. 修复：只改必要的地方，先补一个能复现失败的测试。
++5. 验证：重新运行失败用例和相关测试，给出实际输出。
++
++在复现之前不要修改代码。
+diff --git a/crates/goose/src/skills/builtins/plan.md b/crates/goose/src/skills/builtins/plan.md
+new file mode 100644
+index 0000000..e62e055
+--- /dev/null
++++ b/crates/goose/src/skills/builtins/plan.md
+@@ -0,0 +1,13 @@
++---
++name: plan
++description: 当用户要求重构、多文件改动，或需要实现计划时使用。
++---
++
++先给出可执行的计划，再动手。
++
++1. 列出会创建或修改的文件，以及每个文件的职责。
++2. 把工作拆成有明确验证结果的小步骤。
++3. 指出风险、依赖和需要用户确认的取舍。
++4. 等用户确认计划后再开始修改文件。
++
++实现时按步骤推进，每一步都运行对应的测试或验证命令。

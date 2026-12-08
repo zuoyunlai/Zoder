@@ -51,6 +51,36 @@ fn sweep_stale_temps(dir: &Path) {
     }
 }
 
+pub const SKILL_BOOTSTRAP: &str = r#"# 技能使用规则
+
+<EXTREMELY_IMPORTANT>
+你有可用的技能（skills）。在开始任何实现、修改文件或执行命令之前，必须先检查是否有适用的技能；只要有 1% 的可能适用，就必须先调用 load_skill 加载它，再行动。
+
+唯一例外：当且仅当用户明确要求改颜色、文案、间距或单个样式值，或做单行修复，并且已经说清要改成什么时，可以直接做，不加载技能。不要把这个例外扩大；新功能、重构、调试，以及任何需要判断的任务，仍然按上面的规则先加载技能。
+
+- 新建功能、页面、组件或做设计讨论 → 先加载 brainstorm。
+- 测试失败、构建失败或行为异常 → 先加载 debug。
+- 重构、多文件改动或需要实现计划 → 先加载 plan。
+- 不要在未加载技能的情况下直接写文件。
+- 技能列表在你的系统指令中；按名称加载即可。
+
+ZODER_BOOTSTRAP: v3
+</EXTREMELY_IMPORTANT>
+"#;
+
+fn write_skill_bootstrap(config_dir: &Path) -> io::Result<()> {
+    let path = config_dir.join("AGENTS.md");
+    if std::env::var("ZODER_DISABLE_SKILL_BOOTSTRAP")
+        .ok()
+        .as_deref()
+        == Some("1")
+    {
+        let _ = std::fs::remove_file(&path);
+        return Ok(());
+    }
+    crate::fsutil::atomic_write(&path, SKILL_BOOTSTRAP.as_bytes())
+}
+
 pub fn prepare_goose_home(root: &Path) -> io::Result<PathBuf> {
     let home = root.join("goose-home");
     let config_dir = home.join("Block").join("goose").join("config");
@@ -68,6 +98,7 @@ pub fn prepare_goose_home(root: &Path) -> io::Result<PathBuf> {
 
     let capabilities_path = config_dir.join("capabilities.json");
     write_capabilities(&capabilities_path)?;
+    write_skill_bootstrap(&config_dir)?;
 
     for (file, contents) in PROVIDER_PRESETS {
         write_provider_preset(&providers_dir.join(file), contents)?;
@@ -328,7 +359,13 @@ pub fn spawn_goose(
         None => Stdio::null(),
     };
 
-    let mut command = configure_goose_command(Command::new(resolve_goose_binary()), home, token, broker_url, broker_token);
+    let mut command = configure_goose_command(
+        Command::new(resolve_goose_binary()),
+        home,
+        token,
+        broker_url,
+        broker_token,
+    );
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -740,6 +777,28 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("zoder-goose-test-{}", generate_token()));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn writes_skill_bootstrap_into_app_config() {
+        let root = temp_root();
+        let home = prepare_goose_home(&root).unwrap();
+        let path = home
+            .join("Block")
+            .join("goose")
+            .join("config")
+            .join("AGENTS.md");
+
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("ZODER_BOOTSTRAP: v3"));
+        assert!(text.contains("load_skill"));
+        assert!(text.contains("当且仅当"));
+
+        prepare_goose_home(&root).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text.matches("ZODER_BOOTSTRAP: v3").count(), 1);
+
+        fs::remove_dir_all(root).ok();
     }
 
     #[test]

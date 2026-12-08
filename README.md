@@ -116,6 +116,8 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 - 可新建技能并选择保存到当前项目（`.agents/skills/`）或全局；
 - 支持编辑名称、描述、内容和删除可写技能，可导出技能 JSON 或从 JSON 文件/粘贴内容导入（项目或全局）。
 
+客户端默认启用技能使用引导（bootstrap v3）：每个会话开始时通过应用配置目录的 `AGENTS.md` 要求模型先检查并加载适用技能。内置 `brainstorm` / `debug` / `plan` 三个技能，分别对应新功能设计、故障排查和重构计划。设置环境变量 `ZODER_DISABLE_SKILL_BOOTSTRAP=1` 可关闭引导。
+
 ### 扩展
 
 “设置” → “扩展” 按 goose 官方目录展示扩展：

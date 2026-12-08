@@ -1,0 +1,135 @@
+# 技能触发评测：pack-only 与 bootstrap v1/v2/v3（2026-12-08）
+
+- 目的：验证模型是否会在写代码前主动加载技能，并找到“高触发、低误触发”的 bootstrap 措辞。
+- 评测器：`scripts/skill-trigger-eval.mjs`
+- 重复：每个用例 3 次；单次超时 60 秒
+- 引擎：`apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe`
+- 技能包：项目内 `.agents/skills` 写入 3 个测试技能（brainstorm / debug / plan）
+- 标记：技能正文含 `ZODER_SKILL_LOADED: <name>`，用于确认加载的是测试包内容
+
+## 对照组
+
+| 臂 | 做法 |
+|---|---|
+| pack-only | 只安装项目技能包，依赖 goose 的 `# Skills` 列表和 `load_skill` 工具 |
+| bootstrap v1 | 强 1% 规则；点名 brainstorm / debug / plan |
+| bootstrap v2 | 先判断任务大小；小改动直接做，其余再检查技能 |
+| bootstrap v3 | 强规则在前；例外收窄为“当且仅当明确要求改颜色/文案/间距/单个样式值或单行修复”，并禁止扩大例外 |
+
+bootstrap 都通过工作区 `AGENTS.md` 注入；探针已确认模型能复述对应规则。
+
+## 五用例结果
+
+| 模型 | 臂 | 总触发 | 误触发 | new-feature → brainstorm | debug-failure → debug | refactor → plan |
+|---|---|---|---|---|---|---|
+| DeepSeek | pack-only | 4/9 (44%) | 0/6 | 0/3 | 3/3 | 1/3 |
+| DeepSeek | v1 | **9/9 (100%)** | 1/6 | 3/3 | 3/3 | 3/3 |
+| DeepSeek | v2 | 6/9 (67%) | 0/5（另 1 次超时） | 1/3 | 3/3 | 2/3 |
+| DeepSeek | **v3** | **9/9 (100%)** | **0/6** | 3/3 | 3/3 | 3/3 |
+| MiniMax | pack-only | 7/9 (78%) | 0/6 | 3/3 | 3/3 | 1/3 |
+| MiniMax | v1 | **9/9 (100%)** | 1/6 | 3/3 | 3/3 | 3/3 |
+| MiniMax | v2 | 8/9 (89%) | **0/6** | 3/3 | 3/3 | 2/3 |
+| MiniMax | **v3** | 8/9 (89%) | **0/6** | 3/3 | 2/3 | 3/3 |
+
+跨模型汇总：
+
+| 臂 | 总触发 | 误触发 |
+|---|---|---|
+| pack-only | 11/18 (61%) | 0/12 |
+| v1 | **18/18 (100%)** | 2/12 (16.7%) |
+| v2 | 14/18 (78%) | **0/12** |
+| v3 | **17/18 (94%)** | **0/12** |
+
+## debug 复核（v3，5 次）
+
+| 模型 | 触发 | 标记确认 |
+|---|---|---|
+| DeepSeek | 5/5 | 5/5 |
+| MiniMax | 5/5 | 5/5 |
+
+结论：v3 的 debug 触发稳定；此前 MiniMax 的 2/3 是模型波动，不需要修改 v3 的小改动例外。
+
+## 扩展用例（v3）
+
+新增 3 个期望场景（design-discussion、build-failure、multi-file-change）和 3 个小改动对照（small-copy、small-spacing、small-typo）。
+
+| 模型 | 有效触发 | 误触发 | 说明 |
+|---|---|---|---|
+| DeepSeek | **18/18 (100%)** | 0/15 | multi-file-change 接受 brainstorm 或 plan |
+| MiniMax | **23/24 (96%)** | 14/14 | multi-file-change 3/4；唯一 miss 是一次未加载技能 |
+
+- 小改动对照扩展后仍为 0 误触发：颜色、文案、间距、错字、解释全部 clean。
+- DeepSeek 的 design-discussion、build-failure 都是 3/3；MiniMax 在有效观测里也都是 2/2。
+- `multi-file-change` 按产品决定同时接受 brainstorm 和 plan：DeepSeek 3/3；MiniMax 3/4，
+  唯一真正 miss 是一次没有加载任何技能。两次 `session/prompt` 超时都发生在已加载
+  brainstorm、尚未写代码时，按新口径计为触发。
+- MiniMax 的引擎在长跑后出现会话卡死：第一次 14 次 `session/new` 超时，补跑末尾
+  3 次 `connection closed`。这些 error 是基础设施问题，不是模型行为，已从比率中排除。
+- 报告 JSON 里的 verdict 是按旧的单一 plan 判定的；本表按 `loadedSkills`、
+  `firstLoadIndex`、`firstCodeIndex` 和标记确认重新判定。
+
+## GLM 状态
+
+- 标准 BigModel 端点：`余额不足或无可用资源包`
+- Coding OpenAI 兼容端点：`Authentication required`
+- Coding Anthropic 兼容端点：**认证通过**，引擎日志能看到 `glm-5.4` 的真实请求
+- 5 用例跑批在完成 12/15 个请求后终端结束，未生成报告；待 1 次重复重跑
+
+## 产品化
+
+- bootstrap v3 通过应用 goose 配置目录的全局 `AGENTS.md` 注入；评测器的
+  `--bootstrap-global` 已验证该路径：DeepSeek 3/3 触发、0/2 误触发。
+- 内置技能通过 goose 补丁 `0054-builtin-skill-pack.patch` 加入
+  `crates/goose/src/skills/builtins/`：brainstorm / debug / plan。
+- 应用侧在 `prepare_goose_home` 写入 `AGENTS.md`；设置
+  `ZODER_DISABLE_SKILL_BOOTSTRAP=1` 可关闭引导。
+
+## 结论
+
+1. **v1 的强规则最可靠，但会过度触发**：所有预期用例 100% 触发，代价是 small-change 偶尔加载 brainstorm（2/12）。
+2. **v2 把豁免放得太宽**：误触发降到 0，但 DeepSeek 的 new-feature 只有 1/3，整体触发掉到 78%。
+3. **v3 是当前最佳折中**：五用例 94% 触发、0 误触发；扩展用例 18/18（DeepSeek）和 23/24（MiniMax）。
+4. **扩展后小改动对照仍为 0 误触发**：颜色、文案、间距、错字、解释都没有被 bootstrap 带偏。
+5. **v3 还降低了 DeepSeek 的耗时**：多数用例从 60 秒降到 14–39 秒。
+6. 真实环境里还有 18 个全局/插件技能同时出现在列表里，会稀释注意力；评测器已把它们单独记为 `foreignSkills`，不污染误触发率。
+
+## 环境说明
+
+- goose 通过 Windows Profile API 解析 home，无法只靠 `USERPROFILE` 隔离，
+  会看到真实的 `~/.agents/skills` 和 `~/.claude` 插件 hooks。
+- 安全插件的 venv bootstrap 会拖住首轮；评测器设置 `SECURITY_GUIDANCE_DISABLE=1`，
+  并把 `GOOSE_PATH_ROOT` 指到临时目录。
+- 评测器支持 `SKILL_TRIGGER_TMPDIR`，失败时回退到仓库内 `.tmp_skill_trigger`。
+
+## 复现
+
+```powershell
+$env:TMPDIR = "G:/tmp"; $env:TMP = "G:/tmp"; $env:TEMP = "G:/tmp"
+```
+
+```powershell
+# pack-only
+node scripts/skill-trigger-eval.mjs --target zoder-deepseek:deepseek-chat --timeout 60 --reps 3
+```
+
+```powershell
+# bootstrap v1 / v2 / v3
+node scripts/skill-trigger-eval.mjs --target zoder-deepseek:deepseek-chat --timeout 60 --reps 3 --bootstrap v3
+```
+
+```powershell
+# GLM Coding（需要在本机设置 ZHIPU_API_KEY）
+node scripts/skill-trigger-eval.mjs --target zoder-glm-coding-anthropic:glm-5.4 --cases G:/tmp/original-5.json --timeout 60 --reps 1 --bootstrap v3
+```
+
+结果 JSON 写在 `eval/skill-trigger-results/`（已忽略，不入库），bootstrap 报告带
+`-bootstrap-<版本>` 后缀。
+
+## 下一步建议
+
+1. **采用 v3 作为产品 bootstrap 的起点**：通过项目 `AGENTS.md` 或 SessionStart hook 注入。
+2. GLM `glm-5.4` 用 1 次重复补跑，确认 Coding Plan 在真实引擎里的触发率。
+3. 评测器增加长跑恢复：`session/new` 超时或连接关闭后自动重启引擎并继续。
+4. 把 6 个 provider 都纳入矩阵，观察 v3 在不同模型上的稳定性。
+5. 若要完全隔离用户全局技能，需要给 goose 增加技能根目录/禁用全局技能的开关
+   （需要 patch 并重建 sidecar）。
