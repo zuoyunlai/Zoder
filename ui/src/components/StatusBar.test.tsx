@@ -98,6 +98,25 @@ describe("StatusBar", () => {
     expect(screen.getByText("m1")).toBeInTheDocument();
   });
 
+  it("opens the context inspector from the composition popover", () => {
+    render(
+      <StatusBar
+        status="ready"
+        usage={{ used: 32_000, size: 128_000 }}
+        contextReport={report}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "上下文用量" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "上下文检查器" }),
+    );
+
+    expect(
+      screen.getByRole("dialog", { name: "上下文检查器" }),
+    ).toBeInTheDocument();
+  });
+
   it("explains when the provider manages the context", () => {
     render(
       <StatusBar

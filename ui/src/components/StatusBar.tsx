@@ -4,6 +4,7 @@ import { useT } from "../i18n";
 import type { ContextReport } from "../acp/connection";
 import type { ConnectionStatus, Usage } from "../state/store";
 import { formatCost, type SessionUsage, type UsageTotals } from "../usage";
+import { ContextInspector } from "./ContextInspector";
 
 export interface StatusBarProps {
   status: ConnectionStatus;
@@ -49,6 +50,7 @@ export function StatusBar({
   const t = useT();
   const [copied, setCopied] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const percent = contextPercent(usage);
   const zone = contextZone(percent);
   const usageClass =
@@ -257,11 +259,24 @@ export function StatusBar({
               >
                 {copied ? t("已复制") : t("复制用量")}
               </button>
+              <button
+                type="button"
+                onClick={() => setInspectorOpen(true)}
+                className="mt-1 w-full rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground"
+              >
+                {t("上下文检查器")}
+              </button>
             </>
           ) : (
             <p className="text-muted-foreground">{usageText}</p>
           )}
         </div>
+      ) : null}
+      {inspectorOpen && contextReport ? (
+        <ContextInspector
+          report={contextReport}
+          onClose={() => setInspectorOpen(false)}
+        />
       ) : null}
     </footer>
   );

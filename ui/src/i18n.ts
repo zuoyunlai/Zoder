@@ -1159,6 +1159,10 @@ const EN: Record<string, string> = {
   "生成摘要": "Generate summary",
   "生成完整报告": "Generate full report",
   "复制 JSON": "Copy JSON",
+  "上下文检查器": "Context inspector",
+  "压缩摘要（可能含敏感内容）":
+    "Compaction summary (may contain sensitive content)",
+  "内容预览": "Content preview",
   "完整 JSON": "Full JSON",
   "完整报告包含配置与日志，分享前请检查。":
     "The full report includes configuration and logs; review before sharing.",
