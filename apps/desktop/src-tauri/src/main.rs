@@ -6,6 +6,7 @@ compile_error!("Zoder desktop currently supports Windows only");
 mod acp_proxy;
 mod bootstrap;
 mod claude_agents;
+mod drafts;
 mod engine_settings;
 mod fsutil;
 mod goose;
@@ -217,6 +218,7 @@ fn main() {
         .manage(workspace_watch::WatchState::default())
         .manage(symbol_index::SymbolIndexState::default())
         .manage(lsp::LspState::default())
+        .manage(drafts::DraftsState::default())
         .manage(media::MediaState::default())
         .manage(image_cache::ImageCacheState::default())
         .manage(html_preview::HtmlState::default())
@@ -271,6 +273,10 @@ fn main() {
             snapshots::snapshot_restore_overwritten,
             local_control::local_control_respond,
             local_control::local_control_publish,
+            drafts::draft_get,
+            drafts::draft_list,
+            drafts::draft_set,
+            drafts::draft_delete,
             hooks_info::list_hooks,
             claude_agents::list_claude_agents,
             workspace::validate_workspace,

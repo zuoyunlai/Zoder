@@ -122,7 +122,12 @@ import { searchMarkdownSectionMentions } from "./markdownMentions";
 import type { ComposerHandle } from "./components/Composer";
 import type { FileSelection } from "./components/FilePreview";
 import { useAppStore } from "./state/store";
-import { loadDrafts, saveDrafts } from "./drafts";
+import {
+  hydrateDrafts,
+  loadDrafts,
+  saveDrafts,
+  scheduleRemoteDraftSave,
+} from "./drafts";
 import { setWorkspaceTrust } from "./workspaceTrust";
 
 interface ModeState {
@@ -552,7 +557,20 @@ export default function App() {
 
   useEffect(() => {
     saveDrafts(drafts);
+    scheduleRemoteDraftSave(drafts, (adopted) => {
+      setDrafts((previous) => ({ ...previous, ...adopted }));
+    });
   }, [drafts]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void hydrateDrafts().then((merged) => {
+      if (!cancelled) setDrafts(merged);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!isDesktop) {
