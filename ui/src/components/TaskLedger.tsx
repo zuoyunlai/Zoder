@@ -1,16 +1,13 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
 import {
   ledgerTotals,
-  parseLedger,
-  type Ledger,
   type LedgerReview,
   type LedgerTask,
   type LedgerTaskStatus,
 } from "../ledger";
-
-export const LEDGER_PATH = ".zoder/sdd/ledger.json";
+import { useLedger } from "../useLedger";
 
 const STATUS_LABEL: Record<LedgerTaskStatus, string> = {
   pending: "等待中",
@@ -143,39 +140,7 @@ function TaskBrief({ workspace, path }: { workspace: string; path: string }) {
 
 export function TaskLedger({ workspace, revision = 0 }: TaskLedgerProps) {
   const t = useT();
-  const [ledger, setLedger] = useState<Ledger | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    setError(null);
-    if (!workspace) {
-      setLedger(null);
-      return;
-    }
-    invoke<string>("read_workspace_file", {
-      workspace,
-      relative: LEDGER_PATH,
-    })
-      .then((text) => {
-        if (cancelled) return;
-        const parsed = parseLedger(text);
-        setLedger(parsed);
-        if (!parsed) setError(t("账本格式无法解析"));
-      })
-      .catch((loadError) => {
-        if (cancelled) return;
-        setLedger(null);
-        const message =
-          loadError instanceof Error ? loadError.message : String(loadError);
-        if (!/not found|no such file|不存在/i.test(message)) {
-          setError(message);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [workspace, revision]);
+  const { ledger, error } = useLedger(workspace, revision);
 
   if (error && !ledger) {
     return (

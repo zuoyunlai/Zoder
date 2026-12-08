@@ -388,6 +388,8 @@ export function ChatPane({
       ) : null}
       <SubagentPanel
         items={items}
+        workspace={workspace}
+        revision={items.length}
         onReveal={(itemId) => {
           const target = Array.from(
             document.querySelectorAll<HTMLElement>("[data-item-id]"),

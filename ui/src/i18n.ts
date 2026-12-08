@@ -942,6 +942,7 @@ const EN: Record<string, string> = {
   "审查包已生成": "Review package written",
   "审查包已截断（超过 256 KiB）": "Review package truncated (over 256 KiB)",
   "生成审查包失败": "Could not generate the review package",
+  "SDD 任务": "SDD tasks",
   "可视化选项": "Visual options",
   "已选择 {choice}": "Selected {choice}",
   "发送给智能体": "Send to agent",
