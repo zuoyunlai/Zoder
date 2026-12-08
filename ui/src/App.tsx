@@ -1724,6 +1724,7 @@ export default function App() {
       onSearchFiles={platform.fileSearch ? searchFiles : undefined}
       previewUrl={previewUrl}
       onClosePreview={stopPreview}
+      onSend={(text) => void send(text, [])}
       desktop={isDesktop}
       platform={platform}
       mode={rightMode}
