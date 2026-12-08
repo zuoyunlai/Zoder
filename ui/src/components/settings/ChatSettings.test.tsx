@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import {
   getDefaultMode,
   getGuardrailsEnabled,
+  getModelStatusLineEnabled,
   getReplyStyle,
   getSessionBudgetUsd,
   getShowThinking,
@@ -10,6 +11,7 @@ import {
   getTurnBudgetUsd,
   setDefaultMode,
   setGuardrailsEnabled,
+  setModelStatusLineEnabled,
   setReplyStyle,
   setSessionBudgetUsd,
   setShowThinking,
@@ -27,6 +29,7 @@ describe("ChatSettings", () => {
     setGuardrailsEnabled(true);
     setSessionBudgetUsd(null);
     setTurnBudgetUsd(null);
+    setModelStatusLineEnabled(false);
   });
 
   afterEach(() => {
@@ -38,6 +41,21 @@ describe("ChatSettings", () => {
     setGuardrailsEnabled(true);
     setSessionBudgetUsd(null);
     setTurnBudgetUsd(null);
+    setModelStatusLineEnabled(false);
+  });
+
+  it("toggles the model-visible status line", () => {
+    render(<ChatSettings />);
+
+    const toggle = screen.getByRole("checkbox", {
+      name: "发送时附加状态行",
+    });
+    expect(toggle).not.toBeChecked();
+
+    fireEvent.click(toggle);
+
+    expect(toggle).toBeChecked();
+    expect(getModelStatusLineEnabled()).toBe(true);
   });
 
   it("resets chat preferences after confirmation", () => {

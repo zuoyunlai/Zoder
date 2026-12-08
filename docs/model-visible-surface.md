@@ -9,7 +9,7 @@
 | goose prompt / tool schema | `patches/goose/*`（文件名含 prompt/hint/context/tool/schema/skill/subagent/compact） | 系统提示、工具描述、上下文装配、技能注入 |
 | 引擎设置 | `ui/src/settings/engine.json`、`apps/desktop/src-tauri/src/engine_settings.rs` | 会进入模型请求的参数与默认值 |
 | 供应商预设 | `apps/desktop/src-tauri/src/provider_models.rs` | 内置供应商、模型名与请求参数 |
-| 上下文注入格式 | `ui/src/markdownMentions.ts`、`ui/src/contextChips*`、`ui/src/attachments.ts` | chip、选区、附件如何变成模型输入 |
+| 上下文注入格式 | `ui/src/markdownMentions.ts`、`ui/src/contextChips*`、`ui/src/attachments.ts`、`ui/src/harnessStatus.ts` | chip、选区、附件与 `[harness]` 状态行如何变成模型输入 |
 
 不在列表里的 UI 展示、日志、状态栏不在此列。
 

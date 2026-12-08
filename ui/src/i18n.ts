@@ -1378,6 +1378,10 @@ const EN: Record<string, string> = {
     "Estimated from character counts; may differ from goose",
   "用户消息": "User message",
   "助手消息": "Assistant message",
+  "模型可见状态": "Model-visible status",
+  "每轮向模型附加一行上下文/成本状态。默认关闭；模型可见面变更建议先评测。":
+    "Attach one context/cost line to each prompt. Off by default; evaluate model-visible changes first.",
+  "发送时附加状态行": "Attach a status line when sending",
 };
 
 export function hasEnglishTranslation(key: string): boolean {

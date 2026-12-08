@@ -7,6 +7,7 @@ import type {
 } from "@agentclientprotocol/sdk";
 import type { AcpConnection } from "../acp/connection";
 import { transcriptText } from "../acp/transcript";
+import { setModelStatusLineEnabled } from "../preferences";
 import { branchParentId, createAppStore, nextBranchName } from "./store";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -382,6 +383,27 @@ describe("app store sessions", () => {
     expect(
       store.getState().items.some((item) => item.kind === "error"),
     ).toBe(false);
+  });
+
+  it("prepends a harness status line when enabled", async () => {
+    setModelStatusLineEnabled(true);
+    try {
+      const connection = new FakeConnection();
+      const store = makeStore(connection);
+      await store.getState().init();
+
+      await store.getState().send("hello");
+
+      const blocks = connection.lastPrompt as Array<{
+        type: string;
+        text?: string;
+      }>;
+      expect(blocks[0].type).toBe("text");
+      expect(blocks[0].text).toMatch(/^\[harness\] /);
+      expect(blocks[1]).toEqual({ type: "text", text: "hello" });
+    } finally {
+      setModelStatusLineEnabled(false);
+    }
   });
 
   it("starts a new session while another turn is running", async () => {

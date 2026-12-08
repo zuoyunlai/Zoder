@@ -22,7 +22,7 @@ export const SURFACES = [
   {
     label: "context injection format",
     match:
-      /^ui\/src\/(markdownMentions|contextChips|attachments)\.(ts|tsx)$/,
+      /^ui\/src\/(markdownMentions|contextChips|attachments|harnessStatus)\.(ts|tsx)$/,
   },
 ];
 

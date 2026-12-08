@@ -46,7 +46,8 @@ import {
   subagentAttentionItem,
   type AttentionItem,
 } from "./attention";
-import { getDefaultMode } from "../preferences";
+import { getDefaultMode, getModelStatusLineEnabled } from "../preferences";
+import { harnessStatusLine } from "../harnessStatus";
 import { errorMessage } from "../errors";
 import {
   compareSkillsLock,
@@ -1203,11 +1204,15 @@ function createState(
         },
       }));
 
-      const response = await promptWithWatchdog(
-        conn,
-        sessionId,
-        promptContent(text, attachments),
-      );
+      const blocks = promptContent(text, attachments);
+      const statusLine = getModelStatusLineEnabled()
+        ? harnessStatusLine(
+            get().usage,
+            get().usageBySession[sessionId]?.session ?? null,
+          )
+        : null;
+      if (statusLine) blocks.unshift({ type: "text", text: statusLine });
+      const response = await promptWithWatchdog(conn, sessionId, blocks);
       const promptMessageId = (
         response as
           | {
@@ -2183,7 +2188,15 @@ function createState(
           await get().send(text, attachments);
           return;
         }
-        await conn.steer(sessionId, promptContent(text, attachments), runId);
+        const blocks = promptContent(text, attachments);
+        const statusLine = getModelStatusLineEnabled()
+          ? harnessStatusLine(
+              get().usage,
+              get().usageBySession[sessionId]?.session ?? null,
+            )
+          : null;
+        if (statusLine) blocks.unshift({ type: "text", text: statusLine });
+        await conn.steer(sessionId, blocks, runId);
         set({ notice: "已插话，将在下一步生效" });
       } catch {
         // The run may have finished between the update and this request.

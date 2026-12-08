@@ -21,6 +21,7 @@ const UPDATE_CHANNEL_KEY = "zoder.updateChannel";
 const GUARDRAILS_KEY = "zoder.guardrailsEnabled";
 const SESSION_BUDGET_KEY = "zoder.sessionBudgetUsd";
 const TURN_BUDGET_KEY = "zoder.turnBudgetUsd";
+const MODEL_STATUS_LINE_KEY = "zoder.modelStatusLine";
 const DEFAULT_WIDTH = 900;
 export const DEFAULT_CHAT_WIDTH = DEFAULT_WIDTH;
 
@@ -46,6 +47,7 @@ interface AppSettings {
   guardrailsEnabled: boolean;
   sessionBudgetUsd: number | null;
   turnBudgetUsd: number | null;
+  modelStatusLine: boolean;
 }
 
 function stringValue(key: string): string | null {
@@ -130,6 +132,7 @@ const definitions: {
   guardrailsEnabled: { defaultValue: true, parse: parseBoolean },
   sessionBudgetUsd: { defaultValue: null, parse: parseBudget },
   turnBudgetUsd: { defaultValue: null, parse: parseBudget },
+  modelStatusLine: { defaultValue: false, parse: parseBoolean },
 };
 
 function readLegacySettings(): Partial<AppSettings> {
@@ -157,6 +160,7 @@ function readLegacySettings(): Partial<AppSettings> {
     guardrailsEnabled: flaggedOn(GUARDRAILS_KEY, true),
     sessionBudgetUsd: budgetValue(SESSION_BUDGET_KEY),
     turnBudgetUsd: budgetValue(TURN_BUDGET_KEY),
+    modelStatusLine: flaggedOn(MODEL_STATUS_LINE_KEY, false),
   };
   if (Number.isFinite(width) && width > 0) legacy.chatWidth = width;
   if (
@@ -451,5 +455,23 @@ export function useTurnBudgetUsd(): number | null {
     subscribe,
     getTurnBudgetUsd,
     getTurnBudgetUsd,
+  );
+}
+
+export function getModelStatusLineEnabled(): boolean {
+  return current.modelStatusLine;
+}
+
+export function setModelStatusLineEnabled(value: boolean): void {
+  update("modelStatusLine", value, () =>
+    writeFlag(MODEL_STATUS_LINE_KEY, value),
+  );
+}
+
+export function useModelStatusLineEnabled(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    getModelStatusLineEnabled,
+    getModelStatusLineEnabled,
   );
 }
