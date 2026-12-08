@@ -3482,7 +3482,7 @@ new file mode 100644
 index 0000000..65b3294
 --- /dev/null
 +++ b/crates/goose/src/workspace_trust.rs
-@@ -0,0 +1,342 @@
+@@ -0,0 +1,352 @@
 +//! Workspace trust for Zoder.
 +//!
 +//! Zoder records per-workspace trust decisions in `workspace-trust.json` under
@@ -3695,7 +3695,8 @@ index 0000000..65b3294
 +
 +fn parse_registry(path: &Path) -> Option<BTreeMap<String, TrustValue>> {
 +    let text = std::fs::read_to_string(path).ok()?;
-+    let registry: Registry = serde_json::from_str(&text).ok()?;
++    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
++    let registry: Registry = serde_json::from_str(text).ok()?;
 +    if registry.version != REGISTRY_VERSION {
 +        return None;
 +    }
@@ -3785,6 +3786,15 @@ index 0000000..65b3294
 +            assert!(snap.trusted);
 +            assert!(snap.allows(Path::new(r"C:\repo\AGENTS.md")));
 +            assert!(!TrustSnapshot::for_dir(Path::new(r"C:\other")).allows(Path::new(r"C:\repo")));
++        });
++    }
++
++    #[test]
++    fn utf8_bom_registry_is_read() {
++        let json = r#"{"version":1,"workspaces":{"C:\\repo":"trusted"}}"#;
++        let registry = write_registry(&format!("\u{feff}{json}"));
++        with_registry(&registry, || {
++            assert!(TrustSnapshot::for_dir(Path::new(r"c:\repo")).trusted);
 +        });
 +    }
 +

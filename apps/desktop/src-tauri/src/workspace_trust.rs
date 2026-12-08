@@ -78,7 +78,8 @@ fn read_registry(path: &Path) -> io::Result<RegistryRead> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(RegistryRead::Missing),
         Err(error) => return Err(error),
     };
-    match serde_json::from_str::<Registry>(&text) {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    match serde_json::from_str::<Registry>(text) {
         Ok(registry) if registry.version == REGISTRY_VERSION => {
             Ok(RegistryRead::Entries(registry.workspaces))
         }
@@ -331,6 +332,23 @@ mod tests {
                 .to_string_lossy()
                 .starts_with("workspace-trust.json.corrupt-")
         }));
+    }
+
+    #[test]
+    fn utf8_bom_registry_is_read() {
+        let dir = tempdir();
+        let json = r#"{"version":1,"workspaces":{"c:\\work":"trusted"}}"#;
+        fs::write(trust_path(&dir), format!("\u{feff}{json}")).unwrap();
+        assert_eq!(
+            status(&dir, r"C:\work\demo").unwrap(),
+            Some(TrustValue::Trusted)
+        );
+        // A write must keep entries instead of rewriting the file as corrupt.
+        set(&dir, r"C:\work\other", true).unwrap();
+        assert_eq!(
+            status(&dir, r"C:\work\demo").unwrap(),
+            Some(TrustValue::Trusted)
+        );
     }
 
     #[test]
