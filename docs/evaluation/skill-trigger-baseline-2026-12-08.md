@@ -83,6 +83,8 @@ bootstrap 都通过工作区 `AGENTS.md` 注入；探针已确认模型能复述
   `crates/goose/src/skills/builtins/`：brainstorm / debug / plan。
 - 应用侧在 `prepare_goose_home` 写入 `AGENTS.md`；设置
   `ZODER_DISABLE_SKILL_BOOTSTRAP=1` 可关闭引导。
+- 端到端验证：不安装工作区技能包，仅用内置技能 + 全局 bootstrap，
+  DeepSeek 仍然 3/3 触发、0/2 误触发（2026-12-08，sidecar 1.62.0）。
 
 ## 结论
 
