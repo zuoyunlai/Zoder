@@ -36,6 +36,48 @@ export interface TaskLedgerProps {
   revision?: number;
 }
 
+function TaskBrief({ workspace, path }: { workspace: string; path: string }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const toggle = () => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    setOpen(true);
+    if (text !== null) return;
+    setError(null);
+    invoke<string>("read_workspace_file", { workspace, relative: path })
+      .then(setText)
+      .catch(() => setError(t("读取简报失败")));
+  };
+
+  return (
+    <span className="mt-1 block">
+      <button
+        type="button"
+        onClick={toggle}
+        className="text-[11px] text-muted-foreground hover:underline"
+      >
+        {open ? t("收起简报") : t("查看简报")}
+      </button>
+      {open && error ? (
+        <span role="alert" className="block text-[11px] text-destructive">
+          {error}
+        </span>
+      ) : null}
+      {open && text !== null ? (
+        <pre className="mt-1 max-h-40 overflow-auto rounded bg-muted/50 p-1.5 font-mono text-[11px] whitespace-pre-wrap">
+          {text}
+        </pre>
+      ) : null}
+    </span>
+  );
+}
+
 export function TaskLedger({ workspace, revision = 0 }: TaskLedgerProps) {
   const t = useT();
   const [ledger, setLedger] = useState<Ledger | null>(null);
@@ -132,6 +174,9 @@ export function TaskLedger({ workspace, revision = 0 }: TaskLedgerProps) {
               ) : null}
               {task.notes ? (
                 <span className="block text-muted-foreground">{task.notes}</span>
+              ) : null}
+              {task.brief && workspace ? (
+                <TaskBrief workspace={workspace} path={task.brief} />
               ) : null}
             </span>
           </li>

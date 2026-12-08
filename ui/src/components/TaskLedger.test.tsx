@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 
@@ -71,5 +71,39 @@ describe("TaskLedger", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "账本格式无法解析",
     );
+  });
+
+  it("loads and shows a task brief", async () => {
+    invokeMock.mockImplementation(
+      (command: string, args: { relative?: string }) => {
+        if (
+          command === "read_workspace_file" &&
+          args.relative === ".zoder/sdd/ledger.json"
+        ) {
+          return Promise.resolve(
+            JSON.stringify({
+              version: 1,
+              tasks: [
+                {
+                  id: "1",
+                  title: "Task one",
+                  status: "in_progress",
+                  brief: ".zoder/sdd/tasks/1.brief.md",
+                },
+              ],
+            }),
+          );
+        }
+        if (command === "read_workspace_file") {
+          return Promise.resolve("Goal: do the thing");
+        }
+        return Promise.reject(new Error("unexpected"));
+      },
+    );
+
+    render(<TaskLedger workspace="G:\\work" revision={1} />);
+    fireEvent.click(await screen.findByRole("button", { name: "查看简报" }));
+
+    expect(await screen.findByText("Goal: do the thing")).toBeInTheDocument();
   });
 });

@@ -13,6 +13,7 @@ export interface LedgerTask {
   base?: string;
   head?: string;
   review?: LedgerReview;
+  brief?: string;
   notes?: string;
 }
 
@@ -80,6 +81,7 @@ export function parseLedger(text: string): Ledger | null {
       base: readString(task.base) ?? undefined,
       head: readString(task.head) ?? undefined,
       review: (review as LedgerReview | null) ?? undefined,
+      brief: readString(task.brief) ?? undefined,
       notes: readString(task.notes) ?? undefined,
     });
   }
