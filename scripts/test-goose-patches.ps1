@@ -98,6 +98,45 @@ try {
     & $Cargo test -p goose --lib -- agent_memory
     if ($LASTEXITCODE -ne 0) { throw "agent memory tests failed" }
 
+    & $Cargo test -p goose --lib -- agents::skill_tool_policy
+    if ($LASTEXITCODE -ne 0) { throw "skill tool policy tests failed" }
+
+    & $Cargo test -p goose --lib -- agents::skill_settings
+    if ($LASTEXITCODE -ne 0) { throw "skill model and effort tests failed" }
+
+    & $Cargo test -p goose --lib -- agent_frontmatter_fields_drive_recipe_and_policy
+    if ($LASTEXITCODE -ne 0) { throw "agent frontmatter tests failed" }
+
+    & $Cargo test -p goose --lib -- preloads_agent_skills_from_workspace
+    if ($LASTEXITCODE -ne 0) { throw "agent skill preload tests failed" }
+
+    & $Cargo test -p goose --lib -- post_compact_hook_fires_with_session_context
+    if ($LASTEXITCODE -ne 0) { throw "post compact hook tests failed" }
+
+    & $Cargo test -p goose --lib -- message_display_hook_carries_the_message
+    if ($LASTEXITCODE -ne 0) { throw "message display hook tests failed" }
+
+    & $Cargo test -p goose --lib -- post_tool_batch_hook_fires
+    if ($LASTEXITCODE -ne 0) { throw "post tool batch hook tests failed" }
+
+    & $Cargo test -p goose --lib -- user_prompt_expansion_hook_fires
+    if ($LASTEXITCODE -ne 0) { throw "user prompt expansion hook tests failed" }
+
+    & $Cargo test -p goose --lib -- instructions_loaded_hook_fires_before_inference
+    if ($LASTEXITCODE -ne 0) { throw "instructions loaded hook tests failed" }
+
+    & $Cargo test -p goose --lib -- permission_request_hook_carries_the_tool
+    if ($LASTEXITCODE -ne 0) { throw "permission request hook tests failed" }
+
+    & $Cargo test -p goose --lib -- elicitation_hooks_fire
+    if ($LASTEXITCODE -ne 0) { throw "elicitation hook tests failed" }
+
+    & $Cargo test -p goose --lib -- subagent_worktree
+    if ($LASTEXITCODE -ne 0) { throw "subagent worktree tests failed" }
+
+    & $Cargo test -p oi-kit-agent --lib -- skills::operation::tests::detects_fork_context
+    if ($LASTEXITCODE -ne 0) { throw "forked skill tests failed" }
+
     if ($Full) {
         & $Cargo test -p goose --lib -- --skip gcpauth --skip command_auth --skip claude_code
         if ($LASTEXITCODE -ne 0) { throw "full goose tests failed" }

@@ -5,6 +5,26 @@ const PATTERNS: Array<{
   format: (subject: string) => string;
 }> = [
   {
+    pattern: /^the link does not point to a Ztheme theme$/,
+    format: () => "链接没有指向 Ztheme 主题",
+  },
+  {
+    pattern: /^could not read the theme from the link$/,
+    format: () => "无法从链接读取主题",
+  },
+  {
+    pattern: /^the theme link did not return JSON$/,
+    format: () => "主题链接没有返回 JSON",
+  },
+  {
+    pattern: /^the theme is too large$/,
+    format: () => "主题数据过大",
+  },
+  {
+    pattern: /^theme contains no supported variables$/,
+    format: () => "没有可用的主题变量",
+  },
+  {
     pattern: /^(.*) is not a supported theme variable$/,
     format: (subject) => `${subject} 不是支持的主题变量`,
   },

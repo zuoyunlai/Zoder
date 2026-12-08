@@ -1,0 +1,169 @@
+diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
+index 1f1abe1..da7d8aa 100644
+--- a/crates/goose/src/agents/services.rs
++++ b/crates/goose/src/agents/services.rs
+@@ -948,6 +948,7 @@ impl StateMachineServices {
+             self_ref: std::sync::OnceLock::new(),
+         });
+         let _ = services.self_ref.set(Arc::downgrade(&services));
++        crate::hooks::install_global(services.hook_manager.clone());
+         services
+             .runtime
+             .runs
+diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
+index 34d6411..e1b0a27 100644
+--- a/crates/goose/src/agents/state_machine/tool_hooks.rs
++++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
+@@ -778,6 +778,26 @@ async fn emit_extended_post_hooks(
+     snapshot: &TrustSnapshot,
+     executor: Option<&dyn HookMcpExecutor>,
+ ) {
++    if tool_name == "todo__todo_write" {
++        let content = tool_input
++            .and_then(|input| input.get("content"))
++            .and_then(serde_json::Value::as_str)
++            .unwrap_or("")
++            .trim();
++        let (event, message) = if content.is_empty() {
++            (HookEvent::TaskCompleted, "todo cleared".to_string())
++        } else {
++            (HookEvent::TaskCreated, content.to_string())
++        };
++        let manager = hook_manager.for_session_with_snapshot(working_dir, session_id, snapshot);
++        if manager.has_hooks(event) {
++            let context = HookContext::new(event, session_id)
++                .with_working_dir(working_dir.to_string_lossy().into_owned())
++                .with_message(message);
++            manager.emit_with_executor(event, context, executor).await;
++        }
++        return;
++    }
+     let (events, matcher): (Vec<HookEvent>, Option<String>) = match categorize_tool(tool_name) {
+         ToolCategory::Shell => (
+             vec![HookEvent::AfterShellExecution],
+diff --git a/crates/goose/src/config/base.rs b/crates/goose/src/config/base.rs
+index 37fc7a2..9c792e6 100644
+--- a/crates/goose/src/config/base.rs
++++ b/crates/goose/src/config/base.rs
+@@ -736,6 +736,7 @@ impl Config {
+             let _ = std::fs::remove_file(&temp_path);
+         }
+         self.generation.fetch_add(1, Ordering::Relaxed);
++        crate::hooks::notify_config_change(&target_path);
+ 
+         Ok(())
+     }
+diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
+index 9b5626f..0b8b6eb 100644
+--- a/crates/goose/src/hooks/mod.rs
++++ b/crates/goose/src/hooks/mod.rs
+@@ -27,7 +27,7 @@ use std::collections::HashMap;
+ use std::hash::{Hash, Hasher};
+ use std::path::{Component, Path, PathBuf};
+ use std::process::Stdio;
+-use std::sync::Arc;
++use std::sync::{Arc, OnceLock};
+ use std::time::Duration;
+ 
+ use anyhow::{Context, Result};
+@@ -3604,6 +3604,68 @@ fn expand_plugin_root(command: &str, plugin_root: &Path) -> String {
+         .replace("$CLAUDE_PLUGIN_ROOT", &dir)
+ }
+ 
++static GLOBAL_HOOKS: OnceLock<HookManager> = OnceLock::new();
++
++/// Installs the process-wide hook manager used by lifecycle events that are
++/// not tied to an agent turn (`Setup`, `ConfigChange`, `CwdChanged`).
++pub fn install_global(manager: HookManager) {
++    if GLOBAL_HOOKS.set(manager).is_err() {
++        return;
++    }
++    spawn_global(
++        HookEvent::Setup,
++        "",
++        std::env::current_dir().ok(),
++        None,
++    );
++}
++
++fn spawn_global(
++    event: HookEvent,
++    session_id: &str,
++    working_dir: Option<PathBuf>,
++    message: Option<String>,
++) {
++    let Some(manager) = GLOBAL_HOOKS.get().cloned() else {
++        return;
++    };
++    if !manager.has_hooks(event) {
++        return;
++    }
++    let Ok(handle) = tokio::runtime::Handle::try_current() else {
++        return;
++    };
++    let session_id = session_id.to_string();
++    handle.spawn(async move {
++        let mut context = HookContext::new(event, &session_id);
++        if let Some(dir) = working_dir {
++            context = context.with_working_dir(dir.to_string_lossy().into_owned());
++        }
++        if let Some(message) = message {
++            context = context.with_message(message);
++        }
++        manager.emit_with_executor(event, context, None).await;
++    });
++}
++
++pub fn notify_config_change(path: &Path) {
++    spawn_global(
++        HookEvent::ConfigChange,
++        "",
++        path.parent().map(Path::to_path_buf),
++        Some(path.to_string_lossy().into_owned()),
++    );
++}
++
++pub fn notify_cwd_changed(session_id: &str, previous: &Path, next: &Path) {
++    spawn_global(
++        HookEvent::CwdChanged,
++        session_id,
++        Some(next.to_path_buf()),
++        Some(format!("{} -> {}", previous.display(), next.display())),
++    );
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/goose/src/session/session_manager.rs b/crates/goose/src/session/session_manager.rs
+index 558eaf5..afc1f35 100644
+--- a/crates/goose/src/session/session_manager.rs
++++ b/crates/goose/src/session/session_manager.rs
+@@ -2083,6 +2083,15 @@ impl SessionStorage {
+ 
+     #[allow(clippy::too_many_lines)]
+     async fn apply_update(&self, builder: SessionUpdateBuilder<'_>) -> Result<()> {
++        let working_dir_before = if builder.working_dir.is_some() {
++            self.get_session(&builder.session_id, false)
++                .await
++                .ok()
++                .map(|session| session.working_dir)
++        } else {
++            None
++        };
++        let working_dir_after = builder.working_dir.clone();
+         let mut updates = Vec::new();
+         let mut query = String::from("UPDATE sessions SET ");
+ 
+@@ -2246,6 +2255,11 @@ impl SessionStorage {
+         }
+ 
+         tx.commit().await?;
++        if let Some(previous) = working_dir_before {
++            if let Some(next) = working_dir_after.as_deref() {
++                crate::hooks::notify_cwd_changed(&builder.session_id, &previous, next);
++            }
++        }
+         Ok(())
+     }
+ 

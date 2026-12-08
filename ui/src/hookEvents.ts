@@ -1,6 +1,7 @@
 export interface HookEventInfo {
   name: string;
   firedByZoder: boolean;
+  applicable?: boolean;
 }
 
 // Claude Code's documented hook events. firedByZoder reflects the events the
@@ -10,34 +11,34 @@ export const HOOK_EVENTS: HookEventInfo[] = [
   { name: "PreToolUseResult", firedByZoder: true },
   { name: "PostToolUse", firedByZoder: true },
   { name: "PostToolUseFailure", firedByZoder: true },
-  { name: "PostToolBatch", firedByZoder: false },
+  { name: "PostToolBatch", firedByZoder: true },
   { name: "UserPromptSubmit", firedByZoder: true },
-  { name: "UserPromptExpansion", firedByZoder: false },
+  { name: "UserPromptExpansion", firedByZoder: true },
   { name: "Notification", firedByZoder: true },
-  { name: "MessageDisplay", firedByZoder: false },
+  { name: "MessageDisplay", firedByZoder: true },
   { name: "Stop", firedByZoder: true },
-  { name: "StopFailure", firedByZoder: false },
+  { name: "StopFailure", firedByZoder: true },
   { name: "SubagentStart", firedByZoder: true },
   { name: "SubagentStop", firedByZoder: true },
   { name: "PreCompact", firedByZoder: true },
-  { name: "PostCompact", firedByZoder: false },
+  { name: "PostCompact", firedByZoder: true },
   { name: "SessionStart", firedByZoder: true },
   { name: "SessionEnd", firedByZoder: true },
-  { name: "Setup", firedByZoder: false },
-  { name: "PermissionRequest", firedByZoder: false },
-  { name: "PermissionDenied", firedByZoder: false },
-  { name: "TeammateIdle", firedByZoder: false },
-  { name: "TaskCreated", firedByZoder: false },
-  { name: "TaskCompleted", firedByZoder: false },
-  { name: "ConfigChange", firedByZoder: false },
-  { name: "CwdChanged", firedByZoder: false },
-  { name: "DirectoryAdded", firedByZoder: false },
-  { name: "FileChanged", firedByZoder: false },
-  { name: "WorktreeCreate", firedByZoder: false },
-  { name: "WorktreeRemove", firedByZoder: false },
-  { name: "Elicitation", firedByZoder: false },
-  { name: "ElicitationResult", firedByZoder: false },
-  { name: "InstructionsLoaded", firedByZoder: false },
+  { name: "Setup", firedByZoder: true },
+  { name: "PermissionRequest", firedByZoder: true },
+  { name: "PermissionDenied", firedByZoder: true },
+  { name: "TeammateIdle", firedByZoder: false, applicable: false },
+  { name: "TaskCreated", firedByZoder: true },
+  { name: "TaskCompleted", firedByZoder: true },
+  { name: "ConfigChange", firedByZoder: true },
+  { name: "CwdChanged", firedByZoder: true },
+  { name: "DirectoryAdded", firedByZoder: false, applicable: false },
+  { name: "FileChanged", firedByZoder: true },
+  { name: "WorktreeCreate", firedByZoder: false, applicable: false },
+  { name: "WorktreeRemove", firedByZoder: false, applicable: false },
+  { name: "Elicitation", firedByZoder: true },
+  { name: "ElicitationResult", firedByZoder: true },
+  { name: "InstructionsLoaded", firedByZoder: true },
   // goose-specific events that predate the Claude Code taxonomy.
   { name: "BeforeReadFile", firedByZoder: true },
   { name: "AfterFileEdit", firedByZoder: true },
@@ -53,6 +54,10 @@ export function hookEventKnown(name: string): boolean {
 
 export function hookEventFired(name: string): boolean {
   return BY_NAME.get(name)?.firedByZoder ?? false;
+}
+
+export function hookEventApplicable(name: string): boolean {
+  return BY_NAME.get(name)?.applicable ?? true;
 }
 
 export function hookEventCounts(): { total: number; fired: number } {

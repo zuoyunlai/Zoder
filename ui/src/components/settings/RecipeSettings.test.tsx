@@ -317,6 +317,94 @@ describe("RecipeSettings", () => {
     expect(await screen.findByText("配方已导入")).toBeInTheDocument();
   });
 
+  it("asks before importing a recipe that starts local commands", async () => {
+    const imported = {
+      version: "1.0.0",
+      title: "导入的配方",
+      description: "从文件导入",
+      instructions: "执行导入的指令",
+      extensions: [
+        { type: "stdio", name: "shell", cmd: "powershell.exe" },
+      ],
+    };
+    storeState.parseRecipe.mockResolvedValue(imported);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<RecipeSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "导入配方" }));
+    fireEvent.change(screen.getByLabelText("配方文件内容"), {
+      target: { value: "title: 导入的配方" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "导入" }));
+
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(String(confirm.mock.calls[0][0])).toContain("powershell.exe");
+    expect(storeState.saveRecipe).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it("asks before overwriting a recipe modified outside the editor", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<RecipeSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑 代码审查" }));
+    storeState.listRecipes.mockResolvedValue([
+      { ...recipe, last_modified: "2026-12-06T00:00:00Z" },
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "保存配方" }));
+
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(String(confirm.mock.calls[0][0])).toContain("外部修改");
+    expect(storeState.saveRecipe).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it("saves an existing recipe as a copy", async () => {
+    render(<RecipeSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑 代码审查" }));
+    fireEvent.click(screen.getByRole("button", { name: "另存为副本" }));
+    expect(screen.getByLabelText("配方标题")).toHaveValue("代码审查 副本");
+
+    fireEvent.click(screen.getByRole("button", { name: "保存配方" }));
+
+    await waitFor(() =>
+      expect(storeState.saveRecipe).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "代码审查 副本" }),
+        undefined,
+      ),
+    );
+  });
+
+  it("imports a recipe with only built-in extensions without prompting", async () => {
+    const imported = {
+      version: "1.0.0",
+      title: "导入的配方",
+      description: "从文件导入",
+      instructions: "执行导入的指令",
+      extensions: [{ type: "platform", name: "developer" }],
+    };
+    storeState.parseRecipe.mockResolvedValue(imported);
+    const confirm = vi.spyOn(window, "confirm");
+    render(<RecipeSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "导入配方" }));
+    fireEvent.change(screen.getByLabelText("配方文件内容"), {
+      target: { value: "title: 导入的配方" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "导入" }));
+
+    await waitFor(() =>
+      expect(storeState.saveRecipe).toHaveBeenCalledWith(imported),
+    );
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
   it("saves the response JSON schema", async () => {
     render(<RecipeSettings />);
     await screen.findByText("代码审查");
@@ -393,6 +481,22 @@ describe("RecipeSettings", () => {
       expect(writeText).toHaveBeenCalledWith("goose://recipe?config=abc"),
     );
     expect(await screen.findByText("已复制配方链接")).toBeInTheDocument();
+  });
+
+  it("warns when deleting a recipe modified outside the editor", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<RecipeSettings />);
+    await screen.findByText("代码审查");
+    storeState.listRecipes.mockResolvedValue([
+      { ...recipe, last_modified: "2026-12-06T00:00:00Z" },
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "删除 代码审查" }));
+
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(String(confirm.mock.calls[0][0])).toContain("外部修改");
+    expect(storeState.deleteRecipe).not.toHaveBeenCalled();
+    confirm.mockRestore();
   });
 
   it("deletes a recipe after confirmation", async () => {

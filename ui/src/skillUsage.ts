@@ -9,11 +9,14 @@ export function skillNameFromTitle(title: string): string | null {
   return name ? name : null;
 }
 
-export function skillUsage(
-  items: TranscriptItem[] | null | undefined,
-): Map<string, number> {
-  const counts = new Map<string, number>();
-  if (!items) return counts;
+export interface SkillHit {
+  id: string;
+  name: string;
+}
+
+export function skillHits(items: TranscriptItem[] | null | undefined): SkillHit[] {
+  const hits: SkillHit[] = [];
+  if (!items) return hits;
   for (const item of items) {
     if (item.kind !== "tool") continue;
     const tool = (item.toolName ?? "").toLowerCase();
@@ -23,7 +26,17 @@ export function skillUsage(
     if (!isSkillTool) continue;
     const name = skillNameFromTitle(title);
     if (!name) continue;
-    counts.set(name, (counts.get(name) ?? 0) + 1);
+    hits.push({ id: item.id || item.toolCallId, name });
+  }
+  return hits;
+}
+
+export function skillUsage(
+  items: TranscriptItem[] | null | undefined,
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const hit of skillHits(items)) {
+    counts.set(hit.name, (counts.get(hit.name) ?? 0) + 1);
   }
   return counts;
 }

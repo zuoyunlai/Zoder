@@ -7,7 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 
-const { storeState, lockMocks } = vi.hoisted(() => ({
+const { storeState, lockMocks, invokeMock } = vi.hoisted(() => ({
   storeState: {
     listSkills: vi.fn(),
     createSkill: vi.fn(),
@@ -20,7 +20,16 @@ const { storeState, lockMocks } = vi.hoisted(() => ({
   lockMocks: {
     load: vi.fn(),
     save: vi.fn(),
+    record: vi.fn(),
+    recordMany: vi.fn(),
+    remove: vi.fn(),
   },
+  invokeMock: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+  isTauri: () => true,
 }));
 
 vi.mock("../../state/store", () => ({
@@ -35,10 +44,17 @@ vi.mock("../../skillsLock", async (importOriginal) => {
     ...actual,
     loadSkillsLock: lockMocks.load,
     saveSkillsLock: lockMocks.save,
+    recordSkillLock: lockMocks.record,
+    recordSkillLocks: lockMocks.recordMany,
+    removeSkillLock: lockMocks.remove,
   };
 });
 
 import { SkillSettings } from "./SkillSettings";
+import {
+  configurePlatformCapabilities,
+  resetPlatformCapabilities,
+} from "../../platform/policy";
 
 const reviewSkill = {
   type: "skill",
@@ -71,9 +87,15 @@ describe("SkillSettings", () => {
       storeState.importSkill,
       lockMocks.load,
       lockMocks.save,
+      lockMocks.record,
+      lockMocks.recordMany,
+      lockMocks.remove,
+      invokeMock,
     ]) {
       fn.mockReset();
     }
+    configurePlatformCapabilities({ desktop: true });
+    localStorage.clear();
     storeState.listSkills.mockResolvedValue([reviewSkill, projectSkill]);
     storeState.createSkill.mockResolvedValue(undefined);
     storeState.updateSkill.mockResolvedValue(undefined);
@@ -82,12 +104,21 @@ describe("SkillSettings", () => {
       json: "{}",
       filename: "review.json",
     });
-    storeState.importSkill.mockResolvedValue(2);
+    storeState.importSkill.mockResolvedValue([
+      { ...projectSkill, name: "导入一" },
+      { ...projectSkill, name: "导入二" },
+    ]);
     lockMocks.load.mockResolvedValue(null);
     lockMocks.save.mockResolvedValue(undefined);
+    lockMocks.record.mockResolvedValue(undefined);
+    lockMocks.recordMany.mockResolvedValue(undefined);
+    lockMocks.remove.mockResolvedValue(undefined);
   });
 
-  afterEach(cleanup);
+  afterEach(() => {
+    resetPlatformCapabilities();
+    cleanup();
+  });
 
   it("lists skills with scope and read-only state", async () => {
     render(<SkillSettings />);
@@ -273,6 +304,58 @@ describe("SkillSettings", () => {
     expect(await screen.findByText("已导入 2 个技能")).toBeInTheDocument();
   });
 
+  it("caches a downloaded skill collection", async () => {
+    invokeMock.mockResolvedValue("{}");
+    render(<SkillSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "导入技能" }));
+    fireEvent.change(screen.getByLabelText("技能合集地址"), {
+      target: { value: "https://example.com/skills.json" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "从 URL 导入" }));
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("fetch_skill_collection", {
+        url: "https://example.com/skills.json",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("技能 JSON")).toHaveValue("{}"),
+    );
+    expect(
+      localStorage.getItem(
+        "zoder.skillCollection.https://example.com/skills.json",
+      ),
+    ).toContain("{}");
+  });
+
+  it("falls back to the cached collection when the download fails", async () => {
+    invokeMock.mockRejectedValue(new Error("offline"));
+    localStorage.setItem(
+      "zoder.skillCollection.https://example.com/skills.json",
+      JSON.stringify({
+        text: "cached skills",
+        savedAt: "2026-12-08T00:00:00Z",
+      }),
+    );
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<SkillSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "导入技能" }));
+    fireEvent.change(screen.getByLabelText("技能合集地址"), {
+      target: { value: "https://example.com/skills.json" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "从 URL 导入" }));
+
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByLabelText("技能 JSON")).toHaveValue("cached skills"),
+    );
+    confirm.mockRestore();
+  });
+
   it("deletes a writable skill after confirmation", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<SkillSettings />);
@@ -285,5 +368,161 @@ describe("SkillSettings", () => {
       expect(storeState.deleteSkill).toHaveBeenCalledWith(reviewSkill),
     );
     confirm.mockRestore();
+  });
+
+  it("asks before overwriting a skill changed outside the lock", async () => {
+    const writable = {
+      ...projectSkill,
+      name: "本地约定",
+      path: "G:\\work\\.agents\\skills\\local",
+      writable: true,
+    };
+    storeState.listSkills.mockResolvedValue([reviewSkill, writable]);
+    lockMocks.load.mockResolvedValue({
+      version: 1,
+      skills: { 本地约定: { hash: "outdated" } },
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+
+    render(<SkillSettings />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑 本地约定" }),
+    );
+    fireEvent.change(screen.getByLabelText("技能内容"), {
+      target: { value: "新内容" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存技能" }));
+
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(String(confirm.mock.calls[0][0])).toContain("外部修改");
+    expect(storeState.updateSkill).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it("records a lock after editing a project skill", async () => {
+    const writable = {
+      ...projectSkill,
+      name: "本地约定",
+      path: "G:\\work\\.agents\\skills\\local",
+      writable: true,
+    };
+    storeState.listSkills.mockResolvedValue([reviewSkill, writable]);
+    lockMocks.load.mockResolvedValue({
+      version: 1,
+      skills: { 本地约定: { hash: "outdated" } },
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    render(<SkillSettings />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑 本地约定" }),
+    );
+    fireEvent.change(screen.getByLabelText("技能内容"), {
+      target: { value: "新内容" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存技能" }));
+
+    await waitFor(() =>
+      expect(lockMocks.record).toHaveBeenCalledWith(
+        "G:\\work",
+        expect.objectContaining({ name: "本地约定" }),
+      ),
+    );
+    confirm.mockRestore();
+  });
+
+  it("warns and removes the lock when deleting a changed skill", async () => {
+    const writable = {
+      ...projectSkill,
+      name: "本地约定",
+      path: "G:\\work\\.agents\\skills\\local",
+      writable: true,
+    };
+    storeState.listSkills.mockResolvedValue([reviewSkill, writable]);
+    lockMocks.load.mockResolvedValue({
+      version: 1,
+      skills: { 本地约定: { hash: "outdated" } },
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    render(<SkillSettings />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "删除 本地约定" }),
+    );
+
+    await waitFor(() =>
+      expect(storeState.deleteSkill).toHaveBeenCalledWith(writable),
+    );
+    expect(String(confirm.mock.calls[0][0])).toContain("外部修改");
+    expect(lockMocks.remove).toHaveBeenCalledWith("G:\\work", "本地约定");
+    confirm.mockRestore();
+  });
+
+  it("keeps the saved skill when the lock update fails", async () => {
+    const writable = {
+      ...projectSkill,
+      name: "本地约定",
+      path: "G:\\work\\.agents\\skills\\local",
+      writable: true,
+    };
+    storeState.listSkills.mockResolvedValue([reviewSkill, writable]);
+    lockMocks.record.mockRejectedValue(new Error("disk full"));
+
+    render(<SkillSettings />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑 本地约定" }),
+    );
+    fireEvent.change(screen.getByLabelText("技能内容"), {
+      target: { value: "新内容" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存技能" }));
+
+    await waitFor(() =>
+      expect(storeState.updateSkill).toHaveBeenCalledWith(
+        writable,
+        expect.objectContaining({ name: "本地约定" }),
+      ),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "技能锁更新失败",
+    );
+    expect(screen.getByText("技能已保存")).toBeInTheDocument();
+  });
+
+  it("records imported project skill locks", async () => {
+    render(<SkillSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "导入技能" }));
+    fireEvent.change(screen.getByLabelText("技能 JSON"), {
+      target: { value: '{"name":"reviewer"}' },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "导入" }));
+
+    await waitFor(() =>
+      expect(lockMocks.recordMany).toHaveBeenCalledWith(
+        "G:\\work",
+        expect.any(Array),
+        "import",
+      ),
+    );
+  });
+
+  it("rejects imported skills outside the workspace", async () => {
+    storeState.importSkill.mockResolvedValue([
+      { ...projectSkill, path: "C:\\outside\\skill" },
+    ]);
+
+    render(<SkillSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "导入技能" }));
+    fireEvent.change(screen.getByLabelText("技能 JSON"), {
+      target: { value: '{"name":"reviewer"}' },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "导入" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("工作区外");
+    expect(lockMocks.recordMany).not.toHaveBeenCalled();
   });
 });

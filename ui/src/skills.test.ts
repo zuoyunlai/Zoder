@@ -175,9 +175,11 @@ describe("skillFieldSupport", () => {
     expect(skillFieldSupport("argument-hint")).toBe("enforced");
     expect(skillFieldSupport("disable-model-invocation")).toBe("enforced");
     expect(skillFieldSupport("paths")).toBe("enforced");
-    expect(skillFieldSupport("allowed-tools")).toBe("stored");
-    expect(skillFieldSupport("model")).toBe("stored");
-    expect(skillFieldSupport("context")).toBe("stored");
+    expect(skillFieldSupport("allowed-tools")).toBe("enforced");
+    expect(skillFieldSupport("disallowed-tools")).toBe("enforced");
+    expect(skillFieldSupport("model")).toBe("enforced");
+    expect(skillFieldSupport("effort")).toBe("enforced");
+    expect(skillFieldSupport("context")).toBe("enforced");
     expect(skillFieldSupport("unknown")).toBe("ignored");
   });
 });

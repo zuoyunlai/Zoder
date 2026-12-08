@@ -177,6 +177,10 @@ export function renderDoc(settings) {
   ].join("\n");
 }
 
+export function docMatches(current, expected) {
+  return current.replace(/\r\n/g, "\n") === expected;
+}
+
 function main() {
   const failures = [];
   const fail = (message) => failures.push(message);
@@ -234,7 +238,7 @@ function main() {
     } catch {
       fail("docs/engine-settings.md is missing; run this script with --write");
     }
-    if (current && current !== expectedDoc) {
+    if (current && !docMatches(current, expectedDoc)) {
       fail("docs/engine-settings.md is stale; run this script with --write");
     }
   }

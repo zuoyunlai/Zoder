@@ -1,12 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SkillEntry } from "./skills";
 import {
   buildSkillsLock,
   compareSkillsLock,
   parseSkillsLock,
+  recordSkillLock,
+  recordSkillLocks,
+  removeSkillLock,
   skillHash,
   skillNameConflict,
+  SKILLS_LOCK_PATH,
 } from "./skillsLock";
+
+const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
 function skill(
   name: string,
@@ -25,6 +32,10 @@ function skill(
 }
 
 describe("skill locks", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
   it("hashes skill content deterministically", async () => {
     const first = await skillHash(skill("review", "check the diff"));
     const second = await skillHash(skill("review", "check the diff"));
@@ -43,6 +54,27 @@ describe("skill locks", () => {
 
     expect(Object.keys(lock.skills)).toEqual(["conventions"]);
     expect(lock.version).toBe(1);
+  });
+
+  it("preserves source and version when rebuilding a lock", async () => {
+    const lock = await buildSkillsLock(
+      [skill("conventions", "project")],
+      {
+        version: 1,
+        skills: {
+          conventions: {
+            hash: "old",
+            version: "1.0.0",
+            source: "git+https://example/skills",
+          },
+        },
+      },
+    );
+
+    expect(lock.skills.conventions).toMatchObject({
+      version: "1.0.0",
+      source: "git+https://example/skills",
+    });
   });
 
   it("records optional frontmatter version and source", async () => {
@@ -112,5 +144,100 @@ describe("skill locks", () => {
     expect(
       skillNameConflict(entries, "other", false),
     ).toBeUndefined();
+  });
+
+  it("records project skills into a new lock", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("missing"));
+
+    await recordSkillLocks(
+      "G:/work",
+      [skill("conventions", "project"), skill("review", "global", true)],
+      "import",
+    );
+
+    const write = invokeMock.mock.calls.find(
+      ([command]) => command === "write_workspace_file",
+    );
+    expect(write?.[1]).toMatchObject({
+      workspace: "G:/work",
+      relative: SKILLS_LOCK_PATH,
+    });
+    const lock = JSON.parse(write?.[1].content as string);
+    expect(Object.keys(lock.skills)).toEqual(["conventions"]);
+    expect(lock.skills.conventions.source).toBe("import");
+  });
+
+  it("records a single skill without dropping existing entries", async () => {
+    invokeMock.mockResolvedValueOnce(
+      JSON.stringify({
+        version: 1,
+        skills: { existing: { hash: "abc" } },
+      }),
+    );
+
+    await recordSkillLock("G:/work", skill("conventions", "project"), "edit");
+
+    const write = invokeMock.mock.calls.find(
+      ([command]) => command === "write_workspace_file",
+    );
+    const lock = JSON.parse(write?.[1].content as string);
+    expect(Object.keys(lock.skills).sort()).toEqual(["conventions", "existing"]);
+    expect(lock.skills.existing.hash).toBe("abc");
+  });
+
+  it("preserves source and version when re-recording a skill", async () => {
+    invokeMock.mockResolvedValueOnce(
+      JSON.stringify({
+        version: 1,
+        skills: {
+          conventions: {
+            hash: "old",
+            version: "1.0.0",
+            source: "git+https://example/skills",
+          },
+        },
+      }),
+    );
+
+    await recordSkillLock("G:/work", skill("conventions", "updated"));
+
+    const write = invokeMock.mock.calls.find(
+      ([command]) => command === "write_workspace_file",
+    );
+    const lock = JSON.parse(write?.[1].content as string);
+    expect(lock.skills.conventions).toMatchObject({
+      version: "1.0.0",
+      source: "git+https://example/skills",
+    });
+    expect(lock.skills.conventions.hash).not.toBe("old");
+  });
+
+  it("removes a skill from the lock", async () => {
+    invokeMock.mockResolvedValueOnce(
+      JSON.stringify({
+        version: 1,
+        skills: { remove: { hash: "abc" }, keep: { hash: "def" } },
+      }),
+    );
+
+    await removeSkillLock("G:/work", "remove");
+
+    const write = invokeMock.mock.calls.find(
+      ([command]) => command === "write_workspace_file",
+    );
+    const lock = JSON.parse(write?.[1].content as string);
+    expect(lock.skills).toEqual({ keep: { hash: "def" } });
+  });
+
+  it("does nothing when removing from a missing lock", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("missing"));
+
+    await removeSkillLock("G:/work", "missing");
+
+    expect(
+      invokeMock.mock.calls.some(
+        ([command]) => command === "write_workspace_file",
+      ),
+    ).toBe(false);
   });
 });

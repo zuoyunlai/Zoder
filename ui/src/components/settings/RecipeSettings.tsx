@@ -41,6 +41,7 @@ export interface RecipeSettingsProps {
 interface Draft {
   id: string | null;
   original: RecipeDefinition | null;
+  lastModified: string | null;
   title: string;
   description: string;
   instructions: string;
@@ -116,6 +117,7 @@ function emptyDraft(): Draft {
   return {
     id: null,
     original: null,
+    lastModified: null,
     title: "",
     description: "",
     instructions: "",
@@ -151,6 +153,7 @@ function draftFrom(entry: RecipeEntry): Draft {
   return {
     id: entry.id,
     original: entry.recipe,
+    lastModified: entry.last_modified,
     title: entry.recipe.title,
     description: entry.recipe.description,
     instructions: entry.recipe.instructions ?? "",
@@ -438,6 +441,32 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
     setError(null);
     setMessage(null);
     try {
+      if (draft.id) {
+        let current: RecipeEntry | undefined;
+        try {
+          current = (await listRecipes()).find(
+            (entry) => entry.id === draft.id,
+          );
+        } catch (checkError) {
+          setError(
+            t("无法确认配方是否被外部修改：{error}", {
+              error: errorMessage(checkError),
+            }),
+          );
+          return;
+        }
+        if (current && current.last_modified !== draft.lastModified) {
+          if (
+            !window.confirm(
+              t(
+                "配方文件已被外部修改。继续保存会覆盖这些改动；取消后可点「另存为副本」保留当前内容。",
+              ),
+            )
+          ) {
+            return;
+          }
+        }
+      }
       await saveRecipe(recipe, draft.id ?? undefined);
       setDraft(null);
       setMessage(t("配方已保存"));
@@ -637,6 +666,39 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       const recipe = deeplink
         ? await decodeRecipe(deeplink)
         : await parseRecipe(content);
+      const extensions = (recipe.extensions ?? []).filter(
+        (extension) =>
+          extension.type !== "builtin" && extension.type !== "platform",
+      );
+      if (extensions.length > 0) {
+        const commands = extensions
+          .filter(
+            (extension) =>
+              extension.type === "stdio" &&
+              typeof extension.cmd === "string" &&
+              extension.cmd.trim().length > 0,
+          )
+          .map((extension) => extension.cmd as string);
+        const detail = commands.length
+          ? t("运行时会启动本地命令：{commands}", {
+              commands: commands.join("；"),
+            })
+          : t("运行时会启用：{names}", {
+              names: extensions
+                .map((extension) => extension.name || extension.type)
+                .join("、"),
+            });
+        if (
+          !window.confirm(
+            t("该配方包含 {count} 个扩展。{detail} 仍要导入吗？", {
+              count: extensions.length,
+              detail,
+            }),
+          )
+        ) {
+          return;
+        }
+      }
       await saveRecipe(recipe);
       setImportDraft(null);
       setMessage(t("配方已导入"));
@@ -679,8 +741,28 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
   }
 
   async function remove(entry: RecipeEntry) {
-    if (!window.confirm(t("删除配方“{name}”？", { name: entry.recipe.title })))
+    let changed = false;
+    try {
+      const current = (await listRecipes()).find(
+        (candidate) => candidate.id === entry.id,
+      );
+      changed = Boolean(
+        current && current.last_modified !== entry.last_modified,
+      );
+    } catch (checkError) {
+      setError(
+        t("无法确认配方是否被外部修改：{error}", {
+          error: errorMessage(checkError),
+        }),
+      );
       return;
+    }
+    const question = changed
+      ? t("配方“{name}”已被外部修改。删除会一并丢失这些改动，仍要删除吗？", {
+          name: entry.recipe.title,
+        })
+      : t("删除配方“{name}”？", { name: entry.recipe.title });
+    if (!window.confirm(question)) return;
     setError(null);
     try {
       await deleteRecipe(entry.id);
@@ -1508,6 +1590,22 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
         ) : null}
 
         <div className="flex justify-end gap-2">
+          {draft.id ? (
+            <button
+              type="button"
+              onClick={() =>
+                setDraft({
+                  ...draft,
+                  id: null,
+                  lastModified: null,
+                  title: `${draft.title.trim()} ${t("副本")}`,
+                })
+              }
+              className="rounded-md border border-border px-4 py-1.5 text-sm"
+            >
+              {t("另存为副本")}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => {

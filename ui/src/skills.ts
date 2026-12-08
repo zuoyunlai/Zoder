@@ -128,12 +128,12 @@ const FIELD_SUPPORT: Record<string, SkillFieldSupport> = {
   "argument-hint": "enforced",
   "user-invocable": "enforced",
   "disable-model-invocation": "enforced",
-  "allowed-tools": "stored",
-  "disallowed-tools": "stored",
+  "allowed-tools": "enforced",
+  "disallowed-tools": "enforced",
   paths: "enforced",
-  model: "stored",
-  effort: "stored",
-  context: "stored",
+  model: "enforced",
+  effort: "enforced",
+  context: "enforced",
   agent: "stored",
 };
 

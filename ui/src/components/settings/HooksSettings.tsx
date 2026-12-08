@@ -4,6 +4,7 @@ import { getPlatformCapabilities } from "../../platform/policy";
 import { logError } from "../../log";
 import { useAppStore } from "../../state/store";
 import {
+  hookEventApplicable,
   hookEventCounts,
   hookEventFired,
   hookEventKnown,
@@ -73,7 +74,7 @@ export function HooksSettings() {
       </p>
       <p className="text-[11px] text-muted-foreground">
         Claude Code 定义了 {hookEventCounts().total} 个事件，Zoder 当前触发{" "}
-        {hookEventCounts().fired} 个；标记“未触发”的事件写在配置里会被忽略。
+        {hookEventCounts().fired} 个；标记“未触发”的事件写在配置里会被忽略，标记“不适用”的事件在当前架构没有对应生命周期。
       </p>
 
       {error ? (
@@ -108,12 +109,21 @@ export function HooksSettings() {
                     未知事件
                   </span>
                 ) : !hookEventFired(hook.event) ? (
-                  <span
-                    className="rounded border border-amber-500/40 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400"
-                    title="该事件由 Claude Code 定义，但 Zoder 的后端不会触发"
-                  >
-                    未触发
-                  </span>
+                  hookEventApplicable(hook.event) ? (
+                    <span
+                      className="rounded border border-amber-500/40 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400"
+                      title="该事件由 Claude Code 定义，但 Zoder 的后端不会触发"
+                    >
+                      未触发
+                    </span>
+                  ) : (
+                    <span
+                      className="rounded border border-border px-1.5 py-0.5 text-xs text-muted-foreground"
+                      title="当前架构没有对应生命周期"
+                    >
+                      不适用
+                    </span>
+                  )
                 ) : null}
                 <span className="rounded border border-border px-1.5 py-0.5 text-xs">
                   {hook.kind}

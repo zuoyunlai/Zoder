@@ -2,7 +2,10 @@ import { useId, useState } from "react";
 import { Monitor, Moon, Palette, Sun } from "lucide-react";
 import { useT, useLanguage } from "../../i18n";
 import { applyTheme, clearTheme } from "../../theme/apply";
+import type { ThemeImportResult } from "../../theme/import";
+import { normalizeTheme } from "../../theme/import";
 import { localizeThemeIssue } from "../../theme/issues";
+import { fetchThemeFromUrl, isThemeUrl } from "../../theme/link";
 import {
   applyThemeMode,
   loadThemeMode,
@@ -12,7 +15,7 @@ import {
 } from "../../theme/mode";
 import { loadTheme, removeTheme, saveTheme } from "../../theme/storage";
 import { serializeTheme, themeFileName } from "../../theme/share";
-import { ThemeValidationError, validateTheme } from "../../theme/validate";
+import { ThemeValidationError } from "../../theme/validate";
 
 const MODES = [
   { id: "light", label: "浅色", icon: Sun },
@@ -26,6 +29,8 @@ export function ThemeSettings() {
   const textareaId = useId();
   const [json, setJson] = useState("");
   const [issues, setIssues] = useState<string[]>([]);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [mode, setMode] = useState<ThemeMode>(() => loadThemeMode());
   const [hasCustom, setHasCustom] = useState(() => loadTheme() !== null);
@@ -83,14 +88,26 @@ export function ThemeSettings() {
     }
   }
 
-  function apply() {
+  async function apply() {
+    const text = json.trim();
+    const fromLink = isThemeUrl(text);
+    setBusy(true);
+    setIssues([]);
+    setWarnings([]);
+    if (fromLink) setMessage(t("正在读取主题链接…"));
     try {
-      const theme = validateTheme(JSON.parse(json));
-      applyTheme(theme, resolveThemeMode(mode));
-      saveTheme(theme);
+      const result: ThemeImportResult = fromLink
+        ? await fetchThemeFromUrl(text)
+        : normalizeTheme(JSON.parse(text));
+      applyTheme(result.theme, resolveThemeMode(mode));
+      saveTheme(result.theme);
       setHasCustom(true);
-      setIssues([]);
-      setMessage(t("已应用：{name}", { name: theme.name ?? t("未命名主题") }));
+      setWarnings(result.ignored);
+      setMessage(
+        t("已应用：{name}", {
+          name: result.theme.name ?? t("未命名主题"),
+        }),
+      );
     } catch (error) {
       setMessage(null);
       if (error instanceof ThemeValidationError) {
@@ -98,6 +115,8 @@ export function ThemeSettings() {
       } else {
         setIssues([t("JSON 解析失败，请检查格式")]);
       }
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -137,7 +156,9 @@ export function ThemeSettings() {
           {t("Ztheme 主题")}
         </h3>
         <p className="mt-1 text-xs text-muted-foreground">
-          {t("粘贴主题 registry JSON，或选择本地文件。应用后会立即生效并保存。")}
+          {t(
+            "粘贴 Ztheme 的 Registry JSON、变量 JSON 或主题链接，也可以选择本地文件。应用后会立即生效并保存。",
+          )}
         </p>
         <p className="mt-1 text-xs text-muted-foreground">
           {hasCustom ? t("当前使用自定义主题") : t("当前使用内置主题")}
@@ -188,8 +209,9 @@ export function ThemeSettings() {
         />
         <button
           type="button"
-          onClick={apply}
-          className="rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground"
+          onClick={() => void apply()}
+          disabled={busy}
+          className="rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
         >
           {t("应用主题")}
         </button>
@@ -241,6 +263,12 @@ export function ThemeSettings() {
             <li key={issue}>{localizeThemeIssue(issue, language)}</li>
           ))}
         </ul>
+      )}
+
+      {warnings.length > 0 && (
+        <p className="text-xs text-muted-foreground" title={warnings.join(", ")}>
+          {t("已忽略 {count} 个不支持的变量", { count: warnings.length })}
+        </p>
       )}
 
       {message && <p className="text-sm text-muted-foreground">{message}</p>}

@@ -1,0 +1,470 @@
+diff --git a/crates/goose/src/agents/mod.rs b/crates/goose/src/agents/mod.rs
+index 222acbc..4942179 100644
+--- a/crates/goose/src/agents/mod.rs
++++ b/crates/goose/src/agents/mod.rs
+@@ -20,6 +20,8 @@ mod schedule_tool;
+ mod services;
+ mod session_hooks;
+ mod session_runtime;
++pub(crate) mod skill_settings;
++pub(crate) mod skill_tool_policy;
+ pub mod state_machine;
+ mod state_machine_builder;
+ pub mod subagent_execution_tool;
+diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
+index 874841e..1f1abe1 100644
+--- a/crates/goose/src/agents/services.rs
++++ b/crates/goose/src/agents/services.rs
+@@ -1093,6 +1093,8 @@ impl StateMachineServices {
+     /// real session deletion and subagent end call this.
+     pub(crate) fn clear_session_hook_rules(&self, session_id: &str) {
+         self.hook_manager.clear_session_rules(session_id);
++        crate::agents::skill_tool_policy::clear(session_id);
++        crate::agents::skill_settings::clear(session_id);
+     }
+ 
+     async fn release(&self, session_id: &str) {
+diff --git a/crates/goose/src/agents/skill_settings.rs b/crates/goose/src/agents/skill_settings.rs
+new file mode 100644
+index 0000000..9eb486a
+--- /dev/null
++++ b/crates/goose/src/agents/skill_settings.rs
+@@ -0,0 +1,116 @@
++//! Per-session model and reasoning-effort overrides declared by loaded skills.
++//!
++//! A skill's `model` and `effort` fields apply once the skill is loaded and
++//! stay for the rest of the session, matching the lifetime of skill hooks and
++//! tool restrictions.
++
++use std::collections::HashMap;
++use std::str::FromStr;
++use std::sync::{Mutex, OnceLock};
++
++use oi_kit_providers::thinking::ThinkingEffort;
++use serde_json::Value;
++
++#[derive(Default, Clone)]
++struct Settings {
++    model: Option<String>,
++    effort: Option<String>,
++}
++
++fn registry() -> &'static Mutex<HashMap<String, Settings>> {
++    static REGISTRY: OnceLock<Mutex<HashMap<String, Settings>>> = OnceLock::new();
++    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
++}
++
++fn read_string(properties: &HashMap<String, Value>, key: &str) -> Option<String> {
++    properties
++        .get(key)
++        .and_then(Value::as_str)
++        .map(str::trim)
++        .filter(|value| !value.is_empty())
++        .map(str::to_string)
++}
++
++pub(crate) fn register_skill(session_id: &str, properties: &HashMap<String, Value>) {
++    let model = read_string(properties, "model").filter(|value| value != "inherit");
++    let effort = read_string(properties, "effort").filter(|value| value != "inherit");
++    if model.is_none() && effort.is_none() {
++        return;
++    }
++    let mut registry = registry().lock().expect("skill settings poisoned");
++    let settings = registry.entry(session_id.to_string()).or_default();
++    if let Some(model) = model {
++        settings.model = Some(model);
++    }
++    if let Some(effort) = effort {
++        settings.effort = Some(effort);
++    }
++}
++
++pub(crate) fn model_override(session_id: &str) -> Option<String> {
++    registry()
++        .lock()
++        .expect("skill settings poisoned")
++        .get(session_id)
++        .and_then(|settings| settings.model.clone())
++}
++
++pub(crate) fn effort(session_id: &str) -> Option<ThinkingEffort> {
++    let raw = registry()
++        .lock()
++        .expect("skill settings poisoned")
++        .get(session_id)
++        .and_then(|settings| settings.effort.clone())?;
++    ThinkingEffort::from_str(&raw).ok()
++}
++
++pub(crate) fn clear(session_id: &str) {
++    registry()
++        .lock()
++        .expect("skill settings poisoned")
++        .remove(session_id);
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++
++    fn properties(value: Value) -> HashMap<String, Value> {
++        serde_json::from_value(value).unwrap()
++    }
++
++    #[test]
++    fn registers_model_and_effort() {
++        clear("s1");
++        register_skill(
++            "s1",
++            &properties(json!({ "model": "haiku", "effort": "xhigh" })),
++        );
++        assert_eq!(model_override("s1").as_deref(), Some("haiku"));
++        assert_eq!(effort("s1"), Some(ThinkingEffort::Max));
++        clear("s1");
++    }
++
++    #[test]
++    fn ignores_inherit_and_invalid_effort() {
++        clear("s2");
++        register_skill(
++            "s2",
++            &properties(json!({ "model": "inherit", "effort": "extreme" })),
++        );
++        assert_eq!(model_override("s2"), None);
++        assert_eq!(effort("s2"), None);
++
++        clear("s2");
++        register_skill("s2", &properties(json!({ "effort": "high" })));
++        assert_eq!(effort("s2"), Some(ThinkingEffort::High));
++        clear("s2");
++    }
++
++    #[test]
++    fn unknown_sessions_have_no_overrides() {
++        assert_eq!(model_override("missing"), None);
++        assert_eq!(effort("missing"), None);
++    }
++}
+diff --git a/crates/goose/src/agents/skill_tool_policy.rs b/crates/goose/src/agents/skill_tool_policy.rs
+new file mode 100644
+index 0000000..8f26dda
+--- /dev/null
++++ b/crates/goose/src/agents/skill_tool_policy.rs
+@@ -0,0 +1,204 @@
++//! Session-scoped tool restrictions declared by loaded skills.
++//!
++//! `allowed-tools` and `disallowed-tools` in a skill's frontmatter apply after
++//! the skill is loaded and stay for the rest of the session, mirroring how
++//! skill frontmatter hooks behave. Multiple loaded skills union their rules;
++//! a deny always wins.
++
++use std::collections::{HashMap, HashSet};
++use std::sync::{Mutex, OnceLock};
++
++use serde_json::Value;
++
++#[derive(Default, Clone)]
++struct Policy {
++    allowed: HashSet<String>,
++    disallowed: HashSet<String>,
++}
++
++fn registry() -> &'static Mutex<HashMap<String, Policy>> {
++    static REGISTRY: OnceLock<Mutex<HashMap<String, Policy>>> = OnceLock::new();
++    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
++}
++
++fn split_list(value: &str) -> Vec<String> {
++    let mut parts = Vec::new();
++    let mut current = String::new();
++    let mut depth = 0usize;
++    for ch in value.chars() {
++        match ch {
++            '(' => {
++                depth += 1;
++                current.push(ch);
++            }
++            ')' => {
++                depth = depth.saturating_sub(1);
++                current.push(ch);
++            }
++            ',' | ' ' | '\t' | '\n' if depth == 0 => {
++                if !current.trim().is_empty() {
++                    parts.push(current.trim().to_string());
++                }
++                current.clear();
++            }
++            _ => current.push(ch),
++        }
++    }
++    if !current.trim().is_empty() {
++        parts.push(current.trim().to_string());
++    }
++    parts
++}
++
++fn property_list(value: Option<&Value>) -> Vec<String> {
++    match value {
++        Some(Value::String(text)) => split_list(text),
++        Some(Value::Array(items)) => items
++            .iter()
++            .filter_map(|item| item.as_str())
++            .flat_map(split_list)
++            .collect(),
++        _ => Vec::new(),
++    }
++}
++
++/// Maps a Claude tool name or a Goose tool name onto a comparable short name.
++fn canonical_tool(name: &str) -> String {
++    let short = name.rsplit("__").next().unwrap_or(name);
++    let short = short.split('(').next().unwrap_or(short).trim();
++    let lower = short.to_ascii_lowercase();
++    match lower.as_str() {
++        "read" | "view" | "read_file" | "read_text_file" => "read".to_string(),
++        "write" | "write_file" => "write".to_string(),
++        "edit" | "edit_file" | "str_replace" | "apply_patch" => "edit".to_string(),
++        "bash" | "shell" | "run_command" | "command" | "terminal" => "bash".to_string(),
++        "glob" | "find_files" => "glob".to_string(),
++        "grep" | "search" | "search_files" => "grep".to_string(),
++        "ls" | "list_dir" | "list_directory" => "ls".to_string(),
++        "task" | "delegate" | "subagent" | "agent" => "task".to_string(),
++        "websearch" | "web_search" => "websearch".to_string(),
++        "webfetch" | "web_fetch" | "fetch" | "fetch_url" => "webfetch".to_string(),
++        _ => lower,
++    }
++}
++
++fn canonical_pattern(entry: &str) -> Option<String> {
++    let base = entry.split('(').next()?.trim();
++    if base.is_empty() {
++        return None;
++    }
++    let wildcard = base.ends_with('*');
++    let base = base.trim_end_matches('*');
++    let canonical = canonical_tool(base);
++    Some(if wildcard {
++        format!("{canonical}*")
++    } else {
++        canonical
++    })
++}
++
++fn matches(pattern: &str, name: &str) -> bool {
++    match pattern.strip_suffix('*') {
++        Some(prefix) => name.starts_with(prefix),
++        None => name == pattern,
++    }
++}
++
++fn parse_patterns(properties: &HashMap<String, Value>, key: &str) -> HashSet<String> {
++    property_list(properties.get(key))
++        .into_iter()
++        .filter_map(|entry| canonical_pattern(&entry))
++        .collect()
++}
++
++pub(crate) fn register_skill(session_id: &str, properties: &HashMap<String, Value>) {
++    let allowed = parse_patterns(properties, "allowed-tools");
++    let disallowed = parse_patterns(properties, "disallowed-tools");
++    if allowed.is_empty() && disallowed.is_empty() {
++        return;
++    }
++    let mut registry = registry().lock().expect("skill tool policy poisoned");
++    let policy = registry.entry(session_id.to_string()).or_default();
++    policy.allowed.extend(allowed);
++    policy.disallowed.extend(disallowed);
++}
++
++pub(crate) fn allows(session_id: &str, tool_name: &str) -> bool {
++    let policy = registry()
++        .lock()
++        .expect("skill tool policy poisoned")
++        .get(session_id)
++        .cloned();
++    let Some(policy) = policy else {
++        return true;
++    };
++    let name = canonical_tool(tool_name);
++    if policy.disallowed.iter().any(|pattern| matches(pattern, &name)) {
++        return false;
++    }
++    policy.allowed.is_empty() || policy.allowed.iter().any(|pattern| matches(pattern, &name))
++}
++
++pub(crate) fn filter(session_id: &str, tools: &mut Vec<rmcp::model::Tool>) {
++    tools.retain(|tool| allows(session_id, tool.name.as_ref()));
++}
++
++pub(crate) fn clear(session_id: &str) {
++    registry()
++        .lock()
++        .expect("skill tool policy poisoned")
++        .remove(session_id);
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++
++    fn properties(value: Value) -> HashMap<String, Value> {
++        serde_json::from_value(value).unwrap()
++    }
++
++    #[test]
++    fn canonicalises_claude_and_goose_tool_names() {
++        assert_eq!(canonical_tool("Bash(git status:*)"), "bash");
++        assert_eq!(canonical_tool("developer__shell"), "bash");
++        assert_eq!(canonical_tool("mcp__github__create_issue"), "create_issue");
++        assert_eq!(canonical_tool("read_file"), "read");
++    }
++
++    #[test]
++    fn unions_rules_and_deny_wins() {
++        clear("s1");
++        register_skill(
++            "s1",
++            &properties(json!({
++                "allowed-tools": "Read Bash(git:*)",
++                "disallowed-tools": ["grep"]
++            })),
++        );
++        assert!(allows("s1", "read_file"));
++        assert!(allows("s1", "developer__shell"));
++        assert!(!allows("s1", "grep"));
++        assert!(!allows("s1", "write_file"));
++
++        register_skill("s1", &properties(json!({ "allowed-tools": ["Write"] })));
++        assert!(allows("s1", "write_file"));
++        assert!(!allows("s1", "grep"));
++        clear("s1");
++    }
++
++    #[test]
++    fn disallow_only_policy_keeps_everything_else() {
++        clear("s2");
++        register_skill("s2", &properties(json!({ "disallowed-tools": "Bash" })));
++        assert!(!allows("s2", "shell"));
++        assert!(allows("s2", "read_file"));
++        clear("s2");
++    }
++
++    #[test]
++    fn unknown_sessions_are_unrestricted() {
++        assert!(allows("missing", "anything"));
++    }
++}
+diff --git a/crates/goose/src/agents/state_machine/ops_llm.rs b/crates/goose/src/agents/state_machine/ops_llm.rs
+index 31bb807..869fd73 100644
+--- a/crates/goose/src/agents/state_machine/ops_llm.rs
++++ b/crates/goose/src/agents/state_machine/ops_llm.rs
+@@ -18,6 +18,26 @@ use crate::agents::state_machine::GooseEffect;
+ 
+ pub(super) use oi_kit_agent::inference::chat_span;
+ 
++fn effective_model_config(
++    provider_name: &str,
++    session_id: &str,
++    base: &ModelConfig,
++) -> ModelConfig {
++    let Some(model) = crate::agents::skill_settings::model_override(session_id) else {
++        return base.clone();
++    };
++    if model == base.model_name {
++        return base.clone();
++    }
++    let canonical = ModelConfig::new(&model).with_canonical_limits(provider_name);
++    let mut next = base.clone();
++    next.model_name = model;
++    next.context_limit = Some(canonical.context_limit());
++    next.max_tokens = canonical.max_tokens;
++    next.reasoning = canonical.reasoning;
++    next
++}
++
+ pub struct GooseInferenceProvider {
+     inner: Arc<dyn Provider>,
+ }
+@@ -117,18 +137,20 @@ impl Provider for GooseInferenceProvider {
+         messages: &[Message],
+         tools: &[rmcp::model::Tool],
+     ) -> Result<MessageStream, ProviderError> {
++        let session_id = crate::session_context::current_session_id().unwrap_or_default();
++        let model_config =
++            effective_model_config(self.inner.get_name(), &session_id, model_config);
+         let (tools, toolshim_tools, system_prompt) =
+             crate::agents::reply_parts::prepare_tools_for_provider(
+                 tools.to_vec(),
+                 system.to_string(),
+-                model_config,
++                &model_config,
+             );
+         let advertised_tools = tools
+             .iter()
+             .chain(toolshim_tools.iter())
+             .cloned()
+             .collect::<Vec<_>>();
+-        let session_id = crate::session_context::current_session_id().unwrap_or_default();
+         let stream = crate::agents::reply_parts::stream_response_from_provider(
+             self.inner.clone(),
+             model_config.clone(),
+diff --git a/crates/goose/src/agents/state_machine/ops_toolcalling.rs b/crates/goose/src/agents/state_machine/ops_toolcalling.rs
+index 1435d24..0b7ab6f 100644
+--- a/crates/goose/src/agents/state_machine/ops_toolcalling.rs
++++ b/crates/goose/src/agents/state_machine/ops_toolcalling.rs
+@@ -237,6 +237,7 @@ impl ExtensionSource<Session, ExtensionConfig> for GooseExtensions {
+             tools
+                 .retain(|tool| !self.deferral.defers(tool) || enabled.contains(tool.name.as_ref()));
+         }
++        crate::agents::skill_tool_policy::filter(&session.id, &mut tools);
+         Ok(tools)
+     }
+ 
+diff --git a/crates/goose/src/agents/state_machine/session.rs b/crates/goose/src/agents/state_machine/session.rs
+index b069909..1987408 100644
+--- a/crates/goose/src/agents/state_machine/session.rs
++++ b/crates/goose/src/agents/state_machine/session.rs
+@@ -39,6 +39,7 @@ impl MachineSession for Session {
+         self.conversation
+             .as_ref()
+             .and_then(current_turn_effort)
++            .or_else(|| crate::agents::skill_settings::effort(&self.id))
+             .or_else(|| {
+                 self.model_config
+                     .as_ref()
+diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
+index 5d87377..30507d1 100644
+--- a/crates/goose/src/agents/state_machine/tool_hooks.rs
++++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
+@@ -136,6 +136,8 @@ async fn register_skill_hooks_by_name(hook_manager: &HookManager, session: &Sess
+     let Some(skill) = skills.into_iter().find(|skill| skill.name == name) else {
+         return;
+     };
++    crate::agents::skill_tool_policy::register_skill(&session.id, &skill.properties);
++    crate::agents::skill_settings::register_skill(&session.id, &skill.properties);
+     let skill_md = std::path::Path::new(&skill.path).join("SKILL.md");
+     let Ok(raw) = std::fs::read_to_string(&skill_md) else {
+         return;
+diff --git a/crates/goose/src/agents/tool_snapshot.rs b/crates/goose/src/agents/tool_snapshot.rs
+index c6b4bf0..5c1a9d0 100644
+--- a/crates/goose/src/agents/tool_snapshot.rs
++++ b/crates/goose/src/agents/tool_snapshot.rs
+@@ -243,6 +243,16 @@ impl ToolSnapshot {
+         cancellation_token: CancellationToken,
+         services: &Arc<StateMachineServices>,
+     ) -> Result<ToolCallResult, ErrorData> {
++        if !crate::agents::skill_tool_policy::allows(self.scope_id(), tool_call.name.as_ref()) {
++            return Err(ErrorData::new(
++                ErrorCode::INVALID_REQUEST,
++                format!(
++                    "Tool '{}' is not allowed by the loaded skill",
++                    tool_call.name
++                ),
++                None,
++            ));
++        }
+         let catalog = self.platform_catalog().await;
+         let item = catalog
+             .iter()

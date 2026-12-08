@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import {
   Copy,
   Download,
@@ -12,13 +13,18 @@ import {
   X,
 } from "lucide-react";
 import { useAppStore } from "../../state/store";
+import { getPlatformCapabilities } from "../../platform/policy";
 import { useT } from "../../i18n";
 import { lintSkill, skillMeta, type SkillEntry } from "../../skills";
 import { skillUsage } from "../../skillUsage";
+import { loadSkillUsage, totalFor } from "../../skillUsageStore";
 import {
   buildSkillsLock,
   compareSkillsLock,
   loadSkillsLock,
+  recordSkillLock,
+  recordSkillLocks,
+  removeSkillLock,
   saveSkillsLock,
   skillNameConflict,
   type SkillLockStatus,
@@ -57,6 +63,59 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function normalizedPath(path: string): string {
+  const parts: string[] = [];
+  for (const part of path.replace(/\\/g, "/").split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      parts.pop();
+      continue;
+    }
+    parts.push(part);
+  }
+  return parts.join("/");
+}
+
+function isInsideWorkspace(path: string, workspace: string): boolean {
+  const root = normalizedPath(workspace).toLowerCase();
+  const target = normalizedPath(path).toLowerCase();
+  return target === root || target.startsWith(`${root}/`);
+}
+
+interface CollectionCache {
+  text: string;
+  savedAt: string;
+}
+
+function collectionCacheKey(url: string): string {
+  return `zoder.skillCollection.${url}`;
+}
+
+function loadCollectionCache(url: string): CollectionCache | null {
+  try {
+    const raw = localStorage.getItem(collectionCacheKey(url));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CollectionCache>;
+    if (typeof parsed.text !== "string" || typeof parsed.savedAt !== "string") {
+      return null;
+    }
+    return { text: parsed.text, savedAt: parsed.savedAt };
+  } catch {
+    return null;
+  }
+}
+
+function saveCollectionCache(url: string, text: string): void {
+  try {
+    localStorage.setItem(
+      collectionCacheKey(url),
+      JSON.stringify({ text, savedAt: new Date().toISOString() }),
+    );
+  } catch {
+    // A full or disabled localStorage must not block the download.
+  }
+}
+
 export function SkillSettings() {
   const t = useT();
   const listSkills = useAppStore((state) => state.listSkills);
@@ -68,12 +127,20 @@ export function SkillSettings() {
   const workspace = useAppStore((state) => state.workspace);
   const items = useAppStore((state) => state.items);
   const usageCounts = skillUsage(items);
+  const [usageTotals, setUsageTotals] = useState(() => loadSkillUsage());
+  const [unusedOnly, setUnusedOnly] = useState(false);
+
+  useEffect(() => {
+    setUsageTotals(loadSkillUsage());
+  }, [items]);
 
   const [skills, setSkills] = useState<SkillEntry[]>([]);
   const [lockStatus, setLockStatus] = useState<SkillLockStatus[]>([]);
   const [lockExists, setLockExists] = useState(false);
   const [lockBusy, setLockBusy] = useState(false);
   const [query, setQuery] = useState("");
+  const [collectionUrl, setCollectionUrl] = useState("");
+  const [fetching, setFetching] = useState(false);
   const [importing, setImporting] = useState<{
     data: string;
     global: boolean;
@@ -117,7 +184,8 @@ export function SkillSettings() {
     setError(null);
     setMessage(null);
     try {
-      const lock = await buildSkillsLock(skills);
+      const previous = await loadSkillsLock(workspace);
+      const lock = await buildSkillsLock(skills, previous ?? undefined);
       await saveSkillsLock(workspace, lock);
       setLockExists(true);
       setLockStatus(await compareSkillsLock(skills, lock));
@@ -163,6 +231,21 @@ export function SkillSettings() {
         return;
       }
     }
+    const changedLock =
+      draft.entry && !draft.entry.global
+        ? lockStatus.find((status) => status.name === draft.entry?.name)
+        : undefined;
+    if (changedLock?.state === "changed") {
+      if (
+        !window.confirm(
+          t("技能“{name}”已被外部修改。继续保存会覆盖这些改动。", {
+            name: draft.entry?.name ?? name,
+          }),
+        )
+      ) {
+        return;
+      }
+    }
     setSaving(true);
     setError(null);
     setMessage(null);
@@ -181,9 +264,42 @@ export function SkillSettings() {
           global: draft.global,
         });
       }
+      const entries = await listSkills();
+      let lockError: unknown = null;
+      if (workspace) {
+        try {
+          const saved = entries.find(
+            (entry) => entry.name === name && !entry.global,
+          );
+          if (saved) {
+            if (draft.entry) {
+              await recordSkillLock(workspace, saved);
+            } else {
+              await recordSkillLock(workspace, saved, "create");
+            }
+          }
+          if (
+            draft.entry &&
+            !draft.entry.global &&
+            draft.entry.name !== name
+          ) {
+            await removeSkillLock(workspace, draft.entry.name);
+          }
+        } catch (error) {
+          lockError = error;
+        }
+      }
+      setSkills(entries);
+      await refreshLock(entries);
       setDraft(null);
       setMessage(t("技能已保存"));
-      await refresh();
+      if (lockError) {
+        setError(
+          t("技能已保存，但技能锁更新失败：{error}", {
+            error: errorMessage(lockError),
+          }),
+        );
+      }
     } catch (saveError) {
       setError(errorMessage(saveError));
     } finally {
@@ -192,11 +308,33 @@ export function SkillSettings() {
   }
 
   async function remove(entry: SkillEntry) {
-    if (!window.confirm(t("删除技能“{name}”？", { name: entry.name }))) return;
+    const changedLock = lockStatus.find((status) => status.name === entry.name);
+    const question =
+      !entry.global && changedLock?.state === "changed"
+        ? t("技能“{name}”已被外部修改。删除会一并丢失这些改动，仍要删除吗？", {
+            name: entry.name,
+          })
+        : t("删除技能“{name}”？", { name: entry.name });
+    if (!window.confirm(question)) return;
     setError(null);
     try {
       await deleteSkill(entry);
+      let lockError: unknown = null;
+      if (workspace && !entry.global) {
+        try {
+          await removeSkillLock(workspace, entry.name);
+        } catch (error) {
+          lockError = error;
+        }
+      }
       setMessage(t("已删除技能“{name}”", { name: entry.name }));
+      if (lockError) {
+        setError(
+          t("技能已删除，但技能锁更新失败：{error}", {
+            error: errorMessage(lockError),
+          }),
+        );
+      }
       await refresh();
     } catch (deleteError) {
       setError(errorMessage(deleteError));
@@ -214,6 +352,45 @@ export function SkillSettings() {
     }
   }
 
+  async function fetchCollection() {
+    const url = collectionUrl.trim();
+    if (!url) return;
+    if (!getPlatformCapabilities().desktop) {
+      setError(t("仅桌面版支持从 URL 导入"));
+      return;
+    }
+    setFetching(true);
+    setError(null);
+    try {
+      const text = await invoke<string>("fetch_skill_collection", { url });
+      saveCollectionCache(url, text);
+      setImporting((current) => (current ? { ...current, data: text } : current));
+    } catch (fetchError) {
+      const cached = loadCollectionCache(url);
+      if (
+        cached &&
+        window.confirm(
+          t("下载失败：{error}。是否使用上次缓存的合集？", {
+            error: errorMessage(fetchError),
+          }),
+        )
+      ) {
+        setImporting((current) =>
+          current ? { ...current, data: cached.text } : current,
+        );
+        setMessage(
+          t("已载入上次缓存的合集（{time}）", {
+            time: new Date(cached.savedAt).toLocaleString(),
+          }),
+        );
+      } else {
+        setError(errorMessage(fetchError));
+      }
+    } finally {
+      setFetching(false);
+    }
+  }
+
   async function runImport() {
     if (!importing) return;
     if (!importing.data.trim()) {
@@ -223,10 +400,39 @@ export function SkillSettings() {
     setBusy(true);
     setError(null);
     try {
-      const count = await importSkill(importing.data, importing.global);
+      const imported = await importSkill(importing.data, importing.global);
+      const invalid = imported.find((entry) =>
+        importing.global
+          ? !entry.global
+          : entry.global ||
+            (workspace ? !isInsideWorkspace(entry.path, workspace) : false),
+      );
+      let lockError: unknown = null;
+      if (!invalid && workspace && !importing.global) {
+        try {
+          await recordSkillLocks(
+            workspace,
+            imported,
+            collectionUrl.trim() || "import",
+          );
+        } catch (error) {
+          lockError = error;
+        }
+      }
       setImporting(null);
-      setMessage(t("已导入 {count} 个技能", { count }));
+      setMessage(t("已导入 {count} 个技能", { count: imported.length }));
       await refresh();
+      if (invalid) {
+        setError(
+          t("导入返回了工作区外的技能路径：{path}", { path: invalid.path }),
+        );
+      } else if (lockError) {
+        setError(
+          t("已导入技能，但技能锁更新失败：{error}", {
+            error: errorMessage(lockError),
+          }),
+        );
+      }
     } catch (importError) {
       setError(errorMessage(importError));
     } finally {
@@ -257,6 +463,23 @@ export function SkillSettings() {
         <p className="text-xs text-muted-foreground">
           {t("选择技能 JSON 文件，或直接粘贴导出内容。")}
         </p>
+        <div className="flex gap-2">
+          <input
+            aria-label={t("技能合集地址")}
+            value={collectionUrl}
+            onChange={(event) => setCollectionUrl(event.target.value)}
+            placeholder="https://example.com/skills.json"
+            className="min-w-0 flex-1 rounded-md border border-input bg-background p-2 text-xs"
+          />
+          <button
+            type="button"
+            onClick={() => void fetchCollection()}
+            disabled={fetching || !collectionUrl.trim()}
+            className="shrink-0 rounded-md border border-border px-3 py-1.5 text-sm disabled:opacity-50"
+          >
+            {fetching ? t("下载中…") : t("从 URL 导入")}
+          </button>
+        </div>
         <input
           type="file"
           accept=".json,application/json"
@@ -301,6 +524,9 @@ export function SkillSettings() {
             {error}
           </p>
         ) : null}
+        {message ? (
+          <p className="text-sm text-muted-foreground">{message}</p>
+        ) : null}
         <div className="flex justify-end gap-2">
           <button
             type="button"
@@ -327,6 +553,10 @@ export function SkillSettings() {
 
   if (draft) {
     const lintIssues = lintSkill(draft);
+    const changedLock =
+      draft.entry && !draft.entry.global
+        ? lockStatus.find((status) => status.name === draft.entry?.name)
+        : undefined;
     return (
       <div className="space-y-4">
         <h3 className="flex items-center gap-2 text-sm font-medium">
@@ -404,6 +634,30 @@ export function SkillSettings() {
             </select>
           </label>
         ) : null}
+        {changedLock?.state === "changed" ? (
+          <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs">
+            <p className="text-muted-foreground">
+              {t("该技能在技能锁之外被修改过。保存会覆盖这些改动。")}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                const entry = draft.entry;
+                if (!entry) return;
+                setDuplicating({
+                  ...entry,
+                  name: draft.name.trim() || entry.name,
+                  description: draft.description.trim(),
+                  content: draft.content.trim(),
+                });
+                setDraft(null);
+              }}
+              className="mt-2 rounded-md border border-border px-3 py-1 text-xs"
+            >
+              {t("另存为副本")}
+            </button>
+          </div>
+        ) : null}
 
         {error ? (
           <p role="alert" className="text-sm text-destructive">
@@ -436,13 +690,19 @@ export function SkillSettings() {
   }
 
   const needle = query.trim().toLowerCase();
-  const visibleSkills = needle
+  const unusedCount = skills.filter(
+    (skill) => totalFor(usageTotals, skill.name) === 0,
+  ).length;
+  const visibleSkills = (needle
     ? skills.filter(
         (skill) =>
           skill.name.toLowerCase().includes(needle) ||
           (skill.description ?? "").toLowerCase().includes(needle),
       )
-    : skills;
+    : skills
+  ).filter(
+    (skill) => !unusedOnly || totalFor(usageTotals, skill.name) === 0,
+  );
 
   return (
     <div className="space-y-4">
@@ -507,6 +767,11 @@ export function SkillSettings() {
               })
             : t("尚未锁定项目技能。")}
         </p>
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          {t(
+            "新建、编辑或导入项目技能时会自动记录哈希；修改后的技能在编辑或删除前会先确认。",
+          )}
+        </p>
         {changedCount > 0 ? (
           <p className="text-amber-600 dark:text-amber-400">
             {t("{count} 个技能已修改", { count: changedCount })}
@@ -530,11 +795,33 @@ export function SkillSettings() {
         />
       </div>
 
+      {skills.length > 0 ? (
+        <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+          <span>
+            {t("共 {total} 个技能，{unused} 个从未使用", {
+              total: skills.length,
+              unused: unusedCount,
+            })}
+          </span>
+          <button
+            type="button"
+            onClick={() => setUnusedOnly((value) => !value)}
+            className="rounded-md border border-border px-2 py-1"
+          >
+            {unusedOnly ? t("显示全部") : t("只看未使用")}
+          </button>
+        </div>
+      ) : null}
+
       {loading ? (
         <p className="text-xs text-muted-foreground">{t("加载中…")}</p>
       ) : visibleSkills.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          {query.trim() ? t("未找到技能") : t("还没有技能。")}
+          {query.trim()
+            ? t("未找到技能")
+            : unusedOnly
+              ? t("所有技能都至少用过一次")
+              : t("还没有技能。")}
         </p>
       ) : (
         <ul className="space-y-2">
@@ -580,6 +867,13 @@ export function SkillSettings() {
                     <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                       {t("本会话触发 {count} 次", {
                         count: usageCounts.get(skill.name) ?? 0,
+                      })}
+                    </span>
+                  ) : null}
+                  {totalFor(usageTotals, skill.name) > 0 ? (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      {t("累计 {count} 次", {
+                        count: totalFor(usageTotals, skill.name),
                       })}
                     </span>
                   ) : null}
@@ -652,7 +946,7 @@ export function SkillSettings() {
 
       <p className="text-[11px] text-muted-foreground">
         {t(
-          "user-invocable、disable-model-invocation、paths 已由后端执行；allowed-tools、model、context 等仍只保存。",
+          "user-invocable、disable-model-invocation、paths、allowed-tools、model、effort、context: fork 已由后端执行；agent 仍只保存。",
         )}
       </p>
 
@@ -682,8 +976,26 @@ export function SkillSettings() {
             content: duplicating.content,
             global: duplicating.global,
           });
+          const entries = await listSkills();
+          if (workspace && !duplicating.global) {
+            const saved = entries.find(
+              (entry) => entry.name === name && !entry.global,
+            );
+            if (saved) {
+              try {
+                await recordSkillLock(workspace, saved, "duplicate");
+              } catch (error) {
+                setError(
+                  t("技能已保存，但技能锁更新失败：{error}", {
+                    error: errorMessage(error),
+                  }),
+                );
+              }
+            }
+          }
+          setSkills(entries);
+          await refreshLock(entries);
           setMessage(t("技能已保存"));
-          await refresh();
         }}
       />
     </div>

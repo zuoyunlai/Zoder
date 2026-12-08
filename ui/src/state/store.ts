@@ -86,6 +86,7 @@ import {
   type SkillEntry,
   type SkillInput,
 } from "../skills";
+import { recordSkillUsage, saveSkillUsage } from "../skillUsageStore";
 import type { GooseApp } from "../apps";
 import type { SlashCommand } from "../slashCommands";
 import {
@@ -170,7 +171,7 @@ export interface AppState {
   ): Promise<void>;
   deleteSkill(entry: SkillEntry): Promise<void>;
   exportSkill(entry: SkillEntry): Promise<{ json: string; filename: string }>;
-  importSkill(data: string, global: boolean): Promise<number>;
+  importSkill(data: string, global: boolean): Promise<SkillEntry[]>;
   listApps(): Promise<GooseApp[]>;
   importApp(html: string): Promise<string>;
   exportApp(name: string): Promise<string>;
@@ -1800,7 +1801,7 @@ function createState(
         throw new Error("当前后端不支持技能");
       }
       const imported = await conn.importSkill(data, get().workspace, global);
-      return imported.length;
+      return imported;
     },
 
     async listApps() {
@@ -2593,3 +2594,9 @@ export const useAppStore = create<AppState>()((set, get) =>
     resolveBootstrap,
   ),
 );
+
+useAppStore.subscribe((state, previous) => {
+  if (state.items === previous.items) return;
+  const { totals, changed } = recordSkillUsage(state.items);
+  if (changed) saveSkillUsage(totals);
+});

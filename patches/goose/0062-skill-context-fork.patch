@@ -1,0 +1,271 @@
+diff --git a/crates/goose/src/agents/state_machine/ops_skills.rs b/crates/goose/src/agents/state_machine/ops_skills.rs
+index 5e4d8d2..a932913 100644
+--- a/crates/goose/src/agents/state_machine/ops_skills.rs
++++ b/crates/goose/src/agents/state_machine/ops_skills.rs
+@@ -1,11 +1,16 @@
+ use std::path::Path;
++use std::sync::Arc;
+ 
+-use anyhow::Result;
++use anyhow::{anyhow, Result};
+ use async_trait::async_trait;
+ use goose_acp_types::custom_requests::SourceEntry;
+-use oi_kit_agent::skills::SkillSource;
++use oi_kit_agent::skills::{skill_content_with_args, SkillSource};
+ 
+-use crate::session::Session;
++use crate::agents::services::StateMachineServices;
++use crate::agents::subagent_handler::ForegroundSubagentRunner;
++use crate::conversation::message::Message;
++use crate::recipe::{Recipe, Settings};
++use crate::session::{Session, SessionType};
+ 
+ pub(crate) const NO_SKILLS_HELP: &str = "No skills installed.\n\n\
+     Skills are loaded from SKILL.md files in:\n  \
+@@ -13,7 +18,100 @@ pub(crate) const NO_SKILLS_HELP: &str = "No skills installed.\n\n\
+     - ~/.agents/plugins/*/skills/ (installed plugins)\n  \
+     - .agents/skills/ (in current project)\n";
+ 
+-pub(crate) struct GooseSkillSource;
++pub(crate) struct GooseSkillSource {
++    services: Option<Arc<StateMachineServices>>,
++}
++
++impl GooseSkillSource {
++    pub(crate) fn new(services: Arc<StateMachineServices>) -> Self {
++        Self {
++            services: Some(services),
++        }
++    }
++
++    #[cfg(test)]
++    fn without_services() -> Self {
++        Self { services: None }
++    }
++
++    async fn fork_skill(
++        &self,
++        session: &Session,
++        skill: &SourceEntry,
++        args: Option<&str>,
++    ) -> Result<String> {
++        let services = self
++            .services
++            .as_ref()
++            .ok_or_else(|| anyhow!("Forked skills need a running agent"))?;
++        let content = skill_content_with_args(skill, args)?;
++        let provider_name = session
++            .provider_name
++            .clone()
++            .ok_or_else(|| anyhow!("Session has no provider to fork the skill with"))?;
++        let mut model_config = session
++            .model_config
++            .clone()
++            .ok_or_else(|| anyhow!("Session has no model to fork the skill with"))?;
++        if let Some(model) = skill.properties.get("model").and_then(|value| value.as_str()) {
++            let canonical =
++                oi_kit_providers::model::ModelConfig::new(model).with_canonical_limits(&provider_name);
++            model_config.model_name = model.to_string();
++            model_config.context_limit = Some(canonical.context_limit());
++            model_config.max_tokens = canonical.max_tokens;
++            model_config.reasoning = canonical.reasoning;
++        }
++        let max_turns = skill
++            .properties
++            .get("maxTurns")
++            .and_then(|value| value.as_u64())
++            .map(|turns| turns as usize)
++            .filter(|turns| *turns > 0)
++            .unwrap_or(20);
++        let settings = Settings {
++            goose_provider: Some(provider_name.clone()),
++            goose_model: Some(model_config.model_name.clone()),
++            temperature: None,
++            max_turns: Some(max_turns),
++        };
++        let recipe = Recipe::builder()
++            .version("1.0.0")
++            .title(format!("Skill: {}", skill.name))
++            .description(skill.description.clone())
++            .instructions(&content)
++            .prompt("Execute this skill and return the result.")
++            .settings(settings)
++            .build()
++            .map_err(|error| anyhow!("Failed to build the forked skill recipe: {error}"))?;
++        let child = services
++            .session_manager
++            .create_session(
++                session.working_dir.clone(),
++                format!("Skill: {}", skill.name),
++                SessionType::SubAgent,
++                session.goose_mode,
++            )
++            .await?;
++        services
++            .session_manager
++            .update(&child.id)
++            .parent_session_id(Some(session.id.clone()))
++            .recipe(Some(recipe))
++            .provider_name(&provider_name)
++            .model_config(model_config)
++            .extension_data(session.extension_data.clone())
++            .apply()
++            .await?;
++        services
++            .session_manager
++            .add_message(&child.id, &Message::user().with_text(content))
++            .await?;
++        let runner = ForegroundSubagentRunner::new(services.clone());
++        runner
++            .run_to_output(child, tokio_util::sync::CancellationToken::new())
++            .await
++    }
++}
+ 
+ #[async_trait]
+ impl SkillSource<Session> for GooseSkillSource {
+@@ -41,6 +139,15 @@ impl SkillSource<Session> for GooseSkillSource {
+             &name,
+         )?)
+     }
++
++    async fn run_forked(
++        &self,
++        session: &Session,
++        skill: &SourceEntry,
++        args: Option<&str>,
++    ) -> Result<String> {
++        self.fork_skill(session, skill, args).await
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -71,7 +178,7 @@ mod tests {
+         let file = skill_dir.join("nested/guide.md");
+         std::fs::write(&file, "Nested guidance.").unwrap();
+ 
+-        let content = GooseSkillSource
++        let content = GooseSkillSource::without_services()
+             .read_supporting_file(&skill_at(&skill_dir, &file), Path::new("nested/guide.md"))
+             .await
+             .unwrap();
+@@ -90,7 +197,7 @@ mod tests {
+         std::os::unix::fs::symlink(root.join("real-skills"), root.join("linked-skills")).unwrap();
+         let linked_skill_dir = root.join("linked-skills/test-skill");
+ 
+-        let content = GooseSkillSource
++        let content = GooseSkillSource::without_services()
+             .read_supporting_file(
+                 &skill_at(
+                     &linked_skill_dir,
+diff --git a/crates/goose/src/agents/state_machine_builder.rs b/crates/goose/src/agents/state_machine_builder.rs
+index 9dde040..490f162 100644
+--- a/crates/goose/src/agents/state_machine_builder.rs
++++ b/crates/goose/src/agents/state_machine_builder.rs
+@@ -133,7 +133,8 @@ pub(crate) fn build_state_machine(
+     let deferral = Arc::new(ToolDeferral::new(defer_tools, always_load_tools));
+ 
+     let skills: Arc<dyn Operation<Session, GooseEffect> + '_> = Arc::new(
+-        SkillOperation::new(Arc::new(GooseSkillSource)).with_no_skills_help(NO_SKILLS_HELP),
++        SkillOperation::new(Arc::new(GooseSkillSource::new(services.clone())))
++            .with_no_skills_help(NO_SKILLS_HELP),
+     );
+     // Compaction precedes everything that reacts to an assistant reply, so it
+     // harvests the in-band summary before tool execution, steering, or turn-end
+diff --git a/crates/oi-kit-agent/src/skills/operation.rs b/crates/oi-kit-agent/src/skills/operation.rs
+index d178683..e4366e9 100644
+--- a/crates/oi-kit-agent/src/skills/operation.rs
++++ b/crates/oi-kit-agent/src/skills/operation.rs
+@@ -26,6 +26,14 @@ use crate::tool_call_state::pending_tool_requests;
+ 
+ pub const LOAD_SKILL_TOOL_NAME: &str = "load_skill";
+ 
++fn is_forked(skill: &SourceEntry) -> bool {
++    skill
++        .properties
++        .get("context")
++        .and_then(|value| value.as_str())
++        .is_some_and(|value| value.trim().eq_ignore_ascii_case("fork"))
++}
++
+ fn property_bool(skill: &SourceEntry, key: &str) -> Option<bool> {
+     match skill.properties.get(key)? {
+         serde_json::Value::Bool(flag) => Some(*flag),
+@@ -172,6 +180,17 @@ pub trait SkillSource<S>: MaybeSend + MaybeSync {
+         skill: &SourceEntry,
+         relative_path: &Path,
+     ) -> Result<String>;
++
++    /// Runs a skill whose frontmatter sets `context: fork` in an isolated
++    /// subagent and returns its final output.
++    async fn run_forked(
++        &self,
++        _session: &S,
++        _skill: &SourceEntry,
++        _args: Option<&str>,
++    ) -> Result<String> {
++        Err(anyhow!("This host does not support forked skills"))
++    }
+ }
+ 
+ pub struct SkillOperation<'a, S> {
+@@ -225,6 +244,12 @@ impl<'a, S> SkillOperation<'a, S> {
+         let skills = self.source.skills(session).await?;
+ 
+         if let Some(skill) = skills.iter().find(|skill| skill.name == name) {
++            if is_forked(skill) {
++                return self
++                    .source
++                    .run_forked(session, skill, params.args.as_deref())
++                    .await;
++            }
+             let content = skill_content_with_args(skill, params.args.as_deref())
+                 .map_err(|error| anyhow!("Failed to parse skill arguments: {error}"))?;
+             return Ok(loaded_skill_context(skill, &content));
+@@ -421,6 +446,7 @@ where
+                 })
+             },
+         )];
++        let source = self.source.clone();
+         for skill in skills {
+             if !user_invocable(&skill) {
+                 continue;
+@@ -433,10 +459,23 @@ where
+                 .and_then(|value| value.as_str())
+                 .filter(|hint| !hint.is_empty())
+                 .map(str::to_string);
++            let run_source = source.clone();
+             let mut command = Command::new(name, description, move |call| {
+-                let result =
+-                    run_skill_command(&skill, call.arguments, call.conversation, call.emit);
+-                Box::pin(async move { result })
++                let skill = skill.clone();
++                let source = run_source.clone();
++                Box::pin(async move {
++                    if is_forked(&skill) {
++                        let text = match source
++                            .run_forked(call.session, &skill, Some(call.arguments))
++                            .await
++                        {
++                            Ok(output) => output,
++                            Err(error) => format!("Skill /{}: {error}", skill.name),
++                        };
++                        return command_response(call.conversation, text, call.emit);
++                    }
++                    run_skill_command(&skill, call.arguments, call.conversation, call.emit)
++                })
+             });
+             command.input_hint = input_hint;
+             commands.push(command);
+@@ -558,4 +597,11 @@ mod tests {
+         assert!(glob_matches("*.md", "README.md"));
+         assert!(glob_matches("src/*.ts", "src/main.ts"));
+     }
++
++    #[test]
++    fn detects_fork_context() {
++        assert!(is_forked(&skill(serde_json::json!({ "context": "fork" }))));
++        assert!(!is_forked(&skill(serde_json::json!({ "context": "inline" }))));
++        assert!(!is_forked(&skill(serde_json::json!({}))));
++    }
+ }

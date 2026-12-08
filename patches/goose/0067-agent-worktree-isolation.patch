@@ -1,0 +1,204 @@
+diff --git a/crates/goose/src/agents/mod.rs b/crates/goose/src/agents/mod.rs
+index 4942179..cd9cfae 100644
+--- a/crates/goose/src/agents/mod.rs
++++ b/crates/goose/src/agents/mod.rs
+@@ -27,6 +27,7 @@ mod state_machine_builder;
+ pub mod subagent_execution_tool;
+ pub(crate) mod subagent_handler;
+ pub(crate) mod subagent_task_config;
++pub(crate) mod subagent_worktree;
+ mod tool_confirmation_coordinator;
+ pub mod tool_capabilities;
+ pub mod tool_execution;
+diff --git a/crates/goose/src/agents/platform_extensions/summon.rs b/crates/goose/src/agents/platform_extensions/summon.rs
+index f7524d2..da50a4d 100644
+--- a/crates/goose/src/agents/platform_extensions/summon.rs
++++ b/crates/goose/src/agents/platform_extensions/summon.rs
+@@ -1130,10 +1130,26 @@ impl SummonClient {
+                 .map(|hooks| (hooks, source.path.clone()))
+         });
+         let agent_properties = agent_source.map(|source| source.properties);
+-        let subagent_config = self
++        let mut subagent_config = self
+             .resolve_subagent_config(&params, &recipe, parent)
+             .await
+             .map_err(|e| format!("Failed to resolve subagent config: {e}"))?;
++        let isolation_worktree = agent_properties
++            .as_ref()
++            .and_then(|properties| properties.get("isolation"))
++            .and_then(serde_json::Value::as_str)
++            .is_some_and(|value| value == "worktree");
++        let worktree = if isolation_worktree {
++            Some(
++                crate::agents::subagent_worktree::create(&parent.working_dir)
++                    .map_err(|error| format!("Failed to create isolation worktree: {error}"))?,
++            )
++        } else {
++            None
++        };
++        if let Some((_, path)) = &worktree {
++            subagent_config.working_dir = path.clone();
++        }
+         crate::providers::get_from_registry(&subagent_config.provider_name)
+             .await
+             .map_err(|_| {
+@@ -1191,6 +1207,9 @@ impl SummonClient {
+                 "Delegated task".to_string(),
+             )
+             .await?;
++        if let Some((repo, path)) = worktree {
++            crate::agents::subagent_worktree::register(&child.id, repo, path);
++        }
+         let task = recipe
+             .prompt
+             .clone()
+diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
+index da7d8aa..be97f20 100644
+--- a/crates/goose/src/agents/services.rs
++++ b/crates/goose/src/agents/services.rs
+@@ -1096,6 +1096,7 @@ impl StateMachineServices {
+         self.hook_manager.clear_session_rules(session_id);
+         crate::agents::skill_tool_policy::clear(session_id);
+         crate::agents::skill_settings::clear(session_id);
++        crate::agents::subagent_worktree::cleanup(session_id);
+     }
+ 
+     async fn release(&self, session_id: &str) {
+diff --git a/crates/goose/src/agents/subagent_worktree.rs b/crates/goose/src/agents/subagent_worktree.rs
+new file mode 100644
+index 0000000..63ef11e
+--- /dev/null
++++ b/crates/goose/src/agents/subagent_worktree.rs
+@@ -0,0 +1,132 @@
++//! Temporary git worktrees for subagents declared with `isolation: worktree`.
++
++use std::collections::HashMap;
++use std::path::{Path, PathBuf};
++use std::process::Command;
++use std::sync::{Mutex, OnceLock};
++
++#[derive(Clone)]
++struct Worktree {
++    repo: PathBuf,
++    path: PathBuf,
++}
++
++fn registry() -> &'static Mutex<HashMap<String, Worktree>> {
++    static REGISTRY: OnceLock<Mutex<HashMap<String, Worktree>>> = OnceLock::new();
++    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
++}
++
++fn output_error(output: &std::process::Output) -> String {
++    let stderr = String::from_utf8_lossy(&output.stderr);
++    let message = stderr.trim();
++    if message.is_empty() {
++        format!("git exited with {}", output.status)
++    } else {
++        message.to_string()
++    }
++}
++
++pub(crate) fn create(base: &Path) -> Result<(PathBuf, PathBuf), String> {
++    let root = Command::new("git")
++        .arg("-C")
++        .arg(base)
++        .args(["rev-parse", "--show-toplevel"])
++        .output()
++        .map_err(|error| format!("git is unavailable: {error}"))?;
++    if !root.status.success() {
++        return Err(output_error(&root));
++    }
++    let repo = PathBuf::from(String::from_utf8_lossy(&root.stdout).trim());
++    let path = std::env::temp_dir().join(format!("zoder-worktree-{}", uuid::Uuid::now_v7()));
++    let created = Command::new("git")
++        .arg("-C")
++        .arg(&repo)
++        .args(["worktree", "add", "--detach"])
++        .arg(&path)
++        .arg("HEAD")
++        .output()
++        .map_err(|error| format!("git is unavailable: {error}"))?;
++    if !created.status.success() {
++        return Err(output_error(&created));
++    }
++    Ok((repo, path))
++}
++
++pub(crate) fn register(session_id: &str, repo: PathBuf, path: PathBuf) {
++    registry()
++        .lock()
++        .expect("worktree registry poisoned")
++        .insert(session_id.to_string(), Worktree { repo, path });
++}
++
++/// Removes a clean worktree; keeps one that has changes so nothing is lost.
++pub(crate) fn cleanup(session_id: &str) {
++    let Some(worktree) = registry()
++        .lock()
++        .expect("worktree registry poisoned")
++        .remove(session_id)
++    else {
++        return;
++    };
++    if !worktree.path.exists() {
++        return;
++    }
++    let dirty = Command::new("git")
++        .arg("-C")
++        .arg(&worktree.path)
++        .args(["status", "--porcelain"])
++        .output()
++        .map(|output| output.status.success() && !output.stdout.is_empty())
++        .unwrap_or(true);
++    if dirty {
++        tracing::warn!(
++            session.id = %session_id,
++            path = %worktree.path.display(),
++            "subagent worktree has changes; keeping it"
++        );
++        return;
++    }
++    let _ = Command::new("git")
++        .arg("-C")
++        .arg(&worktree.repo)
++        .args(["worktree", "remove", "--force"])
++        .arg(&worktree.path)
++        .output();
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::fs;
++    use std::process::Command;
++
++    fn git(args: &[&str], cwd: &Path) {
++        let status = Command::new("git")
++            .arg("-C")
++            .arg(cwd)
++            .args(args)
++            .status()
++            .expect("git");
++        assert!(status.success(), "git {args:?}");
++    }
++
++    #[test]
++    fn creates_and_removes_a_clean_worktree() {
++        if Command::new("git").arg("--version").output().is_err() {
++            return;
++        }
++        let tmp = tempfile::tempdir().unwrap();
++        git(&["init", "-q"], tmp.path());
++        git(&["config", "user.name", "zoder"], tmp.path());
++        git(&["config", "user.email", "zoder@local"], tmp.path());
++        fs::write(tmp.path().join("file.txt"), "hello").unwrap();
++        git(&["add", "file.txt"], tmp.path());
++        git(&["commit", "-q", "-m", "init"], tmp.path());
++
++        let (repo, path) = create(tmp.path()).unwrap();
++        assert!(path.join("file.txt").exists());
++        register("s1", repo, path.clone());
++        cleanup("s1");
++        assert!(!path.exists());
++    }
++}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { validateSchema } from "./check-engine-settings.mjs";
+import { docMatches, validateSchema } from "./check-engine-settings.mjs";
 
 const base = {
   version: 1,
@@ -71,6 +71,14 @@ test("rejects inconsistent constraints", () => {
     validateSchema(withSetting({ clearWhenDisabled: true })).join("\n"),
     /clearWhenDisabled requires dependsOn/,
   );
+});
+
+test("compares generated docs regardless of line endings", () => {
+  const expected = "# 引擎设置\n\n| 键 |\n";
+
+  assert.equal(docMatches(expected.replace(/\n/g, "\r\n"), expected), true);
+  assert.equal(docMatches(expected, expected), true);
+  assert.equal(docMatches(`${expected}extra`, expected), false);
 });
 
 test("rejects broken dependencies", () => {

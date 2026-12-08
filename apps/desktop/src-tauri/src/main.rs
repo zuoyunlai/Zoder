@@ -32,6 +32,7 @@ mod secret_broker;
 mod secrets;
 mod session_db;
 mod sidecar_events;
+mod skill_collection;
 mod snapshot_maintenance;
 mod snapshots;
 mod symbol_index;
@@ -281,6 +282,7 @@ fn main() {
             drafts::draft_set,
             drafts::draft_delete,
             hooks_info::list_hooks,
+            skill_collection::fetch_skill_collection,
             claude_agents::list_claude_agents,
             workspace::validate_workspace,
             workspace::create_workspace,

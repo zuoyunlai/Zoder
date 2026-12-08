@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   HOOK_EVENTS,
+  hookEventApplicable,
   hookEventCounts,
   hookEventFired,
   hookEventKnown,
@@ -11,7 +12,12 @@ describe("hookEvents", () => {
     expect(hookEventKnown("PreToolUse")).toBe(true);
     expect(hookEventFired("PreToolUse")).toBe(true);
     expect(hookEventKnown("PermissionRequest")).toBe(true);
-    expect(hookEventFired("PermissionRequest")).toBe(false);
+    expect(hookEventFired("PermissionRequest")).toBe(true);
+    expect(hookEventKnown("Setup")).toBe(true);
+    expect(hookEventFired("Setup")).toBe(true);
+    expect(hookEventKnown("DirectoryAdded")).toBe(true);
+    expect(hookEventFired("DirectoryAdded")).toBe(false);
+    expect(hookEventApplicable("DirectoryAdded")).toBe(false);
     expect(hookEventKnown("NotARealEvent")).toBe(false);
   });
 

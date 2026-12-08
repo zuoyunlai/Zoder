@@ -584,3 +584,55 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 `0055-auto-effort-test-expectations.patch` 更新上游 `auto_effort_is_scoped_to_each_turn_and_reused_across_inferences` 测试：
 0050 已让 `ThinkingEffortSupport::Unspecified` 的 provider 返回全部档位，测试仍断言结果为空；
 改为断言返回全部 5 个档位，使 `-Full` 补丁测试与实现一致。
+
+## 0060 技能工具与模型覆盖
+
+`0060-skill-tool-and-model-overrides.patch`：
+
+- 技能加载后注册会话级工具策略：`allowed-tools` / `disallowed-tools`（含 `Bash(...)`、`mcp__server__tool` 与通配）同时过滤提示里的工具列表和执行入口，多个技能取并集、deny 优先；会话结束或子代理结束时清除；
+- 技能级 `model` 覆盖后续推理使用的模型（按 provider 重算上下文上限），`effort` 覆盖思考强度；
+- 两者都沿用技能 hooks 的生命周期。
+
+## 0061 代理 frontmatter 执行
+
+`0061-agent-frontmatter-execution.patch`：
+
+- `skills:` 预加载：委派时把技能正文注入代理指令；
+- `maxTurns` 作为默认最大轮数（`delegate` 参数仍可覆盖）；
+- `tools` / `disallowedTools` 转成子代理会话的工具策略；
+- `permissionMode` 映射到子代理的 `GooseMode`（auto/acceptEdits/bypassPermissions/dontAsk → Auto，default/plan/manual → Approve）；
+- `background` 与 `isolation: worktree` 仍未执行。
+
+## 0062 技能 context: fork
+
+`0062-skill-context-fork.patch`：
+
+- `context: fork` 的技能不再把正文注入主上下文，而是创建子代理会话并等待其最终输出；
+- `load_skill` 与 `/技能名` 两条入口都走同样逻辑；
+- 子代理复用父会话的 provider、模型、扩展选择与工作目录，技能级 `model` / `maxTurns` 可覆盖；`agent` 字段仍未用于选择子代理类型。
+
+## 0063 Hook 事件面扩展
+
+`0063-hook-event-surface.patch`：
+
+- 后端注册 Claude Code 的其余事件名（权限、压缩、任务、工作树、引导等），配置里写这些事件不再被当作未知；
+- 新增 `PostToolBatch`、`PostCompact`、`MessageDisplay`、`FileChanged`、`InstructionsLoaded`、`StopFailure`、`UserPromptExpansion`、`PermissionRequest/Denied`、`Elicitation/Result` 的实际触发；
+- 剩下 9 个事件（`Setup`、`ConfigChange`、`CwdChanged`、`DirectoryAdded`、`Worktree*`、`TaskCreated/Completed`、`TeammateIdle`）仍只做分类标注。
+
+## 0066 全局生命周期 hook
+
+`0066-global-lifecycle-hooks.patch`：
+
+- 安装进程级 `HookManager`，`Setup` 在 sidecar 启动时触发；
+- `ConfigChange` 在配置原子写入完成后触发；
+- `CwdChanged` 在会话工作目录实际变更后触发；
+- `TaskCreated` / `TaskCompleted` 由 `todo__todo_write` 映射：写入非空内容视为创建，清空视为完成；
+- `DirectoryAdded`、`WorktreeCreate/Remove`、`TeammateIdle` 在当前架构没有对应生命周期，UI 标记为“不适用”。
+
+## 0067 子代理 worktree 隔离
+
+`0067-agent-worktree-isolation.patch`：
+
+- 代理 frontmatter 的 `isolation: worktree` 会在父工作区的 git 仓库中创建临时 detached worktree，子代理在其中运行；
+- 子代理结束释放会话时，worktree 无改动则自动删除；有改动则保留并在日志中给出路径；
+- 非 git 工作区或 git 不可用时返回明确错误，不再静默回退。

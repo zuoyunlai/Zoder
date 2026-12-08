@@ -178,7 +178,7 @@ export function ClaudeAgentSettings() {
 
       <p className="text-[11px] text-muted-foreground">
         {t(
-          "当前仅展示定义；模型字段由后端执行，工具限制、预加载技能、记忆等尚未接入。",
+          "已执行：model、skills 预加载、tools/disallowedTools、permissionMode、maxTurns、memory、isolation: worktree；background 在异步 delegate 下默认生效。",
         )}
       </p>
     </div>

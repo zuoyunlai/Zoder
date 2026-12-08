@@ -589,8 +589,10 @@ const EN: Record<string, string> = {
   "未命名主题": "Untitled theme",
   "JSON 解析失败，请检查格式": "Invalid JSON. Check the format.",
   "Ztheme 主题": "Ztheme",
-  "粘贴主题 registry JSON，或选择本地文件。应用后会立即生效并保存。":
-    "Paste theme registry JSON or choose a local file. Applying it takes effect immediately and is saved.",
+  "粘贴 Ztheme 的 Registry JSON、变量 JSON 或主题链接，也可以选择本地文件。应用后会立即生效并保存。":
+    "Paste a Ztheme registry JSON, variable JSON, or theme link, or choose a local file. Applying it takes effect immediately and is saved.",
+  "正在读取主题链接…": "Reading the theme link…",
+  "已忽略 {count} 个不支持的变量": "Ignored {count} unsupported variables",
   "外观": "Appearance",
   "主题 JSON": "Theme JSON",
   "选择主题文件": "Choose theme file",
@@ -915,9 +917,14 @@ const EN: Record<string, string> = {
   "仅手动调用": "Manual only",
   "工具受限": "Tools limited",
   "本会话触发 {count} 次": "Triggered {count} time(s) this session",
+  "累计 {count} 次": "{count} time(s) total",
+  "共 {total} 个技能，{unused} 个从未使用":
+    "{total} skill(s), {unused} never used",
+  "只看未使用": "Show unused only",
+  "所有技能都至少用过一次": "Every skill has been used at least once",
   "参数提示：{hint}": "Argument hint: {hint}",
-  "user-invocable、disable-model-invocation、paths 已由后端执行；allowed-tools、model、context 等仍只保存。":
-    "user-invocable, disable-model-invocation and paths are enforced by the backend; allowed-tools, model and context are still stored only.",
+  "user-invocable、disable-model-invocation、paths、allowed-tools、model、effort、context: fork 已由后端执行；agent 仍只保存。":
+    "user-invocable, disable-model-invocation, paths, allowed-tools, model, effort and context: fork are enforced by the backend; agent is still stored only.",
   "子代理": "Subagents",
   "任务账本": "Task ledger",
   "{count} 个阻塞": "{count} blocked",
@@ -948,16 +955,54 @@ const EN: Record<string, string> = {
   "权限模式": "Permission mode",
   "工具": "Tools",
   "已预加载技能": "Preloaded skills",
-  "当前仅展示定义；模型字段由后端执行，工具限制、预加载技能、记忆等尚未接入。":
-    "Definitions are listed only; the model field is honored by the backend, while tool restrictions, preloaded skills and memory are not wired yet.",
+  "已执行：model、skills 预加载、tools/disallowedTools、permissionMode、maxTurns、memory、isolation: worktree；background 在异步 delegate 下默认生效。":
+    "Enforced: model, skills preloading, tools/disallowedTools, permissionMode, maxTurns, memory and isolation: worktree; background is inherent to the async delegate.",
   "{count} 个技能已修改": "{count} skill(s) changed",
   "{count} 个锁定技能已缺失": "{count} locked skill(s) missing",
   "技能锁已更新": "Skill lock updated",
+  "新建、编辑或导入项目技能时会自动记录哈希；修改后的技能在编辑或删除前会先确认。":
+    "Hashes are recorded automatically after creating, editing or importing project skills; changed skills ask for confirmation before edits or deletion.",
+  "该技能在技能锁之外被修改过。保存会覆盖这些改动。":
+    "This skill changed outside the lock. Saving will overwrite those changes.",
+  "另存为副本": "Save as copy",
+  "技能“{name}”已被外部修改。继续保存会覆盖这些改动。":
+    "Skill \"{name}\" was modified outside the lock. Saving will overwrite those changes.",
+  "技能“{name}”已被外部修改。删除会一并丢失这些改动，仍要删除吗？":
+    "Skill \"{name}\" was modified outside the lock. Deleting will discard those changes too. Delete anyway?",
+  "技能已保存，但技能锁更新失败：{error}":
+    "Skill saved, but the lock update failed: {error}",
+  "技能已删除，但技能锁更新失败：{error}":
+    "Skill deleted, but the lock update failed: {error}",
+  "导入返回了工作区外的技能路径：{path}":
+    "Import returned a skill path outside the workspace: {path}",
+  "已导入技能，但技能锁更新失败：{error}":
+    "Skills imported, but the lock update failed: {error}",
+  "运行时会启动本地命令：{commands}":
+    "Running the recipe will start local commands: {commands}",
+  "运行时会启用：{names}":
+    "Running the recipe will enable: {names}",
+  "该配方包含 {count} 个扩展。{detail} 仍要导入吗？":
+    "This recipe includes {count} extension(s). {detail} Import anyway?",
+  "无法确认配方是否被外部修改：{error}":
+    "Could not check whether the recipe changed outside the editor: {error}",
+  "配方文件已被外部修改。继续保存会覆盖这些改动；取消后可点「另存为副本」保留当前内容。":
+    "The recipe file changed outside the editor. Saving will overwrite those changes; cancel and choose Save as copy to keep the current content.",
+  "配方“{name}”已被外部修改。删除会一并丢失这些改动，仍要删除吗？":
+    "Recipe \"{name}\" was modified outside the editor. Deleting will discard those changes too. Delete anyway?",
   "同名技能已存在于{scope}":
     "A skill with this name already exists in {scope}",
   "导入技能": "Import skill",
   "选择技能 JSON 文件，或直接粘贴导出内容。":
     "Choose a skill JSON file, or paste exported content.",
+  "技能合集地址": "Skill collection URL",
+  "从 URL 导入": "Import from URL",
+  "下载中…": "Downloading…",
+  "下载失败：{error}。是否使用上次缓存的合集？":
+    "Download failed: {error}. Use the last cached collection?",
+  "已载入上次缓存的合集（{time}）":
+    "Loaded the last cached collection ({time})",
+  "仅桌面版支持从 URL 导入":
+    "Importing from a URL is only available in the desktop app.",
   "选择技能文件": "Choose skill file",
   "技能 JSON": "Skill JSON",
   "导入到": "Import to",

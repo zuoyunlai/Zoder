@@ -1,0 +1,246 @@
+diff --git a/crates/goose/src/agents/platform_extensions/summon.rs b/crates/goose/src/agents/platform_extensions/summon.rs
+index c53dd5e..f7524d2 100644
+--- a/crates/goose/src/agents/platform_extensions/summon.rs
++++ b/crates/goose/src/agents/platform_extensions/summon.rs
+@@ -399,12 +399,82 @@ fn read_agent_memory(path: &Path) -> String {
+         .to_string()
+ }
+ 
++fn agent_skill_names(properties: &HashMap<String, serde_json::Value>) -> Vec<String> {
++    match properties.get("skills") {
++        Some(serde_json::Value::String(text)) => text
++            .split(|ch: char| ch == ',' || ch.is_whitespace())
++            .map(str::trim)
++            .filter(|name| !name.is_empty())
++            .map(str::to_string)
++            .collect(),
++        Some(serde_json::Value::Array(items)) => items
++            .iter()
++            .filter_map(serde_json::Value::as_str)
++            .map(str::trim)
++            .filter(|name| !name.is_empty())
++            .map(str::to_string)
++            .collect(),
++        _ => Vec::new(),
++    }
++}
++
++fn with_agent_skills(source: &SourceEntry, working_dir: &Path) -> String {
++    let names = agent_skill_names(&source.properties);
++    if names.is_empty() {
++        return source.content.clone();
++    }
++    let available = crate::skills::list_installed_skills(Some(working_dir));
++    let mut instructions = source.content.clone();
++    for name in names {
++        if let Some(skill) = available.iter().find(|skill| skill.name == name) {
++            instructions.push_str(&format!(
++                "\n\n# Preloaded Skill: {}\n\n{}\n",
++                skill.name, skill.content
++            ));
++        }
++    }
++    instructions
++}
++
++fn agent_max_turns(properties: &HashMap<String, serde_json::Value>) -> Option<usize> {
++    properties
++        .get("maxTurns")
++        .and_then(serde_json::Value::as_u64)
++        .map(|turns| turns as usize)
++        .filter(|turns| *turns > 0)
++}
++
++fn agent_policy_properties(
++    properties: &HashMap<String, serde_json::Value>,
++) -> HashMap<String, serde_json::Value> {
++    let mut normalized = properties.clone();
++    if let Some(tools) = properties.get("tools") {
++        normalized.insert("allowed-tools".to_string(), tools.clone());
++    }
++    if let Some(tools) = properties.get("disallowedTools") {
++        normalized.insert("disallowed-tools".to_string(), tools.clone());
++    }
++    normalized
++}
++
++fn agent_permission_mode(properties: &HashMap<String, serde_json::Value>) -> Option<GooseMode> {
++    match properties
++        .get("permissionMode")
++        .and_then(serde_json::Value::as_str)?
++    {
++        "auto" | "acceptEdits" | "bypassPermissions" | "dontAsk" => Some(GooseMode::Auto),
++        "default" | "plan" | "manual" => Some(GooseMode::Approve),
++        _ => None,
++    }
++}
++
+ fn with_agent_memory(source: &SourceEntry, working_dir: &Path) -> String {
++    let base = with_agent_skills(source, working_dir);
+     let Some((path, scope)) = agent_memory_file(source, working_dir) else {
+-        return source.content.clone();
++        return base;
+     };
+     let memory = read_agent_memory(&path);
+-    let mut instructions = source.content.clone();
++    let mut instructions = base;
+     instructions.push_str(&format!("\n\n# Agent Memory ({scope})\n\n"));
+     if memory.is_empty() {
+         instructions.push_str("No notes yet. Build this memory as you work.\n");
+@@ -1043,22 +1113,23 @@ impl SummonClient {
+         let mut recipe = self
+             .build_delegate_recipe(&params, &parent.id, &parent.working_dir)
+             .await?;
+-        let agent_hooks = match &params.source {
++        let agent_source = match &params.source {
+             Some(source_name) => self
+                 .resolve_source(&parent.id, source_name, &parent.working_dir)
+                 .await
+                 .ok()
+                 .flatten()
+-                .filter(|source| source.source_type == SourceType::Agent)
+-                .and_then(|source| {
+-                    source
+-                        .properties
+-                        .get("hooks")
+-                        .cloned()
+-                        .map(|hooks| (hooks, source.path.clone()))
+-                }),
++                .filter(|source| source.source_type == SourceType::Agent),
+             None => None,
+         };
++        let agent_hooks = agent_source.as_ref().and_then(|source| {
++            source
++                .properties
++                .get("hooks")
++                .cloned()
++                .map(|hooks| (hooks, source.path.clone()))
++        });
++        let agent_properties = agent_source.map(|source| source.properties);
+         let subagent_config = self
+             .resolve_subagent_config(&params, &recipe, parent)
+             .await
+@@ -1072,7 +1143,10 @@ impl SummonClient {
+                 )
+             })?;
+ 
+-        let max_turns = subagent_config.max_turns;
++        let max_turns = agent_properties
++            .as_ref()
++            .and_then(agent_max_turns)
++            .unwrap_or(subagent_config.max_turns);
+         recipe
+             .settings
+             .get_or_insert(Settings {
+@@ -1121,17 +1195,26 @@ impl SummonClient {
+             .prompt
+             .clone()
+             .unwrap_or_else(|| "Begin.".to_string());
+-        self.context
+-            .session_manager
+-            .update(&child.id)
++        let mut update = self.context.session_manager.update(&child.id);
++        update = update
+             .recipe(Some(recipe))
+             .provider_name(&subagent_config.provider_name)
+             .model_config(subagent_config.model_config)
+-            .extension_data(extension_data)
++            .extension_data(extension_data);
++        if let Some(mode) = agent_properties.as_ref().and_then(agent_permission_mode) {
++            update = update.goose_mode(mode);
++        }
++        update
+             .apply()
+             .await
+             .map_err(|e| format!("Failed to save delegate configuration: {e}"))?;
+ 
++        if let Some(properties) = &agent_properties {
++            let normalized = agent_policy_properties(properties);
++            crate::agents::skill_tool_policy::register_skill(&child.id, &normalized);
++            crate::agents::skill_settings::register_skill(&child.id, &normalized);
++        }
++
+         self.context
+             .session_manager
+             .add_message(
+@@ -1350,7 +1433,7 @@ impl SummonClient {
+             goose_model: Some(m),
+             goose_provider: params.provider.clone(),
+             temperature: params.temperature,
+-            max_turns: None,
++            max_turns: agent_max_turns(&source.properties),
+         });
+ 
+         let mut builder = Recipe::builder()
+@@ -3255,4 +3338,71 @@ Body";
+         assert!(instructions.contains("prefer tests"));
+         assert!(instructions.contains("update"));
+     }
++
++    #[test]
++    fn agent_frontmatter_fields_drive_recipe_and_policy() {
++        let properties: HashMap<String, serde_json::Value> = serde_json::from_value(
++            serde_json::json!({
++                "skills": ["alpha", "beta"],
++                "maxTurns": 7,
++                "tools": "Read, Grep",
++                "disallowedTools": ["Bash"],
++                "permissionMode": "plan"
++            }),
++        )
++        .unwrap();
++
++        assert_eq!(agent_skill_names(&properties), vec!["alpha", "beta"]);
++        assert_eq!(agent_max_turns(&properties), Some(7));
++        let normalized = agent_policy_properties(&properties);
++        assert_eq!(
++            normalized.get("allowed-tools"),
++            Some(&serde_json::json!("Read, Grep"))
++        );
++        assert_eq!(
++            normalized.get("disallowed-tools"),
++            Some(&serde_json::json!(["Bash"]))
++        );
++        assert_eq!(agent_permission_mode(&properties), Some(GooseMode::Approve));
++    }
++
++    #[test]
++    fn preloads_agent_skills_from_workspace() {
++        let tmp = TempDir::new().unwrap();
++        let skill_dir = tmp.path().join(".agents/skills/alpha");
++        fs::create_dir_all(&skill_dir).unwrap();
++        fs::write(
++            skill_dir.join("SKILL.md"),
++            "---
++name: alpha
++description: A
++---
++ALPHA_BODY",
++        )
++        .unwrap();
++
++        let source = SourceEntry {
++            source_type: SourceType::Agent,
++            name: "reviewer".to_string(),
++            description: "Reviews".to_string(),
++            content: "BASE_INSTRUCTIONS".to_string(),
++            path: tmp
++                .path()
++                .join(".claude/agents/reviewer.md")
++                .to_string_lossy()
++                .to_string(),
++            global: false,
++            writable: true,
++            supporting_files: Vec::new(),
++            properties: serde_json::from_value(serde_json::json!({
++                "skills": ["alpha"]
++            }))
++            .unwrap(),
++        };
++
++        let instructions = with_agent_skills(&source, tmp.path());
++        assert!(instructions.contains("BASE_INSTRUCTIONS"));
++        assert!(instructions.contains("Preloaded Skill: alpha"));
++        assert!(instructions.contains("ALPHA_BODY"));
++    }
+ }

@@ -65,7 +65,23 @@ function isColor(value: string): boolean {
   return /^[0-9.%,\s/()deg-]+$/.test(value.slice(6, -1));
 }
 
-function validateVariable(
+export function isSupportedVariable(name: string): boolean {
+  return (
+    COLOR_KEYS.has(name) ||
+    name === "--radius" ||
+    name.startsWith("--radius-") ||
+    name === "--spacing" ||
+    name.startsWith("--spacing-") ||
+    name === "--tracking" ||
+    name.startsWith("--tracking-") ||
+    name === "--font" ||
+    name.startsWith("--font-") ||
+    name === "--shadow" ||
+    name.startsWith("--shadow-")
+  );
+}
+
+export function validateVariable(
   name: string,
   value: unknown,
   path: string,

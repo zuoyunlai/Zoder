@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { ThemeSettings } from "./settings/ThemeSettings";
 
 describe("ThemeSettings", () => {
@@ -24,7 +30,66 @@ describe("ThemeSettings", () => {
     expect(
       document.documentElement.style.getPropertyValue("--primary"),
     ).toBe("original");
-    expect(screen.getByRole("alert")).toHaveTextContent("css");
+    expect(screen.getByRole("alert")).toHaveTextContent("没有可用的主题变量");
+  });
+
+  it("applies a full Ztheme registry JSON with unprefixed keys", () => {
+    render(<ThemeSettings />);
+
+    fireEvent.change(screen.getByLabelText("主题 JSON"), {
+      target: {
+        value: JSON.stringify({
+          name: "Registry",
+          type: "registry:style",
+          css: { "@layer base": { body: { "letter-spacing": "0em" } } },
+          cssVars: {
+            theme: { "font-sans": "Inter, system-ui, sans-serif" },
+            light: {
+              background: "oklch(1 0 0)",
+              primary: "oklch(0.6 0.1 200)",
+              "chart-1": "oklch(0.5 0.1 1)",
+            },
+          },
+        }),
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "应用主题" }));
+
+    expect(
+      document.documentElement.style.getPropertyValue("--background"),
+    ).toBe("oklch(1 0 0)");
+    expect(
+      document.documentElement.style.getPropertyValue("--font-sans"),
+    ).toBe("Inter, system-ui, sans-serif");
+    expect(screen.getByText("已应用：Registry")).toBeInTheDocument();
+    expect(screen.getByText("已忽略 1 个不支持的变量")).toBeInTheDocument();
+  });
+
+  it("imports a theme from a Ztheme link", async () => {
+    const fetcher = vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () =>
+        JSON.stringify({
+          name: "Linked",
+          cssVars: { light: { primary: "oklch(0.5 0.1 200)" } },
+        }),
+    });
+    vi.stubGlobal("fetch", fetcher);
+    render(<ThemeSettings />);
+
+    fireEvent.change(screen.getByLabelText("主题 JSON"), {
+      target: { value: "http://localhost:3001/editor/theme/ocean" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "应用主题" }));
+
+    await waitFor(() =>
+      expect(screen.getByText("已应用：Linked")).toBeInTheDocument(),
+    );
+    expect(fetcher).toHaveBeenCalledWith(
+      "http://localhost:3001/r/themes/ocean",
+      { headers: { Accept: "application/json" } },
+    );
+    vi.unstubAllGlobals();
   });
 
   it("applies a valid theme", () => {
