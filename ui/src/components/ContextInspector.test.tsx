@@ -68,6 +68,35 @@ describe("ContextInspector", () => {
     expect(text).not.toContain(SECRET);
   });
 
+  it("shows estimated message tokens and copies them", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(
+      <ContextInspector
+        report={report}
+        messageEstimates={[
+          { label: "1. 用户消息", tokens: 100 },
+          { label: "2. 助手消息", tokens: 300 },
+        ]}
+        onClose={() => {}}
+      />,
+    );
+
+    expect(screen.getByText("会话消息（估算）")).toBeInTheDocument();
+    expect(screen.getByText("1. 用户消息")).toBeInTheDocument();
+    expect(screen.getByText(/75%/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "复制 JSON" }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    const text = writeText.mock.calls[0][0] as string;
+    expect(text).toContain("messageEstimates");
+    expect(text).toContain("助手消息");
+  });
+
   it("closes with the button and Escape", () => {
     const onClose = vi.fn();
     render(<ContextInspector report={report} onClose={onClose} />);

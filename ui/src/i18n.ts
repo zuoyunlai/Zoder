@@ -1369,6 +1369,11 @@ const EN: Record<string, string> = {
   "草稿总长度超过上限，较早的草稿未保存":
     "The draft total exceeded the limit; older drafts were not saved",
   "草稿保存失败：{message}": "Failed to save the draft: {message}",
+  "会话消息（估算）": "Session messages (estimated)",
+  "按字符数估算，与 goose 统计可能不同":
+    "Estimated from character counts; may differ from goose",
+  "用户消息": "User message",
+  "助手消息": "Assistant message",
 };
 
 export function hasEnglishTranslation(key: string): boolean {
