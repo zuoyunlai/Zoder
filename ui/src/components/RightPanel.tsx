@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Copy, Folder, FolderOpen, PanelRightClose, Search, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -84,7 +84,12 @@ export function RightPanel({
   const [searchMode, setSearchMode] = useState<RightPanelModeId>("files");
   const specId = selectedFile ? specIdFromPath(selectedFile) : null;
   const [specView, setSpecView] = useState<"spec" | "file">("spec");
+  const suppressSpecReset = useRef(false);
   useEffect(() => {
+    if (suppressSpecReset.current) {
+      suppressSpecReset.current = false;
+      return;
+    }
     setSpecView("spec");
   }, [selectedFile]);
   const previewEnabled = useFeature("Preview");
@@ -114,6 +119,12 @@ export function RightPanel({
   function openFile(path: string, line?: number) {
     setPendingLine(line ? { path, line } : null);
     onOpenFile(path);
+  }
+
+  function openSpecItem(path: string, line?: number) {
+    if (path !== selectedFile) suppressSpecReset.current = true;
+    setSpecView("file");
+    openFile(path, line);
   }
 
   function absolutePath(relative: string) {
@@ -435,7 +446,7 @@ export function RightPanel({
             specId={specId}
             selectedFile={selectedFile}
             fileContent={fileContent}
-            onOpenFile={openFile}
+            onOpenFile={openSpecItem}
           />
         ) : fileError ? (
           <div className="space-y-2 p-3">

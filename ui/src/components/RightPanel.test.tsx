@@ -392,9 +392,11 @@ describe("RightPanel", () => {
       "## 假设",
       "- 用户有写权限。",
     ].join("\n");
+    const onOpenFile = vi.fn();
     renderPanel({
       selectedFile: "docs/specs/demo/PRODUCT.md",
       fileContent: product,
+      onOpenFile,
     });
 
     expect(
@@ -411,5 +413,13 @@ describe("RightPanel", () => {
     expect(
       await screen.findByRole("button", { name: "TECH" }),
     ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /FR-001/ })[0],
+    );
+    expect(onOpenFile).toHaveBeenCalledWith("docs/specs/demo/PRODUCT.md");
+    expect(
+      screen.queryByRole("button", { name: "TECH" }),
+    ).not.toBeInTheDocument();
   });
 });

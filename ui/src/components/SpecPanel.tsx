@@ -197,7 +197,7 @@ function SpecCard({
 function SpecText({ text }: { text: string | null }) {
   if (!text) return null;
   return (
-    <p className="whitespace-pre-wrap text-xs text-muted-foreground">{text}</p>
+    <p className="whitespace-pre-wrap break-words text-xs text-muted-foreground">{text}</p>
   );
 }
 
@@ -314,7 +314,7 @@ function RequirementRow({
           <span className="rounded bg-muted px-1 py-0.5 font-mono text-[10px]">
             {item.id}
           </span>
-          <span className="min-w-0 text-xs">{item.text}</span>
+          <span className="min-w-0 break-words text-xs">{item.text}</span>
         </span>
         <span className="mt-0.5 block text-[10px] text-muted-foreground">
           {coverage.length > 0
@@ -355,7 +355,7 @@ function DefinitionRow({
               {ref}
             </span>
           ))}
-          <span className="min-w-0 text-xs">{item.text}</span>
+          <span className="min-w-0 break-words text-xs">{item.text}</span>
         </span>
       </button>
     </li>
@@ -516,7 +516,7 @@ function TaskRow({
                 {ref}
               </span>
             ))}
-            <span className={`text-xs ${task.checked ? "text-muted-foreground line-through" : ""}`}>
+            <span className={`break-words text-xs ${task.checked ? "text-muted-foreground line-through" : ""}`}>
               {task.text}
             </span>
           </span>
