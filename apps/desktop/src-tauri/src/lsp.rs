@@ -195,14 +195,47 @@ fn write_message<W: Write>(writer: &mut W, value: &Value) -> io::Result<()> {
     writer.flush()
 }
 
+fn read_line_capped<R: BufRead>(reader: &mut R, limit: usize) -> io::Result<Option<String>> {
+    let mut bytes = Vec::new();
+    loop {
+        let (take, terminated) = {
+            let available = reader.fill_buf()?;
+            if available.is_empty() {
+                return Ok(if bytes.is_empty() {
+                    None
+                } else {
+                    Some(String::from_utf8_lossy(&bytes).into_owned())
+                });
+            }
+            match available.iter().position(|byte| *byte == b'\n') {
+                Some(index) => (index + 1, true),
+                None => (available.len(), false),
+            }
+        };
+        if bytes.len() + take > limit {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "语言服务器头部过长",
+            ));
+        }
+        {
+            let available = reader.fill_buf()?;
+            bytes.extend_from_slice(&available[..take]);
+        }
+        reader.consume(take);
+        if terminated {
+            return Ok(Some(String::from_utf8_lossy(&bytes).into_owned()));
+        }
+    }
+}
+
 fn read_message<R: BufRead>(reader: &mut R) -> io::Result<Option<Value>> {
     let mut length: Option<usize> = None;
     let mut saw_header = false;
     loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 {
+        let Some(line) = read_line_capped(reader, MAX_MESSAGE_BYTES)? else {
             return Ok(None);
-        }
+        };
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
             break;
@@ -699,6 +732,12 @@ mod tests {
             values.push(value);
         }
         values
+    }
+
+    #[test]
+    fn rejects_oversized_header_lines() {
+        let mut reader = &b"X-Long: 123456789012345\r\n\r\n"[..];
+        assert!(read_line_capped(&mut reader, 8).is_err());
     }
 
     #[test]
