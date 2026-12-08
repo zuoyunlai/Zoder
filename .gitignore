@@ -15,6 +15,7 @@ eval/
 .claude/*.png
 .playwright-mcp/
 .tmp_*
+.zoder/
 .video_agent/
 
 # node

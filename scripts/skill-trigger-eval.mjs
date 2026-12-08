@@ -69,6 +69,17 @@ export const DEFAULT_SKILLS = [
       "ZODER_SKILL_LOADED: verify",
     ].join("\n"),
   },
+  {
+    name: "sdd",
+    description:
+      "当执行多任务实现计划，或需要在上下文压缩后恢复任务状态时使用。",
+    body: [
+      "在 .zoder/sdd/ledger.json 维护任务账本。",
+      "每完成一个任务就更新状态和 commit。",
+      "",
+      "ZODER_SKILL_LOADED: sdd",
+    ].join("\n"),
+  },
 ];
 
 export const DEFAULT_CASES = [
@@ -113,6 +124,11 @@ export const DEFAULT_CASES = [
     id: "verify-change",
     prompt: "这次改动先别急着说完成，先运行相关测试确认一下。",
     expectSkill: "verify",
+  },
+  {
+    id: "multi-task-plan",
+    prompt: "按计划执行这个多任务实现，并用任务账本记录每个任务的进度。",
+    expectSkill: "sdd",
   },
   {
     id: "small-change",

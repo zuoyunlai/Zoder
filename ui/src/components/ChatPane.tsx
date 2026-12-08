@@ -8,6 +8,8 @@ import { turnDiffs } from "../acp/turnDiff";
 import { Composer } from "./Composer";
 import { DictationButton } from "./DictationButton";
 import { SubagentPanel } from "./SubagentPanel";
+import { TaskLedger } from "./TaskLedger";
+import { useAppStore } from "../state/store";
 import type {
   ComposerHandle,
   ComposerMenuAction,
@@ -110,6 +112,7 @@ export function ChatPane({
   readOnly = false,
 }: ChatPaneProps) {
   const t = useT();
+  const workspace = useAppStore((state) => state.workspace);
   const degraded = useMemo(() => degradationReason(items), [items]);
   const turn = useMemo(() => turnDiffs(items), [items]);
   const listRef = useRef<HTMLDivElement>(null);
@@ -389,6 +392,7 @@ export function ChatPane({
           target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
         }}
       />
+      <TaskLedger workspace={workspace} revision={items.length} />
       {readOnly ? (
         <p className="mx-auto w-full rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
           {t("只读连接：可以查看会话，不能发送消息或审批。")}

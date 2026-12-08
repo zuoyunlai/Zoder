@@ -91,6 +91,17 @@ bootstrap 都通过工作区 `AGENTS.md` 注入；探针已确认模型能复述
   - new-feature 0/1：模型加载了用户全局的 `prototype-craft`（foreign），
     没有加载 brainstorm；这是全局技能竞争，不是 tdd/verify 的问题。
 
+### SDD 账本
+
+- 约定文件：`.zoder/sdd/ledger.json`，任务包含 `id`、`title`、`status`、
+  `base`、`head`、`review`、`notes`。
+- 内置 `sdd` 技能（补丁 0058）说明账本格式和更新规则；`plan` 技能（补丁 0059）
+  在多任务执行时引用该账本。
+- UI 在聊天区渲染 `TaskLedger`：读取账本，显示任务状态、commit 范围和审查结论；
+  文件缺失时静默，格式错误时提示。
+- 测试：账本解析器 6 条、任务面板组件 3 条，全量 UI 测试通过。
+- 待验证：sidecar 重建后，`sdd` 技能在评测中的触发情况。
+
 ## 结论
 
 1. **v1 的强规则最可靠，但会过度触发**：所有预期用例 100% 触发，代价是 small-change 偶尔加载 brainstorm（2/12）。

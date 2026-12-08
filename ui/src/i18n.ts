@@ -919,6 +919,14 @@ const EN: Record<string, string> = {
   "user-invocable、disable-model-invocation、paths 已由后端执行；allowed-tools、model、context 等仍只保存。":
     "user-invocable, disable-model-invocation and paths are enforced by the backend; allowed-tools, model and context are still stored only.",
   "子代理": "Subagents",
+  "任务账本": "Task ledger",
+  "{count} 个阻塞": "{count} blocked",
+  "阻塞": "Blocked",
+  "审查": "Review",
+  "待审查": "Pending review",
+  "通过": "Passed",
+  "有问题": "Issues",
+  "账本格式无法解析": "Could not parse the ledger",
   "上下文已用 {percent}%，建议压缩或新开会话":
     "Context is {percent}% full; compact or start a new session.",
   "上下文较满，建议压缩或新开会话":
