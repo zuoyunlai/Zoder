@@ -28,6 +28,7 @@ mod provider_models;
 mod query;
 mod redaction;
 mod redaction_settings;
+mod review_package;
 mod secret_broker;
 mod secrets;
 mod session_db;

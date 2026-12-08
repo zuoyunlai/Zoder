@@ -1,0 +1,226 @@
+use std::path::Path;
+use std::process::Command;
+
+pub const MAX_DIFF_BYTES: usize = 256 * 1024;
+
+pub struct ReviewPackage {
+    pub relative: String,
+    pub content: String,
+    pub truncated: bool,
+}
+
+pub fn safe_task_id(task_id: &str) -> String {
+    let mut out = String::with_capacity(task_id.len());
+    for ch in task_id.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
+            out.push(ch);
+        } else {
+            out.push('-');
+        }
+    }
+    if out.is_empty() {
+        "task".to_string()
+    } else {
+        out
+    }
+}
+
+fn is_hex_ref(value: &str) -> bool {
+    (4..=40).contains(&value.len()) && value.chars().all(|ch| ch.is_ascii_hexdigit())
+}
+
+fn run_git(workspace: &Path, args: &[&str]) -> Result<std::process::Output, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(workspace)
+        .args(["-c", "core.quotepath=false", "-c", "core.autocrlf=false"])
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .map_err(|error| format!("无法运行 git：{error}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(output)
+}
+
+fn truncate_at_boundary(text: &str, max: usize) -> (String, bool) {
+    if text.len() <= max {
+        return (text.to_string(), false);
+    }
+    let mut cut = max;
+    while cut > 0 && !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    (text[..cut].to_string(), true)
+}
+
+pub fn review_package(
+    workspace: &Path,
+    task_id: &str,
+    base: &str,
+    head: &str,
+) -> Result<ReviewPackage, String> {
+    review_package_with_limit(workspace, task_id, base, head, MAX_DIFF_BYTES)
+}
+
+fn review_package_with_limit(
+    workspace: &Path,
+    task_id: &str,
+    base: &str,
+    head: &str,
+    max_diff_bytes: usize,
+) -> Result<ReviewPackage, String> {
+    if !workspace.is_dir() {
+        return Err("工作区不是目录".to_string());
+    }
+    if !is_hex_ref(base) || !is_hex_ref(head) {
+        return Err("base/head 必须是 commit id".to_string());
+    }
+
+    let range = format!("{base}..{head}");
+    let log = String::from_utf8_lossy(&run_git(workspace, &["log", "--format=%h %s", &range])?.stdout)
+        .trim_end()
+        .to_string();
+    let stat = String::from_utf8_lossy(&run_git(workspace, &["diff", "--stat", &range])?.stdout)
+        .trim_end()
+        .to_string();
+    let raw_diff = String::from_utf8_lossy(
+        &run_git(workspace, &["diff", "--no-color", "--no-ext-diff", &range])?.stdout,
+    )
+    .to_string();
+    let (diff, truncated) = truncate_at_boundary(&raw_diff, max_diff_bytes);
+
+    let mut content = format!(
+        "# 审查包：{task_id}\n\n- base: {base}\n- head: {head}\n\n## 提交\n{log}\n\n## 变更统计\n{stat}\n\n## 差异\n{diff}"
+    );
+    if truncated {
+        content.push_str(&format!(
+            "\n\n[已截断：diff 超过 {max_diff_bytes} 字节]\n"
+        ));
+    }
+
+    Ok(ReviewPackage {
+        relative: format!(".zoder/sdd/reviews/{}.review.md", safe_task_id(task_id)),
+        content,
+        truncated,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn unique_root() -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "zoder-review-package-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    fn git(root: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args([
+                "-c",
+                "user.name=Zoder Test",
+                "-c",
+                "user.email=test@zoder.local",
+            ])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {:?} failed", args);
+    }
+
+    fn repo_with_two_commits() -> (PathBuf, String, String) {
+        let root = unique_root();
+        fs::create_dir_all(&root).unwrap();
+        git(&root, &["init"]);
+        fs::write(root.join("a.txt"), "one\n").unwrap();
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-m", "first"]);
+        let base = String::from_utf8(
+            Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_string();
+        fs::write(root.join("a.txt"), "two\n").unwrap();
+        git(&root, &["commit", "-am", "second"]);
+        let head = String::from_utf8(
+            Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_string();
+        (root, base, head)
+    }
+
+    #[test]
+    fn builds_log_stat_and_diff() {
+        let (root, base, head) = repo_with_two_commits();
+        let package = review_package(&root, "task-1", &base, &head).unwrap();
+
+        assert_eq!(package.relative, ".zoder/sdd/reviews/task-1.review.md");
+        assert!(package.content.contains("second"));
+        assert!(package.content.contains("a.txt"));
+        assert!(package.content.contains("-one"));
+        assert!(package.content.contains("+two"));
+        assert!(!package.truncated);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rejects_non_hex_refs() {
+        let (root, _base, head) = repo_with_two_commits();
+        assert!(review_package(&root, "t", "-n1", &head).is_err());
+        assert!(review_package(&root, "t", "HEAD~1..x", &head).is_err());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rejects_a_non_git_workspace() {
+        let root = unique_root();
+        fs::create_dir_all(&root).unwrap();
+        assert!(review_package(&root, "t", "abcdef", "abcdef").is_err());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn truncates_the_diff_at_the_limit() {
+        let (root, base, head) = repo_with_two_commits();
+        let package = review_package_with_limit(&root, "t", &base, &head, 20).unwrap();
+        assert!(package.truncated);
+        assert!(package.content.contains("已截断"));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn sanitizes_task_ids() {
+        assert_eq!(safe_task_id("a/b c"), "a-b-c");
+        assert_eq!(safe_task_id("../x"), "..-x");
+        assert_eq!(safe_task_id(""), "task");
+    }
+}
