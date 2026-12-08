@@ -1,0 +1,99 @@
+--- a/crates/goose/src/sources.rs
++++ b/crates/goose/src/sources.rs
+@@ -699,6 +699,35 @@
+ 
+ // --- Public CRUD ---
+ 
++fn canonical_existing_ancestor(path: &Path) -> std::io::Result<PathBuf> {
++    let mut current = path;
++    loop {
++        match current.canonicalize() {
++            Ok(canonical) => return Ok(canonical),
++            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
++                current = current.parent().ok_or(error)?;
++            }
++            Err(error) => return Err(error),
++        }
++    }
++}
++
++fn ensure_project_skill_path(dir: &Path, project_dir: Option<&str>) -> Result<(), Error> {
++    let project_dir = project_dir.ok_or_else(|| {
++        Error::invalid_params().data("projectDir is required when global is false")
++    })?;
++    let project_root = Path::new(project_dir).canonicalize().map_err(|error| {
++        Error::invalid_params().data(format!("Invalid project directory: {error}"))
++    })?;
++    let target = canonical_existing_ancestor(dir).map_err(|error| {
++        Error::internal_error().data(format!("Failed to resolve skill directory: {error}"))
++    })?;
++    if !target.starts_with(&project_root) {
++        return Err(Error::invalid_params().data("Skill directory escapes the project root"));
++    }
++    Ok(())
++}
++
+ pub fn create_source(
+     source_type: SourceType,
+     name: &str,
+@@ -717,6 +746,9 @@
+         SourceType::Skill => {
+             validate_skill_name(name)?;
+             let dir = skill_base_dir(global, project_dir)?.join(name);
++            if !global {
++                ensure_project_skill_path(&dir, project_dir)?;
++            }
+ 
+             if dir.exists() {
+                 return Err(Error::invalid_params()
+@@ -726,6 +758,9 @@
+             fs::create_dir_all(&dir).map_err(|e| {
+                 Error::internal_error().data(format!("Failed to create source directory: {e}"))
+             })?;
++            if !global {
++                ensure_project_skill_path(&dir, project_dir)?;
++            }
+             let file_path = dir.join("SKILL.md");
+             let md = build_skill_md(name, description, content, &properties);
+             fs::write(&file_path, md).map_err(|e| {
+@@ -1351,6 +1386,40 @@
+         .unwrap();
+     }
+ 
++    #[test]
++    fn project_skill_sources_reject_symlinked_base() {
++        let tmp = TempDir::new().unwrap();
++        let project = tmp.path().join("project");
++        let outside = tmp.path().join("outside");
++        std::fs::create_dir_all(project.join(".agents")).unwrap();
++        std::fs::create_dir_all(&outside).unwrap();
++        let link = project.join(".agents").join("skills");
++
++        #[cfg(unix)]
++        let created = std::os::unix::fs::symlink(&outside, &link).is_ok();
++        #[cfg(windows)]
++        let created = std::os::windows::fs::symlink_dir(&outside, &link).is_ok();
++        #[cfg(not(any(unix, windows)))]
++        let created = false;
++        if !created {
++            return;
++        }
++
++        let error = create_source(
++            SourceType::Skill,
++            "demo",
++            "demo description",
++            "demo body",
++            false,
++            Some(project.to_str().unwrap()),
++            HashMap::new(),
++        )
++        .unwrap_err();
++
++        assert!(format!("{error:?}").contains("escapes the project root"));
++        assert!(!outside.join("demo").exists());
++    }
++
+     #[cfg(unix)]
+     #[test]
+     fn project_agent_sources_reject_external_symlinked_roots() {

@@ -140,6 +140,21 @@ describe("SkillSettings", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("labels the winning skill layer", async () => {
+    storeState.listSkills.mockResolvedValue([
+      {
+        ...reviewSkill,
+        name: "内置技能",
+        path: "builtin://skills/builtin",
+        type: "builtinSkill",
+      },
+    ]);
+    render(<SkillSettings />);
+
+    expect(await screen.findByText("内置技能")).toBeInTheDocument();
+    expect(screen.getByText("内置")).toBeInTheDocument();
+  });
+
   it("shows and updates the project skill lock", async () => {
     render(<SkillSettings />);
 
@@ -309,6 +324,18 @@ describe("SkillSettings", () => {
       ),
     );
     expect(await screen.findByText("已导入 2 个技能")).toBeInTheDocument();
+  });
+
+  it("loads the built-in offline skill example", async () => {
+    render(<SkillSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "导入技能" }));
+    fireEvent.click(screen.getByRole("button", { name: "内置示例" }));
+
+    expect(
+      (screen.getByLabelText("技能 JSON") as HTMLTextAreaElement).value,
+    ).toContain("offline-example");
   });
 
   it("caches a downloaded skill collection", async () => {

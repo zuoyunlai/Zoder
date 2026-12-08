@@ -56,6 +56,15 @@ export function AppSettings() {
     setError(null);
     setMessage(null);
     try {
+      if (
+        !window.confirm(
+          t(
+            "导入的应用会在沙箱中运行脚本并可能访问网络。继续导入吗？",
+          ),
+        )
+      ) {
+        return;
+      }
       const name = await importApp(importHtml);
       setImportHtml(null);
       setMessage(t("已导入应用“{name}”", { name }));

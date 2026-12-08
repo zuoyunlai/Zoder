@@ -205,3 +205,10 @@ git commit -m "test: cover provider switching and document key setup"
 **审查重点对应：** Key 隔离（Task 1）、配置回填（Task 3）、旧 Key（Task 1）、浏览器模式（Task 2、4）、E2E 通知（Task 4）。
 
 **未覆盖：** 能力画像不改变请求行为；按模型降级仍需四家模型实测数据后设计。Key 保存后需重启 sidecar。
+
+## 需求追溯
+
+本计划为历史实施计划，暂无对应的结构化规格（`docs/specs/<id>/PRODUCT.md`）。若补规格，至少需要覆盖以下用户可见行为：
+
+- 按 provider 保存 Key，并在会话内切换 provider / model（Task 1、3）。
+- 设置界面展示能力画像与降级提示（Task 2）。

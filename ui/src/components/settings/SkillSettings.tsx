@@ -14,8 +14,10 @@ import {
 } from "lucide-react";
 import { useAppStore } from "../../state/store";
 import { getPlatformCapabilities } from "../../platform/policy";
+import { BUILTIN_SKILL_COLLECTION } from "../../builtinSkillCollection";
 import { useT } from "../../i18n";
 import { lintSkill, skillMeta, type SkillEntry } from "../../skills";
+import { skillLayer, skillLayerKey } from "../../skillLayers";
 import { skillUsage } from "../../skillUsage";
 import { loadSkillUsage, totalFor } from "../../skillUsageStore";
 import {
@@ -590,6 +592,17 @@ export function SkillSettings() {
           >
             {fetching ? t("下载中…") : t("从 URL 导入")}
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setImporting({ ...importing, data: BUILTIN_SKILL_COLLECTION });
+              setError(null);
+              setMessage(t("已载入内置示例技能"));
+            }}
+            className="shrink-0 rounded-md border border-border px-3 py-1.5 text-sm"
+          >
+            {t("内置示例")}
+          </button>
         </div>
         <input
           type="file"
@@ -878,6 +891,11 @@ export function SkillSettings() {
           <p className="mt-1 text-xs text-muted-foreground">
             {t("技能会在相关任务中作为提示词加载，可保存到当前工作区或全局。")}
           </p>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            {t(
+              "同名技能按 项目 → 插件 → 全局 → 内置 的优先级加载；列表只显示生效的一份。",
+            )}
+          </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <button
@@ -990,6 +1008,7 @@ export function SkillSettings() {
         <ul className="space-y-2">
           {visibleSkills.map((skill) => {
             const meta = skillMeta(skill);
+            const layer = skillLayer(skill);
             return (
             <li
               key={skill.path}
@@ -1001,7 +1020,7 @@ export function SkillSettings() {
                     {skill.name}
                   </span>
                   <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                    {skill.global ? t("全局") : t("工作区")}
+                    {t(skillLayerKey(layer))}
                   </span>
                   {!skill.writable ? (
                     <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">

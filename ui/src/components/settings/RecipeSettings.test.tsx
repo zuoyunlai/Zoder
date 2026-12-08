@@ -28,6 +28,7 @@ vi.mock("../../state/store", () => ({
 }));
 
 import { RecipeSettings } from "./RecipeSettings";
+import { RECIPE_SOURCES_KEY } from "../../recipeSources";
 
 const recipe = {
   id: "code-review",
@@ -86,6 +87,7 @@ const developerExtension = {
 
 describe("RecipeSettings", () => {
   beforeEach(() => {
+    localStorage.clear();
     storeState.listRecipes.mockReset();
     storeState.saveRecipe.mockReset();
     storeState.deleteRecipe.mockReset();
@@ -315,6 +317,36 @@ describe("RecipeSettings", () => {
     );
     expect(storeState.saveRecipe).toHaveBeenCalledWith(imported);
     expect(await screen.findByText("配方已导入")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        JSON.parse(localStorage.getItem(RECIPE_SOURCES_KEY) ?? "{}")[
+          "code-review"
+        ],
+      ).toMatchObject({ source: "content" }),
+    );
+  });
+
+  it("refuses to delete a recipe modified after import", async () => {
+    localStorage.setItem(
+      RECIPE_SOURCES_KEY,
+      JSON.stringify({
+        "code-review": {
+          originalHash: "original",
+          savedHash: "changed",
+          source: "deeplink",
+          importedAt: "2026-12-09T00:00:00Z",
+        },
+      }),
+    );
+    render(<RecipeSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "删除 代码审查" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "已取消删除",
+    );
+    expect(storeState.deleteRecipe).not.toHaveBeenCalled();
   });
 
   it("asks before importing a recipe that starts local commands", async () => {

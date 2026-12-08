@@ -1,0 +1,226 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import {
+  parseArgs,
+  recoverSessionDb,
+  scanPageRecords,
+} from "./recover-sessions-db-pages.mjs";
+
+const sessionColumns = [
+  "id",
+  "name",
+  "description",
+  "user_set_name",
+  "session_type",
+  "working_dir",
+  "created_at",
+  "updated_at",
+  "extension_data",
+  ...Array.from({ length: 25 }, (_, index) => `extra_${index}`),
+];
+const messageColumns = [
+  "id",
+  "message_id",
+  "session_id",
+  "role",
+  "content_json",
+  "created_timestamp",
+  "timestamp",
+  "tokens",
+  "metadata_json",
+];
+
+function makeFixture({ includeSecondSession = true } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zoder-recover-pages-"));
+  const dbPath = path.join(dir, "sessions.db");
+  const db = new DatabaseSync(dbPath);
+  db.exec(`
+    create table sessions(
+      ${sessionColumns
+        .map((column, index) =>
+          index === 0 ? `${column} text primary key` : `${column} text`,
+        )
+        .join(", ")}
+    );
+    create table messages(
+      id integer primary key autoincrement,
+      message_id text,
+      session_id text not null,
+      role text not null,
+      content_json text not null,
+      created_timestamp integer not null,
+      timestamp text,
+      tokens integer,
+      metadata_json text
+    );
+    create table usage_ledger(
+      id integer primary key autoincrement,
+      session_id text not null,
+      created_timestamp integer not null,
+      model text,
+      input_tokens integer,
+      output_tokens integer,
+      total_tokens integer,
+      cache_read_tokens integer,
+      cache_write_tokens integer,
+      cost real,
+      cost_source text,
+      is_compaction integer default 0
+    );
+    create table schema_version(
+      version integer primary key,
+      applied_at text
+    );
+  `);
+
+  const insertSession = db.prepare(
+    `insert into sessions (${sessionColumns.join(", ")})
+     values (${sessionColumns.map(() => "?").join(", ")})`,
+  );
+  const sessionRow = (id, name, workingDir) => {
+    const row = sessionColumns.map(() => null);
+    row[0] = id;
+    row[1] = name;
+    row[2] = "";
+    row[3] = 0;
+    row[4] = "acp";
+    row[5] = workingDir;
+    row[6] = "2026-12-09 00:00:00";
+    row[7] = "2026-12-09 00:00:00";
+    row[8] = "{}";
+    return row;
+  };
+  insertSession.run(...sessionRow("20261209_1", "One", "G:\\proj"));
+  if (includeSecondSession) {
+    insertSession.run(...sessionRow("20261209_2", "Two", "G:\\proj"));
+  }
+
+  const insertMessage = db.prepare(
+    `insert into messages
+      (message_id, session_id, role, content_json, created_timestamp, timestamp)
+     values (?, ?, ?, ?, ?, ?)`,
+  );
+  insertMessage.run(
+    "msg_1",
+    "20261209_1",
+    "user",
+    JSON.stringify([{ type: "text", text: "hello" }]),
+    100,
+    "2026-12-09 00:00:01",
+  );
+  insertMessage.run(
+    "msg_2",
+    "20261209_2",
+    "user",
+    JSON.stringify([
+      {
+        type: "text",
+        text: "<working-directory>G:\\proj</working-directory>",
+      },
+    ]),
+    200,
+    "2026-12-09 00:00:02",
+  );
+
+  db.prepare(
+    `insert into usage_ledger (session_id, created_timestamp, model, total_tokens)
+     values (?, ?, ?, ?)`,
+  ).run("20261209_1", 100, "test-model", 10);
+  db.prepare("insert into schema_version (version, applied_at) values (?, ?)").run(
+    2,
+    "2026-12-09 00:00:00",
+  );
+  db.close();
+  return { dir, dbPath };
+}
+
+function readPageSize(buffer) {
+  return buffer[16] === 0 && buffer[17] === 1
+    ? 65536
+    : buffer.readUInt16BE(16);
+}
+
+test("parses command line flags", () => {
+  assert.deepEqual(parseArgs(["--apply", "--no-synthesize", "--db", "x.db"]), {
+    dbPath: "x.db",
+    apply: true,
+    synthesize: false,
+    outPath: null,
+  });
+});
+
+test("recovers readable rows and synthesizes orphan sessions", () => {
+  const { dir, dbPath } = makeFixture({ includeSecondSession: false });
+  const result = recoverSessionDb({ dbPath, log: () => {} });
+  assert.equal(result.counts.sessions, 2);
+  assert.equal(result.counts.messages, 2);
+  assert.equal(result.counts.usage_ledger, 1);
+
+  const recovered = new DatabaseSync(result.recoveredPath, { readOnly: true });
+  const synthesized = recovered
+    .prepare('select * from sessions where id = ?')
+    .get("20261209_2");
+  assert.equal(synthesized.name, "Recovered 20261209_2");
+  assert.equal(synthesized.working_dir, "G:\\proj");
+  assert.equal(
+    recovered.prepare("pragma integrity_check").get().integrity_check,
+    "ok",
+  );
+  recovered.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("scans raw pages when a table cannot be selected", () => {
+  const { dir, dbPath } = makeFixture();
+  const buffer = fs.readFileSync(dbPath);
+  const pageSize = readPageSize(buffer);
+  const usable = pageSize - buffer[20];
+  const records = scanPageRecords(buffer, pageSize, usable);
+  const sessionsPage = records.find(
+    (record) => record.values.length === sessionColumns.length,
+  )?.page;
+  assert.ok(sessionsPage, "expected a sessions leaf page");
+
+  const pageStart = (sessionsPage - 1) * pageSize;
+  const cellCount = buffer.readUInt16BE(pageStart + 3);
+  buffer.writeUInt16BE(0xffff, pageStart + 8 + (cellCount - 1) * 2);
+  // An out-of-range cell content offset makes every SQLite version reject
+  // the page, while the raw scanner (which ignores it) still reads the cells.
+  buffer.writeUInt16BE(1, pageStart + 5);
+  fs.writeFileSync(dbPath, buffer);
+
+  const broken = new DatabaseSync(dbPath, { readOnly: true });
+  assert.throws(() => broken.prepare("select * from sessions").all());
+  broken.close();
+
+  const result = recoverSessionDb({ dbPath, log: () => {} });
+  assert.ok(result.counts.sessions >= 1);
+  assert.equal(result.counts.messages, 2);
+  const recovered = new DatabaseSync(result.recoveredPath, { readOnly: true });
+  assert.equal(
+    recovered.prepare("pragma integrity_check").get().integrity_check,
+    "ok",
+  );
+  recovered.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("apply replaces the active database and keeps the original", () => {
+  const { dir, dbPath } = makeFixture();
+  const result = recoverSessionDb({ dbPath, apply: true, log: () => {} });
+  assert.equal(result.applied, true);
+  assert.ok(
+    fs.existsSync(path.join(result.backupDir, "replaced", "sessions.db")),
+  );
+  const active = new DatabaseSync(dbPath, { readOnly: true });
+  assert.equal(
+    active.prepare("pragma integrity_check").get().integrity_check,
+    "ok",
+  );
+  active.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});

@@ -42,6 +42,7 @@ Step 'spec analysis' { & node scripts/analyze-specs.mjs --strict }
 Step 'spec analysis tests' { & node --test scripts/analyze-specs.test.mjs }
 Step 'model-visible surface' { & node scripts/check-model-surface.mjs }
 Step 'model-visible surface tests' { & node --test scripts/check-model-surface.test.mjs }
+Step 'session recovery tests' { & node --test scripts/recover-sessions-db-pages.test.mjs }
 Step 'rustfmt' { & $Cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check }
 Step 'clippy' {
     & $Cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings

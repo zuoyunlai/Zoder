@@ -190,11 +190,12 @@ export function RightDock({
       ) : mode === "changes" ? (
         <ChangesPanel items={items} />
       ) : mode === "companion" ? (
-        <div className="app-scroll min-h-0 flex-1 overflow-y-auto p-2">
+        <div className="flex min-h-0 flex-1 flex-col p-2">
           <CompanionPanel
             workspace={panelProps.workspace}
             revision={items.length}
             onSend={onSend}
+            fill
             empty={
               <p className="text-xs text-muted-foreground">
                 {t(

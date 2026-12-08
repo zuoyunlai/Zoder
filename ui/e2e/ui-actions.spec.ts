@@ -63,6 +63,23 @@ test("shows turn and session cost from agent usage", async ({ page }) => {
   await expect(cost).toHaveAttribute("title", /按 API 价估算/);
 });
 
+test("offers compaction near the context limit and preserves the draft", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  const composer = page.getByPlaceholder("发送消息，/ 调用指令");
+  await composer.fill("上下文临界");
+  await composer.press("Enter");
+  await expect(page.getByText("你好完成")).toBeVisible();
+
+  const banner = page.getByRole("alert").filter({ hasText: "上下文已用" });
+  await expect(banner).toBeVisible();
+
+  await composer.fill("保留这段草稿");
+  await banner.getByRole("button", { name: "压缩上下文" }).click();
+  await expect(composer).toHaveValue("保留这段草稿\n/compact ");
+});
+
 test("previews a local server from tool output", async ({ page }) => {
   await page.getByRole("button", { name: "新建会话", exact: true }).click();
   const composer = page.getByPlaceholder("发送消息，/ 调用指令");

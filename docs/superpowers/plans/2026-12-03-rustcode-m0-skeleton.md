@@ -820,3 +820,10 @@ git commit -m "test: add dual-client end-to-end coverage and run docs"
 **审查重点对应：** SSE 分块（Task 2、8）、令牌（Task 5）、持久化幂等（Task 4、5）、上游异常（Task 2、4）、静态/API 优先级（Task 6）均有测试。
 
 **未覆盖：** 工具调用、权限、MCP、插件兼容、Ztheme 导入、打包签名、跨平台构建，均属于后续计划。
+
+## 需求追溯
+
+本计划为历史实施计划，暂无对应的结构化规格（`docs/specs/<id>/PRODUCT.md`）。若补规格，至少需要覆盖以下用户可见行为：
+
+- DeepSeek（或内置 Mock）流式多轮聊天，会话在重启后可恢复（Task 2–5、9）。
+- 桌面与浏览器通过配对链接共用同一本地服务（Task 6、10）。

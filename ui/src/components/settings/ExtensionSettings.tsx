@@ -204,6 +204,17 @@ export function ExtensionSettings() {
     setError(null);
     setMessage(null);
     try {
+      const confirmation =
+        draft.transport === "stdio"
+          ? t("添加扩展会在本机启动命令：{command}。继续吗？", {
+              command: draft.command.trim(),
+            })
+          : t("添加扩展会连接远程地址：{url}。继续吗？", {
+              url: draft.url.trim(),
+            });
+      if (!window.confirm(confirmation)) {
+        return;
+      }
       await addExtension(extension, true);
       setDraft(null);
       setMessage(t("已添加扩展“{name}”", { name }));

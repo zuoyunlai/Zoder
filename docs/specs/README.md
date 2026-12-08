@@ -51,7 +51,9 @@
 | `spec-panel/` | 已实现 | 右侧面板的结构化规格视图 |
 | `guardrails/` | 已实现 | 上下文与成本护栏 |
 | `local-control-events/` | 已实现 | 本地控制事件轮询与发布 |
-| `install-import-safety/` | 已实现 | 技能写入冲突确认、导入路径校验、自动锁记录与配方扩展确认 |
+| `install-import-safety/` | 已实现 | 技能/配方导入冲突、哈希与来源、路径 containment、缓存与内置示例 |
+| `skill-layers/` | 已实现 | 技能来源层（项目/插件/全局/内置）与加载优先级 |
+| `resumable-workflows/` | 已实现 | 本地可暂停、恢复与审批的分步工作流 |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
 

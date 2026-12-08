@@ -32,6 +32,13 @@ import {
   extensionName,
   type ExtensionEntry,
 } from "../../extensions";
+import {
+  recipeHash,
+  recipeSourceFor,
+  recordRecipeImport,
+  recordRecipeSave,
+  removeRecipeSource,
+} from "../../recipeSources";
 import { SessionRenameDialog } from "../SessionRenameDialog";
 
 export interface RecipeSettingsProps {
@@ -468,6 +475,9 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
         }
       }
       await saveRecipe(recipe, draft.id ?? undefined);
+      if (draft.id) {
+        await recordRecipeSave(draft.id, recipe);
+      }
       setDraft(null);
       setMessage(t("配方已保存"));
       await refresh();
@@ -699,7 +709,8 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
           return;
         }
       }
-      await saveRecipe(recipe);
+      const id = await saveRecipe(recipe);
+      await recordRecipeImport(id, recipe, deeplink ? "deeplink" : "content");
       setImportDraft(null);
       setMessage(t("配方已导入"));
       await refresh();
@@ -757,6 +768,15 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       );
       return;
     }
+    const imported = recipeSourceFor(entry.id);
+    if (imported && (await recipeHash(entry.recipe)) !== imported.savedHash) {
+      setError(
+        t("配方“{name}”在导入后被修改，已取消删除。", {
+          name: entry.recipe.title,
+        }),
+      );
+      return;
+    }
     const question = changed
       ? t("配方“{name}”已被外部修改。删除会一并丢失这些改动，仍要删除吗？", {
           name: entry.recipe.title,
@@ -766,6 +786,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
     setError(null);
     try {
       await deleteRecipe(entry.id);
+      removeRecipeSource(entry.id);
       setMessage(t("已删除配方“{name}”", { name: entry.recipe.title }));
       await refresh();
     } catch (deleteError) {
@@ -1130,12 +1151,29 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
   }
 
   if (draft) {
+    const provenance = draft.id ? recipeSourceFor(draft.id) : undefined;
     return (
       <div className="space-y-5">
         <h3 className="flex items-center gap-2 text-sm font-medium">
           <BookOpen className="h-4 w-4 text-muted-foreground" />
           {draft.id ? t("编辑配方") : t("新建配方")}
         </h3>
+        {provenance ? (
+          <p className="text-[11px] text-muted-foreground">
+            {t("导入来源：{source}", {
+              source:
+                provenance.source === "deeplink"
+                  ? t("配方链接")
+                  : provenance.source === "content"
+                    ? t("文本内容")
+                    : provenance.source,
+            })}
+            {" · "}
+            {t("原始哈希：{hash}", {
+              hash: provenance.originalHash.slice(0, 12),
+            })}
+          </p>
+        ) : null}
 
         <div className="grid gap-3 md:grid-cols-2">
           <label className="block text-sm">

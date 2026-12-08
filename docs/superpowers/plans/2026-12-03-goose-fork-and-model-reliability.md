@@ -271,3 +271,10 @@ git commit -m "test: verify patched goose UTF-8, diff and provider presets"
 **审查重点对应：** 幂等（Task 1）、UTF-8 副作用（Task 2）、diff 正确性（Task 3）、原子替换（Task 1、8）、配置不覆盖（Task 4）。
 
 **未覆盖/阻塞：** Phase B 的多模型评测依赖四家 Key；内置智能体后端的上游构建依赖 git 依赖 `cudaforge`，首次构建需联网抓取。
+
+## 需求追溯
+
+本计划为历史实施计划，暂无对应的结构化规格（`docs/specs/<id>/PRODUCT.md`）。若补规格，至少需要覆盖以下用户可见行为：
+
+- Windows 上读取无 BOM UTF-8 中文文件不再乱码（Task 2）。
+- `write` / `edit` 工具完成后客户端能看到结构化 diff（Task 3）。

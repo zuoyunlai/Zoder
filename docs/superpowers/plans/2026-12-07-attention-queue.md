@@ -211,3 +211,14 @@ export function saveAttentionItems(
 - All frontend tests pass.
 - TypeScript build passes.
 - No new Rust failures.
+
+## 需求追溯
+
+| 规格 | 需求 | 说明 |
+| --- | --- | --- |
+| `docs/specs/attention-queue/PRODUCT.md` | FR-001, FR-002 | 会话级权限队列：后台审批不因切换会话取消，注意力条目可跳转并完成审批（Task 1–2）。 |
+| 同上 | FR-003 | 后台完成/失败生成完成/错误条目（Task 3），窗口失焦时通知（Task 5）。 |
+| 同上 | FR-004 | 会话列表未读标记与数量，注意力中心支持标记已读/全部已读/清理已读（Task 4）。 |
+| 同上 | FR-005 | 注意力历史持久化，重载后保留且不为历史补发通知（Task 1、3）。 |
+| 同上 | NFR-001 | 待审批条目不计入 100 条历史上限、不被历史裁剪（Task 1、4）。 |
+| 同上 | NFR-002 | 每个条目最多通知一次（Task 5 按 attention id 去重）。 |

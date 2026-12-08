@@ -14,6 +14,7 @@ export interface CompanionPanelProps {
   revision?: number;
   onSend?: (text: string) => void;
   empty?: ReactNode;
+  fill?: boolean;
 }
 
 let appendQueue: Promise<void> = Promise.resolve();
@@ -47,6 +48,7 @@ export function CompanionPanel({
   revision = 0,
   onSend,
   empty,
+  fill = false,
 }: CompanionPanelProps) {
   const t = useT();
   const [screen, setScreen] = useState<string | null>(null);
@@ -102,7 +104,11 @@ export function CompanionPanel({
   return (
     <details
       open
-      className="mx-auto w-full rounded-md border border-border bg-card text-xs"
+      className={
+        fill
+          ? "flex h-full min-h-0 w-full flex-col rounded-md border border-border bg-card text-xs"
+          : "mx-auto w-full rounded-md border border-border bg-card text-xs"
+      }
     >
       <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 font-medium">
         <span>{t("可视化选项")}</span>
@@ -117,14 +123,24 @@ export function CompanionPanel({
           {t("刷新")}
         </button>
       </summary>
-      <div className="border-t border-border px-3 py-2">
+      <div
+        className={
+          fill
+            ? "flex min-h-0 flex-1 flex-col border-t border-border px-3 py-2"
+            : "border-t border-border px-3 py-2"
+        }
+      >
         <iframe
           ref={iframeRef}
           title={t("可视化选项")}
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           srcDoc={companionDocument(screen)}
-          className="h-[360px] w-full rounded border border-border bg-background"
+          className={
+            fill
+              ? "min-h-0 w-full flex-1 rounded border border-border bg-background"
+              : "h-[360px] w-full rounded border border-border bg-background"
+          }
         />
         {selected ? (
           <div className="mt-2 flex flex-wrap items-center gap-2">

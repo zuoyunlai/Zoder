@@ -502,3 +502,10 @@ If presubmit rewrote `docs/engine-settings.md`, commit it; otherwise skip.
 ```bash
 git push origin feat/preview-ui
 ```
+
+## 需求追溯
+
+本计划为历史实施计划，暂无对应的结构化规格（`docs/specs/<id>/PRODUCT.md`）。若补规格，至少需要覆盖以下用户可见行为：
+
+- 在 `TaskLedger` 查看 / 生成模型撰写的任务简报（Task 3）。
+- 生成审查包 Markdown（`.zoder/sdd/reviews/`），并在 `SubagentPanel` 显示 ledger 摘要（Task 1–5）。
