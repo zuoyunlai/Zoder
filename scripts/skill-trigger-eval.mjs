@@ -1171,6 +1171,19 @@ function defaultTargets() {
     .map(([provider, preset]) => `${provider}:${preset.models[0]}`);
 }
 
+export function isRecoverableError(error) {
+  if (!error) return false;
+  const text = String(error);
+  return (
+    text.includes("session/new: timeout") ||
+    text.includes("connection closed") ||
+    text.includes("websocket") ||
+    text.includes("socket hang up") ||
+    text.includes("ECONNRESET") ||
+    text.includes("ECONNREFUSED")
+  );
+}
+
 async function runTarget({
   target,
   cases,
@@ -1202,39 +1215,52 @@ async function runTarget({
     }
   }
   const logPath = join(logDir, `${provider}-${model}.log`);
-  const engine = await startEngine({
-    engineBin,
-    home,
-    provider,
-    model,
-    logPath,
-  });
-  const client = new AcpClient(
-    `ws://127.0.0.1:${engine.port}/acp?token=${encodeURIComponent(engine.token)}`,
-  );
-  const packSkills = DEFAULT_SKILLS.map((skill) => skill.name);
-  try {
+  const connect = async () => {
+    const engine = await startEngine({
+      engineBin,
+      home,
+      provider,
+      model,
+      logPath,
+    });
+    const client = new AcpClient(
+      `ws://127.0.0.1:${engine.port}/acp?token=${encodeURIComponent(engine.token)}`,
+    );
     await client.open();
     await initializeClient(client);
+    return { engine, client };
+  };
+  let { engine, client } = await connect();
+  const packSkills = DEFAULT_SKILLS.map((skill) => skill.name);
+  const runOne = (item, rep) =>
+    runCase({
+      client,
+      id: item.id,
+      caseId: item.id,
+      rep,
+      prompt: item.prompt,
+      expectSkill: item.expectSkill,
+      before: item.before ?? "code",
+      packSkills,
+      baseline,
+      bootstrap: bootstrapGlobal ? false : bootstrap,
+      timeoutMs,
+      keep,
+    });
+  try {
     const results = [];
     for (let rep = 1; rep <= reps; rep += 1) {
       for (const item of cases) {
-        results.push(
-          await runCase({
-            client,
-            id: item.id,
-            caseId: item.id,
-            rep,
-            prompt: item.prompt,
-            expectSkill: item.expectSkill,
-            before: item.before ?? "code",
-            packSkills,
-            baseline,
-            bootstrap: bootstrapGlobal ? false : bootstrap,
-            timeoutMs,
-            keep,
-          }),
-        );
+        let result = await runOne(item, rep);
+        if (result.verdict === "error" && isRecoverableError(result.error)) {
+          console.error(`reconnecting after ${result.error}`);
+          client.close();
+          engine.stop();
+          await sleep(500);
+          ({ engine, client } = await connect());
+          result = { ...(await runOne(item, rep)), recovered: true };
+        }
+        results.push(result);
       }
     }
     return { provider, model, results };

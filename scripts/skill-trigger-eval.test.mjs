@@ -11,6 +11,7 @@ import {
   engineEnv,
   finalVerdict,
   globalBootstrapDirs,
+  isRecoverableError,
   makeTemp,
   normalizeCases,
   providerJson,
@@ -408,6 +409,20 @@ test("default cases only expect skills from the default pack", () => {
       );
     }
   }
+});
+
+test("recognizes transport failures as recoverable", () => {
+  assert.equal(
+    isRecoverableError("session/new: timeout after 30000ms"),
+    true,
+  );
+  assert.equal(isRecoverableError("connection closed"), true);
+  assert.equal(isRecoverableError("Authentication required"), false);
+  assert.equal(
+    isRecoverableError("session/prompt: timeout after 60000ms"),
+    false,
+  );
+  assert.equal(isRecoverableError(null), false);
 });
 
 test("computes the global bootstrap directories under both config roots", () => {
