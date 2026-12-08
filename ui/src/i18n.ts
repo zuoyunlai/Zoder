@@ -101,6 +101,35 @@ const EN: Record<string, string> = {
   "本轮改动 {count} 个文件": "{count} files changed this turn",
   "撤销本轮文件": "Undo this turn's files",
   "原始调用": "Raw call",
+  "是否信任此工作区？": "Trust this workspace?",
+  "信任后，项目内的 AGENTS.md / CLAUDE.md、技能、hooks 与插件 MCP 服务器会进入会话；不加载则只使用用户级内容。命令仍以你的权限运行。":
+    "When trusted, this project's AGENTS.md / CLAUDE.md, skills, hooks and plugin MCP servers enter the session; otherwise only user-level content is used. Commands still run with your permissions.",
+  "不加载": "Don't load",
+  "信任并加载": "Trust and load",
+  "可在 设置 → 工作区信任 中撤销。":
+    "You can revoke this under Settings → Workspace trust.",
+  "此工作区未受信任，项目指令、技能、hooks 与插件不会加载。":
+    "This workspace is untrusted; project instructions, skills, hooks and plugins are not loaded.",
+  "信任此目录": "Trust this folder",
+  "已信任此工作区，项目内容将在下一轮或新会话生效":
+    "Workspace trusted; project content applies from the next turn or a new session",
+  "已设为不受信任，项目内容不会加载":
+    "Workspace set to untrusted; project content will not load",
+  "工作区信任": "Workspace trust",
+  "工作区信任仅桌面端可用。":
+    "Workspace trust is only available in the desktop app.",
+  "项目指令、技能、hooks 与插件只在受信任的工作区加载；命令仍以你的权限运行。":
+    "Project instructions, skills, hooks and plugins load only in trusted workspaces; commands still run with your permissions.",
+  "正在读取…": "Loading…",
+  "暂无工作区信任记录。": "No workspace trust records yet.",
+  "已信任": "Trusted",
+  "撤销信任": "Revoke trust",
+  "信任": "Trust",
+  "读取工作区信任失败：{message}": "Failed to read workspace trust: {message}",
+  "更新工作区信任失败：{message}":
+    "Failed to update workspace trust: {message}",
+  "此工作区未受信任，项目 hooks 只展示、不会执行。":
+    "This workspace is untrusted; project hooks are shown but will not run.",
   "撤销上轮文件": "Undo last turn's files",
   "恢复模型在上一轮改动的文件": "Restore files changed by the model in the last turn",
   "撤销仅在桌面应用中可用": "Undo is only available in the desktop app",

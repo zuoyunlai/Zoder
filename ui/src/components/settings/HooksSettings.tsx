@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { logError } from "../../log";
 import { useAppStore } from "../../state/store";
+import { useT } from "../../i18n";
 import {
   hookEventCounts,
   hookEventFired,
@@ -18,10 +19,40 @@ interface HookInfo {
 }
 
 export function HooksSettings() {
+  const t = useT();
   const workspace = useAppStore((state) => state.workspace);
   const [hooks, setHooks] = useState<HookInfo[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [workspaceTrusted, setWorkspaceTrusted] = useState<boolean | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (!getPlatformCapabilities().desktop || !workspace) {
+      setWorkspaceTrusted(null);
+      return;
+    }
+    let cancelled = false;
+    void invoke<string | null>("workspace_trust_status", { workspace })
+      .then((status) => {
+        if (!cancelled) {
+          setWorkspaceTrusted(
+            status === "trusted"
+              ? true
+              : status === "untrusted"
+                ? false
+                : null,
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setWorkspaceTrusted(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspace]);
 
   useEffect(() => {
     if (!getPlatformCapabilities().desktop || !workspace) {
@@ -76,6 +107,14 @@ export function HooksSettings() {
         {hookEventCounts().fired} 个；标记“未触发”的事件写在配置里会被忽略。
       </p>
 
+      {workspaceTrusted === false ? (
+        <p
+          role="alert"
+          className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+        >
+          {t("此工作区未受信任，项目 hooks 只展示、不会执行。")}
+        </p>
+      ) : null}
       {error ? (
         <p role="alert" className="text-xs text-destructive">
           Hooks 加载失败：{error}

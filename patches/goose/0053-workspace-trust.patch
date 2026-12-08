@@ -1,0 +1,482 @@
+diff --git a/crates/goose/src/hints/load_hints.rs b/crates/goose/src/hints/load_hints.rs
+index 87e61b4..f9b988f 100644
+--- a/crates/goose/src/hints/load_hints.rs
++++ b/crates/goose/src/hints/load_hints.rs
+@@ -79,6 +79,10 @@ impl SubdirectoryHintTracker {
+             return Vec::new();
+         };
+ 
++        if !crate::workspace_trust::is_trusted(&working_dir) {
++            return Vec::new();
++        }
++
+         let mut results = Vec::new();
+         for dir in pending {
+             let Ok(dir) = dir.canonicalize() else {
+@@ -233,6 +237,22 @@ pub fn load_hint_files(
+     cwd: &Path,
+     hints_filenames: &[String],
+     ignore_patterns: &Gitignore,
++) -> String {
++    load_hint_files_with_trust(
++        cwd,
++        hints_filenames,
++        ignore_patterns,
++        crate::workspace_trust::is_trusted(cwd),
++    )
++}
++
++/// Same as [`load_hint_files`] with the workspace-trust decision supplied by
++/// the caller, so tests do not have to mutate process-wide environment.
++pub(crate) fn load_hint_files_with_trust(
++    cwd: &Path,
++    hints_filenames: &[String],
++    ignore_patterns: &Gitignore,
++    trusted: bool,
+ ) -> String {
+     let mut global_hints_contents = Vec::with_capacity(hints_filenames.len());
+     let mut local_hints_contents = Vec::with_capacity(hints_filenames.len());
+@@ -267,25 +287,27 @@ pub fn load_hint_files(
+             }
+         }
+     }
+-    let git_root = find_git_root(cwd);
+-    let local_directories = get_local_directories(git_root, cwd);
+-
+-    let import_boundary = git_root.unwrap_or(cwd);
+-
+-    for directory in &local_directories {
+-        for hints_filename in hints_filenames {
+-            let hints_path = directory.join(hints_filename);
+-            if hints_path.is_file() {
+-                let mut visited = HashSet::new();
+-                let expanded_content = read_referenced_files(
+-                    &hints_path,
+-                    import_boundary,
+-                    &mut visited,
+-                    0,
+-                    ignore_patterns,
+-                );
+-                if !expanded_content.is_empty() {
+-                    local_hints_contents.push(expanded_content);
++    if trusted {
++        let git_root = find_git_root(cwd);
++        let local_directories = get_local_directories(git_root, cwd);
++
++        let import_boundary = git_root.unwrap_or(cwd);
++
++        for directory in &local_directories {
++            for hints_filename in hints_filenames {
++                let hints_path = directory.join(hints_filename);
++                if hints_path.is_file() {
++                    let mut visited = HashSet::new();
++                    let expanded_content = read_referenced_files(
++                        &hints_path,
++                        import_boundary,
++                        &mut visited,
++                        0,
++                        ignore_patterns,
++                    );
++                    if !expanded_content.is_empty() {
++                        local_hints_contents.push(expanded_content);
++                    }
+                 }
+             }
+         }
+@@ -335,7 +357,42 @@ mod tests {
+     }
+ 
+     #[test]
+-    #[serial_test::serial]
++    fn project_hints_skipped_when_untrusted() {
++        let project = TempDir::new().unwrap();
++        fs::write(
++            project.path().join(AGENTS_MD_FILENAME),
++            "PROJECT_SECRET_INSTRUCTION",
++        )
++        .unwrap();
++
++        let hints = load_hint_files_with_trust(
++            project.path(),
++            &[AGENTS_MD_FILENAME.to_string()],
++            &create_dummy_gitignore(),
++            false,
++        );
++        assert!(!hints.contains("PROJECT_SECRET_INSTRUCTION"));
++    }
++
++    #[test]
++    fn project_hints_loaded_when_trusted() {
++        let project = TempDir::new().unwrap();
++        fs::write(
++            project.path().join(AGENTS_MD_FILENAME),
++            "PROJECT_SECRET_INSTRUCTION",
++        )
++        .unwrap();
++
++        let hints = load_hint_files_with_trust(
++            project.path(),
++            &[AGENTS_MD_FILENAME.to_string()],
++            &create_dummy_gitignore(),
++            true,
++        );
++        assert!(hints.contains("PROJECT_SECRET_INSTRUCTION"));
++    }
++
++    #[test]
+     fn test_global_agents_md_in_agents_home() {
+         let root = TempDir::new().unwrap();
+         let root_path = root.path().display().to_string();
+diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
+index 9e8b264..9d8778c 100644
+--- a/crates/goose/src/hooks/mod.rs
++++ b/crates/goose/src/hooks/mod.rs
+@@ -871,6 +871,7 @@ impl HookManager {
+     }
+ 
+     fn load_with_home(project_root: Option<&Path>, home: Option<&Path>) -> Self {
++        let project_root = project_root.filter(|root| crate::workspace_trust::is_trusted(root));
+         let plugins = discover_enabled_plugins(project_root);
+         let mut manager = Self::from_plugins(plugins);
+         manager.home = home.map(Path::to_path_buf);
+@@ -908,6 +909,9 @@ impl HookManager {
+     /// manager is built from the sidecar's start directory, which is not the
+     /// working directory of every session.
+     pub fn for_project(&self, project_dir: &Path) -> HookManager {
++        if !crate::workspace_trust::is_trusted(project_dir) {
++            return Self::load_with_home(None, self.home.as_deref());
++        }
+         let project_rules = load_project_claude_hooks(project_dir);
+         let mut rules = (*self.rules).clone();
+         if !project_rules.is_empty() {
+diff --git a/crates/goose/src/lib.rs b/crates/goose/src/lib.rs
+index 37181bc..48f9536 100644
+--- a/crates/goose/src/lib.rs
++++ b/crates/goose/src/lib.rs
+@@ -58,3 +58,4 @@ pub mod tool_inspection;
+ pub mod tool_monitor;
+ pub mod tracing;
+ pub mod utils;
++pub mod workspace_trust;
+diff --git a/crates/goose/src/plugins/discovery.rs b/crates/goose/src/plugins/discovery.rs
+index 29f4e92..6944ffe 100644
+--- a/crates/goose/src/plugins/discovery.rs
++++ b/crates/goose/src/plugins/discovery.rs
+@@ -57,6 +57,7 @@ pub(crate) fn discover_enabled_plugins_with_config(
+     project_root: Option<&Path>,
+     config: &Config,
+ ) -> Vec<DiscoveredPlugin> {
++    let project_root = project_root.filter(|root| crate::workspace_trust::is_trusted(root));
+     let scoped_settings = load_all_settings(project_root);
+     let user_plugins_dir = plugin_install_dir();
+     let mut found = Vec::new();
+diff --git a/crates/goose/src/skills/mod.rs b/crates/goose/src/skills/mod.rs
+index f9b1d11..567ae60 100644
+--- a/crates/goose/src/skills/mod.rs
++++ b/crates/goose/src/skills/mod.rs
+@@ -131,7 +131,7 @@ pub fn skills_for_session(working_dir: &Path) -> Result<Vec<SourceEntry>> {
+     let docs_root = Config::global()
+         .get_goose_docs_root()?
+         .unwrap_or_else(|| DEFAULT_GOOSE_DOCS_ROOT.to_string());
+-    Ok(discover_skills(Some(working_dir))
++    Ok(trust_filtered_skills(working_dir, discover_skills(Some(working_dir)))
+         .into_iter()
+         .filter(|skill| {
+             matches!(
+@@ -146,6 +146,22 @@ pub fn skills_for_session(working_dir: &Path) -> Result<Vec<SourceEntry>> {
+         .collect())
+ }
+ 
++/// Drops project-scoped skills when the workspace is untrusted. Global and
++/// builtin skills stay available.
++pub fn trust_filtered_skills(workspace: &Path, skills: Vec<SourceEntry>) -> Vec<SourceEntry> {
++    trust_filtered_skills_with(crate::workspace_trust::is_trusted(workspace), skills)
++}
++
++fn trust_filtered_skills_with(trusted: bool, skills: Vec<SourceEntry>) -> Vec<SourceEntry> {
++    if trusted {
++        return skills;
++    }
++    skills
++        .into_iter()
++        .filter(|skill| skill.global || matches!(skill.source_type, SourceType::BuiltinSkill))
++        .collect()
++}
++
+ pub fn skill_argument_hint(skill: &SourceEntry) -> Option<String> {
+     skill
+         .properties
+@@ -548,7 +564,11 @@ pub fn list_installed_skills(working_dir: Option<&Path>) -> Vec<SourceEntry> {
+             fallback.as_deref()
+         }
+     };
+-    discover_skills(wd)
++    let skills = discover_skills(wd);
++    match wd {
++        Some(path) => trust_filtered_skills(path, skills),
++        None => skills,
++    }
+ }
+ 
+ #[cfg(test)]
+diff --git a/crates/goose/src/sources.rs b/crates/goose/src/sources.rs
+index 9d179a6..2a9a799 100644
+--- a/crates/goose/src/sources.rs
++++ b/crates/goose/src/sources.rs
+@@ -6,7 +6,7 @@ use crate::config::paths::Paths;
+ use crate::skills::{
+     build_skill_md, build_skill_md_with_hooks, discover_skills, infer_skill_name,
+     is_global_skill_dir, parse_skill_frontmatter, resolve_discoverable_skill_dir,
+-    resolve_skill_dir, skill_base_dir, validate_skill_name,
++    resolve_skill_dir, skill_base_dir, trust_filtered_skills, validate_skill_name,
+ };
+ use crate::source_roots::SourceRoot;
+ use agent_client_protocol::Error;
+@@ -957,11 +957,14 @@ pub fn list_sources_with_roots(
+                     .map(str::trim)
+                     .filter(|p| !p.is_empty())
+                     .map(PathBuf::from);
+-                sources.extend(
+-                    discover_skills(working_dir.as_deref())
+-                        .into_iter()
+-                        .filter(|s| s.source_type == SourceType::Skill),
+-                );
++                let listed: Vec<SourceEntry> = discover_skills(working_dir.as_deref())
++                    .into_iter()
++                    .filter(|s| s.source_type == SourceType::Skill)
++                    .collect();
++                sources.extend(match working_dir.as_deref() {
++                    Some(dir) => trust_filtered_skills(dir, listed),
++                    None => listed,
++                });
+ 
+                 if include_project_sources {
+                     let projects = read_project_dir()?;
+@@ -982,7 +985,9 @@ pub fn list_sources_with_roots(
+                             if Some(wd_path.as_path()) == already_scanned {
+                                 continue;
+                             }
+-                            for skill in discover_skills(Some(&wd_path)) {
++                            for skill in
++                                trust_filtered_skills(&wd_path, discover_skills(Some(&wd_path)))
++                            {
+                                 if skill.source_type != SourceType::Skill || skill.global {
+                                     continue;
+                                 }
+diff --git a/crates/goose/src/workspace_trust.rs b/crates/goose/src/workspace_trust.rs
+new file mode 100644
+index 0000000..4e70cdd
+--- /dev/null
++++ b/crates/goose/src/workspace_trust.rs
+@@ -0,0 +1,211 @@
++//! Workspace trust gate for project-scoped content.
++//!
++//! The desktop app writes a trust registry and passes its path through
++//! `ZODER_WORKSPACE_TRUST_FILE`. A workspace with no registry entry is treated
++//! as untrusted, so project instructions, skills, plugins and hooks never load
++//! before the user has answered the trust prompt. The longest matching entry
++//! wins; trusted entries also cover descendants.
++
++use serde::Deserialize;
++use std::collections::BTreeMap;
++use std::path::{Path, PathBuf};
++
++pub const TRUST_FILE_ENV: &str = "ZODER_WORKSPACE_TRUST_FILE";
++const REGISTRY_VERSION: u32 = 1;
++
++#[derive(Deserialize)]
++struct Registry {
++    version: u32,
++    #[serde(default)]
++    workspaces: BTreeMap<String, String>,
++}
++
++fn strip_verbatim_prefix(path: &Path) -> PathBuf {
++    let text = path.to_string_lossy();
++    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
++        PathBuf::from(format!(r"\\{rest}"))
++    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
++        PathBuf::from(rest)
++    } else {
++        path.to_path_buf()
++    }
++}
++
++/// Canonical registry key: absolute, no verbatim prefix, no trailing
++/// separators, lowercase on Windows.
++pub fn normalize_key(path: &Path) -> String {
++    let absolute = path
++        .canonicalize()
++        .unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
++    let trimmed: PathBuf = strip_verbatim_prefix(&absolute).components().collect();
++    let text = trimmed.to_string_lossy().into_owned();
++    #[cfg(windows)]
++    let text = text.to_lowercase();
++    text
++}
++
++fn status_in(workspace: &Path, registry_path: &Path) -> Option<bool> {
++    let text = std::fs::read_to_string(registry_path).ok()?;
++    let registry: Registry = serde_json::from_str(&text).ok()?;
++    if registry.version != REGISTRY_VERSION {
++        return None;
++    }
++    let workspace_key = normalize_key(workspace);
++    let workspace_path = Path::new(&workspace_key);
++    let mut best: Option<(&String, &String)> = None;
++    for (key, value) in &registry.workspaces {
++        let key_path = Path::new(key);
++        if !workspace_path.starts_with(key_path) {
++            continue;
++        }
++        let longer = best.is_none_or(|(current, _)| {
++            let key_components = key_path.components().count();
++            let current_components = Path::new(current).components().count();
++            key_components > current_components
++                || (key_components == current_components && key.len() > current.len())
++        });
++        if longer {
++            best = Some((key, value));
++        }
++    }
++    match best.map(|(_, value)| value.as_str()) {
++        Some("trusted") => Some(true),
++        Some("untrusted") => Some(false),
++        _ => None,
++    }
++}
++
++/// Trust status from the registry at `registry_path`; `None` means unset or
++/// unreadable, which callers treat as untrusted.
++pub fn status_in_registry(workspace: &Path, registry_path: &Path) -> Option<bool> {
++    status_in(workspace, registry_path)
++}
++
++/// Trust status from the registry configured by the desktop app.
++pub fn status(workspace: &Path) -> Option<bool> {
++    let path = std::env::var_os(TRUST_FILE_ENV).map(PathBuf::from)?;
++    status_in(workspace, &path)
++}
++
++/// Whether project-scoped content may load for `workspace`.
++///
++/// The gate applies only when the desktop app configured a registry: if the
++/// environment variable is absent (standalone CLI, unit tests), behaviour is
++/// unchanged. With a registry present, missing entries are untrusted.
++pub fn is_trusted(workspace: &Path) -> bool {
++    let registry = std::env::var_os(TRUST_FILE_ENV).map(PathBuf::from);
++    is_trusted_with_registry(workspace, registry.as_deref())
++}
++
++/// Pure form of [`is_trusted`] used by tests: no registry means the gate is
++/// disabled, otherwise the workspace must be explicitly trusted.
++pub fn is_trusted_with_registry(workspace: &Path, registry: Option<&Path>) -> bool {
++    match registry {
++        None => true,
++        Some(path) => status_in(workspace, path) == Some(true),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::fs;
++
++    struct TempDir(PathBuf);
++
++    impl TempDir {
++        fn new(name: &str) -> Self {
++            let path = std::env::temp_dir().join(format!(
++                "goose-trust-{name}-{}-{}",
++                std::process::id(),
++                std::time::SystemTime::now()
++                    .duration_since(std::time::UNIX_EPOCH)
++                    .unwrap()
++                    .as_nanos()
++            ));
++            fs::create_dir_all(&path).unwrap();
++            Self(path)
++        }
++    }
++
++    impl Drop for TempDir {
++        fn drop(&mut self) {
++            fs::remove_dir_all(&self.0).ok();
++        }
++    }
++
++    fn registry(dir: &Path, entries: &[(&str, &str)]) -> PathBuf {
++        let path = dir.join("workspace-trust.json");
++        let workspaces = entries
++            .iter()
++            .map(|(key, value)| format!(r#""{}":"{}""#, key.replace('\\', r"\\"), value))
++            .collect::<Vec<_>>()
++            .join(",");
++        fs::write(
++            &path,
++            format!(r#"{{"version":1,"workspaces":{{{workspaces}}}}}"#),
++        )
++        .unwrap();
++        path
++    }
++
++    #[test]
++    fn missing_registry_is_untrusted() {
++        let dir = TempDir::new("missing");
++        let project = dir.0.join("project");
++        fs::create_dir_all(&project).unwrap();
++        assert_eq!(
++            status_in_registry(&project, &dir.0.join("absent.json")),
++            None
++        );
++    }
++
++    #[test]
++    fn exact_and_parent_entries_apply() {
++        let dir = TempDir::new("parent");
++        let project = dir.0.join("parent").join("project");
++        fs::create_dir_all(&project).unwrap();
++        let parent = dir.0.join("parent");
++        let path = registry(
++            &dir.0,
++            &[
++                (&normalize_key(&parent), "trusted"),
++                (&normalize_key(&project), "untrusted"),
++            ],
++        );
++        assert_eq!(status_in_registry(&project, &path), Some(false));
++        assert_eq!(
++            status_in_registry(&dir.0.join("parent").join("other"), &path),
++            Some(true)
++        );
++    }
++
++    #[test]
++    fn longest_entry_wins() {
++        let dir = TempDir::new("longest");
++        let project = dir.0.join("a").join("b");
++        fs::create_dir_all(&project).unwrap();
++        let path = registry(
++            &dir.0,
++            &[
++                (&normalize_key(&dir.0.join("a")), "untrusted"),
++                (&normalize_key(&project), "trusted"),
++            ],
++        );
++        assert_eq!(status_in_registry(&project, &path), Some(true));
++    }
++
++    #[test]
++    fn registry_controls_the_gate() {
++        let dir = TempDir::new("gate");
++        let project = dir.0.join("project");
++        fs::create_dir_all(&project).unwrap();
++        let path = registry(&dir.0, &[(&normalize_key(&project), "trusted")]);
++        assert!(is_trusted_with_registry(&project, Some(&path)));
++        assert!(!is_trusted_with_registry(
++            &dir.0.join("elsewhere"),
++            Some(&path)
++        ));
++        assert!(is_trusted_with_registry(&dir.0.join("elsewhere"), None));
++    }
++}

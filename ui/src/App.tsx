@@ -11,10 +11,12 @@ import {
   PanelRight,
   Settings,
   ShieldCheck,
+  ShieldAlert,
   Stethoscope,
 } from "lucide-react";
 import { visibleTranscript } from "./transcriptView";
 import { ChatPane } from "./components/ChatPane";
+import { WorkspaceTrustDialog } from "./components/WorkspaceTrustDialog";
 import type {
   ComposerMenuAction,
   MentionEntry,
@@ -379,6 +381,9 @@ export default function App() {
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileLine, setFileLine] = useState<number | null>(null);
   const [fileEpoch, setFileEpoch] = useState(0);
+  const [workspaceTrust, setWorkspaceTrust] = useState<
+    "trusted" | "untrusted" | null | undefined
+  >(undefined);
   const [gitBranch, setGitBranch] = useState<string | null>(null);
   const [extensionEntries, setExtensionEntries] = useState<ExtensionEntry[]>(
     [],
@@ -1296,6 +1301,47 @@ export default function App() {
     setRightOpen(true);
   }
 
+  useEffect(() => {
+    if (!isTauri() || !workspace) {
+      setWorkspaceTrust(undefined);
+      return;
+    }
+    let cancelled = false;
+    setWorkspaceTrust(undefined);
+    void invoke<string | null>("workspace_trust_status", { workspace })
+      .then((status) => {
+        if (cancelled) return;
+        setWorkspaceTrust(
+          status === "trusted" || status === "untrusted" ? status : null,
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setWorkspaceTrust(undefined);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspace]);
+
+  async function decideWorkspaceTrust(trusted: boolean) {
+    if (!workspace) return;
+    try {
+      await invoke("set_workspace_trust", { workspace, trusted });
+      setWorkspaceTrust(trusted ? "trusted" : "untrusted");
+      showToast(
+        trusted
+          ? t("已信任此工作区，项目内容将在下一轮或新会话生效")
+          : t("已设为不受信任，项目内容不会加载"),
+      );
+    } catch (error) {
+      useAppStore.setState({
+        error: t("更新工作区信任失败：{message}", {
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      });
+    }
+  }
+
   function showToast(message: string) {
     setToast(message);
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
@@ -1793,6 +1839,30 @@ export default function App() {
 
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
+      {workspaceTrust === "untrusted" && workspace ? (
+        <div
+          role="status"
+          className="flex items-center gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-700 dark:text-amber-300"
+        >
+          <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1 truncate">
+            {t("此工作区未受信任，项目指令、技能、hooks 与插件不会加载。")}
+          </span>
+          <button
+            type="button"
+            onClick={() => void decideWorkspaceTrust(true)}
+            className="shrink-0 rounded border border-amber-500/40 px-2 py-0.5 hover:bg-amber-500/10"
+          >
+            {t("信任此目录")}
+          </button>
+        </div>
+      ) : null}
+      {workspaceTrust === null && workspace ? (
+        <WorkspaceTrustDialog
+          workspace={workspace}
+          onDecide={(trusted) => void decideWorkspaceTrust(trusted)}
+        />
+      ) : null}
       <div className="relative flex min-h-0 flex-1">
         {isDesktop && leftOpen ? (
           <>
