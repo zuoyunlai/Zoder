@@ -1,4 +1,4 @@
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 
 export type PreviewKind =
   | "text"
@@ -84,11 +84,11 @@ async function loadMedia({
   meta,
   workspace,
 }: PreviewContext): Promise<PreviewPayload> {
-  const path = await invoke<string>("prepare_workspace_media", {
+  const url = await invoke<string>("prepare_workspace_media", {
     workspace,
     relative: meta.path,
   });
-  return { url: convertFileSrc(path) };
+  return { url };
 }
 
 async function loadHtml({

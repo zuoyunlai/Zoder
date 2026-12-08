@@ -354,3 +354,9 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **撤销写回**：`snapshots.rs` 的 `undo_store` 与 `restore_overwritten_store` 原本只用词法路径 `safe_join` 直接写文件；工作区内若有指向外部的 junction/符号链接，写回会穿透到工作区外。新增 `checked_target`：写前解析父目录真实路径并要求仍在工作区内，目标本身是链接时先移除再写，而不是写穿。被跳过的文件计入 `kept`。
 - **测试**：`test_store` 使用 canonical 工作区路径；新增 `refuses_to_write_through_a_junction`（无权限创建时自动跳过）。
 - **验证**：`cargo fmt --check` 干净，clippy `-D warnings` 无警告，Rust 全量通过（3 ignored），snapshots 9 项通过。
+
+## 29. 媒体预览的地址契约（2026-12-08）
+
+- **媒体/PDF 预览实际不可用**：`prepare_workspace_media` 返回的是本机媒体服务器地址 `http://127.0.0.1:<port>/<ticket>`，前端 `filePreview/registry.ts` 却又用 `convertFileSrc` 把它包成 `asset.localhost` 路径；应用未启用 asset 协议、CSP 的 `media-src` 也不含 `asset.localhost`，因此 `<audio>`/`<video>`/PDF iframe 都加载不到资源。单元测试里 mock 返回的是文件路径，掩盖了契约不一致。
+- **修复**：`loadMedia` 直接返回后端 URL（`media-src` 已放行 `http://127.0.0.1:*`），删除 `convertFileSrc` 依赖与对应 mock；测试改为断言后端 URL 原样透传。
+- **验证**：`registry.test.ts` 与 `FilePreview.test.tsx` 共 44 项通过，`npm run build` 通过；全量 UI 测试 901/904 通过，3 项失败来自并行会话未完成的 `WorkspaceTrustDialog` 与 i18n 新键，与本改动无关。真实应用内的媒体预览未做人工点验。

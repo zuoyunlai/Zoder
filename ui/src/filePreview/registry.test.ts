@@ -1,13 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const { invokeMock, convertFileSrcMock } = vi.hoisted(() => ({
+const { invokeMock } = vi.hoisted(() => ({
   invokeMock: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
-  convertFileSrcMock: vi.fn<(path: string) => string>(),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeMock,
-  convertFileSrc: convertFileSrcMock,
 }));
 
 import {
@@ -38,8 +36,6 @@ function meta(
 
 afterEach(() => {
   invokeMock.mockReset();
-  convertFileSrcMock.mockReset();
-  convertFileSrcMock.mockImplementation((path: string) => `asset://${path}`);
   clearPreviewCache();
 });
 
@@ -131,8 +127,8 @@ describe("preview provider registry", () => {
     ).toBe("video");
   });
 
-  it("loads media through prepare_workspace_media and convertFileSrc", async () => {
-    invokeMock.mockResolvedValue("C:\\work\\clip.mp4");
+  it("loads media through prepare_workspace_media", async () => {
+    invokeMock.mockResolvedValue("http://127.0.0.1:9999/ticket");
     const provider = resolvePreviewProvider(meta("video", "video/mp4", "clip.mp4"));
 
     await expect(
@@ -140,12 +136,11 @@ describe("preview provider registry", () => {
         meta: meta("video", "video/mp4", "clip.mp4"),
         workspace: "C:\\work",
       }),
-    ).resolves.toEqual({ url: "asset://C:\\work\\clip.mp4" });
+    ).resolves.toEqual({ url: "http://127.0.0.1:9999/ticket" });
     expect(invokeMock).toHaveBeenCalledWith("prepare_workspace_media", {
       workspace: "C:\\work",
       relative: "clip.mp4",
     });
-    expect(convertFileSrcMock).toHaveBeenCalledWith("C:\\work\\clip.mp4");
   });
 
   it("resolves the html provider", () => {
