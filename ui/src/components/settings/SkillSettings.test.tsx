@@ -7,7 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 
-const { storeState, lockMocks, invokeMock } = vi.hoisted(() => ({
+const { storeState, lockMocks, invokeMock, runProbeMock } = vi.hoisted(() => ({
   storeState: {
     listSkills: vi.fn(),
     createSkill: vi.fn(),
@@ -25,6 +25,7 @@ const { storeState, lockMocks, invokeMock } = vi.hoisted(() => ({
     remove: vi.fn(),
   },
   invokeMock: vi.fn(),
+  runProbeMock: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -50,6 +51,10 @@ vi.mock("../../skillsLock", async (importOriginal) => {
     removeSkillLock: lockMocks.remove,
   };
 });
+
+vi.mock("../../skillProbe", () => ({
+  runSkillProbe: runProbeMock,
+}));
 
 import { SkillSettings } from "./SkillSettings";
 import {
@@ -92,6 +97,7 @@ describe("SkillSettings", () => {
       lockMocks.recordMany,
       lockMocks.remove,
       invokeMock,
+      runProbeMock,
     ]) {
       fn.mockReset();
     }
@@ -525,5 +531,41 @@ describe("SkillSettings", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("工作区外");
     expect(lockMocks.recordMany).not.toHaveBeenCalled();
+  });
+
+  it("runs a trigger test for the draft", async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "start_skill_probe") {
+        return Promise.resolve({
+          probeId: "p1",
+          acpUrl: "ws://127.0.0.1:1/acp#ticket-auth",
+          ticket: "t",
+          cwd: "G:\\probe",
+          timeoutSecs: 60,
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+    runProbeMock.mockResolvedValue({
+      verdict: "before-code",
+      loadedSkills: ["代码审查"],
+    });
+
+    render(<SkillSettings />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑 代码审查" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "开始测试" }));
+
+    expect(await screen.findByText(/写代码前加载/)).toBeInTheDocument();
+    expect(invokeMock).toHaveBeenCalledWith(
+      "start_skill_probe",
+      expect.objectContaining({ name: "代码审查" }),
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("stop_skill_probe", {
+        probeId: "p1",
+      }),
+    );
   });
 });
