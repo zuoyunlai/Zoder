@@ -79,6 +79,7 @@ describe("ModelSettings", () => {
       "OPENROUTER_API_KEY",
     );
     expect(screen.getByLabelText("模型名称 1")).toHaveValue("openai/gpt-4o");
+    expect(screen.getByLabelText("GPT")).toHaveTextContent("G");
   });
 
   it("fills the context limit from bundled metadata when the model changes", async () => {
