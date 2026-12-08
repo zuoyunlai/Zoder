@@ -108,7 +108,7 @@ try {
         $targetDir = Split-Path -Parent $Target
         [IO.Directory]::CreateDirectory($targetDir) | Out-Null
 
-        $temp = "$Target.$PID.tmp"
+        $temp = "$Target.$PID.tmp.exe"
         try {
             Copy-Item -LiteralPath $built -Destination $temp -Force
             & $temp --version
