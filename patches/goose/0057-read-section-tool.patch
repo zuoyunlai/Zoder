@@ -1,0 +1,482 @@
+diff --git a/crates/goose/src/agents/platform_extensions/developer/section.rs b/crates/goose/src/agents/platform_extensions/developer/section.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/goose/src/agents/platform_extensions/developer/section.rs
+@@ -0,0 +1,399 @@
++use rmcp::model::{CallToolResult, ContentBlock};
++use schemars::JsonSchema;
++use serde::Deserialize;
++use std::collections::HashMap;
++use std::path::{Path, PathBuf};
++
++const MAX_MARKDOWN_BYTES: u64 = 1024 * 1024;
++const MAX_SECTION_CHARS: usize = 64 * 1024;
++
++#[derive(Debug, Deserialize, JsonSchema)]
++pub struct ReadSectionParams {
++    pub path: String,
++    pub heading: String,
++    #[serde(default)]
++    pub occurrence: Option<u32>,
++}
++
++pub struct ReadSectionTool;
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++struct Heading {
++    level: usize,
++    title: String,
++    line: usize,
++    index: usize,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++struct Section {
++    level: usize,
++    title: String,
++    line: usize,
++    end_line: usize,
++    breadcrumb: Vec<String>,
++    label: String,
++    text: String,
++}
++
++impl ReadSectionTool {
++    pub fn new() -> Self {
++        Self
++    }
++
++    pub fn read_section_with_cwd(
++        &self,
++        params: ReadSectionParams,
++        working_dir: Option<&Path>,
++    ) -> CallToolResult {
++        let path = resolve_path(&params.path, working_dir);
++        let result = read_section(&path, &params.heading, params.occurrence);
++        match result {
++            Ok(section) => {
++                let mut text = section.text;
++                if text.chars().count() > MAX_SECTION_CHARS {
++                    text = text.chars().take(MAX_SECTION_CHARS).collect::<String>();
++                    text.push_str("\n\n[section truncated]");
++                }
++                CallToolResult::success(vec![ContentBlock::text(format!(
++                    "{} › {} (lines {}-{})\n\n{}",
++                    params.path, section.label, section.line, section.end_line, text
++                ))])
++            }
++            Err(error) => CallToolResult::error(vec![ContentBlock::text(error)]),
++        }
++    }
++}
++
++fn resolve_path(path: &str, working_dir: Option<&Path>) -> PathBuf {
++    let path = PathBuf::from(path);
++    if path.is_absolute() {
++        return path;
++    }
++    working_dir
++        .map(Path::to_path_buf)
++        .or_else(|| std::env::current_dir().ok())
++        .unwrap_or_else(|| PathBuf::from("."))
++        .join(path)
++}
++
++fn read_section(path: &Path, heading: &str, occurrence: Option<u32>) -> Result<Section, String> {
++    let metadata = std::fs::metadata(path)
++        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
++    if metadata.len() > MAX_MARKDOWN_BYTES {
++        return Err(format!(
++            "Markdown file exceeds {} MB: {}",
++            MAX_MARKDOWN_BYTES / 1024 / 1024,
++            path.display()
++        ));
++    }
++    let text = std::fs::read_to_string(path)
++        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
++    let sections = parse_markdown_sections(&text);
++    select_section(sections, heading, occurrence)
++}
++
++fn select_section(
++    sections: Vec<Section>,
++    heading: &str,
++    occurrence: Option<u32>,
++) -> Result<Section, String> {
++    let query = heading.trim();
++    let matches: Vec<Section> = sections
++        .into_iter()
++        .filter(|section| {
++            section.title == query
++                || section.breadcrumb.join(" › ") == query
++                || section.breadcrumb.join(" > ") == query
++        })
++        .collect();
++
++    if matches.is_empty() {
++        return Err(format!("heading not found: {query}"));
++    }
++    if let Some(occurrence) = occurrence {
++        if occurrence == 0 {
++            return Err("occurrence is 1-based".to_string());
++        }
++        let occurrence = occurrence as usize;
++        return matches
++            .into_iter()
++            .nth(occurrence.saturating_sub(1))
++            .ok_or_else(|| format!("heading {query} does not have occurrence {occurrence}"));
++    }
++    if matches.len() > 1 {
++        let labels = matches
++            .iter()
++            .map(|section| section.label.as_str())
++            .collect::<Vec<_>>()
++            .join(", ");
++        return Err(format!(
++            "heading {query} matches {} sections ({labels}); pass occurrence (1-based)",
++            matches.len()
++        ));
++    }
++    Ok(matches.into_iter().next().expect("non-empty matches"))
++}
++
++fn parse_markdown_sections(markdown: &str) -> Vec<Section> {
++    let lines: Vec<&str> = markdown
++        .split('\n')
++        .map(|line| line.strip_suffix('\r').unwrap_or(line))
++        .collect();
++    let mut headings = Vec::new();
++    let mut fence: Option<(char, usize)> = None;
++
++    for (index, line) in lines.iter().enumerate() {
++        if let Some((marker, size)) = fence {
++            if let Some(current) = fence_marker(line) {
++                if current.0 == marker && current.1 >= size {
++                    fence = None;
++                }
++            }
++            continue;
++        }
++        if let Some(current) = fence_marker(line) {
++            fence = Some(current);
++            continue;
++        }
++        if let Some((level, title)) = atx_heading(line) {
++            headings.push(Heading {
++                level,
++                title,
++                line: index + 1,
++                index,
++            });
++            continue;
++        }
++        if let Some(level) = setext_level(line) {
++            if index > 0 {
++                let title = lines[index - 1].trim();
++                if !title.is_empty()
++                    && atx_heading(lines[index - 1]).is_none()
++                    && setext_level(lines[index - 1]).is_none()
++                    && fence_marker(lines[index - 1]).is_none()
++                    && !headings.iter().any(|heading| heading.index == index - 1)
++                {
++                    headings.push(Heading {
++                        level,
++                        title: title.to_string(),
++                        line: index,
++                        index: index - 1,
++                    });
++                }
++            }
++        }
++    }
++
++    let mut occurrences: HashMap<String, usize> = HashMap::new();
++    let mut stack: Vec<Heading> = Vec::new();
++    let mut sections = Vec::new();
++
++    for (position, heading) in headings.iter().enumerate() {
++        while stack
++            .last()
++            .is_some_and(|parent| parent.level >= heading.level)
++        {
++            stack.pop();
++        }
++        stack.push(heading.clone());
++        let breadcrumb = stack
++            .iter()
++            .map(|item| item.title.clone())
++            .collect::<Vec<_>>();
++
++        let slug = slugify(&heading.title);
++        let occurrence = occurrences.entry(slug).or_insert(0);
++        *occurrence += 1;
++
++        let mut end_line = lines.len();
++        for next in headings.iter().skip(position + 1) {
++            if next.level <= heading.level {
++                end_line = next.line - 1;
++                break;
++            }
++        }
++        while end_line > heading.line && lines[end_line - 1].trim().is_empty() {
++            end_line -= 1;
++        }
++
++        sections.push(Section {
++            level: heading.level,
++            title: heading.title.clone(),
++            line: heading.line,
++            end_line,
++            label: format!(
++                "{}{}",
++                breadcrumb.join(" › "),
++                if *occurrence > 1 {
++                    format!(" ({occurrence})")
++                } else {
++                    String::new()
++                }
++            ),
++            breadcrumb,
++            text: lines[heading.line - 1..end_line].join("\n"),
++        });
++    }
++
++    sections
++}
++
++fn slugify(title: &str) -> String {
++    let mut slug = String::new();
++    for character in title.to_lowercase().chars() {
++        if character.is_alphanumeric() {
++            slug.push(character);
++        } else if !slug.ends_with('-') {
++            slug.push('-');
++        }
++    }
++    let slug = slug.trim_matches('-');
++    if slug.is_empty() {
++        "section".to_string()
++    } else {
++        slug.to_string()
++    }
++}
++
++fn atx_heading(line: &str) -> Option<(usize, String)> {
++    let indent = line.len() - line.trim_start_matches(' ').len();
++    if indent > 3 {
++        return None;
++    }
++    let rest = &line[indent..];
++    let hashes = rest
++        .chars()
++        .take_while(|character| *character == '#')
++        .count();
++    if hashes == 0 || hashes > 6 {
++        return None;
++    }
++    let after = &rest[hashes..];
++    if !after.starts_with(' ') && !after.starts_with('\t') {
++        return None;
++    }
++    let title = after.trim().trim_end_matches('#').trim_end();
++    if title.is_empty() {
++        return None;
++    }
++    Some((hashes, title.to_string()))
++}
++
++fn setext_level(line: &str) -> Option<usize> {
++    let indent = line.len() - line.trim_start_matches(' ').len();
++    if indent > 3 {
++        return None;
++    }
++    let trimmed = line[indent..].trim_end();
++    if !trimmed.is_empty() && trimmed.chars().all(|character| character == '=') {
++        return Some(1);
++    }
++    if trimmed.chars().count() >= 3 && trimmed.chars().all(|character| character == '-') {
++        return Some(2);
++    }
++    None
++}
++
++fn fence_marker(line: &str) -> Option<(char, usize)> {
++    let indent = line.len() - line.trim_start_matches(' ').len();
++    if indent > 3 {
++        return None;
++    }
++    let rest = &line[indent..];
++    let marker = rest.chars().next()?;
++    if marker != '`' && marker != '~' {
++        return None;
++    }
++    let size = rest
++        .chars()
++        .take_while(|character| *character == marker)
++        .count();
++    (size >= 3).then_some((marker, size))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn parses_atx_setext_and_skips_fenced_headings() {
++        let markdown =
++            "# Guide\n\n```sh\n# not a heading\n```\n\n## Install\n\nsteps\n\nTitle\n===\n\nbody";
++        let sections = parse_markdown_sections(markdown);
++
++        assert_eq!(
++            sections
++                .iter()
++                .map(|section| section.title.as_str())
++                .collect::<Vec<_>>(),
++            vec!["Guide", "Install", "Title"]
++        );
++        assert_eq!(sections[1].breadcrumb, vec!["Guide", "Install"]);
++        assert_eq!(sections[1].line, 7);
++        assert_eq!(sections[1].end_line, 9);
++        assert_eq!(sections[2].line, 11);
++    }
++
++    #[test]
++    fn disambiguates_duplicate_headings() {
++        let sections = parse_markdown_sections("## Notes\n\na\n\n## Notes\n\nb");
++        let first = select_section(sections.clone(), "Notes", Some(1)).unwrap();
++        let second = select_section(sections, "Notes", Some(2)).unwrap();
++
++        assert!(first.text.ends_with('a'));
++        assert!(second.text.ends_with('b'));
++        assert!(select_section(
++            parse_markdown_sections("## Notes\n\na\n\n## Notes\n\nb"),
++            "Notes",
++            Some(0)
++        )
++        .is_err());
++    }
++
++    #[test]
++    fn selects_by_breadcrumb_and_reports_ambiguous_titles() {
++        let markdown = "# Guide\n\n## Install\n\nsteps";
++        let sections = parse_markdown_sections(markdown);
++        let selected = select_section(sections.clone(), "Guide › Install", None).unwrap();
++        assert_eq!(selected.title, "Install");
++
++        let error = select_section(
++            parse_markdown_sections("## Notes\n\na\n\n## Notes\n\nb"),
++            "Notes",
++            None,
++        )
++        .unwrap_err();
++        assert!(error.contains("pass occurrence"));
++    }
++
++    #[test]
++    fn reads_only_the_selected_section_from_a_file() {
++        let temp = tempfile::tempdir().unwrap();
++        let path = temp.path().join("README.md");
++        std::fs::write(
++            &path,
++            "# Guide\n\nintro\n\n## Install\n\nsteps\n\n## Other\n\nother",
++        )
++        .unwrap();
++
++        let tool = ReadSectionTool::new();
++        let result = tool.read_section_with_cwd(
++            ReadSectionParams {
++                path: "README.md".to_string(),
++                heading: "Install".to_string(),
++                occurrence: None,
++            },
++            Some(temp.path()),
++        );
++
++        assert_eq!(result.is_error, Some(false));
++        let text = match &result.content[0] {
++            ContentBlock::Text(text) => &text.text,
++            _ => panic!("expected text content"),
++        };
++        assert!(text.contains("## Install"));
++        assert!(text.contains("steps"));
++        assert!(!text.contains("## Other"));
++    }
++}
+diff --git a/crates/goose/src/agents/platform_extensions/developer/mod.rs b/crates/goose/src/agents/platform_extensions/developer/mod.rs
+--- a/crates/goose/src/agents/platform_extensions/developer/mod.rs
++++ b/crates/goose/src/agents/platform_extensions/developer/mod.rs
+@@ -1,5 +1,6 @@
+ mod edit;
+ pub mod image;
++mod section;
+ pub mod shell;
+ mod shell_output_streaming;
+ mod shell_process;
+@@ -19,6 +20,7 @@
+ };
+ use schemars::{schema_for, JsonSchema};
+ use serde_json::Value;
++use section::{ReadSectionParams, ReadSectionTool};
+ use shell::{shell_display_name, ShellOutput, ShellParams, ShellTool};
+ use std::sync::Arc;
+ use tokio_util::sync::CancellationToken;
+@@ -37,6 +39,7 @@
+     shell_tool: Arc<ShellTool>,
+     edit_tools: Arc<EditTools>,
+     tree_tool: Arc<TreeTool>,
++    section_tool: Arc<ReadSectionTool>,
+     image_tool: Arc<ImageTool>,
+ }
+ 
+@@ -85,6 +88,7 @@
+             shell_tool: Arc::new(ShellTool::new()?),
+             edit_tools: Arc::new(EditTools::new()),
+             tree_tool: Arc::new(TreeTool::new()),
++            section_tool: Arc::new(ReadSectionTool::new()),
+             image_tool: Arc::new(ImageTool::new()),
+         })
+     }
+@@ -174,6 +178,18 @@
+                 Some(false),
+             )),
+             Tool::new(
++                "read_section".to_string(),
++                "Read one Markdown section by heading instead of reading the whole file. Supports ATX and setext headings, skips fenced code blocks, and matches a title or a breadcrumb such as `Guide › Install`. If a heading appears more than once, pass occurrence (1-based). Sections are capped at 64 KB.".to_string(),
++                Self::schema::<ReadSectionParams>(),
++            )
++            .annotate(ToolAnnotations::from_raw(
++                Some("Read Section".to_string()),
++                Some(true),
++                Some(false),
++                Some(true),
++                Some(false),
++            )),
++            Tool::new(
+                 "read_image".to_string(),
+                 "Read IMAGE FILES ONLY (png, jpeg, gif, and webp) from a local file path or http(s) URL and return image content for inspection. To read text files, use the shell tool (for example, cat or type).".to_string(),
+                 Self::schema::<ImageReadParams>(),
+@@ -235,6 +251,12 @@
+                     "Error: {error}"
+                 ))])),
+             },
++            "read_section" => match Self::parse_args::<ReadSectionParams>(arguments) {
++                Ok(params) => Ok(self.section_tool.read_section_with_cwd(params, working_dir)),
++                Err(error) => Ok(CallToolResult::error(vec![visible_text(format!(
++                    "Error: {error}"
++                ))])),
++            },
+             "read_image" => match Self::parse_args::<ImageReadParams>(arguments) {
+                 Ok(params) => Ok(self
+                     .image_tool
+@@ -269,7 +291,10 @@
+             .map(|t| t.name.to_string())
+             .collect();
+ 
+-        assert_eq!(names, vec!["write", "edit", "shell", "tree", "read_image"]);
++        assert_eq!(
++            names,
++            vec!["write", "edit", "shell", "tree", "read_section", "read_image"]
++        );
+     }
+ 
+     #[test]

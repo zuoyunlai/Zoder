@@ -38,6 +38,9 @@ try {
     & $Cargo test -p goose --lib -- developer::edit::tests
     if ($LASTEXITCODE -ne 0) { throw "edit patch tests failed" }
 
+    & $Cargo test -p goose --lib -- developer::section::tests
+    if ($LASTEXITCODE -ne 0) { throw "read section tests failed" }
+
     & $Cargo test -p goose --lib -- acp::server::tool_calls::conversion::tests
     if ($LASTEXITCODE -ne 0) { throw "conversion patch tests failed" }
 

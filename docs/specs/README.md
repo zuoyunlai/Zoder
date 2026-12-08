@@ -45,6 +45,7 @@
 | `context-chips/` | 已实现 | `@` 引用、附件与选区 chip（P0-4） |
 | `session-elicitation/` | 已实现 | ACP 结构化表单（P1-1） |
 | `workspace-symbols/` | 已实现 | 工作区符号索引（P1-3 阶段 1） |
+| `markdown-section-tool/` | 已实现 | 模型按标题读取 Markdown 单节 |
 | `read-only-pairing/` | 已实现 | 局域网只读共享（P2-5） |
 | `command-handoffs/` | 已实现 | 命令执行后的下一步操作条（P1-4） |
 | `spec-panel/` | 已实现 | 右侧面板的结构化规格视图 |

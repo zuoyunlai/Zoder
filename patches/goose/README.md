@@ -60,6 +60,7 @@
 | 0052 | 工作区信任门：会话创建时快照信任；按会话过滤 hints/技能/hooks/插件/MCP/agents/recipes/checks |
 | 0054 | 内置技能包：brainstorm / debug / plan |
 | 0056 | 方法论技能：tdd / verify |
+| 0057 | Markdown 分节读取：`read_section` 按标题/面包屑返回单节，支持重复标题序号与 64 KB 上限 |
 | 0058 | SDD 账本技能：`.zoder/sdd/ledger.json` 约定 |
 | 0059 | plan 技能引用 SDD 账本 |
 
