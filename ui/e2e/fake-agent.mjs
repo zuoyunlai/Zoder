@@ -393,7 +393,7 @@ wss.on("connection", (socket, request) => {
         });
         notify({
           sessionUpdate: "usage_update",
-          used: 3816,
+          used: text.includes("上下文临界") ? 110000 : 3816,
           size: 131072,
         });
         send({

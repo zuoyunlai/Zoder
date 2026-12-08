@@ -9,6 +9,9 @@
 - `ui/src/state/store.ts`：`createSkill` / `updateSkill` / `deleteSkill` / `importSkill`；`importSkill` 返回 `SkillEntry[]`。
 - `ui/src/acp/connection.ts:634`：`importSkill` 调用 `_goose/unstable/sources/import`，返回 `response.sources`。
 - `ui/src/components/settings/RecipeSettings.tsx:626`：`runImport` 解析链接或文本后直接 `saveRecipe`。
+- `ui/src/recipeSources.ts`：配方来源、原始哈希与最近保存哈希。
+- `ui/src/components/settings/ExtensionSettings.tsx`、`AppSettings.tsx`：自定义扩展与应用导入确认。
+- `patches/goose/0070-project-source-containment.patch`：项目技能路径 canonicalize 与外部逃逸拒绝。
 - 锁文件格式：`.agents/skills/skills-lock.json`，`{ version: 1, skills: { [name]: { hash, version?, source? } } }`。
 
 ## 方案要点
@@ -25,7 +28,11 @@
 - 配方编辑在 `Draft` 中保存打开时的 `last_modified`；保存前重新 `listRecipes` 并比较，变化时确认，读取失败则阻止保存（FR-009）。
 - 编辑页提供「另存为副本」：清空 `id`、清空 `lastModified` 并给标题加“副本”，保存时创建新配方（FR-009）。
 - 删除配方前重新读取 `last_modified`；变化时使用更强确认，读取失败则阻止删除（FR-010）。
-- 技能合集下载成功后写入 `zoder.skillCollection.<url>` 缓存；失败时读取同一 URL 的缓存并询问是否使用（FR-011）。后端 `skill_collection.rs` 已提供 20 秒超时、1 MB 上限与内网/回环地址拦截。
+- 技能合集下载成功后写入 `zoder.skillCollection.<url>` 缓存；失败时读取同一 URL 的缓存并询问是否使用（FR-011）。内置示例来自 `ui/src/builtinSkillCollection.ts`，不依赖网络。后端 `skill_collection.rs` 已提供 20 秒超时、1 MB 上限与内网/回环地址拦截。
+- 配方来源存 `zoder.recipeSources.v1`：导入记录 `originalHash` / `savedHash` / `source`，编辑保存更新 `savedHash`，保留 `originalHash`（FR-012）。
+- 删除导入配方前比较当前哈希与 `savedHash`；不一致时拒绝删除（FR-013）。
+- 添加自定义扩展前确认 stdio 命令或远程地址；导入应用 HTML 前确认沙箱脚本与网络访问（FR-014、FR-015）。
+- goose 补丁 `0070-project-source-containment.patch` 在创建项目技能前后 canonicalize 目标路径，拒绝符号链接/junction 逃逸（FR-016）。
 - 锁操作放在独立 `try/catch` 中；失败只设置错误信息，不影响已完成的技能操作（NFR-001）。
 - 不新增后端命令；锁读写继续使用 `read_workspace_file` / `write_workspace_file`（NFR-004）。
 
@@ -46,7 +53,8 @@
 - 锁哈希只覆盖名称、描述、正文与附属文件列表；文件权限或时间戳变化不会触发冲突。
 - `window.confirm` 是现有设置页的统一确认方式；它不提供差异预览。
 - 配方确认只负责知情，不检查扩展命令是否可信；扩展仍由后端在运行配方时启动。
-- 配方没有重装或更新流程，因此不单独建立哈希清单；外部修改用 `last_modified` 检测，导入来源不持久化。
+- 配方没有重装或更新流程，因此不建立可重装清单；来源与哈希记录在本地，仅用于删除保护。
+- 配方来源存 localStorage，清理站点数据会丢失；删除保护依赖本地记录，不作为服务端安全边界。
 - 导入路径依赖后端返回绝对路径；若后端改为相对路径，校验会拒绝导入并给出错误。
 - 锁写入与技能写入不是原子操作；极端情况下技能已落盘但锁未更新，界面会提示失败，用户可点「更新技能锁」修复。
 - 大小写不敏感比较仅适用于 Windows；当前产品只支持 Windows x64。
@@ -54,8 +62,11 @@
 ## 测试
 
 - `ui/src/skillsLock.test.ts`：哈希稳定性、项目过滤、版本/来源、锁解析、状态比较、记录/单条记录/重建保留来源/移除（FR-004、FR-005、FR-007）。
-- `ui/src/components/settings/SkillSettings.test.tsx`：列表与锁展示、更新锁、冲突取消、编辑后记录、删除后移除、导入记录、越界导入拒绝、复制、URL 下载缓存与失败回退（FR-001 至 FR-007、FR-011、NFR-001）。
-- `ui/src/components/settings/RecipeSettings.test.tsx`：含 stdio 扩展的配方导入确认与取消（FR-008）、外部修改后的覆盖确认（FR-009）、另存为副本（FR-009）、删除外部修改配方（FR-010）。
+- `ui/src/components/settings/SkillSettings.test.tsx`：列表与锁展示、更新锁、冲突取消、编辑后记录、删除后移除、导入记录、越界导入拒绝、复制、URL 下载缓存与失败回退、内置示例（FR-001 至 FR-007、FR-011、NFR-001）。
+- `ui/src/components/settings/RecipeSettings.test.tsx`：含 stdio 扩展的配方导入确认与取消（FR-008）、外部修改后的覆盖确认（FR-009）、另存为副本（FR-009）、删除外部修改配方（FR-010）、导入来源与修改后删除拒绝（FR-012、FR-013）。
+- `ui/src/recipeSources.test.ts`：配方哈希、来源记录、保存后哈希更新、移除与损坏存储（FR-012）。
+- `ui/src/components/settings/ExtensionSettings.test.tsx`、`AppSettings.test.tsx`：自定义扩展与应用导入确认（FR-014、FR-015）。
+- `patches/goose/0070-project-source-containment.patch` 测试：`project_skill_sources_reject_symlinked_base`（FR-016，AC-020）。
 - `ui/src/i18n.test.ts`：新增文案均有英文翻译（NFR-003 的界面部分）。
 - 手工验证：在临时工作区创建技能、更新锁、手动改文件后编辑/删除/导入，确认提示与锁状态。
 

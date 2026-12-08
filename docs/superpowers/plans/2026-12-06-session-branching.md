@@ -540,3 +540,10 @@ git status --short
 git add <only the files this feature touched>
 git commit -m "feat: session branching"
 ```
+
+## 需求追溯
+
+本计划为历史实施计划，暂无对应的结构化规格（`docs/specs/<id>/PRODUCT.md`）。若补规格，至少需要覆盖以下用户可见行为：
+
+- 在任意用户/助手消息处分叉会话，保留该消息及其之前的历史（Task 1–3）。
+- 展示并可切换父/子分支（Task 4–8）。

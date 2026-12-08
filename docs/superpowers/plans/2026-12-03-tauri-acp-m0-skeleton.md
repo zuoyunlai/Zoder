@@ -475,3 +475,10 @@ git commit -m "test: add fake ACP agent, e2e coverage and run docs"
 **审查重点对应：** 掉线（Task 6）、审批/取消竞态（Task 7）、主题注入（Task 3）、sidecar 孤儿（Task 4）、恢复重复（Task 5）均有测试或手动检查。
 
 **未覆盖：** diff 预览、工作区选择器、视觉品牌、打包签名、自动更新、CLAUDE.md/hooks、MCP 管理界面，均属于后续计划。
+
+## 需求追溯
+
+本计划为历史实施计划，暂无对应的结构化规格（`docs/specs/<id>/PRODUCT.md`）。若补规格，至少需要覆盖以下用户可见行为：
+
+- Tauri 启动 sidecar，经 ACP 完成流式聊天、会话恢复与工具卡片（Task 2、5、6）。
+- Ztheme cssVars 主题导入（Task 3）。

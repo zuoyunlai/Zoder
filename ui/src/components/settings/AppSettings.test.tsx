@@ -85,6 +85,7 @@ describe("AppSettings", () => {
   });
 
   it("imports app HTML", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<AppSettings />);
     await screen.findByText("Clock");
 
@@ -100,6 +101,23 @@ describe("AppSettings", () => {
       ),
     );
     expect(await screen.findByText("已导入应用“Notes”")).toBeInTheDocument();
+    confirm.mockRestore();
+  });
+
+  it("cancels importing app HTML", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<AppSettings />);
+    await screen.findByText("Clock");
+
+    fireEvent.click(screen.getByRole("button", { name: "导入应用" }));
+    fireEvent.change(screen.getByLabelText("应用 HTML"), {
+      target: { value: "<html>new app</html>" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "导入" }));
+
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(storeState.importApp).not.toHaveBeenCalled();
+    confirm.mockRestore();
   });
 
   it("exports an app to the workspace", async () => {

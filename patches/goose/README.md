@@ -653,3 +653,10 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 - 继承该代理的指令、`model`、`maxTurns`、`tools`/`disallowedTools`、`permissionMode`、`skills` 预加载和 `memory`；
 - 技能自身的 `allowed-tools` / `model` / `effort` 仍叠加到子代理作用域；
 - 代理名做路径穿越校验，找不到代理时明确报错而不是静默降级。
+
+## 0070 项目技能导入 containment
+
+`0070-project-source-containment.patch`：
+
+- 项目技能创建/导入前解析目标路径的真实位置，拒绝 `.agents/skills` 等父目录经符号链接或 junction 逃逸出项目根；
+- 创建目录后再次校验，避免检查与写入之间路径被替换。

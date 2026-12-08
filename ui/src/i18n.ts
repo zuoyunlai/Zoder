@@ -446,7 +446,10 @@ const EN: Record<string, string> = {
   "没有已启用的默认扩展。": "No default extensions are enabled.",
   "没有可用的扩展。": "No available extensions.",
   "平台": "Platform",
+  "插件": "Plugin",
   "内置": "Built-in",
+  "同名技能按 项目 → 插件 → 全局 → 内置 的优先级加载；列表只显示生效的一份。":
+    "Skills with the same name load in project → plugin → global → built-in order; only the winning entry is listed.",
   "浏览器模式无法编辑模型供应商，请在桌面端操作。":
     "Model providers can only be edited in the desktop app.",
   "供应商 ID 只能包含字母、数字、- 和 _":
@@ -866,6 +869,7 @@ const EN: Record<string, string> = {
   "粘贴 goose 配方链接，或粘贴/选择 YAML 或 JSON 配方文件。":
     "Paste a goose recipe link, or paste/choose a YAML or JSON recipe file.",
   "配方链接": "Recipe link",
+  "文本内容": "Text content",
   "或": "or",
   "配方文件内容": "Recipe file content",
   "粘贴 YAML 或 JSON 内容": "Paste YAML or JSON content",
@@ -1014,6 +1018,37 @@ const EN: Record<string, string> = {
     "The recipe file changed outside the editor. Saving will overwrite those changes; cancel and choose Save as copy to keep the current content.",
   "配方“{name}”已被外部修改。删除会一并丢失这些改动，仍要删除吗？":
     "Recipe \"{name}\" was modified outside the editor. Deleting will discard those changes too. Delete anyway?",
+  "配方“{name}”在导入后被修改，已取消删除。":
+    "Recipe \"{name}\" changed after import; deletion was cancelled.",
+  "导入来源：{source}": "Imported from: {source}",
+  "原始哈希：{hash}": "Original hash: {hash}",
+  "添加扩展会在本机启动命令：{command}。继续吗？":
+    "Adding this extension will start a local command: {command}. Continue?",
+  "导入的应用会在沙箱中运行脚本并可能访问网络。继续导入吗？":
+    "Imported apps run scripts in a sandbox and may access the network. Import anyway?",
+  "添加扩展会连接远程地址：{url}。继续吗？":
+    "Adding this extension will connect to a remote address: {url}. Continue?",
+  "工作流": "Workflows",
+  "工作流把长任务拆成 prompt、command 和 gate 步骤；步骤内容会复制到输入框，由你确认后执行。":
+    "Workflows split long tasks into prompt, command and gate steps; step text is copied to the composer for you to run.",
+  "导入工作流": "Import workflow",
+  "工作流内容": "Workflow source",
+  "保存工作流": "Save workflow",
+  "工作流已保存": "Workflow saved",
+  "还没有工作流。": "No workflows yet.",
+  "选择工作流": "Choose workflow",
+  "删除工作流 {name}": "Delete workflow {name}",
+  "删除工作流“{name}”？": "Delete workflow \"{name}\"?",
+  "工作流输入 {name}": "Workflow input {name}",
+  "状态：{status} · 步骤 {progress}": "Status: {status} · step {progress}",
+  "复制步骤": "Copy step",
+  "已复制当前步骤": "Current step copied",
+  "批准": "Approve",
+  "完成此步": "Complete step",
+  "继续": "Resume",
+  "开始运行": "Start run",
+  "本次运行已结束。": "This run has ended.",
+  "清除运行记录": "Clear run history",
   "同名技能已存在于{scope}":
     "A skill with this name already exists in {scope}",
   "导入技能": "Import skill",
@@ -1026,6 +1061,8 @@ const EN: Record<string, string> = {
     "Download failed: {error}. Use the last cached collection?",
   "已载入上次缓存的合集（{time}）":
     "Loaded the last cached collection ({time})",
+  "内置示例": "Built-in example",
+  "已载入内置示例技能": "Loaded the built-in example skill",
   "仅桌面版支持从 URL 导入":
     "Importing from a URL is only available in the desktop app.",
   "选择技能文件": "Choose skill file",
