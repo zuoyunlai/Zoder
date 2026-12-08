@@ -148,6 +148,7 @@ npm run test:engine-settings
 | UI 构建报缺失翻译 | 在 `ui/src/i18n.ts` 同时补中英文；不要放宽 `i18n.test.ts` |
 | 脱敏不一致 | 同步 `ui/src/redaction.ts`、`apps/desktop/src-tauri/src/redaction.rs`、`patches/goose/*-redact-token-patterns.patch` |
 | 本地控制连不上 | 确认服务已启动，读取 `%LOCALAPPDATA%\Zoder\local-control.json` 与 token 文件；不要打印 token |
+| 会话数据库损坏（`database disk image is malformed`） | 退出 Zoder；先运行 `node scripts/recover-sessions-db-pages.mjs` 试跑，确认恢复数量后加 `--apply`。原库与 WAL 会备份到同目录的 `recovery-pages-*` |
 | 配对运行时配置不生效 | 检查 `%LOCALAPPDATA%\Zoder\config.json` 不超过 16 KB、JSON 合法且 feature 值为布尔；刷新配对页，非法配置会回退默认 |
 
 ## 9. Agent 提交边界
