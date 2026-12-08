@@ -1795,6 +1795,20 @@ describe("app store context report", () => {
     await store.getState().loadContextReport("s3");
     expect(store.getState().contextReport).toMatchObject({ totalTokens: 1200 });
   });
+
+  it("drops usage sized for the previous model", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().newSession();
+    await store.getState().loadContextReport("s3");
+    store.setState({ usage: { used: 10, size: 100 } });
+
+    await store.getState().setModel("other-model");
+
+    expect(store.getState().usage).toBeNull();
+    expect(store.getState().contextReport).toBeNull();
+  });
 });
 
 describe("app store elicitations", () => {

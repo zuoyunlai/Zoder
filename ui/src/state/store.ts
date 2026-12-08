@@ -1886,7 +1886,8 @@ function createState(
       try {
         const conn = await ensureConnection();
         if (!conn.getContextReport) return;
-        set({ contextReport: await conn.getContextReport(id) });
+        const report = await conn.getContextReport(id);
+        if (get().currentId === id) set({ contextReport: report });
       } catch {
         // The status bar keeps showing the usage number when the report fails.
       }
@@ -2473,7 +2474,11 @@ function createState(
         const nextOptions =
           options ??
           withConfigValue(get().configOptions, "provider", providerId);
-        set({ configOptions: nextOptions });
+        set({
+          configOptions: nextOptions,
+          usage: null,
+          contextReport: null,
+        });
         saveLastProvider(providerId);
 
         const savedModel = loadLastModel(providerId);
@@ -2515,6 +2520,8 @@ function createState(
         set({
           configOptions:
             options ?? withConfigValue(get().configOptions, "model", modelId),
+          usage: null,
+          contextReport: null,
         });
         const providerId = configValue(get().configOptions, "provider");
         if (providerId) saveLastModel(providerId, modelId);

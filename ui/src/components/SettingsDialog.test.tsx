@@ -231,7 +231,9 @@ describe("SettingsDialog", () => {
     expect(await screen.findByText(/^fs/)).toBeInTheDocument();
     expect(screen.getByText("npx -y server C:\\work")).toBeInTheDocument();
 
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "移除 fs" }));
+    confirm.mockRestore();
     expect(screen.queryByText(/^fs/)).not.toBeInTheDocument();
     expect(
       screen.getByText("还没有配置 MCP 服务器。"),

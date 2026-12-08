@@ -237,4 +237,32 @@ describe("PairingSettings", () => {
       await screen.findByText(/还没有设备连接/),
     ).toBeInTheDocument();
   });
+
+  it("keeps the pairing link when stopping fails", async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === "pairing_status") return Promise.resolve(null);
+      if (command === "local_control_status") {
+        return Promise.resolve({ running: false, port: null });
+      }
+      if (command === "start_pairing") {
+        return Promise.resolve("http://192.168.0.5:51789/?token=t");
+      }
+      if (command === "pairing_clients") return Promise.resolve([]);
+      if (command === "stop_pairing") {
+        return Promise.reject(new Error("port busy"));
+      }
+      return Promise.resolve(undefined);
+    });
+
+    render(<PairingSettings />);
+    fireEvent.click(screen.getByRole("button", { name: "开始局域网配对" }));
+    await screen.findByLabelText("浏览器配对链接");
+
+    fireEvent.click(screen.getByRole("button", { name: "停止配对" }));
+
+    expect(await screen.findByText("port busy")).toBeInTheDocument();
+    expect(
+      (screen.getByLabelText("浏览器配对链接") as HTMLInputElement).value,
+    ).toContain("192.168.0.5");
+  });
 });

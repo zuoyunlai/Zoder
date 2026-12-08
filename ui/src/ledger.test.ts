@@ -73,6 +73,28 @@ describe("parseLedger", () => {
       ),
     ).toBeNull();
   });
+
+  it("keeps an optional task brief path", () => {
+    const ledger = parseLedger(
+      JSON.stringify({
+        version: 1,
+        tasks: [
+          {
+            id: "1",
+            title: "x",
+            status: "pending",
+            brief: ".zoder/sdd/tasks/1.brief.md",
+          },
+        ],
+      }),
+    );
+
+    expect(ledger?.tasks[0].brief).toBe(".zoder/sdd/tasks/1.brief.md");
+  });
+
+  it("parses a task without a brief", () => {
+    expect(parseLedger(valid)?.tasks[1].brief).toBeUndefined();
+  });
 });
 
 describe("ledgerTotals", () => {

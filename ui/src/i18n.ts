@@ -507,6 +507,7 @@ const EN: Record<string, string> = {
   "命令不能为空": "Command is required",
   "名称不能为空": "Name is required",
   "已存在同名 MCP 服务器": "An MCP server with this name already exists",
+  "移除 MCP 服务器“{name}”？": "Remove MCP server \"{name}\"?",
   "已保存修改，新建或重新打开会话后生效":
     "Changes saved. Create or reopen a chat to apply.",
   "已添加，新建或重新打开会话后生效":
@@ -923,8 +924,8 @@ const EN: Record<string, string> = {
   "只看未使用": "Show unused only",
   "所有技能都至少用过一次": "Every skill has been used at least once",
   "参数提示：{hint}": "Argument hint: {hint}",
-  "user-invocable、disable-model-invocation、paths、allowed-tools、model、effort、context: fork 已由后端执行；agent 仍只保存。":
-    "user-invocable, disable-model-invocation, paths, allowed-tools, model, effort and context: fork are enforced by the backend; agent is still stored only.",
+  "user-invocable、disable-model-invocation、paths、allowed-tools、model、effort、context: fork、agent 已由后端执行。":
+    "user-invocable, disable-model-invocation, paths, allowed-tools, model, effort, context: fork and agent are enforced by the backend.",
   "子代理": "Subagents",
   "任务账本": "Task ledger",
   "{count} 个阻塞": "{count} blocked",
@@ -934,6 +935,14 @@ const EN: Record<string, string> = {
   "通过": "Passed",
   "有问题": "Issues",
   "账本格式无法解析": "Could not parse the ledger",
+  "查看简报": "Show brief",
+  "收起简报": "Hide brief",
+  "读取简报失败": "Could not read the brief",
+  "生成审查包": "Generate review package",
+  "审查包已生成": "Review package written",
+  "审查包已截断（超过 256 KiB）": "Review package truncated (over 256 KiB)",
+  "生成审查包失败": "Could not generate the review package",
+  "SDD 任务": "SDD tasks",
   "可视化选项": "Visual options",
   "已选择 {choice}": "Selected {choice}",
   "发送给智能体": "Send to agent",

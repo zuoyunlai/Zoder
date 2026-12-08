@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 
@@ -63,6 +63,17 @@ describe("TaskLedger", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("renders nothing when the ledger path does not exist", async () => {
+    invokeMock.mockRejectedValue("系统找不到指定的路径。 (os error 3)");
+
+    const { container } = render(
+      <TaskLedger workspace="G:\\work" revision={1} />,
+    );
+
+    await waitFor(() => expect(invokeMock).toHaveBeenCalled());
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it("shows a parse error for a malformed ledger", async () => {
     invokeMock.mockResolvedValue("{");
 
@@ -71,5 +82,87 @@ describe("TaskLedger", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "账本格式无法解析",
     );
+  });
+
+  it("loads and shows a task brief", async () => {
+    invokeMock.mockImplementation(
+      (command: string, args: { relative?: string }) => {
+        if (
+          command === "read_workspace_file" &&
+          args.relative === ".zoder/sdd/ledger.json"
+        ) {
+          return Promise.resolve(
+            JSON.stringify({
+              version: 1,
+              tasks: [
+                {
+                  id: "1",
+                  title: "Task one",
+                  status: "in_progress",
+                  brief: ".zoder/sdd/tasks/1.brief.md",
+                },
+              ],
+            }),
+          );
+        }
+        if (command === "read_workspace_file") {
+          return Promise.resolve("Goal: do the thing");
+        }
+        return Promise.reject(new Error("unexpected"));
+      },
+    );
+
+    render(<TaskLedger workspace="G:\\work" revision={1} />);
+    fireEvent.click(await screen.findByRole("button", { name: "查看简报" }));
+
+    expect(await screen.findByText("Goal: do the thing")).toBeInTheDocument();
+  });
+
+  it("generates a review package for a task with a range", async () => {
+    invokeMock.mockImplementation(
+      (command: string, args: Record<string, string>) => {
+        if (
+          command === "read_workspace_file" &&
+          args.relative === ".zoder/sdd/ledger.json"
+        ) {
+          return Promise.resolve(
+            JSON.stringify({
+              version: 1,
+              tasks: [
+                {
+                  id: "1",
+                  title: "Task one",
+                  status: "done",
+                  base: "abc1234",
+                  head: "def5678",
+                },
+              ],
+            }),
+          );
+        }
+        if (command === "write_review_package") {
+          return Promise.resolve({
+            path: ".zoder/sdd/reviews/1.review.md",
+            bytes: 120,
+            truncated: true,
+          });
+        }
+        return Promise.reject(new Error("unexpected"));
+      },
+    );
+
+    render(<TaskLedger workspace={"G:\\work"} revision={1} />);
+    fireEvent.click(await screen.findByRole("button", { name: "生成审查包" }));
+
+    expect(
+      await screen.findByText(".zoder/sdd/reviews/1.review.md"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/已截断/)).toBeInTheDocument();
+    expect(invokeMock).toHaveBeenCalledWith("write_review_package", {
+      workspace: "G:\\work",
+      taskId: "1",
+      base: "abc1234",
+      head: "def5678",
+    });
   });
 });

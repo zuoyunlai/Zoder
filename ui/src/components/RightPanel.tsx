@@ -39,6 +39,7 @@ export interface RightPanelProps {  workspace: string;
   onSaveFile?: (content: string) => Promise<void>;
   onAttachSelection?: (path: string, selection: FileSelection) => void;
   onAttachSection?: (path: string, section: MarkdownSection) => void;
+  onFileDirtyChange?: (dirty: boolean) => void;
   onSearchFiles?: (query: string) => Promise<string[]>;
   previewUrl?: string | null;
   onClosePreview?: () => void;
@@ -68,6 +69,7 @@ export function RightPanel({
   onSaveFile,
   onAttachSelection,
   onAttachSection,
+  onFileDirtyChange,
   onSearchFiles,
   previewUrl,
   onClosePreview,
@@ -79,7 +81,10 @@ export function RightPanel({
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [results, setResults] = useState<string[]>([]);
-  const [searching, setSearching] = useState(false);
+  const [searchingMode, setSearchingMode] = useState<string | null>(null);
+  const beginSearch = (mode: string) => setSearchingMode(mode);
+  const endSearch = (mode: string) =>
+    setSearchingMode((current) => (current === mode ? null : current));
   const [searchError, setSearchError] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [searchMode, setSearchMode] = useState<RightPanelModeId>("files");
@@ -97,7 +102,11 @@ export function RightPanel({
   const symbolIndexEnabled = useFeature("SymbolIndex");
 
   useEffect(() => {
-    if (previewUrl && previewEnabled) setSearchMode("preview");
+    if (previewUrl && previewEnabled) {
+      setSearchMode("preview");
+    } else {
+      setSearchMode((mode) => (mode === "preview" ? "files" : mode));
+    }
   }, [previewUrl, previewEnabled]);
 
   useEffect(() => {
@@ -116,6 +125,18 @@ export function RightPanel({
     path: string;
     line: number;
   } | null>(null);
+  const [fileDirty, setFileDirty] = useState(false);
+
+  useEffect(() => {
+    if (!selectedFile) {
+      setFileDirty(false);
+      onFileDirtyChange?.(false);
+    }
+  }, [selectedFile, onFileDirtyChange]);
+
+  function confirmDiscardFile() {
+    return !fileDirty || window.confirm(t("放弃未保存的修改？"));
+  }
 
   function openFile(path: string, line?: number) {
     setPendingLine(line ? { path, line } : null);
@@ -162,12 +183,12 @@ export function RightPanel({
     const query = debouncedSearch.trim();
     if (searchMode !== "files" || !onSearchFiles || !query) {
       setResults([]);
-      setSearching(false);
+      endSearch("files");
       setSearchError(null);
       return;
     }
     let cancelled = false;
-    setSearching(true);
+    beginSearch("files");
     setSearchError(null);
     void onSearchFiles(query)
       .then((paths) => {
@@ -181,7 +202,7 @@ export function RightPanel({
         }
       })
       .finally(() => {
-        if (!cancelled) setSearching(false);
+        if (!cancelled) endSearch("files");
       });
     return () => {
       cancelled = true;
@@ -192,10 +213,11 @@ export function RightPanel({
     const query = debouncedSearch.trim();
     if (searchMode !== "content" || !query || !platform.fileSearch) {
       setMatches([]);
+      endSearch("content");
       return;
     }
     let cancelled = false;
-    setSearching(true);
+    beginSearch("content");
     setSearchError(null);
     void invoke<ContentMatch[]>("search_workspace_contents", {
       workspace,
@@ -214,7 +236,7 @@ export function RightPanel({
         }
       })
       .finally(() => {
-        if (!cancelled) setSearching(false);
+        if (!cancelled) endSearch("content");
       });
     return () => {
       cancelled = true;
@@ -225,11 +247,11 @@ export function RightPanel({
     const query = debouncedSearch.trim();
     if (searchMode !== "symbols" || !query || !symbolIndexEnabled) {
       setSymbolResults([]);
-      setSearching(false);
+      endSearch("symbols");
       return;
     }
     let cancelled = false;
-    setSearching(true);
+    beginSearch("symbols");
     setSearchError(null);
     void searchWorkspaceSymbols(workspace, query, 100)
       .then((found) => {
@@ -245,12 +267,14 @@ export function RightPanel({
         }
       })
       .finally(() => {
-        if (!cancelled) setSearching(false);
+        if (!cancelled) endSearch("symbols");
       });
     return () => {
       cancelled = true;
     };
   }, [searchMode, debouncedSearch, workspace, symbolIndexEnabled]);
+
+  const searching = searchingMode === searchMode;
 
   const activeQuery = debouncedSearch.trim();
   const showSearch = Boolean(onSearchFiles || platform.fileSearch) && !selectedFile;
@@ -303,7 +327,9 @@ export function RightPanel({
           {selectedFile ? (
             <button
               type="button"
-              onClick={onCloseFile}
+              onClick={() => {
+                if (confirmDiscardFile()) onCloseFile();
+              }}
               aria-label={t("返回文件列表")}
               title={t("返回文件列表")}
               className="rounded p-1 text-muted-foreground hover:text-foreground"
@@ -313,7 +339,9 @@ export function RightPanel({
           ) : null}
           <button
             type="button"
-            onClick={onClosePanel}
+            onClick={() => {
+              if (confirmDiscardFile()) onClosePanel();
+            }}
             aria-label={desktop ? t("收起文件面板") : t("关闭文件面板")}
             title={desktop ? t("收起文件面板") : t("关闭文件面板")}
             className="rounded p-1 text-muted-foreground hover:text-foreground"
@@ -337,6 +365,12 @@ export function RightPanel({
                 }
                 if (event.key === "Enter") {
                   event.preventDefault();
+                  if (
+                    search.trim().toLowerCase() !==
+                    debouncedSearch.trim().toLowerCase()
+                  ) {
+                    return;
+                  }
                   if (searchMode === "content") {
                     const first = matches[0];
                     if (first) openFile(first.path, first.line);
@@ -445,6 +479,7 @@ export function RightPanel({
             <iframe
               title={t("预览")}
               src={previewUrl}
+              sandbox="allow-scripts allow-same-origin allow-forms allow-modals"
               className="h-full min-h-0 w-full flex-1 rounded border border-border bg-white"
             />
           </div>
@@ -523,6 +558,10 @@ export function RightPanel({
                 onCloseFile();
               }}
               onSave={onSaveFile}
+              onDirtyChange={(dirty) => {
+                setFileDirty(dirty);
+                onFileDirtyChange?.(dirty);
+              }}
               onAttachSelection={
                 onAttachSelection
                   ? (selection) => onAttachSelection(selectedFile, selection)

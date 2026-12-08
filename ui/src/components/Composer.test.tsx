@@ -814,4 +814,35 @@ describe("Composer", () => {
     expect(screen.getAllByText("a.txt")).toHaveLength(1);
     expect(screen.getByText("b.txt")).toBeInTheDocument();
   });
+
+  it("stops adding attachments past the limit", () => {
+    const ref = createRef<ComposerHandle>();
+    render(
+      <Composer
+        ref={ref}
+        streaming={false}
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    act(() => {
+      ref.current?.addAttachments(
+        Array.from({ length: 21 }, (_, index) =>
+          textAttachment({
+            name: `file-${index}.txt`,
+            text: "x",
+            path: `file-${index}.txt`,
+          }),
+        ),
+      );
+    });
+
+    expect(
+      screen.getAllByRole("button", { name: /移除附件/ }),
+    ).toHaveLength(20);
+    expect(screen.getByRole("alert")).toHaveTextContent("附件最多 20 个");
+  });
 });

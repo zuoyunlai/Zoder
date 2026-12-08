@@ -4,6 +4,10 @@ import type { SubagentProgress, TranscriptItem } from "../acp/transcript";
 import { SubagentPanel } from "./SubagentPanel";
 import { setFeatureEnabled } from "../features";
 
+const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+
 const progress: SubagentProgress = {
   state: "running",
   total: 2,
@@ -30,6 +34,7 @@ const items: TranscriptItem[] = [
 describe("SubagentPanel", () => {
   afterEach(() => {
     cleanup();
+    invokeMock.mockReset();
     setFeatureEnabled("SubagentTasks", true);
   });
 
@@ -58,5 +63,23 @@ describe("SubagentPanel", () => {
     setFeatureEnabled("SubagentTasks", true);
     render(<SubagentPanel items={[]} />);
     expect(screen.queryByText(/子代理运行/)).not.toBeInTheDocument();
+  });
+
+  it("shows ledger tasks beside subagent progress", async () => {
+    invokeMock.mockResolvedValue(
+      JSON.stringify({
+        version: 1,
+        tasks: [
+          { id: "1", title: "Ledger task", status: "done", review: "clean" },
+        ],
+      }),
+    );
+
+    render(
+      <SubagentPanel items={items} workspace={"G:\\work"} revision={1} />,
+    );
+
+    expect(await screen.findByText("Ledger task")).toBeInTheDocument();
+    expect(screen.getByText(/通过/)).toBeInTheDocument();
   });
 });

@@ -25,7 +25,7 @@ import {
   recordSkillLock,
   recordSkillLocks,
   removeSkillLock,
-  saveSkillsLock,
+  replaceSkillsLock,
   skillNameConflict,
   type SkillLockStatus,
 } from "../../skillsLock";
@@ -184,11 +184,13 @@ export function SkillSettings() {
     setError(null);
     setMessage(null);
     try {
+      const entries = await listSkills();
+      setSkills(entries);
       const previous = await loadSkillsLock(workspace);
-      const lock = await buildSkillsLock(skills, previous ?? undefined);
-      await saveSkillsLock(workspace, lock);
+      const lock = await buildSkillsLock(entries, previous ?? undefined);
+      await replaceSkillsLock(workspace, lock);
       setLockExists(true);
-      setLockStatus(await compareSkillsLock(skills, lock));
+      setLockStatus(await compareSkillsLock(entries, lock));
       setMessage(t("技能锁已更新"));
     } catch (lockError) {
       setError(errorMessage(lockError));
@@ -327,6 +329,7 @@ export function SkillSettings() {
           lockError = error;
         }
       }
+      await refresh();
       setMessage(t("已删除技能“{name}”", { name: entry.name }));
       if (lockError) {
         setError(
@@ -335,7 +338,6 @@ export function SkillSettings() {
           }),
         );
       }
-      await refresh();
     } catch (deleteError) {
       setError(errorMessage(deleteError));
     }
@@ -489,7 +491,11 @@ export function SkillSettings() {
             if (!file) return;
             void file
               .text()
-              .then((text) => setImporting({ ...importing, data: text }));
+              .then((text) =>
+                setImporting((previous) =>
+                  previous ? { ...previous, data: text } : previous,
+                ),
+              );
           }}
         />
         <textarea
@@ -946,7 +952,7 @@ export function SkillSettings() {
 
       <p className="text-[11px] text-muted-foreground">
         {t(
-          "user-invocable、disable-model-invocation、paths、allowed-tools、model、effort、context: fork 已由后端执行；agent 仍只保存。",
+          "user-invocable、disable-model-invocation、paths、allowed-tools、model、effort、context: fork、agent 已由后端执行。",
         )}
       </p>
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { FolderLock } from "lucide-react";
 import { useT } from "../../i18n";
 import { logError } from "../../log";
+import { useAppStore } from "../../state/store";
 import {
   listWorkspaceTrust,
   setWorkspaceTrust,
@@ -19,6 +20,9 @@ export function WorkspaceTrustSettings() {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<Set<string>>(() => new Set());
   const [reloadToken, setReloadToken] = useState(0);
+  const refreshWorkspaceTrust = useAppStore(
+    (state) => state.refreshWorkspaceTrust,
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -48,6 +52,7 @@ export function WorkspaceTrustSettings() {
       setError(null);
       try {
         await setWorkspaceTrust(entry.path, entry.trust !== "trusted");
+        await refreshWorkspaceTrust();
         setReloadToken((token) => token + 1);
       } catch (writeError) {
         logError("set-workspace-trust", writeError);
@@ -60,7 +65,7 @@ export function WorkspaceTrustSettings() {
         });
       }
     },
-    [],
+    [refreshWorkspaceTrust],
   );
 
   return (

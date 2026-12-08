@@ -5,4 +5,4 @@ diff --git a/crates/goose/src/skills/builtins/plan.md b/crates/goose/src/skills/
  4. 等用户确认计划后再开始修改文件。
 
 -实现时按步骤推进，每一步都运行对应的测试或验证命令。
-+实现时按步骤推进，每一步都运行对应的测试或验证命令。多任务执行时，先加载 sdd，并在 `.zoder/sdd/ledger.json` 维护任务账本。
++实现时按步骤推进，每一步都运行对应的测试或验证命令。多任务执行时，先加载 sdd，并在 `.zoder/sdd/ledger.json` 维护任务账本；每个任务先写 `.zoder/sdd/tasks/<id>.brief.md` 简报，实现者只读简报。

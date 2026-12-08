@@ -32,6 +32,7 @@ export interface FilePreviewProps {
   onClose: () => void;
   onSave?: (content: string) => Promise<void>;
   onAttachSelection?: (selection: FileSelection) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 const MAX_PREVIEW_LINES = 500;
@@ -54,6 +55,7 @@ export function FilePreview({
   onClose,
   onSave,
   onAttachSelection,
+  onDirtyChange,
 }: FilePreviewProps) {
   const t = useT();
   const lineNumbers = useLineNumbersEnabled();
@@ -80,10 +82,21 @@ export function FilePreview({
   const previewRef = useRef<HTMLDivElement | null>(null);
   const plainRef = useRef<HTMLPreElement | null>(null);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
-  const targetLine = initialLine ?? jumpLine ?? undefined;
+  const targetLine = jumpLine ?? initialLine ?? undefined;
 
   const isMarkdown = markdownPreview ?? false;
   const dirty = editing && draft !== content;
+  const dirtyNotified = useRef(false);
+
+  useEffect(() => {
+    if (dirty === dirtyNotified.current) return;
+    dirtyNotified.current = dirty;
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
+    setJumpLine(null);
+  }, [initialLine]);
 
   useEffect(() => {
     setEditing(false);
@@ -232,7 +245,7 @@ export function FilePreview({
   const codeLanguage = languageFromPath(path);
   const tokenRows = useHighlightedTokens(visible, codeLanguage);
   const findNeedle = findQuery.trim().toLowerCase();
-  const matchStarts = visibleLines.map((line) => {
+  const findStartsFor = (line: string) => {
     if (!findNeedle) return [];
     const lower = line.toLowerCase();
     const starts: number[] = [];
@@ -244,8 +257,12 @@ export function FilePreview({
       from = index + findNeedle.length;
     }
     return starts;
-  });
-  const matchCounts = matchStarts.map((starts) => starts.length);
+  };
+  const allMatchStarts = findNeedle ? allLines.map(findStartsFor) : [];
+  const matchStarts = findNeedle
+    ? allMatchStarts.slice(0, visibleLines.length)
+    : [];
+  const matchCounts = allMatchStarts.map((starts) => starts.length);
   const totalMatches = matchCounts.reduce((sum, count) => sum + count, 0);
   const matchOffsets: number[] = [];
   {
@@ -258,13 +275,37 @@ export function FilePreview({
   const currentMatch = totalMatches
     ? ((activeMatch % totalMatches) + totalMatches) % totalMatches
     : 0;
+  let activeMatchLine = 0;
+  if (totalMatches > 0) {
+    let remaining = currentMatch;
+    for (let index = 0; index < matchCounts.length; index += 1) {
+      if (remaining < matchCounts[index]) {
+        activeMatchLine = index;
+        break;
+      }
+      remaining -= matchCounts[index];
+    }
+  }
 
   useEffect(() => {
     if (!findOpen || totalMatches === 0) return;
+    if (!showAll && activeMatchLine >= visibleLines.length) {
+      setShowAll(true);
+      return;
+    }
     previewRef.current
       ?.querySelector<HTMLElement>('mark[data-find-active="true"]')
       ?.scrollIntoView?.({ block: "center" });
-  }, [findOpen, currentMatch, findNeedle, totalMatches, visible]);
+  }, [
+    findOpen,
+    currentMatch,
+    findNeedle,
+    totalMatches,
+    visible,
+    showAll,
+    activeMatchLine,
+    visibleLines.length,
+  ]);
   const clipped = allLines.length > MAX_PREVIEW_LINES;
   const bytes = new TextEncoder().encode(content).length;
   const sizeLabel = formatBytes(bytes);

@@ -147,18 +147,26 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [selected, setSelected] = useState(0);
   const [attachments, setAttachments] = useState<PromptAttachment[]>([]);
   const attachmentEpoch = useRef(0);
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
+  const MAX_ATTACHMENTS = 20;
   useImperativeHandle(ref, () => ({
     addAttachments(items) {
-      setAttachments((previous) => {
-        const seen = new Set(previous.map((item) => item.name));
-        const additions = items.filter((item) => {
-          if (seen.has(item.name)) return false;
-          seen.add(item.name);
-          return true;
-        });
-        return [...previous, ...additions];
+      const seen = new Set(attachmentsRef.current.map((item) => item.name));
+      const additions = items.filter((item) => {
+        if (seen.has(item.name)) return false;
+        seen.add(item.name);
+        return true;
       });
-      setAttachmentError(null);
+      if (additions.length > MAX_ATTACHMENTS - attachmentsRef.current.length) {
+        setAttachmentError(t("附件最多 20 个"));
+      } else {
+        setAttachmentError(null);
+      }
+      setAttachments((previous) => {
+        const room = MAX_ATTACHMENTS - previous.length;
+        return room > 0 ? [...previous, ...additions.slice(0, room)] : previous;
+      });
     },
   }), []);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
@@ -393,7 +401,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       }
     }
     if (added.length > 0) {
-      setAttachments((previous) => [...previous, ...added]);
+      if (added.length > MAX_ATTACHMENTS - attachmentsRef.current.length) {
+        setAttachmentError(t("附件最多 20 个"));
+      }
+      setAttachments((previous) => {
+        const room = MAX_ATTACHMENTS - previous.length;
+        return room > 0 ? [...previous, ...added.slice(0, room)] : previous;
+      });
     }
   }
 
@@ -456,7 +470,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             if (previous.some((item) => item.name === attachment.name)) {
               return previous;
             }
-            if (previous.length >= 20) {
+            if (previous.length >= MAX_ATTACHMENTS) {
               setAttachmentError(t("附件最多 20 个"));
               return previous;
             }

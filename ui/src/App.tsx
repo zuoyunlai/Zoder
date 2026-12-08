@@ -474,6 +474,11 @@ export default function App() {
   const [rightMode, setRightMode] = useState<RightMode>(loadRightMode);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileLine, setFileLine] = useState<number | null>(null);
+  const [fileDirty, setFileDirty] = useState(false);
+  const confirmDiscardFile = useCallback(
+    () => !fileDirty || window.confirm(t("放弃未保存的修改？")),
+    [fileDirty, t],
+  );
   const [fileEpoch, setFileEpoch] = useState(0);
   const [gitBranch, setGitBranch] = useState<string | null>(null);
   const [extensionEntries, setExtensionEntries] = useState<ExtensionEntry[]>(
@@ -760,10 +765,13 @@ export default function App() {
     ) {
       return;
     }
+    if (attachment.path !== selectedFile && !confirmDiscardFile()) {
+      return;
+    }
     setFileLine(attachmentLine(attachment.name));
     setSelectedFile(attachment.path);
     setRightOpen(true);
-  }, []);
+  }, [confirmDiscardFile, selectedFile]);
 
   function attachFileSelection(path: string, selection: FileSelection) {
     const context = selectionContext(
@@ -1299,6 +1307,7 @@ export default function App() {
   }
 
   async function submitNewProject(name: string, path: string) {
+    if (!confirmDiscardFile()) return;
     const canonical = await invoke<string>("create_workspace", { path });
     const existing = projectForPath(projects, canonical);
     const project = existing
@@ -1368,6 +1377,7 @@ export default function App() {
       });
       return;
     }
+    if (relative !== selectedFile && !confirmDiscardFile()) return;
     setSelectedFile(relative);
     setRightOpen(true);
   }
@@ -1405,6 +1415,7 @@ export default function App() {
     if (truncated) {
       useAppStore.setState({ error: t("会话较大，HTML 导出已截断") });
     }
+    if (relative !== selectedFile && !confirmDiscardFile()) return;
     setSelectedFile(relative);
     setRightOpen(true);
   }
@@ -1628,9 +1639,11 @@ export default function App() {
       fileError={fileError}
       initialLine={fileLine}
       onOpenFile={(path) => {
+        if (path !== selectedFile && !confirmDiscardFile()) return;
         setFileLine(null);
         setSelectedFile(path);
       }}
+      onFileDirtyChange={setFileDirty}
       onCloseFile={() => setSelectedFile(null)}
       onClosePanel={() => setRightOpen(false)}
       onSaveFile={platform.workspaceFiles ? saveFile : undefined}
@@ -1680,6 +1693,7 @@ export default function App() {
       });
       return;
     }
+    if (!confirmDiscardFile()) return;
     setSettingsOpen(false);
     setSelectedFile(".goosehints");
     setRightOpen(true);
@@ -1691,6 +1705,7 @@ export default function App() {
         workspace={workspace}
         recent={projects.map((project) => project.path)}
         onSelect={async (path) => {
+          if (!confirmDiscardFile()) return;
           await setWorkspace(path);
           setSelectedFile(null);
         }}

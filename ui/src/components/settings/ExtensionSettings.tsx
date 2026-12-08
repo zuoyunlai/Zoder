@@ -89,8 +89,9 @@ export function ExtensionSettings() {
     entry: ExtensionEntry,
     fromAvailable: boolean,
     enabled: boolean,
+    index: number,
   ) {
-    const key = entryKey(entry, -1);
+    const key = entryKey(entry, index);
     setBusyKey(key);
     setError(null);
     setMessage(null);
@@ -451,7 +452,7 @@ export function ExtensionSettings() {
             checked={entry.enabled}
             disabled={busyKey === key}
             onChange={(event) =>
-              void toggle(entry, options.fromAvailable, event.target.checked)
+              void toggle(entry, options.fromAvailable, event.target.checked, index)
             }
             className="mt-0.5"
           />

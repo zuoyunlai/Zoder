@@ -37,6 +37,7 @@ export function SnapshotSettings() {
   async function load() {
     try {
       setUsage(await invoke<SnapshotUsage>("snapshot_usage"));
+      setError(null);
     } catch (loadError) {
       setError(String(loadError));
     }

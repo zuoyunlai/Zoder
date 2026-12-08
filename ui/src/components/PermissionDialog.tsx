@@ -133,9 +133,7 @@ export function PermissionDialog({
               key={option.optionId}
               ref={index === firstAllowIndex ? firstAllow : undefined}
               type="button"
-              onClick={() =>
-                isReject(option) ? onReject() : onAllow(option.optionId)
-              }
+              onClick={() => onAllow(option.optionId)}
               className={
                 isReject(option)
                   ? "rounded-md border border-border px-3 py-1.5 text-sm"

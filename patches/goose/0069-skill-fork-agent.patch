@@ -1,0 +1,340 @@
+diff --git a/crates/goose/src/agents/platform_extensions/summon.rs b/crates/goose/src/agents/platform_extensions/summon.rs
+index da50a4d..c05a1ab 100644
+--- a/crates/goose/src/agents/platform_extensions/summon.rs
++++ b/crates/goose/src/agents/platform_extensions/summon.rs
+@@ -436,7 +436,7 @@ fn with_agent_skills(source: &SourceEntry, working_dir: &Path) -> String {
+     instructions
+ }
+ 
+-fn agent_max_turns(properties: &HashMap<String, serde_json::Value>) -> Option<usize> {
++pub(crate) fn agent_max_turns(properties: &HashMap<String, serde_json::Value>) -> Option<usize> {
+     properties
+         .get("maxTurns")
+         .and_then(serde_json::Value::as_u64)
+@@ -444,7 +444,7 @@ fn agent_max_turns(properties: &HashMap<String, serde_json::Value>) -> Option<us
+         .filter(|turns| *turns > 0)
+ }
+ 
+-fn agent_policy_properties(
++pub(crate) fn agent_policy_properties(
+     properties: &HashMap<String, serde_json::Value>,
+ ) -> HashMap<String, serde_json::Value> {
+     let mut normalized = properties.clone();
+@@ -457,7 +457,7 @@ fn agent_policy_properties(
+     normalized
+ }
+ 
+-fn agent_permission_mode(properties: &HashMap<String, serde_json::Value>) -> Option<GooseMode> {
++pub(crate) fn agent_permission_mode(properties: &HashMap<String, serde_json::Value>) -> Option<GooseMode> {
+     match properties
+         .get("permissionMode")
+         .and_then(serde_json::Value::as_str)?
+@@ -468,7 +468,7 @@ fn agent_permission_mode(properties: &HashMap<String, serde_json::Value>) -> Opt
+     }
+ }
+ 
+-fn with_agent_memory(source: &SourceEntry, working_dir: &Path) -> String {
++pub(crate) fn with_agent_memory(source: &SourceEntry, working_dir: &Path) -> String {
+     let base = with_agent_skills(source, working_dir);
+     let Some((path, scope)) = agent_memory_file(source, working_dir) else {
+         return base;
+diff --git a/crates/goose/src/agents/state_machine/ops_skills.rs b/crates/goose/src/agents/state_machine/ops_skills.rs
+index a932913..01dbb8c 100644
+--- a/crates/goose/src/agents/state_machine/ops_skills.rs
++++ b/crates/goose/src/agents/state_machine/ops_skills.rs
+@@ -1,10 +1,12 @@
+-use std::path::Path;
++use std::collections::HashMap;
++use std::path::{Path, PathBuf};
+ use std::sync::Arc;
+ 
+ use anyhow::{anyhow, Result};
+ use async_trait::async_trait;
+-use goose_acp_types::custom_requests::SourceEntry;
++use goose_acp_types::custom_requests::{SourceEntry, SourceType};
+ use oi_kit_agent::skills::{skill_content_with_args, SkillSource};
++use serde_json::Value;
+ 
+ use crate::agents::services::StateMachineServices;
+ use crate::agents::subagent_handler::ForegroundSubagentRunner;
+@@ -12,6 +14,97 @@ use crate::conversation::message::Message;
+ use crate::recipe::{Recipe, Settings};
+ use crate::session::{Session, SessionType};
+ 
++fn valid_agent_name(name: &str) -> bool {
++    !name.is_empty() && name != "." && name != ".." && !name.contains('/') && !name.contains('\\')
++}
++
++fn agent_definition_paths(working_dir: &Path, name: &str) -> Vec<PathBuf> {
++    let file = format!("{name}.md");
++    let mut paths: Vec<PathBuf> = [".claude/agents", ".agents/agents", ".goose/agents"]
++        .into_iter()
++        .map(|dir| working_dir.join(dir).join(&file))
++        .collect();
++    if let Some(home) = dirs::home_dir() {
++        paths.extend(
++            [".claude/agents", ".agents/agents", ".goose/agents"]
++                .into_iter()
++                .map(|dir| home.join(dir).join(&file)),
++        );
++    }
++    paths
++}
++
++#[derive(Default, serde::Deserialize)]
++struct AgentFrontmatter {
++    #[serde(default)]
++    name: Option<String>,
++    #[serde(default)]
++    description: Option<String>,
++    #[serde(default)]
++    model: Option<String>,
++    #[serde(default, rename = "maxTurns")]
++    max_turns: Option<usize>,
++    #[serde(default)]
++    tools: Option<Value>,
++    #[serde(default, rename = "disallowedTools")]
++    disallowed_tools: Option<Value>,
++    #[serde(default, rename = "permissionMode")]
++    permission_mode: Option<String>,
++    #[serde(default)]
++    skills: Option<Value>,
++    #[serde(default)]
++    memory: Option<String>,
++}
++
++fn resolve_agent_definition(working_dir: &Path, name: &str) -> Result<Option<SourceEntry>> {
++    if !valid_agent_name(name) {
++        return Err(anyhow!("Invalid agent name '{name}'"));
++    }
++    let Some(path) = agent_definition_paths(working_dir, name)
++        .into_iter()
++        .find(|path| path.is_file())
++    else {
++        return Ok(None);
++    };
++    let raw = std::fs::read_to_string(&path)?;
++    let (meta, body): (AgentFrontmatter, String) = crate::sources::parse_frontmatter(&raw)?
++        .ok_or_else(|| anyhow!("Agent '{}' has no frontmatter", path.display()))?;
++    let mut properties = HashMap::new();
++    if let Some(model) = meta.model {
++        properties.insert("model".to_string(), Value::String(model));
++    }
++    if let Some(turns) = meta.max_turns {
++        properties.insert("maxTurns".to_string(), serde_json::json!(turns));
++    }
++    if let Some(tools) = meta.tools {
++        properties.insert("tools".to_string(), tools);
++    }
++    if let Some(tools) = meta.disallowed_tools {
++        properties.insert("disallowedTools".to_string(), tools);
++    }
++    if let Some(mode) = meta.permission_mode {
++        properties.insert("permissionMode".to_string(), Value::String(mode));
++    }
++    if let Some(skills) = meta.skills {
++        properties.insert("skills".to_string(), skills);
++    }
++    if let Some(memory) = meta.memory {
++        properties.insert("memory".to_string(), Value::String(memory));
++    }
++    let global = dirs::home_dir().is_some_and(|home| path.starts_with(home));
++    Ok(Some(SourceEntry {
++        source_type: SourceType::Agent,
++        name: meta.name.unwrap_or_else(|| name.to_string()),
++        description: meta.description.unwrap_or_default(),
++        content: body,
++        path: path.to_string_lossy().into_owned(),
++        global,
++        writable: false,
++        supporting_files: Vec::new(),
++        properties,
++    }))
++}
++
+ pub(crate) const NO_SKILLS_HELP: &str = "No skills installed.\n\n\
+     Skills are loaded from SKILL.md files in:\n  \
+     - ~/.agents/skills/ (global)\n  \
+@@ -45,6 +138,31 @@ impl GooseSkillSource {
+             .as_ref()
+             .ok_or_else(|| anyhow!("Forked skills need a running agent"))?;
+         let content = skill_content_with_args(skill, args)?;
++        let agent = match skill
++            .properties
++            .get("agent")
++            .and_then(Value::as_str)
++            .map(str::trim)
++            .filter(|name| !name.is_empty())
++        {
++            Some(name) => Some(
++                resolve_agent_definition(&session.working_dir, name)?
++                    .ok_or_else(|| anyhow!("Agent '{name}' not found for forked skill"))?,
++            ),
++            None => None,
++        };
++        let mut instructions = match &agent {
++            Some(agent) => crate::agents::platform_extensions::summon::with_agent_memory(
++                agent,
++                &session.working_dir,
++            ),
++            None => String::new(),
++        };
++        if !instructions.trim().is_empty() {
++            instructions.push_str("\n\n# Skill Task\n\n");
++        }
++        instructions.push_str(&content);
++
+         let provider_name = session
+             .provider_name
+             .clone()
+@@ -53,20 +171,33 @@ impl GooseSkillSource {
+             .model_config
+             .clone()
+             .ok_or_else(|| anyhow!("Session has no model to fork the skill with"))?;
+-        if let Some(model) = skill.properties.get("model").and_then(|value| value.as_str()) {
+-            let canonical =
+-                oi_kit_providers::model::ModelConfig::new(model).with_canonical_limits(&provider_name);
++        let model = agent
++            .as_ref()
++            .and_then(|agent| agent.properties.get("model"))
++            .and_then(Value::as_str)
++            .or_else(|| skill.properties.get("model").and_then(Value::as_str));
++        if let Some(model) = model {
++            let canonical = oi_kit_providers::model::ModelConfig::new(model)
++                .with_canonical_limits(&provider_name);
+             model_config.model_name = model.to_string();
+             model_config.context_limit = Some(canonical.context_limit());
+             model_config.max_tokens = canonical.max_tokens;
+             model_config.reasoning = canonical.reasoning;
+         }
+-        let max_turns = skill
+-            .properties
+-            .get("maxTurns")
+-            .and_then(|value| value.as_u64())
++        let max_turns = agent
++            .as_ref()
++            .and_then(|agent| agent.properties.get("maxTurns"))
++            .and_then(Value::as_u64)
+             .map(|turns| turns as usize)
+             .filter(|turns| *turns > 0)
++            .or_else(|| {
++                skill
++                    .properties
++                    .get("maxTurns")
++                    .and_then(Value::as_u64)
++                    .map(|turns| turns as usize)
++                    .filter(|turns| *turns > 0)
++            })
+             .unwrap_or(20);
+         let settings = Settings {
+             goose_provider: Some(provider_name.clone()),
+@@ -78,7 +209,7 @@ impl GooseSkillSource {
+             .version("1.0.0")
+             .title(format!("Skill: {}", skill.name))
+             .description(skill.description.clone())
+-            .instructions(&content)
++            .instructions(&instructions)
+             .prompt("Execute this skill and return the result.")
+             .settings(settings)
+             .build()
+@@ -92,16 +223,29 @@ impl GooseSkillSource {
+                 session.goose_mode,
+             )
+             .await?;
+-        services
++        let mut update = services
+             .session_manager
+             .update(&child.id)
+             .parent_session_id(Some(session.id.clone()))
+             .recipe(Some(recipe))
+             .provider_name(&provider_name)
+             .model_config(model_config)
+-            .extension_data(session.extension_data.clone())
+-            .apply()
+-            .await?;
++            .extension_data(session.extension_data.clone());
++        if let Some(mode) = agent.as_ref().and_then(|agent| {
++            crate::agents::platform_extensions::summon::agent_permission_mode(&agent.properties)
++        }) {
++            update = update.goose_mode(mode);
++        }
++        update.apply().await?;
++        if let Some(agent) = &agent {
++            let normalized = crate::agents::platform_extensions::summon::agent_policy_properties(
++                &agent.properties,
++            );
++            crate::agents::skill_tool_policy::register_skill(&child.id, &normalized);
++            crate::agents::skill_settings::register_skill(&child.id, &agent.properties);
++        }
++        crate::agents::skill_tool_policy::register_skill(&child.id, &skill.properties);
++        crate::agents::skill_settings::register_skill(&child.id, &skill.properties);
+         services
+             .session_manager
+             .add_message(&child.id, &Message::user().with_text(content))
+@@ -210,4 +354,66 @@ mod tests {
+ 
+         assert!(content.contains("Symlinked guidance."));
+     }
++
++    #[test]
++    fn resolves_agent_definition_for_forked_skill() {
++        use std::fs;
++        use tempfile::TempDir;
++
++        let tmp = TempDir::new().unwrap();
++        let dir = tmp.path().join(".claude/agents");
++        fs::create_dir_all(&dir).unwrap();
++        fs::write(
++            dir.join("reviewer.md"),
++            "---
++name: reviewer
++description: Reviews
++model: haiku
++maxTurns: 7
++tools: Read, Grep
++disallowedTools: [Bash]
++permissionMode: plan
++skills: [alpha]
++memory: project
++---
++AGENT BODY",
++        )
++        .unwrap();
++
++        let agent = resolve_agent_definition(tmp.path(), "reviewer")
++            .unwrap()
++            .expect("agent definition");
++        assert_eq!(agent.name, "reviewer");
++        assert_eq!(agent.content.trim(), "AGENT BODY");
++        assert_eq!(
++            agent.properties.get("model").and_then(Value::as_str),
++            Some("haiku")
++        );
++        assert_eq!(
++            agent.properties.get("maxTurns").and_then(Value::as_u64),
++            Some(7)
++        );
++        assert_eq!(
++            agent
++                .properties
++                .get("permissionMode")
++                .and_then(Value::as_str),
++            Some("plan")
++        );
++        assert_eq!(
++            agent.properties.get("tools").and_then(Value::as_str),
++            Some("Read, Grep")
++        );
++    }
++
++    #[test]
++    fn rejects_invalid_and_unknown_agent_names() {
++        use tempfile::TempDir;
++
++        let tmp = TempDir::new().unwrap();
++        assert!(resolve_agent_definition(tmp.path(), "../../etc/passwd").is_err());
++        assert!(resolve_agent_definition(tmp.path(), "missing-agent-xyz")
++            .unwrap()
++            .is_none());
++    }
+ }
