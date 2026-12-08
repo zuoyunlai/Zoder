@@ -1028,7 +1028,7 @@ mod tests {
     #[test]
     fn sidecar_command_starts_in_the_goose_home() {
         let home = temp_root();
-        let command = configure_goose_command(Command::new("goose"), &home, "token", &[]);
+        let command = configure_goose_command(Command::new("goose"), &home, "token", "", "");
 
         assert_eq!(command.get_current_dir(), Some(home.as_path()));
 
