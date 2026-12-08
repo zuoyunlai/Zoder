@@ -374,4 +374,42 @@ describe("RightPanel", () => {
     expect(input).toHaveValue("");
     expect(screen.queryByText("src/a.ts")).not.toBeInTheDocument();
   });
+
+  it("shows the spec panel for spec files and toggles back to the file", async () => {
+    const product = [
+      "# Demo",
+      "- 状态：已实现",
+      "## 目标",
+      "- 让用户导出",
+      "## 功能需求",
+      "- **FR-001**：系统必须导出 Markdown。",
+      "## 验收标准",
+      "- **AC-001**（FR-001）：点击导出后生成文件。",
+      "## 成功标准",
+      "- **SC-001**：100% 的导出成功。",
+      "## 不变量",
+      "- 不修改源文件。",
+      "## 假设",
+      "- 用户有写权限。",
+    ].join("\n");
+    renderPanel({
+      selectedFile: "docs/specs/demo/PRODUCT.md",
+      fileContent: product,
+    });
+
+    expect(
+      await screen.findByText("系统必须导出 Markdown。"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "TECH" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "文件" }));
+    expect(
+      screen.queryByRole("button", { name: "TECH" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "规格" }));
+    expect(
+      await screen.findByRole("button", { name: "TECH" }),
+    ).toBeInTheDocument();
+  });
 });

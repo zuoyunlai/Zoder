@@ -18,6 +18,9 @@ const SPELL_CHECK_KEY = "zoder.spellCheck";
 const LINE_NUMBERS_KEY = "zoder.lineNumbers";
 const WRAP_LINES_KEY = "zoder.wrapLines";
 const UPDATE_CHANNEL_KEY = "zoder.updateChannel";
+const GUARDRAILS_KEY = "zoder.guardrailsEnabled";
+const SESSION_BUDGET_KEY = "zoder.sessionBudgetUsd";
+const TURN_BUDGET_KEY = "zoder.turnBudgetUsd";
 const DEFAULT_WIDTH = 900;
 export const DEFAULT_CHAT_WIDTH = DEFAULT_WIDTH;
 
@@ -40,6 +43,9 @@ interface AppSettings {
   lineNumbers: boolean;
   wrapLines: boolean;
   updateChannel: UpdateChannel;
+  guardrailsEnabled: boolean;
+  sessionBudgetUsd: number | null;
+  turnBudgetUsd: number | null;
 }
 
 function stringValue(key: string): string | null {
@@ -48,6 +54,11 @@ function stringValue(key: string): string | null {
   } catch {
     return null;
   }
+}
+
+function budgetValue(key: string): number | null {
+  const value = Number(stringValue(key));
+  return Number.isFinite(value) && value > 0 ? value : null;
 }
 
 function flaggedOn(key: string, fallback: boolean): boolean {
@@ -65,6 +76,14 @@ function parseWidth(value: unknown): number | null | undefined {
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? value
     : undefined;
+}
+
+function parseBudget(value: unknown): number | null | undefined {
+  if (value === null || value === 0) return null;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return undefined;
+  }
+  return value;
 }
 
 const definitions: {
@@ -108,6 +127,9 @@ const definitions: {
     parse: (value) =>
       value === "stable" || value === "preview" ? value : undefined,
   },
+  guardrailsEnabled: { defaultValue: true, parse: parseBoolean },
+  sessionBudgetUsd: { defaultValue: null, parse: parseBudget },
+  turnBudgetUsd: { defaultValue: null, parse: parseBudget },
 };
 
 function readLegacySettings(): Partial<AppSettings> {
@@ -132,6 +154,9 @@ function readLegacySettings(): Partial<AppSettings> {
     lineNumbers: flaggedOn(LINE_NUMBERS_KEY, true),
     wrapLines: flaggedOn(WRAP_LINES_KEY, true),
     updateChannel: updateChannel === "preview" ? "preview" : "stable",
+    guardrailsEnabled: flaggedOn(GUARDRAILS_KEY, true),
+    sessionBudgetUsd: budgetValue(SESSION_BUDGET_KEY),
+    turnBudgetUsd: budgetValue(TURN_BUDGET_KEY),
   };
   if (Number.isFinite(width) && width > 0) legacy.chatWidth = width;
   if (
@@ -368,3 +393,63 @@ export const CHAT_WIDTH_OPTIONS: Array<{
   { value: 1080, label: "宽" },
   { value: 1280, label: "超宽" },
 ];
+
+export function getGuardrailsEnabled(): boolean {
+  return current.guardrailsEnabled;
+}
+
+export function setGuardrailsEnabled(value: boolean): void {
+  update("guardrailsEnabled", value, () => writeFlag(GUARDRAILS_KEY, value));
+}
+
+export function useGuardrailsEnabled(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    getGuardrailsEnabled,
+    getGuardrailsEnabled,
+  );
+}
+
+export function getSessionBudgetUsd(): number | null {
+  return current.sessionBudgetUsd;
+}
+
+export function setSessionBudgetUsd(value: number | null): void {
+  update("sessionBudgetUsd", value, () => {
+    if (value === null) {
+      window.localStorage.removeItem(SESSION_BUDGET_KEY);
+    } else {
+      window.localStorage.setItem(SESSION_BUDGET_KEY, String(value));
+    }
+  });
+}
+
+export function useSessionBudgetUsd(): number | null {
+  return useSyncExternalStore(
+    subscribe,
+    getSessionBudgetUsd,
+    getSessionBudgetUsd,
+  );
+}
+
+export function getTurnBudgetUsd(): number | null {
+  return current.turnBudgetUsd;
+}
+
+export function setTurnBudgetUsd(value: number | null): void {
+  update("turnBudgetUsd", value, () => {
+    if (value === null) {
+      window.localStorage.removeItem(TURN_BUDGET_KEY);
+    } else {
+      window.localStorage.setItem(TURN_BUDGET_KEY, String(value));
+    }
+  });
+}
+
+export function useTurnBudgetUsd(): number | null {
+  return useSyncExternalStore(
+    subscribe,
+    getTurnBudgetUsd,
+    getTurnBudgetUsd,
+  );
+}

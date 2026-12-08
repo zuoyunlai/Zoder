@@ -47,6 +47,9 @@
 | `workspace-symbols/` | 已实现 | 工作区符号索引（P1-3 阶段 1） |
 | `read-only-pairing/` | 已实现 | 局域网只读共享（P2-5） |
 | `command-handoffs/` | 已实现 | 命令执行后的下一步操作条（P1-4） |
+| `spec-panel/` | 已实现 | 右侧面板的结构化规格视图 |
+| `guardrails/` | 已实现 | 上下文与成本护栏 |
+| `local-control-events/` | 已实现 | 本地控制事件轮询与发布 |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
 

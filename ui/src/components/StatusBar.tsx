@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { contextZone } from "../contextUsage";
+import { contextPercent, contextZone } from "../contextUsage";
 import { useT } from "../i18n";
 import type { ContextReport } from "../acp/connection";
 import type { ConnectionStatus, Usage } from "../state/store";
@@ -49,10 +49,7 @@ export function StatusBar({
   const t = useT();
   const [copied, setCopied] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
-  const percent =
-    usage && usage.size > 0
-      ? Math.min(100, Math.round((usage.used / usage.size) * 100))
-      : null;
+  const percent = contextPercent(usage);
   const zone = contextZone(percent);
   const usageClass =
     percent === null

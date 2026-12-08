@@ -45,6 +45,9 @@ import {
   type CommandHandoff,
 } from "./components/CommandPalette";
 import { HandoffBar } from "./components/HandoffBar";
+import { GuardrailBanner } from "./components/GuardrailBanner";
+import { contextPercent } from "./contextUsage";
+import { evaluateGuardrails } from "./guardrails";
 import { resolveHandoff } from "./handoffs";
 import { StatusBar } from "./components/StatusBar";
 import type { ExtensionEntry } from "./extensions";
@@ -81,9 +84,12 @@ import {
   getExportFormat,
   useChatWidth,
   useFontSize,
+  useGuardrailsEnabled,
   useReplyStyle,
+  useSessionBudgetUsd,
   useShowThinking,
   useSlashCommandsEnabled,
+  useTurnBudgetUsd,
 } from "./preferences";
 import {
   createProject,
@@ -271,6 +277,55 @@ export default function App() {
   const currentId = useAppStore((state) => state.currentId);
   const usage = useAppStore((state) => state.usage);
   const usageBySession = useAppStore((state) => state.usageBySession);
+  const guardrailsEnabled = useGuardrailsEnabled();
+  const sessionBudgetUsd = useSessionBudgetUsd();
+  const turnBudgetUsd = useTurnBudgetUsd();
+  const contextPercentValue = contextPercent(usage);
+  const currentSessionUsage = currentId ? usageBySession[currentId] ?? null : null;
+  const sessionCostUsd =
+    currentSessionUsage?.session.messages && currentSessionUsage.session.costKnown
+      ? currentSessionUsage.session.cost
+      : null;
+  const turnCostUsd =
+    currentSessionUsage?.turn.messages && currentSessionUsage.turn.costKnown
+      ? currentSessionUsage.turn.cost
+      : null;
+  const guardrailEstimated = currentSessionUsage?.session.estimated ?? false;
+  const guardrailWarnings = useMemo(
+    () =>
+      evaluateGuardrails({
+        enabled: guardrailsEnabled,
+        contextPercent: contextPercentValue,
+        sessionCostUsd,
+        turnCostUsd,
+        sessionBudgetUsd,
+        turnBudgetUsd,
+      }),
+    [
+      guardrailsEnabled,
+      contextPercentValue,
+      sessionCostUsd,
+      turnCostUsd,
+      sessionBudgetUsd,
+      turnBudgetUsd,
+    ],
+  );
+  const guardrailSignature = guardrailWarnings
+    .map((warning) =>
+      warning.kind === "context-critical"
+        ? `${warning.kind}:${Math.floor((contextPercentValue ?? 0) / 10)}`
+        : `${warning.kind}:${warning.severity}`,
+    )
+    .join(",");
+  const guardrailKey = currentId ? `${currentId}:${guardrailSignature}` : null;
+  const [dismissedGuardrailKey, setDismissedGuardrailKey] = useState<
+    string | null
+  >(null);
+  useEffect(() => {
+    setDismissedGuardrailKey(null);
+  }, [guardrailKey]);
+  const visibleGuardrails =
+    dismissedGuardrailKey === guardrailKey ? [] : guardrailWarnings;
   const contextReport = useAppStore((state) => state.contextReport);
   const listAgentMentions = useAppStore((state) => state.listAgentMentions);
   const loadContextReport = useAppStore((state) => state.loadContextReport);
@@ -1686,6 +1741,17 @@ export default function App() {
     }));
   }
 
+  function appendCommand(name: string) {
+    if (!currentId) return;
+    setDrafts((previous) => {
+      const existing = previous[currentId] ?? "";
+      return {
+        ...previous,
+        [currentId]: existing ? `${existing}\n/${name} ` : `/${name} `,
+      };
+    });
+  }
+
   const quoteMessage = useCallback(
     (text: string) => {
       if (!currentId) return;
@@ -1963,6 +2029,20 @@ export default function App() {
           />
 
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {visibleGuardrails.length > 0 ? (
+              <GuardrailBanner
+                warnings={visibleGuardrails}
+                contextPercent={contextPercentValue}
+                sessionCostUsd={sessionCostUsd}
+                turnCostUsd={turnCostUsd}
+                sessionBudgetUsd={sessionBudgetUsd}
+                turnBudgetUsd={turnBudgetUsd}
+                estimated={guardrailEstimated}
+                onCompact={() => appendCommand("compact")}
+                onNewSession={() => void newSession()}
+                onDismiss={() => setDismissedGuardrailKey(guardrailKey)}
+              />
+            ) : null}
             {handoff ? (
               <HandoffBar
                 sourceTitle={handoff.sourceTitle}

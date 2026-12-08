@@ -2,13 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import {
   getDefaultMode,
+  getGuardrailsEnabled,
   getReplyStyle,
+  getSessionBudgetUsd,
   getShowThinking,
   getSpellCheckEnabled,
+  getTurnBudgetUsd,
   setDefaultMode,
+  setGuardrailsEnabled,
   setReplyStyle,
+  setSessionBudgetUsd,
   setShowThinking,
   setSpellCheckEnabled,
+  setTurnBudgetUsd,
 } from "../../preferences";
 import { ChatSettings } from "./ChatSettings";
 
@@ -18,6 +24,9 @@ describe("ChatSettings", () => {
     setReplyStyle("detailed");
     setShowThinking(true);
     setSpellCheckEnabled(false);
+    setGuardrailsEnabled(true);
+    setSessionBudgetUsd(null);
+    setTurnBudgetUsd(null);
   });
 
   afterEach(() => {
@@ -26,6 +35,9 @@ describe("ChatSettings", () => {
     setReplyStyle("compact");
     setShowThinking(false);
     setSpellCheckEnabled(true);
+    setGuardrailsEnabled(true);
+    setSessionBudgetUsd(null);
+    setTurnBudgetUsd(null);
   });
 
   it("resets chat preferences after confirmation", () => {
@@ -54,5 +66,22 @@ describe("ChatSettings", () => {
     expect(getShowThinking()).toBe(true);
     expect(getSpellCheckEnabled()).toBe(false);
     confirm.mockRestore();
+  });
+
+  it("updates guardrail budgets and the enable switch", () => {
+    render(<ChatSettings />);
+
+    fireEvent.change(screen.getByLabelText("会话预算（USD）"), {
+      target: { value: "5" },
+    });
+    expect(getSessionBudgetUsd()).toBe(5);
+
+    fireEvent.change(screen.getByLabelText("单轮预算（USD）"), {
+      target: { value: "0.5" },
+    });
+    expect(getTurnBudgetUsd()).toBe(0.5);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "启用护栏" }));
+    expect(getGuardrailsEnabled()).toBe(false);
   });
 });

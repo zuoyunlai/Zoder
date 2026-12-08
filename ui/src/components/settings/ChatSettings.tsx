@@ -1,13 +1,19 @@
 import { useT } from "../../i18n";
 import {
   setDefaultMode,
+  setGuardrailsEnabled,
   setReplyStyle,
+  setSessionBudgetUsd,
   setShowThinking,
   setSpellCheckEnabled,
+  setTurnBudgetUsd,
   useDefaultMode,
+  useGuardrailsEnabled,
   useReplyStyle,
+  useSessionBudgetUsd,
   useShowThinking,
   useSpellCheckEnabled,
+  useTurnBudgetUsd,
   type DefaultMode,
   type ReplyStyle,
 } from "../../preferences";
@@ -43,6 +49,12 @@ const STYLES: Array<{ value: ReplyStyle; label: string; detail: string }> = [
   },
 ];
 
+function parseBudgetInput(value: string): number | null {
+  const trimmed = value.trim();
+  const parsed = Number(trimmed);
+  return trimmed && Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
 export function ChatSettings({
   workspace,
   onConfigureHints,
@@ -55,6 +67,9 @@ export function ChatSettings({
   const replyStyle = useReplyStyle();
   const showThinking = useShowThinking();
   const spellCheck = useSpellCheckEnabled();
+  const guardrailsEnabled = useGuardrailsEnabled();
+  const sessionBudgetUsd = useSessionBudgetUsd();
+  const turnBudgetUsd = useTurnBudgetUsd();
 
   function resetChat() {
     if (!window.confirm(`${t("恢复默认设置")}?`)) return;
@@ -62,6 +77,9 @@ export function ChatSettings({
     setReplyStyle("compact");
     setShowThinking(false);
     setSpellCheckEnabled(true);
+    setGuardrailsEnabled(true);
+    setSessionBudgetUsd(null);
+    setTurnBudgetUsd(null);
   }
 
   return (
@@ -170,6 +188,55 @@ export function ChatSettings({
               <option value="expand">{t("展开")}</option>
             </select>
           </label>
+        </div>
+      </section>
+
+      <section className="rounded-lg border border-border p-4">
+        <h3 className="text-sm font-medium">{t("上下文与成本护栏")}</h3>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {t("上下文接近上限或成本超过预算时，在聊天上方显示提示。")}
+        </p>
+        <div className="mt-3 space-y-3">
+          <label className="flex items-center justify-between gap-3 text-sm">
+            <span>{t("启用护栏")}</span>
+            <input
+              type="checkbox"
+              checked={guardrailsEnabled}
+              onChange={(event) => setGuardrailsEnabled(event.target.checked)}
+              className="h-4 w-4 accent-primary"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-3 text-sm">
+            <span>{t("会话预算（USD）")}</span>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={sessionBudgetUsd ?? ""}
+              onChange={(event) =>
+                setSessionBudgetUsd(parseBudgetInput(event.target.value))
+              }
+              aria-label={t("会话预算（USD）")}
+              className="w-28 rounded-md border border-input bg-background px-2 py-1 text-xs"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-3 text-sm">
+            <span>{t("单轮预算（USD）")}</span>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={turnBudgetUsd ?? ""}
+              onChange={(event) =>
+                setTurnBudgetUsd(parseBudgetInput(event.target.value))
+              }
+              aria-label={t("单轮预算（USD）")}
+              className="w-28 rounded-md border border-input bg-background px-2 py-1 text-xs"
+            />
+          </label>
+          <p className="text-xs text-muted-foreground">
+            {t("留空或 0 表示不限制。成本未知时不触发预算提示。")}
+          </p>
         </div>
       </section>
 

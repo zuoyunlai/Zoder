@@ -3,12 +3,18 @@ import {
   getChatWidth,
   getExportFormat,
   getFontSize,
+  getGuardrailsEnabled,
+  getSessionBudgetUsd,
   getShowThinking,
+  getTurnBudgetUsd,
   getUpdateChannel,
   setChatWidth,
   setExportFormat,
   setFontSize,
+  setGuardrailsEnabled,
+  setSessionBudgetUsd,
   setShowThinking,
+  setTurnBudgetUsd,
   setUpdateChannel,
 } from "./preferences";
 
@@ -18,6 +24,9 @@ describe("preferences", () => {
     setFontSize("default");
     setExportFormat("markdown");
     setShowThinking(false);
+    setGuardrailsEnabled(true);
+    setSessionBudgetUsd(null);
+    setTurnBudgetUsd(null);
     window.localStorage.clear();
   });
 
@@ -73,5 +82,23 @@ describe("preferences", () => {
     setExportFormat("json");
     expect(getExportFormat()).toBe("json");
     expect(window.localStorage.getItem("zoder.exportFormat")).toBe("json");
+  });
+
+  it("persists guardrail settings and clearing a budget", () => {
+    expect(getGuardrailsEnabled()).toBe(true);
+    expect(getSessionBudgetUsd()).toBeNull();
+
+    setGuardrailsEnabled(false);
+    setSessionBudgetUsd(5);
+    setTurnBudgetUsd(0.5);
+
+    expect(getGuardrailsEnabled()).toBe(false);
+    expect(getSessionBudgetUsd()).toBe(5);
+    expect(getTurnBudgetUsd()).toBe(0.5);
+    expect(window.localStorage.getItem("zoder.sessionBudgetUsd")).toBe("5");
+
+    setSessionBudgetUsd(null);
+    expect(getSessionBudgetUsd()).toBeNull();
+    expect(window.localStorage.getItem("zoder.sessionBudgetUsd")).toBeNull();
   });
 });

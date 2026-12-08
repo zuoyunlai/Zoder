@@ -12,6 +12,8 @@ import { FileOutline } from "./FileOutline";
 import { MarkdownOutline } from "./MarkdownOutline";
 import type { MarkdownSection } from "../markdownSections";
 import { FilePreview, type FileSelection } from "./FilePreview";
+import { SpecPanel } from "./SpecPanel";
+import { specIdFromPath } from "../specs";
 import type { FileMeta } from "../filePreview/registry";
 import { useFeature } from "../features";
 import { SymbolSearchList } from "./SymbolSearchList";
@@ -80,6 +82,11 @@ export function RightPanel({
   const [searchError, setSearchError] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [searchMode, setSearchMode] = useState<RightPanelModeId>("files");
+  const specId = selectedFile ? specIdFromPath(selectedFile) : null;
+  const [specView, setSpecView] = useState<"spec" | "file">("spec");
+  useEffect(() => {
+    setSpecView("spec");
+  }, [selectedFile]);
   const previewEnabled = useFeature("Preview");
   const symbolIndexEnabled = useFeature("SymbolIndex");
 
@@ -250,6 +257,34 @@ export function RightPanel({
           {t("文件")}
         </span>
         <div className="flex items-center gap-1">
+          {specId ? (
+            <div className="flex items-center gap-0.5 rounded-md border border-border p-0.5 text-[11px]">
+              <button
+                type="button"
+                aria-pressed={specView === "spec"}
+                onClick={() => setSpecView("spec")}
+                className={`rounded px-1.5 py-0.5 ${
+                  specView === "spec"
+                    ? "bg-muted text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {t("规格")}
+              </button>
+              <button
+                type="button"
+                aria-pressed={specView === "file"}
+                onClick={() => setSpecView("file")}
+                className={`rounded px-1.5 py-0.5 ${
+                  specView === "file"
+                    ? "bg-muted text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {t("文件")}
+              </button>
+            </div>
+          ) : null}
           {selectedFile ? (
             <button
               type="button"
@@ -394,7 +429,15 @@ export function RightPanel({
           </p>
         )
       ) : selectedFile ? (
-        fileError ? (
+        specId && specView === "spec" && fileContent !== null && !fileError ? (
+          <SpecPanel
+            workspace={workspace}
+            specId={specId}
+            selectedFile={selectedFile}
+            fileContent={fileContent}
+            onOpenFile={openFile}
+          />
+        ) : fileError ? (
           <div className="space-y-2 p-3">
             <p className="text-sm text-destructive">{fileError}</p>
             {platform.openPath ? (

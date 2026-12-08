@@ -145,7 +145,9 @@ function checkProductQuality(specsDir, name, product, error, warning) {
 
   const covered = new Set();
   for (const definition of ac) {
-    const refs = extractRefs(`${definition.meta} ${definition.text}`);
+    const refs = extractRefs(`${definition.meta} ${definition.text}`).filter(
+      (ref) => ref.startsWith("FR-") || ref.startsWith("NFR-"),
+    );
     if (refs.length === 0) {
       error(`${file}: ${definition.id} does not reference any FR-/NFR- id`);
     }

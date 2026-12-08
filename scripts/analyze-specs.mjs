@@ -224,7 +224,9 @@ function analyzeSpec(specsDir, name, findings, counters) {
   const covered = new Set();
   for (const definition of definitions) {
     if (!definition.id.startsWith("AC-")) continue;
-    const refs = extractRefs(`${definition.meta} ${definition.text}`);
+    const refs = extractRefs(`${definition.meta} ${definition.text}`).filter(
+      (ref) => ref.startsWith("FR-") || ref.startsWith("NFR-"),
+    );
     if (refs.length === 0) {
       addFinding(
         findings,

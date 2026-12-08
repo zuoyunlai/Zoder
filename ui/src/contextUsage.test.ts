@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { contextZone } from "./contextUsage";
+import { contextPercent, contextZone } from "./contextUsage";
+
+describe("contextPercent", () => {
+  it("returns null for missing or invalid usage", () => {
+    expect(contextPercent(null)).toBeNull();
+    expect(contextPercent(undefined)).toBeNull();
+    expect(contextPercent({ used: 1, size: 0 })).toBeNull();
+  });
+
+  it("rounds and clamps the percentage", () => {
+    expect(contextPercent({ used: 1, size: 4 })).toBe(25);
+    expect(contextPercent({ used: 5, size: 4 })).toBe(100);
+  });
+});
 
 describe("contextZone", () => {
   it("returns unknown for missing or invalid values", () => {
