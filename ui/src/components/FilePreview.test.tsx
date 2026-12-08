@@ -42,6 +42,51 @@ describe("FilePreview", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("renders SVG as an image and never as an executable document", () => {
+    const svg =
+      "data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9ImFsZXJ0KDEpIj48L3N2Zz4=";
+    const { container } = render(
+      <FilePreview
+        path="icon.svg"
+        content=""
+        image={svg}
+        onClose={() => {}}
+      />,
+    );
+
+    const img = screen.getByRole("img", { name: "icon.svg" });
+    expect(img.tagName).toBe("IMG");
+    expect(img).toHaveAttribute("src", svg);
+    expect(container.querySelector("iframe, object, embed, script")).toBeNull();
+  });
+
+  it("keeps later previews working after an image failure", () => {
+    const { rerender } = render(
+      <FilePreview
+        path="bad.heic"
+        content=""
+        image="data:image/heic;base64,AAAA"
+        onClose={() => {}}
+      />,
+    );
+    fireEvent.error(screen.getByRole("img", { name: "bad.heic" }));
+    expect(screen.getByText(/无法显示/)).toBeInTheDocument();
+
+    rerender(
+      <FilePreview
+        path="good.png"
+        content=""
+        image="data:image/png;base64,BBBB"
+        onClose={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole("img", { name: "good.png" })).toHaveAttribute(
+      "src",
+      "data:image/png;base64,BBBB",
+    );
+  });
+
   it("zooms an image and closes with Escape", () => {
     render(
       <FilePreview

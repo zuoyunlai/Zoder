@@ -353,6 +353,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **验证**：新增 `refuses_dotfiles_under_the_entry_directory` 与 CSS 响应的 CSP 断言；Rust 242 项通过（3 ignored），clippy 无警告。
 - **预览代理请求体**：`preview_proxy.rs` 遇到 `Transfer-Encoding` 请求直接回 400（此前会连同该头转发给 dev server，但从不读取分块体，上游只能等到超时），票据比较改用常量时间，登记表上限 16 条并按先入先出淘汰，避免反复打开不同端口时无限增长。
 - **验证补充**：新增 `rejects_chunked_request_bodies`；预览相关 21 项、全量 Rust 通过（3 ignored），clippy 无警告。
+- **私钥资产围栏**：HTML 预览不再提供 `*.pem`、`*.key`、`*.p12`、`*.pfx`、`*.keystore`、`*.jks`、`*.ppk` 与 `id_rsa` 等 SSH 私钥文件（403），普通 Web 资产不受影响；新增对应测试。
 
 ## 28. 回合快照撤销的路径围栏（2026-12-08）
 
@@ -393,5 +394,6 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **技能锁完整性**：哈希纳入 frontmatter `properties`（allowed-tools、model、hooks 等），并对正文做 `trim` 归一化，消除导入后立即误报「已修改」；锁写入（记录/删除/整体更新）串行化，避免读-改-写交错覆盖；写入锁的 `source` 会去掉 URL 用户名密码、疑似凭据查询参数与 fragment。
 - **上下文用量**：切换模型或供应商时清空 `usage` 与 `contextReport`，避免用旧模型的窗口大小计算百分比；`loadContextReport` 在结果返回后校验会话未变，迟到的报告不会写进新会话。
 - **快照大文件**：`scan_large_files` 去掉一次性标记，每个回合重新扫描并去重追加，之后新建的 >1 MB 文件不会再进入快照。
+- **一次性迁移**：哈希口径加入 frontmatter 属性后，已有 `skills-lock.json` 会显示一次「已修改」，重新点「更新技能锁」即可对齐。
 - **仍存在**：LSP 缓存只按当前文件 mtime 与 5 分钟 TTL 失效，跨文件改动最长 5 分钟后才反映；后端列出的 `supporting_files` 恒为空，技能附属文件内容仍未纳入锁校验。
 - **验证**：Rust fmt/clippy 通过，287 项测试通过（3 ignored）；UI `tsc -b` 与构建通过，152 文件 / 1035 项测试通过。

@@ -368,6 +368,7 @@ pub fn spawn_goose(
         token,
         broker_url,
         broker_token,
+        &[],
     );
     command
         .stdin(Stdio::null())
@@ -383,12 +384,13 @@ pub fn spawn_goose(
     command.spawn()
 }
 
-fn configure_goose_command(
+pub(crate) fn configure_goose_command(
     mut command: Command,
     home: &Path,
     token: &str,
     broker_url: &str,
     broker_token: &str,
+    extra_env: &[(&str, &str)],
 ) -> Command {
     command
         .args([
@@ -421,6 +423,9 @@ fn configure_goose_command(
     command.env("ZODER_SECRET_ENV_NAMES", secret_names.join(","));
     command.env("ZODER_SECRET_BROKER_URL", broker_url);
     command.env("ZODER_SECRET_BROKER_TOKEN", broker_token);
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
     command
 }
 
@@ -1091,7 +1096,7 @@ mod tests {
     #[test]
     fn sidecar_command_starts_in_the_goose_home() {
         let home = temp_root();
-        let command = configure_goose_command(Command::new("goose"), &home, "token", "", "");
+        let command = configure_goose_command(Command::new("goose"), &home, "token", "", "", &[]);
 
         assert_eq!(command.get_current_dir(), Some(home.as_path()));
 

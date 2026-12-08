@@ -642,6 +642,39 @@ describe("Composer", () => {
     expect(attachMention).not.toHaveBeenCalled();
   });
 
+  it("restores initial attachments and reports changes", async () => {
+    const attachment = textAttachment({ name: "saved.txt", text: "saved" });
+    const onAttachmentsChange = vi.fn();
+    render(
+      <Composer
+        streaming={false}
+        value=""
+        initialAttachments={[attachment]}
+        onAttachmentsChange={onAttachmentsChange}
+        onChange={() => {}}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    expect(screen.getByText("saved.txt")).toBeInTheDocument();
+    await waitFor(() => expect(onAttachmentsChange).toHaveBeenCalled());
+    const restored = onAttachmentsChange.mock.calls.at(-1)?.[0] as
+      | PromptAttachment[]
+      | undefined;
+    expect(restored?.map((item) => item.name)).toEqual(["saved.txt"]);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "移除附件 saved.txt" }),
+    );
+    await waitFor(() => {
+      const current = onAttachmentsChange.mock.calls.at(-1)?.[0] as
+        | PromptAttachment[]
+        | undefined;
+      expect(current).toEqual([]);
+    });
+  });
+
   it("removes the last attachment on Backspace when the input is empty", async () => {
     const attachment: PromptAttachment = {
       id: "att-1",

@@ -168,6 +168,26 @@ fn resolve_html_path(root: &Path, relative: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
+/// Web assets never need private key material; refuse to hand it to a page.
+fn is_sensitive_asset(relative: &str) -> bool {
+    let name = relative
+        .rsplit('/')
+        .next()
+        .unwrap_or(relative)
+        .to_ascii_lowercase();
+    if matches!(
+        name.as_str(),
+        "id_rsa" | "id_dsa" | "id_ecdsa" | "id_ed25519"
+    ) {
+        return true;
+    }
+    let extension = name.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
+    matches!(
+        extension,
+        "pem" | "key" | "p12" | "pfx" | "keystore" | "jks" | "ppk"
+    )
+}
+
 fn handle_client(
     mut client: TcpStream,
     allowed: &Arc<Mutex<Option<HtmlEntry>>>,
@@ -215,6 +235,9 @@ fn handle_client(
             return respond_empty(&mut client, 403, "Forbidden");
         }
         if relative.split('/').any(|segment| segment.starts_with('.')) {
+            return respond_empty(&mut client, 403, "Forbidden");
+        }
+        if is_sensitive_asset(&relative) {
             return respond_empty(&mut client, 403, "Forbidden");
         }
         if Path::new(&relative)
@@ -394,6 +417,26 @@ mod tests {
         assert!(get(port, &host, "/.env").starts_with("HTTP/1.1 403 Forbidden"));
         assert!(get(port, &host, "/.git/config").starts_with("HTTP/1.1 403 Forbidden"));
         assert!(get(port, &host, "/").starts_with("HTTP/1.1 200 OK"));
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn refuses_private_key_assets() {
+        let root = temp_workspace();
+        fs::write(root.join("index.html"), "<html/>").unwrap();
+        fs::write(root.join("server.pem"), "key").unwrap();
+        fs::write(root.join("id_rsa"), "key").unwrap();
+        fs::write(root.join("icon.svg"), "<svg/>").unwrap();
+
+        let server = HtmlServer::start().unwrap();
+        let url = server.prepare(root.join("index.html")).unwrap();
+        let (ticket, port) = parts_of(&url);
+        let host = format!("{ticket}.localhost");
+
+        assert!(get(port, &host, "/server.pem").starts_with("HTTP/1.1 403 Forbidden"));
+        assert!(get(port, &host, "/id_rsa").starts_with("HTTP/1.1 403 Forbidden"));
+        assert!(get(port, &host, "/icon.svg").starts_with("HTTP/1.1 200 OK"));
 
         fs::remove_dir_all(root).ok();
     }

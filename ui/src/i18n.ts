@@ -908,6 +908,17 @@ const EN: Record<string, string> = {
   "技能正文建议描述动作而不是具体工具名，便于跨后端复用":
     "Describe actions rather than tool names so the skill works across backends",
   "技能已保存": "Skill saved",
+  "帮我实现一个新功能：给设置页增加一个导出按钮，直接开始写。":
+    "Implement a new feature: add an export button to the settings page and start writing.",
+  "测试触发": "Test trigger",
+  "测试提示词": "Test prompt",
+  "开始测试": "Run test",
+  "取消测试": "Cancel test",
+  "测试运行中…": "Test running…",
+  "写代码前加载": "Loaded before code",
+  "写代码后加载": "Loaded after code",
+  "未加载": "Not loaded",
+  "测试失败：{error}": "Test failed: {error}",
   "技能锁": "Skill lock",
   "更新技能锁": "Update skill lock",
   "更新中…": "Updating…",
@@ -1354,6 +1365,9 @@ const EN: Record<string, string> = {
     "Prune file snapshots older than 30 days? This cannot be undone.",
   "已清理 {count} 个工作区快照，释放 {size}":
     "Pruned {count} workspace snapshot(s), freed {size}",
+  "草稿总长度超过上限，较早的草稿未保存":
+    "The draft total exceeded the limit; older drafts were not saved",
+  "草稿保存失败：{message}": "Failed to save the draft: {message}",
 };
 
 export function hasEnglishTranslation(key: string): boolean {

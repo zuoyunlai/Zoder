@@ -92,6 +92,8 @@ export interface ComposerProps {
   streaming: boolean;
   queued?: number;
   value: string;
+  initialAttachments?: PromptAttachment[];
+  onAttachmentsChange?: (items: PromptAttachment[]) => void;
   chips?: ReactNode;
   contentWidth?: number | null;
   commands?: SlashCommand[];
@@ -119,6 +121,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   streaming,
   queued = 0,
   value,
+  initialAttachments,
+  onAttachmentsChange,
   chips,
   contentWidth,
   commands = [],
@@ -145,7 +149,18 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const fileInputRef = useRef<HTMLInputElement>(null);
   const menuRootRef = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState(0);
-  const [attachments, setAttachments] = useState<PromptAttachment[]>([]);
+  const [attachments, setAttachments] = useState<PromptAttachment[]>(
+    initialAttachments ?? [],
+  );
+  useEffect(() => {
+    if (!initialAttachments || initialAttachments.length === 0) return;
+    setAttachments((previous) =>
+      previous.length === 0 ? initialAttachments : previous,
+    );
+  }, [initialAttachments]);
+  useEffect(() => {
+    onAttachmentsChange?.(attachments);
+  }, [attachments, onAttachmentsChange]);
   const attachmentEpoch = useRef(0);
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;

@@ -92,6 +92,7 @@ describe("sectionContext", () => {
 
     expect(context.name).toBe("README.md › Install:1-3");
     expect(context.text).toContain("# Install");
+    expect(context.text).not.toContain("# Usage");
     expect(context.truncated).toBe(false);
   });
 

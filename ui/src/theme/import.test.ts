@@ -94,6 +94,43 @@ describe("normalizeTheme", () => {
     );
   });
 
+  it("ignores Ztheme shadow base parameters", () => {
+    const result = normalizeTheme({
+      name: "Shadow",
+      cssVars: {
+        light: {
+          "--background": "oklch(1 0 0)",
+          "shadow-color": "#1A1024",
+          "shadow-opacity": "0.18",
+          "shadow-blur": "24px",
+          "shadow-spread": "-6px",
+          "shadow-offset-x": "6px",
+          "shadow-offset-y": "10px",
+          "shadow-sm": "6px 10px 24px -6px hsl(270 38% 10% / 0.18)",
+        },
+        dark: {
+          "--background": "oklch(0.145 0 0)",
+          "shadow-color": "#000000",
+        },
+      },
+    });
+
+    expect(result.theme.cssVars.light?.["--shadow-color"]).toBeUndefined();
+    expect(result.theme.cssVars.light?.["--shadow-opacity"]).toBeUndefined();
+    expect(result.theme.cssVars.light?.["--shadow-sm"]).toBe(
+      "6px 10px 24px -6px hsl(270 38% 10% / 0.18)",
+    );
+    expect(result.ignored).toEqual([
+      "--shadow-blur",
+      "--shadow-color",
+      "--shadow-offset-x",
+      "--shadow-offset-y",
+      "--shadow-opacity",
+      "--shadow-spread",
+    ]);
+    expect(() => validateTheme(result.theme)).not.toThrow();
+  });
+
   it("still rejects a supported colour that is not oklch", () => {
     expect(() =>
       normalizeTheme({ cssVars: { light: { primary: "red" } } }),

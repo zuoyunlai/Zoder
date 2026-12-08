@@ -7,6 +7,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => isTauri(),
 }));
 
+import { textAttachment } from "./attachments";
 import {
   flushRemoteDrafts,
   hydrateDrafts,
@@ -43,19 +44,47 @@ describe("drafts", () => {
     const many = Object.fromEntries(
       Array.from({ length: 210 }, (_, index) => [`s${index}`, `draft ${index}`]),
     );
-    saveDrafts(many);
+    const manyResult = saveDrafts(many);
     expect(Object.keys(loadDrafts())).toHaveLength(200);
+    expect(manyResult.dropped).toBe(10);
 
-    saveDrafts({ big: "x".repeat(150_000), tooBig: "y".repeat(150_000) });
+    const sizeResult = saveDrafts({
+      big: "x".repeat(150_000),
+      tooBig: "y".repeat(150_000),
+    });
     expect(Object.keys(loadDrafts())).toEqual(["big"]);
+    expect(sizeResult.dropped).toBe(1);
   });
 
-  it("merges remote drafts over local and pushes local-only ones", async () => {
+  it("reports remote save failures", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    invoke.mockRejectedValue(new Error("磁盘已满"));
+    const onError = vi.fn();
+
+    await flushRemoteDrafts(
+      { drafts: { "error-1": "text" }, attachments: {} },
+      onError,
+    );
+
+    expect(onError).toHaveBeenCalledWith("磁盘已满");
+  });
+
+  it("merges remote drafts and attachments over local ones", async () => {
+    const attachment = textAttachment({
+      name: "note.txt",
+      text: "remote note",
+    });
     invoke.mockImplementation(
       (command: string, args?: Record<string, unknown>) => {
         if (command === "draft_list") {
           return Promise.resolve([
-            { sessionId: "remote-1", text: "remote", seq: 5, updatedAt: 1 },
+            {
+              sessionId: "remote-1",
+              text: "remote",
+              seq: 5,
+              updatedAt: 1,
+              attachments: [attachment],
+            },
           ]);
         }
         if (command === "draft_set") {
@@ -66,6 +95,7 @@ describe("drafts", () => {
               text: args?.text,
               seq: args?.seq,
               updatedAt: 1,
+              attachments: args?.attachments,
             },
           });
         }
@@ -76,12 +106,17 @@ describe("drafts", () => {
 
     const merged = await hydrateDrafts();
 
-    expect(merged).toEqual({ "remote-1": "remote", "local-only-1": "keep me" });
+    expect(merged.drafts).toEqual({
+      "remote-1": "remote",
+      "local-only-1": "keep me",
+    });
+    expect(merged.attachments["remote-1"]).toEqual([attachment]);
     expect(invoke).toHaveBeenCalledWith(
       "draft_set",
       expect.objectContaining({
         sessionId: "local-only-1",
         text: "keep me",
+        attachments: [],
       }),
     );
   });
@@ -102,15 +137,53 @@ describe("drafts", () => {
           : Promise.resolve([]),
     );
 
-    await flushRemoteDrafts({ "flush-1": "hello" });
+    await flushRemoteDrafts({
+      drafts: { "flush-1": "hello" },
+      attachments: {},
+    });
     expect(
       invoke.mock.calls.filter(([command]) => command === "draft_set"),
     ).toHaveLength(1);
 
-    await flushRemoteDrafts({ "flush-1": "hello" });
+    await flushRemoteDrafts({
+      drafts: { "flush-1": "hello" },
+      attachments: {},
+    });
     expect(
       invoke.mock.calls.filter(([command]) => command === "draft_set"),
     ).toHaveLength(1);
+  });
+
+  it("syncs attachments alongside drafts", async () => {
+    const attachment = textAttachment({ name: "note.txt", text: "note" });
+    invoke.mockImplementation(
+      (command: string, args?: Record<string, unknown>) =>
+        command === "draft_set"
+          ? Promise.resolve({
+              accepted: true,
+              entry: {
+                sessionId: args?.sessionId,
+                text: args?.text,
+                seq: args?.seq,
+                updatedAt: 1,
+                attachments: args?.attachments,
+              },
+            })
+          : Promise.resolve([]),
+    );
+
+    await flushRemoteDrafts({
+      drafts: {},
+      attachments: { "attach-1": [attachment] },
+    });
+
+    expect(invoke).toHaveBeenCalledWith(
+      "draft_set",
+      expect.objectContaining({
+        sessionId: "attach-1",
+        attachments: [attachment],
+      }),
+    );
   });
 
   it("adopts the stored draft when a save is stale", async () => {
@@ -128,16 +201,26 @@ describe("drafts", () => {
         : Promise.resolve([]),
     );
 
-    const adopted = await flushRemoteDrafts({ "stale-1": "older" });
+    const adopted = await flushRemoteDrafts({
+      drafts: { "stale-1": "older" },
+      attachments: {},
+    });
 
-    expect(adopted).toEqual({ "stale-1": "newer" });
+    expect(adopted).toEqual({
+      "stale-1": { text: "newer", attachments: [] },
+    });
   });
 
   it("does nothing outside the desktop app", async () => {
     isTauri.mockReturnValue(false);
 
-    expect(await hydrateDrafts()).toEqual({});
-    expect(await flushRemoteDrafts({ "web-1": "draft" })).toEqual({});
+    expect(await hydrateDrafts()).toEqual({ drafts: {}, attachments: {} });
+    expect(
+      await flushRemoteDrafts({
+        drafts: { "web-1": "draft" },
+        attachments: {},
+      }),
+    ).toEqual({});
     expect(invoke).not.toHaveBeenCalled();
   });
 });

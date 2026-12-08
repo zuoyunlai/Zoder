@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Copy,
@@ -30,6 +30,28 @@ import {
   type SkillLockStatus,
 } from "../../skillsLock";
 import { SessionRenameDialog } from "../SessionRenameDialog";
+import { runSkillProbe, type SkillProbeVerdict } from "../../skillProbe";
+
+const DEFAULT_PROBE_PROMPT =
+  "帮我实现一个新功能：给设置页增加一个导出按钮，直接开始写。";
+
+const PROBE_VERDICT_LABEL: Record<SkillProbeVerdict, string> = {
+  "before-code": "写代码前加载",
+  "after-code": "写代码后加载",
+  missed: "未加载",
+  timeout: "超时",
+};
+
+function configOptionValue(options: unknown, id: string): string | undefined {
+  if (!Array.isArray(options)) return undefined;
+  const found = options.find(
+    (option) =>
+      typeof option === "object" &&
+      option !== null &&
+      (option as { id?: string }).id === id,
+  ) as { currentValue?: string } | undefined;
+  return found?.currentValue;
+}
 
 interface Draft {
   entry: SkillEntry | null;
@@ -126,6 +148,7 @@ export function SkillSettings() {
   const importSkill = useAppStore((state) => state.importSkill);
   const workspace = useAppStore((state) => state.workspace);
   const items = useAppStore((state) => state.items);
+  const configOptions = useAppStore((state) => state.configOptions);
   const usageCounts = skillUsage(items);
   const [usageTotals, setUsageTotals] = useState(() => loadSkillUsage());
   const [unusedOnly, setUnusedOnly] = useState(false);
@@ -152,6 +175,90 @@ export function SkillSettings() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [duplicating, setDuplicating] = useState<SkillEntry | null>(null);
+  const [probePrompt, setProbePrompt] = useState(() => t(DEFAULT_PROBE_PROMPT));
+  const [probeState, setProbeState] = useState<
+    "idle" | "running" | "done" | "cancelled" | "failed"
+  >("idle");
+  const [probeVerdict, setProbeVerdict] = useState<SkillProbeVerdict | null>(
+    null,
+  );
+  const [probeError, setProbeError] = useState<string | null>(null);
+  const activeProbe = useRef<string | null>(null);
+  const draftKey = draft
+    ? (draft.entry?.path ?? draft.entry?.name ?? "new")
+    : null;
+
+  useEffect(() => {
+    const probeId = activeProbe.current;
+    if (probeId) {
+      activeProbe.current = null;
+      void invoke("stop_skill_probe", { probeId });
+    }
+    setProbeState("idle");
+    setProbeVerdict(null);
+    setProbeError(null);
+  }, [draftKey]);
+
+  async function startProbe() {
+    if (!draft) return;
+    const name = draft.name.trim();
+    const content = draft.content.trim();
+    if (!name || !content) {
+      setError(t("技能名称和内容不能为空"));
+      return;
+    }
+    setError(null);
+    setProbeError(null);
+    setProbeVerdict(null);
+    setProbeState("running");
+    let probeId: string | null = null;
+    try {
+      const session = await invoke<{
+        probeId: string;
+        acpUrl: string;
+        ticket: string;
+        cwd: string;
+        timeoutSecs: number;
+      }>("start_skill_probe", {
+        name,
+        description: draft.description.trim(),
+        content,
+        provider: configOptionValue(configOptions, "provider"),
+        model: configOptionValue(configOptions, "model"),
+      });
+      probeId = session.probeId;
+      activeProbe.current = probeId;
+      const result = await runSkillProbe({
+        acpUrl: session.acpUrl,
+        ticket: session.ticket,
+        cwd: session.cwd,
+        prompt: probePrompt,
+        skillName: name,
+        timeoutMs: session.timeoutSecs * 1000,
+      });
+      if (activeProbe.current !== probeId) return;
+      setProbeVerdict(result.verdict);
+      setProbeState("done");
+    } catch (probeFailure) {
+      if (activeProbe.current === probeId) {
+        setProbeError(errorMessage(probeFailure));
+        setProbeState("failed");
+      }
+    } finally {
+      if (probeId) {
+        await invoke("stop_skill_probe", { probeId }).catch(() => {});
+      }
+      if (activeProbe.current === probeId) activeProbe.current = null;
+    }
+  }
+
+  async function cancelProbe() {
+    const probeId = activeProbe.current;
+    if (!probeId) return;
+    activeProbe.current = null;
+    setProbeState("cancelled");
+    await invoke("stop_skill_probe", { probeId }).catch(() => {});
+  }
 
   async function refreshLock(entries: SkillEntry[]) {
     if (!workspace) {
@@ -624,6 +731,54 @@ export function SkillSettings() {
             ))}
           </ul>
         ) : null}
+        <div className="rounded-md border border-border p-3 text-xs">
+          <p className="font-medium">{t("测试触发")}</p>
+          <label className="mt-2 block">
+            <span className="text-muted-foreground">{t("测试提示词")}</span>
+            <textarea
+              aria-label={t("测试提示词")}
+              value={probePrompt}
+              onChange={(event) => setProbePrompt(event.target.value)}
+              rows={2}
+              className="mt-1 w-full resize-y rounded-md border border-input bg-background p-2 text-xs"
+            />
+          </label>
+          <div className="mt-2 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void startProbe()}
+              disabled={probeState === "running"}
+              className="rounded-md border border-border px-3 py-1 text-xs disabled:opacity-50"
+            >
+              {t("开始测试")}
+            </button>
+            {probeState === "running" ? (
+              <button
+                type="button"
+                onClick={() => void cancelProbe()}
+                className="rounded-md border border-border px-3 py-1 text-xs"
+              >
+                {t("取消测试")}
+              </button>
+            ) : null}
+            {probeState === "running" ? (
+              <span className="text-muted-foreground">{t("测试运行中…")}</span>
+            ) : null}
+          </div>
+          {probeState === "done" && probeVerdict ? (
+            <p className="mt-2 font-medium">
+              {t(PROBE_VERDICT_LABEL[probeVerdict])}
+            </p>
+          ) : null}
+          {probeState === "cancelled" ? (
+            <p className="mt-2 text-muted-foreground">{t("已取消")}</p>
+          ) : null}
+          {probeState === "failed" ? (
+            <p role="alert" className="mt-2 text-destructive">
+              {t("测试失败：{error}", { error: probeError ?? "" })}
+            </p>
+          ) : null}
+        </div>
         {draft.entry === null ? (
           <label className="block text-sm">
             <span>{t("保存位置")}</span>

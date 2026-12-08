@@ -65,7 +65,17 @@ function isColor(value: string): boolean {
   return /^[0-9.%,\s/()deg-]+$/.test(value.slice(6, -1));
 }
 
+const SHADOW_BASE_KEYS = new Set([
+  "--shadow-color",
+  "--shadow-opacity",
+  "--shadow-blur",
+  "--shadow-spread",
+  "--shadow-offset-x",
+  "--shadow-offset-y",
+]);
+
 export function isSupportedVariable(name: string): boolean {
+  if (SHADOW_BASE_KEYS.has(name)) return false;
   return (
     COLOR_KEYS.has(name) ||
     name === "--radius" ||
