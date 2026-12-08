@@ -2,6 +2,7 @@ import { useT } from "../../i18n";
 import {
   setDefaultMode,
   setGuardrailsEnabled,
+  setModelStatusLineEnabled,
   setReplyStyle,
   setSessionBudgetUsd,
   setShowThinking,
@@ -9,6 +10,7 @@ import {
   setTurnBudgetUsd,
   useDefaultMode,
   useGuardrailsEnabled,
+  useModelStatusLineEnabled,
   useReplyStyle,
   useSessionBudgetUsd,
   useShowThinking,
@@ -66,6 +68,7 @@ export function ChatSettings({
   const defaultMode = useDefaultMode();
   const replyStyle = useReplyStyle();
   const showThinking = useShowThinking();
+  const modelStatusLine = useModelStatusLineEnabled();
   const spellCheck = useSpellCheckEnabled();
   const guardrailsEnabled = useGuardrailsEnabled();
   const sessionBudgetUsd = useSessionBudgetUsd();
@@ -238,6 +241,26 @@ export function ChatSettings({
             {t("留空或 0 表示不限制。成本未知时不触发预算提示。")}
           </p>
         </div>
+      </section>
+
+      <section className="rounded-lg border border-border p-4">
+        <h3 className="text-sm font-medium">{t("模型可见状态")}</h3>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {t(
+            "每轮向模型附加一行上下文/成本状态。默认关闭；模型可见面变更建议先评测。",
+          )}
+        </p>
+        <label className="mt-3 flex items-center justify-between gap-3 text-sm">
+          <span>{t("发送时附加状态行")}</span>
+          <input
+            type="checkbox"
+            checked={modelStatusLine}
+            onChange={(event) =>
+              setModelStatusLineEnabled(event.target.checked)
+            }
+            className="h-4 w-4 accent-primary"
+          />
+        </label>
       </section>
 
       <section className="rounded-lg border border-border p-4">

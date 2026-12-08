@@ -956,6 +956,10 @@ const EN: Record<string, string> = {
   "生成审查包失败": "Could not generate the review package",
   "SDD 任务": "SDD tasks",
   "可视化选项": "Visual options",
+  "可视化": "Visualization",
+  "智能体推送的可视化选项": "Visual options pushed by the agent",
+  "还没有可视化屏幕。智能体写入 .zoder/companion/screen.html 后会显示在这里。":
+    "No companion screen yet. It appears here after the agent writes .zoder/companion/screen.html.",
   "已选择 {choice}": "Selected {choice}",
   "发送给智能体": "Send to agent",
   "可视化选择：{choice}": "Visual choice: {choice}",
@@ -1374,6 +1378,10 @@ const EN: Record<string, string> = {
     "Estimated from character counts; may differ from goose",
   "用户消息": "User message",
   "助手消息": "Assistant message",
+  "模型可见状态": "Model-visible status",
+  "每轮向模型附加一行上下文/成本状态。默认关闭；模型可见面变更建议先评测。":
+    "Attach one context/cost line to each prompt. Off by default; evaluate model-visible changes first.",
+  "发送时附加状态行": "Attach a status line when sending",
 };
 
 export function hasEnglishTranslation(key: string): boolean {

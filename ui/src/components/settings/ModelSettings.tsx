@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { suggestContextLimit } from "../../modelMetadata";
+import {
+  lookupModelMetadata,
+  suggestContextLimit,
+} from "../../modelMetadata";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { Cpu, Pencil, Plus, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
@@ -464,8 +467,19 @@ export function ModelSettings() {
         <div>
           <p className="text-sm font-medium">{t("模型目录")}</p>
           <div className="mt-2 space-y-2">
-            {draft.models.map((model, index) => (
+            {draft.models.map((model, index) => {
+              const metadata = lookupModelMetadata(model.name);
+              return (
               <div key={index} className="flex flex-wrap gap-2">
+                {metadata ? (
+                  <span
+                    aria-label={metadata.family}
+                    title={metadata.family}
+                    className={`flex h-9 w-10 shrink-0 items-center justify-center rounded-md text-[10px] font-semibold ${metadata.tone}`}
+                  >
+                    {metadata.badge}
+                  </span>
+                ) : null}
                 <input
                   aria-label={t("模型名称 {index}", { index: index + 1 })}
                   value={model.name}
@@ -518,7 +532,8 @@ export function ModelSettings() {
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </div>
-            ))}
+              );
+            })}
             <button
               type="button"
               onClick={() =>

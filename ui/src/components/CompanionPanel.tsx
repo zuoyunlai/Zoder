@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
 import {
@@ -13,6 +13,7 @@ export interface CompanionPanelProps {
   workspace: string | null;
   revision?: number;
   onSend?: (text: string) => void;
+  empty?: ReactNode;
 }
 
 let appendQueue: Promise<void> = Promise.resolve();
@@ -45,6 +46,7 @@ export function CompanionPanel({
   workspace,
   revision = 0,
   onSend,
+  empty,
 }: CompanionPanelProps) {
   const t = useT();
   const [screen, setScreen] = useState<string | null>(null);
@@ -93,7 +95,7 @@ export function CompanionPanel({
     return () => window.removeEventListener("message", onMessage);
   }, [workspace]);
 
-  if (!screen) return null;
+  if (!screen) return empty ?? null;
 
   const choice = selected?.label || selected?.choice || "";
 

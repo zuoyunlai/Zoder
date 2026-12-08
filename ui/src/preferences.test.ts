@@ -4,6 +4,7 @@ import {
   getExportFormat,
   getFontSize,
   getGuardrailsEnabled,
+  getModelStatusLineEnabled,
   getSessionBudgetUsd,
   getShowThinking,
   getTurnBudgetUsd,
@@ -12,6 +13,7 @@ import {
   setExportFormat,
   setFontSize,
   setGuardrailsEnabled,
+  setModelStatusLineEnabled,
   setSessionBudgetUsd,
   setShowThinking,
   setTurnBudgetUsd,
@@ -27,6 +29,7 @@ describe("preferences", () => {
     setGuardrailsEnabled(true);
     setSessionBudgetUsd(null);
     setTurnBudgetUsd(null);
+    setModelStatusLineEnabled(false);
     window.localStorage.clear();
   });
 
@@ -44,8 +47,20 @@ describe("preferences", () => {
     expect(window.localStorage.getItem("zoder.updateChannel")).toBe("preview");
   });
 
-  it("mirrors preferences into the versioned settings schema", () => {
-    setChatWidth(720);
+  it("defaults the model status line off and persists it", () => {
+    expect(getModelStatusLineEnabled()).toBe(false);
+
+    setModelStatusLineEnabled(true);
+
+    expect(getModelStatusLineEnabled()).toBe(true);
+    expect(window.localStorage.getItem("zoder.modelStatusLine")).toBe("true");
+    const stored = JSON.parse(
+      window.localStorage.getItem("zoder.settings") ?? "{}",
+    );
+    expect(stored.values.modelStatusLine).toBe(true);
+  });
+
+  it("mirrors preferences into the versioned settings schema", () => {    setChatWidth(720);
 
     const stored = JSON.parse(
       window.localStorage.getItem("zoder.settings") ?? "{}",

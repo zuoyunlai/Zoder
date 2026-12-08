@@ -10,6 +10,16 @@ describe("model metadata", () => {
     expect(lookupModelMetadata("GPT-4o")?.contextLimit).toBe(128000);
   });
 
+  it("returns a self-authored family badge", () => {
+    expect(lookupModelMetadata("deepseek-chat")?.badge).toBe("DS");
+    expect(lookupModelMetadata("deepseek-chat")?.family).toBe("DeepSeek");
+    expect(lookupModelMetadata("openai/gpt-4o")?.badge).toBe("G");
+    expect(lookupModelMetadata("anthropic/claude-sonnet-5")?.family).toBe(
+      "Claude",
+    );
+    expect(lookupModelMetadata("qwen3-max")?.tone).toContain("violet");
+  });
+
   it("returns null for unknown models", () => {
     expect(lookupModelMetadata("my-local-model")).toBeNull();
     expect(lookupModelMetadata("")).toBeNull();

@@ -8,6 +8,7 @@ import {
   MessageSquare,
   PanelRightClose,
   RefreshCw,
+  Sparkles,
   Terminal,
 } from "lucide-react";
 import type { TranscriptItem } from "../acp/transcript";
@@ -16,13 +17,37 @@ import { useT } from "../i18n";
 import { RightPanel, type RightPanelProps } from "./RightPanel";
 import { DiffView } from "./DiffView";
 import { GitPanel } from "./GitPanel";
+import { CompanionPanel } from "./CompanionPanel";
 
-export type RightMode = "home" | "files" | "browser" | "changes" | "git";
+export type RightMode =
+  | "home"
+  | "files"
+  | "browser"
+  | "changes"
+  | "git"
+  | "companion";
+
+const RIGHT_MODES = [
+  "home",
+  "files",
+  "browser",
+  "changes",
+  "git",
+  "companion",
+] as const;
+
+export function isRightMode(value: unknown): value is RightMode {
+  return (
+    typeof value === "string" &&
+    (RIGHT_MODES as readonly string[]).includes(value)
+  );
+}
 
 export interface RightDockProps extends RightPanelProps {
   mode: RightMode;
   onModeChange: (mode: RightMode) => void;
   items: TranscriptItem[];
+  onSend?: (text: string) => void;
 }
 
 const MODE_ICONS: Record<RightMode, ReactNode> = {
@@ -31,12 +56,14 @@ const MODE_ICONS: Record<RightMode, ReactNode> = {
   browser: <Globe className="h-3.5 w-3.5" />,
   changes: <ListChecks className="h-3.5 w-3.5" />,
   git: <GitBranch className="h-3.5 w-3.5" />,
+  companion: <Sparkles className="h-3.5 w-3.5" />,
 };
 
 export function RightDock({
   mode,
   onModeChange,
   items,
+  onSend,
   previewUrl,
   onClosePreview,
   onClosePanel,
@@ -75,6 +102,12 @@ export function RightDock({
             onClick={() => onModeChange("git")}
           />
           <HomeItem
+            icon={<Sparkles className="h-4 w-4" />}
+            label={t("可视化")}
+            description={t("智能体推送的可视化选项")}
+            onClick={() => onModeChange("companion")}
+          />
+          <HomeItem
             icon={<MessageSquare className="h-4 w-4" />}
             label={t("侧边对话")}
             description={t("即将支持")}
@@ -105,35 +138,39 @@ export function RightDock({
         >
           <Home className="h-3.5 w-3.5" />
         </button>
-        {(["files", "browser", "changes", "git"] as const).map((value) => {
-          const label = t(
-            value === "files"
-              ? "文件"
-              : value === "browser"
-                ? "浏览器"
-                : value === "changes"
-                  ? "代码变更"
-                  : "Git",
-          );
-          return (
-            <button
-              key={value}
-              type="button"
-              aria-label={label}
-              title={label}
-              aria-pressed={mode === value}
-              onClick={() => onModeChange(value)}
-              className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] ${
-                mode === value
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
-              }`}
-            >
-              {MODE_ICONS[value]}
-              <span className="hidden @min-[420px]:inline">{label}</span>
-            </button>
-          );
-        })}
+        {(["files", "browser", "changes", "git", "companion"] as const).map(
+          (value) => {
+            const label = t(
+              value === "files"
+                ? "文件"
+                : value === "browser"
+                  ? "浏览器"
+                  : value === "changes"
+                    ? "代码变更"
+                    : value === "git"
+                      ? "Git"
+                      : "可视化",
+            );
+            return (
+              <button
+                key={value}
+                type="button"
+                aria-label={label}
+                title={label}
+                aria-pressed={mode === value}
+                onClick={() => onModeChange(value)}
+                className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] ${
+                  mode === value
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
+              >
+                {MODE_ICONS[value]}
+                <span className="hidden @min-[420px]:inline">{label}</span>
+              </button>
+            );
+          },
+        )}
         <span className="flex-1" />
         <CloseButton label={t("关闭右侧栏")} onClick={onClosePanel} />
       </div>
@@ -152,6 +189,21 @@ export function RightDock({
         />
       ) : mode === "changes" ? (
         <ChangesPanel items={items} />
+      ) : mode === "companion" ? (
+        <div className="app-scroll min-h-0 flex-1 overflow-y-auto p-2">
+          <CompanionPanel
+            workspace={panelProps.workspace}
+            revision={items.length}
+            onSend={onSend}
+            empty={
+              <p className="text-xs text-muted-foreground">
+                {t(
+                  "还没有可视化屏幕。智能体写入 .zoder/companion/screen.html 后会显示在这里。",
+                )}
+              </p>
+            }
+          />
+        </div>
       ) : (
         <GitPanel workspace={panelProps.workspace} />
       )}

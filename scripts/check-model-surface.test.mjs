@@ -8,9 +8,10 @@ test("flags model-visible surfaces", () => {
     "ui/src/settings/engine.json",
     "apps/desktop/src-tauri/src/provider_models.rs",
     "ui/src/attachments.ts",
+    "ui/src/harnessStatus.ts",
   ]);
 
-  assert.equal(result.surfaces.length, 4);
+  assert.equal(result.surfaces.length, 5);
   assert.ok(
     result.surfaces.some(
       (surface) => surface.label === "goose prompt / tool schema",
