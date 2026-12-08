@@ -84,10 +84,11 @@ struct Store {
     work_tree: PathBuf,
 }
 
-fn now_secs() -> u64 {
+// Millisecond precision separates consecutive turns that start in the same second.
+fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
+        .map(|duration| duration.as_millis() as u64)
         .unwrap_or(0)
 }
 
@@ -360,7 +361,7 @@ fn checkpoint_store(store: &Store, session_id: &str) -> Result<String, String> {
         id: crate::goose::generate_token(),
         commit,
         end: None,
-        created_at: now_secs(),
+        created_at: now_millis(),
         finished_at: None,
         undone: false,
     };
@@ -388,7 +389,7 @@ fn finish_store(store: &Store, session_id: &str, checkpoint_id: &str) -> Result<
     let commit = session.checkpoints[index].commit.clone();
     let end = commit_tree(store, &tree, Some(&commit))?;
     session.checkpoints[index].end = Some(end);
-    session.checkpoints[index].finished_at = Some(now_secs());
+    session.checkpoints[index].finished_at = Some(now_millis());
     save_session(store, &session)
 }
 
