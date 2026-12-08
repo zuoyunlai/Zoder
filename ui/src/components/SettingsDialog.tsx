@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../platform/policy";
-import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, Lock, MessageSquare, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Users, Webhook, X } from "lucide-react";
+import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderLock, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, Lock, MessageSquare, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Users, Webhook, X } from "lucide-react";
 import { Activity } from "lucide-react";
 import { useT } from "../i18n";
 import { createVersionedStorage } from "../settings/schema";
@@ -37,6 +37,7 @@ import { ScheduleSettings } from "./settings/ScheduleSettings";
 import { SkillSettings } from "./settings/SkillSettings";
 import { ClaudeAgentSettings } from "./settings/ClaudeAgentSettings";
 import { ThemeSettings } from "./settings/ThemeSettings";
+import { WorkspaceTrustSettings } from "./settings/WorkspaceTrustSettings";
 
 export interface SettingsDialogProps {
   open: boolean;
@@ -54,6 +55,7 @@ export type Section =
   | "privacy"
   | "logs"
   | "diagnostics"
+  | "workspace"
   | "chat"
   | "agent"
   | "autonomy"
@@ -101,6 +103,12 @@ const SECTIONS = [
     label: "诊断",
     icon: Activity,
     keywords: ["诊断", "报告", "排障", "支持", "diagnostics"],
+  },
+  {
+    id: "workspace",
+    label: "工作区",
+    icon: FolderLock,
+    keywords: ["信任", "工作区", "AGENTS.md", "hooks", "插件", "MCP"],
   },
   {
     id: "chat",
@@ -318,6 +326,7 @@ export function SettingsDialog({
             {section === "privacy" ? <PrivacySettings /> : null}
             {section === "logs" ? <LogSettings /> : null}
             {section === "diagnostics" ? <DiagnosticsSettings /> : null}
+            {section === "workspace" ? <WorkspaceTrustSettings /> : null}
             {section === "chat" ? (
               <ChatSettings
                 workspace={workspace}

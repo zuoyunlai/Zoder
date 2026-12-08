@@ -75,6 +75,33 @@ const EN: Record<string, string> = {
   "还没有工作区，点击“新建工作区”开始": "No workspaces yet. Click \"New workspace\" to start.",
   "在 {name} 新建会话": "New chat in {name}",
   "在此工作区新建会话": "New chat in this workspace",
+  "是否信任此工作区？": "Trust this workspace?",
+  "信任后才会加载此工作区中项目可控的指令、技能、hooks、插件与 MCP。":
+    "After you trust it, project-controlled instructions, skills, hooks, plugins, and MCP are loaded from this workspace.",
+  "会加载：": "Loaded:",
+  "AGENTS.md / CLAUDE.md / .goosehints、项目技能、.claude/settings.json 的 hooks、.agents/plugins 的 hooks/MCP/skills。":
+    "AGENTS.md / CLAUDE.md / .goosehints, project skills, hooks from .claude/settings.json, and hooks/MCP/skills from .agents/plugins.",
+  "不会做：": "Not done:",
+  "不是沙箱；命令仍以你的权限运行；工具权限与审批仍然生效。":
+    "It is not a sandbox. Commands still run with your permissions, and tool permissions and approvals still apply.",
+  "信任只影响新会话；已经打开的会话保留创建时的快照。":
+    "Trust only affects new chats. Already-open chats keep the snapshot taken when they were created.",
+  "不加载并打开": "Open without loading",
+  "信任并打开": "Trust and open",
+  "保存信任设置失败：{message}": "Failed to save trust setting: {message}",
+  "此工作区未被信任：AGENTS.md、项目技能、hooks、插件与 MCP 不会加载。":
+    "This workspace is not trusted: AGENTS.md, project skills, hooks, plugins, and MCP are not loaded.",
+  "信任此工作区": "Trust this workspace",
+  "查看说明": "View details",
+  "已信任；新建会话后生效": "Trusted; applies to new chats",
+  "工作区信任": "Workspace trust",
+  "修改后对新会话生效": "Changes apply to new chats",
+  "已信任": "Trusted",
+  "未信任": "Untrusted",
+  "信任": "Trust",
+  "不信任": "Untrust",
+  "还没有工作区信任记录。": "No workspace trust entries yet.",
+  "加载失败：{message}": "Failed to load: {message}",
   "尚无会话": "No chats yet",
   "导出 {title}": "Export {title}",
   "导出为 Markdown": "Export as Markdown",

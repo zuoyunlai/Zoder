@@ -155,6 +155,10 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 
 启动时读取工作区及其父目录（直到 git 根）的 `.goosehints`、`AGENTS.md`、`CLAUDE.md`，拼接到系统提示；全局提示可放在内置智能体后端配置目录。文件名列表由 `config.yaml` 的 `CONTEXT_FILE_NAMES` 控制，已有配置在缺失时会自动补上这一行。
 
+## 工作区信任
+
+打开工作区时会先询问是否信任；选择“不加载并打开”时，不会加载项目的 `AGENTS.md` / 技能 / hooks / 插件 / MCP / agents / 配方 / checks（全局内容仍照常加载）。信任决定可在 “设置” → “工作区” 中随时更改，并只对之后新建的会话生效，已打开的会话保持不变。
+
 ## 命令规则
 
 工具调用前会按命令前缀检查规则。用户级规则放在内置智能体后端配置目录的 `command_rules.yaml`，项目级规则放在 `<workspace>\.zoder\command_rules.yaml`。项目级规则只能收紧（`prompt`/`forbidden`），不能放行；`allow` 请写在用户级规则。

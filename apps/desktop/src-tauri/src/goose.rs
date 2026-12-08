@@ -328,7 +328,28 @@ pub fn spawn_goose(
         None => Stdio::null(),
     };
 
-    let mut command = Command::new(resolve_goose_binary());
+    let mut command = configure_goose_command(Command::new(resolve_goose_binary()), home, token, broker_url, broker_token);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(stderr);
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+
+    command.spawn()
+}
+
+fn configure_goose_command(
+    mut command: Command,
+    home: &Path,
+    token: &str,
+    broker_url: &str,
+    broker_token: &str,
+) -> Command {
     command
         .args([
             "serve",
@@ -338,6 +359,9 @@ pub fn spawn_goose(
             "0",
             "--enable-scheduler",
         ])
+        // Never start inside a workspace: the sidecar's cwd must not be
+        // mistaken for a session's project.
+        .current_dir(home)
         .env("APPDATA", home)
         .env("GOOSE_DISABLE_TELEMETRY", "1")
         .env("GOOSE_SERVER__SECRET_KEY", token)
@@ -346,10 +370,7 @@ pub fn spawn_goose(
         .env(
             "ZODER_WORKSPACE_TRUST_FILE",
             crate::workspace_trust::trust_path(home),
-        )
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(stderr);
+        );
 
     #[cfg(windows)]
     command.env("GOOSE_SHELL", "powershell");
@@ -360,14 +381,7 @@ pub fn spawn_goose(
     command.env("ZODER_SECRET_ENV_NAMES", secret_names.join(","));
     command.env("ZODER_SECRET_BROKER_URL", broker_url);
     command.env("ZODER_SECRET_BROKER_TOKEN", broker_token);
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
-
-    command.spawn()
+    command
 }
 
 const CONTEXT_FILE_NAMES_LINE: &str =
@@ -1009,6 +1023,16 @@ mod tests {
         assert_eq!(merged["initial_retry_interval_ms"], 1000);
 
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn sidecar_command_starts_in_the_goose_home() {
+        let home = temp_root();
+        let command = configure_goose_command(Command::new("goose"), &home, "token", &[]);
+
+        assert_eq!(command.get_current_dir(), Some(home.as_path()));
+
+        fs::remove_dir_all(home).ok();
     }
 
     #[test]

@@ -122,7 +122,7 @@ pub fn is_trusted(working_dir: &Path) -> bool   // 读注册表，供会话创�
 - 按文件 `mtime + len` 缓存解析结果。
 - 会话创建时调用一次，写入 `Session.workspace_trusted`；加载器不再查注册表。
 
-补丁编号：`0051-workspace-trust.patch`。
+补丁编号：`0052-workspace-trust.patch`。
 
 加载点与处理（全部读会话快照，不实时查注册表）：
 
@@ -281,13 +281,13 @@ goose 会话快照：
 |---|---|
 | Windows 路径规范化边界（UNC、junction、大小写） | 统一 `canonicalize + strip verbatim + lowercase`，单测覆盖 |
 | 升级后用户觉得“AGENTS.md 不生效” | 横幅明确说明 + 一键信任；发布说明提示 |
-| goose 上游变化导致补丁冲突 | 新增 `0051`，用 `check-patch-compat.ps1` 校验 |
+| goose 上游变化导致补丁冲突 | 新增 `0052`，用 `check-patch-compat.ps1` 校验 |
 | 项目 hooks 被挡导致用户工作流变化 | 信任后恢复；设置页可查看状态 |
 | 信任文件并发写 | 进程内 Mutex + 原子写 |
 | `sessions` 表迁移失败/旧行默认值 | 迁移前备份；旧行默认 `1`；新增列可空并有应用层 fallback |
 | 浏览器模式无法改信任 | 桌面端管理；浏览器只读展示 |
 
-回滚：删除 `0051` 补丁并不再设置环境变量；goose 回到默认信任；Zoder 的注册表与 UI 可保留但不再生效。
+回滚：删除 `0052` 补丁并不再设置环境变量；goose 回到默认信任；Zoder 的注册表与 UI 可保留但不再生效。
 
 ## 11. 留给实施者
 

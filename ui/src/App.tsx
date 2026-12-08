@@ -24,6 +24,8 @@ import { SessionBranchChip } from "./components/SessionBranchChip";
 import { ExtensionChip } from "./components/ExtensionChip";
 import { WorkspaceChip } from "./components/WorkspaceChip";
 import { ConnectionBanner } from "./components/ConnectionBanner";
+import { WorkspaceTrustBannerGate } from "./components/WorkspaceTrustBannerGate";
+import { WorkspaceTrustDialog } from "./components/WorkspaceTrustDialog";
 import { AttentionCenter } from "./components/AttentionCenter";
 import { NewProjectDialog } from "./components/NewProjectDialog";
 import { PermissionDialog } from "./components/PermissionDialog";
@@ -115,6 +117,7 @@ import type { ComposerHandle } from "./components/Composer";
 import type { FileSelection } from "./components/FilePreview";
 import { useAppStore } from "./state/store";
 import { loadDrafts, saveDrafts } from "./drafts";
+import { setWorkspaceTrust } from "./workspaceTrust";
 
 interface ModeState {
   currentModeId?: string;
@@ -266,6 +269,18 @@ export default function App() {
   const running = useAppStore((state) => state.running);
   const sessions = useAppStore((state) => state.sessions);
   const workspace = useAppStore((state) => state.workspace);
+  const workspaceTrustPrompt = useAppStore(
+    (state) => state.workspaceTrustPrompt,
+  );
+  const workspaceTrustError = useAppStore(
+    (state) => state.workspaceTrustError,
+  );
+  const answerWorkspaceTrust = useAppStore(
+    (state) => state.answerWorkspaceTrust,
+  );
+  const refreshWorkspaceTrust = useAppStore(
+    (state) => state.refreshWorkspaceTrust,
+  );
   const currentId = useAppStore((state) => state.currentId);
   const usage = useAppStore((state) => state.usage);
   const usageBySession = useAppStore((state) => state.usageBySession);
@@ -361,6 +376,7 @@ export default function App() {
   const [availableRelease, setAvailableRelease] =
     useState<ReleaseInfo | null>(null);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [trustExplainOpen, setTrustExplainOpen] = useState(false);
   const [projects, setProjects] = useState<Project[]>(() => loadProjects());
   const isDesktop = useMediaQuery("(min-width: 800px)") || isTauri();
   const [leftOpen, setLeftOpen] = useState(
@@ -1302,6 +1318,26 @@ export default function App() {
     toastTimer.current = window.setTimeout(() => setToast(null), 2500);
   }
 
+  async function trustWorkspaceFromBanner() {
+    try {
+      await setWorkspaceTrust(workspace, true);
+      await refreshWorkspaceTrust();
+      showToast(t("已信任；新建会话后生效"));
+    } catch (error) {
+      showToast(errorMessage(error));
+    }
+  }
+
+  async function decideWorkspaceTrust(decision: "trusted" | "untrusted") {
+    try {
+      await setWorkspaceTrust(workspace, decision === "trusted");
+      await refreshWorkspaceTrust();
+      setTrustExplainOpen(false);
+    } catch (error) {
+      showToast(errorMessage(error));
+    }
+  }
+
   async function submitWorkspaceRename(title: string) {
     if (!workspaceRenameTarget) return;
     updateProjects(
@@ -1892,6 +1928,11 @@ export default function App() {
             onReconnect={() => void init()}
           />
 
+          <WorkspaceTrustBannerGate
+            onTrust={() => void trustWorkspaceFromBanner()}
+            onExplain={() => setTrustExplainOpen(true)}
+          />
+
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {handoff ? (
               <HandoffBar
@@ -2071,6 +2112,19 @@ export default function App() {
         open={newProjectOpen}
         onClose={() => setNewProjectOpen(false)}
         onSubmit={submitNewProject}
+      />
+      <WorkspaceTrustDialog
+        open={workspaceTrustPrompt !== null}
+        path={workspaceTrustPrompt?.path ?? ""}
+        error={workspaceTrustError}
+        onDecide={(decision) => void answerWorkspaceTrust(decision)}
+        onCancel={() => void answerWorkspaceTrust("cancelled")}
+      />
+      <WorkspaceTrustDialog
+        open={trustExplainOpen && workspaceTrustPrompt === null}
+        path={workspace}
+        onDecide={(decision) => void decideWorkspaceTrust(decision)}
+        onCancel={() => setTrustExplainOpen(false)}
       />
       <SessionRenameDialog
         open={renameTarget !== null}
