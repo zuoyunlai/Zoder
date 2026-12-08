@@ -188,6 +188,9 @@ test("scans raw pages when a table cannot be selected", () => {
   const pageStart = (sessionsPage - 1) * pageSize;
   const cellCount = buffer.readUInt16BE(pageStart + 3);
   buffer.writeUInt16BE(0xffff, pageStart + 8 + (cellCount - 1) * 2);
+  // An out-of-range cell content offset makes every SQLite version reject
+  // the page, while the raw scanner (which ignores it) still reads the cells.
+  buffer.writeUInt16BE(1, pageStart + 5);
   fs.writeFileSync(dbPath, buffer);
 
   const broken = new DatabaseSync(dbPath, { readOnly: true });
