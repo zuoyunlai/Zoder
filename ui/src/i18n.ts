@@ -924,8 +924,8 @@ const EN: Record<string, string> = {
   "只看未使用": "Show unused only",
   "所有技能都至少用过一次": "Every skill has been used at least once",
   "参数提示：{hint}": "Argument hint: {hint}",
-  "user-invocable、disable-model-invocation、paths、allowed-tools、model、effort、context: fork 已由后端执行；agent 仍只保存。":
-    "user-invocable, disable-model-invocation, paths, allowed-tools, model, effort and context: fork are enforced by the backend; agent is still stored only.",
+  "user-invocable、disable-model-invocation、paths、allowed-tools、model、effort、context: fork、agent 已由后端执行。":
+    "user-invocable, disable-model-invocation, paths, allowed-tools, model, effort, context: fork and agent are enforced by the backend.",
   "子代理": "Subagents",
   "任务账本": "Task ledger",
   "{count} 个阻塞": "{count} blocked",
