@@ -32,6 +32,7 @@ mod secret_broker;
 mod secrets;
 mod session_db;
 mod sidecar_events;
+mod snapshot_maintenance;
 mod snapshots;
 mod symbol_index;
 mod updater;
@@ -271,6 +272,8 @@ fn main() {
             snapshots::snapshot_plan_undo,
             snapshots::snapshot_undo,
             snapshots::snapshot_restore_overwritten,
+            snapshot_maintenance::snapshot_usage,
+            snapshot_maintenance::snapshot_prune,
             local_control::local_control_respond,
             local_control::local_control_publish,
             drafts::draft_get,

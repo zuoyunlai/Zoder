@@ -108,7 +108,7 @@ fn git_available() -> bool {
         .unwrap_or(false)
 }
 
-fn snapshots_root(home: &Path) -> PathBuf {
+pub(crate) fn snapshots_root(home: &Path) -> PathBuf {
     // The app data directory can be redirected to a volume where hard links
     // fail, and git writes loose objects with link(). Keep snapshots on the
     // profile volume instead, falling back to the app root when unavailable.

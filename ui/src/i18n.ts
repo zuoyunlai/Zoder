@@ -1260,6 +1260,16 @@ const EN: Record<string, string> = {
   "警告": "Warnings",
   "提示": "Hints",
   "信息": "Info",
+  "文件快照": "File snapshots",
+  "每回合快照用于撤销；只保留最近 100 个检查点。":
+    "Per-turn snapshots power undo; only the latest 100 checkpoints are kept.",
+  "占用 {size} · {count} 个工作区": "{size} across {count} workspace(s)",
+  "打开快照目录": "Open snapshot folder",
+  "清理 30 天前的快照": "Prune snapshots older than 30 days",
+  "清理 30 天前的文件快照？此操作不可撤销。":
+    "Prune file snapshots older than 30 days? This cannot be undone.",
+  "已清理 {count} 个工作区快照，释放 {size}":
+    "Pruned {count} workspace snapshot(s), freed {size}",
 };
 
 export function hasEnglishTranslation(key: string): boolean {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../platform/policy";
-import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderLock, FolderOpen, GraduationCap, Info, Languages, LayoutGrid, Lock, MessageSquare, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Users, Webhook, X } from "lucide-react";
+import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderLock, FolderOpen, GraduationCap, History, Info, Languages, LayoutGrid, Lock, MessageSquare, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Users, Webhook, X } from "lucide-react";
 import { Activity } from "lucide-react";
 import { useT } from "../i18n";
 import { createVersionedStorage } from "../settings/schema";
@@ -26,6 +26,7 @@ import { FeatureSettings } from "./settings/FeatureSettings";
 import { PrivacySettings } from "./settings/PrivacySettings";
 import { LogSettings } from "./settings/LogSettings";
 import { DiagnosticsSettings } from "./settings/DiagnosticsSettings";
+import { SnapshotSettings } from "./settings/SnapshotSettings";
 import { GeneralSettings } from "./settings/GeneralSettings";
 import { HooksSettings } from "./settings/HooksSettings";
 import { McpSettings } from "./settings/McpSettings";
@@ -55,6 +56,7 @@ export type Section =
   | "privacy"
   | "logs"
   | "diagnostics"
+  | "snapshots"
   | "workspace"
   | "chat"
   | "agent"
@@ -103,6 +105,12 @@ const SECTIONS = [
     label: "诊断",
     icon: Activity,
     keywords: ["诊断", "报告", "排障", "支持", "diagnostics"],
+  },
+  {
+    id: "snapshots",
+    label: "文件快照",
+    icon: History,
+    keywords: ["快照", "撤销", "存储", "snapshot", "清理"],
   },
   {
     id: "workspace",
@@ -326,6 +334,7 @@ export function SettingsDialog({
             {section === "privacy" ? <PrivacySettings /> : null}
             {section === "logs" ? <LogSettings /> : null}
             {section === "diagnostics" ? <DiagnosticsSettings /> : null}
+            {section === "snapshots" ? <SnapshotSettings /> : null}
             {section === "workspace" ? <WorkspaceTrustSettings /> : null}
             {section === "chat" ? (
               <ChatSettings
