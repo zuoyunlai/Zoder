@@ -18,6 +18,7 @@ vi.mock("../../workspaceTrust", () => ({
 }));
 
 import { WorkspaceTrustSettings } from "./WorkspaceTrustSettings";
+import { useAppStore } from "../../state/store";
 
 describe("WorkspaceTrustSettings", () => {
   beforeEach(() => {
@@ -68,6 +69,26 @@ describe("WorkspaceTrustSettings", () => {
       expect(setMock).toHaveBeenCalledWith("D:\\repo", false),
     );
     await waitFor(() => expect(listMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("refreshes the current workspace trust after a toggle", async () => {
+    listMock.mockResolvedValue([{ path: "D:\\repo", trust: "untrusted" }]);
+    const refreshMock = vi.fn().mockResolvedValue(undefined);
+    const original = useAppStore.getState().refreshWorkspaceTrust;
+    useAppStore.setState({ refreshWorkspaceTrust: refreshMock });
+    try {
+      render(<WorkspaceTrustSettings />);
+
+      expect(await screen.findByText("D:\\repo")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "信任" }));
+
+      await waitFor(() =>
+        expect(setMock).toHaveBeenCalledWith("D:\\repo", true),
+      );
+      await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1));
+    } finally {
+      useAppStore.setState({ refreshWorkspaceTrust: original });
+    }
   });
 
   it("disables a row's button while the write is in flight", async () => {
