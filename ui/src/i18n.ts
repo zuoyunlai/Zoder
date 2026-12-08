@@ -878,8 +878,8 @@ const EN: Record<string, string> = {
   "工具受限": "Tools limited",
   "本会话触发 {count} 次": "Triggered {count} time(s) this session",
   "参数提示：{hint}": "Argument hint: {hint}",
-  "allowed-tools、paths、model、context 等字段会保存并展示，但当前后端尚未执行；user-invocable 已生效。":
-    "allowed-tools, paths, model and context are stored and shown, but the backend does not enforce them yet; user-invocable is enforced.",
+  "user-invocable、disable-model-invocation、paths 已由后端执行；allowed-tools、model、context 等仍只保存。":
+    "user-invocable, disable-model-invocation and paths are enforced by the backend; allowed-tools, model and context are still stored only.",
   "子代理": "Subagents",
   "上下文已用 {percent}%，建议压缩或新开会话":
     "Context is {percent}% full; compact or start a new session.",

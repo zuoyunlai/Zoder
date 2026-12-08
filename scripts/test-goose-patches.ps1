@@ -15,6 +15,7 @@ $env:RUSTUP_TOOLCHAIN = 'stable'
 $env:CARGO_HTTP_PROXY = ''
 $env:CARGO_NET_GIT_FETCH_WITH_CLI = 'true'
 $env:GOOSE_DISABLE_KEYRING = '1'
+$env:AWS_LC_SYS_PREBUILT_NASM = '1'
 
 Push-Location $Clone
 try {
@@ -25,7 +26,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "provider-types tests failed" }
 
     $Features = 'acp-http,rustls-tls,system-keyring,bundled-mcp,scheduler,tree-sitter,platform-apps,chat-recall,code-mode'
-    & $Cargo check -p goose-cli --features $Features
+    & $Cargo check -p goose-cli --no-default-features --features $Features
     if ($LASTEXITCODE -ne 0) { throw "goose-cli check with the release features failed" }
 
     & $Cargo test -p goose --lib -- developer::shell::tests
@@ -75,6 +76,21 @@ try {
 
     & $Cargo test -p goose --lib -- frontmatter
     if ($LASTEXITCODE -ne 0) { throw "frontmatter hook tests failed" }
+
+    & $Cargo test -p oi-kit-agent --lib -- skills::operation::tests
+    if ($LASTEXITCODE -ne 0) { throw "skill frontmatter execution tests failed" }
+
+    & $Cargo test -p goose --lib -- skills::tests::frontmatter_fields_are_kept_in_properties
+    if ($LASTEXITCODE -ne 0) { throw "skill frontmatter capture tests failed" }
+
+    & $Cargo test -p goose --lib -- skills::tests::writes_known_fields_at_top_level
+    if ($LASTEXITCODE -ne 0) { throw "skill frontmatter write tests failed" }
+
+    & $Cargo test -p goose --lib -- skill_slash_command::tests
+    if ($LASTEXITCODE -ne 0) { throw "skill slash command visibility tests failed" }
+
+    & $Cargo test -p goose --lib -- agent_memory
+    if ($LASTEXITCODE -ne 0) { throw "agent memory tests failed" }
 
     if ($Full) {
         & $Cargo test -p goose --lib -- --skip gcpauth --skip command_auth --skip claude_code

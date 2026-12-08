@@ -634,7 +634,7 @@ export function SkillSettings() {
 
       <p className="text-[11px] text-muted-foreground">
         {t(
-          "allowed-tools、paths、model、context 等字段会保存并展示，但当前后端尚未执行；user-invocable 已生效。",
+          "user-invocable、disable-model-invocation、paths 已由后端执行；allowed-tools、model、context 等仍只保存。",
         )}
       </p>
 

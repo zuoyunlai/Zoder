@@ -108,8 +108,11 @@ describe("skillFieldSupport", () => {
   it("marks user-invocable as enforced and unenforced fields as stored", () => {
     expect(skillFieldSupport("user-invocable")).toBe("enforced");
     expect(skillFieldSupport("argument-hint")).toBe("enforced");
+    expect(skillFieldSupport("disable-model-invocation")).toBe("enforced");
+    expect(skillFieldSupport("paths")).toBe("enforced");
     expect(skillFieldSupport("allowed-tools")).toBe("stored");
-    expect(skillFieldSupport("paths")).toBe("stored");
+    expect(skillFieldSupport("model")).toBe("stored");
+    expect(skillFieldSupport("context")).toBe("stored");
     expect(skillFieldSupport("unknown")).toBe("ignored");
   });
 });

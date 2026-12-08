@@ -561,3 +561,14 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 
 
 
+
+## 0053 技能 frontmatter 执行与子代理记忆
+
+`0053-skill-frontmatter-execution.patch`：
+
+- `SKILL.md` 顶层字段（`user-invocable`、`disable-model-invocation`、`allowed-tools`、`paths`、`model` 等）不再丢弃，进入 `SourceEntry.properties`；嵌套 `metadata` 仍保留，顶层字段优先；
+- 注入给模型的技能列表跳过 `disable-model-invocation: true`；`paths` 非空时，只在会话已出现的文件路径匹配 glob 时才注入；
+- 斜杠命令列表跳过 `user-invocable: false` 的技能；
+- 代理 `.md` 的 `memory: user|project|local` 生效：委派时读取 `MEMORY.md` 前 200 行注入指令，文件缺失时创建，并要求子代理完成后更新；
+- 技能编辑保存时，已知顶层字段写回顶层而不是塞进 `metadata`；
+- `allowed-tools` / `disallowed-tools` / 技能级 `model` / `context: fork` 仍未执行，只保留字段供 UI 展示。

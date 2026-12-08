@@ -1,0 +1,673 @@
+diff --git a/crates/goose/src/agents/platform_extensions/summon.rs b/crates/goose/src/agents/platform_extensions/summon.rs
+index 6e3d97f..535e58f 100644
+--- a/crates/goose/src/agents/platform_extensions/summon.rs
++++ b/crates/goose/src/agents/platform_extensions/summon.rs
+@@ -95,6 +95,9 @@ struct AgentMetadata {
+     /// Claude agent frontmatter hooks, in settings.json format.
+     #[serde(default)]
+     hooks: Option<serde_json::Value>,
++    /// Remaining Claude agent fields (`memory`, `skills`, `tools`, ...).
++    #[serde(flatten)]
++    extra: HashMap<String, serde_json::Value>,
+ }
+ 
+ fn parse_agent_content(content: &str, path: &Path) -> Option<SourceEntry> {
+@@ -128,6 +131,7 @@ fn parse_agent_content(content: &str, path: &Path) -> Option<SourceEntry> {
+     if let Some(hooks) = metadata.hooks {
+         properties.insert("hooks".to_string(), hooks);
+     }
++    properties.extend(metadata.extra);
+ 
+     Some(SourceEntry {
+         source_type: SourceType::Agent,
+@@ -338,6 +342,68 @@ fn delegated_result(text: String, subagent_id: &str) -> CallToolResult {
+     CallToolResult::success(vec![ContentBlock::text(text)]).with_meta(Some(meta))
+ }
+ 
++const AGENT_MEMORY_LINE_LIMIT: usize = 200;
++
++fn agent_memory_file(source: &SourceEntry, working_dir: &Path) -> Option<(PathBuf, String)> {
++    let scope = source.properties.get("memory")?.as_str()?.to_string();
++    let home = dirs::home_dir();
++    let is_global_agent = home
++        .as_ref()
++        .is_some_and(|home| Path::new(&source.path).starts_with(home.join(".claude").join("agents")));
++    let project_root = if is_global_agent {
++        working_dir.to_path_buf()
++    } else {
++        let normalized = source.path.replace('\\', "/");
++        normalized
++            .find("/.claude/agents/")
++            .map(|index| PathBuf::from(&source.path[..index]))
++            .unwrap_or_else(|| working_dir.to_path_buf())
++    };
++    let base = match scope.as_str() {
++        "user" => home?.join(".claude").join("agent-memory"),
++        "project" => project_root.join(".claude").join("agent-memory"),
++        "local" => project_root.join(".claude").join("agent-memory-local"),
++        _ => return None,
++    };
++    Some((base.join(&source.name).join("MEMORY.md"), scope))
++}
++
++fn read_agent_memory(path: &Path) -> String {
++    let Ok(text) = std::fs::read_to_string(path) else {
++        if let Some(parent) = path.parent() {
++            let _ = std::fs::create_dir_all(parent);
++            let _ = std::fs::write(path, "# Agent Memory\n\n");
++        }
++        return String::new();
++    };
++    text.lines()
++        .take(AGENT_MEMORY_LINE_LIMIT)
++        .collect::<Vec<_>>()
++        .join("\n")
++        .trim()
++        .to_string()
++}
++
++fn with_agent_memory(source: &SourceEntry, working_dir: &Path) -> String {
++    let Some((path, scope)) = agent_memory_file(source, working_dir) else {
++        return source.content.clone();
++    };
++    let memory = read_agent_memory(&path);
++    let mut instructions = source.content.clone();
++    instructions.push_str(&format!("\n\n# Agent Memory ({scope})\n\n"));
++    if memory.is_empty() {
++        instructions.push_str("No notes yet. Build this memory as you work.\n");
++    } else {
++        instructions.push_str(&memory);
++        instructions.push('\n');
++    }
++    instructions.push_str(&format!(
++        "\nBefore starting, review this memory. After finishing, update {} with durable facts, conventions and recurring pitfalls. Keep it under {AGENT_MEMORY_LINE_LIMIT} lines.",
++        path.display()
++    ));
++    instructions
++}
++
+ fn build_instructions_with_context(context: &str, instructions: &str) -> String {
+     let mut result = format!("# Reference Context\n\n{}", context);
+     if !instructions.is_empty() {
+@@ -1139,7 +1205,7 @@ impl SummonClient {
+                 self.build_recipe_from_source(&source, params, session_id)
+                     .await?
+             }
+-            SourceType::Agent => self.build_recipe_from_agent(&source, params)?,
++            SourceType::Agent => self.build_recipe_from_agent(&source, params, working_dir)?,
+             _ => {
+                 return Err(format!(
+                     "Source '{}' has kind '{}' which cannot be delegated from summon",
+@@ -1229,11 +1295,13 @@ impl SummonClient {
+         &self,
+         source: &SourceEntry,
+         params: &DelegateParams,
++        working_dir: &Path,
+     ) -> Result<Recipe, String> {
+         if source.path.is_empty() {
+             return Err("Agent source has no path".to_string());
+         }
+ 
++        let instructions = with_agent_memory(source, working_dir);
+         let model = source
+             .properties
+             .get("model")
+@@ -1251,7 +1319,7 @@ impl SummonClient {
+             .version("1.0.0")
+             .title(format!("Agent: {}", source.name))
+             .description(source.description.clone())
+-            .instructions(&source.content);
++            .instructions(&instructions);
+ 
+         if let Some(settings) = settings {
+             builder = builder.settings(settings);
+@@ -3015,4 +3083,69 @@ You review code."#;
+             .to_string()
+             .contains("No model configured for provider 'lmstudio'"));
+     }
++
++    #[test]
++    fn agent_memory_path_follows_project_scope() {
++        let tmp = TempDir::new().unwrap();
++        let agent_path = tmp.path().join(".claude/agents/reviewer.md");
++        fs::create_dir_all(agent_path.parent().unwrap()).unwrap();
++        fs::write(
++            &agent_path,
++            "---
++name: reviewer
++description: Reviews
++memory: project
++---
++Body",
++        )
++        .unwrap();
++        let source = parse_agent_content(
++            "---
++name: reviewer
++description: Reviews
++memory: project
++---
++Body",
++            &agent_path,
++        )
++        .unwrap();
++
++        let (path, scope) = agent_memory_file(&source, tmp.path()).unwrap();
++        assert_eq!(scope, "project");
++        assert_eq!(
++            path,
++            tmp.path()
++                .join(".claude/agent-memory/reviewer/MEMORY.md")
++        );
++    }
++
++    #[test]
++    fn with_agent_memory_injects_notes_and_creates_missing_file() {
++        let tmp = TempDir::new().unwrap();
++        let agent_path = tmp.path().join(".claude/agents/reviewer.md");
++        fs::create_dir_all(agent_path.parent().unwrap()).unwrap();
++        let content = "---
++name: reviewer
++description: Reviews
++memory: local
++---
++Body";
++        fs::write(&agent_path, content).unwrap();
++        let source = parse_agent_content(content, &agent_path).unwrap();
++
++        let memory_path = tmp
++            .path()
++            .join(".claude/agent-memory-local/reviewer/MEMORY.md");
++        let instructions = with_agent_memory(&source, tmp.path());
++        assert!(instructions.contains("# Agent Memory (local)"));
++        assert!(instructions.contains("No notes yet"));
++        assert!(memory_path.exists());
++
++        fs::write(&memory_path, "# Notes
++- prefer tests
++").unwrap();
++        let instructions = with_agent_memory(&source, tmp.path());
++        assert!(instructions.contains("prefer tests"));
++        assert!(instructions.contains("update"));
++    }
+ }
+diff --git a/crates/goose/src/skills/mod.rs b/crates/goose/src/skills/mod.rs
+index 60f5dfe..2dc8e51 100644
+--- a/crates/goose/src/skills/mod.rs
++++ b/crates/goose/src/skills/mod.rs
+@@ -41,6 +41,11 @@ pub struct SkillFrontmatter {
+     /// reserved frontmatter fields.
+     #[serde(default)]
+     pub metadata: HashMap<String, Value>,
++    /// Top-level Claude skill fields (`user-invocable`, `allowed-tools`,
++    /// `paths`, `model`, ...). Kept verbatim so the UI and the skill
++    /// operation can enforce them instead of dropping them.
++    #[serde(flatten)]
++    pub extra: HashMap<String, Value>,
+ }
+ 
+ /// Canonical writable location for global user skills: `~/.agents/skills`.
+@@ -289,6 +294,23 @@ pub(crate) fn build_skill_md(
+     build_skill_md_with_hooks(name, description, content, metadata, None)
+ }
+ 
++const TOP_LEVEL_SKILL_FIELDS: &[&str] = &[
++    "user-invocable",
++    "disable-model-invocation",
++    "allowed-tools",
++    "disallowed-tools",
++    "paths",
++    "model",
++    "effort",
++    "context",
++    "agent",
++    "argument-hint",
++    "arguments",
++    "shell",
++    "license",
++    "compatibility",
++];
++
+ pub(crate) fn build_skill_md_with_hooks(
+     name: &str,
+     description: &str,
+@@ -314,11 +336,23 @@ pub(crate) fn build_skill_md_with_hooks(
+             }
+         }
+     }
+-    if !metadata.is_empty() {
++    let mut nested = HashMap::new();
++    for (key, value) in metadata {
++        if TOP_LEVEL_SKILL_FIELDS.contains(&key.as_str()) {
++            let mut single = serde_json::Map::new();
++            single.insert(key.clone(), value.clone());
++            if let Ok(yaml) = serde_yaml::to_string(&single) {
++                md.push_str(&yaml);
++            }
++        } else {
++            nested.insert(key.clone(), value.clone());
++        }
++    }
++    if !nested.is_empty() {
+         md.push_str("metadata:\n");
+         // Use YAML for the nested metadata block. We render it with serde_yaml
+         // and indent every line by two spaces so it nests under `metadata:`.
+-        let yaml = serde_yaml::to_string(metadata).unwrap_or_default();
++        let yaml = serde_yaml::to_string(&nested).unwrap_or_default();
+         for line in yaml.lines() {
+             if line.is_empty() {
+                 continue;
+@@ -469,6 +503,9 @@ fn parse_skill_content(
+         return None;
+     }
+ 
++    let mut properties = metadata.metadata;
++    properties.extend(metadata.extra);
++
+     Some(SourceEntry {
+         source_type: SourceType::Skill,
+         name,
+@@ -478,7 +515,7 @@ fn parse_skill_content(
+         global,
+         writable,
+         supporting_files: Vec::new(),
+-        properties: metadata.metadata,
++        properties,
+     })
+ }
+ 
+@@ -1044,4 +1081,82 @@ mod tests {
+         crate::sources::delete_source(SourceType::Skill, &skill.path).unwrap();
+         assert!(!skill_dir.exists());
+     }
++
++    #[test]
++    fn frontmatter_fields_are_kept_in_properties() {
++        let content = "---
++name: demo
++description: Demo
++user-invocable: false
++allowed-tools: Read, Grep
++paths: \"ui/src/**\"
++model: haiku
++metadata:
++  argument-hint: \"[file]\"
++---
++Body";
++        let source = parse_skill_content(
++            content,
++            Path::new("/tmp/demo/SKILL.md"),
++            false,
++            true,
++        )
++        .unwrap();
++
++        assert_eq!(
++            source.properties.get("user-invocable"),
++            Some(&Value::Bool(false))
++        );
++        assert_eq!(
++            source.properties.get("allowed-tools").and_then(Value::as_str),
++            Some("Read, Grep")
++        );
++        assert_eq!(
++            source.properties.get("paths").and_then(Value::as_str),
++            Some("ui/src/**")
++        );
++        assert_eq!(
++            source.properties.get("model").and_then(Value::as_str),
++            Some("haiku")
++        );
++        assert_eq!(
++            source.properties.get("argument-hint").and_then(Value::as_str),
++            Some("[file]")
++        );
++    }
++
++    #[test]
++    fn writes_known_fields_at_top_level() {
++        let mut metadata = HashMap::new();
++        metadata.insert("user-invocable".to_string(), Value::Bool(false));
++        metadata.insert("custom".to_string(), Value::String("x".to_string()));
++
++        let md = build_skill_md_with_hooks("demo", "Demo", "Body", &metadata, None);
++
++        assert!(md.contains("user-invocable: false"));
++        assert!(md.contains("metadata:
++  custom: x"));
++    }
++
++    #[test]
++    fn parses_skill_with_top_level_hooks() {
++        let content = "---
++name: guarded
++description: Guarded helper
++hooks:
++  PreToolUse:
++    - matcher: Bash
++      hooks:
++        - type: command
++          command: \"true\"
++---
++BODY";
++        let source = parse_skill_content(
++            content,
++            Path::new("/tmp/guarded/SKILL.md"),
++            false,
++            true,
++        );
++        assert!(source.is_some(), "skill with top-level hooks must parse");
++    }
+ }
+diff --git a/crates/goose/src/slash_commands/skill_slash_command.rs b/crates/goose/src/slash_commands/skill_slash_command.rs
+index 061a754..c051bb8 100644
+--- a/crates/goose/src/slash_commands/skill_slash_command.rs
++++ b/crates/goose/src/slash_commands/skill_slash_command.rs
+@@ -26,9 +26,22 @@ pub fn runnable_skills(working_dir: Option<&Path>) -> Vec<(String, SourceEntry)>
+         .collect()
+ }
+ 
++fn user_invocable(source: &SourceEntry) -> bool {
++    match source.properties.get("user-invocable") {
++        Some(serde_json::Value::Bool(flag)) => *flag,
++        Some(serde_json::Value::Number(number)) => number.as_i64() != Some(0),
++        Some(serde_json::Value::String(text)) => !matches!(
++            text.trim().to_ascii_lowercase().as_str(),
++            "false" | "0" | "no" | "off"
++        ),
++        _ => true,
++    }
++}
++
+ pub(super) fn commands_from_sources(sources: Vec<SourceEntry>) -> Vec<SlashCommandEntry> {
+     sources
+         .into_iter()
++        .filter(|source| user_invocable(source))
+         .filter_map(|source| {
+             let name = normalize_command_name(&source.name);
+             if name.is_empty() {
+@@ -114,6 +127,22 @@ mod tests {
+         assert_eq!(command.input_hint.as_deref(), Some("[task]"));
+     }
+ 
++    #[test]
++    fn commands_from_sources_hides_user_invocable_false() {
++        let mut hidden = source_entry(SourceType::Skill, "hidden", "Hidden");
++        hidden.properties.insert(
++            "user-invocable".to_string(),
++            serde_json::Value::Bool(false),
++        );
++        let visible = source_entry(SourceType::Skill, "visible", "Visible");
++
++        let names: Vec<_> = commands_from_sources(vec![hidden, visible])
++            .into_iter()
++            .map(|command| command.name)
++            .collect();
++        assert_eq!(names, vec!["visible"]);
++    }
++
+     fn source_entry(source_type: SourceType, name: &str, description: &str) -> SourceEntry {
+         SourceEntry {
+             source_type,
+diff --git a/crates/goose/src/sources.rs b/crates/goose/src/sources.rs
+index 484bb27..2a9a799 100644
+--- a/crates/goose/src/sources.rs
++++ b/crates/goose/src/sources.rs
+@@ -160,7 +160,11 @@ fn read_existing_skill_properties(skill_dir: &Path) -> HashMap<String, serde_jso
+         Err(_) => return HashMap::new(),
+     };
+     match parse_frontmatter::<crate::skills::SkillFrontmatter>(&raw) {
+-        Ok(Some((meta, _))) => meta.metadata,
++        Ok(Some((meta, _))) => {
++            let mut properties = meta.metadata;
++            properties.extend(meta.extra);
++            properties
++        }
+         _ => HashMap::new(),
+     }
+ }
+diff --git a/crates/oi-kit-agent/src/skills/operation.rs b/crates/oi-kit-agent/src/skills/operation.rs
+index c7751ed..d178683 100644
+--- a/crates/oi-kit-agent/src/skills/operation.rs
++++ b/crates/oi-kit-agent/src/skills/operation.rs
+@@ -6,7 +6,9 @@ use std::sync::Arc;
+ use anyhow::{anyhow, Result};
+ use async_trait::async_trait;
+ use goose_acp_types::custom_requests::{SourceEntry, SourceType};
+-use oi_kit_provider_types::conversation::message::{Message, ToolRequest};
++use oi_kit_provider_types::conversation::message::{
++    Message, MessageContentBlock, ToolRequest,
++};
+ use oi_kit_provider_types::conversation::Conversation;
+ use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
+ use rmcp::handler::server::common::schema_for_type;
+@@ -24,6 +26,141 @@ use crate::tool_call_state::pending_tool_requests;
+ 
+ pub const LOAD_SKILL_TOOL_NAME: &str = "load_skill";
+ 
++fn property_bool(skill: &SourceEntry, key: &str) -> Option<bool> {
++    match skill.properties.get(key)? {
++        serde_json::Value::Bool(flag) => Some(*flag),
++        serde_json::Value::Number(number) => match number.as_i64() {
++            Some(0) => Some(false),
++            Some(1) => Some(true),
++            _ => None,
++        },
++        serde_json::Value::String(text) => match text.trim().to_ascii_lowercase().as_str() {
++            "true" | "1" | "yes" | "on" => Some(true),
++            "false" | "0" | "no" | "off" => Some(false),
++            _ => None,
++        },
++        _ => None,
++    }
++}
++
++fn model_invocable(skill: &SourceEntry) -> bool {
++    !property_bool(skill, "disable-model-invocation").unwrap_or(false)
++}
++
++fn user_invocable(skill: &SourceEntry) -> bool {
++    property_bool(skill, "user-invocable").unwrap_or(true)
++}
++
++fn split_list(value: &str) -> Vec<String> {
++    let mut parts = Vec::new();
++    let mut current = String::new();
++    let mut depth = 0usize;
++    for ch in value.chars() {
++        match ch {
++            '(' => {
++                depth += 1;
++                current.push(ch);
++            }
++            ')' => {
++                depth = depth.saturating_sub(1);
++                current.push(ch);
++            }
++            ',' | ' ' | '\t' | '\n' if depth == 0 => {
++                if !current.trim().is_empty() {
++                    parts.push(current.trim().to_string());
++                }
++                current.clear();
++            }
++            _ => current.push(ch),
++        }
++    }
++    if !current.trim().is_empty() {
++        parts.push(current.trim().to_string());
++    }
++    parts
++}
++
++fn property_list(skill: &SourceEntry, key: &str) -> Vec<String> {
++    match skill.properties.get(key) {
++        Some(serde_json::Value::String(text)) => split_list(text),
++        Some(serde_json::Value::Array(items)) => items
++            .iter()
++            .filter_map(|item| item.as_str())
++            .flat_map(split_list)
++            .collect(),
++        _ => Vec::new(),
++    }
++}
++
++fn glob_matches(pattern: &str, path: &str) -> bool {
++    let pattern = pattern.replace('\\', "/");
++    let path = path.replace('\\', "/");
++    if pattern.is_empty() {
++        return true;
++    }
++    if pattern == path {
++        return true;
++    }
++    if let Some(prefix) = pattern.strip_suffix("/**") {
++        return path == prefix || path.starts_with(&format!("{prefix}/"));
++    }
++    if let Some(suffix) = pattern.strip_prefix("**/") {
++        if let Some(ext) = suffix.strip_prefix("*.") {
++            return path.ends_with(&format!(".{ext}"));
++        }
++        return path == suffix || path.ends_with(&format!("/{suffix}"));
++    }
++    if let Some(ext) = pattern.strip_prefix("*.") {
++        return path.ends_with(&format!(".{ext}"));
++    }
++    if let Some((dir, file)) = pattern.rsplit_once('/') {
++        if let Some(ext) = file.strip_prefix("*.") {
++            return path.starts_with(&format!("{dir}/")) && path.ends_with(&format!(".{ext}"));
++        }
++    }
++    path.ends_with(&format!("/{pattern}"))
++}
++
++fn conversation_paths(conversation: &Conversation) -> Vec<String> {
++    let mut paths = Vec::new();
++    for message in conversation.messages() {
++        for block in &message.content {
++            let MessageContentBlock::ToolRequest(request) = block else {
++                continue;
++            };
++            let Ok(call) = &request.tool_call else {
++                continue;
++            };
++            let Some(arguments) = &call.arguments else {
++                continue;
++            };
++            for key in ["path", "file", "source"] {
++                if let Some(value) = arguments.get(key).and_then(|value| value.as_str()) {
++                    let value = value.strip_prefix("file://").unwrap_or(value);
++                    if !value.is_empty() {
++                        paths.push(value.to_string());
++                    }
++                }
++            }
++        }
++    }
++    paths
++}
++
++fn paths_allow(skill: &SourceEntry, conversation: &Conversation) -> bool {
++    let patterns = property_list(skill, "paths");
++    if patterns.is_empty() {
++        return true;
++    }
++    let paths = conversation_paths(conversation);
++    if paths.is_empty() {
++        return false;
++    }
++    paths
++        .iter()
++        .any(|path| patterns.iter().any(|pattern| glob_matches(pattern, path)))
++}
++
+ #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
+ #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+ pub trait SkillSource<S>: MaybeSend + MaybeSync {
+@@ -285,6 +422,9 @@ where
+             },
+         )];
+         for skill in skills {
++            if !user_invocable(&skill) {
++                continue;
++            }
+             let name = skill.name.to_lowercase();
+             let description = skill.description.clone();
+             let input_hint = skill
+@@ -311,9 +451,14 @@ where
+     async fn prompt_parts(
+         &self,
+         session: &S,
+-        _conversation: &Conversation,
++        conversation: &Conversation,
+     ) -> Result<Vec<(String, String)>> {
+-        let skills = self.sorted_skills(session).await?;
++        let skills: Vec<_> = self
++            .sorted_skills(session)
++            .await?
++            .into_iter()
++            .filter(|skill| model_invocable(skill) && paths_allow(skill, conversation))
++            .collect();
+         if skills.is_empty() {
+             return Ok(Vec::new());
+         }
+@@ -357,3 +502,60 @@ where
+         applied([E::from(ConversationEffect::from(emit.message(response)))])
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use goose_acp_types::custom_requests::SourceType;
++
++    fn skill(properties: serde_json::Value) -> SourceEntry {
++        SourceEntry {
++            source_type: SourceType::Skill,
++            name: "demo".to_string(),
++            description: "demo".to_string(),
++            content: "body".to_string(),
++            path: "/tmp/demo/SKILL.md".to_string(),
++            global: false,
++            writable: true,
++            supporting_files: Vec::new(),
++            properties: serde_json::from_value(properties).unwrap(),
++        }
++    }
++
++    #[test]
++    fn honors_user_and_model_invocation_flags() {
++        let default = skill(serde_json::json!({}));
++        assert!(user_invocable(&default));
++        assert!(model_invocable(&default));
++
++        let hidden_from_menu = skill(serde_json::json!({ "user-invocable": false }));
++        assert!(!user_invocable(&hidden_from_menu));
++        assert!(model_invocable(&hidden_from_menu));
++
++        let manual_only = skill(serde_json::json!({ "disable-model-invocation": "true" }));
++        assert!(user_invocable(&manual_only));
++        assert!(!model_invocable(&manual_only));
++    }
++
++    #[test]
++    fn splits_path_and_tool_lists() {
++        assert_eq!(
++            split_list("ui/src/**, apps/desktop/**"),
++            vec!["ui/src/**", "apps/desktop/**"]
++        );
++        assert_eq!(
++            split_list("Read Bash(git status:*)"),
++            vec!["Read", "Bash(git status:*)"]
++        );
++    }
++
++    #[test]
++    fn matches_common_glob_patterns() {
++        assert!(glob_matches("ui/src/**", "ui/src/App.tsx"));
++        assert!(glob_matches("ui/src/**", "ui/src/state/store.ts"));
++        assert!(!glob_matches("ui/src/**", "apps/desktop/src/main.rs"));
++        assert!(glob_matches("**/*.md", "docs/readme.md"));
++        assert!(glob_matches("*.md", "README.md"));
++        assert!(glob_matches("src/*.ts", "src/main.ts"));
++    }
++}
