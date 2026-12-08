@@ -10,6 +10,8 @@ eval/
 *研究*.md
 .superpowers/
 .worktrees/
+.claude/worktrees/
+.playwright-mcp/
 .tmp_*
 .video_agent/
 
