@@ -77,14 +77,19 @@ bootstrap 都通过工作区 `AGENTS.md` 注入；探针已确认模型能复述
 
 ## 产品化
 
-- bootstrap v3 通过应用 goose 配置目录的全局 `AGENTS.md` 注入；评测器的
-  `--bootstrap-global` 已验证该路径：DeepSeek 3/3 触发、0/2 误触发。
-- 内置技能通过 goose 补丁 `0054-builtin-skill-pack.patch` 加入
-  `crates/goose/src/skills/builtins/`：brainstorm / debug / plan。
+- bootstrap v4 通过应用 goose 配置目录的全局 `AGENTS.md` 注入；评测器的
+  `--bootstrap-global` 已验证该路径。
+- 内置技能通过 goose 补丁 0054/0056 加入 `crates/goose/src/skills/builtins/`：
+  brainstorm / debug / plan / tdd / verify。
 - 应用侧在 `prepare_goose_home` 写入 `AGENTS.md`；设置
   `ZODER_DISABLE_SKILL_BOOTSTRAP=1` 可关闭引导。
-- 端到端验证：不安装工作区技能包，仅用内置技能 + 全局 bootstrap，
-  DeepSeek 仍然 3/3 触发、0/2 误触发（2026-12-08，sidecar 1.62.0）。
+- v4 在 v3 的窄例外之上增加 tdd / verify 映射，并要求“无论改动大小，
+  声称完成前都要先加载 verify 并实际运行验证”。
+- 端到端验证（DeepSeek，1 次，仅内置技能 + 全局 v4）：
+  - debug 1/1、plan 1/1、tdd 1/1、verify 1/1
+  - 对照 small-change / explain 0/2
+  - new-feature 0/1：模型加载了用户全局的 `prototype-craft`（foreign），
+    没有加载 brainstorm；这是全局技能竞争，不是 tdd/verify 的问题。
 
 ## 结论
 
@@ -94,6 +99,7 @@ bootstrap 都通过工作区 `AGENTS.md` 注入；探针已确认模型能复述
 4. **扩展后小改动对照仍为 0 误触发**：颜色、文案、间距、错字、解释都没有被 bootstrap 带偏。
 5. **v3 还降低了 DeepSeek 的耗时**：多数用例从 60 秒降到 14–39 秒。
 6. 真实环境里还有 18 个全局/插件技能同时出现在列表里，会稀释注意力；评测器已把它们单独记为 `foreignSkills`，不污染误触发率。
+7. TDD / verify 两个内置技能和 v4 bootstrap 已落地；五个内置技能端到端可用。
 
 ## 环境说明
 

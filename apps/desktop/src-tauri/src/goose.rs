@@ -56,15 +56,18 @@ pub const SKILL_BOOTSTRAP: &str = r#"# 技能使用规则
 <EXTREMELY_IMPORTANT>
 你有可用的技能（skills）。在开始任何实现、修改文件或执行命令之前，必须先检查是否有适用的技能；只要有 1% 的可能适用，就必须先调用 load_skill 加载它，再行动。
 
-唯一例外：当且仅当用户明确要求改颜色、文案、间距或单个样式值，或做单行修复，并且已经说清要改成什么时，可以直接做，不加载技能。不要把这个例外扩大；新功能、重构、调试，以及任何需要判断的任务，仍然按上面的规则先加载技能。
+唯一例外：当且仅当用户明确要求改颜色、文案、间距或单个样式值，或做单行修复，并且已经说清要改成什么时，可以直接做，不加载 brainstorm / plan / tdd。不要把这个例外扩大；新功能、重构、调试，以及任何需要判断的任务，仍然按上面的规则先加载技能。
 
 - 新建功能、页面、组件或做设计讨论 → 先加载 brainstorm。
 - 测试失败、构建失败或行为异常 → 先加载 debug。
 - 重构、多文件改动或需要实现计划 → 先加载 plan。
+- 实现功能、修复 bug 或修改行为 → 先加载 tdd。
+- 准备声称完成、修好了或测试通过 → 先加载 verify。
 - 不要在未加载技能的情况下直接写文件。
+- 无论改动大小，声称完成前都要先加载 verify 并实际运行验证。
 - 技能列表在你的系统指令中；按名称加载即可。
 
-ZODER_BOOTSTRAP: v3
+ZODER_BOOTSTRAP: v4
 </EXTREMELY_IMPORTANT>
 "#;
 
@@ -790,13 +793,14 @@ mod tests {
             .join("AGENTS.md");
 
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("ZODER_BOOTSTRAP: v3"));
+        assert!(text.contains("ZODER_BOOTSTRAP: v4"));
         assert!(text.contains("load_skill"));
         assert!(text.contains("当且仅当"));
+        assert!(text.contains("verify"));
 
         prepare_goose_home(&root).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert_eq!(text.matches("ZODER_BOOTSTRAP: v3").count(), 1);
+        assert_eq!(text.matches("ZODER_BOOTSTRAP: v4").count(), 1);
 
         fs::remove_dir_all(root).ok();
     }

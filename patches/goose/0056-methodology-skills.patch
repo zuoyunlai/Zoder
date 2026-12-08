@@ -1,0 +1,38 @@
+diff --git a/crates/goose/src/skills/builtins/tdd.md b/crates/goose/src/skills/builtins/tdd.md
+new file mode 100644
+index 0000000..5e3a361
+--- /dev/null
++++ b/crates/goose/src/skills/builtins/tdd.md
+@@ -0,0 +1,14 @@
++---
++name: tdd
++description: 当用户要求实现功能、修复 bug 或修改行为，并且需要可验证的正确性时使用。
++---
++
++先写一个能失败的测试，再做最小实现。
++
++1. 写测试：只覆盖这次要改的行为，使用真实输入和明确的期望值。
++2. 运行测试，确认它因为功能缺失而失败。
++3. 写最小实现，让测试通过。
++4. 重新运行测试，确认通过。
++5. 需要时重构，并保持测试通过。
++
++没有先看到测试失败，就不要声称实现完成。小的、已明确且无需验证的改动不适用本流程。
+diff --git a/crates/goose/src/skills/builtins/verify.md b/crates/goose/src/skills/builtins/verify.md
+new file mode 100644
+index 0000000..efcbbe8
+--- /dev/null
++++ b/crates/goose/src/skills/builtins/verify.md
+@@ -0,0 +1,12 @@
++---
++name: verify
++description: 当准备声称完成、修复成功或测试通过时使用，需要先拿到实际运行结果。
++---
++
++在说“完成”“修好了”或“测试通过”之前，必须实际运行验证。
++
++1. 运行受影响的测试、构建或复现命令。
++2. 引用真实输出：通过的用例数、失败信息或命令结果。
++3. 如果无法运行，明确说明没有验证以及原因。
++
++不要用代码阅读、推测或“应该没问题”替代实际输出。无论改动大小，声称完成前都要先验证。

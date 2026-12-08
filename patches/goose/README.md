@@ -59,6 +59,7 @@
 | 0048 | 工具输出补全脱敏：内置 token 模式 + 用户级 `redaction.yaml` 自定义规则（文本与 resource），等长掩码 |
 | 0052 | 工作区信任门：会话创建时快照信任；按会话过滤 hints/技能/hooks/插件/MCP/agents/recipes/checks |
 | 0054 | 内置技能包：brainstorm / debug / plan |
+| 0056 | 方法论技能：tdd / verify |
 
 ## 使用
 

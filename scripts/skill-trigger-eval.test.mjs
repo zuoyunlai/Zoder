@@ -456,6 +456,20 @@ test("writes a v3 bootstrap with a narrow, explicit exception", () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("writes a v4 bootstrap with tdd and verify rules", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zoder-bootstrap-v4-"));
+
+  writeBootstrap(dir, "v4");
+
+  const text = readFileSync(join(dir, "AGENTS.md"), "utf8");
+  assert.match(text, /ZODER_BOOTSTRAP: v4/);
+  assert.match(text, /先加载 tdd/);
+  assert.match(text, /先加载 verify/);
+  assert.match(text, /无论改动大小/);
+
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("rejects an unknown bootstrap version", () => {
   const dir = mkdtempSync(join(tmpdir(), "zoder-bootstrap-bad-"));
 
