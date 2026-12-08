@@ -40,6 +40,21 @@ describe("right panel mode extensions", () => {
     dispose();
   });
 
+  it("lets a registered mode carry its own renderer", () => {
+    const render = () => null;
+    const dispose = registerRightPanelMode({
+      id: "custom.notes",
+      point: "rightPanel.mode",
+      value: { id: "notes", label: "笔记", render },
+    });
+
+    expect(
+      resolveRightPanelModes(() => true).find((mode) => mode.id === "notes")
+        ?.render,
+    ).toBe(render);
+    dispose();
+  });
+
   it("filters disabled modes", () => {
     extensionRegistry.setDisabled(["core.preview"]);
 

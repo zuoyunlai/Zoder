@@ -4,6 +4,7 @@ import { DiffView } from "../components/DiffView";
 import { SubagentTasks } from "../components/SubagentTasks";
 import { isFeatureEnabled } from "../features";
 import { logError } from "../log";
+import "./disabled";
 import { ExtensionBoundary } from "./ExtensionBoundary";
 import { extensionRegistry, type Extension } from "./registry";
 
@@ -13,6 +14,21 @@ export const TOOL_RESULT_AFTER_OUTPUT = "tool.result.after-output";
 export interface ToolResultExtension {
   canRender: (props: ToolCallCardProps) => boolean;
   render: ComponentType<ToolCallCardProps>;
+}
+
+export function toolNameMatches(
+  props: ToolCallCardProps,
+  names: readonly string[],
+): boolean {
+  if (!props.toolName) return false;
+  const accepted = new Set(names);
+  return (
+    accepted.has(props.toolName) ||
+    Boolean(
+      props.extensionName &&
+        accepted.has(`${props.extensionName}__${props.toolName}`),
+    )
+  );
 }
 
 export function registerToolResultExtension(

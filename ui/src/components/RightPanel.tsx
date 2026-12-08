@@ -22,6 +22,7 @@ import {
   resolveRightPanelModes,
   type RightPanelModeId,
 } from "../extensionPoints/rightPanelModes";
+import { ExtensionBoundary } from "../extensionPoints/ExtensionBoundary";
 
 export interface RightPanelProps {  workspace: string;
   listDir: (relative: string) => Promise<DirEntry[]>;
@@ -260,6 +261,9 @@ export function RightPanel({
         ? previewEnabled
         : false,
   );
+  const ActiveModeContent = searchModes.find(
+    (mode) => mode.id === searchMode,
+  )?.render;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
@@ -409,7 +413,17 @@ export function RightPanel({
         </div>
       ) : null}
 
-      {searchMode === "preview" && previewEnabled ? (
+      {ActiveModeContent ? (
+        <ExtensionBoundary extensionId={`rightPanel.mode:${searchMode}`}>
+          <ActiveModeContent
+            workspace={workspace}
+            selectedFile={selectedFile}
+            fileContent={fileContent}
+            onOpenFile={onOpenFile}
+            onClosePanel={onClosePanel}
+          />
+        </ExtensionBoundary>
+      ) : searchMode === "preview" && previewEnabled ? (
         previewUrl ? (
           <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
             <div className="flex items-center justify-between gap-2">

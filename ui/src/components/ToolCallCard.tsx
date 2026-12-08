@@ -43,6 +43,8 @@ export interface ToolCallCardProps {
   diffs?: DiffFile[];
   rawInput?: Record<string, unknown>;
   outcome?: ToolOutcome;
+  toolName?: string;
+  extensionName?: string;
   subagent?: SubagentProgress;
   onSwitchToApprove?: () => void;
   onAlwaysAllow?: () => void;
@@ -60,6 +62,8 @@ function ToolCallCardComponent({
   diffs,
   rawInput,
   outcome,
+  toolName,
+  extensionName,
   subagent,
   onSwitchToApprove,
   onAlwaysAllow,
@@ -89,6 +93,8 @@ function ToolCallCardComponent({
     diffs,
     rawInput,
     outcome,
+    toolName,
+    extensionName,
     subagent,
     onSwitchToApprove,
     onAlwaysAllow,

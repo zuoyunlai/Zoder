@@ -1,14 +1,32 @@
+import type { ComponentType } from "react";
 import type { FeatureId } from "../features";
+import "./disabled";
 import { extensionRegistry, type Extension } from "./registry";
 
 export const RIGHT_PANEL_MODE_POINT = "rightPanel.mode";
 
-export type RightPanelModeId = "files" | "content" | "symbols" | "preview";
+export const CORE_RIGHT_PANEL_MODES = {
+  files: "files",
+  content: "content",
+  symbols: "symbols",
+  preview: "preview",
+} as const;
+
+export type RightPanelModeId = string;
+
+export interface RightPanelModeContext {
+  workspace: string;
+  selectedFile: string | null;
+  fileContent: string | null;
+  onOpenFile: (path: string) => void;
+  onClosePanel: () => void;
+}
 
 export interface RightPanelMode {
   id: RightPanelModeId;
   label: string;
   feature?: FeatureId;
+  render?: ComponentType<RightPanelModeContext>;
 }
 
 export function registerRightPanelMode(

@@ -14,6 +14,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 import { RightPanel } from "./RightPanel";
 import { setFeatureEnabled } from "../features";
 import { capabilitiesFor } from "../platform/policy";
+import { registerRightPanelMode } from "../extensionPoints/rightPanelModes";
 
 const entries = [
   { name: "src", path: "src", isDir: true },
@@ -56,6 +57,25 @@ describe("RightPanel", () => {
     expect(
       screen.getByText("还没有打开预览。在工具输出中点击「预览」开始。"),
     ).toBeInTheDocument();
+  });
+
+  it("renders a registered custom mode", () => {
+    const dispose = registerRightPanelMode({
+      id: "custom.notes",
+      point: "rightPanel.mode",
+      priority: 100,
+      value: {
+        id: "notes",
+        label: "笔记",
+        render: () => <div>自定义面板</div>,
+      },
+    });
+
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "笔记" }));
+
+    expect(screen.getByText("自定义面板")).toBeInTheDocument();
+    dispose();
   });
 
 
