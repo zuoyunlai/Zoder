@@ -146,6 +146,9 @@ try {
     & $Cargo test -p goose --lib -- project_skill_sources_reject_symlinked_base
     if ($LASTEXITCODE -ne 0) { throw "project skill containment tests failed" }
 
+    & $Cargo test -p goose --lib -- skill_layers_marks_shadowed_entries
+    if ($LASTEXITCODE -ne 0) { throw "skill layer tests failed" }
+
     if ($Full) {
         & $Cargo test -p goose --lib -- --skip gcpauth --skip command_auth --skip claude_code
         if ($LASTEXITCODE -ne 0) { throw "full goose tests failed" }

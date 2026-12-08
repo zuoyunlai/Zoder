@@ -9,7 +9,7 @@
 ## 完整性
 
 - [x] CHK001 四类来源层（工作区、插件、全局、内置）与优先级顺序在 FR-001/FR-002 中定义？[Completeness]
-- [x] CHK002 非目标明确不做完整 shadow 列表、团队包合并与权限行为变更？[Completeness]
+- [x] CHK002 非目标明确不做团队包合并与权限行为变更，并说明被覆盖条目只展示名称/层？[Completeness]
 - [x] CHK003 未知路径回退规则写入 NFR-002，不依赖隐含假设？[Completeness]
 
 ## 清晰性
@@ -20,7 +20,7 @@
 ## 一致性
 
 - [x] CHK006 FR-003 与 sidecar 去重行为一致：前端不自行合并同名技能？[Consistency]
-- [x] CHK007 AC-001~AC-005 覆盖全部 FR/NFR，没有孤儿需求？[Consistency]
+- [x] CHK007 AC-001~AC-006 覆盖全部 FR/NFR，没有孤儿需求？[Consistency]
 
 ## 可测性
 
@@ -30,7 +30,7 @@
 ## 边界与风险
 
 - [x] CHK010 回滚路径明确（移除徽标与说明，无数据迁移）？[Coverage]
-- [x] CHK011 已知缺口写明不展示被覆盖条目，需要未来 sidecar 查询？[Coverage]
+- [x] CHK011 已知缺口写明被覆盖条目只显示名称/层，团队包合并仍未定义？[Coverage]
 
 ## 备注
 

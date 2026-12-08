@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Check, ClipboardCopy, Pause, Play, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { Check, ClipboardCopy, Pause, Play, Plus, RefreshCw, Send, Trash2, X } from "lucide-react";
 import { useT } from "../../i18n";
+import { useAppStore } from "../../state/store";
 import {
   advanceRun,
   cancelRun,
@@ -42,6 +43,9 @@ function errorMessage(error: unknown): string {
 
 export function WorkflowSettings() {
   const t = useT();
+  const send = useAppStore((state) => state.send);
+  const status = useAppStore((state) => state.status);
+  const currentId = useAppStore((state) => state.currentId);
   const [workflows, setWorkflows] = useState<WorkflowDefinition[]>(() =>
     loadWorkflows(),
   );
@@ -54,6 +58,9 @@ export function WorkflowSettings() {
   const [run, setRun] = useState<WorkflowRun | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [autoPhase, setAutoPhase] = useState<"waiting" | "streaming" | null>(
+    null,
+  );
 
   const workflow = workflows.find((item) => item.id === selectedId) ?? null;
 
@@ -112,6 +119,63 @@ export function WorkflowSettings() {
       setError(errorMessage(advanceError));
     }
   }
+
+  function runInChat() {
+    if (!workflow || !run) return;
+    if (!currentStep(workflow, run)) return;
+    if (!currentId) {
+      setError(t("请先打开一个会话"));
+      return;
+    }
+    if (status === "streaming") {
+      setError(t("当前会话仍在运行"));
+      return;
+    }
+    setError(null);
+    setMessage(t("已发送到当前会话"));
+    setAutoPhase("waiting");
+    void send(stepText(workflow, run)).catch((sendError) => {
+      setAutoPhase(null);
+      setError(errorMessage(sendError));
+    });
+  }
+
+  useEffect(() => {
+    if (autoPhase !== "waiting") return;
+    const timer = setTimeout(() => {
+      setAutoPhase(null);
+      setError(t("发送步骤超时，工作流已暂停"));
+      if (run) apply(pauseRun(run));
+    }, 10000);
+    return () => clearTimeout(timer);
+  }, [autoPhase, run]);
+
+  useEffect(() => {
+    if (!autoPhase) return;
+    if (autoPhase === "waiting") {
+      if (status === "streaming") {
+        setAutoPhase("streaming");
+      } else if (status === "error") {
+        setAutoPhase(null);
+        setError(t("自动执行失败，工作流已暂停"));
+        if (run) apply(pauseRun(run));
+      }
+      return;
+    }
+    if (status === "streaming") return;
+    setAutoPhase(null);
+    if (!workflow || !run) return;
+    if (status === "error") {
+      setError(t("自动执行失败，工作流已暂停"));
+      apply(pauseRun(run));
+      return;
+    }
+    try {
+      apply(advanceRun(workflow, run));
+    } catch (advanceError) {
+      setError(errorMessage(advanceError));
+    }
+  }, [autoPhase, status, workflow, run]);
 
   async function copyStep() {
     if (!workflow || !run) return;
@@ -280,13 +344,23 @@ export function WorkflowSettings() {
                             </button>
                           </>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => advance()}
-                            className="rounded-md border border-border px-2 py-1 text-xs"
-                          >
-                            {t("完成此步")}
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={runInChat}
+                              className="flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-xs text-primary-foreground"
+                            >
+                              <Send className="h-3.5 w-3.5" />
+                              {t("在聊天中执行")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => advance()}
+                              className="rounded-md border border-border px-2 py-1 text-xs"
+                            >
+                              {t("完成此步")}
+                            </button>
+                          </>
                         )}
                         {run.status === "running" ? (
                           <button

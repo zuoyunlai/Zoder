@@ -11,6 +11,11 @@ import {
   type ExtensionEntry,
   type GooseExtension,
 } from "../../extensions";
+import {
+  installSourceFor,
+  recordInstallSource,
+  removeInstallSource,
+} from "../../installSources";
 
 interface PairDraft {
   name: string;
@@ -99,6 +104,12 @@ export function ExtensionSettings() {
       if (fromAvailable) {
         if (enabled) {
           await addExtension(entry.extension, true);
+          recordInstallSource(
+            "extensions",
+            extensionName(entry.extension),
+            entry.extension,
+            "available",
+          );
         }
       } else if (entry.configKey) {
         await setExtensionEnabled(entry.configKey, enabled);
@@ -118,6 +129,7 @@ export function ExtensionSettings() {
     setError(null);
     try {
       await removeExtension(entry.configKey);
+      removeInstallSource("extensions", name);
       setMessage(t("已移除扩展“{name}”", { name }));
       await refresh();
     } catch (removeError) {
@@ -216,6 +228,7 @@ export function ExtensionSettings() {
         return;
       }
       await addExtension(extension, true);
+      recordInstallSource("extensions", name, extension, "custom");
       setDraft(null);
       setMessage(t("已添加扩展“{name}”", { name }));
       await refresh();
@@ -451,6 +464,7 @@ export function ExtensionSettings() {
   ) {
     const name = extensionName(entry.extension);
     const key = entryKey(entry, index);
+    const source = installSourceFor("extensions", name);
     return (
       <li
         key={key}
@@ -473,6 +487,11 @@ export function ExtensionSettings() {
               <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                 {t(extensionKindLabel(entry.extension.type))}
               </span>
+              {source ? (
+                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  {t(source.source === "custom" ? "自定义" : "可用")}
+                </span>
+              ) : null}
             </span>
             {localizedExtensionDescription(entry.extension, language) ? (
               <span className="mt-0.5 block text-xs text-muted-foreground">

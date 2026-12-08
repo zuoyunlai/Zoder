@@ -54,6 +54,17 @@
 | `install-import-safety/` | 已实现 | 技能/配方导入冲突、哈希与来源、路径 containment、缓存与内置示例 |
 | `skill-layers/` | 已实现 | 技能来源层（项目/插件/全局/内置）与加载优先级 |
 | `resumable-workflows/` | 已实现 | 本地可暂停、恢复与审批的分步工作流 |
+| `provider-reliability/` | 已实现 | 内置后端 fork、UTF-8/结构化 diff 与 provider 预设 |
+| `m0-rustcode-skeleton/` | 已实现 | 历史 RustCode M0 骨架（已被 Tauri+ACP 取代） |
+| `m0-tauri-acp-skeleton/` | 已实现 | Tauri + ACP 流式聊天、会话恢复与主题导入 |
+| `m1-coding-experience/` | 已实现 | 工作区树、文件预览、结构化 diff 与命令审批 |
+| `command-policy/` | 已实现 | 命令级 allow/prompt/forbidden 规则 |
+| `provider-ui/` | 已实现 | 多 provider 切换、Key 存储与能力提示 |
+| `session-branching/` | 已实现 | 从任意消息 fork 并切换会话分支 |
+| `workspace-trust/` | 已实现 | 不可信工作区门禁与信任管理 |
+| `task-review-package/` | 已实现 | 任务简报、审查包与子代理账本摘要 |
+| `skill-trigger-eval/` | 已实现 | 技能触发评测与隔离运行 |
+| `companion-dock/` | 已实现 | 伴随预览 Dock 与空状态 |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
 

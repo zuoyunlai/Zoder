@@ -10,6 +10,7 @@ import {
 const { storeState, lockMocks, invokeMock, runProbeMock } = vi.hoisted(() => ({
   storeState: {
     listSkills: vi.fn(),
+    listSkillLayers: vi.fn(),
     createSkill: vi.fn(),
     updateSkill: vi.fn(),
     deleteSkill: vi.fn(),
@@ -86,6 +87,7 @@ describe("SkillSettings", () => {
   beforeEach(() => {
     for (const fn of [
       storeState.listSkills,
+      storeState.listSkillLayers,
       storeState.createSkill,
       storeState.updateSkill,
       storeState.deleteSkill,
@@ -104,6 +106,7 @@ describe("SkillSettings", () => {
     configurePlatformCapabilities({ desktop: true });
     localStorage.clear();
     storeState.listSkills.mockResolvedValue([reviewSkill, projectSkill]);
+    storeState.listSkillLayers.mockResolvedValue([reviewSkill, projectSkill]);
     storeState.createSkill.mockResolvedValue(undefined);
     storeState.updateSkill.mockResolvedValue(undefined);
     storeState.deleteSkill.mockResolvedValue(undefined);
@@ -153,6 +156,23 @@ describe("SkillSettings", () => {
 
     expect(await screen.findByText("内置技能")).toBeInTheDocument();
     expect(screen.getByText("内置")).toBeInTheDocument();
+  });
+
+  it("shows shadowed skills from the layered query", async () => {
+    storeState.listSkillLayers.mockResolvedValue([
+      {
+        ...projectSkill,
+        path: "C:\\Users\\me\\.agents\\skills\\项目约定",
+        global: true,
+        properties: { shadowed: true },
+      },
+    ]);
+    render(<SkillSettings />);
+
+    expect(
+      await screen.findByText("被覆盖的技能（1）"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("被覆盖")).toBeInTheDocument();
   });
 
   it("shows and updates the project skill lock", async () => {

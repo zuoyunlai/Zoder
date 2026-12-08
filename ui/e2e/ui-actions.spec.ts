@@ -37,6 +37,24 @@ test("lists tools and changes a permission", async ({ page }) => {
   await expect(shell).toHaveValue("never_allow");
 });
 
+test("saves a workflow from settings", async ({ page }) => {
+  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.keyboard.press("Control+k");
+  const palette = page.getByRole("dialog", { name: "命令面板" });
+  await palette.getByLabel("搜索命令").fill("工作流");
+  await palette.getByRole("option").first().click();
+
+  await page.getByLabel("工作流内容").fill(`id: e2e-flow
+title: E2E 工作流
+steps:
+  - id: one
+    type: prompt
+    text: 执行 E2E
+`);
+  await page.getByRole("button", { name: "保存工作流" }).click();
+  await expect(page.getByLabel("选择工作流")).toHaveValue("e2e-flow");
+});
+
 test("shows the context report after a turn", async ({ page }) => {
   await page.getByRole("button", { name: "新建会话", exact: true }).click();
   const composer = page.getByPlaceholder("发送消息，/ 调用指令");

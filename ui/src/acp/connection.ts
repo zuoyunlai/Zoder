@@ -202,6 +202,7 @@ export interface AcpConnection {
   ) => Promise<unknown>;
   removeExtension?: (configKey: string) => Promise<unknown>;
   listSkills?: (projectDir: string) => Promise<SkillEntry[]>;
+  listSkillLayers?: (projectDir: string) => Promise<SkillEntry[]>;
   createSkill?: (input: SkillInput, projectDir: string) => Promise<SkillEntry>;
   updateSkill?: (
     entry: SkillEntry,
@@ -587,6 +588,18 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         type: "skill",
         projectDir,
         includeProjectSources: false,
+      });
+      return response.sources;
+    },
+    listSkillLayers: async (projectDir) => {
+      const response = await conn.request<
+        { sources: SkillEntry[] },
+        Record<string, unknown>
+      >("_goose/unstable/sources/list", {
+        type: "skill",
+        projectDir,
+        includeProjectSources: false,
+        includeShadowed: true,
       });
       return response.sources;
     },

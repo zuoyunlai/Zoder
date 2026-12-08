@@ -1,0 +1,137 @@
+--- a/crates/goose-acp-types/src/custom_requests.rs
++++ b/crates/goose-acp-types/src/custom_requests.rs
+@@ -1580,6 +1580,10 @@
+     /// project-scoped sources (e.g. skills stored under `{workingDir}/.agents/skills/`).
+     #[serde(default)]
+     pub include_project_sources: bool,
++    /// When true, return every skill layer (including shadowed skills) with a
++    /// `shadowed` property instead of only the winning entry.
++    #[serde(default)]
++    pub include_shadowed: bool,
+ }
+ 
+ #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
+--- a/crates/goose/src/skills/mod.rs
++++ b/crates/goose/src/skills/mod.rs
+@@ -585,6 +585,45 @@
+     sources
+ }
+ 
++pub(crate) fn skill_layers_with_config(
++    working_dir: Option<&Path>,
++    config: &Config,
++    snapshot: &TrustSnapshot,
++) -> Vec<SourceEntry> {
++    let mut seen = HashSet::new();
++    let mut layers = Vec::new();
++    for dir in all_skill_dirs_with_snapshot(working_dir, config, snapshot) {
++        let root = SkillRoot {
++            path: dir.path,
++            global: dir.is_global,
++            writable: dir.writable,
++            preserve_path: dir.preserve_path,
++        };
++        for mut source in oi_kit_agent::skills::discover_skills(std::iter::once(root)) {
++            let shadowed = !seen.insert(source.name.clone());
++            source
++                .properties
++                .insert("shadowed".into(), serde_json::Value::Bool(shadowed));
++            layers.push(source);
++        }
++    }
++    for content in builtin::get_all() {
++        if let Some(mut source) = parse_skill_content(content, &PathBuf::new(), true, true) {
++            let shadowed = !seen.insert(source.name.clone());
++            source
++                .properties
++                .insert("shadowed".into(), serde_json::Value::Bool(shadowed));
++            let path = format!("builtin://skills/{}", source.name);
++            layers.push(SourceEntry {
++                source_type: SourceType::BuiltinSkill,
++                path,
++                ..source
++            });
++        }
++    }
++    layers
++}
++
+ pub fn list_installed_skills(working_dir: Option<&Path>) -> Vec<SourceEntry> {
+     list_installed_skills_with_snapshot(working_dir, &unrestricted_snapshot())
+ }
+@@ -607,6 +646,7 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use tempfile::TempDir;
+ 
+     fn write_test_skill(dir: &Path, name: &str, body: &str) {
+         std::fs::create_dir_all(dir).unwrap();
+@@ -661,6 +701,41 @@
+     }
+ 
+     #[test]
++    fn skill_layers_marks_shadowed_entries() {
++        let project = TempDir::new().unwrap();
++        write_test_skill(
++            &project.path().join(".agents").join("skills").join("demo"),
++            "demo",
++            "project body",
++        );
++        write_test_skill(
++            &project.path().join(".goose").join("skills").join("demo"),
++            "demo",
++            "shadowed body",
++        );
++
++        let layers = skill_layers_with_config(
++            Some(project.path()),
++            Config::global(),
++            &unrestricted_snapshot(),
++        );
++        let demo: Vec<_> = layers
++            .iter()
++            .filter(|source| source.name == "demo")
++            .collect();
++
++        assert_eq!(demo.len(), 2);
++        assert_eq!(
++            demo[0].properties.get("shadowed"),
++            Some(&serde_json::Value::Bool(false))
++        );
++        assert_eq!(
++            demo[1].properties.get("shadowed"),
++            Some(&serde_json::Value::Bool(true))
++        );
++    }
++
++    #[test]
+     fn resolve_docs_root_placeholder_substitutes_builtin_goose_doc_guide_root() {
+         let skill = builtin_goose_doc_guide_skill();
+ 
+--- a/crates/goose/src/acp/server/sources.rs
++++ b/crates/goose/src/acp/server/sources.rs
+@@ -22,6 +22,23 @@
+         &self,
+         req: ListSourcesRequest,
+     ) -> Result<ListSourcesResponse, agent_client_protocol::Error> {
++        if req.include_shadowed && req.source_type == Some(SourceType::Skill) {
++            let working_dir = req
++                .project_dir
++                .as_deref()
++                .map(str::trim)
++                .filter(|path| !path.is_empty())
++                .map(std::path::Path::new);
++            let snapshot = working_dir
++                .map(crate::workspace_trust::TrustSnapshot::for_dir)
++                .unwrap_or_else(crate::workspace_trust::TrustSnapshot::unrestricted);
++            let sources = crate::skills::skill_layers_with_config(
++                working_dir,
++                crate::config::Config::global(),
++                &snapshot,
++            );
++            return Ok(ListSourcesResponse { sources });
++        }
+         let sources = crate::sources::list_sources_with_roots(
+             req.source_type,
+             req.project_dir.as_deref(),

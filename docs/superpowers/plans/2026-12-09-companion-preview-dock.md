@@ -154,7 +154,5 @@ git push origin feat/preview-ui
 
 ## 需求追溯
 
-本计划为历史实施计划，暂无直接对应的结构化规格；`docs/specs/spec-panel/PRODUCT.md` 只覆盖结构化规格视图，本计划不涉及该视图。若补规格，至少需要覆盖以下用户可见行为：
-
-- 右侧 dock 新增「可视化」模式，全尺寸渲染现有 companion 面板（Task 1）。
-- companion 面板的空状态说明如何触发一个 screen（Task 1）。
+- 关联规格：`docs/specs/companion-dock/PRODUCT.md`
+- 需求与验收：见该规格的 FR / NFR / AC 列表；计划中的未覆盖项已写入规格的非目标或假设。

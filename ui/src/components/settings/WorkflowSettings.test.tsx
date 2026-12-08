@@ -2,6 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { WorkflowSettings } from "./WorkflowSettings";
 
+const { storeState } = vi.hoisted(() => ({
+  storeState: {
+    send: vi.fn(),
+    status: "idle",
+    currentId: "session-1" as string | null,
+  },
+}));
+
+vi.mock("../../state/store", () => ({
+  useAppStore: (selector: (state: typeof storeState) => unknown) =>
+    selector(storeState),
+}));
+
 const yaml = `id: review
 title: 代码审查
 inputs:
@@ -29,6 +42,10 @@ function open() {
 describe("WorkflowSettings", () => {
   beforeEach(() => {
     localStorage.clear();
+    storeState.send.mockReset();
+    storeState.send.mockResolvedValue(undefined);
+    storeState.status = "idle";
+    storeState.currentId = "session-1";
   });
 
   afterEach(cleanup);
@@ -96,6 +113,20 @@ describe("WorkflowSettings", () => {
     cleanup();
     render(<WorkflowSettings />);
     expect(await screen.findByText(/已暂停/)).toBeInTheDocument();
+  });
+
+  it("sends the current step to the active chat", async () => {
+    open();
+    await screen.findByLabelText("选择工作流");
+    fireEvent.change(screen.getByLabelText("工作流输入 path"), {
+      target: { value: "src" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "开始运行" }));
+    fireEvent.click(screen.getByRole("button", { name: "在聊天中执行" }));
+
+    await vi.waitFor(() =>
+      expect(storeState.send).toHaveBeenCalledWith("审查 src"),
+    );
   });
 
   it("reports parse errors", async () => {

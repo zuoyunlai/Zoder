@@ -26,6 +26,7 @@ mod platform;
 mod preview_proxy;
 mod provider_models;
 mod query;
+mod recipe_sources;
 mod redaction;
 mod redaction_settings;
 mod review_package;
@@ -286,6 +287,8 @@ fn main() {
             drafts::draft_delete,
             hooks_info::list_hooks,
             skill_collection::fetch_skill_collection,
+            recipe_sources::read_recipe_sources,
+            recipe_sources::write_recipe_sources,
             skill_probe::start_skill_probe,
             skill_probe::stop_skill_probe,
             claude_agents::list_claude_agents,

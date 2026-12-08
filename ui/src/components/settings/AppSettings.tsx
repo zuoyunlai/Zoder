@@ -5,6 +5,11 @@ import { Download, Eye, LayoutGrid, Plus, RefreshCw, Search, Trash2, Upload, X }
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
 import type { GooseApp } from "../../apps";
+import {
+  installSourceFor,
+  recordInstallSource,
+  removeInstallSource,
+} from "../../installSources";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -66,6 +71,7 @@ export function AppSettings() {
         return;
       }
       const name = await importApp(importHtml);
+      recordInstallSource("apps", name, { html: importHtml }, "import");
       setImportHtml(null);
       setMessage(t("已导入应用“{name}”", { name }));
       await refresh();
@@ -117,6 +123,7 @@ export function AppSettings() {
     setError(null);
     try {
       await deleteApp(app.name);
+      removeInstallSource("apps", app.name);
       setMessage(t("已删除应用“{name}”", { name: app.name }));
       await refresh();
     } catch (deleteError) {
@@ -260,6 +267,11 @@ export function AppSettings() {
                   {app.deletable ? (
                     <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                       {t("可删除")}
+                    </span>
+                  ) : null}
+                  {installSourceFor("apps", app.name) ? (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      {t("导入")}
                     </span>
                   ) : null}
                 </span>

@@ -165,6 +165,7 @@ export interface AppState {
   addExtension(extension: GooseExtension, enabled: boolean): Promise<void>;
   removeExtension(configKey: string): Promise<void>;
   listSkills(): Promise<SkillEntry[]>;
+  listSkillLayers(): Promise<SkillEntry[]>;
   createSkill(input: SkillInput): Promise<void>;
   updateSkill(
     entry: SkillEntry,
@@ -1766,6 +1767,17 @@ function createState(
         throw new Error("当前后端不支持技能");
       }
       return conn.listSkills(get().workspace);
+    },
+
+    async listSkillLayers() {
+      const conn = await ensureConnection();
+      if (conn.listSkillLayers) {
+        return conn.listSkillLayers(get().workspace);
+      }
+      if (conn.listSkills) {
+        return conn.listSkills(get().workspace);
+      }
+      throw new Error("当前后端不支持技能");
     },
 
     async createSkill(input) {

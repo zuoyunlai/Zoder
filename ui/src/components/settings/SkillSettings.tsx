@@ -143,6 +143,7 @@ function saveCollectionCache(url: string, text: string): void {
 export function SkillSettings() {
   const t = useT();
   const listSkills = useAppStore((state) => state.listSkills);
+  const listSkillLayers = useAppStore((state) => state.listSkillLayers);
   const createSkill = useAppStore((state) => state.createSkill);
   const updateSkill = useAppStore((state) => state.updateSkill);
   const deleteSkill = useAppStore((state) => state.deleteSkill);
@@ -160,6 +161,7 @@ export function SkillSettings() {
   }, [items]);
 
   const [skills, setSkills] = useState<SkillEntry[]>([]);
+  const [layers, setLayers] = useState<SkillEntry[]>([]);
   const [lockStatus, setLockStatus] = useState<SkillLockStatus[]>([]);
   const [lockExists, setLockExists] = useState(false);
   const [lockBusy, setLockBusy] = useState(false);
@@ -280,6 +282,11 @@ export function SkillSettings() {
     try {
       const entries = await listSkills();
       setSkills(entries);
+      try {
+        setLayers(await listSkillLayers());
+      } catch {
+        setLayers(entries);
+      }
       setError(null);
       await refreshLock(entries);
     } catch (loadError) {
@@ -879,6 +886,9 @@ export function SkillSettings() {
   ).filter(
     (skill) => !unusedOnly || totalFor(usageTotals, skill.name) === 0,
   );
+  const shadowedSkills = layers.filter(
+    (entry) => entry.properties?.shadowed === true,
+  );
 
   return (
     <div className="space-y-4">
@@ -1126,6 +1136,29 @@ export function SkillSettings() {
         </ul>
       )}
 
+      {shadowedSkills.length ? (
+        <section className="space-y-2">
+          <h4 className="text-xs font-medium text-muted-foreground">
+            {t("被覆盖的技能（{count}）", { count: shadowedSkills.length })}
+          </h4>
+          <ul className="space-y-1">
+            {shadowedSkills.map((skill) => (
+              <li
+                key={skill.path}
+                className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-1.5 text-xs"
+              >
+                <span className="truncate">{skill.name}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+                  <span>{t(skillLayerKey(skillLayer(skill)))}</span>
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">
+                    {t("被覆盖")}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       <p className="text-[11px] text-muted-foreground">
         {t(
           "user-invocable、disable-model-invocation、paths、allowed-tools、model、effort、context: fork、agent 已由后端执行。",
