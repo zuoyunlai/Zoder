@@ -184,15 +184,20 @@ export function SkillSettings() {
   );
   const [probeError, setProbeError] = useState<string | null>(null);
   const activeProbe = useRef<string | null>(null);
+  const draftKey = draft
+    ? (draft.entry?.path ?? draft.entry?.name ?? "new")
+    : null;
 
   useEffect(() => {
-    if (draft) return;
     const probeId = activeProbe.current;
-    if (!probeId) return;
-    activeProbe.current = null;
+    if (probeId) {
+      activeProbe.current = null;
+      void invoke("stop_skill_probe", { probeId });
+    }
     setProbeState("idle");
-    void invoke("stop_skill_probe", { probeId });
-  }, [draft]);
+    setProbeVerdict(null);
+    setProbeError(null);
+  }, [draftKey]);
 
   async function startProbe() {
     if (!draft) return;

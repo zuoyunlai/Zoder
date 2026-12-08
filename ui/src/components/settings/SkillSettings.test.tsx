@@ -568,4 +568,39 @@ describe("SkillSettings", () => {
       }),
     );
   });
+
+  it("clears the previous verdict when switching drafts", async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "start_skill_probe") {
+        return Promise.resolve({
+          probeId: "p1",
+          acpUrl: "ws://127.0.0.1:1/acp#ticket-auth",
+          ticket: "t",
+          cwd: "G:\\probe",
+          timeoutSecs: 60,
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+    runProbeMock.mockResolvedValue({
+      verdict: "before-code",
+      loadedSkills: ["代码审查"],
+    });
+
+    render(<SkillSettings />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑 代码审查" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "开始测试" }));
+    expect(await screen.findByText(/写代码前加载/)).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "取消" }).at(-1)!,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑 代码审查" }),
+    );
+
+    expect(screen.queryByText(/写代码前加载/)).not.toBeInTheDocument();
+  });
 });
