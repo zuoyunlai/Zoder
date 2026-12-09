@@ -469,3 +469,10 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **OAuth 日志 tail**：改为读字节并按实际读取量推进 `offset`，用 lossy 解码，单次最多 1 MB。原来按字符串读，分块恰好截断多字节字符时读取失败会永远重读同一段。
 - **顺带审查**：`notify`（先脱敏再截断）、`query`（百分号解码边界）未发现问题。
 - **验证**：claude_agents 5 项、sidecar_events 3 项、Rust 全量 336 项、fmt/clippy 干净；UI 未改动。
+
+## 44. 工作区信任路径归一化（2026-12-09）
+
+- **回退路径保留 `..`**：`normalize_key` 在 `canonicalize` 失败时退回 `std::path::absolute`，会保留 `..`。形如 `C:\repo\..\other` 的路径在组件前缀比较中会命中可信的 `C:\repo`，可能借用不该有的信任。
+- **修复**：回退分支增加词法折叠（去掉 `.`、按需消费 `..`），不再依赖文件系统；新增“回退键折叠父目录后仍能正确匹配”的测试。
+- **其余审查**：最长前缀匹配、大小写归一、verbatim 前缀与尾分隔符、损坏注册表备份后重写、进程内写锁均未发现问题；`matching_root` 已有 `allow(dead_code)` 说明。
+- **验证**：workspace_trust 10 项、Rust 全量 337 项（4 ignored）、fmt/clippy 干净；UI 未改动。

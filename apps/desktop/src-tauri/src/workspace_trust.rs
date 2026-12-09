@@ -56,14 +56,35 @@ fn strip_verbatim_prefix(path: &Path) -> PathBuf {
 /// lexical absolute path when the target cannot be canonicalized (offline UNC,
 /// deleted directory, subst drive).
 pub fn normalize_key(path: &Path) -> String {
-    let absolute = path
-        .canonicalize()
-        .unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
+    let absolute = path.canonicalize().unwrap_or_else(|_| {
+        std::path::absolute(path)
+            .map(|absolute| lexical_normalize(&absolute))
+            .unwrap_or_else(|_| lexical_normalize(path))
+    });
     let trimmed: PathBuf = strip_verbatim_prefix(&absolute).components().collect();
     let text = trimmed.to_string_lossy().into_owned();
     #[cfg(windows)]
     let text = text.to_lowercase();
     text
+}
+
+/// Resolves `.` and `..` without touching the filesystem, so a path that
+/// only lexically starts with a trusted root cannot borrow its trust.
+fn lexical_normalize(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut parts: Vec<Component> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(parts.last(), Some(Component::Normal(_))) {
+                    parts.pop();
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.iter().collect()
 }
 
 enum RegistryRead {
@@ -405,6 +426,18 @@ mod tests {
         assert_eq!(
             normalize_key(Path::new(r"\\?\C:\Repo\")),
             normalize_key(Path::new(r"C:\repo"))
+        );
+    }
+
+    #[test]
+    fn fallback_keys_resolve_parent_components() {
+        let dir = tempdir();
+        let missing = dir.join("trusted").join("..").join("outside");
+        set(&dir, missing.to_str().unwrap(), true).unwrap();
+
+        assert_eq!(
+            status(&dir, dir.join("outside").to_str().unwrap()).unwrap(),
+            Some(TrustValue::Trusted)
         );
     }
 }
