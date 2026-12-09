@@ -475,6 +475,7 @@ function createState(
   const runningSessions = new Set<string>();
   const failedSessions = new Set<string>();
   const pendingCheckpoints = new Set<string>();
+  const pendingCheckpointPromises = new Map<string, Promise<string | null>>();
   const racedCheckpoints = new Set<string>();
   const lastActivityBySession = new Map<string, number>();
   const PROMPT_INACTIVITY_MS = 10 * 60 * 1000;
@@ -1512,6 +1513,16 @@ function createState(
 
       checkpoint = checkpointTurn(startWorkspace, sessionId);
       pendingCheckpoints.add(sessionId);
+      const checkpointSessionId = sessionId;
+      const checkpointPromise = checkpoint;
+      pendingCheckpointPromises.set(checkpointSessionId, checkpointPromise);
+      void checkpointPromise.then(() => {
+        if (
+          pendingCheckpointPromises.get(checkpointSessionId) === checkpointPromise
+        ) {
+          pendingCheckpoints.delete(checkpointSessionId);
+        }
+      });
       racedCheckpoints.delete(sessionId);
 
       const localUserId = uniqueId("user");
@@ -1628,6 +1639,7 @@ function createState(
       if (sessionId && checkpoint) {
         const checkpointId = await checkpoint;
         pendingCheckpoints.delete(sessionId);
+        pendingCheckpointPromises.delete(sessionId);
         const raced = racedCheckpoints.delete(sessionId);
         if (checkpointId) {
           if (raced) {
@@ -1637,6 +1649,7 @@ function createState(
         }
       } else if (sessionId) {
         pendingCheckpoints.delete(sessionId);
+        pendingCheckpointPromises.delete(sessionId);
         racedCheckpoints.delete(sessionId);
       }
     }

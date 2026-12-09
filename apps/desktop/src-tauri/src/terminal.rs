@@ -749,11 +749,15 @@ pub fn terminal_stop(state: State<'_, TerminalState>, id: String) -> Result<(), 
     Ok(())
 }
 
+fn drain_all_terminals(guard: &mut HashMap<String, Terminal>) -> Vec<Terminal> {
+    guard.drain().map(|(_, terminal)| terminal).collect()
+}
+
 #[tauri::command(async)]
 pub fn terminal_stop_all(state: State<'_, TerminalState>) -> Result<(), String> {
-    let removed: Vec<Terminal> = {
+    let removed = {
         let mut guard = lock_state(&state)?;
-        guard.drain().map(|(_, terminal)| terminal).collect()
+        drain_all_terminals(&mut guard)
     };
     drop(removed);
     Ok(())
@@ -1058,6 +1062,24 @@ mod tests {
         );
         drop(a);
         drop(b);
+    }
+
+    #[test]
+    fn stop_all_terminals_drains_every_instance() {
+        let mut terminals: HashMap<String, Terminal> = HashMap::new();
+        terminals.insert(
+            "a".to_string(),
+            spawn_test_id("a", "cmd.exe /Q", |_| {}, |_| {}).unwrap(),
+        );
+        terminals.insert(
+            "b".to_string(),
+            spawn_test_id("b", "cmd.exe /Q", |_| {}, |_| {}).unwrap(),
+        );
+
+        let removed = drain_all_terminals(&mut terminals);
+
+        assert!(terminals.is_empty());
+        drop(removed);
     }
 
     #[test]

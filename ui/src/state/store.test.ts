@@ -572,6 +572,43 @@ describe("app store sessions", () => {
     );
   });
 
+  it("does not mark a checkpoint raced after the snapshot has finished", async () => {
+    let resolveCheckpoint: (value: string | null) => void = () => {};
+    snapshotMocks.checkpointTurn.mockImplementation(
+      () =>
+        new Promise<string | null>((resolve) => {
+          resolveCheckpoint = resolve;
+        }),
+    );
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    const sending = store.getState().send("hello");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    resolveCheckpoint("cp3");
+    await tick();
+    const sessionId = store.getState().currentId as string;
+    connection.emitUpdate(sessionId, {
+      sessionUpdate: "tool_call",
+      toolCallId: "tool-1",
+      title: "edit",
+      kind: "edit",
+      status: "pending",
+    } as never);
+
+    connection.releasePendingPrompt();
+    await sending;
+
+    expect(snapshotMocks.markSnapshotRaced).not.toHaveBeenCalled();
+    expect(snapshotMocks.finishTurn).toHaveBeenCalledWith(
+      store.getState().workspace,
+      sessionId,
+      "cp3",
+    );
+  });
+
   it("archives the transcript when a compaction usage arrives", async () => {
     const connection = new FakeConnection();
     const store = makeStore(connection);
