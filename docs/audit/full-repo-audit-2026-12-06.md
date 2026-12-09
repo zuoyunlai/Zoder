@@ -456,3 +456,10 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **修复**：每次调用使用独立随机后缀，成功或失败后都清理临时文件；新增两线程各写 20 次的并发测试，断言最终内容完整且不残留 `.tmp`。
 - **顺带审查**：`app_store`（文件名白名单、JSON 校验、1–4 MB 上限）、`recipe_sources`（对象校验、1 MB 上限）、`skill_files`（SKILL.md 校验、canonical 包含、跳过符号链接、深度/数量/总大小上限）未发现实质问题。
 - **验证**：fsutil 2 项、Rust 全量 335 项（4 ignored）、fmt/clippy 干净；UI 未改动。
+
+## 43. 代理列表与 OAuth 日志尾部（2026-12-09）
+
+- **代理定义上限**：`.claude/agents` 下每个 `.md` 现在限制 256 KB、一次最多收集 500 个；此前仓库里放一个超大或大量 agent 文件会在列出时整体读入内存。
+- **OAuth 日志 tail**：改为读字节并按实际读取量推进 `offset`，用 lossy 解码，单次最多 1 MB。原来按字符串读，分块恰好截断多字节字符时读取失败会永远重读同一段。
+- **顺带审查**：`notify`（先脱敏再截断）、`query`（百分号解码边界）未发现问题。
+- **验证**：claude_agents 5 项、sidecar_events 3 项、Rust 全量 336 项、fmt/clippy 干净；UI 未改动。
