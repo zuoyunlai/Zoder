@@ -483,3 +483,8 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **删除文件/链接**：以 `DELETE | FILE_FLAG_OPEN_REPARSE_POINT` 打开对象句柄，`FileDispositionInfo` 标记删除后关闭，删除的是已打开的对象而不是重新解析的路径；符号链接与 junction 只删除链接本身。
 - **删除目录**：逐层钉住目录后再枚举，子项递归删除；reparse point 走链接删除，不进入目标。非 Windows 分支保持原有 `fs` 实现。
 - **验证**：新增跨目录文件/目录重命名与“删除含 junction 的目录不触碰目标”测试；workspace 38 项、Rust 全量 339 项（4 ignored）、fmt/clippy 干净；UI 未改动。
+
+## 46. 密钥 broker 连接上限（2026-12-09）
+
+- **无上限线程**：`SecretBroker` 每接受一个连接就起一个线程，本机任意进程都能堆积线程与 3 秒读超时连接。现在最多 16 个并发连接，超出直接回 503，线程结束归还计数。
+- **验证**：secret_broker 5 项、Rust 全量 339 项通过，fmt 干净。clippy 本轮被正在运行的 debug 版应用占用 `target/debug` 侧车文件而阻塞（tauri-build 无法替换被锁定的二进制），与本改动无关。
