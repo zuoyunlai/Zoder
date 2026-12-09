@@ -954,6 +954,8 @@ const EN: Record<string, string> = {
     "Implement a new feature: add an export button to the settings page and start writing.",
   "测试触发": "Test trigger",
   "测试提示词": "Test prompt",
+  "用与技能描述相符的任务测试；默认提示词只是示例。":
+    "Use a task that matches the skill description; the default prompt is only an example.",
   "开始测试": "Run test",
   "取消测试": "Cancel test",
   "测试运行中…": "Test running…",

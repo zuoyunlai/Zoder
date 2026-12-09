@@ -177,7 +177,12 @@ pub struct SkillProbeSession {
 }
 
 pub fn probe_env() -> Vec<(&'static str, &'static str)> {
-    vec![("GOOSE_DISABLE_GLOBAL_SKILLS", "1")]
+    vec![
+        ("GOOSE_DISABLE_GLOBAL_SKILLS", "1"),
+        // The probe workspace is an app-created temp directory; an empty trust
+        // file means "trust this workspace" so the draft skill is visible.
+        ("ZODER_WORKSPACE_TRUST_FILE", ""),
+    ]
 }
 
 #[tauri::command(async)]
@@ -405,6 +410,11 @@ mod tests {
     #[test]
     fn probe_env_disables_global_skills() {
         assert!(probe_env().contains(&("GOOSE_DISABLE_GLOBAL_SKILLS", "1")));
+    }
+
+    #[test]
+    fn probe_env_trusts_the_temporary_workspace() {
+        assert!(probe_env().contains(&("ZODER_WORKSPACE_TRUST_FILE", "")));
     }
 
     #[test]
