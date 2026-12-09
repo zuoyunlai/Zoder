@@ -449,3 +449,10 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **主线程阻塞**：`workspace_git_status`、`git_log`、`git_diff`、`git_branches`、`git_worktrees`、`git_checkout` 原为同步 Tauri 命令，在仓库很大时会把整个 UI 卡住。现在改为 `spawn_blocking` 上的 async 命令，前端调用参数不变。
 - **git 子进程**：`run_git` 追加 `GIT_TERMINAL_PROMPT=0`，避免异常情况下等待终端输入而挂住。
 - **验证**：workspace 34 项、Rust 全量 330 项（4 ignored）、fmt/clippy 干净；UI 未改动。
+
+## 41. 原子写临时文件唯一化（2026-12-09）
+
+- **竞态**：`fsutil::atomic_write` 的临时文件名原为 `{name}.{pid}.tmp`；同一进程的两个线程同时对同一路径原子写会落到同一个临时文件，内容互相覆盖或交错，重命名后可能留下损坏文件（配置、草稿、会话快照都走这条路）。
+- **修复**：每次调用使用独立随机后缀，成功或失败后都清理临时文件；新增两线程各写 20 次的并发测试，断言最终内容完整且不残留 `.tmp`。
+- **顺带审查**：`app_store`（文件名白名单、JSON 校验、1–4 MB 上限）、`recipe_sources`（对象校验、1 MB 上限）、`skill_files`（SKILL.md 校验、canonical 包含、跳过符号链接、深度/数量/总大小上限）未发现实质问题。
+- **验证**：fsutil 2 项、Rust 全量 335 项（4 ignored）、fmt/clippy 干净；UI 未改动。
