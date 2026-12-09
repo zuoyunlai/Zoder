@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { setLanguage } from "../../i18n";
 import { useAppStore } from "../../state/store";
 import { AutonomySettings } from "./AutonomySettings";
 
@@ -25,6 +26,13 @@ const tools = [
     permission: "ask_before",
     inputSchema: {},
   },
+  {
+    name: "github__create_issue",
+    description: "Open a GitHub issue",
+    parameters: [],
+    permission: "ask_before",
+    inputSchema: {},
+  },
 ];
 
 const listTools = vi.fn().mockResolvedValue(tools);
@@ -41,7 +49,10 @@ describe("AutonomySettings", () => {
     } as never);
   });
 
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    setLanguage("zh");
+  });
 
   it("lists tools and saves a single permission change", async () => {
     render(<AutonomySettings />);
@@ -86,6 +97,48 @@ describe("AutonomySettings", () => {
 
     expect(screen.queryByText("developer__tree")).not.toBeInTheDocument();
     expect(screen.getByText("developer__shell")).toBeInTheDocument();
+  });
+
+  it("shows Chinese descriptions for built-in tools and keeps the original as a tooltip", async () => {
+    render(<AutonomySettings />);
+    await screen.findByText("developer__shell");
+
+    const description = screen.getByText(
+      "在当前目录执行 shell 命令，返回 stdout 和 stderr；超长输出会写入临时文件。",
+    );
+    expect(description).toHaveAttribute("title", "Run a command");
+  });
+
+  it("shows the backend description for unknown tools", async () => {
+    render(<AutonomySettings />);
+    await screen.findByText("github__create_issue");
+
+    expect(screen.getByText("Open a GitHub issue")).toBeInTheDocument();
+  });
+
+  it("keeps the backend description when the language is English", async () => {
+    setLanguage("en");
+    render(<AutonomySettings />);
+    await screen.findByText("developer__shell");
+
+    expect(screen.getByText("Run a command")).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "在当前目录执行 shell 命令，返回 stdout 和 stderr；超长输出会写入临时文件。",
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it("matches the Chinese description in the search filter", async () => {
+    render(<AutonomySettings />);
+    await screen.findByText("developer__shell");
+
+    fireEvent.change(screen.getByLabelText("搜索工具…"), {
+      target: { value: "临时文件" },
+    });
+
+    expect(screen.getByText("developer__shell")).toBeInTheDocument();
+    expect(screen.queryByText("developer__tree")).not.toBeInTheDocument();
   });
 
   it("asks for a session when none is selected", () => {
