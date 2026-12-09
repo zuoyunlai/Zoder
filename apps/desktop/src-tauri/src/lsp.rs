@@ -467,11 +467,11 @@ fn build_command(binary: &Path, args: &[&str]) -> Command {
         .and_then(|value| value.to_str())
         .map(|value| value.to_ascii_lowercase());
     let mut command = if matches!(extension.as_deref(), Some("cmd" | "bat")) {
-        let mut command = Command::new("cmd");
+        let mut command = crate::platform::quiet_command("cmd");
         command.arg("/C").arg(binary);
         command
     } else {
-        Command::new(binary)
+        crate::platform::quiet_command(binary)
     };
     command.args(args);
     command

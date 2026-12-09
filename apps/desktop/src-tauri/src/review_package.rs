@@ -1,7 +1,6 @@
 use serde::Serialize;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 pub const MAX_DIFF_BYTES: usize = 256 * 1024;
 
@@ -32,7 +31,7 @@ fn is_hex_ref(value: &str) -> bool {
 }
 
 fn run_git(workspace: &Path, args: &[&str]) -> Result<std::process::Output, String> {
-    let output = Command::new("git")
+    let output = crate::platform::quiet_command("git")
         .arg("-C")
         .arg(workspace)
         .args(["-c", "core.quotepath=false", "-c", "core.autocrlf=false"])
@@ -164,7 +163,7 @@ mod tests {
     }
 
     fn git(root: &Path, args: &[&str]) {
-        let status = Command::new("git")
+        let status = crate::platform::quiet_command("git")
             .arg("-C")
             .arg(root)
             .args([
@@ -187,7 +186,7 @@ mod tests {
         git(&root, &["add", "."]);
         git(&root, &["commit", "-m", "first"]);
         let base = String::from_utf8(
-            Command::new("git")
+            crate::platform::quiet_command("git")
                 .arg("-C")
                 .arg(&root)
                 .args(["rev-parse", "HEAD"])
@@ -201,7 +200,7 @@ mod tests {
         fs::write(root.join("a.txt"), "two\n").unwrap();
         git(&root, &["commit", "-am", "second"]);
         let head = String::from_utf8(
-            Command::new("git")
+            crate::platform::quiet_command("git")
                 .arg("-C")
                 .arg(&root)
                 .args(["rev-parse", "HEAD"])

@@ -1867,7 +1867,7 @@ fn git_log(workspace: &str, limit: Option<u32>) -> Result<Vec<GitCommit>, String
 }
 
 fn run_git(workspace: &Path, args: &[&str]) -> io::Result<String> {
-    let output = std::process::Command::new("git")
+    let output = crate::platform::quiet_command("git")
         .arg("-C")
         .arg(workspace)
         .args(args)

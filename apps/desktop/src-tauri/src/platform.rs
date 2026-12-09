@@ -195,6 +195,16 @@ mod windows {
         Ok(guard)
     }
 
+    /// Spawns console programs without flashing a console window from the GUI
+    /// process (git, language servers, cmd shims).
+    pub fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+        use std::os::windows::process::CommandExt;
+
+        let mut command = std::process::Command::new(program);
+        command.creation_flags(0x0800_0000);
+        command
+    }
+
     /// Renames `source` into the pinned `target_parent` handle, so the target
     /// directory cannot be swapped between the workspace check and the rename.
     pub fn rename_relative(
@@ -515,6 +525,10 @@ mod fallback {
 
     pub fn open_dir_guard(_path: &Path, _root: &Path) -> io::Result<DirGuard> {
         Ok(DirGuard)
+    }
+
+    pub fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+        std::process::Command::new(program)
     }
 
     pub fn rename_relative(

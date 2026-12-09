@@ -5,7 +5,9 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+#[cfg(test)]
+use std::process::Command;
+use std::process::{Output, Stdio};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::State;
@@ -110,7 +112,7 @@ fn fnv_hex(value: &str) -> String {
 }
 
 fn git_available() -> bool {
-    Command::new("git")
+    crate::platform::quiet_command("git")
         .arg("--version")
         .output()
         .map(|output| output.status.success())
@@ -147,7 +149,7 @@ fn store_for(home: &Path, workspace: &str) -> Result<Store, String> {
 }
 
 fn run_git(git_dir: &Path, work_tree: &Path, args: &[&str]) -> io::Result<Output> {
-    Command::new("git")
+    crate::platform::quiet_command("git")
         .arg("--git-dir")
         .arg(git_dir)
         .arg("--work-tree")
@@ -204,7 +206,7 @@ fn ensure_store(store: &Store) -> Result<(), String> {
         if let Some(parent) = store.git_dir.parent() {
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        let output = Command::new("git")
+        let output = crate::platform::quiet_command("git")
             .args(["init", "--bare", "--quiet"])
             .arg(&store.git_dir)
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -923,7 +925,7 @@ fn hash_file(store: &Store, path: &Path) -> Result<Option<String>, String> {
 
 /// `git hash-object` follows links, so hash the link text directly.
 fn hash_symlink(store: &Store, target: &Path) -> Result<Option<String>, String> {
-    let mut child = Command::new("git")
+    let mut child = crate::platform::quiet_command("git")
         .arg("--git-dir")
         .arg(&store.git_dir)
         .arg("--work-tree")
