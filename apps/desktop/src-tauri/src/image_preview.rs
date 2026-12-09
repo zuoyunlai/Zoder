@@ -141,4 +141,52 @@ mod tests {
             format!("data:image/png;base64,{}", STANDARD.encode(b"not an image"))
         );
     }
+
+    #[test]
+    #[ignore = "manual benchmark: cargo test --release image_preview::tests::benchmark_20mb -- --ignored --nocapture"]
+    fn benchmark_20mb_image_pipeline() {
+        use std::time::Instant;
+
+        let (width, height) = (5472u32, 3648u32);
+        let mut source = RgbImage::new(width, height);
+        let mut seed: u32 = 0x1234_5678;
+        for y in 0..height {
+            for x in 0..width {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let value = (seed >> 24) as u8;
+                source.put_pixel(
+                    x,
+                    y,
+                    Rgb([
+                        value,
+                        value.wrapping_add((x % 251) as u8),
+                        value.wrapping_add((y % 241) as u8),
+                    ]),
+                );
+            }
+        }
+        let mut output = Cursor::new(Vec::new());
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut output, 90);
+        encoder.encode_image(&source).unwrap();
+        let bytes = output.into_inner();
+        println!("jpeg_bytes={}", bytes.len());
+        assert!(
+            bytes.len() >= 15_000_000,
+            "benchmark image is only {} bytes",
+            bytes.len()
+        );
+
+        let started = Instant::now();
+        let url = preview_data_url(&bytes, "image/jpeg", 1600);
+        let elapsed = started.elapsed();
+        println!("pipeline={elapsed:?} preview_bytes={}", url.len());
+        assert!(url.starts_with("data:image/jpeg;base64,"));
+
+        if !cfg!(debug_assertions) {
+            assert!(
+                elapsed < std::time::Duration::from_secs(1),
+                "20 MP preview took {elapsed:?}"
+            );
+        }
+    }
 }

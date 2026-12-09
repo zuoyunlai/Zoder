@@ -384,6 +384,52 @@ pub fn spawn_goose(
     command.spawn()
 }
 
+#[cfg(windows)]
+fn git_shell_dirs() -> Vec<PathBuf> {
+    let output = std::process::Command::new("git")
+        .arg("--exec-path")
+        .output()
+        .ok()
+        .filter(|output| output.status.success());
+    let Some(output) = output else {
+        return Vec::new();
+    };
+    let exec_path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if exec_path.is_empty() {
+        return Vec::new();
+    }
+    git_shell_dirs_from_exec_path(Path::new(&exec_path))
+}
+
+#[cfg(windows)]
+fn git_shell_dirs_from_exec_path(exec_path: &Path) -> Vec<PathBuf> {
+    let Some(root) = exec_path
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+    else {
+        return Vec::new();
+    };
+    ["usr/bin", "bin"]
+        .into_iter()
+        .map(|relative| root.join(relative))
+        .filter(|path| path.is_dir())
+        .collect()
+}
+
+#[cfg(windows)]
+fn hook_shell_path() -> Option<std::ffi::OsString> {
+    let dirs = git_shell_dirs();
+    if dirs.is_empty() {
+        return None;
+    }
+    let mut parts = dirs;
+    if let Some(existing) = std::env::var_os("PATH") {
+        parts.extend(std::env::split_paths(&existing));
+    }
+    std::env::join_paths(parts).ok()
+}
+
 pub(crate) fn configure_goose_command(
     mut command: Command,
     home: &Path,
@@ -416,6 +462,17 @@ pub(crate) fn configure_goose_command(
 
     #[cfg(windows)]
     command.env("GOOSE_SHELL", "powershell");
+
+    // Claude plugin hooks assume a bash shell. Without `sh` on PATH, goose
+    // falls back to PowerShell and breaks quoted commands such as
+    // `"tool.exe" arg`. Point the sidecar at Git's shell instead of WSL's
+    // bash, which cannot read `C:/...` paths.
+    #[cfg(windows)]
+    {
+        if let Some(path) = hook_shell_path() {
+            command.env("PATH", path);
+        }
+    }
 
     let mut secret_names = crate::provider_models::all_env_names();
     secret_names.push("GOOSE_SERVER__SECRET_KEY".to_string());
@@ -785,6 +842,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("zoder-goose-test-{}", generate_token()));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn derives_git_shell_dirs_from_exec_path() {
+        let root = temp_root();
+        fs::create_dir_all(root.join("ucrt64").join("libexec").join("git-core")).unwrap();
+        fs::create_dir_all(root.join("usr").join("bin")).unwrap();
+        let exec = root.join("ucrt64").join("libexec").join("git-core");
+
+        assert_eq!(
+            git_shell_dirs_from_exec_path(&exec),
+            vec![root.join("usr").join("bin")]
+        );
+        assert!(git_shell_dirs_from_exec_path(Path::new("git-core")).is_empty());
     }
 
     #[test]

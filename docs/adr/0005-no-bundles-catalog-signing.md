@@ -1,8 +1,8 @@
 # ADR 0005：安装信任暂不引入 bundle、公共 catalog 与签名验证
 
-- 状态：已接受
+- 状态：已取代（bundle/catalog 部分由 ADR 0006 取代；签名仍暂缓）
 - 日期：2026-12-09
-- 关联：`参考/spec-kit-borrowing-report.md`、`docs/specs/install-import-safety/PRODUCT.md`
+- 关联：`参考/spec-kit-borrowing-report.md`、`docs/specs/install-import-safety/PRODUCT.md`、`docs/specs/bundles-catalog/PRODUCT.md`
 
 ## 背景
 

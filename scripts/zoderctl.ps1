@@ -1,6 +1,8 @@
 ﻿# Drives the running Zoder desktop app over its loopback JSON-RPC endpoint.
 # Start it first in Settings -> Pairing -> Start local control.
 $ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 
 function Show-Usage {
   Write-Host @"
@@ -104,10 +106,18 @@ switch ($args[0]) {
   default { Show-Usage; exit 1 }
 }
 
-$discovery = Get-Content -Raw $discoveryPath | ConvertFrom-Json
-$token = (Get-Content -Raw $tokenPath).Trim()
+# Re-read on every call so a restarted app (new port or token) is picked up
+# without restarting the events stream.
+function Read-Connection {
+  $current = Get-Content -Raw $discoveryPath | ConvertFrom-Json
+  $currentToken = (Get-Content -Raw $tokenPath).Trim()
+  if (-not $current.port -or -not $currentToken) {
+    throw "本地控制信息不完整"
+  }
+  return @{ port = $current.port; token = $currentToken }
+}
 
-function Invoke-Rpc([string]$Method, [hashtable]$Params) {
+function Invoke-Rpc([string]$Method, [hashtable]$Params, [switch]$Transient) {
   $body = @{
     jsonrpc = "2.0"
     id = 1
@@ -115,13 +125,20 @@ function Invoke-Rpc([string]$Method, [hashtable]$Params) {
     params = $Params
   } | ConvertTo-Json -Depth 8 -Compress
   try {
+    $connection = Read-Connection
+  } catch {
+    if ($Transient) { throw }
+    Fail $_.Exception.Message
+  }
+  try {
     return Invoke-RestMethod `
       -Method Post `
-      -Uri ("http://127.0.0.1:" + $discovery.port + "/rpc") `
-      -Headers @{ Authorization = "Bearer $token" } `
+      -Uri ("http://127.0.0.1:" + $connection.port + "/rpc") `
+      -Headers @{ Authorization = "Bearer " + $connection.token } `
       -ContentType "application/json" `
       -Body $body
   } catch {
+    if ($Transient) { throw }
     $detail = $_.ErrorDetails.Message
     if ($detail) { Fail $detail }
     Fail $_.Exception.Message
@@ -134,7 +151,13 @@ if ($method -eq "events.poll") {
     $poll = @{}
     if ($session) { $poll.session = $session }
     if ($null -ne $last) { $poll.after = $last }
-    $response = Invoke-Rpc $method $poll
+    try {
+      $response = Invoke-Rpc $method $poll -Transient
+    } catch {
+      [Console]::Error.WriteLine("连接中断，正在重连（reconnecting）…")
+      Start-Sleep -Milliseconds 1000
+      continue
+    }
     if ($response.error) {
       Fail ("{0} (code {1})" -f $response.error.message, $response.error.code)
     }

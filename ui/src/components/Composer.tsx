@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { useT, useLanguage } from "../i18n";
+import { DictationButton } from "./DictationButton";
 import { symbolKindLabel } from "../symbols";
 import type { MarkdownSection } from "../markdownSections";
 import { useSpellCheckEnabled } from "../preferences";
@@ -103,6 +104,8 @@ export interface ComposerProps {
   mode?: ComposerMode;
   model?: ComposerModel;
   menuActions?: ComposerMenuAction[];
+  dictation?: { recording: boolean; busy: boolean; message: string | null };
+  onToggleDictation?: () => void;
   searchMentions?: (query: string) => Promise<MentionEntry[]>;
   attachMention?: (entry: MentionEntry) => Promise<PromptAttachment | null>;
   onChange: (text: string) => void;
@@ -132,6 +135,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   mode,
   model,
   menuActions = [],
+  dictation,
+  onToggleDictation,
   searchMentions,
   attachMention,
   onChange,
@@ -1131,6 +1136,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 </div>
               ) : null}
 
+              {dictation && onToggleDictation ? (
+                <DictationButton
+                  {...dictation}
+                  onToggle={onToggleDictation}
+                />
+              ) : null}
               {streaming ? (
                 <>
                   {onSteer && (value.trim() || attachments.length > 0) ? (

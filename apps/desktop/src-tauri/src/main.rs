@@ -290,6 +290,7 @@ fn main() {
             drafts::draft_delete,
             hooks_info::list_hooks,
             skill_collection::fetch_skill_collection,
+            skill_collection::fetch_remote_text,
             recipe_sources::read_recipe_sources,
             recipe_sources::write_recipe_sources,
             app_store::read_app_store,

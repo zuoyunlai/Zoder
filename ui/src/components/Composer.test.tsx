@@ -893,4 +893,29 @@ describe("Composer", () => {
     ).toHaveLength(20);
     expect(screen.getByRole("alert")).toHaveTextContent("附件最多 20 个");
   });
+
+  it("renders the dictation icon before the send button", () => {
+    const onToggle = vi.fn();
+    render(
+      <Composer
+        streaming={false}
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onCancel={() => {}}
+        dictation={{ recording: false, busy: false, message: null }}
+        onToggleDictation={onToggle}
+      />,
+    );
+
+    const dictation = screen.getByRole("button", { name: "语音输入" });
+    const send = screen.getByRole("button", { name: "发送" });
+    expect(
+      dictation.compareDocumentPosition(send) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    fireEvent.click(dictation);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+  });
 });
