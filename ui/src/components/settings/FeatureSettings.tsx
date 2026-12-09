@@ -27,7 +27,7 @@ function FeatureRow({
   const enabled = useFeature(feature.id);
 
   return (
-    <label className="flex items-start gap-3 rounded-md border border-border p-3 text-sm">
+    <label className="flex items-start gap-3 rounded-md border border-border bg-background/60 p-3 text-sm">
       <input
         type="checkbox"
         checked={enabled}

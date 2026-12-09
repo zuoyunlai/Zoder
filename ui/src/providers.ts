@@ -202,3 +202,15 @@ export function loadLastProvider(fallback = ""): string {
 export function saveLastProvider(providerId: string): void {
   providerStorage.save(providerId);
 }
+
+/** Only offer providers present in Model Settings, plus the current one. */
+export function visibleProviderOptions<T extends { value: string }>(
+  options: T[],
+  configured: Set<string> | null,
+  current?: string,
+): T[] {
+  if (configured === null) return options;
+  return options.filter(
+    (option) => configured.has(option.value) || option.value === current,
+  );
+}

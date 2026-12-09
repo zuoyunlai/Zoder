@@ -27,8 +27,12 @@
   --popover-foreground: #18181b;
   --popover-border: #e4e4e7;
 
-  --primary: #52525b;
+  --primary: #18181b;
   --primary-foreground: #ffffff;
+  /* Softer fill for large primary surfaces (new-chat button, user bubble). */
+  --primary-surface: color-mix(in oklab, var(--primary) 14%, var(--card));
+  --primary-surface-hover: color-mix(in oklab, var(--primary) 20%, var(--card));
+  --primary-surface-foreground: var(--foreground);
 
   --secondary: #f4f4f5;
   --secondary-foreground: #18181b;
@@ -78,8 +82,11 @@
   --popover-foreground: #f5f5f6;
   --popover-border: #2f3038;
 
-  --primary: #a1a1aa;
+  --primary: #f5f5f6;
   --primary-foreground: #18181b;
+  --primary-surface: color-mix(in oklab, var(--primary) 20%, var(--card));
+  --primary-surface-hover: color-mix(in oklab, var(--primary) 26%, var(--card));
+  --primary-surface-foreground: var(--foreground);
 
   --secondary: #1c1d23;
   --secondary-foreground: #f5f5f6;
@@ -355,6 +362,8 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-surface: var(--primary-surface);
+  --color-primary-surface-foreground: var(--primary-surface-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -398,6 +407,14 @@
     font-feature-settings: "cv02", "cv03", "cv04";
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+  }
+
+  /* Desktop shell: panes scroll internally, the window never scrolls sideways. */
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
   }
 
   code,
@@ -456,6 +473,37 @@
     width: 2px;
     border-radius: 999px;
     background-color: var(--primary);
+  }
+
+  /* Markdown rhythm: nested lists, task items, table edges. */
+  .markdown-body {
+    overflow-wrap: anywhere;
+  }
+
+  .markdown-body :is(ul, ol) :is(ul, ol) {
+    margin-top: 0.25rem;
+    margin-bottom: 0.25rem;
+  }
+
+  .markdown-body li:has(> input[type="checkbox"]) {
+    list-style: none;
+    margin-left: -1.25rem;
+  }
+
+  .markdown-body li > input[type="checkbox"] {
+    vertical-align: -1px;
+  }
+
+  .markdown-body li > p:first-child {
+    margin-top: 0;
+  }
+
+  .markdown-body li > p:last-child {
+    margin-bottom: 0;
+  }
+
+  .markdown-body tr:last-child td {
+    border-bottom: 0;
   }
 }
 

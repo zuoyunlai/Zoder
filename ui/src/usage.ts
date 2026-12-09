@@ -7,6 +7,7 @@ export interface WireUsage {
   cost?: number | null;
   costSource?: "provider_reported" | "estimated" | null;
   elapsedMs?: number | null;
+  timeToFirstTokenMs?: number | null;
   isCompaction?: boolean;
 }
 

@@ -645,6 +645,45 @@ describe("app store sessions", () => {
     expect(transcriptMocks.writeTranscriptArchive).toHaveBeenCalledTimes(1);
   });
 
+  it("attaches per-message usage to the matching assistant item", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    const sessionId = store.getState().currentId as string;
+
+    connection.emitUpdate(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      messageId: "m9",
+      _meta: { goose: { messageId: "m9" } },
+      content: { type: "text", text: "回答" },
+    } as never);
+
+    connection.emitCustom({
+      sessionId,
+      update: {
+        sessionUpdate: "message_usage",
+        messageId: "m9",
+        usage: {
+          inputTokens: 1000,
+          outputTokens: 200,
+          totalTokens: 1200,
+          elapsedMs: 1000,
+          timeToFirstTokenMs: 200,
+          cost: 0.001,
+          costSource: "estimated",
+        },
+      },
+    });
+    await tick();
+
+    const item = store.getState().items.at(-1);
+    expect(item).toMatchObject({ kind: "assistant", messageId: "m9" });
+    expect(item).toMatchObject({
+      usage: { outputTokens: 200, timeToFirstTokenMs: 200 },
+    });
+  });
+
   it("marks the timeline when a compaction happens", async () => {
     const connection = new FakeConnection();
     const store = makeStore(connection);

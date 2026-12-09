@@ -412,6 +412,7 @@ wss.on("connection", (socket, request) => {
                 cost: 0.0042,
                 costSource: "estimated",
                 elapsedMs: 4200,
+                timeToFirstTokenMs: 267,
                 isCompaction: false,
               },
             },

@@ -377,7 +377,7 @@ export function ModelSettings() {
           </p>
         </div>
 
-        <div className="space-y-3 rounded-md border border-border p-3">
+        <div className="space-y-3 rounded-md border border-border bg-background/60 p-3">
           <p className="text-sm font-medium">{t("自定义设置")}</p>
           <label className="block text-sm">
             <span>{t("API 地址")}</span>
@@ -447,7 +447,7 @@ export function ModelSettings() {
           </div>
         </div>
 
-        <label className="flex items-start gap-2 rounded-md border border-border p-3 text-sm">
+        <label className="flex items-start gap-2 rounded-md border border-border bg-background/60 p-3 text-sm">
           <input
             type="checkbox"
             checked={draft.preservesThinking}
@@ -614,7 +614,7 @@ export function ModelSettings() {
           {providers.map((provider) => (
             <div
               key={provider.file}
-              className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2.5"
+              className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background/60 px-3 py-2.5"
             >
               <span className="flex min-w-0 items-center gap-2">
                 <span

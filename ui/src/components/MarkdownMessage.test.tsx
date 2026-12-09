@@ -76,8 +76,19 @@ describe("MarkdownMessage", () => {
     const safe = screen.getByRole("link", { name: "docs" });
     expect(safe).toHaveAttribute("href", "https://example.com");
     expect(safe).toHaveAttribute("rel", "noreferrer noopener");
+    expect(safe.className).toContain("text-primary");
     expect(screen.queryByRole("link", { name: "bad" })).toBeNull();
     expect(screen.getByText("bad")).toBeInTheDocument();
+  });
+
+  it("renders task list checkboxes with the theme accent", () => {
+    render(<MarkdownMessage text={"- [x] 已完成\n- [ ] 未完成"} />);
+
+    const boxes = screen.getAllByRole("checkbox");
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0]).toBeChecked();
+    expect(boxes[1]).not.toBeChecked();
+    expect(boxes[0].className).toContain("accent-primary");
   });
 });
 

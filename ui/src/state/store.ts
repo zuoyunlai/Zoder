@@ -1196,6 +1196,7 @@ function createState(
               status?: { type?: string; message?: string };
               parentToolCallId?: string;
               event?: unknown;
+              messageId?: string;
               usage?: WireUsage;
             };
           };
@@ -1207,6 +1208,8 @@ function createState(
           ) {
             const sessionId = custom.sessionId;
             const usage = update.usage;
+            const messageId =
+              typeof update.messageId === "string" ? update.messageId : null;
             const previousCompactions =
               get().usageBySession[sessionId]?.session.compactions ?? 0;
             set((state) => ({
@@ -1217,6 +1220,15 @@ function createState(
                   usage,
                 ),
               },
+              items:
+                messageId && sessionId === state.currentId
+                  ? state.items.map((item) =>
+                      item.kind === "assistant" &&
+                      item.messageId === messageId
+                        ? { ...item, usage }
+                        : item,
+                    )
+                  : state.items,
             }));
             const compactions =
               get().usageBySession[sessionId]?.session.compactions ?? 0;

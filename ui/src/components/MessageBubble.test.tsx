@@ -11,8 +11,42 @@ import { MessageBubble } from "./MessageBubble";
 describe("MessageBubble", () => {
   afterEach(cleanup);
 
-  it("copies an assistant reply", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
+  it("shows per-message speed and cost with a details popover", () => {
+    render(
+      <MessageBubble
+        item={{
+          kind: "assistant",
+          id: "a1",
+          text: "回答",
+          messageId: "m1",
+          usage: {
+            inputTokens: 23000,
+            outputTokens: 1100,
+            totalTokens: 24000,
+            cacheReadTokens: 19000,
+            elapsedMs: 5500,
+            timeToFirstTokenMs: 267,
+            cost: 0.0012,
+            costSource: "estimated",
+          },
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByText("200 tok/s · ~$0.0012 · 24k tok"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "用量详情" }));
+
+    expect(screen.getByText("缓存读取")).toBeInTheDocument();
+    expect(screen.getByText("（占输入的 83%）")).toBeInTheDocument();
+    expect(screen.getByText("267ms")).toBeInTheDocument();
+    expect(screen.getByText("5.5s")).toBeInTheDocument();
+    expect(screen.getByText("（估算）")).toBeInTheDocument();
+  });
+
+  it("copies an assistant reply", async () => {    const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText },
       configurable: true,

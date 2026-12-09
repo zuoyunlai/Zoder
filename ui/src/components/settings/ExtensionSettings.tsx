@@ -353,7 +353,7 @@ export function ExtensionSettings() {
           />
         </label>
 
-        <div className="space-y-2 rounded-md border border-border p-3">
+        <div className="space-y-2 rounded-md border border-border bg-background/60 p-3">
           <p className="text-sm font-medium">
             {draft.transport === "stdio" ? t("环境变量") : t("请求头")}
           </p>
@@ -474,7 +474,7 @@ export function ExtensionSettings() {
     return (
       <li
         key={key}
-        className="flex items-start justify-between gap-3 rounded-lg border border-border px-3 py-2.5"
+        className="flex items-start justify-between gap-3 rounded-lg border border-border bg-background/60 px-3 py-2.5"
       >
         <label className="flex min-w-0 items-start gap-2">
           <input

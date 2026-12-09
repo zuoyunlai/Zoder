@@ -151,7 +151,7 @@ export function ClaudeAgentSettings() {
         {agents.map((agent) => (
           <li
             key={agent.path}
-            className="rounded-lg border border-border px-3 py-2.5"
+            className="rounded-lg border border-border bg-background/60 px-3 py-2.5"
           >
             <div className="flex flex-wrap items-center gap-2">
               <span className="truncate text-sm font-medium">{agent.name}</span>

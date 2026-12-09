@@ -264,7 +264,7 @@ export function McpSettings() {
       </div>
 
       {importOpen ? (
-        <div className="space-y-2 rounded-md border border-border p-3">
+        <div className="space-y-2 rounded-md border border-border bg-background/60 p-3">
           <textarea
             aria-label={t("导入")}
             value={importText}
@@ -311,7 +311,7 @@ export function McpSettings() {
         </span>
       </div>
 
-      <div className="space-y-2 rounded-md border border-border p-3">
+      <div className="space-y-2 rounded-md border border-border bg-background/60 p-3">
         {editingName ? (
           <p className="text-xs font-medium">{t("正在编辑：{name}", { name: editingName })}</p>
         ) : null}
@@ -436,7 +436,7 @@ export function McpSettings() {
             return (
             <div
               key={server.name}
-              className={`flex items-start justify-between gap-2 rounded-md border border-border p-3 ${
+              className={`flex items-start justify-between gap-2 rounded-md border border-border bg-background/60 p-3 ${
                 enabled ? "" : "opacity-60"
               }`}
             >

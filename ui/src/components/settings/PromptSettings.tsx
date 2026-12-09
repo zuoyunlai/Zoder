@@ -178,7 +178,7 @@ export function PromptSettings() {
         {filtered.map((prompt) => (
           <div
             key={prompt.name}
-            className="rounded-lg border border-border p-3"
+            className="rounded-lg border border-border bg-background/60 p-3"
           >
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">

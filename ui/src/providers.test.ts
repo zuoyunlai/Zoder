@@ -7,6 +7,7 @@ import {
   providerByShortName,
   saveLastModel,
   saveLastProvider,
+  visibleProviderOptions,
 } from "./providers";
 
 describe("provider catalog", () => {
@@ -45,8 +46,29 @@ describe("provider catalog", () => {
   });
 });
 
-describe("provider preferences", () => {
-  beforeEach(() => {
+describe("visibleProviderOptions", () => {
+  const options = [
+    { value: "zoder-deepseek", name: "DeepSeek" },
+    { value: "anthropic", name: "Anthropic" },
+    { value: "zoder-glm", name: "GLM" },
+  ];
+
+  it("keeps configured providers and the current one", () => {
+    expect(
+      visibleProviderOptions(
+        options,
+        new Set(["zoder-deepseek"]),
+        "zoder-glm",
+      ),
+    ).toEqual([options[0], options[2]]);
+  });
+
+  it("does not filter before the configured list is loaded", () => {
+    expect(visibleProviderOptions(options, null, "anthropic")).toEqual(options);
+  });
+});
+
+describe("provider preferences", () => {  beforeEach(() => {
     localStorage.clear();
   });
 

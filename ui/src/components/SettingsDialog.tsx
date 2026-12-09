@@ -344,7 +344,7 @@ export function SettingsDialog({
               <X className="h-4 w-4" />
             </button>
           </header>
-          <div ref={contentRef} className="app-scroll min-h-0 flex-1 overflow-y-auto p-5">
+          <div ref={contentRef} className="app-scroll min-h-0 flex-1 overflow-y-auto bg-background/30 p-5">
             {section === "general" ? <GeneralSettings /> : null}
             {section === "features" ? <FeatureSettings /> : null}
             {section === "privacy" ? <PrivacySettings /> : null}
