@@ -419,3 +419,9 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **DNS 解析校验**：每次请求前解析目标主机，拒绝解析到回环、私网、链路本地、IPv4-mapped、文档地址与 CGNAT（100.64/10）；IPv6 补充 fc00::/7、fe80::/10。仅校验字面 IP 会被「公网域名解析到 127.0.0.1」绕过。
 - **分块限长**：响应改为分块累计读取，超过 1 MB 立即失败；此前没有 Content-Length 的响应会先整段读完再判断。
 - **验证**：新增 IPv6、IPv4-mapped、CGNAT 与重定向目标校验测试，`skill_collection` 4 项通过；全量 clippy/测试仍被并行会话未提交的 `terminal.rs` 阻塞。
+
+## 36. 预览 CORS 收紧（2026-12-09）
+
+- **策略**：按选择收紧 HTML 预览服务器的跨源策略——仅对 `text/javascript` 响应放行 `Access-Control-Allow-Origin: *`，因为沙箱页里的 ES module 脚本以 CORS 模式加载，必须放行；HTML、CSS、JSON、文本等其它类型不再带 CORS 头，预览页无法用 `fetch` 读取同目录的配置或密钥文件。
+- **代价**：以文件预览方式打开「运行时 fetch 自身 JSON」的本地应用会读取失败；设置 → 应用里的应用预览使用 `allow-same-origin` 沙箱，自身资源仍可正常访问。
+- **验证**：新增 JS 放行 / CSS 与 HTML 不放行的断言，`html_preview` 7 项通过；全量 clippy 与 Rust 测试仍被并行会话未提交的 `terminal.rs` 阻塞。
