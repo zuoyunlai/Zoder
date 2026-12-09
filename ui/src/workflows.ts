@@ -1,3 +1,5 @@
+import { parse as parseYamlText } from "yaml";
+
 export type WorkflowStepType = "prompt" | "command" | "gate";
 
 export interface WorkflowStep {
@@ -34,25 +36,6 @@ export interface WorkflowRun {
 
 const STEP_TYPES: WorkflowStepType[] = ["prompt", "command", "gate"];
 const INPUT_REFERENCE = /\{\{\s*inputs\.([A-Za-z0-9_-]+)\s*\}\}/g;
-
-function scalar(raw: string): string {
-  const value = raw.trim();
-  if (
-    (value.startsWith('"') && value.endsWith('"')) ||
-    (value.startsWith("'") && value.endsWith("'"))
-  ) {
-    return value.slice(1, -1);
-  }
-  return value;
-}
-
-function splitPair(line: string, lineNumber: number): [string, string] {
-  const index = line.indexOf(":");
-  if (index <= 0) {
-    throw new Error(`无法解析第 ${lineNumber} 行：${line}`);
-  }
-  return [line.slice(0, index).trim(), scalar(line.slice(index + 1))];
-}
 
 function validate(
   value: unknown,
@@ -125,60 +108,14 @@ function parseJson(text: string): WorkflowDefinition {
 }
 
 function parseYaml(text: string): WorkflowDefinition {
-  const root: Record<string, unknown> = {};
-  const inputs: Record<string, string> = {};
-  const steps: Array<Record<string, string>> = [];
-  let section: "root" | "inputs" | "steps" = "root";
-  let current: Record<string, string> | null = null;
-  const lines = text.split(/\r?\n/);
-
-  for (let index = 0; index < lines.length; index += 1) {
-    const raw = lines[index];
-    if (!raw.trim() || raw.trim().startsWith("#")) continue;
-    const indent = raw.length - raw.trimStart().length;
-    const line = raw.trim();
-
-    if (indent === 0) {
-      const [key, value] = splitPair(line, index + 1);
-      if (key === "inputs") {
-        section = "inputs";
-        current = null;
-        continue;
-      }
-      if (key === "steps") {
-        section = "steps";
-        current = null;
-        continue;
-      }
-      section = "root";
-      root[key] = value;
-      continue;
+  try {
+    return validate(parseYamlText(text), "工作流 YAML");
+  } catch (error) {
+    if (error instanceof Error) {
+      throw new Error(`工作流 YAML 不合法：${error.message}`);
     }
-
-    if (section === "inputs") {
-      const [key, value] = splitPair(line, index + 1);
-      inputs[key] = value;
-      continue;
-    }
-
-    if (section === "steps") {
-      if (line.startsWith("-")) {
-        if (current) steps.push(current);
-        current = {};
-        const rest = line.slice(1).trim();
-        if (rest) {
-          const [key, value] = splitPair(rest, index + 1);
-          current[key] = value;
-        }
-      } else if (current) {
-        const [key, value] = splitPair(line, index + 1);
-        current[key] = value;
-      }
-    }
+    throw error;
   }
-  if (current) steps.push(current);
-
-  return validate({ ...root, inputs, steps }, "工作流 YAML");
 }
 
 export function parseWorkflow(text: string): WorkflowDefinition {

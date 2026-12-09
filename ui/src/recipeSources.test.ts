@@ -1,14 +1,17 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RecipeDefinition } from "./recipes";
 import {
   loadRecipeSources,
   recipeHash,
-  RECIPE_SOURCES_KEY,
   recipeSourceFor,
   recordRecipeImport,
   recordRecipeSave,
   removeRecipeSource,
+  resetRecipeSourcesCache,
 } from "./recipeSources";
+
+const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
 const recipe: RecipeDefinition = {
   version: "1.0.0",
@@ -20,7 +23,13 @@ const recipe: RecipeDefinition = {
 
 describe("recipe sources", () => {
   beforeEach(() => {
-    localStorage.clear();
+    resetRecipeSourcesCache();
+    invokeMock.mockReset();
+    invokeMock.mockImplementation((command: string) =>
+      command === "read_recipe_sources"
+        ? Promise.resolve("{}")
+        : Promise.resolve(undefined),
+    );
   });
 
   it("hashes recipes deterministically regardless of key order", async () => {
@@ -39,10 +48,16 @@ describe("recipe sources", () => {
   });
 
   it("records import provenance and keeps the original hash across saves", async () => {
-    await recordRecipeImport("code-review", recipe, "deeplink");
+    await recordRecipeImport(
+      "code-review",
+      recipe,
+      "goose://recipe?config=abc",
+      "deeplink",
+    );
     const imported = recipeSourceFor("code-review");
 
-    expect(imported?.source).toBe("deeplink");
+    expect(imported?.sourceKind).toBe("deeplink");
+    expect(imported?.source).toContain("config=abc");
     expect(imported?.originalHash).toBe(imported?.savedHash);
 
     await recordRecipeSave("code-review", {
@@ -53,14 +68,19 @@ describe("recipe sources", () => {
 
     expect(saved?.originalHash).toBe(imported?.originalHash);
     expect(saved?.savedHash).not.toBe(imported?.savedHash);
+    expect(invokeMock).toHaveBeenCalledWith(
+      "write_recipe_sources",
+      expect.objectContaining({ content: expect.any(String) }),
+    );
   });
 
-  it("removes a source and tolerates malformed storage", async () => {
-    localStorage.setItem(RECIPE_SOURCES_KEY, "not json");
-    expect(loadRecipeSources()).toEqual({});
+  it("removes a source and tolerates malformed stored content", async () => {
+    invokeMock.mockResolvedValueOnce("not json");
+    expect(await loadRecipeSources()).toEqual({});
 
-    await recordRecipeImport("code-review", recipe, "content");
-    removeRecipeSource("code-review");
-    expect(loadRecipeSources()).toEqual({});
+    resetRecipeSourcesCache();
+    await recordRecipeImport("code-review", recipe, "content", "content");
+    await removeRecipeSource("code-review");
+    expect(recipeSourceFor("code-review")).toBeUndefined();
   });
 });

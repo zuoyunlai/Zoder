@@ -660,3 +660,10 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 
 - 项目技能创建/导入前解析目标路径的真实位置，拒绝 `.agents/skills` 等父目录经符号链接或 junction 逃逸出项目根；
 - 创建目录后再次校验，避免检查与写入之间路径被替换。
+
+## 0071 技能分层查询
+
+`0071-source-layers.patch`：
+
+- `sources/list` 支持 `includeShadowed`，按项目 → 插件 → 全局 → 内置顺序返回全部技能层；
+- 被同名高优先级技能覆盖的条目带 `shadowed: true`，供 UI 展示完整来源与覆盖关系。

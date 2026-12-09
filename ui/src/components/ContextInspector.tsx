@@ -1,17 +1,20 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Copy, X } from "lucide-react";
 import type { ContextReport } from "../acp/connection";
+import type { TranscriptItem } from "../acp/transcript";
 import { useT } from "../i18n";
+import { estimateMessages, type MessageEstimate } from "../messageEstimates";
 import { redactText } from "../redaction";
-
-export interface MessageEstimate {
-  label: string;
-  tokens: number;
-}
+import {
+  listTranscriptArchives,
+  readTranscriptArchive,
+  type TranscriptArchiveMeta,
+} from "../transcripts";
 
 export interface ContextInspectorProps {
   report: ContextReport;
-  messageEstimates?: MessageEstimate[];
+  messageItems?: TranscriptItem[];
+  sessionId?: string | null;
   onClose: () => void;
 }
 
@@ -19,19 +22,70 @@ function formatTokens(value: number): string {
   return value.toLocaleString("zh-CN");
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export function ContextInspector({
   report,
-  messageEstimates,
+  messageItems,
+  sessionId,
   onClose,
 }: ContextInspectorProps) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const estimates = messageEstimates ?? [];
+  const [estimates] = useState<MessageEstimate[]>(() =>
+    messageItems ? estimateMessages(messageItems, t) : [],
+  );
+  const [archives, setArchives] = useState<TranscriptArchiveMeta[]>([]);
+  const [archiveContent, setArchiveContent] = useState<string | null>(null);
+  const [archiveError, setArchiveError] = useState(false);
+  const [archiveCopied, setArchiveCopied] = useState(false);
   const estimateTotal = estimates.reduce(
     (sum, estimate) => sum + estimate.tokens,
     0,
   );
+
+  useEffect(() => {
+    let alive = true;
+    setArchiveContent(null);
+    setArchiveError(false);
+    setArchiveCopied(false);
+    if (!sessionId) {
+      setArchives([]);
+      return;
+    }
+    void listTranscriptArchives(sessionId).then((list) => {
+      if (alive) setArchives(list);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [sessionId]);
+
+  async function viewArchive(id: string) {
+    if (!sessionId) return;
+    const content = await readTranscriptArchive(sessionId, id);
+    if (content === null) {
+      setArchiveError(true);
+      return;
+    }
+    setArchiveError(false);
+    setArchiveContent(content);
+  }
+
+  async function copyArchive() {
+    if (archiveContent === null) return;
+    try {
+      await navigator.clipboard.writeText(redactText(archiveContent));
+      setArchiveCopied(true);
+    } catch {
+      // Clipboard access can be denied; the text stays visible for manual copy.
+    }
+  }
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -266,6 +320,71 @@ export function ContextInspector({
               </ul>
             </section>
           ) : null}
+          <section className="mt-4 border-t border-border pt-3">
+            <h3 className="text-xs font-medium">{t("压缩前归档")}</h3>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              {t("压缩触发时自动保存当前会话记录")}
+            </p>
+            {archiveError ? (
+              <p className="mt-1 text-[11px] text-destructive">
+                {t("归档加载失败")}
+              </p>
+            ) : null}
+            {archives.length === 0 ? (
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                {t("暂无归档")}
+              </p>
+            ) : (
+              <ul className="mt-2 space-y-1">
+                {archives.map((archive) => (
+                  <li
+                    key={archive.id}
+                    className="flex items-center justify-between gap-2 text-[11px]"
+                  >
+                    <span className="min-w-0 flex-1 truncate">
+                      {new Date(archive.createdAt).toLocaleString()}
+                    </span>
+                    <span className="shrink-0 text-muted-foreground">
+                      {formatBytes(archive.bytes)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void viewArchive(archive.id)}
+                      className="shrink-0 rounded border border-border px-1.5 py-0.5 text-muted-foreground hover:text-foreground"
+                    >
+                      {t("查看归档")}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {archiveContent !== null ? (
+              <div className="mt-2">
+                <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                  <span className="min-w-0 flex-1">
+                    {t("显示时已脱敏，文件保存在应用数据目录")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void copyArchive()}
+                    className="shrink-0 rounded border border-border px-1.5 py-0.5 hover:text-foreground"
+                  >
+                    {archiveCopied ? t("已复制") : t("复制归档")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setArchiveContent(null)}
+                    className="shrink-0 rounded border border-border px-1.5 py-0.5 hover:text-foreground"
+                  >
+                    {t("关闭归档")}
+                  </button>
+                </div>
+                <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-2 text-[11px]">
+                  {redactText(archiveContent)}
+                </pre>
+              </div>
+            ) : null}
+          </section>
         </div>
       </div>
     </div>

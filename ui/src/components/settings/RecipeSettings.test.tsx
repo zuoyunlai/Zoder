@@ -7,7 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 
-const { storeState } = vi.hoisted(() => ({
+const { storeState, invokeMock } = vi.hoisted(() => ({
   storeState: {
     listRecipes: vi.fn(),
     saveRecipe: vi.fn(),
@@ -20,6 +20,7 @@ const { storeState } = vi.hoisted(() => ({
     listExtensions: vi.fn(),
     configOptions: [] as unknown,
   },
+  invokeMock: vi.fn(),
 }));
 
 vi.mock("../../state/store", () => ({
@@ -27,8 +28,15 @@ vi.mock("../../state/store", () => ({
     selector(storeState),
 }));
 
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+  isTauri: () => true,
+}));
+
 import { RecipeSettings } from "./RecipeSettings";
-import { RECIPE_SOURCES_KEY } from "../../recipeSources";
+import { resetRecipeSourcesCache } from "../../recipeSources";
+
+let sourceStore = "{}";
 
 const recipe = {
   id: "code-review",
@@ -88,6 +96,14 @@ const developerExtension = {
 describe("RecipeSettings", () => {
   beforeEach(() => {
     localStorage.clear();
+    sourceStore = "{}";
+    resetRecipeSourcesCache();
+    invokeMock.mockReset();
+    invokeMock.mockImplementation((command: string) =>
+      command === "read_recipe_sources"
+        ? Promise.resolve(sourceStore)
+        : Promise.resolve(undefined),
+    );
     storeState.listRecipes.mockReset();
     storeState.saveRecipe.mockReset();
     storeState.deleteRecipe.mockReset();
@@ -317,27 +333,26 @@ describe("RecipeSettings", () => {
     );
     expect(storeState.saveRecipe).toHaveBeenCalledWith(imported);
     expect(await screen.findByText("配方已导入")).toBeInTheDocument();
-    await waitFor(() =>
+    await waitFor(() => {
+      const write = invokeMock.mock.calls.find(
+        ([command]) => command === "write_recipe_sources",
+      );
       expect(
-        JSON.parse(localStorage.getItem(RECIPE_SOURCES_KEY) ?? "{}")[
-          "code-review"
-        ],
-      ).toMatchObject({ source: "content" }),
-    );
+        JSON.parse((write?.[1] as { content: string }).content)["code-review"],
+      ).toMatchObject({ sourceKind: "content" });
+    });
   });
 
   it("refuses to delete a recipe modified after import", async () => {
-    localStorage.setItem(
-      RECIPE_SOURCES_KEY,
-      JSON.stringify({
-        "code-review": {
-          originalHash: "original",
-          savedHash: "changed",
-          source: "deeplink",
-          importedAt: "2026-12-09T00:00:00Z",
-        },
-      }),
-    );
+    sourceStore = JSON.stringify({
+      "code-review": {
+        originalHash: "original",
+        savedHash: "changed",
+        source: "goose://recipe?config=abc",
+        sourceKind: "deeplink",
+        importedAt: "2026-12-09T00:00:00Z",
+      },
+    });
     render(<RecipeSettings />);
     await screen.findByText("代码审查");
 
@@ -347,6 +362,78 @@ describe("RecipeSettings", () => {
       "已取消删除",
     );
     expect(storeState.deleteRecipe).not.toHaveBeenCalled();
+  });
+
+  it("re-imports a recipe from its recorded link", async () => {
+    sourceStore = JSON.stringify({
+      "code-review": {
+        originalHash: "old",
+        savedHash: "old",
+        source: "goose://recipe?config=abc",
+        sourceKind: "deeplink",
+        importedAt: "2026-12-09T00:00:00Z",
+      },
+    });
+    const updated = {
+      ...recipe.recipe,
+      instructions: "检查更新后的改动",
+    };
+    storeState.decodeRecipe.mockResolvedValue(updated);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<RecipeSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑 代码审查" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "检查链接更新" }),
+    );
+
+    await waitFor(() =>
+      expect(storeState.saveRecipe).toHaveBeenCalledWith(
+        updated,
+        "code-review",
+      ),
+    );
+    expect(await screen.findByText("已从链接重新导入配方")).toBeInTheDocument();
+    confirm.mockRestore();
+  });
+
+  it("re-imports a text-sourced recipe over the same id", async () => {
+    sourceStore = JSON.stringify({
+      "code-review": {
+        originalHash: "old",
+        savedHash: "old",
+        source: "content",
+        sourceKind: "content",
+        importedAt: "2026-12-09T00:00:00Z",
+      },
+    });
+    const updated = {
+      ...recipe.recipe,
+      instructions: "文本更新后的指令",
+    };
+    storeState.parseRecipe.mockResolvedValue(updated);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<RecipeSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑 代码审查" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "重新导入文本" }),
+    );
+    fireEvent.change(screen.getByLabelText("配方文件内容"), {
+      target: { value: "title: 代码审查" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "导入" }));
+
+    await waitFor(() =>
+      expect(storeState.saveRecipe).toHaveBeenCalledWith(
+        updated,
+        "code-review",
+      ),
+    );
+    expect(await screen.findByText("配方已重新导入")).toBeInTheDocument();
+    confirm.mockRestore();
   });
 
   it("asks before importing a recipe that starts local commands", async () => {

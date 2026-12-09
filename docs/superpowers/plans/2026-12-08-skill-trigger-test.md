@@ -349,7 +349,5 @@ git push origin feat/preview-ui
 
 ## 需求追溯
 
-本计划是评测计划（不是功能规格），暂无对应的结构化规格（`docs/specs/<id>/PRODUCT.md`）。若补 PRODUCT，至少需要覆盖以下用户可见行为：
-
-- 在技能编辑器中对当前草稿执行一次隔离的触发测试，报告模型是否先加载技能再写代码（Task 1–4）。
-- 测试在独立 sidecar 与一次性探针 home/工作区中运行，结束后不残留临时目录（Task 1–2、5）。
+- 关联规格：`docs/specs/skill-trigger-eval/PRODUCT.md`
+- 需求与验收：见该规格的 FR / NFR / AC 列表；计划中的未覆盖项已写入规格的非目标或假设。

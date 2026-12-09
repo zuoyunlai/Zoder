@@ -478,7 +478,5 @@ git commit -m "test: add fake ACP agent, e2e coverage and run docs"
 
 ## 需求追溯
 
-本计划为历史实施计划，暂无对应的结构化规格（`docs/specs/<id>/PRODUCT.md`）。若补规格，至少需要覆盖以下用户可见行为：
-
-- Tauri 启动 sidecar，经 ACP 完成流式聊天、会话恢复与工具卡片（Task 2、5、6）。
-- Ztheme cssVars 主题导入（Task 3）。
+- 关联规格：`docs/specs/m0-tauri-acp-skeleton/PRODUCT.md`
+- 需求与验收：见该规格的 FR / NFR / AC 列表；计划中的未覆盖项已写入规格的非目标或假设。

@@ -1,4 +1,4 @@
-import { Mic, Square } from "lucide-react";
+import { AudioLines, Square } from "lucide-react";
 import { useT } from "../i18n";
 import { useFeature } from "../features";
 
@@ -18,39 +18,39 @@ export function DictationButton({
   const t = useT();
   const enabled = useFeature("Dictation");
   const label = recording ? t("停止听写") : t("语音输入");
+  const accessibleLabel = busy ? t("处理中…") : label;
+  const title = recording
+    ? t("正在录音；停止后转为文字并填入输入框")
+    : (message ?? label);
 
   if (!enabled) return null;
 
   return (
-    <div className="mx-auto flex w-full items-center gap-2 px-4 pb-1 text-xs">
+    <>
       <button
         type="button"
         aria-pressed={recording}
-        aria-label={busy ? t("处理中…") : label}
+        aria-label={accessibleLabel}
+        title={title}
         disabled={busy}
         onClick={onToggle}
-        className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-colors disabled:opacity-50 ${
+        className={`ml-1 flex h-8 w-8 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
           recording
-            ? "border-destructive/50 bg-destructive/10 text-destructive"
-            : "border-border text-muted-foreground hover:text-foreground"
+            ? "bg-destructive/10 text-destructive"
+            : "text-muted-foreground hover:bg-muted hover:text-foreground"
         }`}
       >
         {recording ? (
-          <Square className="h-3 w-3" />
+          <Square className="h-3.5 w-3.5" />
         ) : (
-          <Mic className="h-3.5 w-3.5" />
+          <AudioLines className="h-4 w-4" />
         )}
-        {busy ? t("处理中…") : label}
       </button>
-      {recording ? (
-        <span className="text-muted-foreground">
-          {t("正在录音；停止后转为文字并填入输入框")}
-        </span>
-      ) : message ? (
-        <span role="alert" className="text-destructive">
+      {message ? (
+        <span role="alert" className="sr-only">
           {message}
         </span>
       ) : null}
-    </div>
+    </>
   );
 }

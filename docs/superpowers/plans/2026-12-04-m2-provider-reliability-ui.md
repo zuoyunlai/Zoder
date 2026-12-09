@@ -208,7 +208,5 @@ git commit -m "test: cover provider switching and document key setup"
 
 ## 需求追溯
 
-本计划为历史实施计划，暂无对应的结构化规格（`docs/specs/<id>/PRODUCT.md`）。若补规格，至少需要覆盖以下用户可见行为：
-
-- 按 provider 保存 Key，并在会话内切换 provider / model（Task 1、3）。
-- 设置界面展示能力画像与降级提示（Task 2）。
+- 关联规格：`docs/specs/provider-ui/PRODUCT.md`
+- 需求与验收：见该规格的 FR / NFR / AC 列表；计划中的未覆盖项已写入规格的非目标或假设。

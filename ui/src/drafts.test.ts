@@ -18,6 +18,8 @@ import {
 describe("drafts", () => {
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
+    vi.unstubAllGlobals();
     invoke.mockReset();
     isTauri.mockReturnValue(true);
     invoke.mockResolvedValue([]);
@@ -222,5 +224,111 @@ describe("drafts", () => {
       }),
     ).toEqual({});
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  function pairBrowser(readOnly = false) {
+    sessionStorage.setItem(
+      "zoder.bootstrap",
+      JSON.stringify({
+        acpUrl: "ws://127.0.0.1:51789/acp",
+        token: "client-token",
+        cwd: "G:\\work",
+        ...(readOnly ? { readOnly: true } : {}),
+      }),
+    );
+  }
+
+  it("syncs drafts through the pairing gateway in browser mode", async () => {
+    isTauri.mockReturnValue(false);
+    pairBrowser();
+    const requests: Array<{ url: string; init?: RequestInit }> = [];
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        requests.push({ url, init });
+        if (url.endsWith("/draft/list")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => [
+              {
+                sessionId: "remote-1",
+                text: "remote",
+                seq: 5,
+                updatedAt: 1,
+                attachments: [],
+              },
+            ],
+          } as Response;
+        }
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            accepted: true,
+            entry: { ...body, updatedAt: 1 },
+          }),
+        } as Response;
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const merged = await hydrateDrafts();
+
+    expect(merged.drafts["remote-1"]).toBe("remote");
+    expect(requests[0].url).toBe("http://127.0.0.1:51789/draft/list");
+    expect(
+      (requests[0].init?.headers as Record<string, string>).Authorization,
+    ).toBe("Bearer client-token");
+
+    await flushRemoteDrafts({
+      drafts: { "web-1": "hello" },
+      attachments: {},
+    });
+    const set = requests.find((request) => request.url.endsWith("/draft/set"));
+    expect(set).toBeDefined();
+    expect(JSON.parse(String(set?.init?.body))).toMatchObject({
+      sessionId: "web-1",
+      text: "hello",
+    });
+  });
+
+  it("keeps browser drafts local for read-only pairing links", async () => {
+    isTauri.mockReturnValue(false);
+    pairBrowser(true);
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await hydrateDrafts()).toEqual({ drafts: {}, attachments: {} });
+    expect(
+      await flushRemoteDrafts({
+        drafts: { "web-1": "draft" },
+        attachments: {},
+      }),
+    ).toEqual({});
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("surfaces gateway draft errors in browser mode", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    isTauri.mockReturnValue(false);
+    pairBrowser();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: false,
+        status: 400,
+        json: async () => ({ error: "单条草稿超过 200000 字符上限" }),
+      })),
+    );
+    const onError = vi.fn();
+
+    await flushRemoteDrafts(
+      { drafts: { "web-1": "too big" }, attachments: {} },
+      onError,
+    );
+
+    expect(onError).toHaveBeenCalledWith("单条草稿超过 200000 字符上限");
   });
 });

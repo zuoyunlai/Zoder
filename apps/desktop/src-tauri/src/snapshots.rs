@@ -1,7 +1,7 @@
 use crate::goose::GooseState;
 use serde::{Deserialize, Serialize};
 use similar::{DiffOp, TextDiff};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
@@ -41,6 +41,10 @@ struct Checkpoint {
     finished_at: Option<u64>,
     #[serde(default)]
     undone: bool,
+    /// Set when a writing tool ran before this checkpoint finished, so the
+    /// captured "before" state may already include agent changes.
+    #[serde(default)]
+    raced: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -220,10 +224,45 @@ fn ensure_store(store: &Store) -> Result<(), String> {
     Ok(())
 }
 
-fn scan_large_files(store: &Store) {
+fn scan_marker(store: &Store) -> PathBuf {
+    store.git_dir.join("info").join("zoder-scan")
+}
+
+fn ensure_scanned(store: &Store) -> bool {
+    let marker = scan_marker(store);
+    if marker.exists() {
+        return false;
+    }
+    scan_large_files(store);
+    let _ = fs::write(marker, b"1");
+    true
+}
+
+fn add_exclude_lines(store: &Store, lines: &[String]) -> Result<(), String> {
+    if lines.is_empty() {
+        return Ok(());
+    }
     let path = store.git_dir.join("info").join("exclude");
     let mut content = fs::read_to_string(&path).unwrap_or_default();
     let mut known: HashSet<String> = content.lines().map(str::trim).map(str::to_string).collect();
+    let mut extra = Vec::new();
+    for line in lines {
+        if known.insert(line.clone()) {
+            extra.push(line.clone());
+        }
+    }
+    if extra.is_empty() {
+        return Ok(());
+    }
+    if !content.ends_with('\n') && !content.is_empty() {
+        content.push('\n');
+    }
+    content.push_str(&extra.join("\n"));
+    content.push('\n');
+    fs::write(&path, content).map_err(|error| error.to_string())
+}
+
+fn scan_large_files(store: &Store) {
     let mut extra = Vec::new();
     for entry in crate::workspace::workspace_walker(&store.work_tree).build() {
         let Ok(entry) = entry else { continue };
@@ -242,21 +281,89 @@ fn scan_large_files(store: &Store) {
         let Ok(relative) = entry.path().strip_prefix(&store.work_tree) else {
             continue;
         };
-        let line = escape_exclude(&relative.to_string_lossy());
-        if !known.insert(line.clone()) {
+        extra.push(escape_exclude(&relative.to_string_lossy()));
+    }
+    let _ = add_exclude_lines(store, &extra);
+}
+
+/// New untracked files are statted before staging so a large download is
+/// excluded instead of being hashed into the snapshot store.
+fn exclude_new_untracked_large_files(store: &Store) -> Result<(), String> {
+    let listing = git_ok(store, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    let mut excluded = Vec::new();
+    for raw in listing.split(|byte| *byte == 0) {
+        if raw.is_empty() {
             continue;
         }
-        extra.push(line);
+        let relative = String::from_utf8_lossy(raw).to_string();
+        let Some(path) = safe_join(&store.work_tree, &relative) else {
+            continue;
+        };
+        let Ok(metadata) = fs::metadata(&path) else {
+            continue;
+        };
+        if metadata.is_file() && metadata.len() > MAX_SNAPSHOT_BYTES {
+            excluded.push(escape_exclude(&relative));
+        }
     }
-    if extra.is_empty() {
-        return;
+    add_exclude_lines(store, &excluded)
+}
+
+/// Large files created after the one-time scan are found from the staged
+/// changes only, so a checkpoint never walks the whole worktree again.
+fn exclude_new_large_blobs(store: &Store, base: Option<&str>) -> Result<(), String> {
+    let Some(base) = base else {
+        return Ok(());
+    };
+    let changed = git_ok(
+        store,
+        &[
+            "diff",
+            "--cached",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            base,
+            "--",
+        ],
+    )?;
+    let listing = git_ok(store, &["ls-files", "-s", "-z"])?;
+    let mut index = HashMap::new();
+    for entry in listing.split(|byte| *byte == 0) {
+        if entry.is_empty() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(entry);
+        let mut parts = text.splitn(2, '\t');
+        let Some(meta) = parts.next() else { continue };
+        let Some(path) = parts.next() else { continue };
+        let Some(oid) = meta.split_whitespace().nth(1) else {
+            continue;
+        };
+        index.insert(path.to_string(), oid.to_string());
     }
-    if !content.ends_with('\n') && !content.is_empty() {
-        content.push('\n');
+    let mut removed = Vec::new();
+    let mut excluded = Vec::new();
+    for path in changed.split(|byte| *byte == 0) {
+        if path.is_empty() {
+            continue;
+        }
+        let path = String::from_utf8_lossy(path).to_string();
+        let Some(oid) = index.get(&path) else {
+            continue;
+        };
+        let size = git_text(store, &["cat-file", "-s", oid])?
+            .parse::<u64>()
+            .unwrap_or(0);
+        if size > MAX_SNAPSHOT_BYTES {
+            removed.push(path.clone());
+            excluded.push(escape_exclude(&path));
+        }
     }
-    content.push_str(&extra.join("\n"));
-    content.push('\n');
-    let _ = fs::write(path, content);
+    for path in &removed {
+        git_ok(store, &["update-index", "--force-remove", "--", path])?;
+    }
+    add_exclude_lines(store, &excluded)
 }
 
 fn stage_all(store: &Store) -> Result<(), String> {
@@ -352,15 +459,18 @@ fn ensure_available() -> Result<(), String> {
 
 fn checkpoint_store(store: &Store, session_id: &str) -> Result<String, String> {
     ensure_store(store)?;
-    scan_large_files(store);
-    stage_all(store)?;
-    let tree = write_tree(store)?;
-
+    let scanned = ensure_scanned(store);
     let mut session = load_session(store, session_id);
     let parent = session
         .checkpoints
         .last()
         .map(|item| item.end.clone().unwrap_or_else(|| item.commit.clone()));
+    if !scanned {
+        exclude_new_untracked_large_files(store)?;
+    }
+    stage_all(store)?;
+    exclude_new_large_blobs(store, parent.as_deref())?;
+    let tree = write_tree(store)?;
     let commit = commit_tree(store, &tree, parent.as_deref())?;
     let checkpoint = Checkpoint {
         id: crate::goose::generate_token(),
@@ -369,6 +479,7 @@ fn checkpoint_store(store: &Store, session_id: &str) -> Result<String, String> {
         created_at: now_millis(),
         finished_at: None,
         undone: false,
+        raced: false,
     };
     let id = checkpoint.id.clone();
     session.checkpoints.push(checkpoint);
@@ -389,12 +500,27 @@ fn finish_store(store: &Store, session_id: &str, checkpoint_id: &str) -> Result<
     if session.checkpoints[index].end.is_some() {
         return Ok(());
     }
+    exclude_new_untracked_large_files(store)?;
     stage_all(store)?;
-    let tree = write_tree(store)?;
     let commit = session.checkpoints[index].commit.clone();
+    exclude_new_large_blobs(store, Some(&commit))?;
+    let tree = write_tree(store)?;
     let end = commit_tree(store, &tree, Some(&commit))?;
     session.checkpoints[index].end = Some(end);
     session.checkpoints[index].finished_at = Some(now_millis());
+    save_session(store, &session)
+}
+
+fn mark_raced_store(store: &Store, session_id: &str, checkpoint_id: &str) -> Result<(), String> {
+    let mut session = load_session(store, session_id);
+    let Some(index) = session
+        .checkpoints
+        .iter()
+        .position(|item| item.id == checkpoint_id)
+    else {
+        return Ok(());
+    };
+    session.checkpoints[index].raced = true;
     save_session(store, &session)
 }
 
@@ -449,6 +575,44 @@ pub async fn snapshot_finish(
         let _lock = SNAPSHOT_LOCK.lock().map_err(|_| "快照状态不可用")?;
         let store = store_for(&home, &workspace)?;
         finish_store(&store, &session_id, &checkpoint_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn snapshot_mark_raced(
+    state: State<'_, GooseState>,
+    workspace: String,
+    session_id: String,
+    checkpoint_id: String,
+) -> Result<(), String> {
+    let home = state.home.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        ensure_available()?;
+        let _lock = SNAPSHOT_LOCK.lock().map_err(|_| "快照状态不可用")?;
+        let store = store_for(&home, &workspace)?;
+        mark_raced_store(&store, &session_id, &checkpoint_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Prepares the store when a workspace opens: the one-time large-file scan and
+/// a staged tree so the first turn's checkpoint does not pay for either.
+#[tauri::command]
+pub async fn snapshot_warm(state: State<'_, GooseState>, workspace: String) -> Result<(), String> {
+    let home = state.home.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        ensure_available()?;
+        let _lock = SNAPSHOT_LOCK.lock().map_err(|_| "快照状态不可用")?;
+        let store = store_for(&home, &workspace)?;
+        ensure_store(&store)?;
+        let scanned = ensure_scanned(&store);
+        if !scanned {
+            exclude_new_untracked_large_files(&store)?;
+        }
+        stage_all(&store)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -637,6 +801,9 @@ fn compute_plan(
     };
     if let Some(message) = overlap_message(&store.sessions, &session.session_id, &checkpoint) {
         return Err(message);
+    }
+    if checkpoint.raced {
+        return Err("该回合的起始快照在工具执行后完成，无法安全撤销".to_string());
     }
 
     let diff = git_ok(
@@ -1143,6 +1310,46 @@ mod tests {
     fn plan(store: &Store, session: &str) -> SnapshotPlan {
         let session_data = load_session(store, session);
         compute_plan(store, &session_data, None).unwrap().0
+    }
+
+    #[test]
+    fn raced_checkpoints_refuse_undo() {
+        let (root, store) = test_store();
+        write(&store, "a.txt", "one\n");
+        let id = checkpoint_store(&store, "s1").unwrap();
+        mark_raced_store(&store, "s1", &id).unwrap();
+        write(&store, "a.txt", "two\n");
+        finish_store(&store, "s1", &id).unwrap();
+
+        let session = load_session(&store, "s1");
+        let error = compute_plan(&store, &session, None).unwrap_err();
+        assert!(error.contains("无法安全撤销"), "{error}");
+        assert_eq!(read(&store, "a.txt"), "two\n");
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn checkpoints_exclude_large_files_created_after_the_first_scan() {
+        let (root, store) = test_store();
+        write(&store, "small.txt", "x");
+        checkpoint_store(&store, "s1").unwrap();
+
+        write(
+            &store,
+            "big.bin",
+            &"y".repeat(MAX_SNAPSHOT_BYTES as usize + 1),
+        );
+        checkpoint_store(&store, "s1").unwrap();
+
+        let session = load_session(&store, "s1");
+        let commit = session.checkpoints.last().unwrap().commit.clone();
+        let listing = git_text(&store, &["ls-tree", "-r", "--name-only", &commit]).unwrap();
+        assert!(!listing.contains("big.bin"), "{listing}");
+        let exclude = fs::read_to_string(store.git_dir.join("info").join("exclude")).unwrap();
+        assert_eq!(exclude.matches("/big.bin").count(), 1);
+
+        fs::remove_dir_all(root).ok();
     }
 
     #[test]

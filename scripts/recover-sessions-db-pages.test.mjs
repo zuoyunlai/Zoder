@@ -5,6 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
+  moveFile,
   parseArgs,
   recoverSessionDb,
   scanPageRecords,
@@ -222,5 +223,48 @@ test("apply replaces the active database and keeps the original", () => {
     "ok",
   );
   active.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("falls back to copy and delete when rename crosses devices", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zoder-move-"));
+  const source = path.join(dir, "source.db");
+  const target = path.join(dir, "target.db");
+  fs.writeFileSync(source, "payload");
+  const exdev = Object.assign(new Error("cross-device"), { code: "EXDEV" });
+
+  moveFile(source, target, {
+    rename: () => {
+      throw exdev;
+    },
+    copy: (from, to) => fs.copyFileSync(from, to),
+    remove: (file) => fs.unlinkSync(file),
+  });
+
+  assert.equal(fs.readFileSync(target, "utf8"), "payload");
+  assert.equal(fs.existsSync(source), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("rethrows non-EXDEV rename errors", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zoder-move-"));
+  const source = path.join(dir, "source.db");
+  const target = path.join(dir, "target.db");
+  fs.writeFileSync(source, "payload");
+  const denied = Object.assign(new Error("denied"), { code: "EACCES" });
+
+  assert.throws(
+    () =>
+      moveFile(source, target, {
+        rename: () => {
+          throw denied;
+        },
+        copy: (from, to) => fs.copyFileSync(from, to),
+        remove: (file) => fs.unlinkSync(file),
+      }),
+    /denied/,
+  );
+  assert.equal(fs.existsSync(source), true);
+  assert.equal(fs.existsSync(target), false);
   fs.rmSync(dir, { recursive: true, force: true });
 });

@@ -110,6 +110,7 @@ impl Drop for ActiveGuard {
 #[derive(Default)]
 pub struct HtmlState {
     server: Mutex<Option<HtmlServer>>,
+    app_server: Mutex<Option<HtmlServer>>,
 }
 
 #[tauri::command]
@@ -142,6 +143,57 @@ pub fn release_workspace_html(state: tauri::State<'_, HtmlState>) {
             server.clear();
         }
     }
+}
+
+/// Serves exported app HTML from a ticket origin. The app bundle relies on
+/// inline scripts, which an iframe would not run under the main window CSP.
+#[tauri::command]
+pub fn prepare_app_html(
+    state: tauri::State<'_, HtmlState>,
+    name: String,
+    html: String,
+) -> Result<String, String> {
+    if html.len() as u64 > MAX_HTML_BYTES {
+        return Err("应用页面超过 5 MB".to_string());
+    }
+    let dir = std::env::temp_dir()
+        .join("zoder-app-preview")
+        .join(fnv_hex(&name));
+    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let entry = dir.join("index.html");
+    fs::write(&entry, html).map_err(|error| error.to_string())?;
+    let entry = entry.canonicalize().map_err(|error| error.to_string())?;
+
+    let mut guard = state
+        .app_server
+        .lock()
+        .map_err(|_| "HTML 预览状态不可用".to_string())?;
+    if guard.is_none() {
+        *guard = Some(HtmlServer::start().map_err(|error| error.to_string())?);
+    }
+    guard
+        .as_ref()
+        .expect("app html server was just initialized")
+        .prepare(entry)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn release_app_html(state: tauri::State<'_, HtmlState>) {
+    if let Ok(guard) = state.app_server.lock() {
+        if let Some(server) = guard.as_ref() {
+            server.clear();
+        }
+    }
+}
+
+fn fnv_hex(value: &str) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in value.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
 }
 
 fn resolve_html_path(root: &Path, relative: &str) -> std::io::Result<PathBuf> {

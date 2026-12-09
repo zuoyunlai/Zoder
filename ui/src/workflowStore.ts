@@ -1,8 +1,12 @@
+import { invoke } from "@tauri-apps/api/core";
 import type { WorkflowDefinition, WorkflowRun } from "./workflows";
 
 export const WORKFLOWS_KEY = "zoder.workflows.v1";
 export const WORKFLOW_RUNS_KEY = "zoder.workflowRuns.v1";
 const MAX_RUNS = 50;
+const STORE_NAME = "workflow-runs";
+
+let runCache: WorkflowRun[] | null = null;
 
 function readArray(key: string): unknown[] {
   try {
@@ -45,6 +49,41 @@ function isRun(value: unknown): value is WorkflowRun {
   );
 }
 
+function readLocalRuns(): WorkflowRun[] {
+  return readArray(WORKFLOW_RUNS_KEY).filter(isRun);
+}
+
+function persistBackend(runs: WorkflowRun[]): void {
+  void invoke("write_app_store", {
+    name: STORE_NAME,
+    content: JSON.stringify(runs),
+  }).catch(() => {
+    // The localStorage mirror remains available if app-data write fails.
+  });
+}
+
+export async function hydrateWorkflowRuns(): Promise<void> {
+  try {
+    const text = await invoke<string>("read_app_store", { name: STORE_NAME });
+    const parsed: unknown = JSON.parse(text);
+    const runs = Array.isArray(parsed) ? parsed.filter(isRun) : [];
+    if (runs.length > 0) {
+      runCache = runs;
+      write(WORKFLOW_RUNS_KEY, runs);
+      return;
+    }
+    const local = readLocalRuns();
+    runCache = local;
+    if (local.length > 0) persistBackend(local);
+  } catch {
+    runCache = readLocalRuns();
+  }
+}
+
+export function resetWorkflowRunsCache(): void {
+  runCache = null;
+}
+
 export function loadWorkflows(): WorkflowDefinition[] {
   return readArray(WORKFLOWS_KEY).filter(isWorkflow);
 }
@@ -63,27 +102,27 @@ export function removeWorkflow(id: string): void {
 }
 
 export function loadRuns(): WorkflowRun[] {
-  return readArray(WORKFLOW_RUNS_KEY).filter(isRun);
+  return runCache ?? readLocalRuns();
+}
+
+function saveRuns(runs: WorkflowRun[]): void {
+  runCache = runs;
+  write(WORKFLOW_RUNS_KEY, runs);
+  persistBackend(runs);
 }
 
 export function saveRun(run: WorkflowRun): void {
   const runs = loadRuns().filter((item) => item.id !== run.id);
   runs.push(run);
-  write(WORKFLOW_RUNS_KEY, runs.slice(-MAX_RUNS));
+  saveRuns(runs.slice(-MAX_RUNS));
 }
 
 export function removeRun(id: string): void {
-  write(
-    WORKFLOW_RUNS_KEY,
-    loadRuns().filter((run) => run.id !== id),
-  );
+  saveRuns(loadRuns().filter((run) => run.id !== id));
 }
 
 export function clearRunsFor(workflowId: string): void {
-  write(
-    WORKFLOW_RUNS_KEY,
-    loadRuns().filter((run) => run.workflowId !== workflowId),
-  );
+  saveRuns(loadRuns().filter((run) => run.workflowId !== workflowId));
 }
 
 export function latestRun(workflowId: string): WorkflowRun | undefined {

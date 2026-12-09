@@ -5,6 +5,12 @@ import { Download, Eye, LayoutGrid, Plus, RefreshCw, Search, Trash2, Upload, X }
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
 import type { GooseApp } from "../../apps";
+import {
+  hydrateInstallSources,
+  installSourceFor,
+  recordInstallSource,
+  removeInstallSource,
+} from "../../installSources";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -24,11 +30,18 @@ export function AppSettings() {
   const [message, setMessage] = useState<string | null>(null);
   const [importHtml, setImportHtml] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
-  const [preview, setPreview] = useState<{ name: string; html: string } | null>(
-    null,
-  );
+  const [preview, setPreview] = useState<{
+    name: string;
+    url?: string;
+    html?: string;
+  } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [, setSourcesReady] = useState(false);
+
+  useEffect(() => {
+    void hydrateInstallSources().then(() => setSourcesReady(true));
+  }, []);
 
   async function refresh() {
     setLoading(true);
@@ -66,6 +79,7 @@ export function AppSettings() {
         return;
       }
       const name = await importApp(importHtml);
+      recordInstallSource("apps", name, { html: importHtml }, "import");
       setImportHtml(null);
       setMessage(t("已导入应用“{name}”", { name }));
       await refresh();
@@ -104,7 +118,15 @@ export function AppSettings() {
     setError(null);
     try {
       const html = await exportApp(app.name);
-      setPreview({ name: app.name, html });
+      if (getPlatformCapabilities().desktop) {
+        const url = await invoke<string>("prepare_app_html", {
+          name: app.name,
+          html,
+        });
+        setPreview({ name: app.name, url });
+      } else {
+        setPreview({ name: app.name, html });
+      }
     } catch (exportError) {
       setError(errorMessage(exportError));
     } finally {
@@ -117,6 +139,7 @@ export function AppSettings() {
     setError(null);
     try {
       await deleteApp(app.name);
+      removeInstallSource("apps", app.name);
       setMessage(t("已删除应用“{name}”", { name: app.name }));
       await refresh();
     } catch (deleteError) {
@@ -262,6 +285,11 @@ export function AppSettings() {
                       {t("可删除")}
                     </span>
                   ) : null}
+                  {installSourceFor("apps", app.name) ? (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      {t("导入")}
+                    </span>
+                  ) : null}
                 </span>
                 <span className="flex shrink-0 items-center gap-1">
                   <button
@@ -326,7 +354,12 @@ export function AppSettings() {
               <button
                 type="button"
                 aria-label={t("关闭预览")}
-                onClick={() => setPreview(null)}
+                onClick={() => {
+                  if (preview.url) {
+                    void invoke("release_app_html").catch(() => {});
+                  }
+                  setPreview(null);
+                }}
                 className="rounded p-1 text-muted-foreground hover:text-foreground"
               >
                 <X className="h-4 w-4" />
@@ -334,8 +367,13 @@ export function AppSettings() {
             </div>
             <iframe
               title={preview.name}
-              sandbox="allow-scripts"
-              srcDoc={preview.html}
+              {...(preview.url
+                ? {
+                    src: preview.url,
+                    sandbox:
+                      "allow-scripts allow-same-origin allow-forms allow-modals",
+                  }
+                : { srcDoc: preview.html ?? "", sandbox: "allow-scripts" })}
               className="min-h-0 flex-1 bg-white"
             />
           </div>

@@ -184,5 +184,7 @@ node scripts/skill-trigger-eval.mjs --target zoder-glm-coding-anthropic:glm-5.4 
 2. GLM `glm-5.4` 用 1 次重复补跑，确认 Coding Plan 在真实引擎里的触发率。
 3. 评测器增加长跑恢复：`session/new` 超时或连接关闭后自动重启引擎并继续。
 4. 把 6 个 provider 都纳入矩阵，观察 v3/v4 在不同模型上的稳定性。
+   已开始：见 `docs/evaluation/skill-trigger-matrix-2026-12-09.md`
+   （DeepSeek / MiniMax 5 次，GLM 1 次；Qwen / Kimi / Doubao 缺 key）。
 5. ~~若要完全隔离用户全局技能，需要给 goose 增加技能根目录/禁用全局技能的开关~~
    已完成：补丁 0065 + 评测器 `--isolate-global-skills`，端到端验证 global 技能不再出现。

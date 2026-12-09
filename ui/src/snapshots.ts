@@ -44,6 +44,32 @@ export async function finishTurn(
   }
 }
 
+export async function markSnapshotRaced(
+  workspace: string,
+  sessionId: string,
+  checkpointId: string,
+): Promise<void> {
+  if (!isTauri() || !workspace || !sessionId) return;
+  try {
+    await invoke("snapshot_mark_raced", {
+      workspace,
+      sessionId,
+      checkpointId,
+    });
+  } catch {
+    // A raced snapshot only loses undo; the turn must not fail.
+  }
+}
+
+export async function warmSnapshots(workspace: string): Promise<void> {
+  if (!isTauri() || !workspace) return;
+  try {
+    await invoke("snapshot_warm", { workspace });
+  } catch {
+    // Warmup is opportunistic; the first checkpoint does the same work.
+  }
+}
+
 export async function planUndo(
   workspace: string,
   sessionId: string,

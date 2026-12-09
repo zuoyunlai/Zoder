@@ -29,12 +29,14 @@
 - 编辑页提供「另存为副本」：清空 `id`、清空 `lastModified` 并给标题加“副本”，保存时创建新配方（FR-009）。
 - 删除配方前重新读取 `last_modified`；变化时使用更强确认，读取失败则阻止删除（FR-010）。
 - 技能合集下载成功后写入 `zoder.skillCollection.<url>` 缓存；失败时读取同一 URL 的缓存并询问是否使用（FR-011）。内置示例来自 `ui/src/builtinSkillCollection.ts`，不依赖网络。后端 `skill_collection.rs` 已提供 20 秒超时、1 MB 上限与内网/回环地址拦截。
-- 配方来源存 `zoder.recipeSources.v1`：导入记录 `originalHash` / `savedHash` / `source`，编辑保存更新 `savedHash`，保留 `originalHash`（FR-012）。
+- 配方来源存应用数据目录的 `recipe-sources.json`（Tauri `read_recipe_sources` / `write_recipe_sources`）：导入记录 `originalHash` / `savedHash` / `source` / `sourceKind`，编辑保存更新 `savedHash`，保留 `originalHash`（FR-012）。
 - 删除导入配方前比较当前哈希与 `savedHash`；不一致时拒绝删除（FR-013）。
+- 链接来源配方在编辑页提供「检查链接更新」：重新解码链接、比较哈希、确认后覆盖同一 id 并更新 `savedHash`（FR-017）。
+- `ui/src/installSources.ts` 记录扩展与应用来源与配置哈希，写应用数据 `install-sources.json`（`read_app_store` / `write_app_store`）；列表显示来源标记，移除时清理（FR-018、FR-019）。
 - 添加自定义扩展前确认 stdio 命令或远程地址；导入应用 HTML 前确认沙箱脚本与网络访问（FR-014、FR-015）。
 - goose 补丁 `0070-project-source-containment.patch` 在创建项目技能前后 canonicalize 目标路径，拒绝符号链接/junction 逃逸（FR-016）。
 - 锁操作放在独立 `try/catch` 中；失败只设置错误信息，不影响已完成的技能操作（NFR-001）。
-- 不新增后端命令；锁读写继续使用 `read_workspace_file` / `write_workspace_file`（NFR-004）。
+- 不新增 npm 依赖或 sidecar 命令；新增四个本地 Tauri 命令读写应用数据中的配方来源与安装来源（NFR-004）。
 
 ## 宪法检查
 
@@ -54,7 +56,7 @@
 - `window.confirm` 是现有设置页的统一确认方式；它不提供差异预览。
 - 配方确认只负责知情，不检查扩展命令是否可信；扩展仍由后端在运行配方时启动。
 - 配方没有重装或更新流程，因此不建立可重装清单；来源与哈希记录在本地，仅用于删除保护。
-- 配方来源存 localStorage，清理站点数据会丢失；删除保护依赖本地记录，不作为服务端安全边界。
+- 配方来源存应用数据 JSON，不在 localStorage；文件损坏时按空记录处理。
 - 导入路径依赖后端返回绝对路径；若后端改为相对路径，校验会拒绝导入并给出错误。
 - 锁写入与技能写入不是原子操作；极端情况下技能已落盘但锁未更新，界面会提示失败，用户可点「更新技能锁」修复。
 - 大小写不敏感比较仅适用于 Windows；当前产品只支持 Windows x64。
@@ -65,7 +67,8 @@
 - `ui/src/components/settings/SkillSettings.test.tsx`：列表与锁展示、更新锁、冲突取消、编辑后记录、删除后移除、导入记录、越界导入拒绝、复制、URL 下载缓存与失败回退、内置示例（FR-001 至 FR-007、FR-011、NFR-001）。
 - `ui/src/components/settings/RecipeSettings.test.tsx`：含 stdio 扩展的配方导入确认与取消（FR-008）、外部修改后的覆盖确认（FR-009）、另存为副本（FR-009）、删除外部修改配方（FR-010）、导入来源与修改后删除拒绝（FR-012、FR-013）。
 - `ui/src/recipeSources.test.ts`：配方哈希、来源记录、保存后哈希更新、移除与损坏存储（FR-012）。
-- `ui/src/components/settings/ExtensionSettings.test.tsx`、`AppSettings.test.tsx`：自定义扩展与应用导入确认（FR-014、FR-015）。
+- `apps/desktop/src-tauri/src/recipe_sources.rs`：应用数据目录读写、缺失回退、非对象/超限拒绝（FR-012）。
+- `ui/src/components/settings/ExtensionSettings.test.tsx`、`AppSettings.test.tsx`：自定义扩展与应用导入确认（FR-014、FR-015）；`installSources.test.ts` 覆盖来源记录（FR-018、FR-019）。
 - `patches/goose/0070-project-source-containment.patch` 测试：`project_skill_sources_reject_symlinked_base`（FR-016，AC-020）。
 - `ui/src/i18n.test.ts`：新增文案均有英文翻译（NFR-003 的界面部分）。
 - 手工验证：在临时工作区创建技能、更新锁、手动改文件后编辑/删除/导入，确认提示与锁状态。

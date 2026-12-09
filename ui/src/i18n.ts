@@ -450,6 +450,8 @@ const EN: Record<string, string> = {
   "内置": "Built-in",
   "同名技能按 项目 → 插件 → 全局 → 内置 的优先级加载；列表只显示生效的一份。":
     "Skills with the same name load in project → plugin → global → built-in order; only the winning entry is listed.",
+  "被覆盖的技能（{count}）": "Shadowed skills ({count})",
+  "被覆盖": "Shadowed",
   "浏览器模式无法编辑模型供应商，请在桌面端操作。":
     "Model providers can only be edited in the desktop app.",
   "供应商 ID 只能包含字母、数字、- 和 _":
@@ -504,6 +506,7 @@ const EN: Record<string, string> = {
   "填入各提供商的 API 密钥即可使用其模型；保存后重启应用生效。":
     "Enter each provider's API key to use its models. Restart the app after saving.",
   "自定义": "Custom",
+  "可用": "Available",
   "编辑 {name}": "Edit {name}",
   "删除 {name}": "Delete {name}",
   "添加模型供应商": "Add provider",
@@ -1022,6 +1025,21 @@ const EN: Record<string, string> = {
     "Recipe \"{name}\" changed after import; deletion was cancelled.",
   "导入来源：{source}": "Imported from: {source}",
   "原始哈希：{hash}": "Original hash: {hash}",
+  "检查链接更新": "Check link for updates",
+  "链接内容没有变化": "The link content has not changed",
+  "链接内容已变化，重新导入会覆盖当前配方。继续吗？":
+    "The link content changed; re-importing will overwrite the current recipe. Continue?",
+  "已从链接重新导入配方": "Recipe re-imported from its link",
+  "重新导入文本": "Re-import text",
+  "重新导入会覆盖当前配方。继续吗？":
+    "Re-importing will overwrite the current recipe. Continue?",
+  "配方已重新导入": "Recipe re-imported",
+  "配方已保存，但来源记录更新失败":
+    "Recipe saved, but the source record could not be updated",
+  "配方已导入，但来源记录更新失败":
+    "Recipe imported, but the source record could not be updated",
+  "配方已删除，但来源记录更新失败":
+    "Recipe deleted, but the source record could not be updated",
   "添加扩展会在本机启动命令：{command}。继续吗？":
     "Adding this extension will start a local command: {command}. Continue?",
   "导入的应用会在沙箱中运行脚本并可能访问网络。继续导入吗？":
@@ -1049,6 +1067,40 @@ const EN: Record<string, string> = {
   "开始运行": "Start run",
   "本次运行已结束。": "This run has ended.",
   "清除运行记录": "Clear run history",
+  "在聊天中执行": "Run in chat",
+  "自动运行到审批": "Run until the next gate",
+  "集合包": "Bundles",
+  "集合包把技能与配方打成一个带哈希的 JSON；导入时逐个校验哈希。集合包未签名，只代表内容未被改动。":
+    "A bundle packs skills and recipes into a hashed JSON; import verifies every item. Bundles are unsigned and only prove the content was not changed.",
+  "导出集合包": "Export bundle",
+  "集合包名称": "Bundle name",
+  "集合包标题": "Bundle title",
+  "团队集合包": "Team bundle",
+  "集合包描述": "Bundle description",
+  "可选描述": "Optional description",
+  "导出全部技能与配方": "Export all skills and recipes",
+  "集合包 JSON": "Bundle JSON",
+  "导入集合包": "Import bundle",
+  "导入集合包 JSON": "Bundle JSON to import",
+  "技能导入到全局": "Import skills globally",
+  "校验并导入": "Verify and import",
+  "从 catalog 导入": "Import from catalog",
+  "Catalog 地址": "Catalog URL",
+  "加载 catalog": "Load catalog",
+  "没有可导出的技能或配方": "No skills or recipes to export",
+  "已生成集合包（{count} 个条目）":
+    "Bundle created ({count} item(s))",
+  "已导入集合包：{skills} 个技能，{recipes} 个配方":
+    "Bundle imported: {skills} skill(s), {recipes} recipe(s)",
+  "部分条目导入失败：{failures}":
+    "Some items failed to import: {failures}",
+  "请先打开一个会话": "Open a session first",
+  "当前会话仍在运行": "The current session is still running",
+  "已发送到当前会话": "Sent to the current session",
+  "自动执行失败，工作流已暂停":
+    "Automatic execution failed; the workflow was paused",
+  "发送步骤超时，工作流已暂停":
+    "Sending the step timed out; the workflow was paused",
   "同名技能已存在于{scope}":
     "A skill with this name already exists in {scope}",
   "导入技能": "Import skill",
@@ -1419,6 +1471,16 @@ const EN: Record<string, string> = {
   "每轮向模型附加一行上下文/成本状态。默认关闭；模型可见面变更建议先评测。":
     "Attach one context/cost line to each prompt. Off by default; evaluate model-visible changes first.",
   "发送时附加状态行": "Attach a status line when sending",
+  "压缩前归档": "Pre-compaction archives",
+  "压缩触发时自动保存当前会话记录":
+    "Saves the session transcript automatically when compaction runs",
+  "暂无归档": "No archives yet",
+  "查看归档": "View archive",
+  "归档加载失败": "Failed to load archive",
+  "显示时已脱敏，文件保存在应用数据目录":
+    "Displayed text is redacted; the file stays in the app data folder",
+  "复制归档": "Copy archive",
+  "关闭归档": "Close archive",
 };
 
 export function hasEnglishTranslation(key: string): boolean {

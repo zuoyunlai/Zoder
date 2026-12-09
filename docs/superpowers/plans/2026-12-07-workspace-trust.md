@@ -935,7 +935,5 @@ git commit -m "docs: note workspace trust behavior"
 
 ## 需求追溯
 
-本计划为历史实施计划，暂无对应的结构化规格（`docs/specs/<id>/PRODUCT.md`）。若补规格，至少需要覆盖以下用户可见行为：
-
-- 未信任工作区不加载项目受控的指令、技能、hooks、插件/MCP、agents、recipes 与 checks（Task 4–8）。
-- 首次打开时提示信任，未信任显示横幅，并可在设置页管理信任（Task 10–12）。
+- 关联规格：`docs/specs/workspace-trust/PRODUCT.md`
+- 需求与验收：见该规格的 FR / NFR / AC 列表；计划中的未覆盖项已写入规格的非目标或假设。

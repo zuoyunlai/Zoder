@@ -62,6 +62,29 @@ describe("workflows", () => {
     ).toThrow(/type/);
   });
 
+  it("supports block scalars and anchors", () => {
+    const workflow = parseWorkflow(`id: full
+title: 完整 YAML
+inputs:
+  path: string
+steps:
+  - id: read
+    type: prompt
+    text: |
+      第一行
+      第二行 {{ inputs.path }}
+  - id: ask
+    type: gate
+    text: &ask 是否继续？
+  - id: again
+    type: gate
+    text: *ask
+`);
+
+    expect(workflow.steps[0].text).toContain("第二行");
+    expect(workflow.steps[2].text).toBe("是否继续？");
+  });
+
   it("finds and fills required inputs", () => {
     const workflow = parseWorkflow(yaml);
     expect(requiredInputs(workflow)).toEqual(["path"]);

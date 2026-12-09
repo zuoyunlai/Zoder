@@ -71,6 +71,24 @@ function quote(name) {
   return `"${String(name).replaceAll('"', '""')}"`;
 }
 
+export function moveFile(
+  source,
+  target,
+  operations = {
+    rename: (from, to) => fs.renameSync(from, to),
+    copy: (from, to) => fs.copyFileSync(from, to),
+    remove: (file) => fs.unlinkSync(file),
+  },
+) {
+  try {
+    operations.rename(source, target);
+  } catch (error) {
+    if (error?.code !== "EXDEV") throw error;
+    operations.copy(source, target);
+    operations.remove(source);
+  }
+}
+
 function stamp() {
   const date = new Date();
   const pad = (value) => String(value).padStart(2, "0");
@@ -607,14 +625,14 @@ export function recoverSessionDb({
           const active = `${dbPath}${suffix}`;
           if (!fs.existsSync(active)) continue;
           const target = path.join(replacedDir, path.basename(active));
-          fs.renameSync(active, target);
+          moveFile(active, target);
           moved.push([active, target]);
         }
         fs.copyFileSync(recoveredPath, dbPath);
       } catch (error) {
         for (const [active, target] of moved) {
           try {
-            fs.renameSync(target, active);
+            moveFile(target, active);
           } catch {
             // Leave the backup in place if restoring also fails.
           }

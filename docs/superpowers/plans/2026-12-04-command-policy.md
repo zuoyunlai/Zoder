@@ -833,7 +833,5 @@ git commit -m "feat: add command-level approval policy to goose"
 
 ## 需求追溯
 
-本计划为历史实施计划，暂无对应的结构化规格（`docs/specs/<id>/PRODUCT.md`）。若补规格，至少需要覆盖以下用户可见行为：
-
-- 命令级 allow / prompt / forbidden 审批，并显示命中的规则与原因（Task 3、5）。
-- 「始终允许/拒绝」只学习安全前缀，不把整个 shell 工具永久放行（Task 4）。
+- 关联规格：`docs/specs/command-policy/PRODUCT.md`
+- 需求与验收：见该规格的 FR / NFR / AC 列表；计划中的未覆盖项已写入规格的非目标或假设。

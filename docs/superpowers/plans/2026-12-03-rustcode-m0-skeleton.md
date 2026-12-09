@@ -823,7 +823,5 @@ git commit -m "test: add dual-client end-to-end coverage and run docs"
 
 ## 需求追溯
 
-本计划为历史实施计划，暂无对应的结构化规格（`docs/specs/<id>/PRODUCT.md`）。若补规格，至少需要覆盖以下用户可见行为：
-
-- DeepSeek（或内置 Mock）流式多轮聊天，会话在重启后可恢复（Task 2–5、9）。
-- 桌面与浏览器通过配对链接共用同一本地服务（Task 6、10）。
+- 关联规格：`docs/specs/m0-rustcode-skeleton/PRODUCT.md`
+- 需求与验收：见该规格的 FR / NFR / AC 列表；计划中的未覆盖项已写入规格的非目标或假设。

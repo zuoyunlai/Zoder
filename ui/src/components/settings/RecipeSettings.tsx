@@ -33,6 +33,7 @@ import {
   type ExtensionEntry,
 } from "../../extensions";
 import {
+  loadRecipeSources,
   recipeHash,
   recipeSourceFor,
   recordRecipeImport,
@@ -254,11 +255,17 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
   const [subDraft, setSubDraft] = useState<SubDraft | null>(null);
   const [subCreate, setSubCreate] = useState<SubCreateDraft | null>(null);
   const [importDraft, setImportDraft] = useState<ImportDraft | null>(null);
+  const [reimportId, setReimportId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [, setSourcesReady] = useState(false);
   const [duplicating, setDuplicating] = useState<RecipeEntry | null>(null);
 
   const providers = choices(configOptions, "provider");
   const models = choices(configOptions, "model");
+
+  useEffect(() => {
+    void loadRecipeSources().then(() => setSourcesReady(true));
+  }, []);
 
   async function refresh() {
     setLoading(true);
@@ -476,13 +483,49 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       }
       await saveRecipe(recipe, draft.id ?? undefined);
       if (draft.id) {
-        await recordRecipeSave(draft.id, recipe);
+        try {
+          await recordRecipeSave(draft.id, recipe);
+        } catch {
+          setMessage(t("配方已保存，但来源记录更新失败"));
+        }
       }
       setDraft(null);
       setMessage(t("配方已保存"));
       await refresh();
     } catch (saveError) {
       setError(errorMessage(saveError));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function reinstallFromLink() {
+    if (!draft?.id) return;
+    const entry = recipeSourceFor(draft.id);
+    if (!entry || entry.sourceKind !== "deeplink") return;
+    setSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const recipe = await decodeRecipe(entry.source);
+      if ((await recipeHash(recipe)) === entry.savedHash) {
+        setMessage(t("链接内容没有变化"));
+        return;
+      }
+      if (
+        !window.confirm(
+          t("链接内容已变化，重新导入会覆盖当前配方。继续吗？"),
+        )
+      ) {
+        return;
+      }
+      await saveRecipe(recipe, draft.id);
+      await recordRecipeSave(draft.id, recipe);
+      setDraft(null);
+      setMessage(t("已从链接重新导入配方"));
+      await refresh();
+    } catch (reinstallError) {
+      setError(errorMessage(reinstallError));
     } finally {
       setSaving(false);
     }
@@ -709,9 +752,37 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
           return;
         }
       }
+      if (reimportId) {
+        if (
+          !window.confirm(t("重新导入会覆盖当前配方。继续吗？"))
+        ) {
+          return;
+        }
+        await saveRecipe(recipe, reimportId);
+        try {
+          await recordRecipeSave(reimportId, recipe);
+        } catch {
+          setMessage(t("配方已保存，但来源记录更新失败"));
+        }
+        setReimportId(null);
+        setImportDraft(null);
+        setMessage(t("配方已重新导入"));
+        await refresh();
+        return;
+      }
       const id = await saveRecipe(recipe);
-      await recordRecipeImport(id, recipe, deeplink ? "deeplink" : "content");
+      try {
+        await recordRecipeImport(
+          id,
+          recipe,
+          deeplink || "content",
+          deeplink ? "deeplink" : "content",
+        );
+      } catch {
+        setMessage(t("配方已导入，但来源记录更新失败"));
+      }
       setImportDraft(null);
+      setReimportId(null);
       setMessage(t("配方已导入"));
       await refresh();
     } catch (importError) {
@@ -768,9 +839,9 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       );
       return;
     }
+    await loadRecipeSources();
     const imported = recipeSourceFor(entry.id);
-    if (imported && (await recipeHash(entry.recipe)) !== imported.savedHash) {
-      setError(
+    if (imported && (await recipeHash(entry.recipe)) !== imported.savedHash) {      setError(
         t("配方“{name}”在导入后被修改，已取消删除。", {
           name: entry.recipe.title,
         }),
@@ -786,7 +857,11 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
     setError(null);
     try {
       await deleteRecipe(entry.id);
-      removeRecipeSource(entry.id);
+      try {
+        await removeRecipeSource(entry.id);
+      } catch {
+        setMessage(t("配方已删除，但来源记录更新失败"));
+      }
       setMessage(t("已删除配方“{name}”", { name: entry.recipe.title }));
       await refresh();
     } catch (deleteError) {
@@ -896,6 +971,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
             type="button"
             onClick={() => {
               setImportDraft(null);
+              setReimportId(null);
               setError(null);
             }}
             className="rounded-md border border-border px-4 py-1.5 text-sm"
@@ -1159,20 +1235,45 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
           {draft.id ? t("编辑配方") : t("新建配方")}
         </h3>
         {provenance ? (
-          <p className="text-[11px] text-muted-foreground">
-            {t("导入来源：{source}", {
-              source:
-                provenance.source === "deeplink"
-                  ? t("配方链接")
-                  : provenance.source === "content"
-                    ? t("文本内容")
-                    : provenance.source,
-            })}
-            {" · "}
-            {t("原始哈希：{hash}", {
-              hash: provenance.originalHash.slice(0, 12),
-            })}
-          </p>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+            <span>
+              {t("导入来源：{source}", {
+                source:
+                  provenance.sourceKind === "deeplink"
+                    ? t("配方链接")
+                    : t("文本内容"),
+              })}
+              {" · "}
+              {t("原始哈希：{hash}", {
+                hash: provenance.originalHash.slice(0, 12),
+              })}
+            </span>
+            {provenance.sourceKind === "deeplink" ? (
+              <button
+                type="button"
+                onClick={() => void reinstallFromLink()}
+                disabled={saving}
+                className="rounded-md border border-border px-2 py-0.5 text-[11px] disabled:opacity-50"
+              >
+                {t("检查链接更新")}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!draft.id) return;
+                  setReimportId(draft.id);
+                  setImportDraft({ deeplink: "", content: "" });
+                  setDraft(null);
+                  setError(null);
+                  setMessage(null);
+                }}
+                className="rounded-md border border-border px-2 py-0.5 text-[11px]"
+              >
+                {t("重新导入文本")}
+              </button>
+            )}
+          </div>
         ) : null}
 
         <div className="grid gap-3 md:grid-cols-2">
@@ -1692,6 +1793,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
           <button
             type="button"
             onClick={() => {
+              setReimportId(null);
               setImportDraft({ deeplink: "", content: "" });
               setError(null);
               setMessage(null);

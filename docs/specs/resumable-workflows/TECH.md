@@ -11,12 +11,12 @@
 
 ## 方案要点
 
-- 解析：JSON 直接 `JSON.parse`；YAML 只支持扁平键值、`inputs` 映射和 `steps` 列表（FR-001、FR-002）。
+- 解析：JSON 直接 `JSON.parse`；YAML 使用前端 `yaml` 包完整解析（含块标量与锚点），再统一校验 schema（FR-001、FR-002）。
 - 校验：id/title/steps 必填，步骤 id 唯一，类型枚举，正文非空；错误统一抛出可显示消息（FR-002、NFR-002）。
 - 插值：只匹配 `{{ inputs.x }}`，缺失输入在 `startRun` 前阻止（FR-003）。
 - 状态机：`running → paused → running`，`running → completed`，任意未结束状态 → `cancelled`；gate 拒绝直接取消（FR-004、FR-005）。
-- 执行边界：步骤正文只复制到剪贴板；组件不导入 Tauri/ACP/shell（FR-006、NFR-001、NFR-003）。
-- 持久化：定义 upsert；运行按 id 保存并保留最近 50 条；`latestRun` 按 `updatedAt` 取最新（FR-007、NFR-002）。
+- 执行边界：步骤正文可复制；非 gate 步骤可调用 `store.send` 发送到当前会话，等待 `status` 从 streaming 回到空闲后前进；自动模式继续发送下一个非 gate 步骤，遇 gate 停止（FR-006、FR-008、NFR-003）。
+- 持久化：定义存 localStorage；运行记录写应用数据 `workflow-runs.json`（`read_app_store` / `write_app_store`），localStorage 作为镜像与迁移来源（FR-007、NFR-002）。
 
 ## 宪法检查
 
@@ -32,16 +32,16 @@
 
 ## 风险
 
-- 受限 YAML 不支持块标量、锚点或多行字符串；复杂 workflow.yml 需要先转成 JSON。
-- 运行状态在 localStorage，清理站点数据会丢失；不进入会话数据库。
-- 步骤是手动推进，适合人工审批的长任务，不适合无人值守执行。
+- 受限 YAML 由 `yaml` 包解析；不支持表达式求值，只做输入插值。
+- 运行记录写应用数据 JSON，并在 localStorage 保留镜像；清理站点数据不会丢失运行历史。
+- 步骤是手动推进：发送后只前进一步，不会自动发送下一步；gate 仍需人工批准。
 - 复制到剪贴板依赖 WebView 权限；失败时显示错误，不自动回退到发送。
 
 ## 测试
 
 - `ui/src/workflows.test.ts`：YAML/JSON 解析、错误、插值、开始、前进、gate、暂停/继续/取消（FR-001 至 FR-005）。
 - `ui/src/workflowStore.test.ts`：定义 upsert/删除、运行保存、最近运行、损坏存储（FR-007、NFR-002）。
-- `ui/src/components/settings/WorkflowSettings.test.tsx`：导入、分步运行、暂停/继续、复制、解析错误（FR-001、FR-004 至 FR-007）。
+- `ui/src/components/settings/WorkflowSettings.test.tsx`：导入、分步运行、暂停/继续、复制、发送到聊天、解析错误（FR-001、FR-004 至 FR-007）。
 - `ui/src/i18n.test.ts`：新增文案有英文翻译。
 
 ## 回滚
@@ -50,4 +50,4 @@
 
 ## 复杂度跟踪
 
-- 未引入通用 YAML 解析器或表达式引擎；受限解析器只覆盖当前 schema，减少依赖与攻击面。
+- 引入 `yaml` 解析依赖以支持完整 YAML；未引入表达式引擎，减少行为面。

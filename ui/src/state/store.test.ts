@@ -10,6 +10,52 @@ import { transcriptText } from "../acp/transcript";
 import { setModelStatusLineEnabled } from "../preferences";
 import { branchParentId, createAppStore, nextBranchName } from "./store";
 
+const snapshotMocks = vi.hoisted(() => ({
+  checkpointTurn: vi.fn(
+    async (..._args: unknown[]): Promise<string | null> => null,
+  ),
+  finishTurn: vi.fn(async (..._args: unknown[]): Promise<void> => {}),
+  markSnapshotRaced: vi.fn(async (..._args: unknown[]): Promise<void> => {}),
+  warmSnapshots: vi.fn(async (..._args: unknown[]): Promise<void> => {}),
+}));
+
+const transcriptMocks = vi.hoisted(() => ({
+  transcriptArchiveContent: vi.fn((..._args: unknown[]) => "{}"),
+  writeTranscriptArchive: vi.fn(
+    async (..._args: unknown[]): Promise<unknown> => null,
+  ),
+}));
+
+vi.mock("../snapshots", () => ({
+  checkpointTurn: (...args: unknown[]) => snapshotMocks.checkpointTurn(...args),
+  finishTurn: (...args: unknown[]) => snapshotMocks.finishTurn(...args),
+  markSnapshotRaced: (...args: unknown[]) =>
+    snapshotMocks.markSnapshotRaced(...args),
+  warmSnapshots: (...args: unknown[]) => snapshotMocks.warmSnapshots(...args),
+}));
+
+vi.mock("../transcripts", () => ({
+  transcriptArchiveContent: (...args: unknown[]) =>
+    transcriptMocks.transcriptArchiveContent(...args),
+  writeTranscriptArchive: (...args: unknown[]) =>
+    transcriptMocks.writeTranscriptArchive(...args),
+}));
+
+beforeEach(() => {
+  snapshotMocks.checkpointTurn.mockReset();
+  snapshotMocks.checkpointTurn.mockResolvedValue(null);
+  snapshotMocks.finishTurn.mockReset();
+  snapshotMocks.finishTurn.mockResolvedValue(undefined);
+  snapshotMocks.markSnapshotRaced.mockReset();
+  snapshotMocks.markSnapshotRaced.mockResolvedValue(undefined);
+  snapshotMocks.warmSnapshots.mockReset();
+  snapshotMocks.warmSnapshots.mockResolvedValue(undefined);
+  transcriptMocks.transcriptArchiveContent.mockReset();
+  transcriptMocks.transcriptArchiveContent.mockReturnValue("{}");
+  transcriptMocks.writeTranscriptArchive.mockReset();
+  transcriptMocks.writeTranscriptArchive.mockResolvedValue(null);
+});
+
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 class FakeConnection implements AcpConnection {
@@ -404,6 +450,147 @@ describe("app store sessions", () => {
     } finally {
       setModelStatusLineEnabled(false);
     }
+  });
+
+  it("prompts before the snapshot finishes", async () => {
+    let resolveCheckpoint: (value: string | null) => void = () => {};
+    snapshotMocks.checkpointTurn.mockImplementation(
+      () =>
+        new Promise<string | null>((resolve) => {
+          resolveCheckpoint = resolve;
+        }),
+    );
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    const sending = store.getState().send("hello");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    expect(snapshotMocks.finishTurn).not.toHaveBeenCalled();
+
+    connection.releasePendingPrompt();
+    resolveCheckpoint("cp1");
+    await sending;
+
+    expect(snapshotMocks.markSnapshotRaced).not.toHaveBeenCalled();
+    expect(snapshotMocks.finishTurn).toHaveBeenCalledWith(
+      store.getState().workspace,
+      expect.any(String),
+      "cp1",
+    );
+  });
+
+  it("marks a checkpoint raced when a writing tool starts early", async () => {
+    let resolveCheckpoint: (value: string | null) => void = () => {};
+    snapshotMocks.checkpointTurn.mockImplementation(
+      () =>
+        new Promise<string | null>((resolve) => {
+          resolveCheckpoint = resolve;
+        }),
+    );
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    const sending = store.getState().send("hello");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    const sessionId = store.getState().currentId;
+    expect(sessionId).toBeTruthy();
+    connection.emitUpdate(sessionId as string, {
+      sessionUpdate: "tool_call",
+      toolCallId: "tool-1",
+      title: "shell",
+      kind: "execute",
+      status: "pending",
+    } as never);
+
+    connection.releasePendingPrompt();
+    resolveCheckpoint("cp2");
+    await sending;
+
+    expect(snapshotMocks.markSnapshotRaced).toHaveBeenCalledWith(
+      store.getState().workspace,
+      sessionId,
+      "cp2",
+    );
+    expect(snapshotMocks.finishTurn).toHaveBeenCalledWith(
+      store.getState().workspace,
+      sessionId,
+      "cp2",
+    );
+  });
+
+  it("archives the transcript when a compaction usage arrives", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    const sessionId = store.getState().currentId as string;
+
+    connection.emitCustom({
+      sessionId,
+      update: {
+        sessionUpdate: "message_usage",
+        usage: { inputTokens: 4, isCompaction: true },
+      },
+    });
+    await tick();
+
+    expect(transcriptMocks.transcriptArchiveContent).toHaveBeenCalledWith(
+      sessionId,
+      expect.any(Array),
+    );
+    expect(transcriptMocks.writeTranscriptArchive).toHaveBeenCalledWith(
+      sessionId,
+      "{}",
+    );
+
+    connection.emitCustom({
+      sessionId,
+      update: {
+        sessionUpdate: "message_usage",
+        usage: { inputTokens: 2 },
+      },
+    });
+    await tick();
+    expect(transcriptMocks.writeTranscriptArchive).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not mark a checkpoint raced for read-only tools", async () => {    let resolveCheckpoint: (value: string | null) => void = () => {};
+    snapshotMocks.checkpointTurn.mockImplementation(
+      () =>
+        new Promise<string | null>((resolve) => {
+          resolveCheckpoint = resolve;
+        }),
+    );
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    const sending = store.getState().send("hello");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    const sessionId = store.getState().currentId as string;
+    connection.emitUpdate(sessionId, {
+      sessionUpdate: "tool_call",
+      toolCallId: "tool-2",
+      title: "read file",
+      kind: "read",
+      status: "pending",
+    } as never);
+
+    connection.releasePendingPrompt();
+    resolveCheckpoint("cp3");
+    await sending;
+
+    expect(snapshotMocks.markSnapshotRaced).not.toHaveBeenCalled();
+    expect(snapshotMocks.finishTurn).toHaveBeenCalledWith(
+      store.getState().workspace,
+      sessionId,
+      "cp3",
+    );
   });
 
   it("starts a new session while another turn is running", async () => {

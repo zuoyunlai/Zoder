@@ -4,6 +4,7 @@
 compile_error!("Zoder desktop currently supports Windows only");
 
 mod acp_proxy;
+mod app_store;
 mod bootstrap;
 mod claude_agents;
 mod drafts;
@@ -26,6 +27,7 @@ mod platform;
 mod preview_proxy;
 mod provider_models;
 mod query;
+mod recipe_sources;
 mod redaction;
 mod redaction_settings;
 mod review_package;
@@ -38,6 +40,7 @@ mod skill_probe;
 mod snapshot_maintenance;
 mod snapshots;
 mod symbol_index;
+mod transcript_archive;
 mod updater;
 mod workspace;
 mod workspace_trust;
@@ -273,6 +276,8 @@ fn main() {
             snapshots::snapshot_status,
             snapshots::snapshot_checkpoint,
             snapshots::snapshot_finish,
+            snapshots::snapshot_mark_raced,
+            snapshots::snapshot_warm,
             snapshots::snapshot_plan_undo,
             snapshots::snapshot_undo,
             snapshots::snapshot_restore_overwritten,
@@ -284,8 +289,16 @@ fn main() {
             drafts::draft_list,
             drafts::draft_set,
             drafts::draft_delete,
+            transcript_archive::archive_transcript_write,
+            transcript_archive::archive_transcript_list,
+            transcript_archive::archive_transcript_read,
             hooks_info::list_hooks,
             skill_collection::fetch_skill_collection,
+            skill_collection::fetch_remote_text,
+            recipe_sources::read_recipe_sources,
+            recipe_sources::write_recipe_sources,
+            app_store::read_app_store,
+            app_store::write_app_store,
             skill_probe::start_skill_probe,
             skill_probe::stop_skill_probe,
             claude_agents::list_claude_agents,
@@ -301,6 +314,8 @@ fn main() {
             media::release_workspace_media,
             html_preview::prepare_workspace_html,
             html_preview::release_workspace_html,
+            html_preview::prepare_app_html,
+            html_preview::release_app_html,
             workspace::write_workspace_file,
             review_package::write_review_package,
             workspace::create_workspace_entry,

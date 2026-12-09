@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { PromptAttachment } from "./attachments";
+import { storedBootstrap } from "./bootstrap";
 import { logWarn } from "./log";
 import { createVersionedStorage } from "./settings/schema";
 
@@ -73,6 +74,99 @@ export interface AdoptedDraft {
   attachments: PromptAttachment[];
 }
 
+interface DraftSetInput {
+  sessionId: string;
+  text: string;
+  seq: number;
+  attachments: PromptAttachment[];
+}
+
+interface RemoteTransport {
+  list(): Promise<RemoteDraft[]>;
+  set(input: DraftSetInput): Promise<DraftSaveResult>;
+  delete(sessionId: string): Promise<void>;
+}
+
+const tauriTransport: RemoteTransport = {
+  list: () => invoke<RemoteDraft[]>("draft_list"),
+  set: (input) =>
+    invoke<DraftSaveResult>("draft_set", {
+      sessionId: input.sessionId,
+      text: input.text,
+      seq: input.seq,
+      attachments: input.attachments,
+    }),
+  delete: (sessionId) => invoke("draft_delete", { sessionId }),
+};
+
+function draftBaseUrl(acpUrl: string): string | null {
+  try {
+    const url = new URL(acpUrl);
+    url.protocol = url.protocol === "wss:" ? "https:" : "http:";
+    url.pathname = "/";
+    url.search = "";
+    url.hash = "";
+    return url.toString().replace(/\/$/, "");
+  } catch {
+    return null;
+  }
+}
+
+function browserTransport(): RemoteTransport | null {
+  const bootstrap = storedBootstrap();
+  if (!bootstrap || bootstrap.readOnly) return null;
+  const base = draftBaseUrl(bootstrap.acpUrl);
+  if (!base) return null;
+  const authorization = `Bearer ${bootstrap.token}`;
+  const request = async (path: string, init?: RequestInit) => {
+    const response = await fetch(`${base}${path}`, {
+      ...init,
+      headers: {
+        Authorization: authorization,
+        ...(init?.headers as Record<string, string> | undefined),
+      },
+    });
+    if (!response.ok) {
+      let message = `HTTP ${response.status}`;
+      try {
+        const data = (await response.json()) as { error?: unknown };
+        if (typeof data.error === "string" && data.error) message = data.error;
+      } catch {
+        // Keep the status when the gateway did not send a JSON error body.
+      }
+      throw new Error(message);
+    }
+    return response;
+  };
+  return {
+    list: async () => {
+      const response = await request("/draft/list");
+      const data = (await response.json()) as unknown;
+      return Array.isArray(data) ? (data as RemoteDraft[]) : [];
+    },
+    set: async (input) => {
+      const response = await request("/draft/set", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      return (await response.json()) as DraftSaveResult;
+    },
+    delete: async (sessionId) => {
+      await request("/draft/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId }),
+      });
+    },
+  };
+}
+
+function remoteTransport(): RemoteTransport | null {
+  if (isTauri()) return tauriTransport;
+  return browserTransport();
+}
+
 const synced = new Map<string, string>();
 const syncedAttachments = new Map<string, string>();
 let seqCounter = 0;
@@ -87,13 +181,14 @@ function attachmentSignature(items: PromptAttachment[] | undefined): string {
 }
 
 async function pushDraft(
+  transport: RemoteTransport,
   sessionId: string,
   text: string,
   attachments: PromptAttachment[],
   onError?: (message: string) => void,
 ): Promise<DraftSaveResult | null> {
   try {
-    const result = await invoke<DraftSaveResult>("draft_set", {
+    const result = await transport.set({
       sessionId,
       text,
       seq: nextSeq(),
@@ -114,9 +209,12 @@ async function pushDraft(
   }
 }
 
-async function deleteDraft(sessionId: string): Promise<void> {
+async function deleteDraft(
+  transport: RemoteTransport,
+  sessionId: string,
+): Promise<void> {
   try {
-    await invoke("draft_delete", { sessionId });
+    await transport.delete(sessionId);
     synced.delete(sessionId);
     syncedAttachments.delete(sessionId);
   } catch (error) {
@@ -126,9 +224,10 @@ async function deleteDraft(sessionId: string): Promise<void> {
 
 export async function hydrateDrafts(): Promise<DraftSnapshot> {
   const local = loadDrafts();
-  if (!isTauri()) return { drafts: local, attachments: {} };
+  const transport = remoteTransport();
+  if (!transport) return { drafts: local, attachments: {} };
   try {
-    const remote = await invoke<RemoteDraft[]>("draft_list");
+    const remote = await transport.list();
     const drafts: Record<string, string> = { ...local };
     const attachments: Record<string, PromptAttachment[]> = {};
     const remoteIds = new Set<string>();
@@ -144,7 +243,7 @@ export async function hydrateDrafts(): Promise<DraftSnapshot> {
     }
     for (const [sessionId, text] of Object.entries(local)) {
       if (!remoteIds.has(sessionId) && text.trim()) {
-        void pushDraft(sessionId, text, []);
+        void pushDraft(transport, sessionId, text, []);
       }
     }
     saveDrafts(drafts);
@@ -160,7 +259,8 @@ export async function flushRemoteDrafts(
   onError?: (message: string) => void,
 ): Promise<Record<string, AdoptedDraft>> {
   const adopted: Record<string, AdoptedDraft> = {};
-  if (!isTauri()) return adopted;
+  const transport = remoteTransport();
+  if (!transport) return adopted;
   const sessionIds = new Set([
     ...Object.keys(snapshot.drafts),
     ...Object.keys(snapshot.attachments),
@@ -174,11 +274,17 @@ export async function flushRemoteDrafts(
     if (!textChanged && !attachmentsChanged) continue;
     if (!text.trim() && attachments.length === 0) {
       if (synced.has(sessionId) || syncedAttachments.has(sessionId)) {
-        await deleteDraft(sessionId);
+        await deleteDraft(transport, sessionId);
       }
       continue;
     }
-    const result = await pushDraft(sessionId, text, attachments, onError);
+    const result = await pushDraft(
+      transport,
+      sessionId,
+      text,
+      attachments,
+      onError,
+    );
     if (result && !result.accepted) {
       adopted[sessionId] = {
         text: result.entry.text,
@@ -201,7 +307,7 @@ export function scheduleRemoteDraftSave(
   snapshot: DraftSnapshot,
   handlers: DraftSyncHandlers = {},
 ): void {
-  if (!isTauri()) return;
+  if (!remoteTransport()) return;
   pendingSnapshot = snapshot;
   if (saveTimer) window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {

@@ -46,6 +46,7 @@ const notes = {
 
 describe("AppSettings", () => {
   beforeEach(() => {
+    localStorage.clear();
     for (const fn of [storeState.listApps, storeState.importApp, storeState.exportApp, storeState.deleteApp, invokeMock]) {
       fn.mockReset();
     }
@@ -53,7 +54,13 @@ describe("AppSettings", () => {
     storeState.importApp.mockResolvedValue("Notes");
     storeState.exportApp.mockResolvedValue("<html>app</html>");
     storeState.deleteApp.mockResolvedValue(undefined);
-    invokeMock.mockResolvedValue(undefined);
+    invokeMock.mockImplementation((command: string) =>
+      command === "read_app_store"
+        ? Promise.resolve("null")
+        : command === "prepare_app_html"
+          ? Promise.resolve("http://127.0.0.1:9/ticket/")
+          : Promise.resolve(undefined),
+    );
   });
 
   afterEach(cleanup);
@@ -136,7 +143,7 @@ describe("AppSettings", () => {
     expect(await screen.findByText("已导出到 Clock.html")).toBeInTheDocument();
   });
 
-  it("previews an app in a sandboxed frame", async () => {
+  it("previews an app through the local preview server", async () => {
     render(<AppSettings />);
     await screen.findByText("Clock");
 
@@ -144,8 +151,15 @@ describe("AppSettings", () => {
 
     const frame = await screen.findByTitle("Clock");
     expect(frame.tagName).toBe("IFRAME");
-    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
-    expect(frame.getAttribute("srcdoc")).toBe("<html>app</html>");
+    expect(invokeMock).toHaveBeenCalledWith("prepare_app_html", {
+      name: "Clock",
+      html: "<html>app</html>",
+    });
+    expect(frame.getAttribute("src")).toBe("http://127.0.0.1:9/ticket/");
+    expect(frame.getAttribute("sandbox")).toContain("allow-same-origin");
+
+    fireEvent.click(screen.getByRole("button", { name: "关闭预览" }));
+    expect(invokeMock).toHaveBeenCalledWith("release_app_html");
   });
 
   it("deletes a deletable app after confirmation", async () => {

@@ -14,8 +14,6 @@ import {
   Stethoscope,
 } from "lucide-react";
 import { visibleTranscript } from "./transcriptView";
-import { transcriptText } from "./acp/transcript";
-import type { MessageEstimate } from "./components/ContextInspector";
 import { ChatPane } from "./components/ChatPane";
 import type {
   ComposerMenuAction,
@@ -375,27 +373,6 @@ export default function App() {
     currentId,
     items,
   );
-  const messageEstimates = useMemo<MessageEstimate[]>(() => {
-    const labels: Record<string, string> = {
-      user: "用户消息",
-      assistant: "助手消息",
-      tool: "工具调用",
-      thought: "思考",
-      error: "错误",
-    };
-    const estimates: MessageEstimate[] = [];
-    let index = 0;
-    for (const item of items) {
-      const text = transcriptText(item);
-      if (!text.trim()) continue;
-      index += 1;
-      estimates.push({
-        label: `${index}. ${t(labels[item.kind] ?? item.kind)}`,
-        tokens: Math.ceil(text.length / 4),
-      });
-    }
-    return estimates.slice(-50);
-  }, [items, t]);
   const permission = useAppStore((state) => state.permission);
   const elicitation = useAppStore((state) => state.elicitation);
   const oauth = useAppStore((state) => state.oauth);
@@ -2296,7 +2273,8 @@ export default function App() {
         }
         contextReport={contextReport}
         onLoadContextReport={() => void loadContextReport()}
-        messageEstimates={messageEstimates}
+        messageItems={items}
+        sessionId={currentId}
         indexing={symbolIndexing}
         onUndoFiles={
           isTauri() ? () => void undoLastTurnFiles() : undefined

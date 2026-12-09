@@ -38,9 +38,8 @@ fn is_blocked_host(host: &str) -> bool {
     }
 }
 
-#[tauri::command]
-pub async fn fetch_skill_collection(url: String) -> Result<String, String> {
-    let url = validate_collection_url(&url)?;
+async fn fetch_text(url: &str) -> Result<String, String> {
+    let url = validate_collection_url(url)?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(TIMEOUT_SECONDS))
         .redirect(reqwest::redirect::Policy::limited(3))
@@ -58,16 +57,26 @@ pub async fn fetch_skill_collection(url: String) -> Result<String, String> {
         .content_length()
         .is_some_and(|length| length > MAX_COLLECTION_BYTES as u64)
     {
-        return Err("合集文件超过 1 MB".to_string());
+        return Err("远程文件超过 1 MB".to_string());
     }
     let bytes = response
         .bytes()
         .await
         .map_err(|error| format!("读取失败：{error}"))?;
     if bytes.len() > MAX_COLLECTION_BYTES {
-        return Err("合集文件超过 1 MB".to_string());
+        return Err("远程文件超过 1 MB".to_string());
     }
-    String::from_utf8(bytes.to_vec()).map_err(|_| "合集文件不是 UTF-8 文本".to_string())
+    String::from_utf8(bytes.to_vec()).map_err(|_| "远程文件不是 UTF-8 文本".to_string())
+}
+
+#[tauri::command]
+pub async fn fetch_skill_collection(url: String) -> Result<String, String> {
+    fetch_text(&url).await
+}
+
+#[tauri::command]
+pub async fn fetch_remote_text(url: String) -> Result<String, String> {
+    fetch_text(&url).await
 }
 
 #[cfg(test)]

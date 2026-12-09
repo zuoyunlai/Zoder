@@ -7,7 +7,9 @@
 - `ui/src/skillLayers.ts`：`skillLayer` 与 `skillLayerKey` 纯函数。
 - `ui/src/components/settings/SkillSettings.tsx`：技能列表与来源徽标。
 - `ui/src/skills.ts`：`SkillEntry` 类型；`type` 为 `builtinSkill`，`path` 为绝对路径或 `builtin://`。
-- sidecar `discover_skills_with_config` 按目录顺序去重；项目 → 项目插件 → 全局 → 全局插件 → 内置。
+- sidecar `sources/list` 支持 `includeShadowed`，按目录顺序返回全部层并写入 `properties.shadowed`（补丁 `0071-source-layers.patch`）。
+- `ui/src/acp/connection.ts` 新增 `listSkillLayers`；`store.listSkillLayers` 在旧后端上回退到 `listSkills`。
+- `SkillSettings` 用 `layers` 状态展示被覆盖技能，普通列表仍使用生效条目。
 
 ## 方案要点
 
@@ -32,13 +34,14 @@
 ## 风险
 
 - 插件目录命名若变化，分类会退回按 `global` 归类；路径规则集中在 `skillLayers.ts`。
-- 不展示被覆盖条目，用户无法看到“被项目技能盖住的全局版本”；需要后续 sidecar 查询。
+- 不展示被覆盖条目全文，只展示名称、层与标记；需要完整正文时打开对应文件。
 - 内置技能没有 `path` 时的分类依赖 `type`；若后端改用其他序列化值，需要同步。
 
 ## 测试
 
-- `ui/src/skillLayers.test.ts`：四类来源、i18n key、反斜杠路径（FR-001、NFR-002、NFR-003）。
-- `ui/src/components/settings/SkillSettings.test.tsx`：内置徽标渲染（FR-002、AC-002）。
+- `ui/src/skillLayers.test.ts`：四类来源、i18n key、反斜杠/正斜杠/大小写路径（FR-001、NFR-002、NFR-003）。
+- `ui/src/components/settings/SkillSettings.test.tsx`：生效层徽标与被覆盖技能列表（FR-002、FR-004、AC-002、AC-006）。
+- `patches/goose/0071-source-layers.patch`：`skill_layers_marks_shadowed_entries` 验证分层顺序与 shadowed 标记（FR-003、AC-003）。
 - `ui/src/i18n.test.ts`：新增文案有英文翻译。
 
 ## 回滚

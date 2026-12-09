@@ -43,6 +43,10 @@ const IGNORED_DIRS: &[&str] = &[
 const IGNORED_FILES: &[&str] = &[".DS_Store", "Thumbs.db"];
 
 static PREVIEW_CANCELS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+/// Rapid preview switching can queue many large decodes; serialize them so
+/// peak memory stays near one decoded image, and drop queued requests that
+/// were cancelled before they start.
+static IMAGE_DECODE_SLOT: Mutex<()> = Mutex::new(());
 
 struct CancelRegistration {
     id: String,
@@ -500,6 +504,13 @@ fn render_image_with_cancel(
     let (sender, receiver) = std::sync::mpsc::channel();
     let worker_cancel = Arc::clone(&cancel);
     std::thread::spawn(move || {
+        if is_cancelled(Some(worker_cancel.as_ref())) {
+            let _ = sender.send(Err(cancelled_error()));
+            return;
+        }
+        let _slot = IMAGE_DECODE_SLOT
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if is_cancelled(Some(worker_cancel.as_ref())) {
             let _ = sender.send(Err(cancelled_error()));
             return;

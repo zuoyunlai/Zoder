@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../platform/policy";
-import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderLock, FolderOpen, GraduationCap, History, Info, Languages, LayoutGrid, ListChecks, Lock, MessageSquare, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Users, Webhook, X } from "lucide-react";
+import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderLock, FolderOpen, GraduationCap, History, Info, Languages, LayoutGrid, ListChecks, Lock, MessageSquare, Package, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Users, Webhook, X } from "lucide-react";
 import { Activity } from "lucide-react";
 import { useT } from "../i18n";
 import { createVersionedStorage } from "../settings/schema";
@@ -19,6 +19,7 @@ import {
 } from "../update";
 import { AgentSettings } from "./settings/AgentSettings";
 import { AppSettings } from "./settings/AppSettings";
+import { BundleSettings } from "./settings/BundleSettings";
 import { AutonomySettings } from "./settings/AutonomySettings";
 import { ChatSettings } from "./settings/ChatSettings";
 import { ExtensionSettings } from "./settings/ExtensionSettings";
@@ -68,6 +69,7 @@ export type Section =
   | "recipes"
   | "skills"
   | "workflows"
+  | "bundles"
   | "subagents"
   | "extensions"
   | "mcp"
@@ -163,6 +165,12 @@ const SECTIONS = [
     label: "工作流",
     icon: ListChecks,
     keywords: ["工作流", "workflow", "步骤", "审批"],
+  },
+  {
+    id: "bundles",
+    label: "集合包",
+    icon: Package,
+    keywords: ["集合包", "bundle", "catalog", "导入", "导出"],
   },
   {
     id: "subagents",
@@ -362,6 +370,7 @@ export function SettingsDialog({
             ) : null}
             {section === "skills" ? <SkillSettings /> : null}
             {section === "workflows" ? <WorkflowSettings /> : null}
+            {section === "bundles" ? <BundleSettings /> : null}
             {section === "subagents" ? <ClaudeAgentSettings /> : null}
             {section === "extensions" ? <ExtensionSettings /> : null}
             {section === "apps" ? <AppSettings /> : null}

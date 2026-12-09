@@ -6,7 +6,6 @@ import type { PromptAttachment } from "../attachments";
 import { transcriptText, type TranscriptItem } from "../acp/transcript";
 import { turnDiffs } from "../acp/turnDiff";
 import { Composer } from "./Composer";
-import { DictationButton } from "./DictationButton";
 import { SubagentPanel } from "./SubagentPanel";
 import { TaskLedger } from "./TaskLedger";
 import { CompanionPanel } from "./CompanionPanel";
@@ -412,35 +411,32 @@ export function ChatPane({
           {t("只读连接：可以查看会话，不能发送消息或审批。")}
         </p>
       ) : (
-        <>
-          {dictation && onToggleDictation ? (
-            <DictationButton {...dictation} onToggle={onToggleDictation} />
-          ) : null}
-          <Composer
-            ref={composerRef}
-            streaming={streaming}
-            queued={queued}
-            value={draft ?? ""}
-            initialAttachments={attachments}
-            onAttachmentsChange={onAttachmentsChange}
-            chips={chips}
-            mode={mode}
-            model={model}
-            menuActions={menuActions}
-            searchMentions={searchMentions}
-            attachMention={attachMention}
-            onOpenAttachment={onOpenAttachment}
-            contentWidth={contentWidth}
-            commands={commands}
-            commandsDisabled={commandsDisabled}
-            lastMessage={lastMessage}
-            history={history}
-            onChange={onDraftChange ?? (() => {})}
-            onSend={send}
-            onSteer={onSteer}
-            onCancel={onCancel}
-          />
-        </>
+        <Composer
+          ref={composerRef}
+          streaming={streaming}
+          queued={queued}
+          value={draft ?? ""}
+          initialAttachments={attachments}
+          onAttachmentsChange={onAttachmentsChange}
+          chips={chips}
+          mode={mode}
+          model={model}
+          menuActions={menuActions}
+          dictation={dictation}
+          onToggleDictation={onToggleDictation}
+          searchMentions={searchMentions}
+          attachMention={attachMention}
+          onOpenAttachment={onOpenAttachment}
+          contentWidth={contentWidth}
+          commands={commands}
+          commandsDisabled={commandsDisabled}
+          lastMessage={lastMessage}
+          history={history}
+          onChange={onDraftChange ?? (() => {})}
+          onSend={send}
+          onSteer={onSteer}
+          onCancel={onCancel}
+        />
       )}
     </div>
   );

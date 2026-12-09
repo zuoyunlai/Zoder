@@ -274,7 +274,5 @@ git commit -m "test: verify patched goose UTF-8, diff and provider presets"
 
 ## 需求追溯
 
-本计划为历史实施计划，暂无对应的结构化规格（`docs/specs/<id>/PRODUCT.md`）。若补规格，至少需要覆盖以下用户可见行为：
-
-- Windows 上读取无 BOM UTF-8 中文文件不再乱码（Task 2）。
-- `write` / `edit` 工具完成后客户端能看到结构化 diff（Task 3）。
+- 关联规格：`docs/specs/provider-reliability/PRODUCT.md`
+- 需求与验收：见该规格的 FR / NFR / AC 列表；计划中的未覆盖项已写入规格的非目标或假设。

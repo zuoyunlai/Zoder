@@ -188,7 +188,11 @@ fn write_file(path: &Path, file: &DraftFile) -> Result<(), String> {
     crate::fsutil::atomic_write(path, &bytes).map_err(|error| error.to_string())
 }
 
-fn get(state: &DraftsState, root: &Path, session_id: &str) -> Result<Option<DraftEntry>, String> {
+pub(crate) fn get(
+    state: &DraftsState,
+    root: &Path,
+    session_id: &str,
+) -> Result<Option<DraftEntry>, String> {
     let _guard = state.lock.lock().map_err(|error| error.to_string())?;
     let file = load_file(&drafts_path(root));
     Ok(file
@@ -197,7 +201,7 @@ fn get(state: &DraftsState, root: &Path, session_id: &str) -> Result<Option<Draf
         .map(|draft| entry(session_id, draft)))
 }
 
-fn list(state: &DraftsState, root: &Path) -> Result<Vec<DraftEntry>, String> {
+pub(crate) fn list(state: &DraftsState, root: &Path) -> Result<Vec<DraftEntry>, String> {
     let _guard = state.lock.lock().map_err(|error| error.to_string())?;
     let file = load_file(&drafts_path(root));
     Ok(file
@@ -207,7 +211,7 @@ fn list(state: &DraftsState, root: &Path) -> Result<Vec<DraftEntry>, String> {
         .collect())
 }
 
-fn set(
+pub(crate) fn set(
     state: &DraftsState,
     root: &Path,
     session_id: &str,
@@ -269,7 +273,7 @@ fn set(
     })
 }
 
-fn delete(state: &DraftsState, root: &Path, session_id: &str) -> Result<(), String> {
+pub(crate) fn delete(state: &DraftsState, root: &Path, session_id: &str) -> Result<(), String> {
     let _guard = state.lock.lock().map_err(|error| error.to_string())?;
     valid_session_id(session_id)?;
     let path = drafts_path(root);

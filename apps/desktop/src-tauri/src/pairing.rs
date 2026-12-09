@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::goose::GooseState;
 
@@ -21,6 +21,10 @@ const PEER_IDLE_RESET: Duration = Duration::from_secs(600);
 const MAX_RUNTIME_CONFIG_BYTES: u64 = 16 * 1024;
 const MAX_RUNTIME_FEATURES: usize = 64;
 const MAX_BRANDING_CHARS: usize = 64;
+const MAX_HTTP_BODY: usize = 8 * 1024;
+/// Draft attachments carry data URLs (up to 12 MB per session), so the
+/// draft routes get their own body cap instead of the pairing handshake's.
+const MAX_DRAFT_BODY: usize = 16 * 1024 * 1024;
 
 struct ConnectionSlot(Arc<AtomicUsize>);
 
@@ -450,6 +454,17 @@ fn handle_connection(
         return handle_pair_request(client, peer, &head, gateway);
     }
 
+    if path.starts_with("/draft/") {
+        let state = app.state::<crate::drafts::DraftsState>();
+        let root = match crate::data_root() {
+            Ok(root) => root,
+            Err(_) => {
+                return write_response(&mut client, 500, "text/plain", b"Internal Server Error")
+            }
+        };
+        return handle_draft_request(&mut client, method, path, &head, gateway, &state, &root);
+    }
+
     if method != "GET" {
         return write_response(&mut client, 405, "text/plain", b"Method Not Allowed");
     }
@@ -597,7 +612,7 @@ fn handle_pair_request(
     if !pair_attempt_allowed(gateway, peer) {
         return write_response(&mut client, 429, "text/plain", b"Too Many Requests");
     }
-    let Ok(body) = read_body(&mut client, head) else {
+    let Ok(body) = read_body(&mut client, head, MAX_HTTP_BODY) else {
         return write_response(&mut client, 400, "text/plain", b"Bad Request");
     };
     let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
@@ -620,15 +635,121 @@ fn handle_pair_request(
     write_json_response(&mut client, 200, body.as_bytes())
 }
 
-fn read_body(stream: &mut TcpStream, head: &str) -> std::io::Result<Vec<u8>> {
-    const MAX_BODY: usize = 8 * 1024;
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DraftSetRequest {
+    session_id: String,
+    text: String,
+    seq: u64,
+    #[serde(default)]
+    attachments: Vec<crate::drafts::DraftAttachment>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DraftDeleteRequest {
+    session_id: String,
+}
+
+/// Draft routes for the served pairing page. Unlike `/pair`, their bodies can
+/// exceed the 8 KB handshake cap, so this route reads its own (larger) limit
+/// after checking the issued client token.
+fn handle_draft_request(
+    client: &mut TcpStream,
+    method: &str,
+    path: &str,
+    head: &str,
+    gateway: &Gateway,
+    state: &crate::drafts::DraftsState,
+    data_root: &Path,
+) -> std::io::Result<()> {
+    let Some(token) = header_value(head, "authorization")
+        .and_then(bearer_token)
+        .filter(|token| gateway.tokens.contains(token))
+    else {
+        return write_response(client, 403, "text/plain", b"Forbidden");
+    };
+    if header_value(head, "origin").is_some()
+        && !origin_allowed(head, &gateway.lan_ip, gateway.pair_port)
+    {
+        return write_response(client, 403, "text/plain", b"Forbidden");
+    }
+
+    match (method, path) {
+        ("GET", "/draft/list") => match crate::drafts::list(state, data_root) {
+            Ok(entries) => write_json_response(
+                client,
+                200,
+                &serde_json::to_vec(&entries).unwrap_or_else(|_| b"[]".to_vec()),
+            ),
+            Err(error) => write_json_error(client, 500, &error),
+        },
+        ("POST", "/draft/set") => {
+            if gateway.read_only || gateway.tokens.is_read_only(token) {
+                return write_response(client, 403, "text/plain", b"Forbidden");
+            }
+            client.set_read_timeout(Some(Duration::from_secs(30)))?;
+            let body = match read_body(client, head, MAX_DRAFT_BODY) {
+                Ok(body) => body,
+                Err(_) => return write_response(client, 413, "text/plain", b"Payload Too Large"),
+            };
+            let Ok(request) = serde_json::from_slice::<DraftSetRequest>(&body) else {
+                return write_json_error(client, 400, "invalid draft body");
+            };
+            match crate::drafts::set(
+                state,
+                data_root,
+                &request.session_id,
+                &request.text,
+                request.seq,
+                request.attachments,
+            ) {
+                Ok(result) => write_json_response(
+                    client,
+                    200,
+                    &serde_json::to_vec(&result).unwrap_or_else(|_| b"{}".to_vec()),
+                ),
+                Err(error) => write_json_error(client, 400, &error),
+            }
+        }
+        ("POST", "/draft/delete") => {
+            if gateway.read_only || gateway.tokens.is_read_only(token) {
+                return write_response(client, 403, "text/plain", b"Forbidden");
+            }
+            client.set_read_timeout(Some(Duration::from_secs(30)))?;
+            let body = match read_body(client, head, MAX_DRAFT_BODY) {
+                Ok(body) => body,
+                Err(_) => return write_response(client, 413, "text/plain", b"Payload Too Large"),
+            };
+            let Ok(request) = serde_json::from_slice::<DraftDeleteRequest>(&body) else {
+                return write_json_error(client, 400, "invalid draft body");
+            };
+            match crate::drafts::delete(state, data_root, &request.session_id) {
+                Ok(()) => write_json_response(client, 200, br#"{"ok":true}"#),
+                Err(error) => write_json_error(client, 400, &error),
+            }
+        }
+        _ => write_response(client, 404, "text/plain", b"Not Found"),
+    }
+}
+
+fn write_json_error(stream: &mut TcpStream, status: u16, message: &str) -> std::io::Result<()> {
+    let body = serde_json::json!({ "error": message });
+    write_json_response(
+        stream,
+        status,
+        &serde_json::to_vec(&body).unwrap_or_default(),
+    )
+}
+
+fn read_body(stream: &mut TcpStream, head: &str, max: usize) -> std::io::Result<Vec<u8>> {
     let length = header_value(head, "content-length")
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(0);
     if length == 0 {
         return Ok(Vec::new());
     }
-    if length > MAX_BODY {
+    if length > max {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "request body too large",
@@ -641,7 +762,8 @@ fn read_body(stream: &mut TcpStream, head: &str) -> std::io::Result<Vec<u8>> {
 
 fn write_json_response(stream: &mut TcpStream, status: u16, body: &[u8]) -> std::io::Result<()> {
     let head = format!(
-        "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        status_reason(status),
         body.len()
     );
     stream.write_all(head.as_bytes())?;
@@ -713,22 +835,29 @@ fn write_response(
     mime: &str,
     body: &[u8],
 ) -> std::io::Result<()> {
-    let reason = match status {
-        200 => "OK",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        415 => "Unsupported Media Type",
-        429 => "Too Many Requests",
-        _ => "Error",
-    };
     let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {mime}\r\n{PAIRING_SECURITY_HEADERS}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {}\r\nContent-Type: {mime}\r\n{PAIRING_SECURITY_HEADERS}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        status_reason(status),
         body.len()
     );
     stream.write_all(head.as_bytes())?;
     stream.write_all(body)?;
     stream.flush()
+}
+
+fn status_reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        413 => "Payload Too Large",
+        415 => "Unsupported Media Type",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        _ => "Error",
+    }
 }
 
 fn query_param<'a>(target: &'a str, name: &str) -> Option<&'a str> {
@@ -1373,8 +1502,186 @@ mod tests {
         let (mut server, _) = listener.accept().unwrap();
         let head = read_head(&mut server).unwrap();
         assert!(head.ends_with("\r\n\r\n"));
-        assert_eq!(read_body(&mut server, &head).unwrap(), b"{\"a\":1}");
+        assert_eq!(
+            read_body(&mut server, &head, MAX_HTTP_BODY).unwrap(),
+            b"{\"a\":1}"
+        );
         client.join().unwrap();
+    }
+
+    fn draft_gateway() -> Gateway {
+        Gateway {
+            acp_port: Arc::new(std::sync::atomic::AtomicU16::new(0)),
+            pair_port: 51789,
+            pair_token: "pair".to_string(),
+            goose_token: "goose".to_string(),
+            lan_ip: "127.0.0.1".to_string(),
+            cwd: "G:\\work".to_string(),
+            config_path: std::env::temp_dir().join("zoder-missing-config.json"),
+            tokens: Arc::new(TokenStore::default()),
+            pair_failures: Arc::new(Mutex::new(HashMap::new())),
+            read_only: false,
+        }
+    }
+
+    fn draft_root() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "zoder-pairing-drafts-{}-{}",
+            std::process::id(),
+            crate::goose::generate_token()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn draft_request(
+        gateway: &Gateway,
+        state: &crate::drafts::DraftsState,
+        root: &Path,
+        request: String,
+    ) -> String {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+            // The route may answer before the body is written (for example an
+            // auth rejection), so a reset here is expected.
+            let _ = stream.write_all(request.as_bytes());
+            let _ = stream.flush();
+            let mut response = String::new();
+            let _ = stream.read_to_string(&mut response);
+            response
+        });
+
+        let (mut server, _) = listener.accept().unwrap();
+        let head = read_head(&mut server).unwrap();
+        let first = head.lines().next().unwrap_or_default();
+        let mut parts = first.split_whitespace();
+        let method = parts.next().unwrap_or_default();
+        let target = parts.next().unwrap_or("/");
+        let path = target.split('?').next().unwrap_or("/");
+        handle_draft_request(&mut server, method, path, &head, gateway, state, root).unwrap();
+        drop(server);
+        client.join().unwrap()
+    }
+
+    #[test]
+    fn draft_routes_require_an_issued_token() {
+        let gateway = draft_gateway();
+        let state = crate::drafts::DraftsState::default();
+        let root = draft_root();
+        let response = draft_request(
+            &gateway,
+            &state,
+            &root,
+            "GET /draft/list HTTP/1.1\r\n\r\n".to_string(),
+        );
+
+        assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+        assert!(crate::drafts::list(&state, &root).unwrap().is_empty());
+    }
+
+    #[test]
+    fn draft_routes_round_trip_beyond_the_pair_body_limit() {
+        let gateway = draft_gateway();
+        let state = crate::drafts::DraftsState::default();
+        let root = draft_root();
+        let token = gateway.tokens.issue("browser", false);
+        let text = "x".repeat(20_000);
+        let body = serde_json::json!({
+            "sessionId": "web-1",
+            "text": text,
+            "seq": 10,
+            "attachments": [],
+        })
+        .to_string();
+        let response = draft_request(
+            &gateway,
+            &state,
+            &root,
+            format!(
+                "POST /draft/set HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            ),
+        );
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        let stored = crate::drafts::list(&state, &root).unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].text.len(), 20_000);
+
+        let response = draft_request(
+            &gateway,
+            &state,
+            &root,
+            format!("GET /draft/list HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
+        );
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        assert!(response.contains("web-1"), "{response}");
+
+        let delete = r#"{"sessionId":"web-1"}"#;
+        let response = draft_request(
+            &gateway,
+            &state,
+            &root,
+            format!(
+                "POST /draft/delete HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{}",
+                delete.len(),
+                delete
+            ),
+        );
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        assert!(crate::drafts::list(&state, &root).unwrap().is_empty());
+    }
+
+    #[test]
+    fn read_only_draft_tokens_cannot_write() {
+        let gateway = draft_gateway();
+        let state = crate::drafts::DraftsState::default();
+        let root = draft_root();
+        let token = gateway.tokens.issue("readonly", true);
+        let body = r#"{"sessionId":"s1","text":"hello","seq":1}"#;
+        let response = draft_request(
+            &gateway,
+            &state,
+            &root,
+            format!(
+                "POST /draft/set HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            ),
+        );
+        assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+        assert!(crate::drafts::list(&state, &root).unwrap().is_empty());
+
+        let response = draft_request(
+            &gateway,
+            &state,
+            &root,
+            format!("GET /draft/list HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
+        );
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    }
+
+    #[test]
+    fn draft_bodies_are_capped() {
+        let gateway = draft_gateway();
+        let state = crate::drafts::DraftsState::default();
+        let root = draft_root();
+        let token = gateway.tokens.issue("browser", false);
+        let response = draft_request(
+            &gateway,
+            &state,
+            &root,
+            format!(
+                "POST /draft/set HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n",
+                MAX_DRAFT_BODY + 1
+            ),
+        );
+
+        assert!(response.starts_with("HTTP/1.1 413"), "{response}");
+        assert!(crate::drafts::list(&state, &root).unwrap().is_empty());
     }
 
     #[test]

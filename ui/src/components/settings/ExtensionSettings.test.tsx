@@ -7,19 +7,22 @@ import {
   waitFor,
 } from "@testing-library/react";
 
-const { storeState } = vi.hoisted(() => ({
+const { storeState, invokeMock } = vi.hoisted(() => ({
   storeState: {
     listExtensions: vi.fn(),
     setExtensionEnabled: vi.fn(),
     addExtension: vi.fn(),
     removeExtension: vi.fn(),
   },
+  invokeMock: vi.fn(),
 }));
 
 vi.mock("../../state/store", () => ({
   useAppStore: (selector: (state: typeof storeState) => unknown) =>
     selector(storeState),
 }));
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
 import { ExtensionSettings } from "./ExtensionSettings";
 
@@ -72,6 +75,9 @@ const filesystem = {
 
 describe("ExtensionSettings", () => {
   beforeEach(() => {
+    localStorage.clear();
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue("null");
     storeState.listExtensions.mockReset();
     storeState.setExtensionEnabled.mockReset();
     storeState.addExtension.mockReset();
