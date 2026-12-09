@@ -1,11 +1,18 @@
 import { useId, useState } from "react";
-import { Monitor, Moon, Palette, Sun } from "lucide-react";
+import { Check, Monitor, Moon, Palette, Sun } from "lucide-react";
 import { useT, useLanguage } from "../../i18n";
 import { applyTheme, clearTheme } from "../../theme/apply";
 import type { ThemeImportResult } from "../../theme/import";
 import { normalizeTheme } from "../../theme/import";
 import { localizeThemeIssue } from "../../theme/issues";
 import { fetchThemeFromUrl, isThemeUrl } from "../../theme/link";
+import {
+  applyPalette,
+  loadPalette,
+  PALETTES,
+  savePalette,
+  type PaletteId,
+} from "../../theme/palette";
 import {
   applyThemeMode,
   loadThemeMode,
@@ -33,7 +40,31 @@ export function ThemeSettings() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [mode, setMode] = useState<ThemeMode>(() => loadThemeMode());
+  const [palette, setPalette] = useState<PaletteId>(() => loadPalette());
   const [hasCustom, setHasCustom] = useState(() => loadTheme() !== null);
+
+  function changePalette(next: PaletteId) {
+    if (hasCustom) {
+      if (
+        !window.confirm(
+          t("切换内置配色会清除当前自定义主题，确定继续？"),
+        )
+      ) {
+        return;
+      }
+      removeTheme();
+      clearTheme();
+      setHasCustom(false);
+    }
+    setPalette(next);
+    savePalette(next);
+    applyPalette(next);
+    setMessage(
+      t("已切换配色：{name}", {
+        name: t(PALETTES.find((item) => item.id === next)?.label ?? next),
+      }),
+    );
+  }
 
   function changeMode(next: ThemeMode) {
     setMode(next);
@@ -151,18 +182,57 @@ export function ThemeSettings() {
   return (
     <div className="space-y-4">
       <div>
-        <h3 className="flex items-center gap-2 text-sm font-medium">
-          <Palette className="h-4 w-4 text-muted-foreground" />
-          {t("Ztheme 主题")}
-        </h3>
+        <p className="text-sm font-medium">{t("内置配色")}</p>
         <p className="mt-1 text-xs text-muted-foreground">
-          {t(
-            "粘贴 Ztheme 的 Registry JSON、变量 JSON 或主题链接，也可以选择本地文件。应用后会立即生效并保存。",
-          )}
+          {t("四套内置配色，各自适配浅色与深色模式。")}
         </p>
-        <p className="mt-1 text-xs text-muted-foreground">
-          {hasCustom ? t("当前使用自定义主题") : t("当前使用内置主题")}
-        </p>
+        <div
+          role="group"
+          aria-label={t("内置配色")}
+          className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4"
+        >
+          {PALETTES.map((item) => {
+            const active = palette === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => changePalette(item.id)}
+                className={`group flex flex-col gap-2 rounded-lg border p-2 text-left transition-colors ${
+                  active
+                    ? "border-primary bg-accent text-accent-foreground"
+                    : "border-border hover:border-foreground/20 hover:bg-accent/60"
+                }`}
+              >
+                <span className="flex h-9 overflow-hidden rounded-md border border-border/60">
+                  <span
+                    className="relative flex-1"
+                    style={{ backgroundColor: item.light[0] }}
+                  >
+                    <span
+                      className="absolute left-1.5 top-1.5 h-1.5 w-5 rounded-full"
+                      style={{ backgroundColor: item.light[1] }}
+                    />
+                  </span>
+                  <span
+                    className="relative flex-1 border-l border-border/40"
+                    style={{ backgroundColor: item.dark[0] }}
+                  >
+                    <span
+                      className="absolute left-1.5 top-1.5 h-1.5 w-5 rounded-full"
+                      style={{ backgroundColor: item.dark[1] }}
+                    />
+                  </span>
+                </span>
+                <span className="flex items-center gap-1 text-xs font-medium">
+                  {active ? <Check className="h-3.5 w-3.5" /> : null}
+                  {t(item.label)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div>
@@ -185,6 +255,21 @@ export function ThemeSettings() {
             </button>
           ))}
         </div>
+      </div>
+
+      <div>
+        <h3 className="flex items-center gap-2 text-sm font-medium">
+          <Palette className="h-4 w-4 text-muted-foreground" />
+          {t("Ztheme 主题")}
+        </h3>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {t(
+            "粘贴 Ztheme 的 Registry JSON、变量 JSON 或主题链接，也可以选择本地文件。应用后会立即生效并保存。",
+          )}
+        </p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {hasCustom ? t("当前使用自定义主题") : t("当前使用内置主题")}
+        </p>
       </div>
 
       <label htmlFor={textareaId} className="block text-sm font-medium">

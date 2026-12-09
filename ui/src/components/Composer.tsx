@@ -678,12 +678,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       >
         <div
           ref={menuRootRef}
-          className="@container relative rounded-2xl border border-border bg-card shadow-sm transition-colors focus-within:border-primary/40"
+          className="@container relative rounded-2xl border border-border/80 bg-card shadow-[var(--shadow-raised)] transition-[border-color,box-shadow] focus-within:border-primary/40 focus-within:ring-4 focus-within:ring-primary/10"
         >
           {showCommandsDisabledHint ? (
             <p
               role="status"
-              className="absolute bottom-full left-0 z-30 mb-2 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-muted-foreground shadow-lg"
+              className="app-popover absolute bottom-full left-0 z-30 mb-2 w-full rounded-xl px-3 py-2 text-xs text-muted-foreground"
             >
               {t("斜杠命令补全已关闭，可在 设置 → Agent 中开启。")}
             </p>
@@ -693,7 +693,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             <ul
               role="listbox"
               aria-label={t("斜杠命令")}
-              className="absolute bottom-full left-0 z-30 mb-2 max-h-64 w-full overflow-y-auto rounded-xl border border-border bg-card py-1 shadow-lg"
+              className="app-popover absolute bottom-full left-0 z-30 mb-2 max-h-64 w-full overflow-y-auto rounded-xl py-1"
             >
               {matches.map((command, index) => (
                 <li
@@ -709,7 +709,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     }}
                     onMouseEnter={() => setSelected(index)}
                     className={`flex w-full items-start gap-2 px-3 py-1.5 text-left text-sm ${
-                      index === selected ? "bg-accent" : "hover:bg-muted"
+                      index === selected ? "bg-accent" : "hover:bg-accent"
                     }`}
                   >
                     <code className="shrink-0 font-mono text-xs">
@@ -730,7 +730,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           ) : null}
 
           {mention ? (
-            <div className="absolute bottom-full left-0 z-30 mb-2 w-[min(560px,100%)] overflow-hidden rounded-xl border border-border bg-card shadow-xl">
+            <div className="app-popover absolute bottom-full left-0 z-30 mb-2 w-[min(560px,100%)] overflow-hidden rounded-xl">
               <p className="px-3 pb-1 pt-2 text-[11px] text-muted-foreground">
                 {mention.loading
                   ? t("搜索中…")
@@ -775,13 +775,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         )
                       }
                       className={`flex w-full items-center gap-2 px-3 py-1.5 text-left ${
-                        index === mention.selected ? "bg-accent" : "hover:bg-muted"
+                        index === mention.selected ? "bg-accent" : "hover:bg-accent"
                       }`}
                     >
                       {item.kind === "agent" ? (
-                        <Bot className="h-4 w-4 shrink-0 text-sky-500" />
+                        <Bot className="h-4 w-4 shrink-0 text-primary" />
                       ) : item.kind === "symbol" || item.kind === "section" ? (
-                        <Hash className="h-4 w-4 shrink-0 text-sky-500" />
+                        <Hash className="h-4 w-4 shrink-0 text-primary" />
                       ) : item.isDir ? (
                         <Folder className="h-4 w-4 shrink-0 text-amber-500" />
                       ) : (
@@ -1011,7 +1011,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             className="max-h-52 w-full resize-none bg-transparent px-3 py-3 text-sm outline-none placeholder:text-muted-foreground/70"
           />
 
-          <div className="flex flex-wrap items-center gap-1 border-t border-border px-2 py-1.5">
+          <div className="flex flex-wrap items-center gap-1 border-t border-border/70 px-2 py-1.5">
             <div className="relative">
               <button
                 type="button"
@@ -1022,12 +1022,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   setModeOpen(false);
                   setModelOpen(false);
                 }}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-background text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-border/70 bg-background/60 text-muted-foreground transition-colors hover:border-primary/40 hover:bg-accent hover:text-foreground"
               >
                 <Plus className="h-4 w-4" />
               </button>
               {plusOpen ? (
-                <div className="absolute bottom-full left-0 z-30 mb-2 w-[min(380px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-card shadow-xl">
+                <div className="app-popover absolute bottom-full left-0 z-30 mb-2 w-[min(380px,calc(100vw-2rem))] overflow-hidden rounded-xl">
                   <div className="max-h-[22rem] overflow-y-auto py-1">
                     <p className="px-3 pb-1 pt-2 text-[11px] font-medium text-muted-foreground">
                       {t("添加")}
@@ -1038,7 +1038,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         setPlusOpen(false);
                         fileInputRef.current?.click();
                       }}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent"
                     >
                       <Paperclip className="h-4 w-4 shrink-0 text-muted-foreground" />
                       <span className="flex min-w-0 items-baseline gap-2">
@@ -1056,7 +1056,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         key={action.id}
                         type="button"
                         onClick={() => runAction(action)}
-                        className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted"
+                        className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent"
                       >
                         <span className="shrink-0 text-muted-foreground">
                           {action.icon}
@@ -1084,7 +1084,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         key={action.id}
                         type="button"
                         onClick={() => runAction(action)}
-                        className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted"
+                        className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent"
                       >
                         <span className="shrink-0 text-muted-foreground">
                           {action.icon}
@@ -1136,14 +1136,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                       setPlusOpen(false);
                       setModelOpen(false);
                     }}
-                    className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                    className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
                     <ShieldCheck className="h-3.5 w-3.5" />
                     <span className="hidden max-w-20 truncate @min-[420px]:inline">{mode.label}</span>
                     <ChevronDown className="h-3 w-3" />
                   </button>
                   {modeOpen ? (
-                    <div className="absolute bottom-full right-0 z-30 mb-2 w-40 rounded-lg border border-border bg-card p-1 shadow-lg">
+                    <div className="app-popover absolute bottom-full right-0 z-30 mb-2 w-40 rounded-lg p-1">
                       {mode.options.map((option) => (
                         <button
                           key={option.value}
@@ -1152,7 +1152,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                             mode.onSelect(option.value);
                             setModeOpen(false);
                           }}
-                          className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-muted"
+                          className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-accent"
                         >
                           <span className="flex-1 truncate">{option.label}</span>
                           {option.label === mode.label ? (
@@ -1176,7 +1176,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                       setPlusOpen(false);
                       setModeOpen(false);
                     }}
-                    className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                    className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
                     <Cpu className="h-3.5 w-3.5" />
                     <span className="hidden max-w-24 truncate @min-[480px]:inline @min-[560px]:max-w-36">
@@ -1185,7 +1185,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     <ChevronDown className="h-3 w-3" />
                   </button>
                   {modelOpen ? (
-                    <div className="absolute bottom-full right-0 z-30 mb-2 w-72 overflow-hidden rounded-xl border border-border bg-card shadow-xl">
+                    <div className="app-popover absolute bottom-full right-0 z-30 mb-2 w-72 overflow-hidden rounded-xl">
                       {modelView === "root" ? (
                         <div className="py-1">
                           <button
@@ -1194,7 +1194,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                               setModelView("models");
                               setModelSearch("");
                             }}
-                            className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted"
+                            className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent"
                           >
                             <span className="text-sm">{t("模型")}</span>
                             <span className="ml-auto max-w-44 truncate text-xs text-muted-foreground">
@@ -1209,7 +1209,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                                 setModelView("efforts");
                                 setModelSearch("");
                               }}
-                              className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted"
+                              className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent"
                             >
                               <span className="text-sm">{t("推理等级")}</span>
                               <span className="ml-auto max-w-44 truncate text-xs text-muted-foreground">
@@ -1224,7 +1224,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                               setModelView("providers");
                               setModelSearch("");
                             }}
-                            className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted"
+                            className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent"
                           >
                             <span className="text-sm">{t("厂商")}</span>
                             <span className="ml-auto max-w-44 truncate text-xs text-muted-foreground">
@@ -1240,7 +1240,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                               type="button"
                               aria-label={t("返回")}
                               onClick={() => setModelView("root")}
-                              className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
                             >
                               <ChevronLeft className="h-3.5 w-3.5" />
                             </button>
@@ -1283,7 +1283,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                                         model.effort?.onSelect(option.value);
                                         setModelOpen(false);
                                       }}
-                                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-muted"
+                                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-accent"
                                     >
                                       <span className="flex-1 truncate">
                                         {option.label}
@@ -1308,7 +1308,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                                       model.onSelectModel(option.value);
                                       setModelOpen(false);
                                     }}
-                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-muted"
+                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-accent"
                                   >
                                     <span className="flex-1 truncate">
                                       {option.label}
@@ -1334,7 +1334,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                                     setModelView("models");
                                     setModelSearch("");
                                   }}
-                                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-muted"
+                                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-accent"
                                 >
                                   <span className="flex-1 truncate">
                                     {option.label}
@@ -1372,7 +1372,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                       aria-label={t("插话")}
                       title={t("插话")}
                       onClick={submitSteer}
-                      className="ml-1 flex h-8 w-8 items-center justify-center rounded-full border border-border text-muted-foreground hover:bg-muted hover:text-foreground"
+                      className="ml-1 flex h-8 w-8 items-center justify-center rounded-full border border-border/70 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                     >
                       <CornerDownRight className="h-4 w-4" />
                     </button>
@@ -1382,7 +1382,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     aria-label={t("停止")}
                     title={t("停止")}
                     onClick={onCancel}
-                    className="ml-1 flex h-8 w-8 items-center justify-center rounded-full bg-muted text-foreground hover:bg-muted/80"
+                    className="ml-1 flex h-8 w-8 items-center justify-center rounded-full bg-muted text-foreground hover:bg-accent/80"
                   >
                     <Square className="h-3.5 w-3.5" />
                   </button>
@@ -1394,7 +1394,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   title={t("发送")}
                   onClick={submit}
                   disabled={!value.trim() && attachments.length === 0}
-                  className="ml-1 flex h-8 w-8 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40"
+                  className="ml-1 flex h-8 w-8 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm transition-[filter] hover:brightness-110 disabled:opacity-40"
                 >
                   <ArrowUp className="h-4 w-4" />
                 </button>

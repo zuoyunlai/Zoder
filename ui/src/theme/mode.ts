@@ -1,5 +1,6 @@
 import { applyTheme } from "./apply";
 import { loadTheme } from "./storage";
+import { applyPalette, loadPalette } from "./palette";
 import { createVersionedStorage } from "../settings/schema";
 
 export type ThemeMode = "light" | "dark" | "system";
@@ -51,6 +52,7 @@ export function saveThemeMode(mode: ThemeMode): void {
 export function applyThemeMode(mode: ThemeMode): void {
   if (mode === "system") ensureSystemListener();
   const resolved = resolveThemeMode(mode);
+  applyPalette(loadPalette());
   const theme = loadTheme();
   if (theme) {
     applyTheme(theme, resolved);

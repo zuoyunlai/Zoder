@@ -106,8 +106,8 @@ export function CompanionPanel({
       open
       className={
         fill
-          ? "flex h-full min-h-0 w-full flex-col rounded-md border border-border bg-card text-xs"
-          : "mx-auto w-full rounded-md border border-border bg-card text-xs"
+          ? "flex h-full min-h-0 w-full flex-col rounded-xl border border-border/70 bg-card text-xs"
+          : "mx-auto w-full rounded-xl border border-border/70 bg-card text-xs"
       }
     >
       <summary className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 font-medium">

@@ -37,7 +37,7 @@ export function DictationButton({
         className={`ml-1 flex h-8 w-8 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
           recording
             ? "bg-destructive/10 text-destructive"
-            : "text-muted-foreground hover:bg-muted hover:text-foreground"
+            : "text-muted-foreground hover:bg-accent hover:text-foreground"
         }`}
       >
         {recording ? (

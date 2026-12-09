@@ -410,7 +410,7 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
             <div
               key={tab.id}
               className={`flex shrink-0 items-center rounded ${
-                selected ? "bg-accent text-accent-foreground" : "hover:bg-muted"
+                selected ? "bg-accent text-accent-foreground" : "hover:bg-accent"
               }`}
             >
               <button
@@ -456,7 +456,7 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
           title={t("新建终端")}
           disabled={starting || tabs.length >= MAX_TABS}
           onClick={() => void createTab(workspace)}
-          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+          className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>

@@ -127,11 +127,11 @@ export function ElicitationDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+    <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-4">
       <div
         role="dialog"
         aria-label={t("需要补充信息")}
-        className="w-[32rem] max-w-full rounded-xl border border-border bg-card p-4 shadow-2xl"
+        className="app-dialog w-[32rem] max-w-full rounded-2xl p-4"
       >
         <h2 className="text-sm font-medium">
           {schema.title ? t(schema.title) : t("需要补充信息")}

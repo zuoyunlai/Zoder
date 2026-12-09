@@ -75,7 +75,7 @@ export function PermissionDialog({
   }, [permission]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6">
+    <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-6">
       <section
         role="dialog"
         aria-modal="true"
@@ -84,7 +84,7 @@ export function PermissionDialog({
         onKeyDown={(event) => {
           if (event.key === "Escape") onReject();
         }}
-        className="w-full max-w-md rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xl"
+        className="app-dialog w-full max-w-md rounded-2xl p-6"
       >
         <div className="flex items-center gap-2">
           <h2 id="permission-dialog-title" className="text-lg font-semibold">

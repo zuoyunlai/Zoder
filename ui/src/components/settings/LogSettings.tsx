@@ -119,7 +119,7 @@ export function LogSettings() {
                   className={`w-full rounded-md border px-2 py-1.5 text-left text-xs ${
                     selected === log.name
                       ? "border-primary/50 bg-primary/10"
-                      : "border-border hover:bg-muted/40"
+                      : "border-border hover:bg-accent/40"
                   }`}
                 >
                   <span className="block truncate font-mono">{log.name}</span>

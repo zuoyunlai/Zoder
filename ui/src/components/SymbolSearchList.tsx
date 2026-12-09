@@ -25,7 +25,7 @@ export function SymbolSearchList({
       {symbols.map((symbol, index) => {
         const key = `${symbol.file}:${symbol.line}:${symbol.name}:${index}`;
         return (
-          <li key={key} className="rounded hover:bg-muted">
+          <li key={key} className="rounded hover:bg-accent">
             <button
               type="button"
               onClick={() => onOpen(symbol)}

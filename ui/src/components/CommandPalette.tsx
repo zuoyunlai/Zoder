@@ -125,14 +125,14 @@ export function CommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-center bg-black/40 pt-24"
+      className="app-overlay fixed inset-0 z-50 flex justify-center pt-24"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-label={t("命令面板")}
         onClick={(event) => event.stopPropagation()}
-        className="h-fit w-[36rem] max-w-[90vw] overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
+        className="app-dialog h-fit w-[36rem] max-w-[90vw] overflow-hidden rounded-2xl"
       >
         <input
           ref={inputRef}

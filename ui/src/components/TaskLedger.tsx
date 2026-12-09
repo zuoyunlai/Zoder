@@ -160,7 +160,7 @@ export function TaskLedger({ workspace, revision = 0 }: TaskLedgerProps) {
 
   return (
     <details
-      className="mx-auto w-full rounded-md border border-border bg-card text-xs"
+      className="mx-auto w-full rounded-xl border border-border/70 bg-card text-xs"
       open={expanded ? true : undefined}
     >
       <summary className="cursor-pointer px-3 py-2 font-medium">

@@ -70,7 +70,7 @@ export function SessionBranchChip({
         type="button"
         title={label}
         onClick={toggleMenu}
-        className="flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+        className="flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
       >
         <GitBranch className="h-3.5 w-3.5 shrink-0" />
         <span className="max-w-40 truncate">{label}</span>
@@ -84,7 +84,7 @@ export function SessionBranchChip({
           <div
             role="menu"
             style={{ left: menu.left, top: menu.top }}
-            className="fixed z-30 w-64 overflow-hidden rounded-xl border border-border bg-card shadow-xl"
+            className="app-popover fixed z-30 w-64 overflow-hidden rounded-xl"
           >
             <div className="max-h-64 overflow-y-auto py-1">
               {branches.map((branch) => {
@@ -100,7 +100,7 @@ export function SessionBranchChip({
                         onOpen(branch.sessionId);
                       }
                     }}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-muted"
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-accent"
                   >
                     <span className="flex-1 truncate">
                       {branch.title ?? branch.sessionId}

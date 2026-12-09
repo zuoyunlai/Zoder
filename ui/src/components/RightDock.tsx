@@ -170,13 +170,13 @@ export function RightDock({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
+      <div className="flex items-center gap-1 border-b border-border/70 px-2 py-1.5">
         <button
           type="button"
           aria-label={t("从这里开始")}
           title={t("从这里开始")}
           onClick={() => onModeChange("home")}
-          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
           <Home className="h-3.5 w-3.5" />
         </button>
@@ -204,10 +204,10 @@ export function RightDock({
               title={label}
               aria-pressed={mode === value}
               onClick={() => onModeChange(value)}
-              className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] ${
+              className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
                 mode === value
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                  ? "bg-primary/10 text-primary"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground"
               }`}
             >
               {MODE_ICONS[value]}
@@ -284,7 +284,7 @@ function CloseButton({ label, onClick }: { label: string; onClick: () => void })
       aria-label={label}
       title={label}
       onClick={onClick}
-      className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+      className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
     >
       <PanelRightClose className="h-4 w-4" />
     </button>
@@ -309,7 +309,7 @@ function HomeItem({
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className="flex w-full items-center gap-3 rounded-md px-3 py-3 text-left text-sm text-foreground hover:bg-muted disabled:cursor-default disabled:text-muted-foreground/60 disabled:hover:bg-transparent"
+      className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-foreground transition-colors hover:bg-accent disabled:cursor-default disabled:text-muted-foreground/60 disabled:hover:bg-transparent"
     >
       <span className="text-muted-foreground">{icon}</span>
       <span className="min-w-0 flex-1">

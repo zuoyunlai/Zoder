@@ -158,7 +158,7 @@ export function WorkspaceChip({
         aria-label={t("切换工作区")}
         title={workspace}
         onClick={() => setOpen((value) => !value)}
-        className="flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+        className="flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
       >
         <Folder className="h-3.5 w-3.5 shrink-0 text-primary" />
         <span className="max-w-28 truncate @min-[560px]:max-w-40">
@@ -166,7 +166,7 @@ export function WorkspaceChip({
         </span>
       </button>
       {open ? (
-        <div className="absolute bottom-full left-0 z-30 mb-2 w-[min(380px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border bg-card shadow-xl">
+        <div className="app-popover absolute bottom-full left-0 z-30 mb-2 w-[min(380px,calc(100vw-2rem))] overflow-hidden rounded-xl">
           <div className="max-h-[min(26rem,50vh)] overflow-y-auto">
             <section className="border-b border-border py-1">
               <p className="px-3 pb-1 pt-2 text-[11px] font-medium text-muted-foreground">
@@ -227,7 +227,7 @@ export function WorkspaceChip({
                 {otherWorktrees.map((path) => (
                   <div
                     key={path}
-                    className="flex items-center hover:bg-muted"
+                    className="flex items-center hover:bg-accent"
                   >
                     <button
                       type="button"
@@ -270,7 +270,7 @@ export function WorkspaceChip({
                 {recentDirs.map((path) => (
                   <div
                     key={path}
-                    className="flex items-center hover:bg-muted"
+                    className="flex items-center hover:bg-accent"
                   >
                     <button
                       type="button"
@@ -309,7 +309,7 @@ export function WorkspaceChip({
               type="button"
               onClick={() => void pickFolder()}
               disabled={busy}
-              className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted disabled:opacity-50"
+              className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent disabled:opacity-50"
             >
               <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />
               <span className="text-sm">{t("选择目录…")}</span>
@@ -317,7 +317,7 @@ export function WorkspaceChip({
             <button
               type="button"
               onClick={() => void revealWorkspace()}
-              className="flex w-full items-center gap-2 border-t border-border px-3 py-2 text-left hover:bg-muted"
+              className="flex w-full items-center gap-2 border-t border-border px-3 py-2 text-left hover:bg-accent"
             >
               <FolderOpen className="h-4 w-4 shrink-0 text-muted-foreground" />
               <span className="text-sm">{t("在文件管理器中打开")}</span>

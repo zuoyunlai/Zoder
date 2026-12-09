@@ -598,7 +598,7 @@ export function RightPanel({
                   return (
                     <li
                       key={key}
-                      className="group relative flex items-start rounded hover:bg-muted"
+                      className="group relative flex items-start rounded hover:bg-accent"
                     >
                       <button
                         type="button"
@@ -661,7 +661,7 @@ export function RightPanel({
               {results.map((path) => (
                 <li
                   key={path}
-                  className="group relative flex items-center rounded hover:bg-muted"
+                  className="group relative flex items-center rounded hover:bg-accent"
                 >
                   <button
                     type="button"

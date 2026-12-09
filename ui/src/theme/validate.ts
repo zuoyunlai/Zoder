@@ -17,6 +17,7 @@ const COLOR_KEYS = new Set([
   "--card-foreground",
   "--popover",
   "--popover-foreground",
+  "--popover-border",
   "--primary",
   "--primary-foreground",
   "--secondary",
@@ -30,6 +31,11 @@ const COLOR_KEYS = new Set([
   "--border",
   "--input",
   "--ring",
+  "--sidebar",
+  "--sidebar-foreground",
+  "--sidebar-border",
+  "--sidebar-accent",
+  "--sidebar-accent-foreground",
 ]);
 
 const LENGTH_PATTERN = /^\d+(\.\d+)?(rem|px)$/;

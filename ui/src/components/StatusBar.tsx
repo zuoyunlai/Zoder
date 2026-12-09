@@ -121,7 +121,7 @@ export function StatusBar({
   }
 
   return (
-    <footer className="relative flex items-center justify-between border-t border-border px-4 py-1.5 text-xs text-muted-foreground">
+    <footer className="relative flex items-center justify-between border-t border-sidebar-border bg-sidebar px-4 py-1.5 text-xs text-muted-foreground">
       <span className="flex items-center gap-2">
         <span className={`h-2 w-2 rounded-full ${STATUS_DOT[status]}`} />
         {t(STATUS_LABEL[status])}
@@ -129,7 +129,7 @@ export function StatusBar({
       <span className="flex items-center gap-4">
         {indexing ? (
           <span className="flex items-center gap-1.5">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" />
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
             {t("符号索引中…")}
           </span>
         ) : null}
@@ -141,7 +141,7 @@ export function StatusBar({
             onClick={onUndoFiles}
             title={t("恢复模型在上一轮改动的文件")}
             aria-label={t("撤销上轮文件")}
-            className="rounded border border-border px-2 py-0.5 hover:text-foreground"
+            className="rounded-md border border-border/70 px-2 py-0.5 transition-colors hover:bg-accent hover:text-foreground"
           >
             {t("撤销上轮文件")}
           </button>
@@ -189,7 +189,7 @@ export function StatusBar({
         <div
           role="dialog"
           aria-label={t("上下文构成")}
-          className="absolute right-4 bottom-full z-30 mb-2 w-80 rounded-xl border border-border bg-card p-3 text-xs shadow-xl"
+          className="app-popover absolute right-4 bottom-full z-30 mb-2 w-80 rounded-xl p-3 text-xs"
         >
           {contextReport ? (
             <>

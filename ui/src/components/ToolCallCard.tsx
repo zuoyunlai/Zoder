@@ -122,7 +122,7 @@ function ToolCallCardComponent({
   return (
     <details
       data-item-id={itemId}
-      className="rounded-md border border-border bg-card text-sm"
+      className="rounded-xl border border-border/70 bg-card text-sm shadow-[var(--shadow-raised)]"
       open={autoDenied || defaultOpen ? true : undefined}
     >
       <summary className="flex cursor-pointer items-center gap-2 px-3 py-2">

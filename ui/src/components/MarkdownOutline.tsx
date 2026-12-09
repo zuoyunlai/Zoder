@@ -47,7 +47,7 @@ export function MarkdownOutline({
           {sections.map((section) => (
             <li
               key={section.id}
-              className="group flex items-center gap-1 pr-2 hover:bg-muted"
+              className="group flex items-center gap-1 pr-2 hover:bg-accent"
               style={{ paddingLeft: `${(section.level - 1) * 12}px` }}
             >
               <button

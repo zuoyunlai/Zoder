@@ -1755,7 +1755,7 @@ export default function App() {
             type="button"
             onClick={() => setSettingsOpen(true)}
             aria-label={t("设置")}
-            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <Settings className="h-4 w-4" />
             {t("设置")}
@@ -2158,7 +2158,7 @@ export default function App() {
           <>
             <aside
               style={{ width: leftWidth }}
-              className="flex shrink-0 flex-col border-r border-border bg-card"
+              className="flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground"
             >
               {leftPanel}
             </aside>
@@ -2178,28 +2178,28 @@ export default function App() {
         {!isDesktop && leftOpen ? (
           <>
             <div
-              className="fixed inset-0 z-30 bg-black/40"
+              className="app-overlay fixed inset-0 z-30"
               onClick={() => setLeftOpen(false)}
             />
-            <aside className="fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col border-r border-border bg-card shadow-xl">
+            <aside className="fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground shadow-2xl">
               {leftPanel}
             </aside>
           </>
         ) : null}
 
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="flex items-center gap-2 border-b border-border px-3 py-2">
+          <header className="relative z-20 flex items-center gap-2 border-b border-border/70 bg-background/80 px-4 py-2.5 backdrop-blur-sm">
             <button
               type="button"
               onClick={toggleLeft}
               aria-label={leftOpen ? t("收起左侧栏") : t("打开左侧栏")}
               title={leftOpen ? t("收起左侧栏") : t("打开左侧栏")}
-              className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
               <PanelLeft className="h-4 w-4" />
             </button>
             <h1
-              className="min-w-0 flex-1 truncate text-sm font-medium"
+              className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-tight"
               title={currentTitle}
             >
               {currentTitle}
@@ -2240,7 +2240,7 @@ export default function App() {
               onClick={toggleRight}
               aria-label={rightOpen ? t("收起右侧栏") : t("打开右侧栏")}
               title={rightOpen ? t("收起右侧栏") : t("打开右侧栏")}
-              className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
               <PanelRight className="h-4 w-4" />
             </button>
@@ -2353,8 +2353,12 @@ export default function App() {
               />
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
-                <MessageSquare className="h-10 w-10 text-muted-foreground/40" />
-                <span>{t("选择或新建会话开始")}</span>
+                <span className="grid h-14 w-14 place-items-center rounded-2xl border border-border/70 bg-card shadow-[var(--shadow-raised)]">
+                  <MessageSquare className="h-6 w-6 text-primary/70" />
+                </span>
+                <span className="font-medium text-foreground">
+                  {t("选择或新建会话开始")}
+                </span>
                 <span className="text-xs">{t("在左侧选择工作区并新建会话")}</span>
               </div>
             )}
@@ -2376,7 +2380,7 @@ export default function App() {
             />
             <aside
               style={{ width: rightWidth }}
-              className="flex shrink-0 flex-col border-l border-border bg-card"
+              className="flex shrink-0 flex-col border-l border-sidebar-border bg-sidebar text-sidebar-foreground"
             >
               {rightPanel}
             </aside>
@@ -2385,10 +2389,10 @@ export default function App() {
         {!isDesktop && rightOpen ? (
           <>
             <div
-              className="fixed inset-0 z-30 bg-black/40"
+              className="app-overlay fixed inset-0 z-30"
               onClick={closeRightPanel}
             />
-            <aside className="fixed inset-y-0 right-0 z-40 flex w-80 max-w-[85vw] flex-col border-l border-border bg-card shadow-xl">
+            <aside className="fixed inset-y-0 right-0 z-40 flex w-80 max-w-[85vw] flex-col border-l border-sidebar-border bg-sidebar text-sidebar-foreground shadow-2xl">
               {rightPanel}
             </aside>
           </>
@@ -2493,7 +2497,7 @@ export default function App() {
       {toast ? (
         <div
           role="status"
-          className="fixed bottom-10 left-1/2 z-50 -translate-x-1/2 rounded-md border border-border bg-card px-3 py-1.5 text-sm shadow-lg"
+          className="app-popover fixed bottom-10 left-1/2 z-50 -translate-x-1/2 rounded-lg px-3.5 py-2 text-sm"
         >
           {toast}
         </div>
@@ -2514,11 +2518,11 @@ export default function App() {
         />
       ) : null}
       {oauth ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
             role="dialog"
             aria-label={t("需要完成 MCP 授权")}
-            className="w-[30rem] max-w-full rounded-xl border border-border bg-card p-4 shadow-2xl"
+            className="app-dialog w-[30rem] max-w-full rounded-xl p-4"
           >
             <h2 className="text-sm font-medium">
               {t("需要完成 MCP 授权")}

@@ -68,7 +68,7 @@ export function GuardrailBanner({
         <button
           type="button"
           onClick={onCompact}
-          className="shrink-0 rounded border border-border bg-background px-2 py-1 text-xs text-foreground hover:bg-muted"
+          className="shrink-0 rounded border border-border bg-background px-2 py-1 text-xs text-foreground hover:bg-accent"
         >
           {t("压缩上下文")}
         </button>
@@ -76,7 +76,7 @@ export function GuardrailBanner({
       <button
         type="button"
         onClick={onNewSession}
-        className="shrink-0 rounded border border-border bg-background px-2 py-1 text-xs text-foreground hover:bg-muted"
+        className="shrink-0 rounded border border-border bg-background px-2 py-1 text-xs text-foreground hover:bg-accent"
       >
         {t("新建会话")}
       </button>
@@ -84,7 +84,7 @@ export function GuardrailBanner({
         type="button"
         aria-label={t("关闭")}
         onClick={onDismiss}
-        className="shrink-0 rounded p-1 text-current hover:bg-muted"
+        className="shrink-0 rounded p-1 text-current hover:bg-accent"
       >
         <X className="h-3.5 w-3.5" />
       </button>

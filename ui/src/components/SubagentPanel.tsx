@@ -67,7 +67,7 @@ export function SubagentPanel({
 
   return (
     <details
-      className="mx-auto w-full rounded-md border border-border bg-card text-xs"
+      className="mx-auto w-full rounded-xl border border-border/70 bg-card text-xs"
       open={totals.running > 0 ? true : undefined}
     >
       <summary className="cursor-pointer px-3 py-2 font-medium">

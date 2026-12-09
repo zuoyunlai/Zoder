@@ -26,7 +26,7 @@ export function WorkspaceTrustDialog({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6">
+    <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-6">
       <section
         role="dialog"
         aria-modal="true"
@@ -34,7 +34,7 @@ export function WorkspaceTrustDialog({
         onKeyDown={(event) => {
           if (event.key === "Escape") onCancel();
         }}
-        className="w-full max-w-md rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xl"
+        className="app-dialog w-full max-w-md rounded-2xl p-6"
       >
         <h2 id="workspace-trust-title" className="text-lg font-semibold">
           {t("是否信任此工作区？")}

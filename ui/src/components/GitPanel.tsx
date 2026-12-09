@@ -153,7 +153,7 @@ export function GitPanel({ workspace }: { workspace: string }) {
                 <button
                   type="button"
                   onClick={() => void openDiff(file.path, group.staged)}
-                  className={`flex w-full items-center gap-2 px-3 py-1 text-left hover:bg-muted ${
+                  className={`flex w-full items-center gap-2 px-3 py-1 text-left hover:bg-accent ${
                     selected === file.path && staged === group.staged
                       ? "bg-muted"
                       : ""
