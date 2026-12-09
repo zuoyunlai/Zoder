@@ -3,7 +3,7 @@ import { contextPercent, contextZone } from "../contextUsage";
 import { useT } from "../i18n";
 import type { ContextReport } from "../acp/connection";
 import type { TranscriptItem } from "../acp/transcript";
-import type { ConnectionStatus, Usage } from "../state/store";
+import { useAppStore, type ConnectionStatus, type Usage } from "../state/store";
 import { formatCost, type SessionUsage, type UsageTotals } from "../usage";
 import { ContextInspector } from "./ContextInspector";
 
@@ -53,6 +53,8 @@ export function StatusBar({
   onUndoFiles,
 }: StatusBarProps) {
   const t = useT();
+  const storeItems = useAppStore((state) => state.items);
+  const items = messageItems ?? storeItems;
   const [copied, setCopied] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -281,7 +283,7 @@ export function StatusBar({
         <ContextInspector
           key={sessionId ?? "no-session"}
           report={contextReport}
-          messageItems={messageItems}
+          messageItems={items}
           sessionId={sessionId}
           onClose={() => setInspectorOpen(false)}
         />

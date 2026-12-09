@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ArrowDown, ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { translate, useT } from "../i18n";
 import type { SlashCommand } from "../slashCommands";
@@ -22,7 +29,7 @@ import { MessageBubble } from "./MessageBubble";
 import { ToolCallCard } from "./ToolCallCard";
 
 export interface ChatPaneProps {
-  items: TranscriptItem[];
+  items?: TranscriptItem[];
   notice?: string | null;
   streaming: boolean;
   queued?: number;
@@ -79,7 +86,7 @@ export function degradationReason(items: TranscriptItem[]): string | null {
 }
 
 export function ChatPane({
-  items,
+  items: itemsProp,
   notice,
   streaming,
   queued = 0,
@@ -100,8 +107,8 @@ export function ChatPane({
   commands,
   commandsDisabled = false,
   onNewSession,
-  lastMessage,
-  history,
+  lastMessage: lastMessageProp,
+  history: historyProp,
   showThinking = false,
   onDraftChange,
   onSend,
@@ -118,6 +125,25 @@ export function ChatPane({
   readOnly = false,
 }: ChatPaneProps) {
   const t = useT();
+  const storeItems = useAppStore((state) => state.items);
+  const items = useDeferredValue(itemsProp ?? storeItems);
+  const derivedLastUser = useMemo(() => {
+    for (let index = items.length - 1; index >= 0; index -= 1) {
+      const item = items[index];
+      if (item.kind === "user") return item.text;
+    }
+    return null;
+  }, [items]);
+  const lastMessage =
+    lastMessageProp === undefined ? derivedLastUser : lastMessageProp;
+  const derivedHistory = useMemo(
+    () =>
+      items
+        .filter((item) => item.kind === "user" && item.text.trim())
+        .map((item) => (item.kind === "user" ? item.text : "")),
+    [items],
+  );
+  const history = historyProp ?? derivedHistory;
   const workspace = useAppStore((state) => state.workspace);
   const degraded = useMemo(() => degradationReason(items), [items]);
   const turn = useMemo(() => turnDiffs(items), [items]);

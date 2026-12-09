@@ -430,3 +430,10 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 - 并行会话的 `terminal` 模块提交、工作区干净后，全量门禁恢复：`cargo fmt --check`、clippy `-D warnings` 干净；Rust 330 项（4 ignored）、UI `tsc -b` + 构建 + 167 文件 / 1147 项、e2e 29 项全部通过。
 - 未跑完整 `presubmit.ps1`：它需要先关闭正在运行的 Zoder，并包含补丁兼容检查；本轮以等价的分项命令覆盖。
+
+## 38. App 级 items 订阅下移（2026-12-09）
+
+- **问题**：`App` 直接订阅 `items`，流式输出每个 token 都会重渲染整个外壳（会话列表、右栏、设置入口等），即便大部分子树与转录无关。
+- **修复**：`ChatPane` 在未传 `items` 时自行订阅 store 并对数组做 `useDeferredValue`，同时派生最后一条用户消息与输入历史；`RightDock` 的变更面板与 `StatusBar` 的上下文估算同样改为按需订阅。`App` 不再订阅转录，导出时从 `useAppStore.getState()` 取快照；删除已无引用的 `transcriptView` 辅助与其测试。
+- **行为**：会话切换仍靠 `ChatPane` 的 key 重挂载，不会显示上一会话内容；@ 提及与导出逻辑不变。
+- **验证**：`tsc -b`、构建通过，全量 166 文件 / 1157 项通过（中途两项失败来自并行会话半成品，重跑后通过）。

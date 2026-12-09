@@ -15,6 +15,7 @@ import type { TranscriptItem } from "../acp/transcript";
 import { turnDiffs } from "../acp/turnDiff";
 import { useFeature } from "../features";
 import { useT } from "../i18n";
+import { useAppStore } from "../state/store";
 import { RightPanel, type RightPanelProps } from "./RightPanel";
 import { DiffView } from "./DiffView";
 import { GitPanel } from "./GitPanel";
@@ -55,7 +56,7 @@ export function isRightMode(value: unknown): value is RightMode {
 export interface RightDockProps extends RightPanelProps {
   mode: RightMode;
   onModeChange: (mode: RightMode) => void;
-  items: TranscriptItem[];
+  items?: TranscriptItem[];
   onSend?: (text: string) => void;
 }
 
@@ -72,7 +73,7 @@ const MODE_ICONS: Record<RightMode, ReactNode> = {
 export function RightDock({
   mode,
   onModeChange,
-  items,
+  items: itemsProp,
   onSend,
   previewUrl,
   onClosePreview,
@@ -80,6 +81,8 @@ export function RightDock({
   ...panelProps
 }: RightDockProps) {
   const t = useT();
+  const storeItems = useAppStore((state) => state.items);
+  const items = itemsProp ?? storeItems;
   const terminalEnabled = useFeature("Terminal");
   const modes: RightMode[] = [
     "files",

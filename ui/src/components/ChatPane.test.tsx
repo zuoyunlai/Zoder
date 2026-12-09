@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState, type ComponentProps } from "react";
 import { ChatPane } from "./ChatPane";
+import { useAppStore } from "../state/store";
 import type { TranscriptItem } from "../acp/transcript";
 
 function StatefulChatPane(
@@ -43,6 +44,16 @@ describe("ChatPane", () => {
     expect(screen.getByText("回答")).toBeInTheDocument();
     expect(screen.getByText("shell")).toBeInTheDocument();
     expect(screen.getByText("已完成")).toBeInTheDocument();
+  });
+
+  it("subscribes to the store when rendered without items", () => {
+    useAppStore.setState({
+      items: [{ kind: "user", id: "store-1", text: "来自 store" }],
+    });
+    render(<ChatPane streaming={false} onSend={() => {}} onCancel={() => {}} />);
+
+    expect(screen.getByText("来自 store")).toBeInTheDocument();
+    useAppStore.setState({ items: [] });
   });
 
   it("shows a subagent run panel", () => {

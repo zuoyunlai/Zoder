@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import {
@@ -13,7 +13,6 @@ import {
   ShieldCheck,
   Stethoscope,
 } from "lucide-react";
-import { visibleTranscript } from "./transcriptView";
 import { ChatPane } from "./components/ChatPane";
 import type {
   ComposerMenuAction,
@@ -365,15 +364,6 @@ export default function App() {
   const configOptions = useAppStore((state) => state.configOptions);
   const error = useAppStore((state) => state.error);
   const notice = useAppStore((state) => state.notice);
-  const items = useAppStore((state) => state.items);
-  const transcript = useMemo(() => ({ currentId, items }), [currentId, items]);
-  const deferredTranscript = useDeferredValue(transcript);
-  // Never show the previous session's deferred items while a switch settles.
-  const deferredItems = visibleTranscript(
-    deferredTranscript,
-    currentId,
-    items,
-  );
   const permission = useAppStore((state) => state.permission);
   const elicitation = useAppStore((state) => state.elicitation);
   const oauth = useAppStore((state) => state.oauth);
@@ -1162,15 +1152,6 @@ export default function App() {
     }
   }, [attention, currentTitle, t]);
 
-  let lastUserMessage: string | null = null;
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index];
-    if (item.kind === "user") {
-      lastUserMessage = item.text;
-      break;
-    }
-  }
-
   useEffect(() => {
     applyFontSize(fontSize);
   }, [fontSize]);
@@ -1479,7 +1460,7 @@ export default function App() {
     const { html, truncated } = sessionToHtml({
       title,
       exportedAt: Date.now(),
-      items: deferredItems,
+      items: useAppStore.getState().items,
     });
     try {
       await invoke("write_workspace_file", {
@@ -1747,7 +1728,6 @@ export default function App() {
           // ignore
         }
       }}
-      items={items}
     />
   );
 
@@ -2182,7 +2162,6 @@ export default function App() {
             {currentId ? (
               <ChatPane
                 key={currentId ?? "no-session"}
-                items={deferredItems}
                 notice={notice}
                 streaming={status === "streaming"}
                 readOnly={readOnly}
@@ -2204,12 +2183,6 @@ export default function App() {
                 onNewSession={() => void newSession()}
                 detailedTools={replyStyle === "detailed"}
                 onQuote={quoteMessage}
-                lastMessage={lastUserMessage}
-                history={items
-                  .filter(
-                    (item) => item.kind === "user" && item.text.trim(),
-                  )
-                  .map((item) => (item.kind === "user" ? item.text : ""))}
                 searchMentions={
                   platform.workspaceFiles ? searchMentions : undefined
                 }
@@ -2314,7 +2287,6 @@ export default function App() {
         }
         contextReport={contextReport}
         onLoadContextReport={() => void loadContextReport()}
-        messageItems={items}
         sessionId={currentId}
         indexing={symbolIndexing}
         onUndoFiles={
