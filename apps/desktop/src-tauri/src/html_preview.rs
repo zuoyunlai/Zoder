@@ -147,6 +147,15 @@ pub fn release_workspace_html(state: tauri::State<'_, HtmlState>) {
 
 /// Serves exported app HTML from a ticket origin. The app bundle relies on
 /// inline scripts, which an iframe would not run under the main window CSP.
+fn app_preview_root() -> PathBuf {
+    std::env::temp_dir().join("zoder-app-preview")
+}
+
+/// Exported apps can contain session data; do not leave them behind in %TEMP%.
+fn cleanup_app_previews(root: &Path) {
+    let _ = fs::remove_dir_all(root);
+}
+
 #[tauri::command]
 pub fn prepare_app_html(
     state: tauri::State<'_, HtmlState>,
@@ -156,9 +165,7 @@ pub fn prepare_app_html(
     if html.len() as u64 > MAX_HTML_BYTES {
         return Err("应用页面超过 5 MB".to_string());
     }
-    let dir = std::env::temp_dir()
-        .join("zoder-app-preview")
-        .join(fnv_hex(&name));
+    let dir = app_preview_root().join(fnv_hex(&name));
     fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let entry = dir.join("index.html");
     fs::write(&entry, html).map_err(|error| error.to_string())?;
@@ -185,6 +192,7 @@ pub fn release_app_html(state: tauri::State<'_, HtmlState>) {
             server.clear();
         }
     }
+    cleanup_app_previews(&app_preview_root());
 }
 
 fn fnv_hex(value: &str) -> String {
@@ -491,6 +499,18 @@ mod tests {
         assert!(get(port, &host, "/icon.svg").starts_with("HTTP/1.1 200 OK"));
 
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn cleans_up_app_preview_files() {
+        let root = temp_workspace();
+        let nested = root.join("app");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("index.html"), "<html/>").unwrap();
+
+        cleanup_app_previews(&root);
+
+        assert!(!root.exists());
     }
 
     #[test]

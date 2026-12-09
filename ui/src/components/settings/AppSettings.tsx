@@ -43,6 +43,13 @@ export function AppSettings() {
     void hydrateInstallSources().then(() => setSourcesReady(true));
   }, []);
 
+  useEffect(() => {
+    if (!preview?.url) return;
+    return () => {
+      void invoke("release_app_html").catch(() => {});
+    };
+  }, [preview?.url]);
+
   async function refresh() {
     setLoading(true);
     try {
@@ -354,12 +361,7 @@ export function AppSettings() {
               <button
                 type="button"
                 aria-label={t("关闭预览")}
-                onClick={() => {
-                  if (preview.url) {
-                    void invoke("release_app_html").catch(() => {});
-                  }
-                  setPreview(null);
-                }}
+                onClick={() => setPreview(null)}
                 className="rounded p-1 text-muted-foreground hover:text-foreground"
               >
                 <X className="h-4 w-4" />

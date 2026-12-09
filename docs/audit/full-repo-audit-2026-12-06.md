@@ -405,6 +405,8 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **修复**：新增 `prepare_app_html` / `release_app_html` 命令，把导出 HTML 写入临时目录并用本地预览服务器（独立令牌 origin，CSP 放行内联脚本）提供，iframe 改用 `src`；浏览器模式仍回退 `srcDoc`。预览关闭时释放令牌。
 - **验证**：UI `tsc -b`、构建通过，AppSettings 测试改为断言 `prepare_app_html` 调用、iframe `src` 与关闭释放；Rust 319 项、UI 165 文件 / 1124 项通过。
 
+- **收尾**：预览关闭或设置页卸载时释放令牌，并删除 `%TEMP%\zoder-app-preview` 下的导出 HTML，避免应用内容长期留在临时目录；新增清理测试。
+
 ## 34. LSP 诊断强制刷新（2026-12-09）
 
 - **问题**：`lsp_diagnostics` 命中 5 分钟缓存时，手动「刷新大纲」也拿不到新结果，跨文件改动无处强制重查。
