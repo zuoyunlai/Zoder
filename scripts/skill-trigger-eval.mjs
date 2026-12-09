@@ -653,7 +653,7 @@ export function safeRemove(path) {
   }
 }
 
-const PROVIDER_PRESETS = {
+export const PROVIDER_PRESETS = {
   "zoder-deepseek": {
     file: "deepseek.json",
     displayName: "DeepSeek",
@@ -828,7 +828,7 @@ async function waitForEngine(port, token, timeoutMs) {
   return false;
 }
 
-async function startEngine({
+export async function startEngine({
   engineBin,
   home,
   provider,
@@ -890,7 +890,7 @@ async function startEngine({
   };
 }
 
-class AcpClient {
+export class AcpClient {
   constructor(url) {
     this.url = url;
     this.ws = null;
@@ -1042,7 +1042,7 @@ class AcpClient {
   }
 }
 
-async function initializeClient(client) {
+export async function initializeClient(client) {
   return client.request(
     "initialize",
     {
@@ -1057,14 +1057,14 @@ async function initializeClient(client) {
   );
 }
 
-function assistantText(updates) {
+export function assistantText(updates) {
   return updates
     .filter((update) => update?.sessionUpdate === "agent_message_chunk")
     .map((update) => update?.content?.text ?? "")
     .join("");
 }
 
-function toolSummary(updates) {
+export function toolSummary(updates) {
   return updates
     .filter((update) => update?.sessionUpdate === "tool_call")
     .map((update) => {
@@ -1191,7 +1191,7 @@ async function runCase({
   return result;
 }
 
-function defaultEngineBin() {
+export function defaultEngineBin() {
   const candidates = [
     join(
       ROOT,

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, GitBranch } from "lucide-react";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import { branchParentId } from "../state/store";
+import { branchSeed } from "../branchSeeds";
 import { useT } from "../i18n";
 
 export interface SessionBranchChipProps {
@@ -61,27 +62,35 @@ export function SessionBranchChip({
           className="absolute right-0 top-full z-30 mt-2 w-64 overflow-hidden rounded-xl border border-border bg-card shadow-xl"
         >
           <div className="max-h-64 overflow-y-auto py-1">
-            {branches.map((branch) => (
-              <button
-                key={branch.sessionId}
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setOpen(false);
-                  if (branch.sessionId !== session.sessionId) {
-                    onOpen(branch.sessionId);
-                  }
-                }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-muted"
-              >
-                <span className="flex-1 truncate">
-                  {branch.title ?? branch.sessionId}
-                </span>
-                {branch.sessionId === session.sessionId ? (
-                  <Check className="h-3.5 w-3.5" />
-                ) : null}
-              </button>
-            ))}
+            {branches.map((branch) => {
+              const seed = branchSeed(branch.sessionId);
+              return (
+                <button
+                  key={branch.sessionId}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpen(false);
+                    if (branch.sessionId !== session.sessionId) {
+                      onOpen(branch.sessionId);
+                    }
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-muted"
+                >
+                  <span className="flex-1 truncate">
+                    {branch.title ?? branch.sessionId}
+                  </span>
+                  {seed !== null ? (
+                    <span className="shrink-0 text-[10px] text-muted-foreground">
+                      {t("继承 {count} 条消息", { count: seed })}
+                    </span>
+                  ) : null}
+                  {branch.sessionId === session.sessionId ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
         </div>
       ) : null}

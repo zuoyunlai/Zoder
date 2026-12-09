@@ -372,7 +372,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 - **媒体/PDF 预览地址契约错误（已修复）**：`prepare_workspace_media` 返回的是本机媒体服务器地址 `http://127.0.0.1:<port>/<ticket>`，前端 `filePreview/registry.ts` 却又用 `convertFileSrc` 把它包成 `asset.localhost` 路径；应用未启用 asset 协议、CSP 的 `media-src` 也不含 `asset.localhost`，因此 `<audio>`/`<video>`/PDF iframe 都加载不到资源。单元测试里 mock 返回的是文件路径，掩盖了契约不一致。
 - **修复**：`loadMedia` 直接返回后端 URL（`media-src` 已放行 `http://127.0.0.1:*`），删除 `convertFileSrc` 依赖与对应 mock；测试改为断言后端 URL 原样透传。
-- **验证**：`registry.test.ts` 与 `FilePreview.test.tsx` 共 44 项通过，`npm run build` 通过；全量 UI 测试 901/904 通过，3 项失败来自并行会话未完成的 `WorkspaceTrustDialog` 与 i18n 新键，与本改动无关。真实应用内的媒体预览未做人工点验。
+- **验证**：`registry.test.ts` 与 `FilePreview.test.tsx` 共 44 项通过，`npm run build` 通过；全量 UI 测试 901/904 通过，3 项失败来自并行会话未完成的 `WorkspaceTrustDialog` 与 i18n 新键，与本改动无关。2026-12-09 在 release 构建中人工点验：PDF 渲染与 WAV 播放均正常（测试文件生成于 `.build/media-check`）。
 
 ## 30. v0.1.1 发布（2026-12-07）
 

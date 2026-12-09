@@ -7,6 +7,7 @@ import type {
 } from "@agentclientprotocol/sdk";
 import type { AcpConnection } from "../acp/connection";
 import { transcriptText } from "../acp/transcript";
+import { branchSeed } from "../branchSeeds";
 import { setModelStatusLineEnabled } from "../preferences";
 import { branchParentId, createAppStore, nextBranchName } from "./store";
 
@@ -1899,6 +1900,7 @@ describe("app store session branches", () => {
 
     expect(connection.forked).toEqual([["s2", "C:\\", "m1"]]);
     expect(connection.renamed).toEqual([["s9", "Two · 分支 1"]]);
+    expect(branchSeed("s9")).toBe(1);
     expect(store.getState().currentId).toBe("s9");
     expect(store.getState().notice).toBe("已创建分支");
   });

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import { SessionBranchChip } from "./SessionBranchChip";
+import { recordBranchSeed } from "../branchSeeds";
 
 const sessions = [
   { sessionId: "s2", cwd: "C:\\", title: "Two" },
@@ -20,7 +21,10 @@ const sessions = [
 ] as unknown as SessionInfo[];
 
 describe("SessionBranchChip", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    localStorage.clear();
+    cleanup();
+  });
 
   it("shows the parent and switches to a sibling branch", () => {
     const onOpen = vi.fn();
@@ -38,6 +42,21 @@ describe("SessionBranchChip", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Two · 分支 2" }));
 
     expect(onOpen).toHaveBeenCalledWith("s10");
+  });
+
+  it("shows how many messages a branch inherited", () => {
+    recordBranchSeed("s10", 3);
+    render(
+      <SessionBranchChip
+        session={sessions[1]}
+        sessions={sessions}
+        onOpen={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /分支自 Two/ }));
+
+    expect(screen.getByText("继承 3 条消息")).toBeInTheDocument();
   });
 
   it("renders nothing without a parent", () => {

@@ -40,6 +40,23 @@
 - 处理组出现新的错误行为或回显：视为失败，即使目标失败减少。
 - 5 次只是小样本，不外推为统计显著性；报告里写“在这 5 个样本上”。
 
+## 自动化 A/B
+
+`scripts/behavior-copy-eval.mjs` 把上面的流程做成一条命令：
+
+```powershell
+node scripts/behavior-copy-eval.mjs --copy <文案文件> --cases <用例.json> --target zoder-deepseek:deepseek-chat --reps 5 --timeout 60 --require-control-failure
+```
+
+- 文案文件：要测试的整段文案；处理组写入工作区 `AGENTS.md`，对照组不写。
+- 用例字段：`id`、`prompt`，以及可选的 `expect` / `forbid`（助手文本）和 `expectTool` / `forbidTool`（工具名）。
+- 脚本跑对照与处理两组，按用例汇总控制组失败数、处理组失败数和回声数。
+- 处理组回复包含文案中的整行（≥20 字符）时记为回声，按失败计。
+- `--require-control-failure`：任一用例在对照组没有复现失败时以非零退出，适合作为门禁。
+- 报告写到 `eval/behavior-copy-results/`（已忽略）；摘要表直接打印在终端。
+
+补跑 GLM 等不稳定端点时，可用 `--timeout` 与更小的 `--reps`；脚本在传输错误后会自动重连一次。
+
 ## 用例模板
 
 ```json
@@ -54,7 +71,7 @@
 ]
 ```
 
-说明：当前 `scripts/skill-trigger-eval.mjs` 只自动判定技能加载；文本类期望需要人工判读，或后续扩展评测器。不要把未自动化的判定写成“测试通过”。
+说明：`scripts/behavior-copy-eval.mjs` 会自动判定文本 `expect` / `forbid`、工具 `expectTool` / `forbidTool` 以及回声；`scripts/skill-trigger-eval.mjs` 仍只自动判定技能加载。不要把未自动化的判定写成“测试通过”。
 
 ## 证据记录模板
 

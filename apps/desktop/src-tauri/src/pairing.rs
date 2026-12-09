@@ -667,11 +667,13 @@ fn handle_draft_request(
         .and_then(bearer_token)
         .filter(|token| gateway.tokens.contains(token))
     else {
+        drain_body(client, head);
         return write_response(client, 403, "text/plain", b"Forbidden");
     };
     if header_value(head, "origin").is_some()
         && !origin_allowed(head, &gateway.lan_ip, gateway.pair_port)
     {
+        drain_body(client, head);
         return write_response(client, 403, "text/plain", b"Forbidden");
     }
 
@@ -686,6 +688,7 @@ fn handle_draft_request(
         },
         ("POST", "/draft/set") => {
             if gateway.read_only || gateway.tokens.is_read_only(token) {
+                drain_body(client, head);
                 return write_response(client, 403, "text/plain", b"Forbidden");
             }
             client.set_read_timeout(Some(Duration::from_secs(30)))?;
@@ -714,6 +717,7 @@ fn handle_draft_request(
         }
         ("POST", "/draft/delete") => {
             if gateway.read_only || gateway.tokens.is_read_only(token) {
+                drain_body(client, head);
                 return write_response(client, 403, "text/plain", b"Forbidden");
             }
             client.set_read_timeout(Some(Duration::from_secs(30)))?;
@@ -740,6 +744,19 @@ fn write_json_error(stream: &mut TcpStream, status: u16, message: &str) -> std::
         status,
         &serde_json::to_vec(&body).unwrap_or_default(),
     )
+}
+
+fn drain_body(stream: &mut TcpStream, head: &str) {
+    let length = header_value(head, "content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(MAX_DRAFT_BODY);
+    if length == 0 {
+        return;
+    }
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut body = vec![0u8; length];
+    let _ = stream.read_exact(&mut body);
 }
 
 fn read_body(stream: &mut TcpStream, head: &str, max: usize) -> std::io::Result<Vec<u8>> {
