@@ -142,6 +142,17 @@ const EN: Record<string, string> = {
   "已归档": "Archived",
   "恢复 {title}": "Restore {title}",
   "恢复": "Restore",
+  "管理归档…": "Manage archives…",
+  "归档管理": "Archive manager",
+  "搜索归档…": "Search archives…",
+  "暂无归档会话": "No archived chats",
+  "暂无归档工作区": "No archived workspaces",
+  "未找到匹配的归档": "No matching archives",
+  "所在工作区已归档": "Its workspace is archived",
+  "恢复工作区后此会话才会重新出现":
+    "Restore the workspace to make this chat visible again",
+  "打开 {title}": "Open {title}",
+  "名下 {count} 个会话": "{count} chats",
 
   "模型工具调用解析失败，已按降级阶梯提示改用纯文本":
     "Tool call parsing failed; the model was asked to reply in plain text",

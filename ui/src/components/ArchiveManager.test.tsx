@@ -1,0 +1,136 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ComponentProps } from "react";
+import type { SessionInfo } from "@agentclientprotocol/sdk";
+import { createProject } from "../projects";
+import { ArchiveManager } from "./ArchiveManager";
+
+const projects = [createProject("C:\\work\\one", "One")];
+const sessions = [
+  {
+    sessionId: "a1",
+    cwd: "C:\\work\\one",
+    title: "Archived A",
+    updatedAt: "2026-12-03T08:00:00Z",
+    _meta: { archivedAt: "2026-12-04T00:00:00Z" },
+  },
+  {
+    sessionId: "a2",
+    cwd: "C:/work/old",
+    title: "Archived B",
+    updatedAt: "2026-12-02T08:00:00Z",
+    _meta: { archivedAt: "2026-12-04T00:00:00Z" },
+  },
+  {
+    sessionId: "a3",
+    cwd: "C:\\extra",
+    title: "Archived C",
+    updatedAt: "not-a-date",
+    _meta: { archivedAt: "2026-12-04T00:00:00Z" },
+  },
+  {
+    sessionId: "s1",
+    cwd: "C:\\work\\one",
+    title: "Active",
+    updatedAt: "2026-12-05T08:00:00Z",
+  },
+] as SessionInfo[];
+const archivedWorkspaces = ["C:\\work\\old"];
+
+function renderManager(
+  overrides: Partial<ComponentProps<typeof ArchiveManager>> = {},
+) {
+  const props = {
+    open: true,
+    onClose: () => {},
+    sessions,
+    projects,
+    archivedWorkspaces,
+    onOpenSession: () => {},
+    onUnarchiveSession: () => {},
+    onDeleteSession: () => {},
+    onUnarchiveWorkspace: () => {},
+    ...overrides,
+  };
+  return render(<ArchiveManager {...props} />);
+}
+
+describe("ArchiveManager", () => {
+  afterEach(cleanup);
+
+  it("lists archived chats only, including chats under archived workspaces", () => {
+    renderManager();
+    expect(screen.getByText("Archived A")).toBeInTheDocument();
+    expect(screen.getByText("Archived B")).toBeInTheDocument();
+    expect(screen.getByText("Archived C")).toBeInTheDocument();
+    expect(screen.queryByText("Active")).not.toBeInTheDocument();
+    expect(screen.getByText("extra")).toBeInTheDocument();
+  });
+
+  it("filters both groups case-insensitively", () => {
+    renderManager();
+    const search = screen.getByPlaceholderText("搜索归档…");
+
+    fireEvent.change(search, { target: { value: "archived b" } });
+    expect(screen.queryByText("Archived A")).not.toBeInTheDocument();
+    expect(screen.getByText("Archived B")).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "OLD" } });
+    expect(screen.getByLabelText("恢复工作区 old")).toBeInTheDocument();
+  });
+
+  it("disables restore for chats whose workspace is archived", () => {
+    renderManager();
+    expect(screen.getByLabelText("恢复 Archived A")).toBeEnabled();
+    expect(screen.getByLabelText("恢复 Archived B")).toBeDisabled();
+    expect(screen.getAllByText("所在工作区已归档").length).toBeGreaterThan(0);
+  });
+
+  it("opens, restores, and deletes the chosen chat", () => {
+    const onOpenSession = vi.fn();
+    const onUnarchiveSession = vi.fn();
+    const onDeleteSession = vi.fn();
+    renderManager({ onOpenSession, onUnarchiveSession, onDeleteSession });
+
+    fireEvent.click(screen.getByLabelText("打开 Archived A"));
+    expect(onOpenSession).toHaveBeenCalledWith(sessions[0]);
+
+    fireEvent.click(screen.getByLabelText("恢复 Archived A"));
+    expect(onUnarchiveSession).toHaveBeenCalledWith(sessions[0]);
+
+    fireEvent.click(screen.getByLabelText("删除 Archived A"));
+    expect(onDeleteSession).toHaveBeenCalledWith(sessions[0]);
+  });
+
+  it("shows the chat count and restores a workspace", () => {
+    const onUnarchiveWorkspace = vi.fn();
+    renderManager({ onUnarchiveWorkspace });
+
+    expect(screen.getByText("名下 1 个会话")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("恢复工作区 old"));
+    expect(onUnarchiveWorkspace).toHaveBeenCalledWith("C:\\work\\old");
+  });
+
+  it("deduplicates workspace paths that differ only in separators or case", () => {
+    renderManager({ archivedWorkspaces: ["C:\\work\\old", "c:/work/old"] });
+    expect(screen.getAllByLabelText("恢复工作区 old")).toHaveLength(1);
+  });
+
+  it("shows empty states when nothing is archived", () => {
+    renderManager({
+      sessions: [
+        { sessionId: "s1", cwd: "C:\\work\\one", title: "Active" },
+      ] as SessionInfo[],
+      archivedWorkspaces: [],
+    });
+    expect(screen.getByText("暂无归档会话")).toBeInTheDocument();
+    expect(screen.getByText("暂无归档工作区")).toBeInTheDocument();
+  });
+
+  it("closes from the close button", () => {
+    const onClose = vi.fn();
+    renderManager({ onClose });
+    fireEvent.click(screen.getByLabelText("关闭"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
