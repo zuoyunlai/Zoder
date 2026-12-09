@@ -412,3 +412,10 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **问题**：`lsp_diagnostics` 命中 5 分钟缓存时，手动「刷新大纲」也拿不到新结果，跨文件改动无处强制重查。
 - **修复**：命令新增 `force` 参数，`FileOutline` 的手动刷新以 `force=true` 调用，跳过缓存并重新拉起语言服务器；自动刷新仍走缓存。
 - **验证**：LSP 12 项、UI 166 文件 / 1135 项测试与构建通过；全量 Rust 测试当前被并行会话未提交的 `terminal.rs` PTY 测试阻塞，与本改动无关。
+
+## 35. 技能集合拉取的 SSRF 加固（2026-12-09）
+
+- **逐跳重定向校验**：`skill_collection.rs` 关闭自动重定向，改为最多 3 次手动跟随；每次 `Location` 都重新校验 scheme、凭据与主机，避免公网 URL 302 到本机或内网。
+- **DNS 解析校验**：每次请求前解析目标主机，拒绝解析到回环、私网、链路本地、IPv4-mapped、文档地址与 CGNAT（100.64/10）；IPv6 补充 fc00::/7、fe80::/10。仅校验字面 IP 会被「公网域名解析到 127.0.0.1」绕过。
+- **分块限长**：响应改为分块累计读取，超过 1 MB 立即失败；此前没有 Content-Length 的响应会先整段读完再判断。
+- **验证**：新增 IPv6、IPv4-mapped、CGNAT 与重定向目标校验测试，`skill_collection` 4 项通过；全量 clippy/测试仍被并行会话未提交的 `terminal.rs` 阻塞。
