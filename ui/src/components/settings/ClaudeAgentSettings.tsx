@@ -4,6 +4,7 @@ import { Bot } from "lucide-react";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { logError } from "../../log";
 import { useAppStore } from "../../state/store";
+import { missingToolNames } from "../../toolCoverage";
 import { useT } from "../../i18n";
 
 interface ClaudeAgentInfo {
@@ -43,7 +44,10 @@ function Field({
 export function ClaudeAgentSettings() {
   const t = useT();
   const workspace = useAppStore((state) => state.workspace);
+  const currentId = useAppStore((state) => state.currentId);
+  const listTools = useAppStore((state) => state.listTools);
   const [agents, setAgents] = useState<ClaudeAgentInfo[]>([]);
+  const [toolNames, setToolNames] = useState<Set<string> | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -80,6 +84,32 @@ export function ClaudeAgentSettings() {
       cancelled = true;
     };
   }, [workspace]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setToolNames(null);
+    if (!currentId) return;
+    void listTools(currentId)
+      .then((tools) => {
+        if (cancelled) return;
+        setToolNames(
+          tools.length > 0 ? new Set(tools.map((tool) => tool.name)) : null,
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setToolNames(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentId, listTools]);
+
+  const missingByAgent = new Map(
+    agents.map((agent) => [
+      agent.path,
+      missingToolNames(agent.tools, toolNames),
+    ]),
+  );
 
   return (
     <div className="space-y-4">
@@ -161,6 +191,13 @@ export function ClaudeAgentSettings() {
               ) : null}
               {agent.tools.length > 0 ? (
                 <Field label={t("工具")} value={agent.tools.join(", ")} />
+              ) : null}
+              {(missingByAgent.get(agent.path) ?? []).length > 0 ? (
+                <span className="text-[11px] text-amber-600 dark:text-amber-400">
+                  {t("工具不可用：{names}", {
+                    names: (missingByAgent.get(agent.path) ?? []).join("、"),
+                  })}
+                </span>
               ) : null}
               {agent.skills.length > 0 ? (
                 <Field

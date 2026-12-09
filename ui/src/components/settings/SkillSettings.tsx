@@ -17,6 +17,7 @@ import { getPlatformCapabilities } from "../../platform/policy";
 import { BUILTIN_SKILL_COLLECTION } from "../../builtinSkillCollection";
 import { useT } from "../../i18n";
 import { lintSkill, skillMeta, type SkillEntry } from "../../skills";
+import { missingToolNames } from "../../toolCoverage";
 import { skillLayer, skillLayerKey } from "../../skillLayers";
 import { skillUsage } from "../../skillUsage";
 import { loadSkillUsage, totalFor } from "../../skillUsageStore";
@@ -181,17 +182,6 @@ export function SkillSettings() {
       cancelled = true;
     };
   }, [currentId, listTools]);
-
-  function missingAllowedTools(allowed: string[]): string[] {
-    if (!toolNames) return [];
-    const missing: string[] = [];
-    for (const value of allowed) {
-      const name = value.trim();
-      if (!name || /[()[\]{}*?]/.test(name)) continue;
-      if (!toolNames.has(name)) missing.push(name);
-    }
-    return missing;
-  }
 
   const [skills, setSkills] = useState<SkillEntry[]>([]);
   const [layers, setLayers] = useState<SkillEntry[]>([]);
@@ -1052,7 +1042,10 @@ export function SkillSettings() {
           {visibleSkills.map((skill) => {
             const meta = skillMeta(skill);
             const layer = skillLayer(skill);
-            const missingTools = missingAllowedTools(meta.allowedTools);
+            const missingTools = missingToolNames(
+              meta.allowedTools,
+              toolNames,
+            );
             return (
             <li
               key={skill.path}
