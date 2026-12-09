@@ -1,7 +1,7 @@
 # 集成终端多标签
 
 - ID：`integrated-terminal-tabs`
-- 状态：草稿
+- 状态：已实现
 - 关联规格：`docs/specs/integrated-terminal/PRODUCT.md`、`TECH.md`
 - 关联任务：`docs/specs/integrated-terminal-tabs/TASKS.md`
 
