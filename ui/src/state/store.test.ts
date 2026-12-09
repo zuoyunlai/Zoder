@@ -8,7 +8,10 @@ import type {
 import type { AcpConnection } from "../acp/connection";
 import { transcriptText } from "../acp/transcript";
 import { branchSeed } from "../branchSeeds";
-import { setModelStatusLineEnabled } from "../preferences";
+import {
+  setModelStatusLineEnabled,
+  setNextQuestionEnabled,
+} from "../preferences";
 import { branchParentId, createAppStore, nextBranchName } from "./store";
 
 const snapshotMocks = vi.hoisted(() => ({
@@ -132,6 +135,14 @@ class FakeConnection implements AcpConnection {
       _meta: { parentSessionId: sessionId },
     });
     return { sessionId: "s9" } as never;
+  }
+
+  suggested: Array<[string, string]> = [];
+  suggestion: string | null = "next question?";
+
+  async suggestQuestion(sessionId: string, context: string) {
+    this.suggested.push([sessionId, context]);
+    return this.suggestion;
   }
 
   async renameSession(id: string, title: string) {
@@ -464,6 +475,30 @@ describe("app store sessions", () => {
       expect(blocks[1]).toEqual({ type: "text", text: "hello" });
     } finally {
       setModelStatusLineEnabled(false);
+    }
+  });
+
+  it("suggests a next question after a completed turn", async () => {
+    setNextQuestionEnabled(true);
+    try {
+      const connection = new FakeConnection();
+      const store = makeStore(connection);
+      await store.getState().init();
+
+      await store.getState().send("hello");
+      for (
+        let index = 0;
+        index < 20 && !store.getState().suggestion;
+        index += 1
+      ) {
+        await tick();
+      }
+
+      expect(connection.suggested.length).toBeGreaterThan(0);
+      expect(connection.suggested[0][1]).toContain("User: hello");
+      expect(store.getState().suggestion).toBe("next question?");
+    } finally {
+      setNextQuestionEnabled(false);
     }
   });
 

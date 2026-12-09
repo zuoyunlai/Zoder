@@ -1544,6 +1544,12 @@ const EN: Record<string, string> = {
     "Attach one context/cost line to each prompt. Off by default; evaluate model-visible changes first.",
   "发送时附加状态行": "Attach a status line when sending",
   "为工具调用生成可读标题": "Generate readable titles for tool calls",
+  "每轮结束后建议下一个问题": "Suggest a next question after each turn",
+  "输入建议": "Input suggestions",
+  "额外调用当前模型生成一条建议，可能产生费用；不计入会话成本。":
+    "Makes an extra call to the current model for a suggestion, which may cost money and is not counted in the chat cost.",
+  "建议：{text}": "Suggestion: {text}",
+  "Tab 采用 · Esc 忽略": "Tab to use · Esc to dismiss",
   "标题由后台模型异步生成，会多一次模型调用；关闭后使用原始命令作为标题，便于对比评测。":
     "Titles are generated asynchronously by the model (one extra call). Turn this off to compare against raw command titles.",
   "压缩前归档": "Pre-compaction archives",

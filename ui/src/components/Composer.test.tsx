@@ -12,6 +12,7 @@ import { setLanguage } from "../i18n";
 import { textAttachment, type PromptAttachment } from "../attachments";
 import { Composer, type ComposerHandle, type MentionEntry } from "./Composer";
 import { parseMarkdownSections } from "../markdownSections";
+import { useAppStore } from "../state/store";
 
 function Harness({
   onSend,
@@ -250,6 +251,7 @@ describe("Composer", () => {
   afterEach(() => {
     cleanup();
     setLanguage("zh");
+    useAppStore.setState({ suggestion: null });
   });
 
   it("sends trimmed text on Enter and clears the box", () => {
@@ -262,6 +264,30 @@ describe("Composer", () => {
 
     expect(onSend).toHaveBeenCalledWith("你好", []);
     expect(composer).toHaveValue("");
+  });
+
+  it("accepts a suggested question with Tab and dismisses it with Escape", () => {
+    useAppStore.setState({ suggestion: "下一步做什么？" });
+    render(<Harness onSend={() => {}} />);
+
+    const composer = screen.getByPlaceholderText(/发送消息/);
+    expect(
+      screen.getByTestId("next-question-suggestion"),
+    ).toBeInTheDocument();
+
+    fireEvent.keyDown(composer, { key: "Tab" });
+    expect(composer).toHaveValue("下一步做什么？");
+    expect(useAppStore.getState().suggestion).toBeNull();
+    expect(
+      screen.queryByTestId("next-question-suggestion"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(composer, { target: { value: "" } });
+    act(() => {
+      useAppStore.setState({ suggestion: "另一个建议" });
+    });
+    fireEvent.keyDown(composer, { key: "Escape" });
+    expect(useAppStore.getState().suggestion).toBeNull();
   });
 
   it("does not send while an IME composition is active", () => {

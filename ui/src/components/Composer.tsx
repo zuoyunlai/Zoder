@@ -31,6 +31,7 @@ import { DictationButton } from "./DictationButton";
 import { symbolKindLabel } from "../symbols";
 import type { MarkdownSection } from "../markdownSections";
 import { useSpellCheckEnabled } from "../preferences";
+import { useAppStore } from "../state/store";
 import {
   ATTACHMENT_TOKEN_WARN,
   estimateAttachmentTokens,
@@ -157,6 +158,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const t = useT();
   const language = useLanguage();
   const spellCheck = useSpellCheckEnabled();
+  const suggestion = useAppStore((state) => state.suggestion);
+  const clearSuggestion = useAppStore((state) => state.clearSuggestion);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const menuRootRef = useRef<HTMLDivElement>(null);
@@ -446,6 +449,19 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         return;
       }
     }
+    if (suggestion && !value && !showMenu) {
+      if (event.key === "Tab" && !event.shiftKey) {
+        event.preventDefault();
+        onChange(suggestion);
+        clearSuggestion();
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        clearSuggestion();
+        return;
+      }
+    }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       submit();
@@ -591,6 +607,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       setMention(null);
       setSlashNotice(null);
       onChange("");
+      clearSuggestion();
       onSideChat(side[1]?.trim() || undefined);
       return;
     }
@@ -608,6 +625,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setSlashNotice(null);
     attachmentEpoch.current += 1;
     onSend(text, attachments);
+    clearSuggestion();
     onChange("");
     setAttachments([]);
     setAttachmentError(null);
@@ -952,6 +970,20 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             >
               {t(slashNotice.text, slashNotice.params)}
             </p>
+          ) : null}
+
+          {suggestion && !value && !streaming ? (
+            <div
+              data-testid="next-question-suggestion"
+              className="flex items-center gap-2 px-3 pt-2 text-xs text-muted-foreground"
+            >
+              <span className="min-w-0 flex-1 truncate">
+                {t("建议：{text}", { text: suggestion })}
+              </span>
+              <span className="shrink-0 text-[10px]">
+                {t("Tab 采用 · Esc 忽略")}
+              </span>
+            </div>
           ) : null}
 
           <textarea

@@ -24,6 +24,7 @@ const SESSION_BUDGET_KEY = "zoder.sessionBudgetUsd";
 const TURN_BUDGET_KEY = "zoder.turnBudgetUsd";
 const MODEL_STATUS_LINE_KEY = "zoder.modelStatusLine";
 const TOOL_CALL_TITLES_KEY = "zoder.toolCallTitles";
+const NEXT_QUESTION_KEY = "zoder.nextQuestion";
 const DICTATION_PROVIDER_KEY = "zoder.dictationProvider";
 const DEFAULT_WIDTH = 900;
 export const DEFAULT_CHAT_WIDTH = DEFAULT_WIDTH;
@@ -52,6 +53,7 @@ interface AppSettings {
   turnBudgetUsd: number | null;
   modelStatusLine: boolean;
   toolCallTitles: boolean;
+  nextQuestion: boolean;
   dictationProvider: DictationProviderChoice;
 }
 
@@ -139,6 +141,7 @@ const definitions: {
   turnBudgetUsd: { defaultValue: null, parse: parseBudget },
   modelStatusLine: { defaultValue: false, parse: parseBoolean },
   toolCallTitles: { defaultValue: true, parse: parseBoolean },
+  nextQuestion: { defaultValue: false, parse: parseBoolean },
   dictationProvider: {
     defaultValue: "siliconflow",
     parse: (value) =>
@@ -497,6 +500,22 @@ export function useToolCallTitlesEnabled(): boolean {
     subscribe,
     getToolCallTitlesEnabled,
     getToolCallTitlesEnabled,
+  );
+}
+
+export function getNextQuestionEnabled(): boolean {
+  return current.nextQuestion;
+}
+
+export function setNextQuestionEnabled(value: boolean): void {
+  update("nextQuestion", value, () => writeFlag(NEXT_QUESTION_KEY, value));
+}
+
+export function useNextQuestionEnabled(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    getNextQuestionEnabled,
+    getNextQuestionEnabled,
   );
 }
 
