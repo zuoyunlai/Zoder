@@ -29,6 +29,7 @@ import { createProject, type Project } from "../projects";
 import { createVersionedStorage } from "../settings/schema";
 import { useT } from "../i18n";
 import { normalizeWorkspacePath, workspaceName } from "../workspace";
+import { formatSessionTime, isArchived } from "../sessionArchive";
 import type { AttentionKind } from "../state/attention";
 
 export interface SessionListProps {
@@ -69,23 +70,6 @@ interface SessionGroup {
   project: Project | null;
   sessions: SessionInfo[];
   visible: boolean;
-}
-
-function formatTime(value?: string | null): string {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function isArchived(session: SessionInfo): boolean {
-  const value = session._meta?.archivedAt;
-  return typeof value === "string" && value.length > 0;
 }
 
 function messageCount(session: SessionInfo): number | null {
@@ -711,7 +695,7 @@ export function SessionList({
               <ul className="mt-1">
                 {archivedSessions.map((session) => {
                   const title = session.title ?? session.sessionId;
-                  const time = formatTime(session.updatedAt);
+                  const time = formatSessionTime(session.updatedAt);
                   return (
                     <li key={session.sessionId} className="mb-1">
                       <div className="ml-2 flex items-center rounded-md hover:bg-muted">
