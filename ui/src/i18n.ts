@@ -825,6 +825,7 @@ const EN: Record<string, string> = {
   "开始对话 {name}": "Start chat with {name}",
   "用该配方开始新对话": "Start a new chat with this recipe",
   "开始对话": "Start chat",
+  "缺少扩展：{names}": "Missing extensions: {names}",
   "响应 JSON Schema 不是合法 JSON": "Response JSON Schema is not valid JSON",
   "响应 JSON Schema": "Response JSON Schema",
   "收起编辑器": "Close editor",

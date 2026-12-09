@@ -1777,6 +1777,24 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       )
     : entries;
 
+  const loadedExtensionKeys = new Set(
+    extensions.map((item) => extensionKey(item.extension)),
+  );
+
+  function missingExtensions(entry: RecipeEntry): string[] {
+    return (entry.recipe.extensions ?? [])
+      .filter(
+        (extension) =>
+          extension.type !== "builtin" && extension.type !== "platform",
+      )
+      .map((extension) => extension.name)
+      .filter((name) => !loadedExtensionKeys.has(name));
+  }
+
+  const missingByEntry = new Map(
+    visibleEntries.map((entry) => [entry.id, missingExtensions(entry)]),
+  );
+
   return (
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-2">
@@ -1931,6 +1949,13 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
                   </button>
                 </span>
               </div>
+              {(missingByEntry.get(entry.id) ?? []).length > 0 ? (
+                <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+                  {t("缺少扩展：{names}", {
+                    names: (missingByEntry.get(entry.id) ?? []).join("、"),
+                  })}
+                </p>
+              ) : null}
               {entry.recipe.description ? (
                 <p className="mt-1 text-xs text-muted-foreground">
                   {entry.recipe.description}
