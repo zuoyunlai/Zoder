@@ -99,7 +99,7 @@
   - `i18n.test.ts` 覆盖新增文案（NFR-004）。
 - 构建检查：`npm run build` 的入口 chunk 不含 xterm；xterm 位于独立懒加载 chunk（约 323 KB）（NFR-008）。
 - 实施结果：Rust 全量 329 项通过（终端 9 项）；前端 1143 项通过；e2e 29 项通过；`npm run build` 通过。
-- 手工冒烟：运行 `npm test`、`Ctrl-C`、调整窗口、中文输出、关闭应用后任务管理器无残留 PowerShell（SC-003）。真实窗口冒烟尚未自动执行。
+- 手工冒烟（2026-12-09，debug + Vite dev）：设置 → 功能开关开启 Terminal 后 `Ctrl+J` 打开终端；PowerShell 在工作区启动；`echo SMOKE_OK` 输出 `SMOKE_OK`；点击“停止”后 PowerShell 子进程数 0，点击“重启”后恢复 1 个；中文错误信息正常显示。未在真实窗口自动验证：拖拽 resize 的换行效果、应用退出时的子进程清理（Rust 测试覆盖后者）。
 
 ## 回滚
 
