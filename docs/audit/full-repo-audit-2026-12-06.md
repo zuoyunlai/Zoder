@@ -425,3 +425,8 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **策略**：按选择收紧 HTML 预览服务器的跨源策略——仅对 `text/javascript` 响应放行 `Access-Control-Allow-Origin: *`，因为沙箱页里的 ES module 脚本以 CORS 模式加载，必须放行；HTML、CSS、JSON、文本等其它类型不再带 CORS 头，预览页无法用 `fetch` 读取同目录的配置或密钥文件。
 - **代价**：以文件预览方式打开「运行时 fetch 自身 JSON」的本地应用会读取失败；设置 → 应用里的应用预览使用 `allow-same-origin` 沙箱，自身资源仍可正常访问。
 - **验证**：新增 JS 放行 / CSS 与 HTML 不放行的断言，`html_preview` 7 项通过；全量 clippy 与 Rust 测试仍被并行会话未提交的 `terminal.rs` 阻塞。
+
+## 37. terminal 合入后的全量验证（2026-12-09）
+
+- 并行会话的 `terminal` 模块提交、工作区干净后，全量门禁恢复：`cargo fmt --check`、clippy `-D warnings` 干净；Rust 330 项（4 ignored）、UI `tsc -b` + 构建 + 167 文件 / 1147 项、e2e 29 项全部通过。
+- 未跑完整 `presubmit.ps1`：它需要先关闭正在运行的 Zoder，并包含补丁兼容检查；本轮以等价的分项命令覆盖。
