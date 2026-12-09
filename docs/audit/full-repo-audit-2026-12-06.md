@@ -528,4 +528,5 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **image_cache / image_preview / workspace 图片读取**：LRU 上限 32 MB；源文件 20 MB 上限；解码前按像素数（40 MP）拒绝，解码线程串行且响应取消。
 - **session_db**：截断修复、WAL 备份与回收策略沿用了此前 P1-6 的修复，本轮未发现新问题。
 - **attachments / symbol_index / CommandPalette**：附件大小上限、提及文本截断、符号索引 5000 文件 / 512 KB / 签名 200 字符上限均在位；命令面板键盘路径无越界写入。
+- **端到端**：`npm run test:e2e` 29 项通过（构建自当前工作区，包含并行会话未提交的输入建议改动）。
 - **结论**：剩余项仍只有外部/决策类（代码签名、libclang、ACP 查询串兼容），见第 14 节。
