@@ -61,6 +61,7 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         const fit = new FitAddon();
         term.loadAddon(fit);
         term.open(hostRef.current);
+        term.focus();
         termRef.current = term;
         fitRef.current = fit;
 

@@ -44,6 +44,7 @@ vi.mock("@xterm/xterm", () => {
     }
     loadAddon() {}
     open() {}
+    focus() {}
     write(data: string) {
       this.writes.push(data);
     }
