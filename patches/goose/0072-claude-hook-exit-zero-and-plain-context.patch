@@ -1,0 +1,230 @@
+diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
+index 0b8b6eb..0668c89 100644
+--- a/crates/goose/src/hooks/mod.rs
++++ b/crates/goose/src/hooks/mod.rs
+@@ -1683,7 +1683,7 @@ impl HookManager {
+                     .await
+                 {
+                     Ok(run) => {
+-                        for context in additional_context_from_run(&run) {
++                        for context in additional_context_from_run(&run, event) {
+                             if !contexts.contains(&context) {
+                                 contexts.push(context);
+                             }
+@@ -1804,7 +1804,7 @@ impl HookManager {
+                 .await
+             {
+                 Ok(run) => {
+-                    for context in additional_context_from_run(&run) {
++                    for context in additional_context_from_run(&run, event) {
+                         if !additional_context.contains(&context) {
+                             additional_context.push(context);
+                         }
+@@ -2023,7 +2023,7 @@ fn apply_verdict(verdict: HookVerdict, on_failure: OnFailure, event: HookEvent)
+     }
+ }
+ 
+-fn additional_context_from_run(run: &HookRun) -> Vec<String> {
++fn additional_context_from_run(run: &HookRun, event: HookEvent) -> Vec<String> {
+     #[derive(Deserialize)]
+     struct Specific {
+         #[serde(rename = "additionalContext")]
+@@ -2040,6 +2040,13 @@ fn additional_context_from_run(run: &HookRun) -> Vec<String> {
+     };
+     let trimmed = stdout.trim();
+     if !trimmed.starts_with('{') {
++        // Claude Code injects a hook's plain stdout as model context for the
++        // prompt and session-start events; other events keep it out of context.
++        if !trimmed.is_empty()
++            && matches!(event, HookEvent::UserPromptSubmit | HookEvent::SessionStart)
++        {
++            return vec![trimmed.to_string()];
++        }
+         return Vec::new();
+     }
+     let Ok(parsed) = serde_json::from_str::<Resp>(trimmed) else {
+@@ -2105,8 +2112,12 @@ fn classify_output(output: &HookRun) -> HookVerdict {
+     }
+ 
+     let Ok(stdout) = std::str::from_utf8(&output.stdout) else {
+-        return HookVerdict::HookFailure {
+-            reason: "the hook wrote invalid UTF-8 to stdout".to_string(),
++        return if output.exit_code == Some(0) {
++            HookVerdict::Allow
++        } else {
++            HookVerdict::HookFailure {
++                reason: "the hook wrote invalid UTF-8 to stdout".to_string(),
++            }
+         };
+     };
+     let trimmed = stdout.trim();
+@@ -2158,13 +2169,13 @@ fn classify_output(output: &HookRun) -> HookVerdict {
+             reason: non_empty(reason.unwrap_or_default()),
+         };
+     }
+-    if output.exit_code == Some(0) && (trimmed.is_empty() || decision.as_deref() == Some("allow")) {
++    // Claude treats any exit 0 as success, even when stdout carries no decision.
++    if output.exit_code == Some(0) {
+         return HookVerdict::Allow;
+     }
+ 
+     HookVerdict::HookFailure {
+         reason: match output.exit_code {
+-            Some(0) => "the hook exited 0 without an allow or block decision on stdout".to_string(),
+             Some(code) => format!("the hook exited with status {code} and no usable decision"),
+             None => "the hook was terminated by a signal".to_string(),
+         },
+@@ -3738,37 +3749,30 @@ mod tests {
+             .await
+     }
+ 
+-    #[cfg(unix)]
+-    fn exited(code: i32, stdout: &str, stderr: &str) -> std::process::Output {
+-        use std::os::unix::process::ExitStatusExt;
+-        std::process::Output {
+-            status: std::process::ExitStatus::from_raw(code << 8),
+-            stdout: stdout.as_bytes().to_vec(),
+-            stderr: stderr.as_bytes().to_vec(),
+-        }
++    fn exited(code: i32, stdout: &str, stderr: &str) -> HookRun {
++        exited_raw(code, stdout.as_bytes(), stderr)
+     }
+ 
+-    #[cfg(unix)]
+-    fn exited_raw(code: i32, stdout: &[u8], stderr: &str) -> std::process::Output {
+-        use std::os::unix::process::ExitStatusExt;
+-        std::process::Output {
+-            status: std::process::ExitStatus::from_raw(code << 8),
++    fn exited_raw(code: i32, stdout: &[u8], stderr: &str) -> HookRun {
++        HookRun {
+             stdout: stdout.to_vec(),
+             stderr: stderr.as_bytes().to_vec(),
++            success: code == 0,
++            exit_code: Some(code),
++            stdin_delivered: true,
+         }
+     }
+ 
+-    #[cfg(unix)]
+-    fn signalled(signal: i32) -> std::process::Output {
+-        use std::os::unix::process::ExitStatusExt;
+-        std::process::Output {
+-            status: std::process::ExitStatus::from_raw(signal),
++    fn signalled(_signal: i32) -> HookRun {
++        HookRun {
+             stdout: Vec::new(),
+             stderr: Vec::new(),
++            success: false,
++            exit_code: None,
++            stdin_delivered: true,
+         }
+     }
+ 
+-    #[cfg(unix)]
+     #[test]
+     fn classify_output_pins_every_boundary() {
+         let denies = |reason: &str| HookVerdict::PolicyDeny {
+@@ -3792,15 +3796,30 @@ mod tests {
+             denies("denied by plugin hook")
+         );
+ 
+-        for stdout in ["", r#"{"decision":"allow"}"#] {
+-            assert_eq!(classify_output(&exited(0, stdout, "")), HookVerdict::Allow);
++        for stdout in [
++            "",
++            r#"{"decision":"allow"}"#,
++            "12:00 CST - alice",
++            r#"{"decision":"maybe"}"#,
++            r#"{"decision" "allow"}"#,
++        ] {
++            assert_eq!(
++                classify_output(&exited(0, stdout, "")),
++                HookVerdict::Allow,
++                "{stdout}"
++            );
+         }
++        assert_eq!(
++            classify_output(&exited_raw(
++                0,
++                b"{\"decision\":\"allow\",\"reason\":\"\xff\"}",
++                ""
++            )),
++            HookVerdict::Allow
++        );
+ 
+         for output in [
+             exited(1, r#"{"decision":"allow"}"#, ""),
+-            exited(0, r#"{"decision":"maybe"}"#, ""),
+-            exited(0, r#"{"decision" "allow"}"#, ""),
+-            exited_raw(0, b"{\"decision\":\"allow\",\"reason\":\"\xff\"}", ""),
+             exited(1, "", ""),
+             signalled(9),
+         ] {
+@@ -3812,6 +3831,26 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn plain_stdout_is_context_for_prompt_and_session_start_only() {
++        let run = exited(0, "12:00 CST - alice", "");
++        for event in [HookEvent::UserPromptSubmit, HookEvent::SessionStart] {
++            assert_eq!(
++                additional_context_from_run(&run, event),
++                vec!["12:00 CST - alice".to_string()]
++            );
++        }
++        for event in [HookEvent::PreToolUse, HookEvent::Stop] {
++            assert!(additional_context_from_run(&run, event).is_empty());
++        }
++
++        let json = r#"{"hookSpecificOutput":{"additionalContext":"from json"}}"#;
++        assert_eq!(
++            additional_context_from_run(&exited(0, json, ""), HookEvent::Stop),
++            vec!["from json".to_string()]
++        );
++    }
++
+     #[test]
+     fn on_failure_block_denies_pre_tool_use_failures_and_leaves_stop_alone() {
+         let failure = || HookVerdict::HookFailure {
+@@ -3894,12 +3933,6 @@ mod tests {
+             ),
+             ("termination by signal", action("kill -9 $$"), false),
+             ("an unexpected exit", action("exit 3"), false),
+-            (
+-                "malformed output",
+-                action(r#"printf '%s' '{"decision" "allow"}'"#),
+-                true,
+-            ),
+-            ("invalid UTF-8", action(r#"printf '\377'"#), true),
+             (
+                 "allow JSON with a non-zero exit",
+                 action(r#"printf '%s' '{"decision":"allow"}'; exit 1"#),
+@@ -3944,6 +3977,27 @@ mod tests {
+         }
+     }
+ 
++    #[cfg(unix)]
++    #[tokio::test]
++    async fn exit_zero_without_a_decision_allows_even_under_block() {
++        for stdout in [
++            "echo plain",
++            r#"printf '%s' '{"decision" "allow"}'"#,
++            r#"printf '\377'"#,
++        ] {
++            for on_failure in [None, Some("block")] {
++                let mut spec = action(stdout);
++                if let Some(mode) = on_failure {
++                    spec["on_failure"] = serde_json::json!(mode);
++                }
++                let outcome = run_chain(HookEvent::PreToolUse, vec![spec]).await;
++                assert_eq!(outcome.decision, HookDecision::Allow, "{stdout}");
++                assert_eq!(outcome.cause, None, "{stdout}");
++                assert!(outcome.policy_evaluated, "{stdout}");
++            }
++        }
++    }
++
+     #[cfg(unix)]
+     #[tokio::test]
+     async fn a_hook_that_never_received_the_payload_cannot_allow_but_can_still_deny() {
