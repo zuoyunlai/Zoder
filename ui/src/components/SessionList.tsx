@@ -55,6 +55,7 @@ export interface SessionListProps {
   onDeleteWorkspace?: (path: string) => void;
   archivedWorkspaces?: string[];
   onUnarchiveWorkspace?: (path: string) => void;
+  onManageArchives?: () => void;
   workspaces?: Array<{ name: string; path: string }>;
   onMoveSession?: (sessionId: string, path: string) => void;
   streamingId?: string | null;
@@ -175,6 +176,7 @@ export function SessionList({
   onDeleteWorkspace,
   archivedWorkspaces = [],
   onUnarchiveWorkspace,
+  onManageArchives,
   workspaces = [],
   onMoveSession,
   streamingId = null,
@@ -789,6 +791,19 @@ export function SessionList({
                 ))}
               </ul>
             ) : null}
+          </li>
+        ) : null}
+        {onManageArchives &&
+        (archivedSessions.length > 0 || archivedWorkspaces.length > 0) ? (
+          <li className="mb-2 mt-2 border-t border-border pt-2">
+            <button
+              type="button"
+              onClick={onManageArchives}
+              className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-sm text-muted-foreground hover:text-foreground"
+            >
+              <Archive className="h-4 w-4 shrink-0" />
+              <span className="truncate">{t("管理归档…")}</span>
+            </button>
           </li>
         ) : null}
       </ul>

@@ -362,4 +362,31 @@ describe("SessionList", () => {
     renderList({ projects: [], sessions: [] });
     expect(screen.getByText(/还没有工作区/)).toBeInTheDocument();
   });
+
+  it("offers archive management when archived items exist", () => {
+    const onManageArchives = vi.fn();
+    renderList({
+      sessions: [
+        {
+          sessionId: "s1",
+          cwd: "C:\\work\\one",
+          title: "Alpha",
+          updatedAt: "2026-12-03",
+          _meta: { archivedAt: "2026-12-04" },
+        },
+      ] as SessionInfo[],
+      archivedWorkspaces: ["C:\\work\\old"],
+      onManageArchives,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "管理归档…" }));
+    expect(onManageArchives).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides archive management when nothing is archived", () => {
+    renderList({ onManageArchives: () => {} });
+    expect(
+      screen.queryByRole("button", { name: "管理归档…" }),
+    ).not.toBeInTheDocument();
+  });
 });
