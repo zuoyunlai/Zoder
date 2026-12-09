@@ -386,7 +386,7 @@ pub fn spawn_goose(
 
 #[cfg(windows)]
 fn git_shell_dirs() -> Vec<PathBuf> {
-    let output = std::process::Command::new("git")
+    let output = crate::platform::quiet_command("git")
         .arg("--exec-path")
         .output()
         .ok()

@@ -740,6 +740,7 @@ const EN: Record<string, string> = {
   "取消置顶 {title}": "Unpin {title}",
   "复制 Session ID": "Copy Session ID",
   "导出 Markdown": "Export Markdown",
+  "导出 HTML": "Export HTML",
   "归档会话": "Archive chat",
   "删除会话": "Delete chat",
   "移动到工作区": "Move to workspace",
@@ -824,6 +825,7 @@ const EN: Record<string, string> = {
   "开始对话 {name}": "Start chat with {name}",
   "用该配方开始新对话": "Start a new chat with this recipe",
   "开始对话": "Start chat",
+  "缺少扩展：{names}": "Missing extensions: {names}",
   "响应 JSON Schema 不是合法 JSON": "Response JSON Schema is not valid JSON",
   "响应 JSON Schema": "Response JSON Schema",
   "收起编辑器": "Close editor",
@@ -936,6 +938,7 @@ const EN: Record<string, string> = {
   "不在 / 菜单": "Hidden from / menu",
   "仅手动调用": "Manual only",
   "工具受限": "Tools limited",
+  "工具不可用：{names}": "Unavailable tools: {names}",
   "本会话触发 {count} 次": "Triggered {count} time(s) this session",
   "累计 {count} 次": "{count} time(s) total",
   "共 {total} 个技能，{unused} 个从未使用":

@@ -2,6 +2,9 @@ use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
 use std::path::{Path, PathBuf};
 
+const MAX_AGENT_BYTES: u64 = 256 * 1024;
+const MAX_AGENTS: usize = 500;
+
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeAgentInfo {
@@ -107,6 +110,10 @@ fn string_list(value: Option<&Value>) -> Vec<String> {
 }
 
 fn read_agent(path: &Path, global: bool) -> Option<ClaudeAgentInfo> {
+    let metadata = std::fs::metadata(path).ok()?;
+    if metadata.len() > MAX_AGENT_BYTES {
+        return None;
+    }
     let text = std::fs::read_to_string(path).ok()?;
     let yaml = frontmatter(&text)?;
     let meta: AgentFrontmatter = serde_yaml::from_str(&yaml).ok()?;
@@ -148,6 +155,9 @@ fn collect_from_dir(dir: &Path, global: bool, out: &mut Vec<ClaudeAgentInfo>) {
         .collect();
     paths.sort();
     for path in paths {
+        if out.len() >= MAX_AGENTS {
+            break;
+        }
         if let Some(agent) = read_agent(&path, global) {
             out.push(agent);
         }
@@ -283,6 +293,25 @@ mod tests {
         assert_eq!(agents.len(), 1);
         assert_eq!(agents[0].description, "Project");
         assert!(!agents[0].global);
+
+        fs::remove_dir_all(workspace).ok();
+    }
+
+    #[test]
+    fn ignores_oversized_agent_files() {
+        let workspace = temp_workspace();
+        let mut body = String::from("---\nname: big\ndescription: Big\n---\n");
+        body.push_str(&"x".repeat(MAX_AGENT_BYTES as usize));
+        fs::write(workspace.join(".claude/agents/big.md"), body).unwrap();
+        fs::write(
+            workspace.join(".claude/agents/small.md"),
+            "---\nname: small\ndescription: Small\n---\n",
+        )
+        .unwrap();
+
+        let agents = collect_with(workspace.to_str().unwrap(), None);
+        assert_eq!(agents.len(), 1);
+        assert_eq!(agents[0].name, "small");
 
         fs::remove_dir_all(workspace).ok();
     }

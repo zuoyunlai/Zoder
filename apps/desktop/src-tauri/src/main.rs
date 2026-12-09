@@ -36,6 +36,7 @@ mod secrets;
 mod session_db;
 mod sidecar_events;
 mod skill_collection;
+mod skill_files;
 mod skill_probe;
 mod snapshot_maintenance;
 mod snapshots;
@@ -352,6 +353,8 @@ fn main() {
             symbol_index::file_outline,
             symbol_index::update_workspace_file,
             lsp::lsp_diagnostics,
+            lsp::lsp_invalidate_cache,
+            skill_files::skill_supporting_digests,
             notify::notify_turn_done,
             notify::set_window_title,
             updater::check_update,

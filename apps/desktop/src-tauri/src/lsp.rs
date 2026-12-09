@@ -467,11 +467,11 @@ fn build_command(binary: &Path, args: &[&str]) -> Command {
         .and_then(|value| value.to_str())
         .map(|value| value.to_ascii_lowercase());
     let mut command = if matches!(extension.as_deref(), Some("cmd" | "bat")) {
-        let mut command = Command::new("cmd");
+        let mut command = crate::platform::quiet_command("cmd");
         command.arg("/C").arg(binary);
         command
     } else {
-        Command::new(binary)
+        crate::platform::quiet_command(binary)
     };
     command.args(args);
     command
@@ -644,6 +644,17 @@ fn store_result(
     }
 }
 
+fn clear_cache(state: &LspState) {
+    if let Ok(mut cache) = state.cache.lock() {
+        cache.clear();
+    }
+}
+
+#[tauri::command]
+pub fn lsp_invalidate_cache(state: tauri::State<'_, LspState>) {
+    clear_cache(state.inner());
+}
+
 fn diagnose(
     state: &LspState,
     workspace: &str,
@@ -783,6 +794,22 @@ mod tests {
         frame.extend_from_slice(b"{}");
         let mut cursor = Cursor::new(frame);
         assert!(read_message(&mut cursor).is_err());
+    }
+
+    #[test]
+    fn clearing_the_cache_drops_stored_results() {
+        let state = LspState::default();
+        let file = PathBuf::from("C:\\work\\src\\main.rs");
+        let result = DiagnosticsResult {
+            available: true,
+            server: Some("rust-analyzer".to_string()),
+            diagnostics: Vec::new(),
+        };
+        store_result(&state, &file, 10, None, &result);
+
+        assert!(cached_result(&state, &file, 10, None).is_some());
+        clear_cache(&state);
+        assert!(cached_result(&state, &file, 10, None).is_none());
     }
 
     #[test]

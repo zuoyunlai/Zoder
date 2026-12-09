@@ -5,6 +5,8 @@
 - 基线提交：`main @ 5650f55`（领先 `origin/main` 2 个提交，未推送）；分支 `feat/command-policy @ 3dd7804` 已被 `main` 完全包含，可删除
 - 方法：静态审查 + 关键事实的机器验证（见 §1「已验证事实」）。**未执行** `tsc`/`vitest`/`cargo test`：本次会话的命令策略禁止 `npx`/`node`/`powershell`，如需补齐请切换到 approve 模式或加 allow 规则后按 §4 的修复优先级重跑。
 
+> 说明：本文按轮次保留审计历史；各轮的“仍未完成”只代表当时状态。最新剩余项见第 14 节，后续轮次的修复结果见对应章节。
+
 ---
 
 ## 1. 已验证事实（本次机器核验）
@@ -84,7 +86,7 @@ CSP `null` 意味着 WebView 内任意被注入的脚本都能 `fetch` 任意地
 - 删除/重命名同样先以句柄打开目标父目录，校验 `FILE_ATTRIBUTE_REPARSE_POINT` 并拒绝；
 - 加一组 Windows 集成测试：junction / symlink / 大小写不敏感路径 / `..` / UNC。
 
-**状态（2026-12-06 已加固）**：新增 `platform::open_dir_guard`：写入/创建/重命名/删除前以 `CreateFileW(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)` 打开父目录，**省略 `FILE_SHARE_DELETE`** 钉住目录，拒绝 reparse-point 父目录，并用 `GetFinalPathNameByHandleW` 再校验真实路径仍在工作区内；文件写入改为在同一 `FILE_FLAG_OPEN_REPARSE_POINT` 句柄上截断+写入。`resolve_for_write`/`recheck_parent` 保留为第一道防线。覆盖测试：`refuses_to_write_through_a_symlink`、`refuses_to_write_through_a_junction`。重命名/删除仍为路径 API，但父目录在调用期间不可被替换；句柄相对重命名（`NtSetInformationFile`）未实现。
+**状态（2026-12-06 已加固，2026-12-09 补齐句柄相对操作）**：新增 `platform::open_dir_guard`：写入/创建/重命名/删除前以 `CreateFileW(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)` 打开父目录，**省略 `FILE_SHARE_DELETE`** 钉住目录，拒绝 reparse-point 父目录，并用 `GetFinalPathNameByHandleW` 再校验真实路径仍在工作区内；文件写入改为在同一 `FILE_FLAG_OPEN_REPARSE_POINT` 句柄上截断+写入。`resolve_for_write`/`recheck_parent` 保留为第一道防线。覆盖测试：`refuses_to_write_through_a_symlink`、`refuses_to_write_through_a_junction`。重命名改用 `NtSetInformationFile(FileRenameInformation)` 的 `RootDirectory` 句柄，删除改用对象句柄 + `FileDispositionInfo`；见第 45 节。
 
 #### P0-5 会话切换竞态与 `closedSignal` 永久挂起（前端卡在「正在生成」）
 `ui/src/state/store.ts:934-985`、`1048-1064`、`407-432`
@@ -188,7 +190,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 ## 7. 第三轮修复（2026-12-06）
 
 - **P0-3 部分**：配对链接载荷移入 URL `#` 片段；生产/开发 CSP 放行 `https://api.github.com`，更新检查增加 8 秒超时。ACP 令牌仍经 WebSocket 查询串进入 WebView，需要 sidecar 鉴权补丁或本机代理，待与补丁会话协调。
-- **P1-3 剩余**：失败退避按来源 IP 隔离并限制跟踪表；`/pair` 仅接受 JSON；请求体与上游握手增加超时；套接字启用 TCP keepalive；`/acp` 精确匹配并同时校验 `Upgrade`/`Connection` 头。
+- **P1-3 剩余（已在后续轮次关闭）**：失败退避按来源 IP 隔离并限制跟踪表；`/pair` 仅接受 JSON；请求体与上游握手增加超时；套接字启用 TCP keepalive；`/acp` 精确匹配并同时校验 `Upgrade`/`Connection` 头。
 - **P1-7 部分**：安装脚本支持 `ZODER_WINDOWS_CERT_THUMBPRINT` / `ZODER_WINDOWS_TIMESTAMP_URL` / `ZODER_WINDOWS_SIGN_COMMAND`；新增发布工作流骨架与 `check-versions.ps1`；证书与自动更新密钥仍需用户提供。
 - **P2-12 / CI**：新增 `ci.yml`（UI typecheck/单测、Rust clippy/test、版本一致性）；patch 测试与兼容检查在相关 patch/脚本变更时触发。
 - **UI 性能（P1-10）**：`MarkdownMessage` 改为 `memo` 并复用固定插件数组；App 级 `items` 订阅、`onBranch` 稳定性与 ChatPane 派生计算仍与进行中的会话分叉 UI 冲突，留待协调。
@@ -247,13 +249,17 @@ New-Item -ItemType Directory $Replay | Out-Null
 - 删除已合并的 `feat/command-policy` 分支。
 - 移除干净的 `.build/pkg-tree` worktree；当前只剩主工作区。
 
-## 14. 当前未完成清单（2026-12-07）
+## 14. 当前未完成清单（2026-12-09 更新）
 
-以下为当前剩余项；历史轮次的“仍未完成”不再逐条维护。
+以下为当前剩余项；历史轮次的“仍未完成”是当时快照，不再逐条维护。
 
-### 设计取舍
+### 代码项
 
-- **Provider 密钥注入面（P1-2 剩余）**：已改为按需注入（第 25 节）：启动时不再把 provider Key 写进 sidecar 环境变量，sidecar 需要时通过本机回环 broker 取用。
+无。审计列出的 LSP 跨文件缓存、技能附属文件内容校验、句柄相对重命名/删除等可修项均已关闭（见第 42、45 节）。
+
+### 已关闭的设计取舍
+
+- **Provider 密钥注入面（P1-2）**：已改为按需注入（第 25 节）：启动时不再把 provider Key 写进 sidecar 环境变量，sidecar 需要时通过本机回环 broker 取用。
 - **转录数据模型**：assistant/thought 改为累积字符串 `text`（第 25 节），去掉了每帧复制 `chunks` 数组的开销；渲染仍由稳定前缀增量解析承担。
 
 ### 外部/环境
@@ -264,8 +270,9 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 ### 分支
 
-- `feat/attention-queue` 在合并后仍有新的未合并提交。
-- `feat/preview-ui` 为其他会话当前活动分支，工作树有未提交改动。
+- `feat/attention-queue` 已合并，远端分支已删除。
+- `feat/preview-ui` 为当前分支，与远端同步。
+- `main` 本地落后远端；`feat/right-dock`、`workspace-trust` 等工作树仍存在，清理属于本机维护。
 
 ## 15. 第八轮修复（2026-12-07）
 
@@ -279,7 +286,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 - 新增 `THIRD_PARTY_NOTICES.md`，说明安装包内置的 goose 引擎（tag `v1.62.0`）采用 Apache-2.0。
 - 复制上游 Apache-2.0 全文到 `licenses/goose-LICENSE`，并在 `tauri.conf.json` 的 `bundle.resources` 中随安装包分发；README 许可证一节链接该说明。
-- `@tauri-apps/cli info` 可正常读取新配置；前端/Rust 依赖的完整 notice 汇总尚未接入构建。
+- `@tauri-apps/cli info` 可正常读取新配置；前端/Rust 依赖的 notice 汇总已由 release workflow 的 `scripts/generate-notices.py` 生成，并通过 `tauri.conf.json` 的 `bundle.resources` 随安装包分发（2026-12-09 更新）。
 
 ## 17. 工作区监听路径批量化（2026-12-07）
 
@@ -363,7 +370,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 ## 29. 媒体预览的地址契约（2026-12-08）
 
-- **媒体/PDF 预览实际不可用**：`prepare_workspace_media` 返回的是本机媒体服务器地址 `http://127.0.0.1:<port>/<ticket>`，前端 `filePreview/registry.ts` 却又用 `convertFileSrc` 把它包成 `asset.localhost` 路径；应用未启用 asset 协议、CSP 的 `media-src` 也不含 `asset.localhost`，因此 `<audio>`/`<video>`/PDF iframe 都加载不到资源。单元测试里 mock 返回的是文件路径，掩盖了契约不一致。
+- **媒体/PDF 预览地址契约错误（已修复）**：`prepare_workspace_media` 返回的是本机媒体服务器地址 `http://127.0.0.1:<port>/<ticket>`，前端 `filePreview/registry.ts` 却又用 `convertFileSrc` 把它包成 `asset.localhost` 路径；应用未启用 asset 协议、CSP 的 `media-src` 也不含 `asset.localhost`，因此 `<audio>`/`<video>`/PDF iframe 都加载不到资源。单元测试里 mock 返回的是文件路径，掩盖了契约不一致。
 - **修复**：`loadMedia` 直接返回后端 URL（`media-src` 已放行 `http://127.0.0.1:*`），删除 `convertFileSrc` 依赖与对应 mock；测试改为断言后端 URL 原样透传。
 - **验证**：`registry.test.ts` 与 `FilePreview.test.tsx` 共 44 项通过，`npm run build` 通过；全量 UI 测试 901/904 通过，3 项失败来自并行会话未完成的 `WorkspaceTrustDialog` 与 i18n 新键，与本改动无关。真实应用内的媒体预览未做人工点验。
 
@@ -395,7 +402,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **上下文用量**：切换模型或供应商时清空 `usage` 与 `contextReport`，避免用旧模型的窗口大小计算百分比；`loadContextReport` 在结果返回后校验会话未变，迟到的报告不会写进新会话。
 - **快照大文件**：`scan_large_files` 去掉一次性标记，每个回合重新扫描并去重追加，之后新建的 >1 MB 文件不会再进入快照。
 - **一次性迁移**：哈希口径加入 frontmatter 属性后，已有 `skills-lock.json` 会显示一次「已修改」，重新点「更新技能锁」即可对齐。
-- **仍存在**：LSP 缓存默认按当前文件 mtime 与 5 分钟 TTL 失效，跨文件改动依赖手动「刷新大纲」强制重查；后端列出的 `supporting_files` 恒为空，技能附属文件内容仍未纳入锁校验。
+- **2026-12-09 已修复（第 42 节）**：LSP 跨文件变更会清理缓存并由文件大纲强制刷新；技能锁改为扫描技能目录并哈希附属文件内容，不再依赖 sidecar 的 `supporting_files` 列表。
 - **验证**：Rust fmt/clippy 通过，287 项测试通过（3 ignored）；UI `tsc -b` 与构建通过，152 文件 / 1035 项测试通过。
 
 ## 33. 应用预览空白修复（2026-12-09）
@@ -437,3 +444,54 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **修复**：`ChatPane` 在未传 `items` 时自行订阅 store 并对数组做 `useDeferredValue`，同时派生最后一条用户消息与输入历史；`RightDock` 的变更面板与 `StatusBar` 的上下文估算同样改为按需订阅。`App` 不再订阅转录，导出时从 `useAppStore.getState()` 取快照；删除已无引用的 `transcriptView` 辅助与其测试。
 - **行为**：会话切换仍靠 `ChatPane` 的 key 重挂载，不会显示上一会话内容；@ 提及与导出逻辑不变。
 - **验证**：`tsc -b`、构建通过，全量 166 文件 / 1157 项通过（中途两项失败来自并行会话半成品，重跑后通过）。
+
+## 39. 终端输入边界（2026-12-09）
+
+- **锁内写管道**：`terminal_input` 原来在持有终端状态锁时调用 `WriteFile`；子进程停止读取时管道写满，`stop`/`resize` 会一起卡在同一把锁上。现在用 `DuplicateHandle` 复制输入句柄、释放锁后再写，关闭终端的并发操作不再被阻塞。
+- **输入上限**：单次输入限制 64 KB；前端 xterm 的 `onData` 按 8K 字符分片顺序调用，大段粘贴既不会触发上限，也不会长期占住管道。
+- **验证**：terminal 9 项、TerminalPanel 6 项（含分片测试）通过；Rust 330 项、UI 166 文件 / 1158 项与构建通过。
+
+## 40. Git 面板命令移到阻塞线程（2026-12-09）
+
+- **主线程阻塞**：`workspace_git_status`、`git_log`、`git_diff`、`git_branches`、`git_worktrees`、`git_checkout` 原为同步 Tauri 命令，在仓库很大时会把整个 UI 卡住。现在改为 `spawn_blocking` 上的 async 命令，前端调用参数不变。
+- **git 子进程**：`run_git` 追加 `GIT_TERMINAL_PROMPT=0`，避免异常情况下等待终端输入而挂住。
+- **验证**：workspace 34 项、Rust 全量 330 项（4 ignored）、fmt/clippy 干净；UI 未改动。
+
+## 41. 原子写临时文件唯一化（2026-12-09）
+
+- **竞态**：`fsutil::atomic_write` 的临时文件名原为 `{name}.{pid}.tmp`；同一进程的两个线程同时对同一路径原子写会落到同一个临时文件，内容互相覆盖或交错，重命名后可能留下损坏文件（配置、草稿、会话快照都走这条路）。
+- **修复**：每次调用使用独立随机后缀，成功或失败后都清理临时文件；新增两线程各写 20 次的并发测试，断言最终内容完整且不残留 `.tmp`。
+- **顺带审查**：`app_store`（文件名白名单、JSON 校验、1–4 MB 上限）、`recipe_sources`（对象校验、1 MB 上限）、`skill_files`（SKILL.md 校验、canonical 包含、跳过符号链接、深度/数量/总大小上限）未发现实质问题。
+- **验证**：fsutil 2 项、Rust 全量 335 项（4 ignored）、fmt/clippy 干净；UI 未改动。
+
+## 42. LSP 跨文件刷新与技能附属文件校验（2026-12-09）
+
+- **LSP 跨文件失效**：新增 `lsp_invalidate_cache`，`App` 在 `workspace-changed` 含任意受支持源文件（或空 payload 全量刷新）时防抖 300ms 清空诊断缓存；`FileOutline` 在非当前源文件变化时置 `force` 并单独刷新诊断，不再依赖手动「刷新大纲」。
+- **技能附属文件内容**：新增 Tauri 命令 `skill_supporting_digests`，以 `SKILL.md` 为根递归计算附属文件 SHA-256，跳过嵌套技能、符号链接与 `.git` 等目录，限制 500 文件 / 64 MB；`skillHash` 将摘要纳入锁哈希，附属文件内容变化会触发「已修改」。
+- **验证**：skill_files 3 项、LSP 缓存 1 项、FileOutline 跨文件刷新 1 项、skillsLock 摘要 1 项通过；Rust 全量 335 项（4 ignored）、clippy/fmt 干净；UI 166 文件 / 1160 项与构建通过。
+
+## 43. 代理列表与 OAuth 日志尾部（2026-12-09）
+
+- **代理定义上限**：`.claude/agents` 下每个 `.md` 现在限制 256 KB、一次最多收集 500 个；此前仓库里放一个超大或大量 agent 文件会在列出时整体读入内存。
+- **OAuth 日志 tail**：改为读字节并按实际读取量推进 `offset`，用 lossy 解码，单次最多 1 MB。原来按字符串读，分块恰好截断多字节字符时读取失败会永远重读同一段。
+- **顺带审查**：`notify`（先脱敏再截断）、`query`（百分号解码边界）未发现问题。
+- **验证**：claude_agents 5 项、sidecar_events 3 项、Rust 全量 336 项、fmt/clippy 干净；UI 未改动。
+
+## 44. 工作区信任路径归一化（2026-12-09）
+
+- **回退路径保留 `..`**：`normalize_key` 在 `canonicalize` 失败时退回 `std::path::absolute`，会保留 `..`。形如 `C:\repo\..\other` 的路径在组件前缀比较中会命中可信的 `C:\repo`，可能借用不该有的信任。
+- **修复**：回退分支增加词法折叠（去掉 `.`、按需消费 `..`），不再依赖文件系统；新增“回退键折叠父目录后仍能正确匹配”的测试。
+- **其余审查**：最长前缀匹配、大小写归一、verbatim 前缀与尾分隔符、损坏注册表备份后重写、进程内写锁均未发现问题；`matching_root` 已有 `allow(dead_code)` 说明。
+- **验证**：workspace_trust 10 项、Rust 全量 337 项（4 ignored）、fmt/clippy 干净；UI 未改动。
+
+## 45. 句柄相对重命名与删除（2026-12-09）
+
+- **重命名**：改走 `NtSetInformationFile(FileRenameInformation)`，源对象以 `DELETE | FILE_FLAG_OPEN_REPARSE_POINT` 打开，目标父目录先由 `open_dir_guard` 钉住，再以 `FILE_ADD_FILE | FILE_TRAVERSE` 句柄作为 `RootDirectory`。目标目录在检查与改名之间不能被替换；`SetFileInformationByHandle` 不支持非空 `RootDirectory`，因此必须用 NT API。
+- **删除文件/链接**：以 `DELETE | FILE_FLAG_OPEN_REPARSE_POINT` 打开对象句柄，`FileDispositionInfo` 标记删除后关闭，删除的是已打开的对象而不是重新解析的路径；符号链接与 junction 只删除链接本身。
+- **删除目录**：逐层钉住目录后再枚举，子项递归删除；reparse point 走链接删除，不进入目标。非 Windows 分支保持原有 `fs` 实现。
+- **验证**：新增跨目录文件/目录重命名与“删除含 junction 的目录不触碰目标”测试；workspace 38 项、Rust 全量 339 项（4 ignored）、fmt/clippy 干净；UI 未改动。
+
+## 46. 密钥 broker 连接上限（2026-12-09）
+
+- **无上限线程**：`SecretBroker` 每接受一个连接就起一个线程，本机任意进程都能堆积线程与 3 秒读超时连接。现在最多 16 个并发连接，超出直接回 503，线程结束归还计数。
+- **验证**：secret_broker 5 项、Rust 全量 339 项通过，fmt 干净。clippy 本轮被正在运行的 debug 版应用占用 `target/debug` 侧车文件而阻塞（tauri-build 无法替换被锁定的二进制），与本改动无关。

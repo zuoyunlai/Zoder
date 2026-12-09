@@ -19,6 +19,22 @@ export interface LspDiagnostics {
 
 const EMPTY: LspDiagnostics = { available: false, server: null, diagnostics: [] };
 
+const DIAGNOSTIC_SOURCE =
+  /\.(rs|mts|cts|ts|tsx|js|jsx|mjs|cjs|py|pyi|go)$/i;
+
+export function isDiagnosticsSource(path: string): boolean {
+  return DIAGNOSTIC_SOURCE.test(path);
+}
+
+export async function invalidateLspCache(): Promise<void> {
+  if (!isTauri()) return;
+  try {
+    await invoke("lsp_invalidate_cache");
+  } catch (error) {
+    logWarn("lsp", error);
+  }
+}
+
 export async function fileDiagnostics(
   workspace: string,
   relative: string,

@@ -85,4 +85,53 @@ describe("sessionToHtml", () => {
     expect(result.truncated).toBe(true);
     expect(result.html).toContain("已截断");
   });
+
+  it("redacts common secret patterns and says so", () => {
+    const secret = "sk-ant-abcdefghijklmnopqrstuvwx";
+    const output = html([
+      { kind: "user", id: "1", text: `token ${secret}` },
+      {
+        kind: "tool",
+        id: "2",
+        toolCallId: "t1",
+        title: "shell",
+        status: "completed",
+        output: `key=${secret}`,
+        diffs: [{ path: "a.txt", oldText: secret, newText: "clean" }],
+      },
+    ]);
+    expect(output).not.toContain(secret);
+    expect(output).toContain("已按常见密钥模式脱敏");
+  });
+
+  it("omits oversized images before truncating the export", () => {
+    const image = `data:image/png;base64,${"A".repeat(600)}`;
+    const headerSize = sessionToHtml({ ...base, items: [] }).html.length;
+    const result = sessionToHtml(
+      {
+        ...base,
+        items: [
+          {
+            kind: "user",
+            id: "1",
+            text: "look",
+            attachments: [
+              {
+                name: "big.png",
+                kind: "image",
+                mimeType: "image/png",
+                dataUrl: image,
+              },
+            ],
+          },
+          { kind: "assistant", id: "2", text: "after" },
+        ],
+      },
+      headerSize + 300,
+    );
+    expect(result.truncated).toBe(false);
+    expect(result.html).not.toContain("AAAAAAAA");
+    expect(result.html).toContain("图片已省略");
+    expect(result.html).toContain("after");
+  });
 });

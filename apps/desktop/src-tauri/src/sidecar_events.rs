@@ -51,15 +51,16 @@ pub fn watch_oauth(app: tauri::AppHandle, log_path: PathBuf) {
             if file.seek(SeekFrom::Start(offset)).is_err() {
                 continue;
             }
-            let mut buffer = String::new();
-            if file
-                .take(length - offset)
-                .read_to_string(&mut buffer)
-                .is_err()
-            {
-                continue;
-            }
-            offset = length;
+            // Read bytes rather than a String: a chunk can end mid-character,
+            // and lossy decoding must not stall the tail forever.
+            let limit = (length - offset).min(1024 * 1024);
+            let mut bytes = Vec::new();
+            let read = match file.take(limit).read_to_end(&mut bytes) {
+                Ok(read) => read,
+                Err(_) => continue,
+            };
+            offset += read as u64;
+            let buffer = String::from_utf8_lossy(&bytes);
             for line in buffer.lines() {
                 if let Some(url) = oauth_url_from_line(line) {
                     let _ = app.emit("zoder://oauth", url);

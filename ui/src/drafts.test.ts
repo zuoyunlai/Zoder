@@ -213,6 +213,61 @@ describe("drafts", () => {
     });
   });
 
+  it("keeps newly added attachments when a save is stale", async () => {
+    const remoteAttachment = textAttachment({
+      name: "remote.txt",
+      text: "remote",
+    });
+    const localAttachment = textAttachment({
+      name: "local.txt",
+      text: "local",
+    });
+    const calls: Array<Record<string, unknown>> = [];
+    invoke.mockImplementation(
+      (command: string, args?: Record<string, unknown>) => {
+        if (command !== "draft_set") return Promise.resolve([]);
+        calls.push(args ?? {});
+        if (calls.length === 1) {
+          return Promise.resolve({
+            accepted: false,
+            entry: {
+              sessionId: "stale-2",
+              text: "newer text",
+              seq: 99,
+              updatedAt: 1,
+              attachments: [remoteAttachment],
+            },
+          });
+        }
+        return Promise.resolve({
+          accepted: true,
+          entry: {
+            sessionId: args?.sessionId,
+            text: args?.text,
+            seq: args?.seq,
+            updatedAt: 1,
+            attachments: args?.attachments,
+          },
+        });
+      },
+    );
+
+    const adopted = await flushRemoteDrafts({
+      drafts: { "stale-2": "older text" },
+      attachments: { "stale-2": [remoteAttachment, localAttachment] },
+    });
+
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toMatchObject({
+      text: "newer text",
+      attachments: [remoteAttachment, localAttachment],
+    });
+    expect(adopted["stale-2"]).toEqual({
+      text: "newer text",
+      attachments: [remoteAttachment, localAttachment],
+    });
+  });
+
   it("does nothing outside the desktop app", async () => {
     isTauri.mockReturnValue(false);
 

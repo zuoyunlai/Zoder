@@ -15,6 +15,8 @@ interface TerminalInfo {
 
 type Xterm = import("@xterm/xterm").Terminal;
 
+const INPUT_CHUNK_CHARS = 8 * 1024;
+
 export function TerminalPanel({ workspace }: { workspace: string }) {
   const t = useT();
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -93,9 +95,18 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         dataDisposable = term.onData((data) => {
           const id = idRef.current;
           if (!id) return;
-          void invoke("terminal_input", { id, data }).catch((failure) => {
-            setError(String(failure));
-          });
+          void (async () => {
+            try {
+              for (let offset = 0; offset < data.length; offset += INPUT_CHUNK_CHARS) {
+                await invoke("terminal_input", {
+                  id,
+                  data: data.slice(offset, offset + INPUT_CHUNK_CHARS),
+                });
+              }
+            } catch (failure) {
+              setError(String(failure));
+            }
+          })();
         });
         unlistenOutput = await listen<{ id: string; data: string }>(
           "terminal://output",

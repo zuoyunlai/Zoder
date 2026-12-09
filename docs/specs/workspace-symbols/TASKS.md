@@ -15,3 +15,4 @@
 
 - [x] T006 [FR-002] 收敛：`@` 菜单符号结果按文件分组；文件大纲面板由 `ui/src/components/FileOutline.tsx` 接入右侧面板。
 - [x] T007 [NFR-002] 收敛：`workspace_watch` 的 `workspace-changed` 事件在 UI 侧防抖后调用 `update_workspace_file`，只重解析变更文件（`ui/src/App.tsx`、`apps/desktop/src-tauri/src/symbol_index.rs`）。
+- [x] T008 [NFR-002] 收敛：源文件变化时清理 LSP 缓存（`lsp_invalidate_cache`），文件大纲在任意同语言源文件变化后强制重查诊断（`ui/src/App.tsx`、`ui/src/components/FileOutline.tsx`）。

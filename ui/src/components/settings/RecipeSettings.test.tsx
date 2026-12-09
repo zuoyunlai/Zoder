@@ -128,6 +128,26 @@ describe("RecipeSettings", () => {
     expect(screen.getByText("审查最近的改动")).toBeInTheDocument();
     expect(screen.getByText("定时")).toBeInTheDocument();
     expect(screen.getByText("/review")).toBeInTheDocument();
+    expect(screen.queryByText(/缺少扩展/)).not.toBeInTheDocument();
+  });
+
+  it("warns when a recipe references an extension that is not installed", async () => {
+    storeState.listRecipes.mockResolvedValue([
+      {
+        ...recipe,
+        id: "missing-ext",
+        recipe: {
+          ...recipe.recipe,
+          title: "缺失扩展配方",
+          extensions: [{ type: "stdio", name: "missing-ext" }],
+        },
+      },
+    ]);
+    render(<RecipeSettings />);
+
+    expect(
+      await screen.findByText("缺少扩展：missing-ext"),
+    ).toBeInTheDocument();
   });
 
   it("shows an empty state when the recipe search misses", async () => {

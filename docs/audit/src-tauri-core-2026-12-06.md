@@ -4,6 +4,8 @@
 - 方式：只读静态审计（未修改任何文件）
 - 结论：**发现 1 个高危**（写操作 TOCTOU 逃逸工作区）、**7 个中危**、**8 个低危**
 
+> 说明：本文按轮次保留审计历史；各轮的“仍未完成”是当时快照。最新状态见《全仓审计》第 14 节及后续修复章节。
+
 ---
 
 ## 一、高危
@@ -270,9 +272,9 @@ fs::copy(&source, backup_dir.join(name))?;
 
 ## 五、修复状态（2026-12-06 第二轮）
 
-- **H1**：已加固。写入/创建/重命名/删除时用不带 `FILE_SHARE_DELETE` 的目录句柄钉住父目录，拒绝 reparse-point 父目录，目标文件经 `FILE_FLAG_OPEN_REPARSE_POINT` 句柄截断写入；重命名/删除仍为路径 API（句柄相对重命名未实现）。
+- **H1**：已加固。写入/创建/重命名/删除时用不带 `FILE_SHARE_DELETE` 的目录句柄钉住父目录，拒绝 reparse-point 父目录，目标文件经 `FILE_FLAG_OPEN_REPARSE_POINT` 句柄截断写入；重命名改用 `NtSetInformationFile(FileRenameInformation)` 的 `RootDirectory` 句柄，删除改用对象句柄 + `FileDispositionInfo`（2026-12-09 补齐，见全量审计第 45 节）。
 - **M3/M5/L9**：`/pair` 缺失 `Origin` 直接拒绝，token 常量时间比较，失败退避改为**按来源 IP** 记录并指数增长（不再让单个 LAN 对端锁死所有人），全局并发连接上限 64；`/pair` 仅接受 `application/json`；监听地址改为配对链接中公布的 LAN IP（离线时 127.0.0.1），不再绑定 `0.0.0.0`。
-- **M4/L10/L11**：请求头改为 `peek` + 按需消费的分块读取（不会吞掉 body），保留 10 秒 body 读取超时，并设置 30 秒写超时；上游握手读取设 10 秒超时，101 后清除；客户端与上游套接字启用 TCP keepalive（60/10 秒）；WebSocket 应用层心跳仍未实现。
+- **M4/L10/L11**：请求头改为 `peek` + 按需消费的分块读取（不会吞掉 body），保留 10 秒 body 读取超时，并设置 30 秒写超时；上游握手读取设 10 秒超时，101 后清除；客户端与上游套接字启用 TCP keepalive（60/10 秒）。WebSocket 应用层心跳已由 `acp_proxy` 实现：30 秒发送 ping，90 秒无双向流量关闭隧道（见全量审计第 19 节）。
 - **M6/M7**：原子写、按头部流式读取与备份保留策略此前已完成。
 - **L4**：`search_entries` 增加 `MAX_SEARCH_VISITED` 上限，避免无匹配时全量遍历工作区；`search_contents` 另设 `MAX_CONTENT_VISITED = 20000` 的遍历上限。
 - **L4a/L1/L3**：新增 `relative_slash(root, path)`，统一用 canonical 根 + `strip_prefix` 生成 `\`→`/` 路径；`list_dir`、`search_files`、`search_contents`、`search_entries` 全部复用，strip 失败时回退 canonicalize 后再比较。
@@ -294,7 +296,7 @@ fs::copy(&source, backup_dir.join(name))?;
 
 ## 七、第四轮修复（2026-12-06）
 
-- **P0-3/H1 部分关闭**：新增 `acp_proxy.rs`。桌面 WebView 只拿到每次启动生成的票据；本机回环代理校验票据后注入 sidecar 密钥，且只接受 `GET /acp` 的 WebSocket 升级，其他路径/方法返回 4xx。sidecar 密钥不再进入 WebView 或日志，票据随进程生命周期失效。剩余风险：票据仍在 WebSocket 查询串中；若要求连票据也不出现在 URL，需要在 sidecar 中增加子协议鉴权补丁。
+- **P0-3/H1 部分关闭（2026-12-09 更新）**：新增 `acp_proxy.rs`。桌面 WebView 只拿到每次启动生成的票据；本机回环代理校验票据后注入 sidecar 密钥，且只接受 `GET /acp` 的 WebSocket 升级，其他路径/方法返回 4xx。sidecar 密钥不再进入 WebView 或日志，票据随进程生命周期失效。票据主路径已改用 `Sec-WebSocket-Protocol`，查询串仅保留兼容；若要求彻底不出现，可移除兼容路径。
 - **P2-9**：`build-goose.ps1` 增加跨进程锁、`-LiteralPath`、唯一临时文件与 `try/finally` 清理；补丁失败时报告已成功应用的补丁列表，sidecar 替换失败提示先退出 Zoder。
 - **验证**：`cargo test` 111 通过（1 ignored），新增 3 个代理测试（密钥注入、坏票据、非 WebSocket）；`cargo clippy --all-targets` 无警告。
 - **仍未完成**：App 级 `items` 订阅与 `onBranch` 稳定性优化（与活动会话分叉 UI 冲突）、WebSocket 应用层心跳、代码签名证书与自动更新密钥、仓库清理。

@@ -25,3 +25,4 @@
 - [x] T019 [NFR-001] 在 `SkillSettings.tsx` 将锁写入放入独立 `try/catch`，失败只显示“技能锁更新失败”，不回滚已完成的技能操作。
 - [x] T020 [P] [NFR-002] 保证全局技能不写入锁文件，也不触发冲突确认。
 - [x] T021 [NFR-004] 只新增 `read_recipe_sources` / `write_recipe_sources` 与 `read_app_store` / `write_app_store` 四个本地 Tauri 命令，不新增 sidecar 命令或 npm 依赖。
+- [x] T022 [NFR-001] 在 `apps/desktop/src-tauri/src/skill_files.rs` 用 `skill_supporting_digests` 计算附属文件内容 SHA-256（跳过 `SKILL.md`、嵌套技能与符号链接，限 500 文件 / 64 MB），并由 `ui/src/skillsLock.ts` 纳入 `skillHash`。

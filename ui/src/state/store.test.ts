@@ -400,6 +400,20 @@ describe("app store sessions", () => {
     expect(store.getState().items).toHaveLength(2);
   });
 
+  it("loads another session's transcript for export without switching", async () => {
+    const store = makeStore();
+    await store.getState().init();
+    await store.getState().openSession("s1");
+    expect(store.getState().currentId).toBe("s1");
+
+    const items = await store.getState().loadSessionItems("s2");
+
+    expect(items).toHaveLength(2);
+    expect(transcriptText(items[1])).toBe("历史回答");
+    expect(store.getState().currentId).toBe("s1");
+    expect(store.getState().items).toHaveLength(0);
+  });
+
   it("marks a replayed turn without a reply as interrupted", async () => {
     const connection = new FakeConnection();
     connection.setReplay([

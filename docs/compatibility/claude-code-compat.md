@@ -1,6 +1,6 @@
 # Claude Code 兼容性清单
 
-- 日期：2026-12-03
+- 日期：2026-12-09
 - 用途：M3/M4 兼容层的输入。记录 Claude Code 的公开格式、字段、事件和边界，以及我们打算支持到哪一层。
 - 来源：官方文档（hooks、skills、plugins overview/manifest/components、mcp、sub-agents、tools reference）和公开仓库 `anthropics/claude-code` 的插件示例、marketplace 配置、示例命令。
 - 边界：仓库不包含 Claude Code 的实现源码，`LICENSE.md` 为 Anthropic 保留所有权利、受商业条款约束。本清单只用于格式兼容，不复制其代码。
@@ -162,7 +162,9 @@ description: Commit, push, and open a PR
 
 通用输入字段：`session_id`、`prompt_id`、`transcript_path`、`cwd`、`scratchpad_dir`；工具事件另有 `tool_name`、`tool_input` 等字段；子代理相关事件带 `agent_id`、`agent_type`。
 
-退出码：`0` 成功，stdout 进入转录；`2` 阻断，stderr 交给 Claude；其他非零为不阻断错误，stderr 给用户。
+退出码：`0` 成功，stdout 进入转录；缺少 JSON 决定或 JSON 解析失败都按成功处理，不阻断执行。`2` 阻断，stderr 交给 Claude；其他非零为不阻断错误，stderr 给用户。
+
+普通 stdout 注入模型上下文的事件：`SessionStart`、`UserPromptSubmit`、`UserPromptExpansion`、`PostModelSwitch`；`PreToolUse`、`Stop` 等只进入转录或调试日志。
 
 JSON 输出（退出 0 时写 stdout）：
 
@@ -381,4 +383,5 @@ plugin-name/
 - `settings.json` 的权限规则语法、`permissions` 字段和托管设置合并规则。
 - 插件加载顺序、版本固定、安装/更新/卸载的完整语义（`plugins/loading.md`、`plugins/install.md`）。
 - 子代理的 `permissionMode`、`memory`、`isolation` 在非 Claude 运行时下的具体行为。
+- hooks 输出的完整语义（退出 0 的普通 stdout 注入事件、无决定时的放行行为）：2026-12-09 通过官方文档镜像和搜索摘要交叉核对；当时官方站点网络不可达，未直接读取原文。
 - Agent SDK 与 headless 模式的事件差异。

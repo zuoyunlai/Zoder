@@ -59,6 +59,7 @@ import {
 import { setLanguage, useT } from "./i18n";
 import { mergeSlashCommands } from "./slashCommands";
 import { logError } from "./log";
+import { invalidateLspCache, isDiagnosticsSource } from "./lsp";
 import { errorMessage } from "./errors";
 import { createVersionedStorage } from "./settings/schema";
 import { dispatchLocalControl, LocalControlError } from "./localControl";
@@ -927,6 +928,31 @@ export default function App() {
   }, [workspace, symbolIndexEnabled]);
 
   useEffect(() => {
+    if (!isTauri() || !workspace) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    let timer: number | undefined;
+    void (async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      if (disposed) return;
+      unlisten = await listen<string[]>("workspace-changed", (event) => {
+        const paths = Array.isArray(event.payload) ? event.payload : [];
+        if (paths.length > 0 && !paths.some(isDiagnosticsSource)) return;
+        if (timer) window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          timer = undefined;
+          void invalidateLspCache();
+        }, 300);
+      });
+    })();
+    return () => {
+      disposed = true;
+      unlisten?.();
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [workspace]);
+
+  useEffect(() => {
     if (!isTauri()) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
@@ -1452,11 +1478,22 @@ export default function App() {
   }
 
   async function handleExportHtml(session: SessionInfo) {
-    if (session.sessionId !== currentId) {
-      useAppStore.setState({ error: t("HTML 导出仅支持当前会话") });
-      return;
-    }
     const title = session.title ?? session.sessionId;
+    let items = useAppStore.getState().items;
+    if (session.sessionId !== currentId) {
+      try {
+        items = await useAppStore
+          .getState()
+          .loadSessionItems(session.sessionId);
+      } catch (error) {
+        useAppStore.setState({
+          error: t("读取会话导出失败：{message}", {
+            message: error instanceof Error ? error.message : String(error),
+          }),
+        });
+        return;
+      }
+    }
     const safe =
       title
         .replace(/[\\/:*?"<>|\s]+/g, "-")
@@ -1465,7 +1502,7 @@ export default function App() {
     const { html, truncated } = sessionToHtml({
       title,
       exportedAt: Date.now(),
-      items: useAppStore.getState().items,
+      items,
     });
     try {
       await invoke("write_workspace_file", {
@@ -1637,6 +1674,7 @@ export default function App() {
         onRename={(session) => setRenameTarget(session)}
         onDelete={(session) => void confirmDelete(session)}
         onExport={(session) => void handleExport(session)}
+        onExportHtml={(session) => void handleExportHtml(session)}
         onArchive={(session) => void archiveSession(session.sessionId)}
         onUnarchive={(session) => void unarchiveSession(session.sessionId)}
         onNewProject={() => setNewProjectOpen(true)}
