@@ -275,6 +275,8 @@ fn main() {
             snapshots::snapshot_status,
             snapshots::snapshot_checkpoint,
             snapshots::snapshot_finish,
+            snapshots::snapshot_mark_raced,
+            snapshots::snapshot_warm,
             snapshots::snapshot_plan_undo,
             snapshots::snapshot_undo,
             snapshots::snapshot_restore_overwritten,

@@ -97,7 +97,12 @@ import {
   type SessionUsage,
   type WireUsage,
 } from "../usage";
-import { checkpointTurn, finishTurn } from "../snapshots";
+import {
+  checkpointTurn,
+  finishTurn,
+  markSnapshotRaced,
+  warmSnapshots,
+} from "../snapshots";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
@@ -324,6 +329,12 @@ function modelAvailable(configOptions: unknown, modelId: string): boolean {
   );
 }
 
+const READ_ONLY_TOOL_KINDS = new Set(["read", "search", "fetch", "think"]);
+
+function toolMayWrite(kind: unknown): boolean {
+  return typeof kind !== "string" || !READ_ONLY_TOOL_KINDS.has(kind);
+}
+
 type WorkspaceTrustDecision = WorkspaceTrust | "cancelled";
 
 let trustResolver: ((decision: WorkspaceTrustDecision) => void) | null = null;
@@ -383,6 +394,8 @@ function createState(
   const resumedLoads = new Set<string>();
   const runningSessions = new Set<string>();
   const failedSessions = new Set<string>();
+  const pendingCheckpoints = new Set<string>();
+  const racedCheckpoints = new Set<string>();
   const lastActivityBySession = new Map<string, number>();
   const PROMPT_INACTIVITY_MS = 10 * 60 * 1000;
   const PROMPT_WATCHDOG_INTERVAL_MS = 30 * 1000;
@@ -780,7 +793,9 @@ function createState(
         bootstrap = await bootstrapProvider();
         if (bootstrap.readOnly) set({ readOnly: true });
         if (!get().workspace) {
-          set({ workspace: loadWorkspace(bootstrap.cwd) });
+          const workspace = loadWorkspace(bootstrap.cwd);
+          set({ workspace });
+          void warmSnapshots(workspace);
           if (isTauri()) void get().refreshWorkspaceTrust();
         }
         const conn = await connectionFactory();
@@ -818,6 +833,12 @@ function createState(
             }
           }
           if (notification.update.sessionUpdate === "tool_call") {
+            if (
+              pendingCheckpoints.has(notification.sessionId) &&
+              toolMayWrite(notification.update.kind)
+            ) {
+              racedCheckpoints.add(notification.sessionId);
+            }
             publishLocalEvent("tool.start", notification.sessionId, {
               name: notification.update.title,
               kind: notification.update.kind,
@@ -1152,7 +1173,7 @@ function createState(
     cancelReconnect();
     const startWorkspace = get().workspace;
     let sessionId: string | null = get().currentId;
-    let snapshotId: string | null = null;
+    let checkpoint: Promise<string | null> | null = null;
     try {
       const conn = await ensureConnection();
       if (!sessionId) {
@@ -1169,7 +1190,9 @@ function createState(
         return;
       }
 
-      snapshotId = await checkpointTurn(startWorkspace, sessionId);
+      checkpoint = checkpointTurn(startWorkspace, sessionId);
+      pendingCheckpoints.add(sessionId);
+      racedCheckpoints.delete(sessionId);
 
       const localUserId = uniqueId("user");
       set((state) => ({
@@ -1280,8 +1303,19 @@ function createState(
         syncRunning();
         notifyIdle(sessionId);
       }
-      if (snapshotId && sessionId) {
-        await finishTurn(startWorkspace, sessionId, snapshotId);
+      if (sessionId && checkpoint) {
+        const checkpointId = await checkpoint;
+        pendingCheckpoints.delete(sessionId);
+        const raced = racedCheckpoints.delete(sessionId);
+        if (checkpointId) {
+          if (raced) {
+            await markSnapshotRaced(startWorkspace, sessionId, checkpointId);
+          }
+          await finishTurn(startWorkspace, sessionId, checkpointId);
+        }
+      } else if (sessionId) {
+        pendingCheckpoints.delete(sessionId);
+        racedCheckpoints.delete(sessionId);
       }
     }
   }
@@ -2102,6 +2136,7 @@ function createState(
         error: null,
         notice: null,
       });
+      void warmSnapshots(path);
 
       try {
         await get().init();

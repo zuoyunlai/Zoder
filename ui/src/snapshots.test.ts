@@ -13,9 +13,11 @@ vi.mock("@tauri-apps/api/core", () => ({
 import {
   checkpointTurn,
   finishTurn,
+  markSnapshotRaced,
   planUndo,
   snapshotsAvailable,
   undoSnapshot,
+  warmSnapshots,
 } from "./snapshots";
 
 describe("snapshots", () => {
@@ -74,5 +76,26 @@ describe("snapshots", () => {
     expect(await snapshotsAvailable("w")).toBe(true);
     invokeMock.mockRejectedValueOnce(new Error("boom"));
     expect(await snapshotsAvailable("w")).toBe(false);
+  });
+
+  it("marks raced checkpoints and warms the store", async () => {
+    await markSnapshotRaced("w", "s", "cp1");
+    expect(invokeMock).toHaveBeenCalledWith("snapshot_mark_raced", {
+      workspace: "w",
+      sessionId: "s",
+      checkpointId: "cp1",
+    });
+
+    await warmSnapshots("w");
+    expect(invokeMock).toHaveBeenCalledWith("snapshot_warm", {
+      workspace: "w",
+    });
+  });
+
+  it("never lets raced or warmup failures break the turn", async () => {
+    invokeMock.mockRejectedValueOnce(new Error("boom"));
+    await markSnapshotRaced("w", "s", "cp1");
+    invokeMock.mockRejectedValueOnce(new Error("boom"));
+    await warmSnapshots("w");
   });
 });
