@@ -6,6 +6,7 @@ import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
 import type { GooseApp } from "../../apps";
 import {
+  hydrateInstallSources,
   installSourceFor,
   recordInstallSource,
   removeInstallSource,
@@ -34,6 +35,11 @@ export function AppSettings() {
   );
   const [busy, setBusy] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [, setSourcesReady] = useState(false);
+
+  useEffect(() => {
+    void hydrateInstallSources().then(() => setSourcesReady(true));
+  }, []);
 
   async function refresh() {
     setLoading(true);

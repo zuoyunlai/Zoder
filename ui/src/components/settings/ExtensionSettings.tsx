@@ -12,6 +12,7 @@ import {
   type GooseExtension,
 } from "../../extensions";
 import {
+  hydrateInstallSources,
   installSourceFor,
   recordInstallSource,
   removeInstallSource,
@@ -70,6 +71,11 @@ export function ExtensionSettings() {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [draft, setDraft] = useState<AddDraft | null>(null);
   const [adding, setAdding] = useState(false);
+  const [, setSourcesReady] = useState(false);
+
+  useEffect(() => {
+    void hydrateInstallSources().then(() => setSourcesReady(true));
+  }, []);
 
   async function refresh() {
     setLoading(true);

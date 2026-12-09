@@ -32,11 +32,11 @@
 - 配方来源存应用数据目录的 `recipe-sources.json`（Tauri `read_recipe_sources` / `write_recipe_sources`）：导入记录 `originalHash` / `savedHash` / `source` / `sourceKind`，编辑保存更新 `savedHash`，保留 `originalHash`（FR-012）。
 - 删除导入配方前比较当前哈希与 `savedHash`；不一致时拒绝删除（FR-013）。
 - 链接来源配方在编辑页提供「检查链接更新」：重新解码链接、比较哈希、确认后覆盖同一 id 并更新 `savedHash`（FR-017）。
-- `ui/src/installSources.ts` 记录扩展与应用来源与配置哈希；扩展/应用列表显示来源标记，移除时清理（FR-018、FR-019）。
+- `ui/src/installSources.ts` 记录扩展与应用来源与配置哈希，写应用数据 `install-sources.json`（`read_app_store` / `write_app_store`）；列表显示来源标记，移除时清理（FR-018、FR-019）。
 - 添加自定义扩展前确认 stdio 命令或远程地址；导入应用 HTML 前确认沙箱脚本与网络访问（FR-014、FR-015）。
 - goose 补丁 `0070-project-source-containment.patch` 在创建项目技能前后 canonicalize 目标路径，拒绝符号链接/junction 逃逸（FR-016）。
 - 锁操作放在独立 `try/catch` 中；失败只设置错误信息，不影响已完成的技能操作（NFR-001）。
-- 不新增 npm 依赖或 sidecar 命令；新增两个本地 Tauri 命令读写应用数据中的配方来源记录（NFR-004）。
+- 不新增 npm 依赖或 sidecar 命令；新增四个本地 Tauri 命令读写应用数据中的配方来源与安装来源（NFR-004）。
 
 ## 宪法检查
 

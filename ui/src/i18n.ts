@@ -1030,6 +1030,10 @@ const EN: Record<string, string> = {
   "链接内容已变化，重新导入会覆盖当前配方。继续吗？":
     "The link content changed; re-importing will overwrite the current recipe. Continue?",
   "已从链接重新导入配方": "Recipe re-imported from its link",
+  "重新导入文本": "Re-import text",
+  "重新导入会覆盖当前配方。继续吗？":
+    "Re-importing will overwrite the current recipe. Continue?",
+  "配方已重新导入": "Recipe re-imported",
   "配方已保存，但来源记录更新失败":
     "Recipe saved, but the source record could not be updated",
   "配方已导入，但来源记录更新失败":
@@ -1064,6 +1068,7 @@ const EN: Record<string, string> = {
   "本次运行已结束。": "This run has ended.",
   "清除运行记录": "Clear run history",
   "在聊天中执行": "Run in chat",
+  "自动运行到审批": "Run until the next gate",
   "请先打开一个会话": "Open a session first",
   "当前会话仍在运行": "The current session is still running",
   "已发送到当前会话": "Sent to the current session",

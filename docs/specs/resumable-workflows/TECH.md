@@ -15,8 +15,8 @@
 - 校验：id/title/steps 必填，步骤 id 唯一，类型枚举，正文非空；错误统一抛出可显示消息（FR-002、NFR-002）。
 - 插值：只匹配 `{{ inputs.x }}`，缺失输入在 `startRun` 前阻止（FR-003）。
 - 状态机：`running → paused → running`，`running → completed`，任意未结束状态 → `cancelled`；gate 拒绝直接取消（FR-004、FR-005）。
-- 执行边界：步骤正文可复制；非 gate 步骤可调用 `store.send` 发送到当前会话，等待 `status` 从 streaming 回到空闲后前进；失败时暂停（FR-006、NFR-003）。
-- 持久化：定义 upsert；运行按 id 保存并保留最近 50 条；`latestRun` 按 `updatedAt` 取最新（FR-007、NFR-002）。
+- 执行边界：步骤正文可复制；非 gate 步骤可调用 `store.send` 发送到当前会话，等待 `status` 从 streaming 回到空闲后前进；自动模式继续发送下一个非 gate 步骤，遇 gate 停止（FR-006、FR-008、NFR-003）。
+- 持久化：定义存 localStorage；运行记录写应用数据 `workflow-runs.json`（`read_app_store` / `write_app_store`），localStorage 作为镜像与迁移来源（FR-007、NFR-002）。
 
 ## 宪法检查
 
@@ -33,7 +33,7 @@
 ## 风险
 
 - 受限 YAML 由 `yaml` 包解析；不支持表达式求值，只做输入插值。
-- 运行状态在 localStorage，清理站点数据会丢失；不进入会话数据库。
+- 运行记录写应用数据 JSON，并在 localStorage 保留镜像；清理站点数据不会丢失运行历史。
 - 步骤是手动推进：发送后只前进一步，不会自动发送下一步；gate 仍需人工批准。
 - 复制到剪贴板依赖 WebView 权限；失败时显示错误，不自动回退到发送。
 

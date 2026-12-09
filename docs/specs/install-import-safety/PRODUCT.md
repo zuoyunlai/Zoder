@@ -49,7 +49,7 @@
 - **NFR-001**：锁文件写入失败不得回滚已经成功的技能创建、编辑、删除或导入；界面必须显示失败原因。
 - **NFR-002**：全局技能不进入锁文件，也不触发冲突确认。
 - **NFR-003**：路径比较必须兼容 Windows 反斜杠与大小写差异。
-- **NFR-004**：不新增 sidecar 命令或 npm 依赖；只新增 `read_recipe_sources` / `write_recipe_sources` 两个本地 Tauri 命令。
+- **NFR-004**：不新增 sidecar 命令或 npm 依赖；只新增 `read_recipe_sources` / `write_recipe_sources` 与 `read_app_store` / `write_app_store` 四个本地 Tauri 命令。
 
 ## 验收标准
 
@@ -63,7 +63,7 @@
 - **AC-008**（NFR-001）：锁写入抛错时技能保存/删除仍成功，界面显示“技能锁更新失败”。
 - **AC-009**（NFR-003）：`G:\Work` 与 `g:/work/.agents/skills/x` 判定为工作区内。
 - **AC-010**（NFR-002）：编辑或删除全局技能不触发锁冲突确认，且不调用任何锁写入。
-- **AC-011**（NFR-004）：只新增 `read_recipe_sources` / `write_recipe_sources` 两个 Tauri 命令，不新增 sidecar 命令或 npm 依赖。
+- **AC-011**（NFR-004）：只新增上述 4 个 Tauri 命令，不新增 sidecar 命令或 npm 依赖。
 - **AC-012**（FR-008）：导入含 `stdio` 扩展的配方时确认文案包含其 `cmd`；取消后不调用 `saveRecipe`。
 - **AC-013**（FR-009）：编辑后配方 `last_modified` 变化时确认文案包含“外部修改”；取消后不调用 `saveRecipe`。
 - **AC-014**（FR-009, FR-010）：点击「另存为副本」后标题带“副本”且保存不传 id；删除已变化配方时确认文案包含“外部修改”。
@@ -81,7 +81,7 @@
 
 - **SC-001**：上述 23 条验收标准全部有自动化测试覆盖，通过率 100%。
 - **SC-002**：导入路径越界与锁写入失败两类错误各有至少 1 条测试。
-- **SC-003**：新增 Tauri 命令 2 个、sidecar 命令 0 个、npm 依赖 0 个。
+- **SC-003**：新增 Tauri 命令 4 个、sidecar 命令 0 个、npm 依赖 0 个。
 - **SC-004**：`SkillSettings` 与 `skillsLock` 测试共覆盖 26 条以上用例。
 
 ## 不变量

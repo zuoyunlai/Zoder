@@ -1,15 +1,20 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  hydrateWorkflowRuns,
   latestRun,
   loadRuns,
   loadWorkflows,
   removeRun,
   removeWorkflow,
+  resetWorkflowRunsCache,
   saveRun,
   saveWorkflow,
   WORKFLOWS_KEY,
 } from "./workflowStore";
 import { startRun, type WorkflowDefinition } from "./workflows";
+
+const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
 const workflow: WorkflowDefinition = {
   id: "review",
@@ -21,6 +26,9 @@ const workflow: WorkflowDefinition = {
 describe("workflow store", () => {
   beforeEach(() => {
     localStorage.clear();
+    resetWorkflowRunsCache();
+    invokeMock.mockReset();
+    invokeMock.mockImplementation(() => Promise.resolve("null"));
   });
 
   it("upserts and removes workflows", () => {
@@ -34,7 +42,7 @@ describe("workflow store", () => {
 
   it("stores runs and returns the latest one", () => {
     const first = startRun(workflow, {});
-    const second = { ...first, id: "run-2", updatedAt: "2026-12-09T00:00:00Z" };
+    const second = { ...first, id: "run-2", updatedAt: "2099-01-01T00:00:00Z" };
     saveRun(first);
     saveRun(second);
 
@@ -43,6 +51,15 @@ describe("workflow store", () => {
 
     removeRun("run-2");
     expect(latestRun("review")?.id).toBe(first.id);
+  });
+
+  it("hydrates runs from app data", async () => {
+    const run = startRun(workflow, {});
+    invokeMock.mockResolvedValueOnce(JSON.stringify([run]));
+
+    await hydrateWorkflowRuns();
+
+    expect(loadRuns()).toEqual([run]);
   });
 
   it("ignores malformed storage", () => {

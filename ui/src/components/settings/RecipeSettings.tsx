@@ -255,6 +255,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
   const [subDraft, setSubDraft] = useState<SubDraft | null>(null);
   const [subCreate, setSubCreate] = useState<SubCreateDraft | null>(null);
   const [importDraft, setImportDraft] = useState<ImportDraft | null>(null);
+  const [reimportId, setReimportId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [, setSourcesReady] = useState(false);
   const [duplicating, setDuplicating] = useState<RecipeEntry | null>(null);
@@ -751,6 +752,24 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
           return;
         }
       }
+      if (reimportId) {
+        if (
+          !window.confirm(t("重新导入会覆盖当前配方。继续吗？"))
+        ) {
+          return;
+        }
+        await saveRecipe(recipe, reimportId);
+        try {
+          await recordRecipeSave(reimportId, recipe);
+        } catch {
+          setMessage(t("配方已保存，但来源记录更新失败"));
+        }
+        setReimportId(null);
+        setImportDraft(null);
+        setMessage(t("配方已重新导入"));
+        await refresh();
+        return;
+      }
       const id = await saveRecipe(recipe);
       try {
         await recordRecipeImport(
@@ -763,6 +782,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
         setMessage(t("配方已导入，但来源记录更新失败"));
       }
       setImportDraft(null);
+      setReimportId(null);
       setMessage(t("配方已导入"));
       await refresh();
     } catch (importError) {
@@ -951,6 +971,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
             type="button"
             onClick={() => {
               setImportDraft(null);
+              setReimportId(null);
               setError(null);
             }}
             className="rounded-md border border-border px-4 py-1.5 text-sm"
@@ -1236,7 +1257,22 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
               >
                 {t("检查链接更新")}
               </button>
-            ) : null}
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!draft.id) return;
+                  setReimportId(draft.id);
+                  setImportDraft({ deeplink: "", content: "" });
+                  setDraft(null);
+                  setError(null);
+                  setMessage(null);
+                }}
+                className="rounded-md border border-border px-2 py-0.5 text-[11px]"
+              >
+                {t("重新导入文本")}
+              </button>
+            )}
           </div>
         ) : null}
 
@@ -1757,6 +1793,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
           <button
             type="button"
             onClick={() => {
+              setReimportId(null);
               setImportDraft({ deeplink: "", content: "" });
               setError(null);
               setMessage(null);

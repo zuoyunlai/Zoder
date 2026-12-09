@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ClipboardCopy, Pause, Play, Plus, RefreshCw, Send, Trash2, X } from "lucide-react";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../state/store";
@@ -6,6 +6,7 @@ import {
   advanceRun,
   cancelRun,
   currentStep,
+  interpolate,
   pauseRun,
   parseWorkflow,
   requiredInputs,
@@ -17,6 +18,7 @@ import {
 } from "../../workflows";
 import {
   clearRunsFor,
+  hydrateWorkflowRuns,
   latestRun,
   loadWorkflows,
   removeWorkflow,
@@ -61,13 +63,30 @@ export function WorkflowSettings() {
   const [autoPhase, setAutoPhase] = useState<"waiting" | "streaming" | null>(
     null,
   );
+  const [hydrated, setHydrated] = useState(false);
+  const [autoRun, setAutoRun] = useState(false);
+  const firstSelection = useRef(true);
 
   const workflow = workflows.find((item) => item.id === selectedId) ?? null;
 
   useEffect(() => {
+    void hydrateWorkflowRuns().then(() => {
+      const latest = workflow ? latestRun(workflow.id) : undefined;
+      setRun(latest ?? null);
+      setInputs(latest?.inputs ?? {});
+      setHydrated(true);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    if (firstSelection.current) {
+      firstSelection.current = false;
+      return;
+    }
     setRun(workflow ? (latestRun(workflow.id) ?? null) : null);
     setInputs(workflow ? (latestRun(workflow.id)?.inputs ?? {}) : {});
-  }, [selectedId]);
+  }, [selectedId, hydrated]);
 
   function refreshSelection(id: string) {
     setSelectedId(id);
@@ -93,13 +112,14 @@ export function WorkflowSettings() {
   }
 
   function start() {
-    if (!workflow) return;
+    if (!workflow || !hydrated) return;
     setError(null);
     setMessage(null);
     try {
       const next = startRun(workflow, inputs);
       saveRun(next);
       setRun(next);
+      setAutoRun(false);
     } catch (startError) {
       setError(errorMessage(startError));
     }
@@ -120,7 +140,7 @@ export function WorkflowSettings() {
     }
   }
 
-  function runInChat() {
+  function runInChat(auto = false) {
     if (!workflow || !run) return;
     if (!currentStep(workflow, run)) return;
     if (!currentId) {
@@ -133,9 +153,11 @@ export function WorkflowSettings() {
     }
     setError(null);
     setMessage(t("已发送到当前会话"));
+    setAutoRun(auto);
     setAutoPhase("waiting");
     void send(stepText(workflow, run)).catch((sendError) => {
       setAutoPhase(null);
+      setAutoRun(false);
       setError(errorMessage(sendError));
     });
   }
@@ -144,6 +166,7 @@ export function WorkflowSettings() {
     if (autoPhase !== "waiting") return;
     const timer = setTimeout(() => {
       setAutoPhase(null);
+      setAutoRun(false);
       setError(t("发送步骤超时，工作流已暂停"));
       if (run) apply(pauseRun(run));
     }, 10000);
@@ -164,18 +187,41 @@ export function WorkflowSettings() {
     }
     if (status === "streaming") return;
     setAutoPhase(null);
-    if (!workflow || !run) return;
+    if (!workflow || !run) {
+      setAutoRun(false);
+      return;
+    }
     if (status === "error") {
+      setAutoRun(false);
       setError(t("自动执行失败，工作流已暂停"));
       apply(pauseRun(run));
       return;
     }
+    let next: WorkflowRun;
     try {
-      apply(advanceRun(workflow, run));
+      next = advanceRun(workflow, run);
+      apply(next);
     } catch (advanceError) {
+      setAutoRun(false);
       setError(errorMessage(advanceError));
+      return;
     }
-  }, [autoPhase, status, workflow, run]);
+    if (autoRun && next.status === "running") {
+      const nextStep = workflow.steps[next.stepIndex];
+      if (nextStep && nextStep.type !== "gate" && currentId) {
+        setAutoPhase("waiting");
+        void send(interpolate(nextStep.text, next.inputs)).catch(
+          (sendError) => {
+            setAutoPhase(null);
+            setAutoRun(false);
+            setError(errorMessage(sendError));
+          },
+        );
+        return;
+      }
+    }
+    setAutoRun(false);
+  }, [autoPhase, autoRun, currentId, status, workflow, run]);
 
   async function copyStep() {
     if (!workflow || !run) return;
@@ -347,11 +393,18 @@ export function WorkflowSettings() {
                           <>
                             <button
                               type="button"
-                              onClick={runInChat}
+                              onClick={() => runInChat()}
                               className="flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-xs text-primary-foreground"
                             >
                               <Send className="h-3.5 w-3.5" />
                               {t("在聊天中执行")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => runInChat(true)}
+                              className="rounded-md border border-border px-2 py-1 text-xs"
+                            >
+                              {t("自动运行到审批")}
                             </button>
                             <button
                               type="button"
@@ -365,7 +418,10 @@ export function WorkflowSettings() {
                         {run.status === "running" ? (
                           <button
                             type="button"
-                            onClick={() => apply(pauseRun(run))}
+                            onClick={() => {
+                              setAutoRun(false);
+                              apply(pauseRun(run));
+                            }}
                             className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs"
                           >
                             <Pause className="h-3.5 w-3.5" />
@@ -383,7 +439,10 @@ export function WorkflowSettings() {
                         )}
                         <button
                           type="button"
-                          onClick={() => apply(cancelRun(run))}
+                          onClick={() => {
+                            setAutoRun(false);
+                            apply(cancelRun(run));
+                          }}
                           className="rounded-md border border-border px-2 py-1 text-xs"
                         >
                           {t("取消")}
@@ -409,7 +468,8 @@ export function WorkflowSettings() {
                 <button
                   type="button"
                   onClick={start}
-                  className="mt-2 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground"
+                  disabled={!hydrated}
+                  className="mt-2 rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
                 >
                   {t("开始运行")}
                 </button>

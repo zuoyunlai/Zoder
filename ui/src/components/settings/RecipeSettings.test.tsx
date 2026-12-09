@@ -398,6 +398,44 @@ describe("RecipeSettings", () => {
     confirm.mockRestore();
   });
 
+  it("re-imports a text-sourced recipe over the same id", async () => {
+    sourceStore = JSON.stringify({
+      "code-review": {
+        originalHash: "old",
+        savedHash: "old",
+        source: "content",
+        sourceKind: "content",
+        importedAt: "2026-12-09T00:00:00Z",
+      },
+    });
+    const updated = {
+      ...recipe.recipe,
+      instructions: "文本更新后的指令",
+    };
+    storeState.parseRecipe.mockResolvedValue(updated);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<RecipeSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑 代码审查" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "重新导入文本" }),
+    );
+    fireEvent.change(screen.getByLabelText("配方文件内容"), {
+      target: { value: "title: 代码审查" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "导入" }));
+
+    await waitFor(() =>
+      expect(storeState.saveRecipe).toHaveBeenCalledWith(
+        updated,
+        "code-review",
+      ),
+    );
+    expect(await screen.findByText("配方已重新导入")).toBeInTheDocument();
+    confirm.mockRestore();
+  });
+
   it("asks before importing a recipe that starts local commands", async () => {
     const imported = {
       version: "1.0.0",

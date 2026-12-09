@@ -46,6 +46,7 @@ const notes = {
 
 describe("AppSettings", () => {
   beforeEach(() => {
+    localStorage.clear();
     for (const fn of [storeState.listApps, storeState.importApp, storeState.exportApp, storeState.deleteApp, invokeMock]) {
       fn.mockReset();
     }
@@ -53,7 +54,11 @@ describe("AppSettings", () => {
     storeState.importApp.mockResolvedValue("Notes");
     storeState.exportApp.mockResolvedValue("<html>app</html>");
     storeState.deleteApp.mockResolvedValue(undefined);
-    invokeMock.mockResolvedValue(undefined);
+    invokeMock.mockImplementation((command: string) =>
+      command === "read_app_store"
+        ? Promise.resolve("null")
+        : Promise.resolve(undefined),
+    );
   });
 
   afterEach(cleanup);

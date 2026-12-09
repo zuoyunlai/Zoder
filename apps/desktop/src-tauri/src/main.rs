@@ -4,6 +4,7 @@
 compile_error!("Zoder desktop currently supports Windows only");
 
 mod acp_proxy;
+mod app_store;
 mod bootstrap;
 mod claude_agents;
 mod drafts;
@@ -289,6 +290,8 @@ fn main() {
             skill_collection::fetch_skill_collection,
             recipe_sources::read_recipe_sources,
             recipe_sources::write_recipe_sources,
+            app_store::read_app_store,
+            app_store::write_app_store,
             skill_probe::start_skill_probe,
             skill_probe::stop_skill_probe,
             claude_agents::list_claude_agents,

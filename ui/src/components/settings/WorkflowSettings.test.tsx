@@ -1,19 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { WorkflowSettings } from "./WorkflowSettings";
 
-const { storeState } = vi.hoisted(() => ({
+const { storeState, invokeMock } = vi.hoisted(() => ({
   storeState: {
     send: vi.fn(),
     status: "idle",
     currentId: "session-1" as string | null,
   },
+  invokeMock: vi.fn(),
 }));
 
 vi.mock("../../state/store", () => ({
   useAppStore: (selector: (state: typeof storeState) => unknown) =>
     selector(storeState),
 }));
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
 const yaml = `id: review
 title: 代码审查
@@ -39,9 +42,17 @@ function open() {
   fireEvent.click(screen.getByRole("button", { name: "保存工作流" }));
 }
 
+async function waitForStart() {
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "开始运行" })).toBeEnabled(),
+  );
+}
+
 describe("WorkflowSettings", () => {
   beforeEach(() => {
     localStorage.clear();
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue("null");
     storeState.send.mockReset();
     storeState.send.mockResolvedValue(undefined);
     storeState.status = "idle";
@@ -57,6 +68,7 @@ describe("WorkflowSettings", () => {
     fireEvent.change(screen.getByLabelText("工作流输入 path"), {
       target: { value: "src" },
     });
+    await waitForStart();
     fireEvent.click(screen.getByRole("button", { name: "开始运行" }));
 
     expect(await screen.findByText("审查 src")).toBeInTheDocument();
@@ -71,9 +83,11 @@ describe("WorkflowSettings", () => {
   it("pauses and resumes a run", async () => {
     open();
     await screen.findByLabelText("选择工作流");
+    await waitForStart();
     fireEvent.change(screen.getByLabelText("工作流输入 path"), {
       target: { value: "src" },
     });
+    await waitForStart();
     fireEvent.click(screen.getByRole("button", { name: "开始运行" }));
 
     fireEvent.click(screen.getByRole("button", { name: "暂停" }));
@@ -91,9 +105,11 @@ describe("WorkflowSettings", () => {
     });
     open();
     await screen.findByLabelText("选择工作流");
+    await waitForStart();
     fireEvent.change(screen.getByLabelText("工作流输入 path"), {
       target: { value: "src" },
     });
+    await waitForStart();
     fireEvent.click(screen.getByRole("button", { name: "开始运行" }));
 
     fireEvent.click(screen.getByRole("button", { name: "复制步骤" }));
@@ -103,9 +119,11 @@ describe("WorkflowSettings", () => {
   it("restores the latest run after remount", async () => {
     open();
     await screen.findByLabelText("选择工作流");
+    await waitForStart();
     fireEvent.change(screen.getByLabelText("工作流输入 path"), {
       target: { value: "src" },
     });
+    await waitForStart();
     fireEvent.click(screen.getByRole("button", { name: "开始运行" }));
     fireEvent.click(screen.getByRole("button", { name: "暂停" }));
     expect(await screen.findByText(/已暂停/)).toBeInTheDocument();
@@ -118,9 +136,11 @@ describe("WorkflowSettings", () => {
   it("sends the current step to the active chat", async () => {
     open();
     await screen.findByLabelText("选择工作流");
+    await waitForStart();
     fireEvent.change(screen.getByLabelText("工作流输入 path"), {
       target: { value: "src" },
     });
+    await waitForStart();
     fireEvent.click(screen.getByRole("button", { name: "开始运行" }));
     fireEvent.click(screen.getByRole("button", { name: "在聊天中执行" }));
 
