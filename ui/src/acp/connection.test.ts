@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connectAcp } from "./connection";
+import { setToolCallTitlesEnabled } from "../preferences";
 
 type Frame = {
   jsonrpc: "2.0";
@@ -131,6 +132,31 @@ describe("connectAcp", () => {
     });
 
     await expect(pending).resolves.toMatchObject({ protocolVersion: 1 });
+  });
+
+  it("can disable model-generated tool titles", async () => {
+    setToolCallTitlesEnabled(false);
+    try {
+      const { connection, socket } = await connect();
+
+      const pending = connection.initialize();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const frame = socket.lastFrame();
+
+      expect(
+        frame.params.clientCapabilities._meta.goose.toolCallLabelEnrichment,
+      ).toBe(false);
+
+      socket.respond(frame, {
+        protocolVersion: 1,
+        agentCapabilities: {},
+        agentInfo: { name: "goose", version: "1.61.1" },
+        authMethods: [],
+      });
+      await expect(pending).resolves.toMatchObject({ protocolVersion: 1 });
+    } finally {
+      setToolCallTitlesEnabled(true);
+    }
   });
 
   it("routes goose custom session notifications", async () => {

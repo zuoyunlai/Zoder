@@ -2,9 +2,41 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ToolCallCard } from "./ToolCallCard";
 import { setFeatureEnabled } from "../features";
+import {
+  registerToolResultExtension,
+  TOOL_RESULT_BEFORE_OUTPUT,
+} from "../extensionPoints/toolResults";
 
 describe("ToolCallCard", () => {
   afterEach(cleanup);
+
+  it("passes tool metadata to result extensions", () => {
+    let seen: unknown;
+    const dispose = registerToolResultExtension({
+      id: "test.meta",
+      point: TOOL_RESULT_BEFORE_OUTPUT,
+      priority: 1000,
+      value: {
+        canRender: () => true,
+        render: (props) => {
+          seen = props.meta;
+          return <div>meta extension</div>;
+        },
+      },
+    });
+
+    render(
+      <ToolCallCard
+        title="shell"
+        status="completed"
+        meta={{ custom: { a: 1 } }}
+      />,
+    );
+
+    expect(seen).toEqual({ custom: { a: 1 } });
+    expect(screen.getByText("meta extension")).toBeInTheDocument();
+    dispose();
+  });
 
   it("hides the preview action when the feature is off", () => {
     setFeatureEnabled("Preview", false);

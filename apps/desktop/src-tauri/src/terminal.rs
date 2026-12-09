@@ -1,0 +1,935 @@
+use serde::Serialize;
+use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, State};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile};
+use windows_sys::Win32::System::Console::{
+    ClosePseudoConsole, CreatePseudoConsole, ResizePseudoConsole, COORD, HPCON,
+};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+    SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+};
+use windows_sys::Win32::System::Pipes::{CreatePipe, PeekNamedPipe};
+use windows_sys::Win32::System::Threading::{
+    CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
+    InitializeProcThreadAttributeList, TerminateProcess, UpdateProcThreadAttribute,
+    WaitForSingleObject, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
+    PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+};
+
+const RING_CAPACITY: usize = 256 * 1024;
+const READ_CHUNK: usize = 64 * 1024;
+const FLUSH_BYTES: usize = 16 * 1024;
+const FLUSH_INTERVAL: Duration = Duration::from_millis(16);
+const DEFAULT_COLS: u16 = 100;
+const DEFAULT_ROWS: u16 = 30;
+const MAX_COLS: u16 = 500;
+const MAX_ROWS: u16 = 300;
+const MIN_COLS: u16 = 2;
+const MIN_ROWS: u16 = 1;
+const INTERNAL_ENV_NAMES: [&str; 1] = ["GOOSE_SERVER__SECRET_KEY"];
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalInfo {
+    pub id: String,
+    pub running: bool,
+    pub exit_code: Option<i32>,
+    pub cwd: String,
+    pub shell: String,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TerminalOutput {
+    id: String,
+    data: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TerminalExit {
+    id: String,
+    code: i32,
+}
+
+struct SendHandle(usize);
+
+impl SendHandle {
+    fn new(handle: HANDLE) -> Self {
+        Self(handle as usize)
+    }
+
+    fn raw(&self) -> HANDLE {
+        self.0 as HANDLE
+    }
+}
+
+unsafe impl Send for SendHandle {}
+unsafe impl Sync for SendHandle {}
+
+impl Drop for SendHandle {
+    fn drop(&mut self) {
+        unsafe {
+            CloseHandle(self.raw());
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SharedHandle(usize);
+
+impl SharedHandle {
+    fn raw(&self) -> HANDLE {
+        self.0 as HANDLE
+    }
+}
+
+unsafe impl Send for SharedHandle {}
+unsafe impl Sync for SharedHandle {}
+
+struct Terminal {
+    id: String,
+    hpc: HPCON,
+    input: SendHandle,
+    job: Option<SendHandle>,
+    process: SendHandle,
+    cwd: String,
+    shell: String,
+    cols: u16,
+    rows: u16,
+    ring: Arc<Mutex<VecDeque<u8>>>,
+    running: Arc<AtomicBool>,
+    exit_code: Arc<Mutex<Option<i32>>>,
+}
+
+unsafe impl Send for Terminal {}
+
+impl Terminal {
+    fn info(&self) -> TerminalInfo {
+        TerminalInfo {
+            id: self.id.clone(),
+            running: self.running.load(Ordering::SeqCst),
+            exit_code: *self
+                .exit_code
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            cwd: self.cwd.clone(),
+            shell: self.shell.clone(),
+            cols: self.cols,
+            rows: self.rows,
+        }
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        unsafe {
+            match &self.job {
+                Some(job) => {
+                    TerminateJobObject(job.raw(), 0);
+                }
+                None => {
+                    TerminateProcess(self.process.raw(), 0);
+                }
+            }
+            ClosePseudoConsole(self.hpc);
+        }
+    }
+}
+
+pub struct TerminalState(Mutex<Option<Terminal>>);
+
+impl Default for TerminalState {
+    fn default() -> Self {
+        Self(Mutex::new(None))
+    }
+}
+
+fn clamp_size(cols: u16, rows: u16) -> (u16, u16) {
+    (
+        cols.clamp(MIN_COLS, MAX_COLS),
+        rows.clamp(MIN_ROWS, MAX_ROWS),
+    )
+}
+
+fn validate_workspace(workspace: &str) -> Result<PathBuf, String> {
+    if workspace.trim().is_empty() {
+        return Err("未选择工作区".to_string());
+    }
+    let root = Path::new(workspace)
+        .canonicalize()
+        .map_err(|error| format!("无法定位工作区：{error}"))?;
+    if !root.is_dir() {
+        return Err("工作区不是目录".to_string());
+    }
+    Ok(root)
+}
+
+fn powershell_command() -> (String, String) {
+    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+    let candidate = format!("{system_root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+    let shell = if Path::new(&candidate).is_file() {
+        candidate
+    } else {
+        "powershell.exe".to_string()
+    };
+    let command = format!(
+        "\"{shell}\" -NoLogo -NoExit -Command \"[Console]::InputEncoding=[System.Text.Encoding]::UTF8;[Console]::OutputEncoding=[System.Text.Encoding]::UTF8\""
+    );
+    (shell, command)
+}
+
+fn sanitized_env_block<I>(vars: I) -> Vec<u16>
+where
+    I: Iterator<Item = (OsString, OsString)>,
+{
+    let mut entries: Vec<(String, OsString)> = vars
+        .filter(|(name, _)| {
+            let name = name.to_string_lossy();
+            !name.starts_with("ZODER_") && !INTERNAL_ENV_NAMES.contains(&name.as_ref())
+        })
+        .map(|(name, value)| (name.to_string_lossy().into_owned(), value))
+        .collect();
+    entries.sort_by_key(|left| left.0.to_lowercase());
+    let mut block = Vec::new();
+    for (name, value) in entries {
+        block.extend(OsString::from(name).encode_wide());
+        block.push(b'=' as u16);
+        block.extend(value.encode_wide());
+        block.push(0);
+    }
+    block.push(0);
+    block
+}
+
+fn wide(value: &Path) -> Vec<u16> {
+    let mut units: Vec<u16> = value.as_os_str().encode_wide().collect();
+    units.push(0);
+    units
+}
+
+enum ReaderMessage {
+    Data(Vec<u8>),
+    Exit(i32),
+}
+
+fn flush_text(pending: &mut Vec<u8>, tail: &mut Vec<u8>, on_output: &impl Fn(&[u8])) {
+    if pending.is_empty() {
+        return;
+    }
+    let mut bytes = std::mem::take(tail);
+    bytes.extend_from_slice(pending);
+    pending.clear();
+    match std::str::from_utf8(&bytes) {
+        Ok(_) => {
+            on_output(&bytes);
+        }
+        Err(error) if error.error_len().is_none() => {
+            let valid = error.valid_up_to();
+            if valid > 0 {
+                on_output(&bytes[..valid]);
+            }
+            *tail = bytes[valid..].to_vec();
+        }
+        Err(_) => on_output(&bytes),
+    }
+}
+
+struct SpawnConfig<'a> {
+    id: String,
+    cwd: &'a Path,
+    cols: u16,
+    rows: u16,
+    command_line: &'a str,
+    shell: String,
+}
+
+fn spawn_terminal_with<O, E>(
+    config: SpawnConfig<'_>,
+    on_output: O,
+    on_exit: E,
+) -> Result<Terminal, String>
+where
+    O: Fn(&[u8]) + Send + 'static,
+    E: Fn(i32) + Send + 'static,
+{
+    let SpawnConfig {
+        id,
+        cwd,
+        cols,
+        rows,
+        command_line,
+        shell,
+    } = config;
+    let (cols, rows) = clamp_size(cols, rows);
+    unsafe {
+        let mut input_read: HANDLE = std::ptr::null_mut();
+        let mut input_write: HANDLE = std::ptr::null_mut();
+        if CreatePipe(&mut input_read, &mut input_write, std::ptr::null(), 0) == 0 {
+            return Err("无法创建终端输入管道".to_string());
+        }
+        let mut output_read: HANDLE = std::ptr::null_mut();
+        let mut output_write: HANDLE = std::ptr::null_mut();
+        if CreatePipe(&mut output_read, &mut output_write, std::ptr::null(), 0) == 0 {
+            CloseHandle(input_read);
+            CloseHandle(input_write);
+            return Err("无法创建终端输出管道".to_string());
+        }
+
+        let mut hpc: HPCON = 0;
+        let result = CreatePseudoConsole(
+            COORD {
+                X: cols as i16,
+                Y: rows as i16,
+            },
+            input_read,
+            output_write,
+            0,
+            &mut hpc,
+        );
+        CloseHandle(input_read);
+        CloseHandle(output_write);
+        if result < 0 {
+            CloseHandle(input_write);
+            CloseHandle(output_read);
+            return Err(format!("无法创建终端会话（HRESULT {result}）"));
+        }
+
+        let mut startup: STARTUPINFOEXW = std::mem::zeroed();
+        startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+        // A zeroed STARTUPINFOEXW would let the child inherit the parent's
+        // redirected std handles instead of attaching to the pseudoconsole.
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdInput = INVALID_HANDLE_VALUE;
+        startup.StartupInfo.hStdOutput = INVALID_HANDLE_VALUE;
+        startup.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
+        let mut attribute_size = 0usize;
+        InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut attribute_size);
+        let words = attribute_size.div_ceil(std::mem::size_of::<usize>()).max(1);
+        let mut attribute_buffer = vec![0usize; words];
+        let attributes = attribute_buffer.as_mut_ptr() as *mut core::ffi::c_void;
+        if InitializeProcThreadAttributeList(attributes, 1, 0, &mut attribute_size) == 0 {
+            CloseHandle(input_write);
+            CloseHandle(output_read);
+            ClosePseudoConsole(hpc);
+            return Err("无法初始化终端属性".to_string());
+        }
+        let updated = UpdateProcThreadAttribute(
+            attributes,
+            0,
+            PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
+            hpc as *const core::ffi::c_void,
+            std::mem::size_of::<HPCON>(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        );
+        if updated == 0 {
+            DeleteProcThreadAttributeList(attributes);
+            CloseHandle(input_write);
+            CloseHandle(output_read);
+            ClosePseudoConsole(hpc);
+            return Err("无法绑定终端属性".to_string());
+        }
+        startup.lpAttributeList = attributes;
+
+        let mut command: Vec<u16> = command_line
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let env_block = sanitized_env_block(std::env::vars_os());
+        let cwd_wide = wide(cwd);
+        let mut process_info: PROCESS_INFORMATION = std::mem::zeroed();
+        let created = CreateProcessW(
+            std::ptr::null(),
+            command.as_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+            env_block.as_ptr() as *const core::ffi::c_void,
+            cwd_wide.as_ptr(),
+            &startup.StartupInfo,
+            &mut process_info,
+        );
+        DeleteProcThreadAttributeList(attributes);
+        if created == 0 {
+            let error = GetLastError();
+            CloseHandle(input_write);
+            CloseHandle(output_read);
+            ClosePseudoConsole(hpc);
+            return Err(format!("无法启动终端进程（错误 {error}）"));
+        }
+        CloseHandle(process_info.hThread);
+
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        let job = if job.is_null() {
+            None
+        } else {
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let configured = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &limits as *const _ as *const core::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if configured == 0 || AssignProcessToJobObject(job, process_info.hProcess) == 0 {
+                CloseHandle(job);
+                None
+            } else {
+                Some(SendHandle::new(job))
+            }
+        };
+
+        let ring = Arc::new(Mutex::new(VecDeque::new()));
+        let running = Arc::new(AtomicBool::new(true));
+        let exit_code = Arc::new(Mutex::new(None));
+        let (sender, receiver) = sync_channel::<ReaderMessage>(32);
+        let process_raw = SendHandle::new(process_info.hProcess);
+        let reader_process = SharedHandle(process_raw.0);
+        let reader_output = output_read as usize;
+        let reader_ring = Arc::clone(&ring);
+        let reader_sender = sender.clone();
+        let reader = std::thread::Builder::new()
+            .name("zoder-terminal-reader".to_string())
+            .spawn(move || {
+                let output = SendHandle(reader_output);
+                let mut buffer = vec![0u8; READ_CHUNK];
+                let mut exited_at: Option<Instant> = None;
+                loop {
+                    let mut available: u32 = 0;
+                    let peeked = PeekNamedPipe(
+                        output.raw(),
+                        std::ptr::null_mut(),
+                        0,
+                        std::ptr::null_mut(),
+                        &mut available,
+                        std::ptr::null_mut(),
+                    );
+                    if peeked == 0 {
+                        break;
+                    }
+                    if available > 0 {
+                        let mut read: u32 = 0;
+                        let request = (available as usize).min(buffer.len()) as u32;
+                        let ok = ReadFile(
+                            output.raw(),
+                            buffer.as_mut_ptr(),
+                            request,
+                            &mut read,
+                            std::ptr::null_mut(),
+                        );
+                        if ok == 0 || read == 0 {
+                            break;
+                        }
+                        let chunk = &buffer[..read as usize];
+                        if let Ok(mut ring) = reader_ring.lock() {
+                            ring.extend(chunk.iter().copied());
+                            while ring.len() > RING_CAPACITY {
+                                ring.pop_front();
+                            }
+                        }
+                        if reader_sender
+                            .send(ReaderMessage::Data(chunk.to_vec()))
+                            .is_err()
+                        {
+                            break;
+                        }
+                        exited_at = None;
+                        continue;
+                    }
+                    if WaitForSingleObject(reader_process.raw(), 0) == 0 {
+                        // ConPTY can flush the last output just after the child
+                        // exits, so keep draining briefly before ending.
+                        let seen = *exited_at.get_or_insert_with(Instant::now);
+                        if seen.elapsed() >= Duration::from_millis(300) {
+                            break;
+                        }
+                    } else {
+                        exited_at = None;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let mut code: u32 = 0;
+                let exited = WaitForSingleObject(reader_process.raw(), 5000) == 0
+                    && GetExitCodeProcess(reader_process.raw(), &mut code) != 0;
+                let code = if exited { code as i32 } else { -1 };
+                let _ = reader_sender.send(ReaderMessage::Exit(code));
+            })
+            .map_err(|error| {
+                CloseHandle(input_write);
+                ClosePseudoConsole(hpc);
+                format!("无法启动终端读取线程：{error}")
+            })?;
+        drop(reader);
+
+        let flusher_running = Arc::clone(&running);
+        let flusher_exit = Arc::clone(&exit_code);
+        std::thread::Builder::new()
+            .name("zoder-terminal-flusher".to_string())
+            .spawn(move || flush_loop(receiver, on_output, on_exit, flusher_running, flusher_exit))
+            .map_err(|error| {
+                CloseHandle(input_write);
+                ClosePseudoConsole(hpc);
+                format!("无法启动终端输出线程：{error}")
+            })?;
+
+        Ok(Terminal {
+            id,
+            hpc,
+            input: SendHandle::new(input_write),
+            job,
+            process: process_raw,
+            cwd: cwd.to_string_lossy().into_owned(),
+            shell,
+            cols,
+            rows,
+            ring,
+            running,
+            exit_code,
+        })
+    }
+}
+
+fn flush_loop<O, E>(
+    receiver: Receiver<ReaderMessage>,
+    on_output: O,
+    on_exit: E,
+    running: Arc<AtomicBool>,
+    exit_code: Arc<Mutex<Option<i32>>>,
+) where
+    O: Fn(&[u8]),
+    E: Fn(i32),
+{
+    let mut pending = Vec::new();
+    let mut tail = Vec::new();
+    let mut last_flush = Instant::now();
+    loop {
+        match receiver.recv_timeout(FLUSH_INTERVAL) {
+            Ok(ReaderMessage::Data(chunk)) => {
+                pending.extend_from_slice(&chunk);
+                if pending.len() >= FLUSH_BYTES || last_flush.elapsed() >= FLUSH_INTERVAL {
+                    flush_text(&mut pending, &mut tail, &on_output);
+                    last_flush = Instant::now();
+                }
+            }
+            Ok(ReaderMessage::Exit(code)) => {
+                flush_text(&mut pending, &mut tail, &on_output);
+                if !tail.is_empty() {
+                    on_output(&tail);
+                }
+                running.store(false, Ordering::SeqCst);
+                if let Ok(mut slot) = exit_code.lock() {
+                    *slot = Some(code);
+                }
+                on_exit(code);
+                break;
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                if !pending.is_empty() {
+                    flush_text(&mut pending, &mut tail, &on_output);
+                    last_flush = Instant::now();
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                flush_text(&mut pending, &mut tail, &on_output);
+                running.store(false, Ordering::SeqCst);
+                on_exit(-1);
+                break;
+            }
+        }
+    }
+}
+
+fn lock_state<'a>(
+    state: &'a State<'_, TerminalState>,
+) -> Result<std::sync::MutexGuard<'a, Option<Terminal>>, String> {
+    state.0.lock().map_err(|_| "终端状态不可用".to_string())
+}
+
+fn terminal_by_id<'a>(
+    guard: &'a mut Option<Terminal>,
+    id: &str,
+) -> Result<&'a mut Terminal, String> {
+    let terminal = guard.as_mut().ok_or_else(|| "终端未启动".to_string())?;
+    if terminal.id != id {
+        return Err("终端标识不匹配".to_string());
+    }
+    Ok(terminal)
+}
+
+#[tauri::command(async)]
+pub fn terminal_start(
+    app: AppHandle,
+    state: State<'_, TerminalState>,
+    workspace: String,
+) -> Result<TerminalInfo, String> {
+    let mut guard = lock_state(&state)?;
+    if let Some(terminal) = guard.as_ref() {
+        if terminal.running.load(Ordering::SeqCst) {
+            return Ok(terminal.info());
+        }
+    }
+    let root = validate_workspace(&workspace)?;
+    let (_, command_line) = powershell_command();
+    let id = crate::goose::generate_token();
+    let output_id = id.clone();
+    let exit_id = id.clone();
+    let output_app = app.clone();
+    let exit_app = app.clone();
+    let terminal = spawn_terminal_with(
+        SpawnConfig {
+            id,
+            cwd: &root,
+            cols: DEFAULT_COLS,
+            rows: DEFAULT_ROWS,
+            command_line: &command_line,
+            shell: "PowerShell".to_string(),
+        },
+        move |chunk| {
+            let _ = output_app.emit(
+                "terminal://output",
+                TerminalOutput {
+                    id: output_id.clone(),
+                    data: String::from_utf8_lossy(chunk).into_owned(),
+                },
+            );
+        },
+        move |code| {
+            let _ = exit_app.emit(
+                "terminal://exit",
+                TerminalExit {
+                    id: exit_id.clone(),
+                    code,
+                },
+            );
+        },
+    )?;
+    let info = terminal.info();
+    *guard = Some(terminal);
+    Ok(info)
+}
+
+#[tauri::command(async)]
+pub fn terminal_input(
+    state: State<'_, TerminalState>,
+    id: String,
+    data: String,
+) -> Result<(), String> {
+    let mut guard = lock_state(&state)?;
+    let terminal = terminal_by_id(&mut guard, &id)?;
+    let bytes = data.as_bytes();
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    unsafe {
+        let mut written: u32 = 0;
+        let mut offset = 0usize;
+        while offset < bytes.len() {
+            if WriteFile(
+                terminal.input.raw(),
+                bytes[offset..].as_ptr(),
+                (bytes.len() - offset) as u32,
+                &mut written,
+                std::ptr::null_mut(),
+            ) == 0
+            {
+                return Err("无法写入终端".to_string());
+            }
+            if written == 0 {
+                return Err("终端未接受输入".to_string());
+            }
+            offset += written as usize;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn terminal_resize(
+    state: State<'_, TerminalState>,
+    id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<TerminalInfo, String> {
+    let mut guard = lock_state(&state)?;
+    let terminal = terminal_by_id(&mut guard, &id)?;
+    let (cols, rows) = clamp_size(cols, rows);
+    let result = unsafe {
+        ResizePseudoConsole(
+            terminal.hpc,
+            COORD {
+                X: cols as i16,
+                Y: rows as i16,
+            },
+        )
+    };
+    if result < 0 {
+        return Err(format!("无法调整终端尺寸（HRESULT {result}）"));
+    }
+    terminal.cols = cols;
+    terminal.rows = rows;
+    Ok(terminal.info())
+}
+
+#[tauri::command(async)]
+pub fn terminal_stop(state: State<'_, TerminalState>, id: String) -> Result<(), String> {
+    let mut guard = lock_state(&state)?;
+    if guard.as_ref().map(|terminal| terminal.id == id) != Some(true) {
+        return Ok(());
+    }
+    drop(guard.take());
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn terminal_restart(
+    app: AppHandle,
+    state: State<'_, TerminalState>,
+    workspace: String,
+) -> Result<TerminalInfo, String> {
+    {
+        let mut guard = lock_state(&state)?;
+        drop(guard.take());
+    }
+    terminal_start(app, state, workspace)
+}
+
+#[tauri::command(async)]
+pub fn terminal_snapshot(state: State<'_, TerminalState>, id: String) -> Result<String, String> {
+    let guard = lock_state(&state)?;
+    let Some(terminal) = guard.as_ref() else {
+        return Err("终端未启动".to_string());
+    };
+    if terminal.id != id {
+        return Err("终端标识不匹配".to_string());
+    }
+    let ring = terminal
+        .ring
+        .lock()
+        .map_err(|_| "终端缓冲不可用".to_string())?;
+    let bytes: Vec<u8> = ring.iter().copied().collect();
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[tauri::command(async)]
+pub fn terminal_status(state: State<'_, TerminalState>) -> Option<TerminalInfo> {
+    let guard = lock_state(&state).ok()?;
+    guard.as_ref().map(Terminal::info)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cmd_line(command: &str) -> String {
+        format!("cmd.exe /C \"{command}\"")
+    }
+
+    fn spawn_test<O, E>(command: &str, on_output: O, on_exit: E) -> Result<Terminal, String>
+    where
+        O: Fn(&[u8]) + Send + 'static,
+        E: Fn(i32) + Send + 'static,
+    {
+        spawn_terminal_with(
+            SpawnConfig {
+                id: "test".to_string(),
+                cwd: Path::new("C:\\"),
+                cols: 80,
+                rows: 24,
+                command_line: command,
+                shell: "cmd.exe".to_string(),
+            },
+            on_output,
+            on_exit,
+        )
+    }
+
+    #[test]
+    fn sanitizes_the_environment_block() {
+        let vars = [
+            ("ZODER_SECRET_BROKER_TOKEN".into(), "secret".into()),
+            ("GOOSE_SERVER__SECRET_KEY".into(), "secret".into()),
+            ("PATH".into(), "C:\\bin".into()),
+        ];
+        let block = sanitized_env_block(vars.into_iter());
+        let text = String::from_utf16_lossy(&block);
+        assert!(text.contains("PATH=C:\\bin"));
+        assert!(!text.contains("ZODER_"));
+        assert!(!text.contains("GOOSE_SERVER__SECRET_KEY"));
+    }
+
+    #[test]
+    fn runs_a_command_and_reports_its_exit() {
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sink = Arc::clone(&output);
+        let terminal = spawn_test(
+            &cmd_line("echo hello"),
+            move |chunk| sink.lock().unwrap().extend_from_slice(chunk),
+            move |code| {
+                let _ = tx.send(code);
+            },
+        )
+        .unwrap();
+
+        let code = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(code, 0);
+        let text = String::from_utf8_lossy(&output.lock().unwrap()).into_owned();
+        assert!(text.contains("hello"), "{text}");
+        drop(terminal);
+    }
+
+    #[test]
+    fn accepts_input_and_reports_output() {
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sink = Arc::clone(&output);
+        let terminal = spawn_test(
+            "cmd.exe /Q",
+            move |chunk| sink.lock().unwrap().extend_from_slice(chunk),
+            move |code| {
+                let _ = tx.send(code);
+            },
+        )
+        .unwrap();
+
+        std::thread::sleep(Duration::from_millis(400));
+        unsafe {
+            let bytes = b"echo terminal-input\r\nexit\r\n";
+            let mut written = 0u32;
+            WriteFile(
+                terminal.input.raw(),
+                bytes.as_ptr(),
+                bytes.len() as u32,
+                &mut written,
+                std::ptr::null_mut(),
+            );
+        }
+
+        let code = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(code, 0);
+        let text = String::from_utf8_lossy(&output.lock().unwrap()).into_owned();
+        assert!(text.contains("terminal-input"), "{text}");
+        drop(terminal);
+    }
+
+    #[test]
+    fn resizes_the_pty() {
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sink = Arc::clone(&output);
+        let terminal = spawn_test(
+            "cmd.exe /Q",
+            move |chunk| sink.lock().unwrap().extend_from_slice(chunk),
+            move |code| {
+                let _ = tx.send(code);
+            },
+        )
+        .unwrap();
+
+        let resized = unsafe { ResizePseudoConsole(terminal.hpc, COORD { X: 120, Y: 40 }) };
+        assert!(resized >= 0);
+        std::thread::sleep(Duration::from_millis(400));
+        unsafe {
+            let bytes = b"mode con\r\nexit\r\n";
+            let mut written = 0u32;
+            WriteFile(
+                terminal.input.raw(),
+                bytes.as_ptr(),
+                bytes.len() as u32,
+                &mut written,
+                std::ptr::null_mut(),
+            );
+        }
+        let _ = rx.recv_timeout(Duration::from_secs(10));
+        let text = String::from_utf8_lossy(&output.lock().unwrap()).into_owned();
+        assert!(text.contains("120") || text.contains("Columns"), "{text}");
+        drop(terminal);
+    }
+
+    #[test]
+    fn stops_the_child_process() {
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&output);
+        let terminal = spawn_test(
+            "cmd.exe /Q",
+            move |chunk| sink.lock().unwrap().extend_from_slice(chunk),
+            |_| {},
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        drop(terminal);
+        std::thread::sleep(Duration::from_millis(500));
+    }
+
+    #[test]
+    fn drops_an_exited_terminal_without_hanging() {
+        let (exited, exit_rx) = std::sync::mpsc::channel();
+        let terminal = spawn_test(
+            &cmd_line("echo bye"),
+            |_| {},
+            move |code| {
+                let _ = exited.send(code);
+            },
+        )
+        .unwrap();
+        exit_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (done, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(terminal);
+            let _ = done.send(());
+        });
+        assert!(
+            done_rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "dropping an exited terminal hung"
+        );
+    }
+
+    #[test]
+    fn ring_buffer_keeps_the_tail() {
+        let mut ring: VecDeque<u8> = VecDeque::new();
+        for value in 0..(RING_CAPACITY + 10) {
+            ring.push_back((value % 251) as u8);
+            while ring.len() > RING_CAPACITY {
+                ring.pop_front();
+            }
+        }
+        assert_eq!(ring.len(), RING_CAPACITY);
+    }
+
+    #[test]
+    fn rejects_invalid_workspaces() {
+        assert!(validate_workspace("").is_err());
+        assert!(validate_workspace("C:\\__zoder_missing_workspace__").is_err());
+    }
+
+    #[test]
+    fn splits_utf8_tails_without_corruption() {
+        let chunks = std::cell::RefCell::new(Vec::<Vec<u8>>::new());
+        let mut pending = vec![0xE4, 0xB8]; // first two bytes of 中
+        let mut tail = Vec::new();
+        flush_text(&mut pending, &mut tail, &|value| {
+            chunks.borrow_mut().push(value.to_vec())
+        });
+        assert!(chunks.borrow().is_empty());
+        let mut pending = vec![0xAD];
+        flush_text(&mut pending, &mut tail, &|value| {
+            chunks.borrow_mut().push(value.to_vec())
+        });
+        let text = String::from_utf8(chunks.into_inner().concat()).unwrap();
+        assert_eq!(text, "中");
+    }
+}

@@ -1297,6 +1297,8 @@ const EN: Record<string, string> = {
   "识别斜杠命令": "Recognize slash commands",
   "斜杠命令补全已关闭，可在 设置 → Agent 中开启。":
     "Slash command completion is off. Enable it in Settings → Agent.",
+  "未知命令：/{name}": "Unknown command: /{name}",
+  "可用命令：{commands}": "Available commands: {commands}",
   "最大轮次": "Max turns",
   "上下文窗口上限（Token）": "Context window limit (tokens)",
   "上下文压缩阈值 %": "Context compaction threshold %",
@@ -1471,6 +1473,9 @@ const EN: Record<string, string> = {
   "每轮向模型附加一行上下文/成本状态。默认关闭；模型可见面变更建议先评测。":
     "Attach one context/cost line to each prompt. Off by default; evaluate model-visible changes first.",
   "发送时附加状态行": "Attach a status line when sending",
+  "为工具调用生成可读标题": "Generate readable titles for tool calls",
+  "标题由后台模型异步生成，会多一次模型调用；关闭后使用原始命令作为标题，便于对比评测。":
+    "Titles are generated asynchronously by the model (one extra call). Turn this off to compare against raw command titles.",
   "压缩前归档": "Pre-compaction archives",
   "压缩触发时自动保存当前会话记录":
     "Saves the session transcript automatically when compaction runs",
@@ -1481,6 +1486,30 @@ const EN: Record<string, string> = {
     "Displayed text is redacted; the file stays in the app data folder",
   "复制归档": "Copy archive",
   "关闭归档": "Close archive",
+  "终端仅桌面端可用": "The terminal is available in the desktop app only",
+  "启动终端": "Start terminal",
+  "重启": "Restart",
+  "清屏": "Clear",
+  "退出码 {code}": "Exit code {code}",
+  "终端未运行": "Terminal stopped",
+  "启动中…": "Starting…",
+  "终端启动失败：{message}": "Failed to start the terminal: {message}",
+  "在当前工作区重启": "Restart in the current workspace",
+  "应用内 shell，输出不会发送给模型":
+    "In-app shell; output is never sent to the model",
+  "在「设置 → 功能」中开启集成终端":
+    "Enable the integrated terminal in Settings → Features",
+  "集成终端": "Integrated terminal",
+  "在右侧面板运行应用内 PowerShell；终端输出不会发送给模型。":
+    "Run an in-app PowerShell in the right dock; output is never sent to the model.",
+  "扩展点": "Extension points",
+  "按扩展点禁用工具卡或右栏的渲染块；关闭后立即生效。":
+    "Disable rendered blocks by extension point; changes apply immediately.",
+  "工具 diff": "Tool diff",
+  "右栏：文件": "Dock: Files",
+  "右栏：内容": "Dock: Content",
+  "右栏：符号": "Dock: Symbols",
+  "右栏：预览": "Dock: Preview",
 };
 
 export function hasEnglishTranslation(key: string): boolean {

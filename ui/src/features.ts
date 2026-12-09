@@ -56,6 +56,13 @@ export const FEATURE_DEFINITIONS = [
     description: "允许本机脚本通过回环 JSON-RPC 驱动会话与审批。",
     defaultValue: true,
   },
+  {
+    id: "Terminal",
+    label: "集成终端",
+    description:
+      "在右侧面板运行应用内 PowerShell；终端输出不会发送给模型。",
+    defaultValue: false,
+  },
 ] as const;
 
 export type FeatureId = (typeof FEATURE_DEFINITIONS)[number]["id"];

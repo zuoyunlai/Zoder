@@ -42,6 +42,7 @@ export interface ChatPaneProps {
   contentWidth?: number | null;
   commands?: SlashCommand[];
   commandsDisabled?: boolean;
+  onNewSession?: () => void;
   lastMessage?: string | null;
   history?: string[];
   showThinking?: boolean;
@@ -98,6 +99,7 @@ export function ChatPane({
   contentWidth,
   commands,
   commandsDisabled = false,
+  onNewSession,
   lastMessage,
   history,
   showThinking = false,
@@ -312,6 +314,7 @@ export function ChatPane({
                 outcome={item.outcome}
                 toolName={item.toolName}
                 extensionName={item.extensionName}
+                meta={item.meta}
                 subagent={item.subagent}
                 onSwitchToApprove={onSwitchToApprove}
                 onAlwaysAllow={
@@ -430,6 +433,7 @@ export function ChatPane({
           contentWidth={contentWidth}
           commands={commands}
           commandsDisabled={commandsDisabled}
+          onNewSession={onNewSession}
           lastMessage={lastMessage}
           history={history}
           onChange={onDraftChange ?? (() => {})}

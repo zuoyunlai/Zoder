@@ -58,6 +58,7 @@ import {
   type ReleaseInfo,
 } from "./update";
 import { setLanguage, useT } from "./i18n";
+import { mergeSlashCommands } from "./slashCommands";
 import { logError } from "./log";
 import { errorMessage } from "./errors";
 import { createVersionedStorage } from "./settings/schema";
@@ -433,6 +434,10 @@ export default function App() {
   const [slashCommands, setSlashCommands] = useState<
     Awaited<ReturnType<typeof listSlashCommands>>
   >([]);
+  const composerSlashCommands = useMemo(
+    () => (slashCommandsEnabled ? mergeSlashCommands(slashCommands) : []),
+    [slashCommandsEnabled, slashCommands],
+  );
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -466,6 +471,7 @@ export default function App() {
     loadWidth(RIGHT_WIDTH_KEY, 288, 220, 4096),
   );
   const [rightMode, setRightMode] = useState<RightMode>(loadRightMode);
+  const terminalEnabled = useFeature("Terminal");
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileLine, setFileLine] = useState<number | null>(null);
   const [fileDirty, setFileDirty] = useState(false);
@@ -1218,11 +1224,45 @@ export default function App() {
       if (!event.shiftKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setPaletteOpen((open) => !open);
+        return;
+      }
+      if (!event.shiftKey && event.key.toLowerCase() === "j") {
+        if (!terminalEnabled) return;
+        event.preventDefault();
+        setRightOpen(true);
+        setRightMode("terminal");
+        try {
+          window.localStorage.setItem(RIGHT_MODE_KEY, "terminal");
+        } catch {
+          // ignore
+        }
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [newSession]);
+  }, [newSession, terminalEnabled]);
+
+  useEffect(() => {
+    if (terminalEnabled || rightMode !== "terminal") return;
+    setRightMode("home");
+    try {
+      window.localStorage.setItem(RIGHT_MODE_KEY, "home");
+    } catch {
+      // ignore
+    }
+  }, [rightMode, terminalEnabled]);
+
+  useEffect(() => {
+    if (terminalEnabled || !isTauri()) return;
+    void invoke<{ id: string } | null>("terminal_status")
+      .then((info) => {
+        if (info) return invoke("terminal_stop", { id: info.id });
+        return undefined;
+      })
+      .catch(() => {
+        // Stopping a hidden terminal is best effort.
+      });
+  }, [terminalEnabled]);
 
   useEffect(() => {
     if (status !== "ready" && status !== "streaming") return;
@@ -2159,8 +2199,9 @@ export default function App() {
                 composerRef={composerRef}
                 contentWidth={chatWidth}
                 showThinking={showThinking}
-                commands={slashCommandsEnabled ? slashCommands : []}
+                commands={composerSlashCommands}
                 commandsDisabled={!slashCommandsEnabled}
+                onNewSession={() => void newSession()}
                 detailedTools={replyStyle === "detailed"}
                 onQuote={quoteMessage}
                 lastMessage={lastUserMessage}

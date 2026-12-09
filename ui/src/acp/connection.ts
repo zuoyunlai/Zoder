@@ -18,6 +18,7 @@ import {
   type RunScheduleResult,
   type ScheduledJob,
 } from "../schedules";
+import { getToolCallTitlesEnabled } from "../preferences";
 import {
   type RecipeDefinition,
   type RecipeEntry,
@@ -339,7 +340,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
           _meta: {
             goose: {
               customNotifications: true,
-              toolCallLabelEnrichment: true,
+              toolCallLabelEnrichment: getToolCallTitlesEnabled(),
             },
           },
         },

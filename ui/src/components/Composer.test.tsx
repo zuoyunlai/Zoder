@@ -198,6 +198,51 @@ function SlashHarness({
   );
 }
 
+const localCommands = [
+  { name: "help", description: "List available commands" },
+  { name: "mode", description: "Switch the permission preset" },
+  { name: "model", description: "Choose the model for this session" },
+  { name: "new", description: "Start a new session" },
+  { name: "compact", description: "Compact the conversation history" },
+];
+
+function LocalCommandHarness({
+  onSend,
+  onNewSession = () => {},
+}: {
+  onSend: (text: string, attachments: PromptAttachment[]) => void;
+  onNewSession?: () => void;
+}) {
+  const [value, setValue] = useState("");
+  return (
+    <Composer
+      streaming={false}
+      value={value}
+      onChange={setValue}
+      onSend={onSend}
+      onCancel={() => {}}
+      onNewSession={onNewSession}
+      commands={localCommands}
+      mode={{
+        label: "自动",
+        options: [
+          { value: "auto", label: "自动" },
+          { value: "approve", label: "审批" },
+        ],
+        onSelect: () => {},
+      }}
+      model={{
+        providerLabel: "zai-coding-cn",
+        modelLabel: "GLM-5.3-Flash",
+        providers: [{ value: "zai", label: "zai-coding-cn" }],
+        models: [{ value: "glm-flash", label: "GLM-5.3-Flash" }],
+        onSelectProvider: () => {},
+        onSelectModel: () => {},
+      }}
+    />
+  );
+}
+
 describe("Composer", () => {
   afterEach(() => {
     cleanup();
@@ -323,6 +368,85 @@ describe("Composer", () => {
     fireEvent.change(composer, { target: { value: "/prompt" } });
 
     expect(screen.getByText("名称")).toBeInTheDocument();
+  });
+
+  it("runs the new-session action instead of inserting /new", () => {
+    const onSend = vi.fn();
+    const onNewSession = vi.fn();
+    render(
+      <LocalCommandHarness onSend={onSend} onNewSession={onNewSession} />,
+    );
+
+    const composer = screen.getByPlaceholderText(/发送消息/);
+    fireEvent.change(composer, { target: { value: "/new" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+
+    expect(onNewSession).toHaveBeenCalledTimes(1);
+    expect(onSend).not.toHaveBeenCalled();
+    expect(composer).toHaveValue("");
+  });
+
+  it("opens the model menu instead of inserting /model", () => {
+    const onSend = vi.fn();
+    render(<LocalCommandHarness onSend={onSend} />);
+
+    const composer = screen.getByPlaceholderText(/发送消息/);
+    fireEvent.change(composer, { target: { value: "/model" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+
+    expect(screen.getByLabelText("搜索模型…")).toBeInTheDocument();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("opens the permission menu instead of inserting /mode", () => {
+    const onSend = vi.fn();
+    render(<LocalCommandHarness onSend={onSend} />);
+
+    const composer = screen.getByPlaceholderText(/发送消息/);
+    fireEvent.change(composer, { target: { value: "/mode" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+
+    expect(screen.getByText("审批")).toBeInTheDocument();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("lists the available commands for /help without sending", () => {
+    const onSend = vi.fn();
+    render(<LocalCommandHarness onSend={onSend} />);
+
+    const composer = screen.getByPlaceholderText(/发送消息/);
+    fireEvent.change(composer, { target: { value: "/help" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+
+    expect(screen.getByText(/\/compact/)).toBeInTheDocument();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("blocks an unknown slash command and keeps the input", () => {
+    const onSend = vi.fn();
+    render(<LocalCommandHarness onSend={onSend} />);
+
+    const composer = screen.getByPlaceholderText(/发送消息/);
+    fireEvent.change(composer, { target: { value: "/nope" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("未知命令：/nope");
+    expect(composer).toHaveValue("/nope");
+  });
+
+  it("sends a known command and path-like input unchanged", () => {
+    const onSend = vi.fn();
+    render(<LocalCommandHarness onSend={onSend} />);
+
+    const composer = screen.getByPlaceholderText(/发送消息/);
+    fireEvent.change(composer, { target: { value: "/compact " } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("/compact", []);
+
+    fireEvent.change(composer, { target: { value: "/etc/hosts" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("/etc/hosts", []);
   });
 
   it("explains when slash completion is turned off", () => {

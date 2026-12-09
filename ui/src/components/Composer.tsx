@@ -37,6 +37,7 @@ import {
   type PromptAttachment,
 } from "../attachments";
 import {
+  hasRemoteSlashCommands,
   localizedCommandDescription,
   type SlashCommand,
 } from "../slashCommands";
@@ -99,6 +100,7 @@ export interface ComposerProps {
   contentWidth?: number | null;
   commands?: SlashCommand[];
   commandsDisabled?: boolean;
+  onNewSession?: () => void;
   lastMessage?: string | null;
   history?: string[];
   mode?: ComposerMode;
@@ -130,6 +132,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   contentWidth,
   commands = [],
   commandsDisabled = false,
+  onNewSession,
   lastMessage,
   history = [],
   mode,
@@ -208,6 +211,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     selected: number;
   } | null>(null);
 
+  const [slashNotice, setSlashNotice] = useState<{
+    kind: "info" | "error";
+    text: string;
+    params?: Record<string, string | number>;
+  } | null>(null);
+
   const slash = value.startsWith("/") && !/\s/.test(value);
   const query = slash ? value.slice(1).toLowerCase() : "";
   const matches = slash
@@ -237,8 +246,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }, [menusOpen]);
 
   useEffect(() => {
-    setModelView("root");
-    setModelSearch("");
+    if (!modelOpen) {
+      setModelView("root");
+      setModelSearch("");
+    }
   }, [modelOpen]);
 
   useEffect(() => {
@@ -268,6 +279,35 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   function apply(command: SlashCommand) {
     setMention(null);
+    setSlashNotice(null);
+    const name = command.name.toLowerCase();
+    if (name === "help") {
+      onChange("");
+      setSlashNotice({
+        kind: "info",
+        text: "可用命令：{commands}",
+        params: { commands: commands.map((item) => `/${item.name}`).join(" ") },
+      });
+      inputRef.current?.focus();
+      return;
+    }
+    if (name === "new") {
+      onChange("");
+      onNewSession?.();
+      return;
+    }
+    if (name === "model") {
+      onChange("");
+      setModelView("models");
+      setModelSearch("");
+      setModelOpen(true);
+      return;
+    }
+    if (name === "mode") {
+      onChange("");
+      setModeOpen(true);
+      return;
+    }
     onChange(`/${command.name} `);
     inputRef.current?.focus();
   }
@@ -517,11 +557,34 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     void addFiles(files);
   }
 
+  function unknownSlashCommand(text: string): string | null {
+    const match = /^\/([^\s]+)/.exec(text);
+    if (!match) return null;
+    const name = match[1].toLowerCase();
+    if (!/^[a-z][a-z0-9_.-]*$/.test(name)) return null;
+    if (!hasRemoteSlashCommands(commands)) return null;
+    if (name === "summarize") return null;
+    return commands.some((command) => command.name.toLowerCase() === name)
+      ? null
+      : name;
+  }
+
   function submit() {
     const text = value.trim();
     setHistoryIndex(null);
     if (!text && attachments.length === 0) return;
+    const unknown = unknownSlashCommand(text);
+    if (unknown) {
+      setMention(null);
+      setSlashNotice({
+        kind: "error",
+        text: "未知命令：/{name}",
+        params: { name: unknown },
+      });
+      return;
+    }
     setMention(null);
+    setSlashNotice(null);
     attachmentEpoch.current += 1;
     onSend(text, attachments);
     onChange("");
@@ -766,11 +829,25 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             </div>
           ) : null}
 
+          {slashNotice ? (
+            <p
+              role={slashNotice.kind === "error" ? "alert" : "status"}
+              className={`px-3 pt-2 text-xs ${
+                slashNotice.kind === "error"
+                  ? "text-destructive"
+                  : "text-muted-foreground"
+              }`}
+            >
+              {t(slashNotice.text, slashNotice.params)}
+            </p>
+          ) : null}
+
           <textarea
             ref={inputRef}
             value={value}
             onChange={(event) => {
               setHistoryIndex(null);
+              setSlashNotice(null);
               onChange(event.target.value);
               updateMention(
                 event.target.value,

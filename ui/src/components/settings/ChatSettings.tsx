@@ -3,6 +3,7 @@ import {
   setDefaultMode,
   setGuardrailsEnabled,
   setModelStatusLineEnabled,
+  setToolCallTitlesEnabled,
   setReplyStyle,
   setSessionBudgetUsd,
   setShowThinking,
@@ -11,6 +12,7 @@ import {
   useDefaultMode,
   useGuardrailsEnabled,
   useModelStatusLineEnabled,
+  useToolCallTitlesEnabled,
   useReplyStyle,
   useSessionBudgetUsd,
   useShowThinking,
@@ -69,6 +71,7 @@ export function ChatSettings({
   const replyStyle = useReplyStyle();
   const showThinking = useShowThinking();
   const modelStatusLine = useModelStatusLineEnabled();
+  const toolCallTitles = useToolCallTitlesEnabled();
   const spellCheck = useSpellCheckEnabled();
   const guardrailsEnabled = useGuardrailsEnabled();
   const sessionBudgetUsd = useSessionBudgetUsd();
@@ -261,6 +264,22 @@ export function ChatSettings({
             className="h-4 w-4 accent-primary"
           />
         </label>
+        <label className="mt-3 flex items-center justify-between gap-3 text-sm">
+          <span>{t("为工具调用生成可读标题")}</span>
+          <input
+            type="checkbox"
+            checked={toolCallTitles}
+            onChange={(event) =>
+              setToolCallTitlesEnabled(event.target.checked)
+            }
+            className="h-4 w-4 accent-primary"
+          />
+        </label>
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          {t(
+            "标题由后台模型异步生成，会多一次模型调用；关闭后使用原始命令作为标题，便于对比评测。",
+          )}
+        </p>
       </section>
 
       <section className="rounded-lg border border-border p-4">
