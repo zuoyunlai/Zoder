@@ -103,6 +103,10 @@ import {
   markSnapshotRaced,
   warmSnapshots,
 } from "../snapshots";
+import {
+  transcriptArchiveContent,
+  writeTranscriptArchive,
+} from "../transcripts";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
@@ -962,6 +966,8 @@ function createState(
           ) {
             const sessionId = custom.sessionId;
             const usage = update.usage;
+            const previousCompactions =
+              get().usageBySession[sessionId]?.session.compactions ?? 0;
             set((state) => ({
               usageBySession: {
                 ...state.usageBySession,
@@ -971,6 +977,20 @@ function createState(
                 ),
               },
             }));
+            const compactions =
+              get().usageBySession[sessionId]?.session.compactions ?? 0;
+            if (
+              compactions > previousCompactions &&
+              sessionId === get().currentId
+            ) {
+              const items = get().items;
+              if (items.length > 0) {
+                void writeTranscriptArchive(
+                  sessionId,
+                  transcriptArchiveContent(sessionId, items),
+                );
+              }
+            }
             return;
           }
           if (

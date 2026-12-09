@@ -2,9 +2,10 @@ import { useState } from "react";
 import { contextPercent, contextZone } from "../contextUsage";
 import { useT } from "../i18n";
 import type { ContextReport } from "../acp/connection";
+import type { TranscriptItem } from "../acp/transcript";
 import type { ConnectionStatus, Usage } from "../state/store";
 import { formatCost, type SessionUsage, type UsageTotals } from "../usage";
-import { ContextInspector, type MessageEstimate } from "./ContextInspector";
+import { ContextInspector } from "./ContextInspector";
 
 export interface StatusBarProps {
   status: ConnectionStatus;
@@ -14,7 +15,8 @@ export interface StatusBarProps {
   sessionUsage?: SessionUsage | null;
   contextReport?: ContextReport | null;
   onLoadContextReport?: () => void;
-  messageEstimates?: MessageEstimate[];
+  messageItems?: TranscriptItem[];
+  sessionId?: string | null;
   indexing?: boolean;
   onUndoFiles?: () => void;
 }
@@ -45,7 +47,8 @@ export function StatusBar({
   sessionUsage,
   contextReport,
   onLoadContextReport,
-  messageEstimates,
+  messageItems,
+  sessionId,
   indexing = false,
   onUndoFiles,
 }: StatusBarProps) {
@@ -276,8 +279,10 @@ export function StatusBar({
       ) : null}
       {inspectorOpen && contextReport ? (
         <ContextInspector
+          key={sessionId ?? "no-session"}
           report={contextReport}
-          messageEstimates={messageEstimates}
+          messageItems={messageItems}
+          sessionId={sessionId}
           onClose={() => setInspectorOpen(false)}
         />
       ) : null}

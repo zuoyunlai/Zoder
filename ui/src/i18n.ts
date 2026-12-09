@@ -1471,6 +1471,16 @@ const EN: Record<string, string> = {
   "每轮向模型附加一行上下文/成本状态。默认关闭；模型可见面变更建议先评测。":
     "Attach one context/cost line to each prompt. Off by default; evaluate model-visible changes first.",
   "发送时附加状态行": "Attach a status line when sending",
+  "压缩前归档": "Pre-compaction archives",
+  "压缩触发时自动保存当前会话记录":
+    "Saves the session transcript automatically when compaction runs",
+  "暂无归档": "No archives yet",
+  "查看归档": "View archive",
+  "归档加载失败": "Failed to load archive",
+  "显示时已脱敏，文件保存在应用数据目录":
+    "Displayed text is redacted; the file stays in the app data folder",
+  "复制归档": "Copy archive",
+  "关闭归档": "Close archive",
 };
 
 export function hasEnglishTranslation(key: string): boolean {

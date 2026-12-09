@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
@@ -7,7 +7,18 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { ContextReport } from "../acp/connection";
+import type { TranscriptItem } from "../acp/transcript";
 import { ContextInspector } from "./ContextInspector";
+
+const transcriptMocks = vi.hoisted(() => ({
+  list: vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []),
+  read: vi.fn(async (..._args: unknown[]): Promise<string | null> => null),
+}));
+
+vi.mock("../transcripts", () => ({
+  listTranscriptArchives: (...args: unknown[]) => transcriptMocks.list(...args),
+  readTranscriptArchive: (...args: unknown[]) => transcriptMocks.read(...args),
+}));
 
 const SECRET = "sk-AbCdEfGhIjKlMnOpQrStUvWxYz012345";
 
@@ -34,6 +45,13 @@ const report: ContextReport = {
 };
 
 describe("ContextInspector", () => {
+  beforeEach(() => {
+    transcriptMocks.list.mockReset();
+    transcriptMocks.list.mockResolvedValue([]);
+    transcriptMocks.read.mockReset();
+    transcriptMocks.read.mockResolvedValue(null);
+  });
+
   afterEach(cleanup);
 
   it("lists segments with token shares and reveals a redacted summary", () => {
@@ -77,10 +95,12 @@ describe("ContextInspector", () => {
     render(
       <ContextInspector
         report={report}
-        messageEstimates={[
-          { label: "1. 用户消息", tokens: 100 },
-          { label: "2. 助手消息", tokens: 300 },
-        ]}
+        messageItems={
+          [
+            { kind: "user", id: "u1", text: "x".repeat(397) },
+            { kind: "assistant", id: "a1", text: "y".repeat(1197) },
+          ] as TranscriptItem[]
+        }
         onClose={() => {}}
       />,
     );
@@ -95,6 +115,33 @@ describe("ContextInspector", () => {
     const text = writeText.mock.calls[0][0] as string;
     expect(text).toContain("messageEstimates");
     expect(text).toContain("助手消息");
+  });
+
+  it("lists pre-compaction archives and reveals a redacted transcript", async () => {
+    transcriptMocks.list.mockResolvedValue([
+      { id: "1-abc", createdAt: Date.now(), bytes: 2048 },
+    ]);
+    transcriptMocks.read.mockResolvedValue(`{"text":"${SECRET}"}`);
+
+    render(
+      <ContextInspector report={report} sessionId="s1" onClose={() => {}} />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText("查看归档")).toBeInTheDocument(),
+    );
+    expect(transcriptMocks.list).toHaveBeenCalledWith("s1");
+
+    fireEvent.click(screen.getByRole("button", { name: "查看归档" }));
+
+    await waitFor(() =>
+      expect(transcriptMocks.read).toHaveBeenCalledWith("s1", "1-abc"),
+    );
+    expect(
+      await screen.findByText(/显示时已脱敏，文件保存在应用数据目录/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(SECRET))).not.toBeInTheDocument();
+    expect(screen.getByText(/\*{20,}/)).toBeInTheDocument();
   });
 
   it("closes with the button and Escape", () => {

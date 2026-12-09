@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StatusBar } from "./StatusBar";
 import { emptyUsageTotals } from "../usage";
-
 const report = {
   model: {
     provider: "zoder-deepseek",
@@ -104,7 +103,9 @@ describe("StatusBar", () => {
         status="ready"
         usage={{ used: 32_000, size: 128_000 }}
         contextReport={report}
-        messageEstimates={[{ label: "1. 用户消息", tokens: 100 }]}
+        messageItems={[
+          { kind: "user", id: "u1", text: "hello" },
+        ] as never}
       />,
     );
 

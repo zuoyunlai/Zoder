@@ -19,12 +19,26 @@ const snapshotMocks = vi.hoisted(() => ({
   warmSnapshots: vi.fn(async (..._args: unknown[]): Promise<void> => {}),
 }));
 
+const transcriptMocks = vi.hoisted(() => ({
+  transcriptArchiveContent: vi.fn((..._args: unknown[]) => "{}"),
+  writeTranscriptArchive: vi.fn(
+    async (..._args: unknown[]): Promise<unknown> => null,
+  ),
+}));
+
 vi.mock("../snapshots", () => ({
   checkpointTurn: (...args: unknown[]) => snapshotMocks.checkpointTurn(...args),
   finishTurn: (...args: unknown[]) => snapshotMocks.finishTurn(...args),
   markSnapshotRaced: (...args: unknown[]) =>
     snapshotMocks.markSnapshotRaced(...args),
   warmSnapshots: (...args: unknown[]) => snapshotMocks.warmSnapshots(...args),
+}));
+
+vi.mock("../transcripts", () => ({
+  transcriptArchiveContent: (...args: unknown[]) =>
+    transcriptMocks.transcriptArchiveContent(...args),
+  writeTranscriptArchive: (...args: unknown[]) =>
+    transcriptMocks.writeTranscriptArchive(...args),
 }));
 
 beforeEach(() => {
@@ -36,6 +50,10 @@ beforeEach(() => {
   snapshotMocks.markSnapshotRaced.mockResolvedValue(undefined);
   snapshotMocks.warmSnapshots.mockReset();
   snapshotMocks.warmSnapshots.mockResolvedValue(undefined);
+  transcriptMocks.transcriptArchiveContent.mockReset();
+  transcriptMocks.transcriptArchiveContent.mockReturnValue("{}");
+  transcriptMocks.writeTranscriptArchive.mockReset();
+  transcriptMocks.writeTranscriptArchive.mockResolvedValue(null);
 });
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -504,8 +522,43 @@ describe("app store sessions", () => {
     );
   });
 
-  it("does not mark a checkpoint raced for read-only tools", async () => {
-    let resolveCheckpoint: (value: string | null) => void = () => {};
+  it("archives the transcript when a compaction usage arrives", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    const sessionId = store.getState().currentId as string;
+
+    connection.emitCustom({
+      sessionId,
+      update: {
+        sessionUpdate: "message_usage",
+        usage: { inputTokens: 4, isCompaction: true },
+      },
+    });
+    await tick();
+
+    expect(transcriptMocks.transcriptArchiveContent).toHaveBeenCalledWith(
+      sessionId,
+      expect.any(Array),
+    );
+    expect(transcriptMocks.writeTranscriptArchive).toHaveBeenCalledWith(
+      sessionId,
+      "{}",
+    );
+
+    connection.emitCustom({
+      sessionId,
+      update: {
+        sessionUpdate: "message_usage",
+        usage: { inputTokens: 2 },
+      },
+    });
+    await tick();
+    expect(transcriptMocks.writeTranscriptArchive).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not mark a checkpoint raced for read-only tools", async () => {    let resolveCheckpoint: (value: string | null) => void = () => {};
     snapshotMocks.checkpointTurn.mockImplementation(
       () =>
         new Promise<string | null>((resolve) => {

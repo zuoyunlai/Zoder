@@ -40,6 +40,7 @@ mod skill_probe;
 mod snapshot_maintenance;
 mod snapshots;
 mod symbol_index;
+mod transcript_archive;
 mod updater;
 mod workspace;
 mod workspace_trust;
@@ -288,6 +289,9 @@ fn main() {
             drafts::draft_list,
             drafts::draft_set,
             drafts::draft_delete,
+            transcript_archive::archive_transcript_write,
+            transcript_archive::archive_transcript_list,
+            transcript_archive::archive_transcript_read,
             hooks_info::list_hooks,
             skill_collection::fetch_skill_collection,
             skill_collection::fetch_remote_text,
