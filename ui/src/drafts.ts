@@ -169,6 +169,7 @@ function remoteTransport(): RemoteTransport | null {
 
 const synced = new Map<string, string>();
 const syncedAttachments = new Map<string, string>();
+const syncedAttachmentItems = new Map<string, PromptAttachment[]>();
 let seqCounter = 0;
 
 function nextSeq(): number {
@@ -188,19 +189,59 @@ async function pushDraft(
   onError?: (message: string) => void,
 ): Promise<DraftSaveResult | null> {
   try {
-    const result = await transport.set({
+    const baseline = syncedAttachmentItems.get(sessionId) ?? [];
+    let result = await transport.set({
       sessionId,
       text,
       seq: nextSeq(),
       attachments,
     });
-    synced.set(sessionId, result.accepted ? text : result.entry.text);
+    if (!result.accepted) {
+      const serverAttachments = result.entry.attachments ?? [];
+      const baselineSignatures = new Set(
+        baseline.map((item) => attachmentSignature([item])),
+      );
+      const serverSignatures = new Set(
+        serverAttachments.map((item) => attachmentSignature([item])),
+      );
+      const additions = attachments.filter((item) => {
+        const signature = attachmentSignature([item]);
+        return (
+          !baselineSignatures.has(signature) && !serverSignatures.has(signature)
+        );
+      });
+      if (additions.length > 0) {
+        const merged = [...serverAttachments, ...additions];
+        const retry = await transport.set({
+          sessionId,
+          text: result.entry.text,
+          seq: nextSeq(),
+          attachments: merged,
+        });
+        result = retry.accepted
+          ? {
+              accepted: false,
+              entry: {
+                ...retry.entry,
+                text: result.entry.text,
+                attachments: merged,
+              },
+            }
+          : retry;
+      }
+    }
+    const entry = result.accepted
+      ? { text, attachments }
+      : {
+          text: result.entry.text,
+          attachments: result.entry.attachments ?? [],
+        };
+    synced.set(sessionId, entry.text);
     syncedAttachments.set(
       sessionId,
-      attachmentSignature(
-        result.accepted ? attachments : result.entry.attachments,
-      ),
+      attachmentSignature(entry.attachments),
     );
+    syncedAttachmentItems.set(sessionId, entry.attachments);
     return result;
   } catch (error) {
     logWarn("drafts", error);
@@ -217,6 +258,7 @@ async function deleteDraft(
     await transport.delete(sessionId);
     synced.delete(sessionId);
     syncedAttachments.delete(sessionId);
+    syncedAttachmentItems.delete(sessionId);
   } catch (error) {
     logWarn("drafts", error);
   }
@@ -239,6 +281,10 @@ export async function hydrateDrafts(): Promise<DraftSnapshot> {
       syncedAttachments.set(
         draft.sessionId,
         attachmentSignature(draft.attachments),
+      );
+      syncedAttachmentItems.set(
+        draft.sessionId,
+        draft.attachments ?? [],
       );
     }
     for (const [sessionId, text] of Object.entries(local)) {
