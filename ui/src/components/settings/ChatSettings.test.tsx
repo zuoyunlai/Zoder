@@ -8,6 +8,7 @@ import {
   getSessionBudgetUsd,
   getShowThinking,
   getSpellCheckEnabled,
+  getToolCallTitlesEnabled,
   getTurnBudgetUsd,
   setDefaultMode,
   setGuardrailsEnabled,
@@ -16,6 +17,7 @@ import {
   setSessionBudgetUsd,
   setShowThinking,
   setSpellCheckEnabled,
+  setToolCallTitlesEnabled,
   setTurnBudgetUsd,
 } from "../../preferences";
 import { ChatSettings } from "./ChatSettings";
@@ -30,6 +32,7 @@ describe("ChatSettings", () => {
     setSessionBudgetUsd(null);
     setTurnBudgetUsd(null);
     setModelStatusLineEnabled(false);
+    setToolCallTitlesEnabled(true);
   });
 
   afterEach(() => {
@@ -42,6 +45,7 @@ describe("ChatSettings", () => {
     setSessionBudgetUsd(null);
     setTurnBudgetUsd(null);
     setModelStatusLineEnabled(false);
+    setToolCallTitlesEnabled(true);
   });
 
   it("toggles the model-visible status line", () => {
@@ -56,6 +60,20 @@ describe("ChatSettings", () => {
 
     expect(toggle).toBeChecked();
     expect(getModelStatusLineEnabled()).toBe(true);
+  });
+
+  it("toggles model-generated tool call titles", () => {
+    render(<ChatSettings />);
+
+    const toggle = screen.getByRole("checkbox", {
+      name: "为工具调用生成可读标题",
+    });
+    expect(toggle).toBeChecked();
+
+    fireEvent.click(toggle);
+
+    expect(toggle).not.toBeChecked();
+    expect(getToolCallTitlesEnabled()).toBe(false);
   });
 
   it("resets chat preferences after confirmation", () => {

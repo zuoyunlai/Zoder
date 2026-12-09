@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import {
   FileText,
   GitBranch,
@@ -13,11 +13,19 @@ import {
 } from "lucide-react";
 import type { TranscriptItem } from "../acp/transcript";
 import { turnDiffs } from "../acp/turnDiff";
+import { useFeature } from "../features";
 import { useT } from "../i18n";
+import { useAppStore } from "../state/store";
 import { RightPanel, type RightPanelProps } from "./RightPanel";
 import { DiffView } from "./DiffView";
 import { GitPanel } from "./GitPanel";
 import { CompanionPanel } from "./CompanionPanel";
+
+const TerminalPanel = lazy(() =>
+  import("./TerminalPanel").then((module) => ({
+    default: module.TerminalPanel,
+  })),
+);
 
 export type RightMode =
   | "home"
@@ -25,7 +33,8 @@ export type RightMode =
   | "browser"
   | "changes"
   | "git"
-  | "companion";
+  | "companion"
+  | "terminal";
 
 const RIGHT_MODES = [
   "home",
@@ -34,6 +43,7 @@ const RIGHT_MODES = [
   "changes",
   "git",
   "companion",
+  "terminal",
 ] as const;
 
 export function isRightMode(value: unknown): value is RightMode {
@@ -46,7 +56,7 @@ export function isRightMode(value: unknown): value is RightMode {
 export interface RightDockProps extends RightPanelProps {
   mode: RightMode;
   onModeChange: (mode: RightMode) => void;
-  items: TranscriptItem[];
+  items?: TranscriptItem[];
   onSend?: (text: string) => void;
 }
 
@@ -57,12 +67,13 @@ const MODE_ICONS: Record<RightMode, ReactNode> = {
   changes: <ListChecks className="h-3.5 w-3.5" />,
   git: <GitBranch className="h-3.5 w-3.5" />,
   companion: <Sparkles className="h-3.5 w-3.5" />,
+  terminal: <Terminal className="h-3.5 w-3.5" />,
 };
 
 export function RightDock({
   mode,
   onModeChange,
-  items,
+  items: itemsProp,
   onSend,
   previewUrl,
   onClosePreview,
@@ -70,8 +81,19 @@ export function RightDock({
   ...panelProps
 }: RightDockProps) {
   const t = useT();
+  const storeItems = useAppStore((state) => state.items);
+  const items = itemsProp ?? storeItems;
+  const terminalEnabled = useFeature("Terminal");
+  const modes: RightMode[] = [
+    "files",
+    "browser",
+    "changes",
+    "git",
+    "companion",
+    ...(terminalEnabled ? (["terminal"] as const) : []),
+  ];
 
-  if (mode === "home") {
+  if (mode === "home" || (mode === "terminal" && !terminalEnabled)) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex items-center justify-between px-3 py-2">
@@ -117,9 +139,13 @@ export function RightDock({
           <HomeItem
             icon={<Terminal className="h-4 w-4" />}
             label={t("终端")}
-            description={t("即将支持")}
-            disabled
-            onClick={() => {}}
+            description={
+              terminalEnabled
+                ? t("应用内 shell，输出不会发送给模型")
+                : t("在「设置 → 功能」中开启集成终端")
+            }
+            disabled={!terminalEnabled}
+            onClick={() => onModeChange("terminal")}
           />
         </div>
       </div>
@@ -138,39 +164,39 @@ export function RightDock({
         >
           <Home className="h-3.5 w-3.5" />
         </button>
-        {(["files", "browser", "changes", "git", "companion"] as const).map(
-          (value) => {
-            const label = t(
-              value === "files"
-                ? "文件"
-                : value === "browser"
-                  ? "浏览器"
-                  : value === "changes"
-                    ? "代码变更"
-                    : value === "git"
-                      ? "Git"
+        {modes.map((value) => {
+          const label = t(
+            value === "files"
+              ? "文件"
+              : value === "browser"
+                ? "浏览器"
+                : value === "changes"
+                  ? "代码变更"
+                  : value === "git"
+                    ? "Git"
+                    : value === "terminal"
+                      ? "终端"
                       : "可视化",
-            );
-            return (
-              <button
-                key={value}
-                type="button"
-                aria-label={label}
-                title={label}
-                aria-pressed={mode === value}
-                onClick={() => onModeChange(value)}
-                className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] ${
-                  mode === value
-                    ? "bg-accent text-accent-foreground"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                }`}
-              >
-                {MODE_ICONS[value]}
-                <span className="hidden @min-[420px]:inline">{label}</span>
-              </button>
-            );
-          },
-        )}
+          );
+          return (
+            <button
+              key={value}
+              type="button"
+              aria-label={label}
+              title={label}
+              aria-pressed={mode === value}
+              onClick={() => onModeChange(value)}
+              className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] ${
+                mode === value
+                  ? "bg-accent text-accent-foreground"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              {MODE_ICONS[value]}
+              <span className="hidden @min-[420px]:inline">{label}</span>
+            </button>
+          );
+        })}
         <span className="flex-1" />
         <CloseButton label={t("关闭右侧栏")} onClick={onClosePanel} />
       </div>
@@ -205,6 +231,16 @@ export function RightDock({
             }
           />
         </div>
+      ) : mode === "terminal" ? (
+        <Suspense
+          fallback={
+            <p className="p-3 text-xs text-muted-foreground">
+              {t("启动中…")}
+            </p>
+          }
+        >
+          <TerminalPanel workspace={panelProps.workspace} />
+        </Suspense>
       ) : (
         <GitPanel workspace={panelProps.workspace} />
       )}

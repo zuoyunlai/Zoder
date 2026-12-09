@@ -271,6 +271,40 @@ describe("attention persistence", () => {
     ).toHaveLength(100);
   });
 
+  it("keeps elicitation items transient and out of persistence", () => {
+    const items: AttentionItem[] = [
+      item({ id: "e1", kind: "elicitation", createdAt: 500 }),
+      ...Array.from({ length: 105 }, (_, index) =>
+        item({ id: `r${index}`, createdAt: index, read: true }),
+      ),
+    ];
+
+    const pruned = pruneAttentionItems(items);
+    expect(pruned.some((entry) => entry.id === "e1")).toBe(true);
+    expect(
+      pruned.filter((entry) => entry.kind !== "elicitation"),
+    ).toHaveLength(100);
+
+    let saved = "";
+    saveAttentionItems(items, {
+      setItem: (_key: string, value: string) => {
+        saved = value;
+      },
+    });
+    expect(JSON.parse(saved).value).toHaveLength(100);
+    expect(
+      JSON.parse(saved).value.some(
+        (entry: AttentionItem) => entry.kind === "elicitation",
+      ),
+    ).toBe(false);
+  });
+
+  it("does not mark elicitation items read", () => {
+    expect(
+      markAllAttentionRead([item({ id: "e1", kind: "elicitation" })]),
+    ).toEqual([item({ id: "e1", kind: "elicitation" })]);
+  });
+
   it("caps persisted non-permission items", () => {
     let saved = "";
     const items = Array.from({ length: 105 }, (_, index) =>

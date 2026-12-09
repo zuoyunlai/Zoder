@@ -85,6 +85,7 @@ export type TranscriptItem =
       outcome?: ToolOutcome;
       toolName?: string;
       extensionName?: string;
+      meta?: Record<string, unknown>;
       subagent?: SubagentProgress;
     }
   | { kind: "error"; id: string; text: string };
@@ -616,6 +617,7 @@ function upsertTool(
         outcome: outcome ?? existing.outcome,
         toolName: existing.toolName ?? toolMeta.toolName,
         extensionName: existing.extensionName ?? toolMeta.extensionName,
+        meta: update._meta ?? existing.meta,
         subagent: applySubagentEvent(existing.subagent, subagent),
       };
       return next;
@@ -636,6 +638,7 @@ function upsertTool(
       outcome,
       toolName: toolMeta.toolName,
       extensionName: toolMeta.extensionName,
+      meta: update._meta ?? undefined,
       subagent: applySubagentEvent(undefined, subagent),
     },
   ];

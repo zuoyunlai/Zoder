@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import {
@@ -13,7 +13,6 @@ import {
   ShieldCheck,
   Stethoscope,
 } from "lucide-react";
-import { visibleTranscript } from "./transcriptView";
 import { ChatPane } from "./components/ChatPane";
 import type {
   ComposerMenuAction,
@@ -58,6 +57,7 @@ import {
   type ReleaseInfo,
 } from "./update";
 import { setLanguage, useT } from "./i18n";
+import { mergeSlashCommands } from "./slashCommands";
 import { logError } from "./log";
 import { errorMessage } from "./errors";
 import { createVersionedStorage } from "./settings/schema";
@@ -364,15 +364,6 @@ export default function App() {
   const configOptions = useAppStore((state) => state.configOptions);
   const error = useAppStore((state) => state.error);
   const notice = useAppStore((state) => state.notice);
-  const items = useAppStore((state) => state.items);
-  const transcript = useMemo(() => ({ currentId, items }), [currentId, items]);
-  const deferredTranscript = useDeferredValue(transcript);
-  // Never show the previous session's deferred items while a switch settles.
-  const deferredItems = visibleTranscript(
-    deferredTranscript,
-    currentId,
-    items,
-  );
   const permission = useAppStore((state) => state.permission);
   const elicitation = useAppStore((state) => state.elicitation);
   const oauth = useAppStore((state) => state.oauth);
@@ -433,6 +424,10 @@ export default function App() {
   const [slashCommands, setSlashCommands] = useState<
     Awaited<ReturnType<typeof listSlashCommands>>
   >([]);
+  const composerSlashCommands = useMemo(
+    () => (slashCommandsEnabled ? mergeSlashCommands(slashCommands) : []),
+    [slashCommandsEnabled, slashCommands],
+  );
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -466,6 +461,7 @@ export default function App() {
     loadWidth(RIGHT_WIDTH_KEY, 288, 220, 4096),
   );
   const [rightMode, setRightMode] = useState<RightMode>(loadRightMode);
+  const terminalEnabled = useFeature("Terminal");
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileLine, setFileLine] = useState<number | null>(null);
   const [fileDirty, setFileDirty] = useState(false);
@@ -724,6 +720,11 @@ export default function App() {
         } catch (error) {
           logError("search-symbols", error);
         }
+        symbols.sort(
+          (left, right) =>
+            left.path.localeCompare(right.path) ||
+            (left.line ?? 0) - (right.line ?? 0),
+        );
       }
       let agents: MentionEntry[] = [];
       if (query.trim()) {
@@ -1156,15 +1157,6 @@ export default function App() {
     }
   }, [attention, currentTitle, t]);
 
-  let lastUserMessage: string | null = null;
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index];
-    if (item.kind === "user") {
-      lastUserMessage = item.text;
-      break;
-    }
-  }
-
   useEffect(() => {
     applyFontSize(fontSize);
   }, [fontSize]);
@@ -1218,11 +1210,45 @@ export default function App() {
       if (!event.shiftKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setPaletteOpen((open) => !open);
+        return;
+      }
+      if (!event.shiftKey && event.key.toLowerCase() === "j") {
+        if (!terminalEnabled) return;
+        event.preventDefault();
+        setRightOpen(true);
+        setRightMode("terminal");
+        try {
+          window.localStorage.setItem(RIGHT_MODE_KEY, "terminal");
+        } catch {
+          // ignore
+        }
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [newSession]);
+  }, [newSession, terminalEnabled]);
+
+  useEffect(() => {
+    if (terminalEnabled || rightMode !== "terminal") return;
+    setRightMode("home");
+    try {
+      window.localStorage.setItem(RIGHT_MODE_KEY, "home");
+    } catch {
+      // ignore
+    }
+  }, [rightMode, terminalEnabled]);
+
+  useEffect(() => {
+    if (terminalEnabled || !isTauri()) return;
+    void invoke<{ id: string } | null>("terminal_status")
+      .then((info) => {
+        if (info) return invoke("terminal_stop", { id: info.id });
+        return undefined;
+      })
+      .catch(() => {
+        // Stopping a hidden terminal is best effort.
+      });
+  }, [terminalEnabled]);
 
   useEffect(() => {
     if (status !== "ready" && status !== "streaming") return;
@@ -1439,7 +1465,7 @@ export default function App() {
     const { html, truncated } = sessionToHtml({
       title,
       exportedAt: Date.now(),
-      items: deferredItems,
+      items: useAppStore.getState().items,
     });
     try {
       await invoke("write_workspace_file", {
@@ -1707,7 +1733,6 @@ export default function App() {
           // ignore
         }
       }}
-      items={items}
     />
   );
 
@@ -2142,7 +2167,6 @@ export default function App() {
             {currentId ? (
               <ChatPane
                 key={currentId ?? "no-session"}
-                items={deferredItems}
                 notice={notice}
                 streaming={status === "streaming"}
                 readOnly={readOnly}
@@ -2159,16 +2183,11 @@ export default function App() {
                 composerRef={composerRef}
                 contentWidth={chatWidth}
                 showThinking={showThinking}
-                commands={slashCommandsEnabled ? slashCommands : []}
+                commands={composerSlashCommands}
                 commandsDisabled={!slashCommandsEnabled}
+                onNewSession={() => void newSession()}
                 detailedTools={replyStyle === "detailed"}
                 onQuote={quoteMessage}
-                lastMessage={lastUserMessage}
-                history={items
-                  .filter(
-                    (item) => item.kind === "user" && item.text.trim(),
-                  )
-                  .map((item) => (item.kind === "user" ? item.text : ""))}
                 searchMentions={
                   platform.workspaceFiles ? searchMentions : undefined
                 }
@@ -2273,7 +2292,6 @@ export default function App() {
         }
         contextReport={contextReport}
         onLoadContextReport={() => void loadContextReport()}
-        messageItems={items}
         sessionId={currentId}
         indexing={symbolIndexing}
         onUndoFiles={

@@ -10,6 +10,9 @@ interface LooseProperty {
   enum?: string[];
   oneOf?: Array<{ const: string; title: string }>;
   items?: { type?: string; enum?: string[] };
+  format?: string;
+  minLength?: number;
+  maxLength?: number;
 }
 
 interface LooseSchema {
@@ -54,6 +57,31 @@ function isSupported(property: LooseProperty): boolean {
     default:
       return false;
   }
+}
+
+function isMultiline(property: LooseProperty): boolean {
+  return property.format === "multiline" || property.format === "textarea";
+}
+
+function stringHint(
+  property: LooseProperty,
+  t: (text: string, params?: Record<string, string | number>) => string,
+): string | null {
+  if (property.format === "date") return t("格式：YYYY-MM-DD");
+  if (property.format === "date-time") return t("格式：YYYY-MM-DD HH:mm");
+  if (property.minLength != null && property.maxLength != null) {
+    return t("长度 {min}–{max} 个字符", {
+      min: property.minLength,
+      max: property.maxLength,
+    });
+  }
+  if (property.minLength != null) {
+    return t("不少于 {min} 个字符", { min: property.minLength });
+  }
+  if (property.maxLength != null) {
+    return t("不超过 {max} 个字符", { max: property.maxLength });
+  }
+  return null;
 }
 
 export function ElicitationDialog({
@@ -148,6 +176,7 @@ export function ElicitationDialog({
               const optionLabel = (option: string) =>
                 property.oneOf?.find((item) => item.const === option)?.title ??
                 option;
+              const hint = stringHint(property, t);
               return (
                 <label key={name} className="block text-xs">
                   <span className="mb-1 block text-muted-foreground">
@@ -170,11 +199,35 @@ export function ElicitationDialog({
                         </option>
                       ))}
                     </select>
+                  ) : property.type === "string" && isMultiline(property) ? (
+                    <textarea
+                      aria-label={label}
+                      value={typeof value === "string" ? value : ""}
+                      onChange={(event) => setValue(name, event.target.value)}
+                      rows={3}
+                      minLength={property.minLength}
+                      maxLength={property.maxLength}
+                      className="w-full resize-y rounded-md border border-input bg-background px-2 py-1 text-sm"
+                    />
+                  ) : property.type === "string" &&
+                    (property.format === "date" ||
+                      property.format === "date-time") ? (
+                    <input
+                      aria-label={label}
+                      type={
+                        property.format === "date" ? "date" : "datetime-local"
+                      }
+                      value={typeof value === "string" ? value : ""}
+                      onChange={(event) => setValue(name, event.target.value)}
+                      className="w-full rounded-md border border-input bg-background px-2 py-1 text-sm"
+                    />
                   ) : property.type === "string" ? (
                     <input
                       aria-label={label}
                       value={typeof value === "string" ? value : ""}
                       onChange={(event) => setValue(name, event.target.value)}
+                      minLength={property.minLength}
+                      maxLength={property.maxLength}
                       className="w-full rounded-md border border-input bg-background px-2 py-1 text-sm"
                     />
                   ) : property.type === "boolean" ? (
@@ -237,6 +290,11 @@ export function ElicitationDialog({
                   {property.description ? (
                     <span className="mt-0.5 block text-[11px] text-muted-foreground">
                       {property.description}
+                    </span>
+                  ) : null}
+                  {hint ? (
+                    <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                      {hint}
                     </span>
                   ) : null}
                 </label>

@@ -22,6 +22,7 @@ const GUARDRAILS_KEY = "zoder.guardrailsEnabled";
 const SESSION_BUDGET_KEY = "zoder.sessionBudgetUsd";
 const TURN_BUDGET_KEY = "zoder.turnBudgetUsd";
 const MODEL_STATUS_LINE_KEY = "zoder.modelStatusLine";
+const TOOL_CALL_TITLES_KEY = "zoder.toolCallTitles";
 const DEFAULT_WIDTH = 900;
 export const DEFAULT_CHAT_WIDTH = DEFAULT_WIDTH;
 
@@ -48,6 +49,7 @@ interface AppSettings {
   sessionBudgetUsd: number | null;
   turnBudgetUsd: number | null;
   modelStatusLine: boolean;
+  toolCallTitles: boolean;
 }
 
 function stringValue(key: string): string | null {
@@ -133,6 +135,7 @@ const definitions: {
   sessionBudgetUsd: { defaultValue: null, parse: parseBudget },
   turnBudgetUsd: { defaultValue: null, parse: parseBudget },
   modelStatusLine: { defaultValue: false, parse: parseBoolean },
+  toolCallTitles: { defaultValue: true, parse: parseBoolean },
 };
 
 function readLegacySettings(): Partial<AppSettings> {
@@ -161,6 +164,7 @@ function readLegacySettings(): Partial<AppSettings> {
     sessionBudgetUsd: budgetValue(SESSION_BUDGET_KEY),
     turnBudgetUsd: budgetValue(TURN_BUDGET_KEY),
     modelStatusLine: flaggedOn(MODEL_STATUS_LINE_KEY, false),
+    toolCallTitles: flaggedOn(TOOL_CALL_TITLES_KEY, true),
   };
   if (Number.isFinite(width) && width > 0) legacy.chatWidth = width;
   if (
@@ -465,6 +469,24 @@ export function getModelStatusLineEnabled(): boolean {
 export function setModelStatusLineEnabled(value: boolean): void {
   update("modelStatusLine", value, () =>
     writeFlag(MODEL_STATUS_LINE_KEY, value),
+  );
+}
+
+export function getToolCallTitlesEnabled(): boolean {
+  return current.toolCallTitles;
+}
+
+export function setToolCallTitlesEnabled(value: boolean): void {
+  update("toolCallTitles", value, () =>
+    writeFlag(TOOL_CALL_TITLES_KEY, value),
+  );
+}
+
+export function useToolCallTitlesEnabled(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    getToolCallTitlesEnabled,
+    getToolCallTitlesEnabled,
   );
 }
 

@@ -15,6 +15,14 @@ describe("extension registry", () => {
     expect(registry.request<string>("unknown")).toEqual([]);
   });
 
+  it("lists registered extensions sorted by point and id", () => {
+    const registry = createExtensionRegistry();
+    registry.register({ id: "tool", point: "tool.result", value: true });
+    registry.register({ id: "panel", point: "right-panel", value: true });
+
+    expect(registry.list().map((item) => item.id)).toEqual(["panel", "tool"]);
+  });
+
   it("unregisters by id and through the returned disposer", () => {
     const registry = createExtensionRegistry();
     const dispose = registry.register({

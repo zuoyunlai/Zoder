@@ -667,3 +667,11 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 
 - `sources/list` 支持 `includeShadowed`，按项目 → 插件 → 全局 → 内置顺序返回全部技能层；
 - 被同名高优先级技能覆盖的条目带 `shadowed: true`，供 UI 展示完整来源与覆盖关系。
+
+## 0072 Claude hook 退出码与纯文本上下文
+
+`0072-claude-hook-exit-zero-and-plain-context.patch`：
+
+- 退出码 0 但 stdout 不是合法 UTF-8 时视为允许，不再按 hook 失败处理；
+- `UserPromptSubmit` / `SessionStart` 的纯文本 stdout 作为附加上下文注入；
+- 其他事件仍只接受 JSON `additionalContext`，避免把任意日志写进模型上下文。

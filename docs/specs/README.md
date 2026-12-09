@@ -66,6 +66,7 @@
 | `skill-trigger-eval/` | 已实现 | 技能触发评测与隔离运行 |
 | `companion-dock/` | 已实现 | 伴随预览 Dock 与空状态 |
 | `bundles-catalog/` | 已实现 | 带哈希的技能/配方集合包与远程 catalog |
+| `integrated-terminal/` | 已实现 | 右侧 dock 集成终端（ConPTY + xterm.js） |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
 

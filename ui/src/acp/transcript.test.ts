@@ -13,6 +13,32 @@ function notification(update: SessionUpdate): SessionNotification {
 }
 
 describe("applyUpdate", () => {
+  it("keeps tool metadata for result extensions", () => {
+    const items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "tool_call",
+        toolCallId: "tool-meta",
+        title: "shell",
+        status: "pending",
+        _meta: {
+          goose: { toolCall: { toolName: "shell", extensionName: "developer" } },
+          custom: { a: 1 },
+        },
+      } as SessionUpdate),
+    );
+
+    expect(items.find((item) => item.kind === "tool")).toMatchObject({
+      kind: "tool",
+      toolName: "shell",
+      extensionName: "developer",
+      meta: {
+        goose: { toolCall: { toolName: "shell", extensionName: "developer" } },
+        custom: { a: 1 },
+      },
+    });
+  });
+
   it("builds a user, assistant and tool transcript in order", () => {
     let items = [] as ReturnType<typeof applyUpdate>;
 

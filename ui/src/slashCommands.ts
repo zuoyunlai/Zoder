@@ -6,6 +6,17 @@ export interface SlashCommand {
   inputHint?: string | null;
 }
 
+export const LOCAL_SLASH_COMMANDS: SlashCommand[] = [
+  { name: "help", description: "List available slash commands" },
+  { name: "mode", description: "Switch the permission preset" },
+  { name: "model", description: "Choose the model for this session" },
+  { name: "new", description: "Start a new session" },
+];
+
+const LOCAL_COMMAND_NAMES = new Set(
+  LOCAL_SLASH_COMMANDS.map((command) => command.name),
+);
+
 const BUILTIN_ZH: Record<string, string> = {
   prompts: "列出可用提示词，可按扩展过滤",
   prompt: "执行提示词，或用 --info 查看详情",
@@ -16,16 +27,35 @@ const BUILTIN_ZH: Record<string, string> = {
   goal: "设定完成前必须达成的目标，用 /goal off 清除",
   grind: "设定持续追求的目标，直到达到最大轮数，用 /grind off 清除",
   status: "显示会话状态：会话 ID、模型、提供商、模式和 token 用量",
+  help: "列出可用命令",
+  mode: "切换权限预设",
+  model: "选择本会话使用的模型",
+  new: "新建会话",
 };
+
+export function hasRemoteSlashCommands(commands: SlashCommand[]): boolean {
+  return commands.some(
+    (command) => !LOCAL_COMMAND_NAMES.has(command.name.toLowerCase()),
+  );
+}
+
+export function mergeSlashCommands(commands: SlashCommand[]): SlashCommand[] {
+  const reserved = new Set(LOCAL_COMMAND_NAMES);
+  return [
+    ...LOCAL_SLASH_COMMANDS,
+    ...commands.filter(
+      (command) => !reserved.has(command.name.toLowerCase()),
+    ),
+  ];
+}
 
 export function localizedCommandDescription(
   command: SlashCommand,
   language: Language,
 ): string {
   if (language === "zh") {
-    const translated = BUILTIN_ZH[command.name];
+    const translated = BUILTIN_ZH[command.name.toLowerCase()];
     if (translated) return translated;
   }
   return command.description;
 }
-

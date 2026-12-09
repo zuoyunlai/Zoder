@@ -3,12 +3,16 @@ import {
   AlertTriangle,
   Bell,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  MessageSquare,
   ShieldCheck,
   X,
 } from "lucide-react";
 import { useT } from "../i18n";
 import {
   attentionTitleKey,
+  isTransientAttentionKind,
   type AttentionItem,
   type AttentionKind,
 } from "../state/attention";
@@ -16,12 +20,14 @@ import type { SessionInfo } from "@agentclientprotocol/sdk";
 
 const KIND_LABEL: Record<AttentionKind, string> = {
   permission: "等待审批",
+  elicitation: "等待输入",
   done: "已完成",
   error: "出错",
 };
 
 const KIND_TONE: Record<AttentionKind, string> = {
   permission: "text-amber-600 dark:text-amber-400",
+  elicitation: "text-sky-600 dark:text-sky-400",
   done: "text-emerald-600 dark:text-emerald-400",
   error: "text-destructive",
 };
@@ -29,6 +35,9 @@ const KIND_TONE: Record<AttentionKind, string> = {
 function KindIcon({ kind }: { kind: AttentionKind }) {
   if (kind === "permission") {
     return <ShieldCheck className={`mt-0.5 h-4 w-4 shrink-0 ${KIND_TONE[kind]}`} />;
+  }
+  if (kind === "elicitation") {
+    return <MessageSquare className={`mt-0.5 h-4 w-4 shrink-0 ${KIND_TONE[kind]}`} />;
   }
   if (kind === "error") {
     return <AlertTriangle className={`mt-0.5 h-4 w-4 shrink-0 ${KIND_TONE[kind]}`} />;
@@ -75,6 +84,9 @@ export function AttentionCenter({
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(
+    () => new Set(),
+  );
   const containerRef = useRef<HTMLDivElement | null>(null);
   const bellRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -88,7 +100,7 @@ export function AttentionCenter({
       : t("通知");
   const hasRead = items.some((item) => item.read);
   const canMarkAllRead = items.some(
-    (item) => !item.read && item.kind !== "permission",
+    (item) => !item.read && !isTransientAttentionKind(item.kind),
   );
   const ordered = useMemo(
     () => [...items].sort((left, right) => right.createdAt - left.createdAt),
@@ -278,6 +290,14 @@ export function AttentionCenter({
                 const unreadInGroup = groupItems.filter(
                   (item) => !item.read,
                 ).length;
+                const collapsed = collapsedGroups.has(sessionId);
+                const toggleGroup = () =>
+                  setCollapsedGroups((previous) => {
+                    const next = new Set(previous);
+                    if (next.has(sessionId)) next.delete(sessionId);
+                    else next.add(sessionId);
+                    return next;
+                  });
                 return (
                   <section key={sessionId}>
                     <div
@@ -290,16 +310,31 @@ export function AttentionCenter({
                             })
                           : groupTitle
                       }
-                      className="sticky top-0 z-10 flex items-center justify-between bg-card px-3 py-1 text-[11px] font-medium text-muted-foreground"
+                      className="sticky top-0 z-10 bg-card"
                     >
-                      <span>{groupTitle}</span>
-                      {unreadInGroup > 0 ? (
-                        <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-foreground">
-                          {unreadInGroup}
+                      <button
+                        type="button"
+                        aria-expanded={!collapsed}
+                        onClick={toggleGroup}
+                        className="flex w-full items-center justify-between px-3 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                      >
+                        <span className="flex min-w-0 items-center gap-1">
+                          {collapsed ? (
+                            <ChevronRight className="h-3 w-3 shrink-0" />
+                          ) : (
+                            <ChevronDown className="h-3 w-3 shrink-0" />
+                          )}
+                          <span className="truncate">{groupTitle}</span>
                         </span>
-                      ) : null}
+                        {unreadInGroup > 0 ? (
+                          <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-foreground">
+                            {unreadInGroup}
+                          </span>
+                        ) : null}
+                      </button>
                     </div>
-                    <ul>
+                    {collapsed ? null : (
+                      <ul>
                     {groupItems.map((item) => (
                       <li
                         key={item.id}
@@ -332,7 +367,7 @@ export function AttentionCenter({
                             </span>
                           </span>
                         </button>
-                        {item.kind !== "permission" ? (
+                        {!isTransientAttentionKind(item.kind) ? (
                           <button
                             type="button"
                             aria-label={t("忽略通知")}
@@ -349,6 +384,7 @@ export function AttentionCenter({
                       </li>
                     ))}
                   </ul>
+                    )}
                   </section>
                 );
               })}

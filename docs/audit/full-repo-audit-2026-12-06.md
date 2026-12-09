@@ -395,7 +395,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **上下文用量**：切换模型或供应商时清空 `usage` 与 `contextReport`，避免用旧模型的窗口大小计算百分比；`loadContextReport` 在结果返回后校验会话未变，迟到的报告不会写进新会话。
 - **快照大文件**：`scan_large_files` 去掉一次性标记，每个回合重新扫描并去重追加，之后新建的 >1 MB 文件不会再进入快照。
 - **一次性迁移**：哈希口径加入 frontmatter 属性后，已有 `skills-lock.json` 会显示一次「已修改」，重新点「更新技能锁」即可对齐。
-- **仍存在**：LSP 缓存只按当前文件 mtime 与 5 分钟 TTL 失效，跨文件改动最长 5 分钟后才反映；后端列出的 `supporting_files` 恒为空，技能附属文件内容仍未纳入锁校验。
+- **仍存在**：LSP 缓存默认按当前文件 mtime 与 5 分钟 TTL 失效，跨文件改动依赖手动「刷新大纲」强制重查；后端列出的 `supporting_files` 恒为空，技能附属文件内容仍未纳入锁校验。
 - **验证**：Rust fmt/clippy 通过，287 项测试通过（3 ignored）；UI `tsc -b` 与构建通过，152 文件 / 1035 项测试通过。
 
 ## 33. 应用预览空白修复（2026-12-09）
@@ -404,3 +404,36 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **原因**：预览用 `srcDoc` iframe，`srcdoc` 文档继承主窗口 CSP 的 `script-src 'self'`，应用 HTML 里的内联脚本被拦截，画布无法渲染。
 - **修复**：新增 `prepare_app_html` / `release_app_html` 命令，把导出 HTML 写入临时目录并用本地预览服务器（独立令牌 origin，CSP 放行内联脚本）提供，iframe 改用 `src`；浏览器模式仍回退 `srcDoc`。预览关闭时释放令牌。
 - **验证**：UI `tsc -b`、构建通过，AppSettings 测试改为断言 `prepare_app_html` 调用、iframe `src` 与关闭释放；Rust 319 项、UI 165 文件 / 1124 项通过。
+
+- **收尾**：预览关闭或设置页卸载时释放令牌，并删除 `%TEMP%\zoder-app-preview` 下的导出 HTML，避免应用内容长期留在临时目录；新增清理测试。
+
+## 34. LSP 诊断强制刷新（2026-12-09）
+
+- **问题**：`lsp_diagnostics` 命中 5 分钟缓存时，手动「刷新大纲」也拿不到新结果，跨文件改动无处强制重查。
+- **修复**：命令新增 `force` 参数，`FileOutline` 的手动刷新以 `force=true` 调用，跳过缓存并重新拉起语言服务器；自动刷新仍走缓存。
+- **验证**：LSP 12 项、UI 166 文件 / 1135 项测试与构建通过；全量 Rust 测试当前被并行会话未提交的 `terminal.rs` PTY 测试阻塞，与本改动无关。
+
+## 35. 技能集合拉取的 SSRF 加固（2026-12-09）
+
+- **逐跳重定向校验**：`skill_collection.rs` 关闭自动重定向，改为最多 3 次手动跟随；每次 `Location` 都重新校验 scheme、凭据与主机，避免公网 URL 302 到本机或内网。
+- **DNS 解析校验**：每次请求前解析目标主机，拒绝解析到回环、私网、链路本地、IPv4-mapped、文档地址与 CGNAT（100.64/10）；IPv6 补充 fc00::/7、fe80::/10。仅校验字面 IP 会被「公网域名解析到 127.0.0.1」绕过。
+- **分块限长**：响应改为分块累计读取，超过 1 MB 立即失败；此前没有 Content-Length 的响应会先整段读完再判断。
+- **验证**：新增 IPv6、IPv4-mapped、CGNAT 与重定向目标校验测试，`skill_collection` 4 项通过；全量 clippy/测试仍被并行会话未提交的 `terminal.rs` 阻塞。
+
+## 36. 预览 CORS 收紧（2026-12-09）
+
+- **策略**：按选择收紧 HTML 预览服务器的跨源策略——仅对 `text/javascript` 响应放行 `Access-Control-Allow-Origin: *`，因为沙箱页里的 ES module 脚本以 CORS 模式加载，必须放行；HTML、CSS、JSON、文本等其它类型不再带 CORS 头，预览页无法用 `fetch` 读取同目录的配置或密钥文件。
+- **代价**：以文件预览方式打开「运行时 fetch 自身 JSON」的本地应用会读取失败；设置 → 应用里的应用预览使用 `allow-same-origin` 沙箱，自身资源仍可正常访问。
+- **验证**：新增 JS 放行 / CSS 与 HTML 不放行的断言，`html_preview` 7 项通过；全量 clippy 与 Rust 测试仍被并行会话未提交的 `terminal.rs` 阻塞。
+
+## 37. terminal 合入后的全量验证（2026-12-09）
+
+- 并行会话的 `terminal` 模块提交、工作区干净后，全量门禁恢复：`cargo fmt --check`、clippy `-D warnings` 干净；Rust 330 项（4 ignored）、UI `tsc -b` + 构建 + 167 文件 / 1147 项、e2e 29 项全部通过。
+- 未跑完整 `presubmit.ps1`：它需要先关闭正在运行的 Zoder，并包含补丁兼容检查；本轮以等价的分项命令覆盖。
+
+## 38. App 级 items 订阅下移（2026-12-09）
+
+- **问题**：`App` 直接订阅 `items`，流式输出每个 token 都会重渲染整个外壳（会话列表、右栏、设置入口等），即便大部分子树与转录无关。
+- **修复**：`ChatPane` 在未传 `items` 时自行订阅 store 并对数组做 `useDeferredValue`，同时派生最后一条用户消息与输入历史；`RightDock` 的变更面板与 `StatusBar` 的上下文估算同样改为按需订阅。`App` 不再订阅转录，导出时从 `useAppStore.getState()` 取快照；删除已无引用的 `transcriptView` 辅助与其测试。
+- **行为**：会话切换仍靠 `ChatPane` 的 key 重挂载，不会显示上一会话内容；@ 提及与导出逻辑不变。
+- **验证**：`tsc -b`、构建通过，全量 166 文件 / 1157 项通过（中途两项失败来自并行会话半成品，重跑后通过）。

@@ -45,4 +45,4 @@
 ## 已知缺口
 
 - AC-006 以“单元测试覆盖”概括 FR-004/FR-005，没有逐条写出未读标记渲染与「标记已读 / 全部已读 / 清理已读」三类操作的验收步骤；这些行为由 `AttentionCenter.test.tsx` 承担，PRODUCT 未拆出更细的 AC。
-- 注意力中心尚未纳入 elicitation 请求，也未实现按会话折叠分组（见 TECH「剩余工作」）；PRODUCT 未把这两项列为需求。
+- elicitation 请求与按会话折叠分组已补齐，由 `store.test.ts` 与 `AttentionCenter.test.tsx` 覆盖。

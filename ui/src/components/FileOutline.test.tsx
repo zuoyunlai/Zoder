@@ -264,4 +264,41 @@ describe("FileOutline", () => {
     await waitFor(() => expect(fileDiagnostics).toHaveBeenCalled());
     expect(screen.queryByText("问题")).not.toBeInTheDocument();
   });
+
+  it("forces a fresh diagnostics pass from the refresh button", async () => {
+    setFeatureEnabled("LspDiagnostics", true);
+    vi.mocked(fileOutline).mockResolvedValue([
+      {
+        name: "greet",
+        kind: "function",
+        file: "src/main.rs",
+        line: 3,
+        signature: "fn greet()",
+      },
+    ]);
+    vi.mocked(fileDiagnostics).mockClear();
+    vi.mocked(fileDiagnostics).mockResolvedValue({
+      available: true,
+      server: "rust-analyzer",
+      diagnostics: [],
+    });
+    render(
+      <FileOutline
+        workspace="C:\\work"
+        path="src/main.rs"
+        onSelect={() => {}}
+      />,
+    );
+
+    await waitFor(() => expect(fileDiagnostics).toHaveBeenCalled());
+    expect(
+      vi.mocked(fileDiagnostics).mock.calls.at(-1)?.[3],
+    ).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "刷新大纲" }));
+
+    await waitFor(() =>
+      expect(vi.mocked(fileDiagnostics).mock.calls.at(-1)?.[3]).toBe(true),
+    );
+  });
 });

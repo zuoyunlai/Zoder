@@ -2046,6 +2046,9 @@ describe("app store elicitations", () => {
       sessionId: "s2",
       request: { message: "Pick a name" },
     });
+    expect(
+      store.getState().attention.find((item) => item.kind === "elicitation"),
+    ).toMatchObject({ sessionId: "s2" });
 
     await store.getState().answerElicitation({ name: "ok" });
 
@@ -2054,6 +2057,9 @@ describe("app store elicitations", () => {
       content: { name: "ok" },
     });
     expect(store.getState().elicitation).toBeNull();
+    expect(
+      store.getState().attention.some((item) => item.kind === "elicitation"),
+    ).toBe(false);
   });
 
   it("holds an elicitation for another session until it is opened", async () => {
@@ -2070,13 +2076,23 @@ describe("app store elicitations", () => {
     });
 
     expect(store.getState().elicitation).toBeNull();
+    expect(
+      store.getState().attention.find((item) => item.kind === "elicitation"),
+    ).toMatchObject({ sessionId: "s1" });
 
     await store.getState().openSession("s1");
     expect(store.getState().elicitation).toMatchObject({ sessionId: "s1" });
+    expect(
+      store.getState().attention.find((item) => item.kind === "elicitation")
+        ?.read,
+    ).toBe(false);
 
     await store.getState().declineElicitation();
     await expect(pending).resolves.toEqual({ action: "decline" });
     expect(store.getState().elicitation).toBeNull();
+    expect(
+      store.getState().attention.some((item) => item.kind === "elicitation"),
+    ).toBe(false);
   });
 });
 

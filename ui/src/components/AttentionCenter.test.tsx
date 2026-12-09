@@ -203,6 +203,49 @@ describe("AttentionCenter", () => {
     ).toBeInTheDocument();
   });
 
+  it("labels elicitation items as waiting for input", () => {
+    render(
+      <AttentionCenter
+        items={[item({ id: "e1", kind: "elicitation", title: "发布信息" })]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
+
+    expect(screen.getByText("发布信息")).toBeInTheDocument();
+    expect(screen.getByText(/等待输入/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "忽略通知" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("collapses and expands a session group", () => {
+    render(
+      <AttentionCenter
+        items={[
+          item({ id: "a", sessionId: "s1", summary: "会话一", title: "A" }),
+        ]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
+    const header = screen.getByRole("button", { name: /会话一/ });
+    expect(header).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(header);
+    expect(header).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("A")).not.toBeInTheDocument();
+
+    fireEvent.click(header);
+    expect(screen.getByText("A")).toBeInTheDocument();
+  });
+
   it("filters to unread items", () => {
     render(
       <AttentionCenter

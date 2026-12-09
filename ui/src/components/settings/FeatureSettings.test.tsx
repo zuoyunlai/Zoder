@@ -5,6 +5,8 @@ import {
   isFeatureEnabled,
   setFeatureEnabled,
 } from "../../features";
+import { setExtensionDisabled } from "../../extensionPoints/disabled";
+import { extensionRegistry } from "../../extensionPoints/registry";
 import { FeatureSettings } from "./FeatureSettings";
 
 describe("FeatureSettings", () => {
@@ -15,7 +17,10 @@ describe("FeatureSettings", () => {
     }
   });
 
-  afterEach(cleanup);
+  afterEach(() => {
+    setExtensionDisabled("test.extension", false);
+    cleanup();
+  });
 
   it("lists every feature", () => {
     render(<FeatureSettings />);
@@ -37,5 +42,34 @@ describe("FeatureSettings", () => {
     expect(isFeatureEnabled("LocalControl")).toBe(false);
     expect(toggle).not.toBeChecked();
     setFeatureEnabled("LocalControl", true);
+  });
+
+  it("toggles a registered extension point", () => {
+    const dispose = extensionRegistry.register({
+      id: "test.extension",
+      point: "tool.result",
+      value: null,
+    });
+    setExtensionDisabled("test.extension", false);
+
+    render(<FeatureSettings />);
+
+    const toggle = screen.getByRole("checkbox", { name: "test.extension" });
+    expect(toggle).toBeChecked();
+    expect(screen.getByText("tool.result")).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+
+    expect(extensionRegistry.disabled()).toContain("test.extension");
+    expect(
+      screen.getByRole("checkbox", { name: "test.extension" }),
+    ).not.toBeChecked();
+
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "test.extension" }),
+    );
+
+    expect(extensionRegistry.disabled()).not.toContain("test.extension");
+    dispose();
   });
 });

@@ -1,10 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+const { invokeMock, isTauriMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn(),
+  isTauriMock: vi.fn(() => false),
+}));
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+  isTauri: isTauriMock,
+}));
 
+import { setFeatureEnabled } from "../features";
 import { RightDock, isRightMode } from "./RightDock";
 
 const props = {
@@ -25,6 +32,7 @@ const props = {
 afterEach(() => {
   cleanup();
   invokeMock.mockReset();
+  setFeatureEnabled("Terminal", false);
 });
 
 describe("RightDock companion mode", () => {
@@ -68,5 +76,32 @@ describe("RightDock companion mode", () => {
 
     expect(frame.className).toContain("flex-1");
     expect(frame.className).not.toContain("h-[360px]");
+  });
+
+  it("keeps the terminal disabled until the feature is enabled", () => {
+    render(<RightDock {...props} mode="home" onModeChange={() => {}} />);
+
+    expect(screen.getByRole("button", { name: /终端/ })).toBeDisabled();
+    expect(isRightMode("terminal")).toBe(true);
+  });
+
+  it("switches to the terminal mode when enabled", () => {
+    setFeatureEnabled("Terminal", true);
+    const onModeChange = vi.fn();
+
+    render(<RightDock {...props} mode="home" onModeChange={onModeChange} />);
+    fireEvent.click(screen.getByRole("button", { name: /终端/ }));
+
+    expect(onModeChange).toHaveBeenCalledWith("terminal");
+  });
+
+  it("shows the desktop-only terminal notice in browser mode", async () => {
+    setFeatureEnabled("Terminal", true);
+
+    render(<RightDock {...props} mode="terminal" onModeChange={() => {}} />);
+
+    expect(
+      await screen.findByText("终端仅桌面端可用"),
+    ).toBeInTheDocument();
   });
 });

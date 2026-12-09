@@ -15,5 +15,5 @@
 
 ## Phase 2: 收敛
 
-- [ ] T008 [FR-002] 收敛：将 elicitation 请求接入注意力中心（`ui/src/components/AttentionCenter.tsx`），当前仅在切换会话后展示（剩余工作）。
-- [ ] T009 [FR-004] 收敛：支持注意力条目按会话折叠分组（`ui/src/components/AttentionCenter.tsx`），键盘导航已完成。
+- [x] T008 [FR-002] 收敛：将 elicitation 请求接入注意力中心（`ui/src/state/store.ts`、`ui/src/components/AttentionCenter.tsx`），非当前会话也可跳转处理。
+- [x] T009 [FR-004] 收敛：支持注意力条目按会话折叠分组（`ui/src/components/AttentionCenter.tsx`），键盘导航保持可用。

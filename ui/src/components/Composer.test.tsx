@@ -198,6 +198,51 @@ function SlashHarness({
   );
 }
 
+const localCommands = [
+  { name: "help", description: "List available commands" },
+  { name: "mode", description: "Switch the permission preset" },
+  { name: "model", description: "Choose the model for this session" },
+  { name: "new", description: "Start a new session" },
+  { name: "compact", description: "Compact the conversation history" },
+];
+
+function LocalCommandHarness({
+  onSend,
+  onNewSession = () => {},
+}: {
+  onSend: (text: string, attachments: PromptAttachment[]) => void;
+  onNewSession?: () => void;
+}) {
+  const [value, setValue] = useState("");
+  return (
+    <Composer
+      streaming={false}
+      value={value}
+      onChange={setValue}
+      onSend={onSend}
+      onCancel={() => {}}
+      onNewSession={onNewSession}
+      commands={localCommands}
+      mode={{
+        label: "自动",
+        options: [
+          { value: "auto", label: "自动" },
+          { value: "approve", label: "审批" },
+        ],
+        onSelect: () => {},
+      }}
+      model={{
+        providerLabel: "zai-coding-cn",
+        modelLabel: "GLM-5.3-Flash",
+        providers: [{ value: "zai", label: "zai-coding-cn" }],
+        models: [{ value: "glm-flash", label: "GLM-5.3-Flash" }],
+        onSelectProvider: () => {},
+        onSelectModel: () => {},
+      }}
+    />
+  );
+}
+
 describe("Composer", () => {
   afterEach(() => {
     cleanup();
@@ -323,6 +368,85 @@ describe("Composer", () => {
     fireEvent.change(composer, { target: { value: "/prompt" } });
 
     expect(screen.getByText("名称")).toBeInTheDocument();
+  });
+
+  it("runs the new-session action instead of inserting /new", () => {
+    const onSend = vi.fn();
+    const onNewSession = vi.fn();
+    render(
+      <LocalCommandHarness onSend={onSend} onNewSession={onNewSession} />,
+    );
+
+    const composer = screen.getByPlaceholderText(/发送消息/);
+    fireEvent.change(composer, { target: { value: "/new" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+
+    expect(onNewSession).toHaveBeenCalledTimes(1);
+    expect(onSend).not.toHaveBeenCalled();
+    expect(composer).toHaveValue("");
+  });
+
+  it("opens the model menu instead of inserting /model", () => {
+    const onSend = vi.fn();
+    render(<LocalCommandHarness onSend={onSend} />);
+
+    const composer = screen.getByPlaceholderText(/发送消息/);
+    fireEvent.change(composer, { target: { value: "/model" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+
+    expect(screen.getByLabelText("搜索模型…")).toBeInTheDocument();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("opens the permission menu instead of inserting /mode", () => {
+    const onSend = vi.fn();
+    render(<LocalCommandHarness onSend={onSend} />);
+
+    const composer = screen.getByPlaceholderText(/发送消息/);
+    fireEvent.change(composer, { target: { value: "/mode" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+
+    expect(screen.getByText("审批")).toBeInTheDocument();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("lists the available commands for /help without sending", () => {
+    const onSend = vi.fn();
+    render(<LocalCommandHarness onSend={onSend} />);
+
+    const composer = screen.getByPlaceholderText(/发送消息/);
+    fireEvent.change(composer, { target: { value: "/help" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+
+    expect(screen.getByText(/\/compact/)).toBeInTheDocument();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("blocks an unknown slash command and keeps the input", () => {
+    const onSend = vi.fn();
+    render(<LocalCommandHarness onSend={onSend} />);
+
+    const composer = screen.getByPlaceholderText(/发送消息/);
+    fireEvent.change(composer, { target: { value: "/nope" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("未知命令：/nope");
+    expect(composer).toHaveValue("/nope");
+  });
+
+  it("sends a known command and path-like input unchanged", () => {
+    const onSend = vi.fn();
+    render(<LocalCommandHarness onSend={onSend} />);
+
+    const composer = screen.getByPlaceholderText(/发送消息/);
+    fireEvent.change(composer, { target: { value: "/compact " } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("/compact", []);
+
+    fireEvent.change(composer, { target: { value: "/etc/hosts" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("/etc/hosts", []);
   });
 
   it("explains when slash completion is turned off", () => {
@@ -779,6 +903,82 @@ describe("Composer", () => {
     await waitFor(() =>
       expect(screen.getByText(/10,000 tokens/)).toBeInTheDocument(),
     );
+  });
+
+  it("groups symbol mentions under their file", async () => {
+    const attachMention = vi.fn(async () => null);
+    const searchMentions = vi.fn(async () => [
+      {
+        name: "greet",
+        path: "src/app.ts",
+        isDir: false,
+        kind: "symbol" as const,
+        line: 1,
+        symbolKind: "function",
+      },
+      {
+        name: "Greeter",
+        path: "src/app.ts",
+        isDir: false,
+        kind: "symbol" as const,
+        line: 12,
+        symbolKind: "class",
+      },
+    ]);
+    render(
+      <MentionHarness
+        searchMentions={searchMentions}
+        attachMention={attachMention}
+      />,
+    );
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@gre" } });
+
+    await screen.findByText("greet");
+    const groups = screen.getAllByTestId("mention-symbol-group");
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toHaveTextContent("src/app.ts");
+  });
+
+  it("expands and collapses a directory attachment preview", async () => {
+    const attachment: PromptAttachment = {
+      id: "dir-1",
+      name: "src/",
+      mimeType: "text/plain",
+      kind: "text",
+      size: 40,
+      text: "Directory: src\n[dir] components\nmain.ts",
+    };
+    render(
+      <MentionHarness
+        searchMentions={async () => [
+          { name: "src", path: "src", isDir: true },
+        ]}
+        attachMention={async () => attachment}
+      />,
+    );
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@src" } });
+    fireEvent.mouseDown((await screen.findAllByText("src"))[0]);
+
+    const toggle = await screen.findByRole("button", {
+      name: "预览目录 2 项",
+    });
+    expect(
+      screen.queryByTestId("directory-preview"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    const preview = screen.getByTestId("directory-preview");
+    expect(preview).toHaveTextContent("[dir] components");
+    expect(preview).toHaveTextContent("main.ts");
+
+    fireEvent.click(screen.getByRole("button", { name: "收起目录预览" }));
+    expect(
+      screen.queryByTestId("directory-preview"),
+    ).not.toBeInTheDocument();
   });
 
   it("cycles through sent messages with ArrowUp and ArrowDown", () => {

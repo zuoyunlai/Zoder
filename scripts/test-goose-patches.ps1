@@ -149,6 +149,12 @@ try {
     & $Cargo test -p goose --lib -- skill_layers_marks_shadowed_entries
     if ($LASTEXITCODE -ne 0) { throw "skill layer tests failed" }
 
+    & $Cargo test -p goose --lib -- plain_stdout_is_context_for_prompt_and_session_start_only
+    if ($LASTEXITCODE -ne 0) { throw "hook plain context tests failed" }
+
+    & $Cargo test -p goose --lib -- exit_zero_without_a_decision_allows_even_under_block
+    if ($LASTEXITCODE -ne 0) { throw "hook exit-zero tests failed" }
+
     if ($Full) {
         & $Cargo test -p goose --lib -- --skip gcpauth --skip command_auth --skip claude_code
         if ($LASTEXITCODE -ne 0) { throw "full goose tests failed" }

@@ -40,6 +40,7 @@ mod skill_probe;
 mod snapshot_maintenance;
 mod snapshots;
 mod symbol_index;
+mod terminal;
 mod transcript_archive;
 mod updater;
 mod workspace;
@@ -227,6 +228,7 @@ fn main() {
         .manage(symbol_index::SymbolIndexState::default())
         .manage(lsp::LspState::default())
         .manage(drafts::DraftsState::default())
+        .manage(terminal::TerminalState::default())
         .manage(media::MediaState::default())
         .manage(image_cache::ImageCacheState::default())
         .manage(html_preview::HtmlState::default())
@@ -292,6 +294,13 @@ fn main() {
             transcript_archive::archive_transcript_write,
             transcript_archive::archive_transcript_list,
             transcript_archive::archive_transcript_read,
+            terminal::terminal_start,
+            terminal::terminal_input,
+            terminal::terminal_resize,
+            terminal::terminal_stop,
+            terminal::terminal_restart,
+            terminal::terminal_snapshot,
+            terminal::terminal_status,
             hooks_info::list_hooks,
             skill_collection::fetch_skill_collection,
             skill_collection::fetch_remote_text,

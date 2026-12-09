@@ -36,6 +36,7 @@ import { loadQueued, saveQueued } from "../queued";
 import { publishLocalEvent } from "../localEvents";
 import {
   addAttentionItem,
+  isTransientAttentionKind,
   loadAttentionItems,
   markAllAttentionRead as markAllAttentionItemsRead,
   markAttentionRead as markAttentionItemRead,
@@ -360,6 +361,7 @@ function createState(
     resolve: (response: RequestPermissionResponse) => void;
   }> = [];
   const pendingElicitations: Array<{
+    attentionId: string;
     sessionId: string;
     request: CreateElicitationRequest;
     resolve: (response: CreateElicitationResponse) => void;
@@ -700,6 +702,13 @@ function createState(
         ? ({ action: "accept", content } as CreateElicitationResponse)
         : ({ action } as CreateElicitationResponse),
     );
+    if (pending.attentionId) {
+      attentionItems = removeAttentionItem(
+        attentionItems,
+        pending.attentionId,
+      );
+      publishAttention();
+    }
     syncElicitation();
   }
 
@@ -718,7 +727,7 @@ function createState(
     attentionItems = attentionItems.map((item) => {
       if (
         item.sessionId === sessionId &&
-        item.kind !== "permission" &&
+        !isTransientAttentionKind(item.kind) &&
         !item.read
       ) {
         changed = true;
@@ -1052,7 +1061,14 @@ function createState(
           resolveAllPermissions({ outcome: { outcome: "cancelled" } });
           for (const pending of pendingElicitations.splice(0)) {
             pending.resolve({ action: "cancel" });
+            if (pending.attentionId) {
+              attentionItems = removeAttentionItem(
+                attentionItems,
+                pending.attentionId,
+              );
+            }
           }
+          publishAttention();
           syncElicitation();
           if (wasStreaming) {
             publishLocalEvent("error", null, {
@@ -1111,7 +1127,29 @@ function createState(
         conn.onElicitationRequest?.((request) => {
           return new Promise<CreateElicitationResponse>((resolve) => {
             const sessionId = (request as { sessionId?: string }).sessionId ?? "";
-            pendingElicitations.push({ sessionId, request, resolve });
+            const attentionId = sessionId ? uniqueId("attention") : "";
+            pendingElicitations.push({
+              attentionId,
+              sessionId,
+              request,
+              resolve,
+            });
+            if (sessionId) {
+              const title = (
+                request as {
+                  requestedSchema?: { title?: string | null } | null;
+                }
+              ).requestedSchema?.title?.trim();
+              addAttention({
+                id: attentionId,
+                sessionId,
+                kind: "elicitation",
+                title: title ?? "",
+                summary: sessionLabel(sessionId),
+                createdAt: Date.now(),
+                read: false,
+              });
+            }
             syncElicitation();
           });
         });
@@ -2499,7 +2537,7 @@ function createState(
 
     dismissAttention(id) {
       const item = attentionItems.find((entry) => entry.id === id);
-      if (!item || item.kind === "permission") return;
+      if (!item || isTransientAttentionKind(item.kind)) return;
       attentionItems = removeAttentionItem(attentionItems, id);
       publishAttention();
     },
@@ -2522,7 +2560,7 @@ function createState(
         await get().setWorkspace(cwd);
       }
       await get().openSession(item.sessionId);
-      if (item.kind !== "permission") {
+      if (!isTransientAttentionKind(item.kind)) {
         attentionItems = markAttentionItemRead(attentionItems, id);
         publishAttention();
       }

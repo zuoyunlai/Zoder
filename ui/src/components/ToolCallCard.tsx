@@ -45,6 +45,7 @@ export interface ToolCallCardProps {
   outcome?: ToolOutcome;
   toolName?: string;
   extensionName?: string;
+  meta?: Record<string, unknown>;
   subagent?: SubagentProgress;
   onSwitchToApprove?: () => void;
   onAlwaysAllow?: () => void;
@@ -64,6 +65,7 @@ function ToolCallCardComponent({
   outcome,
   toolName,
   extensionName,
+  meta,
   subagent,
   onSwitchToApprove,
   onAlwaysAllow,
@@ -95,6 +97,7 @@ function ToolCallCardComponent({
     outcome,
     toolName,
     extensionName,
+    meta,
     subagent,
     onSwitchToApprove,
     onAlwaysAllow,

@@ -9,6 +9,7 @@ export interface ExtensionRegistry {
   register<T>(extension: Extension<T>): () => void;
   unregister(id: string): void;
   request<T>(point: string): Extension<T>[];
+  list(): Extension<unknown>[];
   setDisabled(ids: readonly string[]): void;
   disabled(): readonly string[];
 }
@@ -35,6 +36,13 @@ export function createExtensionRegistry(
         .filter((item) => item.point === point && !disabledIds.has(item.id))
         .sort((left, right) => (right.priority ?? 0) - (left.priority ?? 0))
         .map((item) => item as Extension<T>);
+    },
+    list() {
+      return [...items].sort((left, right) =>
+        left.point === right.point
+          ? left.id.localeCompare(right.id)
+          : left.point.localeCompare(right.point),
+      );
     },
     setDisabled(ids) {
       disabledIds = new Set(ids);

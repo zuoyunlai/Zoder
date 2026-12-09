@@ -7,6 +7,7 @@ import {
   getModelStatusLineEnabled,
   getSessionBudgetUsd,
   getShowThinking,
+  getToolCallTitlesEnabled,
   getTurnBudgetUsd,
   getUpdateChannel,
   setChatWidth,
@@ -16,6 +17,7 @@ import {
   setModelStatusLineEnabled,
   setSessionBudgetUsd,
   setShowThinking,
+  setToolCallTitlesEnabled,
   setTurnBudgetUsd,
   setUpdateChannel,
 } from "./preferences";
@@ -30,6 +32,7 @@ describe("preferences", () => {
     setSessionBudgetUsd(null);
     setTurnBudgetUsd(null);
     setModelStatusLineEnabled(false);
+    setToolCallTitlesEnabled(true);
     window.localStorage.clear();
   });
 
@@ -58,6 +61,19 @@ describe("preferences", () => {
       window.localStorage.getItem("zoder.settings") ?? "{}",
     );
     expect(stored.values.modelStatusLine).toBe(true);
+  });
+
+  it("defaults tool call titles on and persists disabling them", () => {
+    expect(getToolCallTitlesEnabled()).toBe(true);
+
+    setToolCallTitlesEnabled(false);
+
+    expect(getToolCallTitlesEnabled()).toBe(false);
+    expect(window.localStorage.getItem("zoder.toolCallTitles")).toBe("false");
+    const stored = JSON.parse(
+      window.localStorage.getItem("zoder.settings") ?? "{}",
+    );
+    expect(stored.values.toolCallTitles).toBe(false);
   });
 
   it("mirrors preferences into the versioned settings schema", () => {    setChatWidth(720);

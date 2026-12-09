@@ -81,6 +81,54 @@ describe("ElicitationDialog", () => {
     });
   });
 
+  it("renders multiline and date fields with hints", () => {
+    const extended = {
+      mode: "form",
+      sessionId: "s1",
+      message: "补充信息",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          notes: {
+            type: "string",
+            title: "备注",
+            format: "multiline",
+            maxLength: 20,
+          },
+          day: { type: "string", title: "日期", format: "date" },
+        },
+        required: ["notes", "day"],
+      },
+    } as never;
+
+    render(
+      <ElicitationDialog
+        request={extended}
+        onSubmit={onSubmit}
+        onDecline={onDecline}
+        onCancel={onCancel}
+      />,
+    );
+
+    const notes = screen.getByLabelText("备注") as HTMLTextAreaElement;
+    expect(notes.tagName).toBe("TEXTAREA");
+    expect(notes).toHaveAttribute("maxLength", "20");
+    expect(screen.getByText("不超过 20 个字符")).toBeInTheDocument();
+
+    const day = screen.getByLabelText("日期") as HTMLInputElement;
+    expect(day.getAttribute("type")).toBe("date");
+    expect(screen.getByText("格式：YYYY-MM-DD")).toBeInTheDocument();
+
+    fireEvent.change(notes, { target: { value: "第一行\n第二行" } });
+    fireEvent.change(day, { target: { value: "2026-12-09" } });
+    fireEvent.click(screen.getByRole("button", { name: "提交" }));
+
+    expect(onSubmit).toHaveBeenCalledWith({
+      notes: "第一行\n第二行",
+      day: "2026-12-09",
+    });
+  });
+
   it("declines and cancels", () => {
     render(
       <ElicitationDialog

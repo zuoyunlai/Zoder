@@ -649,6 +649,7 @@ fn diagnose(
     workspace: &str,
     path: &str,
     timeout_ms: Option<u64>,
+    force: bool,
 ) -> Result<DiagnosticsResult, String> {
     let root = PathBuf::from(workspace);
     let file = crate::workspace::resolve_within(&root, path).map_err(|error| error.to_string())?;
@@ -676,8 +677,10 @@ fn diagnose(
         return Ok(unavailable());
     };
     let modified = metadata.modified().ok();
-    if let Some(cached) = cached_result(state, &file, metadata.len(), modified) {
-        return Ok(cached);
+    if !force {
+        if let Some(cached) = cached_result(state, &file, metadata.len(), modified) {
+            return Ok(cached);
+        }
     }
     let bytes = std::fs::read(&file).map_err(|error| error.to_string())?;
     let source = String::from_utf8_lossy(&bytes).into_owned();
@@ -709,11 +712,18 @@ pub async fn lsp_diagnostics(
     workspace: String,
     path: String,
     timeout_ms: Option<u64>,
+    force: Option<bool>,
 ) -> Result<DiagnosticsResult, String> {
     use tauri::Manager;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<LspState>();
-        diagnose(&state, &workspace, &path, timeout_ms)
+        diagnose(
+            &state,
+            &workspace,
+            &path,
+            timeout_ms,
+            force.unwrap_or(false),
+        )
     })
     .await
     .map_err(|error| error.to_string())?

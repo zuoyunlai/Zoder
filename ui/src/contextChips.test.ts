@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_DIRECTORY_ENTRIES,
   MAX_SELECTION_CHARS,
+  directoryAttachmentSummary,
   directoryListing,
   selectionContext,
   truncateMentionText,
@@ -28,6 +29,33 @@ describe("directoryListing", () => {
     expect(listing).toContain(`file-${MAX_DIRECTORY_ENTRIES - 1}.ts`);
     expect(listing).not.toContain(`file-${MAX_DIRECTORY_ENTRIES}.ts`);
     expect(listing).toContain("... 2 more entries");
+  });
+});
+
+describe("directoryAttachmentSummary", () => {
+  it("counts listed entries and previews them", () => {
+    expect(
+      directoryAttachmentSummary("Directory: src\n[dir] components\nmain.ts"),
+    ).toEqual({
+      count: 2,
+      preview: ["[dir] components", "main.ts"],
+      hidden: 0,
+    });
+  });
+
+  it("adds the hidden remainder from a truncated listing", () => {
+    const lines = Array.from({ length: 10 }, (_, index) => `file-${index}.ts`);
+    const summary = directoryAttachmentSummary(
+      ["Directory: src", ...lines, "... 190 more entries"].join("\n"),
+    );
+
+    expect(summary?.count).toBe(200);
+    expect(summary?.preview).toHaveLength(8);
+    expect(summary?.hidden).toBe(192);
+  });
+
+  it("returns null for text that is not a directory listing", () => {
+    expect(directoryAttachmentSummary("hello")).toBeNull();
   });
 });
 

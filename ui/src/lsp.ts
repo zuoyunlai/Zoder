@@ -23,6 +23,7 @@ export async function fileDiagnostics(
   workspace: string,
   relative: string,
   timeoutMs?: number,
+  force?: boolean,
 ): Promise<LspDiagnostics> {
   if (!isTauri() || !workspace || !relative) return EMPTY;
   try {
@@ -30,6 +31,7 @@ export async function fileDiagnostics(
       workspace,
       path: relative,
       timeoutMs,
+      force: force === true,
     });
   } catch (error) {
     logWarn("lsp", error);

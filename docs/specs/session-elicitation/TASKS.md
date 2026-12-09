@@ -15,5 +15,5 @@
 
 ## Phase 2: 收敛
 
-- [ ] T008 [FR-001] 收敛：补充多行文本与日期字段的渲染与校验提示（`ui/src/components/ElicitationDialog.tsx`）（剩余工作）。
-- [ ] T009 [FR-003] 收敛：将非当前会话的请求接入注意力中心（`ui/src/state/store.ts`），当前只在切换后展示（剩余工作）。
+- [x] T008 [FR-001] 收敛：补充多行文本与日期字段的渲染与校验提示（`ui/src/components/ElicitationDialog.tsx`）。
+- [x] T009 [FR-003] 收敛：将非当前会话的请求接入注意力中心（`ui/src/state/store.ts`），跳转后按到达顺序展示。

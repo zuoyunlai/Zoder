@@ -1,4 +1,5 @@
 import {
+  Fragment,
   forwardRef,
   useEffect,
   useImperativeHandle,
@@ -37,9 +38,11 @@ import {
   type PromptAttachment,
 } from "../attachments";
 import {
+  hasRemoteSlashCommands,
   localizedCommandDescription,
   type SlashCommand,
 } from "../slashCommands";
+import { directoryAttachmentSummary } from "../contextChips";
 
 export interface ComposerOption {
   value: string;
@@ -99,6 +102,7 @@ export interface ComposerProps {
   contentWidth?: number | null;
   commands?: SlashCommand[];
   commandsDisabled?: boolean;
+  onNewSession?: () => void;
   lastMessage?: string | null;
   history?: string[];
   mode?: ComposerMode;
@@ -130,6 +134,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   contentWidth,
   commands = [],
   commandsDisabled = false,
+  onNewSession,
   lastMessage,
   history = [],
   mode,
@@ -190,6 +195,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     },
   }), []);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [expandedDirectories, setExpandedDirectories] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [plusOpen, setPlusOpen] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
@@ -206,6 +214,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     items: MentionEntry[];
     loading: boolean;
     selected: number;
+  } | null>(null);
+
+  const [slashNotice, setSlashNotice] = useState<{
+    kind: "info" | "error";
+    text: string;
+    params?: Record<string, string | number>;
   } | null>(null);
 
   const slash = value.startsWith("/") && !/\s/.test(value);
@@ -237,8 +251,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }, [menusOpen]);
 
   useEffect(() => {
-    setModelView("root");
-    setModelSearch("");
+    if (!modelOpen) {
+      setModelView("root");
+      setModelSearch("");
+    }
   }, [modelOpen]);
 
   useEffect(() => {
@@ -268,6 +284,35 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   function apply(command: SlashCommand) {
     setMention(null);
+    setSlashNotice(null);
+    const name = command.name.toLowerCase();
+    if (name === "help") {
+      onChange("");
+      setSlashNotice({
+        kind: "info",
+        text: "可用命令：{commands}",
+        params: { commands: commands.map((item) => `/${item.name}`).join(" ") },
+      });
+      inputRef.current?.focus();
+      return;
+    }
+    if (name === "new") {
+      onChange("");
+      onNewSession?.();
+      return;
+    }
+    if (name === "model") {
+      onChange("");
+      setModelView("models");
+      setModelSearch("");
+      setModelOpen(true);
+      return;
+    }
+    if (name === "mode") {
+      onChange("");
+      setModeOpen(true);
+      return;
+    }
     onChange(`/${command.name} `);
     inputRef.current?.focus();
   }
@@ -517,11 +562,34 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     void addFiles(files);
   }
 
+  function unknownSlashCommand(text: string): string | null {
+    const match = /^\/([^\s]+)/.exec(text);
+    if (!match) return null;
+    const name = match[1].toLowerCase();
+    if (!/^[a-z][a-z0-9_.-]*$/.test(name)) return null;
+    if (!hasRemoteSlashCommands(commands)) return null;
+    if (name === "summarize") return null;
+    return commands.some((command) => command.name.toLowerCase() === name)
+      ? null
+      : name;
+  }
+
   function submit() {
     const text = value.trim();
     setHistoryIndex(null);
     if (!text && attachments.length === 0) return;
+    const unknown = unknownSlashCommand(text);
+    if (unknown) {
+      setMention(null);
+      setSlashNotice({
+        kind: "error",
+        text: "未知命令：/{name}",
+        params: { name: unknown },
+      });
+      return;
+    }
     setMention(null);
+    setSlashNotice(null);
     attachmentEpoch.current += 1;
     onSend(text, attachments);
     onChange("");
@@ -642,9 +710,25 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                       : t("未找到文件")}
                   </p>
                 ) : (
-                  mention.items.map((item, index) => (
+                  mention.items.map((item, index) => {
+                    const previous =
+                      index > 0 ? mention.items[index - 1] : null;
+                    const showSymbolGroup =
+                      item.kind === "symbol" &&
+                      (!previous ||
+                        previous.kind !== "symbol" ||
+                        previous.path !== item.path);
+                    return (
+                    <Fragment key={`${item.path}-${item.isDir}-${item.line ?? ""}-${item.name}`}>
+                    {showSymbolGroup ? (
+                      <div
+                        data-testid="mention-symbol-group"
+                        className="px-3 pb-0.5 pt-1.5 text-[10px] font-medium text-muted-foreground"
+                      >
+                        {item.path}
+                      </div>
+                    ) : null}
                     <button
-                      key={`${item.path}-${item.isDir}-${item.line ?? ""}-${item.name}`}
                       type="button"
                       title={item.kind === "symbol" ? item.signature : undefined}
                       onMouseDown={(event) => {
@@ -684,7 +768,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         </span>
                       </span>
                     </button>
-                  ))
+                    </Fragment>
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -703,6 +789,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             <div className="flex flex-wrap items-center gap-1.5 px-3 pt-3">
               {attachments.map((attachment) => {
                 const tokens = estimateAttachmentTokens(attachment);
+                const directory =
+                  attachment.kind === "text"
+                    ? directoryAttachmentSummary(attachment.text ?? "")
+                    : null;
+                const expanded = expandedDirectories.has(attachment.id);
                 return (
                 <span
                   key={attachment.id}
@@ -732,6 +823,36 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                       {attachment.name}
                     </span>
                   )}
+                  {directory ? (
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      aria-label={
+                        expanded
+                          ? t("收起目录预览")
+                          : t("预览目录 {count} 项", {
+                              count: directory.count,
+                            })
+                      }
+                      onClick={() =>
+                        setExpandedDirectories((previous) => {
+                          const next = new Set(previous);
+                          if (next.has(attachment.id)) {
+                            next.delete(attachment.id);
+                          } else {
+                            next.add(attachment.id);
+                          }
+                          return next;
+                        })
+                      }
+                      className="flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-muted-foreground hover:text-foreground"
+                    >
+                      <ChevronDown
+                        className={`h-3 w-3 ${expanded ? "" : "-rotate-90"}`}
+                      />
+                      {t("{count} 项", { count: directory.count })}
+                    </button>
+                  ) : null}
                   {tokens > 0 ? (
                     <span
                       className={
@@ -766,11 +887,63 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             </div>
           ) : null}
 
+          {expandedDirectories.size > 0 ? (
+            <div className="space-y-1 px-3 pt-1">
+              {attachments.map((attachment) => {
+                if (!expandedDirectories.has(attachment.id)) return null;
+                const directory = directoryAttachmentSummary(
+                  attachment.text ?? "",
+                );
+                if (!directory) return null;
+                return (
+                  <div
+                    key={attachment.id}
+                    data-testid="directory-preview"
+                    className="rounded-md border border-border bg-muted/30 px-2 py-1 text-[11px]"
+                  >
+                    <div className="text-muted-foreground">
+                      {attachment.name} ·{" "}
+                      {t("{count} 项", { count: directory.count })}
+                    </div>
+                    <ul className="mt-1 space-y-0.5 font-mono">
+                      {directory.preview.map((entry, index) => (
+                        <li key={`${entry}-${index}`} className="truncate">
+                          {entry}
+                        </li>
+                      ))}
+                      {directory.hidden > 0 ? (
+                        <li className="text-muted-foreground">
+                          {t("还有 {count} 项", {
+                            count: directory.hidden,
+                          })}
+                        </li>
+                      ) : null}
+                    </ul>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {slashNotice ? (
+            <p
+              role={slashNotice.kind === "error" ? "alert" : "status"}
+              className={`px-3 pt-2 text-xs ${
+                slashNotice.kind === "error"
+                  ? "text-destructive"
+                  : "text-muted-foreground"
+              }`}
+            >
+              {t(slashNotice.text, slashNotice.params)}
+            </p>
+          ) : null}
+
           <textarea
             ref={inputRef}
             value={value}
             onChange={(event) => {
               setHistoryIndex(null);
+              setSlashNotice(null);
               onChange(event.target.value);
               updateMention(
                 event.target.value,

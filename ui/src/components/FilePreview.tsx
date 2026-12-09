@@ -80,6 +80,7 @@ export function FilePreview({
   const [pendingSelection, setPendingSelection] =
     useState<FileSelection | null>(null);
   const previewRef = useRef<HTMLDivElement | null>(null);
+  const markdownRef = useRef<HTMLDivElement | null>(null);
   const plainRef = useRef<HTMLPreElement | null>(null);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const targetLine = jumpLine ?? initialLine ?? undefined;
@@ -934,7 +935,11 @@ export function FilePreview({
           className="min-h-0 flex-1 resize-none p-3 font-mono text-xs"
         />
       ) : preview && isMarkdown ? (
-        <div className="app-scroll min-h-0 flex-1 overflow-auto p-4">
+        <div
+          ref={markdownRef}
+          onMouseUp={() => captureReadSelection(markdownRef.current)}
+          className="app-scroll min-h-0 flex-1 overflow-auto p-4"
+        >
           <MarkdownMessage text={content} />
         </div>
       ) : lineNumbers || targetLine !== undefined || findOpen ? (
