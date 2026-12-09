@@ -350,6 +350,28 @@ describe("TerminalPanel", () => {
     );
   });
 
+  it("keeps tabs and processes across ten remounts", async () => {
+    const view = render(<TerminalPanel workspace={WORKSPACE} />);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+    fireEvent.click(screen.getAllByRole("button", { name: "新建终端" })[0]);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
+    terminalList = [
+      { ...info, id: "term-1", running: true },
+      { ...info, id: "term-2", running: true },
+    ];
+
+    for (let cycle = 0; cycle < 10; cycle += 1) {
+      view.unmount();
+      const next = render(<TerminalPanel workspace={WORKSPACE} />);
+      await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
+      if (cycle < 9) next.unmount();
+    }
+
+    expect(
+      invokeMock.mock.calls.filter(([command]) => command === "terminal_stop"),
+    ).toHaveLength(0);
+  });
+
   it("shows a start failure with a retry", async () => {
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "terminal_list") return [];
