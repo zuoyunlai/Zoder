@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { TranscriptItem } from "./acp/transcript";
+import { redactText } from "./redaction";
 
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
 
@@ -31,59 +32,119 @@ function markdownHtml(text: string): string {
   );
 }
 
-function attachmentsHtml(item: Extract<TranscriptItem, { kind: "user" }>): string {
-  return (item.attachments ?? [])
+interface RenderedItem {
+  html: string;
+  redacted: boolean;
+  hasImages: boolean;
+}
+
+function attachmentsHtml(
+  item: Extract<TranscriptItem, { kind: "user" }>,
+  omitImages: boolean,
+): RenderedItem {
+  let redacted = false;
+  let hasImages = false;
+  const html = (item.attachments ?? [])
     .map((attachment) => {
       if (attachment.kind === "image" && attachment.dataUrl) {
+        hasImages = true;
+        if (omitImages) {
+          return `<p class="omitted">图片已省略：${escapeHtml(
+            attachment.name,
+          )}（导出体积限制）</p>`;
+        }
         return `<figure class="attachment"><img src="${escapeAttribute(
           attachment.dataUrl,
         )}" alt="${escapeAttribute(attachment.name)}"><figcaption>${escapeHtml(
           attachment.name,
         )}</figcaption></figure>`;
       }
-      const text = attachment.text ?? "";
+      const raw = attachment.text ?? "";
+      const text = redactText(raw);
+      if (text !== raw) redacted = true;
       return `<details class="attachment"><summary>${escapeHtml(
         attachment.name,
       )}</summary><pre>${escapeHtml(text)}</pre></details>`;
     })
     .join("");
+  return { html, redacted, hasImages };
 }
 
-function diffsHtml(item: Extract<TranscriptItem, { kind: "tool" }>): string {
-  return (item.diffs ?? [])
-    .map(
-      (diff) =>
-        `<details class="diff"><summary>${escapeHtml(
-          diff.path,
-        )}</summary><pre class="old">${escapeHtml(
-          diff.oldText ?? "",
-        )}</pre><pre class="new">${escapeHtml(diff.newText)}</pre></details>`,
-    )
+function diffsHtml(
+  item: Extract<TranscriptItem, { kind: "tool" }>,
+): { html: string; redacted: boolean } {
+  let redacted = false;
+  const html = (item.diffs ?? [])
+    .map((diff) => {
+      const oldText = redactText(diff.oldText ?? "");
+      const newText = redactText(diff.newText);
+      if (oldText !== (diff.oldText ?? "") || newText !== diff.newText) {
+        redacted = true;
+      }
+      return `<details class="diff"><summary>${escapeHtml(
+        diff.path,
+      )}</summary><pre class="old">${escapeHtml(
+        oldText,
+      )}</pre><pre class="new">${escapeHtml(newText)}</pre></details>`;
+    })
     .join("");
+  return { html, redacted };
 }
 
-function itemHtml(item: TranscriptItem): string {
+function itemHtml(item: TranscriptItem, omitImages = false): RenderedItem {
+  let redacted = false;
+  const redact = (text: string) => {
+    const output = redactText(text);
+    if (output !== text) redacted = true;
+    return output;
+  };
   switch (item.kind) {
-    case "user":
-      return `<section class="msg user"><div class="bubble">${escapeHtml(
-        item.text,
-      ).replace(/\n/g, "<br>")}</div>${attachmentsHtml(item)}</section>`;
+    case "user": {
+      const attachments = attachmentsHtml(item, omitImages);
+      if (attachments.redacted) redacted = true;
+      return {
+        html: `<section class="msg user"><div class="bubble">${escapeHtml(
+          redact(item.text),
+        ).replace(/\n/g, "<br>")}</div>${attachments.html}</section>`,
+        redacted,
+        hasImages: attachments.hasImages,
+      };
+    }
     case "assistant":
-      return `<section class="msg assistant"><div class="md">${markdownHtml(
-        item.text ?? "",
-      )}</div></section>`;
+      return {
+        html: `<section class="msg assistant"><div class="md">${markdownHtml(
+          redact(item.text ?? ""),
+        )}</div></section>`,
+        redacted,
+        hasImages: false,
+      };
     case "thought":
-      return `<details class="thought"><summary>思考过程</summary><div class="md">${markdownHtml(
-        item.text ?? "",
-      )}</div></details>`;
-    case "tool":
-      return `<details class="tool"><summary>${escapeHtml(
-        item.title,
-      )} · ${escapeHtml(STATUS_LABEL[item.status] ?? item.status)}</summary>${
-        item.output ? `<pre>${escapeHtml(item.output)}</pre>` : ""
-      }${diffsHtml(item)}</details>`;
+      return {
+        html: `<details class="thought"><summary>思考过程</summary><div class="md">${markdownHtml(
+          redact(item.text ?? ""),
+        )}</div></details>`,
+        redacted,
+        hasImages: false,
+      };
+    case "tool": {
+      const diffs = diffsHtml(item);
+      if (diffs.redacted) redacted = true;
+      return {
+        html: `<details class="tool"><summary>${escapeHtml(
+          redact(item.title),
+        )} · ${escapeHtml(STATUS_LABEL[item.status] ?? item.status)}</summary>${
+          item.output ? `<pre>${escapeHtml(redact(item.output))}</pre>` : ""
+        }${diffs.html}</details>`,
+        redacted,
+        hasImages: false,
+      };
+    }
     case "error":
-      return `<p class="error">${escapeHtml(item.text)}</p>`;
+      return {
+        html: `<p class="error">${escapeHtml(redact(item.text))}</p>`,
+        redacted,
+        hasImages: false,
+      };
   }
 }
 
@@ -109,6 +170,8 @@ summary{cursor:pointer;font-weight:600;color:#374151}
 .diff .old{background:#3f1d1d}
 .diff .new{background:#14301f}
 .error{color:#b91c1c;background:#fee2e2;padding:8px 12px;border-radius:8px}
+.redacted,.omitted-note{color:#92400e;background:#fef3c7;padding:8px 12px;border-radius:8px;margin:0 0 12px}
+.omitted{color:#6b7280;font-size:12px;margin:8px 0 0}
 figure.attachment{margin:8px 0 0;text-align:right}
 figure.attachment img{max-width:100%;max-height:320px;border-radius:8px;border:1px solid #e5e7eb}
 figcaption{color:#6b7280;font-size:12px}
@@ -143,21 +206,39 @@ export function sessionToHtml(
   const sections: string[] = [];
   let size = header.length;
   let truncated = false;
+  let omittedImages = false;
+  let redacted = false;
   for (const item of input.items) {
-    const section = itemHtml(item);
-    if (size + section.length > maxBytes) {
+    let section = itemHtml(item);
+    if (size + section.html.length > maxBytes && section.hasImages) {
+      const slim = itemHtml(item, true);
+      if (size + slim.html.length <= maxBytes) {
+        omittedImages = true;
+        section = slim;
+      }
+    }
+    if (size + section.html.length > maxBytes) {
       truncated = true;
       break;
     }
-    sections.push(section);
-    size += section.length;
+    if (section.redacted) redacted = true;
+    sections.push(section.html);
+    size += section.html.length;
   }
 
-  const notice = truncated
-    ? '<p class="truncated">会话较大，导出已截断；完整内容请使用 Markdown 或 JSON 导出。</p>'
-    : "";
+  const notices = [
+    redacted
+      ? '<p class="redacted">已按常见密钥模式脱敏。</p>'
+      : "",
+    omittedImages
+      ? '<p class="omitted-note">部分图片因导出体积限制已省略。</p>'
+      : "",
+    truncated
+      ? '<p class="truncated">会话较大，导出已截断；完整内容请使用 Markdown 或 JSON 导出。</p>'
+      : "",
+  ].join("");
   return {
-    html: `${header}${sections.join("")}${notice}</main></body></html>`,
+    html: `${header}${notices}${sections.join("")}</main></body></html>`,
     truncated,
   };
 }
