@@ -437,3 +437,9 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **修复**：`ChatPane` 在未传 `items` 时自行订阅 store 并对数组做 `useDeferredValue`，同时派生最后一条用户消息与输入历史；`RightDock` 的变更面板与 `StatusBar` 的上下文估算同样改为按需订阅。`App` 不再订阅转录，导出时从 `useAppStore.getState()` 取快照；删除已无引用的 `transcriptView` 辅助与其测试。
 - **行为**：会话切换仍靠 `ChatPane` 的 key 重挂载，不会显示上一会话内容；@ 提及与导出逻辑不变。
 - **验证**：`tsc -b`、构建通过，全量 166 文件 / 1157 项通过（中途两项失败来自并行会话半成品，重跑后通过）。
+
+## 39. 终端输入边界（2026-12-09）
+
+- **锁内写管道**：`terminal_input` 原来在持有终端状态锁时调用 `WriteFile`；子进程停止读取时管道写满，`stop`/`resize` 会一起卡在同一把锁上。现在用 `DuplicateHandle` 复制输入句柄、释放锁后再写，关闭终端的并发操作不再被阻塞。
+- **输入上限**：单次输入限制 64 KB；前端 xterm 的 `onData` 按 8K 字符分片顺序调用，大段粘贴既不会触发上限，也不会长期占住管道。
+- **验证**：terminal 9 项、TerminalPanel 6 项（含分片测试）通过；Rust 330 项、UI 166 文件 / 1158 项与构建通过。

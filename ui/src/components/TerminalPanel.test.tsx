@@ -133,6 +133,29 @@ describe("TerminalPanel", () => {
     });
   });
 
+  it("splits large pastes into bounded input calls", async () => {
+    render(<TerminalPanel workspace={WORKSPACE} />);
+    await waitFor(() => expect(terminalState.instances).toHaveLength(1));
+    const terminal = terminalState.instances[0];
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("terminal_start", {
+        workspace: WORKSPACE,
+      }),
+    );
+
+    const payload = "x".repeat(20_000);
+    terminal.emitData(payload);
+
+    await waitFor(() => {
+      const chunks = invokeMock.mock.calls
+        .filter(([command]) => command === "terminal_input")
+        .map(([, args]) => (args as { data: string }).data);
+      expect(chunks.length).toBeGreaterThan(1);
+      expect(chunks.every((chunk) => chunk.length <= 8 * 1024)).toBe(true);
+      expect(chunks.join("")).toBe(payload);
+    });
+  });
+
   it("writes streamed output and shows the exit code", async () => {
     render(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(listeners.has("terminal://output")).toBe(true));

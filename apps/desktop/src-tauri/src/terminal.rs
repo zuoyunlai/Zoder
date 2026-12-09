@@ -8,7 +8,9 @@ use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, DuplicateHandle, GetLastError, DUPLICATE_SAME_ACCESS, HANDLE, INVALID_HANDLE_VALUE,
+};
 use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile};
 use windows_sys::Win32::System::Console::{
     ClosePseudoConsole, CreatePseudoConsole, ResizePseudoConsole, COORD, HPCON,
@@ -20,7 +22,7 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::Pipes::{CreatePipe, PeekNamedPipe};
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
+    CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetExitCodeProcess,
     InitializeProcThreadAttributeList, TerminateProcess, UpdateProcThreadAttribute,
     WaitForSingleObject, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
     PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, STARTF_USESTDHANDLES, STARTUPINFOEXW,
@@ -36,6 +38,7 @@ const MAX_COLS: u16 = 500;
 const MAX_ROWS: u16 = 300;
 const MIN_COLS: u16 = 2;
 const MIN_ROWS: u16 = 1;
+const MAX_INPUT_BYTES: usize = 64 * 1024;
 const INTERNAL_ENV_NAMES: [&str; 1] = ["GOOSE_SERVER__SECRET_KEY"];
 
 #[derive(Clone, Debug, Serialize)]
@@ -628,33 +631,61 @@ pub fn terminal_input(
     id: String,
     data: String,
 ) -> Result<(), String> {
-    let mut guard = lock_state(&state)?;
-    let terminal = terminal_by_id(&mut guard, &id)?;
     let bytes = data.as_bytes();
     if bytes.is_empty() {
         return Ok(());
     }
-    unsafe {
+    if bytes.len() > MAX_INPUT_BYTES {
+        return Err("单次终端输入超过 64 KB".to_string());
+    }
+    // Never hold the terminal lock while writing: a child that stops reading
+    // would block the pipe and freeze stop/resize behind the same lock.
+    let handle: HANDLE = {
+        let mut guard = lock_state(&state)?;
+        let terminal = terminal_by_id(&mut guard, &id)?;
+        let mut duplicate: HANDLE = std::ptr::null_mut();
+        let duplicated = unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                terminal.input.raw(),
+                GetCurrentProcess(),
+                &mut duplicate,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        };
+        if duplicated == 0 {
+            return Err("无法复制终端输入句柄".to_string());
+        }
+        duplicate
+    };
+    let failure = unsafe {
         let mut written: u32 = 0;
         let mut offset = 0usize;
+        let mut failure = None;
         while offset < bytes.len() {
             if WriteFile(
-                terminal.input.raw(),
+                handle,
                 bytes[offset..].as_ptr(),
                 (bytes.len() - offset) as u32,
                 &mut written,
                 std::ptr::null_mut(),
             ) == 0
             {
-                return Err("无法写入终端".to_string());
+                failure = Some("无法写入终端".to_string());
+                break;
             }
             if written == 0 {
-                return Err("终端未接受输入".to_string());
+                failure = Some("终端未接受输入".to_string());
+                break;
             }
             offset += written as usize;
         }
-    }
-    Ok(())
+        CloseHandle(handle);
+        failure
+    };
+    failure.map_or(Ok(()), Err)
 }
 
 #[tauri::command(async)]
