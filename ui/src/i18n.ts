@@ -595,6 +595,7 @@ const EN: Record<string, string> = {
   "未找到分支": "No branches found",
   "已切换到分支 {branch}": "Switched to branch {branch}",
   "分支自 {parent}": "Branched from {parent}",
+  "继承 {count} 条消息": "Inherited {count} messages",
   "已创建分支": "Branch created",
   "找到 {count} 项": "{count} results",
   "搜索扩展…": "Search extensions...",

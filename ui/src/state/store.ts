@@ -32,6 +32,7 @@ import {
   type PromptAttachment,
 } from "../attachments";
 import { resolveBootstrap, type Bootstrap } from "../bootstrap";
+import { forgetBranchSeed, recordBranchSeed } from "../branchSeeds";
 import { loadQueued, saveQueued } from "../queued";
 import { publishLocalEvent } from "../localEvents";
 import {
@@ -1929,7 +1930,12 @@ function createState(
         const conn = await ensureConnection();
         if (!conn.forkSession) return;
         const cwd = cwdForSession(currentId);
+        const seedCount =
+          get().items.findIndex((entry) => entry.id === itemId) + 1;
         const forked = await conn.forkSession(currentId, cwd, item.messageId);
+        if (seedCount > 0) {
+          recordBranchSeed(forked.sessionId, seedCount);
+        }
         await loadSessions(conn);
         const source = get().sessions.find(
           (session) => session.sessionId === currentId,
@@ -1980,6 +1986,7 @@ function createState(
         attentionItems = removeAttentionForSession(attentionItems, id);
         publishAttention();
         forgetLastSession(id);
+        forgetBranchSeed(id);
         const removingCurrent = get().currentId === id;
         await loadSessions(conn);
         if (removingCurrent) {
