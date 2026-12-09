@@ -720,6 +720,11 @@ export default function App() {
         } catch (error) {
           logError("search-symbols", error);
         }
+        symbols.sort(
+          (left, right) =>
+            left.path.localeCompare(right.path) ||
+            (left.line ?? 0) - (right.line ?? 0),
+        );
       }
       let agents: MentionEntry[] = [];
       if (query.trim()) {
