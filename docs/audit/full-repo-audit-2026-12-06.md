@@ -443,3 +443,9 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **锁内写管道**：`terminal_input` 原来在持有终端状态锁时调用 `WriteFile`；子进程停止读取时管道写满，`stop`/`resize` 会一起卡在同一把锁上。现在用 `DuplicateHandle` 复制输入句柄、释放锁后再写，关闭终端的并发操作不再被阻塞。
 - **输入上限**：单次输入限制 64 KB；前端 xterm 的 `onData` 按 8K 字符分片顺序调用，大段粘贴既不会触发上限，也不会长期占住管道。
 - **验证**：terminal 9 项、TerminalPanel 6 项（含分片测试）通过；Rust 330 项、UI 166 文件 / 1158 项与构建通过。
+
+## 40. Git 面板命令移到阻塞线程（2026-12-09）
+
+- **主线程阻塞**：`workspace_git_status`、`git_log`、`git_diff`、`git_branches`、`git_worktrees`、`git_checkout` 原为同步 Tauri 命令，在仓库很大时会把整个 UI 卡住。现在改为 `spawn_blocking` 上的 async 命令，前端调用参数不变。
+- **git 子进程**：`run_git` 追加 `GIT_TERMINAL_PROMPT=0`，避免异常情况下等待终端输入而挂住。
+- **验证**：workspace 34 项、Rust 全量 330 项（4 ignored）、fmt/clippy 干净；UI 未改动。

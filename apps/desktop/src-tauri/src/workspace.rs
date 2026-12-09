@@ -1690,8 +1690,14 @@ fn parse_git_status(output: &str, branch: String) -> GitStatus {
 }
 
 #[tauri::command]
-pub fn workspace_git_status(workspace: String) -> Result<GitStatus, String> {
-    let root = Path::new(&workspace);
+pub async fn workspace_git_status(workspace: String) -> Result<GitStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || git_status(&workspace))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn git_status(workspace: &str) -> Result<GitStatus, String> {
+    let root = Path::new(workspace);
     let branch = run_git(root, &["rev-parse", "--abbrev-ref", "HEAD"])
         .map(|value| value.trim().to_string())
         .unwrap_or_default();
@@ -1701,17 +1707,27 @@ pub fn workspace_git_status(workspace: String) -> Result<GitStatus, String> {
 }
 
 #[tauri::command]
-pub fn workspace_git_diff(workspace: String, path: String, staged: bool) -> Result<String, String> {
-    if !valid_git_path(&path) {
+pub async fn workspace_git_diff(
+    workspace: String,
+    path: String,
+    staged: bool,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || git_diff(&workspace, &path, staged))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn git_diff(workspace: &str, path: &str, staged: bool) -> Result<String, String> {
+    if !valid_git_path(path) {
         return Err("无效的文件路径".to_string());
     }
-    let root = Path::new(&workspace);
+    let root = Path::new(workspace);
     let mut args = vec!["diff", "--no-ext-diff", "--unified=3"];
     if staged {
         args.push("--cached");
     }
     args.push("--");
-    args.push(&path);
+    args.push(path);
     let output = run_git(root, &args).map_err(|error| error.to_string())?;
     if output.len() > MAX_GIT_DIFF_BYTES {
         let mut end = MAX_GIT_DIFF_BYTES;
@@ -1729,11 +1745,20 @@ pub fn workspace_git_diff(workspace: String, path: String, staged: bool) -> Resu
 }
 
 #[tauri::command]
-pub fn workspace_git_log(workspace: String, limit: Option<u32>) -> Result<Vec<GitCommit>, String> {
+pub async fn workspace_git_log(
+    workspace: String,
+    limit: Option<u32>,
+) -> Result<Vec<GitCommit>, String> {
+    tauri::async_runtime::spawn_blocking(move || git_log(&workspace, limit))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn git_log(workspace: &str, limit: Option<u32>) -> Result<Vec<GitCommit>, String> {
     let count = limit.unwrap_or(30).clamp(1, 100).to_string();
     let format = "--pretty=format:%H%x1f%h%x1f%s%x1f%an%x1f%ar";
     let output = run_git(
-        Path::new(&workspace),
+        Path::new(workspace),
         &["log", "--max-count", &count, format, "--"],
     )
     .map_err(|error| error.to_string())?;
@@ -1757,6 +1782,7 @@ fn run_git(workspace: &Path, args: &[&str]) -> io::Result<String> {
         .arg("-C")
         .arg(workspace)
         .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
         .output()?;
     if !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -1776,8 +1802,14 @@ fn valid_branch_name(branch: &str) -> bool {
 }
 
 #[tauri::command]
-pub fn workspace_git_branches(workspace: String) -> Result<GitBranches, String> {
-    let root = Path::new(&workspace);
+pub async fn workspace_git_branches(workspace: String) -> Result<GitBranches, String> {
+    tauri::async_runtime::spawn_blocking(move || git_branches(&workspace))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn git_branches(workspace: &str) -> Result<GitBranches, String> {
+    let root = Path::new(workspace);
     let current =
         run_git(root, &["rev-parse", "--abbrev-ref", "HEAD"]).map_err(|error| error.to_string())?;
     let list = run_git(
@@ -1808,10 +1840,14 @@ fn parse_worktrees(output: &str) -> Vec<String> {
 }
 
 #[tauri::command]
-pub fn workspace_git_worktrees(workspace: String) -> Result<Vec<String>, String> {
-    run_git(Path::new(&workspace), &["worktree", "list", "--porcelain"])
-        .map(|output| parse_worktrees(&output))
-        .map_err(|error| error.to_string())
+pub async fn workspace_git_worktrees(workspace: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_git(Path::new(&workspace), &["worktree", "list", "--porcelain"])
+            .map(|output| parse_worktrees(&output))
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -1822,11 +1858,17 @@ pub fn pick_workspace_folder() -> Option<String> {
 }
 
 #[tauri::command]
-pub fn workspace_git_checkout(workspace: String, branch: String) -> Result<(), String> {
-    if !valid_branch_name(&branch) {
+pub async fn workspace_git_checkout(workspace: String, branch: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || git_checkout(&workspace, &branch))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn git_checkout(workspace: &str, branch: &str) -> Result<(), String> {
+    if !valid_branch_name(branch) {
         return Err("分支名称无效".to_string());
     }
-    run_git(Path::new(&workspace), &["checkout", &branch])
+    run_git(Path::new(workspace), &["checkout", branch])
         .map(|_| ())
         .map_err(|error| error.to_string())
 }
