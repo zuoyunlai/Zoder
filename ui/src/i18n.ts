@@ -352,6 +352,7 @@ const EN: Record<string, string> = {
   "始终允许此工具": "Always allow this tool",
   "上下文构成": "Context composition",
   "下一轮将自动压缩": "The next turn will compact automatically",
+  "上下文已压缩": "Context compacted",
   "该 provider 自行管理上下文，无法拆分":
     "This provider manages context itself; it cannot be broken down",
   "复制用量": "Copy usage",

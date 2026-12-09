@@ -12,7 +12,7 @@ import { MarkdownMessage } from "./MarkdownMessage";
 
 type BubbleItem = Extract<
   TranscriptItem,
-  { kind: "user" | "assistant" | "thought" | "error" }
+  { kind: "user" | "assistant" | "thought" | "error" | "notice" }
 >;
 
 function CopyButton({ text, dark }: { text: string; dark?: boolean }) {
@@ -69,6 +69,21 @@ function MessageBubbleComponent({
     () => splitStableMarkdown(deferredText),
     [deferredText],
   );
+  if (item.kind === "notice") {
+    return (
+      <div
+        role="separator"
+        aria-label={t(item.text)}
+        data-item-id={item.id}
+        className="my-1 flex items-center gap-2 text-[11px] text-muted-foreground"
+      >
+        <span className="h-px flex-1 bg-border" />
+        <span>{t(item.text)}</span>
+        <span className="h-px flex-1 bg-border" />
+      </div>
+    );
+  }
+
   if (item.kind === "error") {
     return (
       <div

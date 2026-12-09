@@ -572,6 +572,28 @@ describe("app store sessions", () => {
     expect(transcriptMocks.writeTranscriptArchive).toHaveBeenCalledTimes(1);
   });
 
+  it("marks the timeline when a compaction happens", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    const sessionId = store.getState().currentId as string;
+
+    connection.emitCustom({
+      sessionId,
+      update: {
+        sessionUpdate: "message_usage",
+        usage: { inputTokens: 4, isCompaction: true },
+      },
+    });
+    await tick();
+
+    expect(store.getState().items.at(-1)).toMatchObject({
+      kind: "notice",
+      text: "上下文已压缩",
+    });
+  });
+
   it("does not mark a checkpoint raced for read-only tools", async () => {    let resolveCheckpoint: (value: string | null) => void = () => {};
     snapshotMocks.checkpointTurn.mockImplementation(
       () =>

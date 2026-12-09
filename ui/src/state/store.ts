@@ -1011,6 +1011,16 @@ function createState(
                   transcriptArchiveContent(sessionId, items),
                 );
               }
+              set((state) => ({
+                items: [
+                  ...state.items,
+                  {
+                    kind: "notice",
+                    id: uniqueId("notice"),
+                    text: "上下文已压缩",
+                  },
+                ],
+              }));
             }
             return;
           }
