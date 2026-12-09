@@ -180,7 +180,7 @@ function SpecCard({
   children: ReactNode;
 }) {
   return (
-    <section className="rounded-lg border border-border bg-card p-3">
+    <section className="rounded-xl border border-border/70 bg-card p-3">
       <div className="mb-2 flex items-center gap-2">
         <h3 className="text-xs font-semibold">{title}</h3>
         {count !== undefined ? (
@@ -308,7 +308,7 @@ function RequirementRow({
       <button
         type="button"
         onClick={() => onOpenFile(path, item.line)}
-        className="w-full rounded px-1.5 py-1 text-left hover:bg-muted"
+        className="w-full rounded px-1.5 py-1 text-left hover:bg-accent"
       >
         <span className="flex flex-wrap items-center gap-1.5">
           <span className="rounded bg-muted px-1 py-0.5 font-mono text-[10px]">
@@ -341,7 +341,7 @@ function DefinitionRow({
       <button
         type="button"
         onClick={() => onOpenFile(path, item.line)}
-        className="w-full rounded px-1.5 py-1 text-left hover:bg-muted"
+        className="w-full rounded px-1.5 py-1 text-left hover:bg-accent"
       >
         <span className="flex flex-wrap items-center gap-1.5">
           <span className="rounded bg-muted px-1 py-0.5 font-mono text-[10px]">
@@ -400,7 +400,7 @@ function TechView({
                 <button
                   type="button"
                   onClick={() => onOpenFile(techPath, item.line)}
-                  className="flex w-full items-start gap-1.5 rounded px-1 py-0.5 text-left text-xs text-destructive hover:bg-muted"
+                  className="flex w-full items-start gap-1.5 rounded px-1 py-0.5 text-left text-xs text-destructive hover:bg-accent"
                 >
                   <Circle className="mt-0.5 h-3 w-3 shrink-0" />
                   <span>{item.text}</span>
@@ -416,7 +416,7 @@ function TechView({
       <button
         type="button"
         onClick={() => onOpenFile(techPath, 1)}
-        className="w-full rounded-md border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted"
+        className="w-full rounded-md border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-accent"
       >
         {t("在文件中查看")}
       </button>
@@ -496,7 +496,7 @@ function TaskRow({
       <button
         type="button"
         onClick={() => onOpenFile(path, task.line)}
-        className="flex w-full items-start gap-1.5 rounded px-1.5 py-1 text-left hover:bg-muted"
+        className="flex w-full items-start gap-1.5 rounded px-1.5 py-1 text-left hover:bg-accent"
       >
         {task.checked ? (
           <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />

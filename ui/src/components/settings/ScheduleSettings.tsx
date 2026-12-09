@@ -474,7 +474,7 @@ export function ScheduleSettings({
                         <button
                           type="button"
                           onClick={() => onOpenSession?.(run.sessionId)}
-                          className="flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-xs hover:bg-muted"
+                          className="flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-xs hover:bg-accent"
                         >
                           <span className="truncate">
                             {run.title ?? run.sessionId}

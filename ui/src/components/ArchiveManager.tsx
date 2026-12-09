@@ -102,7 +102,7 @@ export function ArchiveManager({
     visibleWorkspaces.length === 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6">
+    <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-6">
       <section
         role="dialog"
         aria-modal="true"
@@ -110,7 +110,7 @@ export function ArchiveManager({
         onKeyDown={(event) => {
           if (event.key === "Escape") onClose();
         }}
-        className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xl"
+        className="app-dialog flex max-h-[80vh] w-full max-w-2xl flex-col rounded-2xl p-6"
       >
         <div className="flex items-start justify-between gap-3">
           <h2 id="archive-manager-title" className="text-lg font-semibold">
@@ -198,7 +198,7 @@ export function ArchiveManager({
                                 onOpenSession(session);
                                 onClose();
                               }}
-                              className="rounded border border-border px-2 py-1 hover:bg-muted"
+                              className="rounded border border-border px-2 py-1 hover:bg-accent"
                             >
                               {t("打开")}
                             </button>
@@ -212,7 +212,7 @@ export function ArchiveManager({
                               }
                               disabled={workspaceArchived}
                               onClick={() => onUnarchiveSession(session)}
-                              className="rounded border border-border px-2 py-1 hover:bg-muted disabled:opacity-50"
+                              className="rounded border border-border px-2 py-1 hover:bg-accent disabled:opacity-50"
                             >
                               {t("恢复")}
                             </button>
@@ -221,7 +221,7 @@ export function ArchiveManager({
                               aria-label={t("删除 {title}", { title })}
                               title={t("删除")}
                               onClick={() => onDeleteSession(session)}
-                              className="rounded border border-border px-2 py-1 text-destructive hover:bg-muted"
+                              className="rounded border border-border px-2 py-1 text-destructive hover:bg-accent"
                             >
                               {t("删除")}
                             </button>
@@ -274,7 +274,7 @@ export function ArchiveManager({
                           })}
                           title={t("恢复工作区")}
                           onClick={() => onUnarchiveWorkspace(row.path)}
-                          className="flex shrink-0 items-center gap-1 rounded border border-border px-2 py-1 text-xs hover:bg-muted"
+                          className="flex shrink-0 items-center gap-1 rounded border border-border px-2 py-1 text-xs hover:bg-accent"
                         >
                           <ArchiveRestore className="h-3.5 w-3.5" />
                           {t("恢复")}

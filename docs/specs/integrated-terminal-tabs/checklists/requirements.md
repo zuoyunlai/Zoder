@@ -9,34 +9,40 @@
 
 ## 完整性
 
-- [ ] CHK001 所有功能需求都有明确的触发条件与结果？[Completeness]
-- [ ] CHK002 失败、空、加载、禁用状态都有需求描述？[Completeness]
-- [ ] CHK003 非功能需求（性能、安全、可用性）已量化？[Completeness]
+- [x] CHK001 所有功能需求都有明确的触发条件与结果？[Completeness]
+- [x] CHK002 失败、空、加载、禁用状态都有需求描述？[Completeness]
+- [x] CHK003 非功能需求（性能、安全、可用性）已量化？[Completeness]
 
 ## 清晰性
 
-- [ ] CHK004 “快速”“稳定”“友好”等形容词已替换为可测量阈值？[Clarity]
-- [ ] CHK005 每个 `FR-###` 都能被独立测试？[Clarity]
-- [ ] CHK006 术语在全篇使用同一写法？[Clarity]
+- [x] CHK004 “快速”“稳定”“友好”等形容词已替换为可测量阈值？[Clarity]
+- [x] CHK005 每个 `FR-###` 都能被独立测试？[Clarity]
+- [x] CHK006 术语在全篇使用同一写法？[Clarity]
 
 ## 一致性
 
-- [ ] CHK007 验收标准之间没有互相矛盾的期望？[Consistency]
-- [ ] CHK008 `TECH.md` 的方案没有引入 PRODUCT 未要求的行为？[Consistency]
-- [ ] CHK009 任务引用的 `FR-###` 都存在，且没有孤儿需求？[Consistency]
+- [x] CHK007 验收标准之间没有互相矛盾的期望？[Consistency]
+- [x] CHK008 `TECH.md` 的方案没有引入 PRODUCT 未要求的行为？[Consistency]
+- [x] CHK009 任务引用的 `FR-###` 都存在，且没有孤儿需求？[Consistency]
 
 ## 可测性
 
-- [ ] CHK010 每个 `AC-###` 都对应至少一个 `FR-###` / `NFR-###`？[Measurability]
-- [ ] CHK011 每个 `SC-###` 都有数字、阈值或明确的验证步骤？[Measurability]
-- [ ] CHK012 无法自动验证的指标已标注 `[非构建型]`？[Measurability]
+- [x] CHK010 每个 `AC-###` 都对应至少一个 `FR-###` / `NFR-###`？[Measurability]
+- [x] CHK011 每个 `SC-###` 都有数字、阈值或明确的验证步骤？[Measurability]
+- [x] CHK012 无法自动验证的指标已标注 `[非构建型]`？[Measurability]
 
 ## 边界与风险
 
-- [ ] CHK013 权限、密钥、路径边界已写入“不变量”？[Coverage]
-- [ ] CHK014 回滚路径和失败时的用户可见行为已定义？[Coverage]
-- [ ] CHK015 已知不做的事项已写入“非目标”？[Coverage]
+- [x] CHK013 权限、密钥、路径边界已写入“不变量”？[Coverage]
+- [x] CHK014 回滚路径和失败时的用户可见行为已定义？[Coverage]
+- [x] CHK015 已知不做的事项已写入“非目标”？[Coverage]
 
 ## 备注
 
 - 未勾选项必须在实现前解决，或在 `TECH.md` 的“复杂度跟踪”里说明接受理由。
+
+## 已知缺口
+
+- 需求未单独规定终端“启动中”的加载状态；界面以新建按钮禁用与启动失败提示兜底。
+- SC-004 的入口包增量 < 5 KB 未记录基线差值，只确认 xterm 仍在独立懒加载 chunk。
+- SC-005 依赖真实使用一周后的体验判断，属非构建型验证。

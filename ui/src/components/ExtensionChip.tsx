@@ -62,13 +62,13 @@ export function ExtensionChip({
         aria-label={t("已启用扩展")}
         title={t("已启用扩展")}
         onClick={() => setOpen((current) => !current)}
-        className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+        className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
       >
         <Puzzle className="h-3.5 w-3.5" />
         {enabledCount}
       </button>
       {open ? (
-        <div className="absolute bottom-full left-0 z-30 mb-2 w-72 overflow-hidden rounded-xl border border-border bg-card shadow-xl">
+        <div className="app-popover absolute bottom-full left-0 z-30 mb-2 w-72 overflow-hidden rounded-xl">
           <div className="border-b border-border p-2">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -130,7 +130,7 @@ export function ExtensionChip({
               setOpen(false);
               onManage();
             }}
-            className="w-full border-t border-border px-3 py-2 text-left text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="w-full border-t border-border px-3 py-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             {t("管理扩展")}
           </button>

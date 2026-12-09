@@ -443,7 +443,7 @@ export function WorkspaceTree({
           setSelection({ path: entry.path, isDir: false });
           onOpenFile(entry.path);
         }}
-        className={`flex w-full items-center gap-1.5 truncate rounded px-2 py-1 text-left hover:bg-muted hover:text-foreground ${
+        className={`flex w-full items-center gap-1.5 truncate rounded px-2 py-1 text-left hover:bg-accent hover:text-foreground ${
           selection?.path === entry.path
             ? "bg-accent text-foreground"
             : "text-muted-foreground"
@@ -469,7 +469,7 @@ export function WorkspaceTree({
             setSelection({ path: entry.path, isDir: true });
             toggle(entry.path);
           }}
-          className={`flex w-full items-center gap-1 rounded px-2 py-1 text-left hover:bg-muted ${
+          className={`flex w-full items-center gap-1 rounded px-2 py-1 text-left hover:bg-accent ${
             selection?.path === entry.path ? "bg-accent" : ""
           }`}
           style={{ paddingLeft: depth * 12 }}
@@ -609,7 +609,7 @@ export function WorkspaceTree({
       {contextMenu ? (
         <div
           ref={contextRef}
-          className="fixed z-50 w-52 overflow-hidden rounded-lg border border-border bg-card py-1 text-sm shadow-xl"
+          className="app-popover fixed z-50 w-52 overflow-hidden rounded-lg py-1 text-sm"
           style={{ left: contextMenu.x, top: contextMenu.y }}
         >
           {contextMenu.entry.isDir ? (
@@ -620,7 +620,7 @@ export function WorkspaceTree({
                   setContextMenu(null);
                   startCreate(false);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
               >
                 <FilePlus className="h-3.5 w-3.5 text-muted-foreground" />
                 {t("新建文件")}
@@ -631,7 +631,7 @@ export function WorkspaceTree({
                   setContextMenu(null);
                   startCreate(true);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
               >
                 <FolderPlus className="h-3.5 w-3.5 text-muted-foreground" />
                 {t("新建文件夹")}
@@ -645,7 +645,7 @@ export function WorkspaceTree({
               setContextMenu(null);
               startRename();
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
           >
             <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
             {t("重命名")}
@@ -656,7 +656,7 @@ export function WorkspaceTree({
               setContextMenu(null);
               setDeleteTarget(contextMenu.entry.path);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-muted"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-accent"
           >
             <Trash2 className="h-3.5 w-3.5" />
             {t("删除")}
@@ -668,7 +668,7 @@ export function WorkspaceTree({
               void copyEntryPath(contextMenu.entry);
               setContextMenu(null);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
           >
             <Copy className="h-3.5 w-3.5 text-muted-foreground" />
             {t("复制路径")}
@@ -679,7 +679,7 @@ export function WorkspaceTree({
               void revealEntry(contextMenu.entry);
               setContextMenu(null);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
           >
             <FolderOpen className="h-3.5 w-3.5 text-muted-foreground" />
             {t("在文件夹显示")}
@@ -693,7 +693,7 @@ export function WorkspaceTree({
                 }).catch((error) => setActionError(actionMessage(error)));
                 setContextMenu(null);
               }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
             >
               <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
               {t("用系统默认程序打开")}
@@ -717,11 +717,11 @@ export function WorkspaceTree({
         onSubmit={submitName}
       />
       {deleteTarget ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6">
+        <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-6">
           <section
             role="dialog"
             aria-modal="true"
-            className="w-full max-w-sm rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xl"
+            className="app-dialog w-full max-w-sm rounded-2xl p-6"
           >
             <h2 className="text-lg font-semibold">
               {t("删除“{name}”？", { name: baseName(deleteTarget) })}

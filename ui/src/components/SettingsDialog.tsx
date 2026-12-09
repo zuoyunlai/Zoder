@@ -87,11 +87,98 @@ const SECTIONS = [
     keywords: ["语言", "字号", "字体", "导出", "聊天宽度", "外观"],
   },
   {
+    id: "theme",
+    label: "主题",
+    icon: Palette,
+    keywords: ["主题", "配色", "外观", "深浅色", "颜色"],
+  },
+  {
+    id: "models",
+    label: "模型",
+    icon: Cpu,
+    keywords: ["模型", "供应商", "API", "密钥", "推理", "上下文"],
+  },
+  {
+    id: "workspace",
+    label: "工作区",
+    icon: FolderLock,
+    keywords: ["信任", "工作区", "AGENTS.md", "hooks", "插件", "MCP"],
+  },
+  {
+    id: "schedules",
+    label: "定时计划",
+    icon: CalendarClock,
+    keywords: ["定时", "计划", "CRON", "任务", "频率"],
+  },
+  {
     id: "features",
     label: "功能开关",
     icon: SlidersHorizontal,
     keywords: ["功能", "开关", "kill switch", "特性", "实验"],
   },
+  {
+    id: "chat",
+    label: "聊天",
+    icon: MessageSquare,
+    keywords: ["回复", "引用", "审批", "模式", "思考", "拼写", "默认"],
+  },
+  {
+    id: "subagents",
+    label: "子代理",
+    icon: Users,
+    keywords: ["子代理", "agent", "代理定义", ".claude/agents"],
+  },
+  {
+    id: "agent",
+    label: "Agent",
+    icon: Bot,
+    keywords: ["轮次", "上下文", "压缩", "工具", "超时", "自动", "TypeSafe"],
+  },
+  {
+    id: "autonomy",
+    label: "工具权限",
+    icon: ShieldCheck,
+    keywords: ["权限", "工具", "审批", "允许", "禁止"],
+  },
+  {
+    id: "prompts",
+    label: "提示词",
+    icon: FileText,
+    keywords: ["提示词", "模板", "Jinja"],
+  },
+  { id: "skills", label: "技能", icon: GraduationCap, keywords: ["技能", "skill"] },
+  {
+    id: "extensions",
+    label: "扩展",
+    icon: Puzzle,
+    keywords: ["扩展", "extension"],
+  },
+  { id: "recipes", label: "配方", icon: BookOpen, keywords: ["配方", "recipe"] },
+  {
+    id: "workflows",
+    label: "工作流",
+    icon: ListChecks,
+    keywords: ["工作流", "workflow", "步骤", "审批"],
+  },
+  {
+    id: "bundles",
+    label: "集合包",
+    icon: Package,
+    keywords: ["集合包", "bundle", "catalog", "导入", "导出"],
+  },
+  {
+    id: "mcp",
+    label: "MCP 服务器",
+    icon: Server,
+    keywords: ["MCP", "服务器", "工具", "连接"],
+  },
+  {
+    id: "hooks",
+    label: "Hooks",
+    icon: Webhook,
+    keywords: ["Hooks", "钩子", "脚本", "事件"],
+  },
+  { id: "apps", label: "应用", icon: LayoutGrid, keywords: ["应用", "app"] },
   {
     id: "privacy",
     label: "隐私",
@@ -115,93 +202,6 @@ const SECTIONS = [
     label: "文件快照",
     icon: History,
     keywords: ["快照", "撤销", "存储", "snapshot", "清理"],
-  },
-  {
-    id: "workspace",
-    label: "工作区",
-    icon: FolderLock,
-    keywords: ["信任", "工作区", "AGENTS.md", "hooks", "插件", "MCP"],
-  },
-  {
-    id: "chat",
-    label: "聊天",
-    icon: MessageSquare,
-    keywords: ["回复", "引用", "审批", "模式", "思考", "拼写", "默认"],
-  },
-  {
-    id: "agent",
-    label: "Agent",
-    icon: Bot,
-    keywords: ["轮次", "上下文", "压缩", "工具", "超时", "自动", "TypeSafe"],
-  },
-  {
-    id: "autonomy",
-    label: "工具权限",
-    icon: ShieldCheck,
-    keywords: ["权限", "工具", "审批", "允许", "禁止"],
-  },
-  {
-    id: "prompts",
-    label: "提示词",
-    icon: FileText,
-    keywords: ["提示词", "模板", "Jinja"],
-  },
-  {
-    id: "models",
-    label: "模型",
-    icon: Cpu,
-    keywords: ["模型", "供应商", "API", "密钥", "推理", "上下文"],
-  },
-  {
-    id: "schedules",
-    label: "定时计划",
-    icon: CalendarClock,
-    keywords: ["定时", "计划", "CRON", "任务", "频率"],
-  },
-  { id: "recipes", label: "配方", icon: BookOpen, keywords: ["配方", "recipe"] },
-  { id: "skills", label: "技能", icon: GraduationCap, keywords: ["技能", "skill"] },
-  {
-    id: "workflows",
-    label: "工作流",
-    icon: ListChecks,
-    keywords: ["工作流", "workflow", "步骤", "审批"],
-  },
-  {
-    id: "bundles",
-    label: "集合包",
-    icon: Package,
-    keywords: ["集合包", "bundle", "catalog", "导入", "导出"],
-  },
-  {
-    id: "subagents",
-    label: "子代理",
-    icon: Users,
-    keywords: ["子代理", "agent", "代理定义", ".claude/agents"],
-  },
-  {
-    id: "extensions",
-    label: "扩展",
-    icon: Puzzle,
-    keywords: ["扩展", "extension"],
-  },
-  {
-    id: "mcp",
-    label: "MCP 服务器",
-    icon: Server,
-    keywords: ["MCP", "服务器", "工具", "连接"],
-  },
-  {
-    id: "hooks",
-    label: "Hooks",
-    icon: Webhook,
-    keywords: ["Hooks", "钩子", "脚本", "事件"],
-  },
-  { id: "apps", label: "应用", icon: LayoutGrid, keywords: ["应用", "app"] },
-  {
-    id: "theme",
-    label: "主题",
-    icon: Palette,
-    keywords: ["主题", "配色", "外观", "深浅色", "颜色"],
   },
   {
     id: "pairing",
@@ -277,7 +277,7 @@ export function SettingsDialog({
     : SECTIONS;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 md:p-8">
+    <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-4 md:p-8">
       <section
         role="dialog"
         aria-modal="true"
@@ -285,9 +285,9 @@ export function SettingsDialog({
         onKeyDown={(event) => {
           if (event.key === "Escape") onClose();
         }}
-        className="flex h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-xl md:flex-row"
+        className="app-dialog flex h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl md:flex-row"
       >
-        <aside className="app-scroll flex max-h-[40vh] shrink-0 flex-col overflow-y-auto border-b border-border bg-muted/30 md:max-h-none md:w-56 md:border-b-0 md:border-r">
+        <aside className="app-scroll flex max-h-[40vh] shrink-0 flex-col overflow-y-auto border-b border-border/70 bg-sidebar/70 md:max-h-none md:w-56 md:border-b-0 md:border-r">
           <div className="px-4 py-3">
             <h2 id="settings-dialog-title" className="text-base font-semibold">
               {t("设置")}
@@ -313,10 +313,10 @@ export function SettingsDialog({
                 type="button"
                 onClick={() => chooseSection(id)}
                 aria-current={section === id ? "page" : undefined}
-                className={`flex shrink-0 items-center gap-2 rounded-md px-3 py-2 text-sm ${
+                className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors ${
                   section === id
-                    ? "bg-accent text-accent-foreground"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                    ? "bg-card text-foreground shadow-sm ring-1 ring-border/60"
+                    : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground"
                 }`}
               >
                 <Icon className="h-4 w-4" />
@@ -332,7 +332,7 @@ export function SettingsDialog({
         </aside>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="flex items-center justify-between border-b border-border px-5 py-3">
+          <header className="flex items-center justify-between border-b border-border/70 bg-background/40 px-5 py-3">
             <h3 className="text-sm font-semibold">{active ? t(active.label) : ""}</h3>
             <button
               type="button"

@@ -256,7 +256,7 @@ export function ChatSettings({
               type="button"
               onClick={() => setDefaultMode(option.value)}
               className={`flex w-full items-start gap-3 rounded-md px-3 py-2 text-left ${
-                defaultMode === option.value ? "bg-muted" : "hover:bg-muted/60"
+                defaultMode === option.value ? "bg-muted" : "hover:bg-accent/60"
               }`}
             >
               <span
@@ -312,7 +312,7 @@ export function ChatSettings({
               type="button"
               onClick={() => setReplyStyle(option.value)}
               className={`flex w-full items-start gap-3 rounded-md px-3 py-2 text-left ${
-                replyStyle === option.value ? "bg-muted" : "hover:bg-muted/60"
+                replyStyle === option.value ? "bg-muted" : "hover:bg-accent/60"
               }`}
             >
               <span

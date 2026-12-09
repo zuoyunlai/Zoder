@@ -123,7 +123,7 @@ export function AutonomySettings() {
             type="button"
             disabled={saving}
             onClick={() => applyPreset(preset)}
-            className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+            className="rounded-md border border-border px-2 py-1 text-xs hover:bg-accent disabled:opacity-50"
           >
             {t(preset.label)}
           </button>

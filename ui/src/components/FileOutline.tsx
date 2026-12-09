@@ -258,7 +258,7 @@ export function FileOutline({
                       type="button"
                       onClick={() => onSelect(symbol.line)}
                       title={symbol.signature}
-                      className="flex w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-muted"
+                      className="flex w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-accent"
                     >
                       <span className="w-8 shrink-0 text-right font-mono text-[10px] text-muted-foreground">
                         {symbol.line}
@@ -305,7 +305,7 @@ export function FileOutline({
                           ? `${t(severityLabel(diagnostic.severity))} · ${diagnostic.source}`
                           : t(severityLabel(diagnostic.severity))
                       }
-                      className="flex w-full items-start gap-2 px-3 py-0.5 text-left text-xs hover:bg-muted"
+                      className="flex w-full items-start gap-2 px-3 py-0.5 text-left text-xs hover:bg-accent"
                     >
                       <SeverityIcon severity={diagnostic.severity} />
                       <span className="w-8 shrink-0 text-right font-mono text-[10px] text-muted-foreground">

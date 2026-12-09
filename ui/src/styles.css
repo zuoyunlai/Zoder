@@ -1,48 +1,349 @@
 @import "tailwindcss";
 
+/*
+ * Zoder's surface model, from the desk up:
+ *   canvas  -> background   the workbench
+ *   panel   -> sidebar      recessed navigation rail (deeper than canvas)
+ *   content -> card         transcript, composer, document surfaces
+ *   float   -> popover      menus, tooltips, command palette
+ *   modal   -> dialog       dialogs and sheets
+ * Every plane has its own lightness and its own edge, so a floating layer
+ * never has to rely on a single shadow to read as "above".
+ */
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --radius: 0.75rem;
+
+  /*
+   * 墨白 (ink) — the default monochrome palette, matched to lunheng-cli's
+   * neutral scale: white surfaces, zinc lines, ink accents.
+   */
+  --background: #fafafa;
+  --foreground: #18181b;
+
+  --card: #ffffff;
+  --card-foreground: #18181b;
+
+  --popover: #ffffff;
+  --popover-foreground: #18181b;
+  --popover-border: #e4e4e7;
+
+  --primary: #52525b;
+  --primary-foreground: #ffffff;
+
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+
+  --accent: #f4f4f5;
+  --accent-foreground: #18181b;
+
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --ring: #a1a1aa;
+
+  --sidebar: #f4f4f5;
+  --sidebar-foreground: #18181b;
+  --sidebar-border: #e4e4e7;
+  --sidebar-accent: #e4e4e7;
+  --sidebar-accent-foreground: #18181b;
+
+  --shadow-raised:
+    0 1px 2px oklch(0.2 0.02 260 / 6%),
+    0 4px 14px -6px oklch(0.2 0.02 260 / 10%);
+  --shadow-popover:
+    0 0 0 1px oklch(0.2 0.02 260 / 5%),
+    0 2px 6px oklch(0.2 0.02 260 / 7%),
+    0 16px 40px -12px oklch(0.2 0.02 260 / 22%);
+  --shadow-dialog:
+    0 0 0 1px oklch(0.2 0.02 260 / 6%),
+    0 4px 12px oklch(0.2 0.02 260 / 8%),
+    0 32px 80px -20px oklch(0.2 0.02 260 / 30%);
+  --surface-highlight: inset 0 1px 0 oklch(1 0 0 / 70%);
+  --overlay: oklch(0.16 0.02 260 / 38%);
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --background: #0c0d10;
+  --foreground: #f5f5f6;
+
+  --card: #14151a;
+  --card-foreground: #f5f5f6;
+
+  --popover: #1c1d23;
+  --popover-foreground: #f5f5f6;
+  --popover-border: #2f3038;
+
+  --primary: #a1a1aa;
+  --primary-foreground: #18181b;
+
+  --secondary: #1c1d23;
+  --secondary-foreground: #f5f5f6;
+
+  --muted: #1c1d23;
+  --muted-foreground: #8b8b96;
+
+  --accent: #27272f;
+  --accent-foreground: #f5f5f6;
+
+  --destructive: #ef4444;
+  --destructive-foreground: #18181b;
+
+  --border: #2a2b32;
+  --input: #3f3f46;
+  --ring: #a1a1aa;
+
+  --sidebar: #09090b;
+  --sidebar-foreground: #f5f5f6;
+  --sidebar-border: #2a2b32;
+  --sidebar-accent: #1c1d23;
+  --sidebar-accent-foreground: #f5f5f6;
+
+  --shadow-raised:
+    0 1px 2px oklch(0 0 0 / 30%),
+    0 6px 18px -8px oklch(0 0 0 / 45%);
+  --shadow-popover:
+    0 0 0 1px oklch(1 0 0 / 7%),
+    0 4px 14px oklch(0 0 0 / 40%),
+    0 20px 48px -12px oklch(0 0 0 / 55%);
+  --shadow-dialog:
+    0 0 0 1px oklch(1 0 0 / 8%),
+    0 8px 24px oklch(0 0 0 / 45%),
+    0 40px 90px -24px oklch(0 0 0 / 65%);
+  --surface-highlight: inset 0 1px 0 oklch(1 0 0 / 5%);
+  --overlay: oklch(0.08 0.01 260 / 62%);
+}
+
+/*
+ * Built-in palettes. Values mirror lunheng-cli's web theme exactly:
+ *   warm -> 琥珀, forest -> 苔绿, indigo -> 靛蓝.
+ * Each palette carries its own canvas, sidebar, card and float planes so the
+ * four-layer surface model survives every accent colour.
+ */
+:root[data-palette="amber"] {
+  --background: #fdfbf7;
+  --foreground: #2b2622;
+
+  --card: #fffdf9;
+  --card-foreground: #2b2622;
+
+  --popover: #fffdf9;
+  --popover-foreground: #2b2622;
+  --popover-border: #e6dccb;
+
+  --primary: #a9683e;
+  --primary-foreground: #fffdf9;
+
+  --secondary: #f5eee3;
+  --secondary-foreground: #2b2622;
+
+  --muted: #f5eee3;
+  --muted-foreground: #8c8177;
+
+  --accent: #f5eee3;
+  --accent-foreground: #2b2622;
+
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+
+  --border: #e6dccb;
+  --input: #e6dccb;
+  --ring: #a9683e;
+
+  --sidebar: #faf6ef;
+  --sidebar-foreground: #2b2622;
+  --sidebar-border: #e6dccb;
+  --sidebar-accent: #f0e6d8;
+  --sidebar-accent-foreground: #2b2622;
+}
+
+.dark[data-palette="amber"] {
+  --background: #1a1613;
+  --foreground: #f5efe8;
+
+  --card: #221d19;
+  --card-foreground: #f5efe8;
+
+  --popover: #2b241f;
+  --popover-foreground: #f5efe8;
+  --popover-border: #3d332b;
+
+  --primary: #d8a77d;
+  --primary-foreground: #221d19;
+
+  --secondary: #2b241f;
+  --secondary-foreground: #f5efe8;
+
+  --muted: #2b241f;
+  --muted-foreground: #9a8d80;
+
+  --accent: #2b241f;
+  --accent-foreground: #f5efe8;
+
+  --destructive: #ef4444;
+  --destructive-foreground: #1a1613;
+
+  --border: #332c26;
+  --input: #4a4037;
+  --ring: #d8a77d;
+
+  --sidebar: #14110f;
+  --sidebar-foreground: #f5efe8;
+  --sidebar-border: #332c26;
+  --sidebar-accent: #2b241f;
+  --sidebar-accent-foreground: #f5efe8;
+}
+
+:root[data-palette="forest"] {
+  --background: #f9fbf7;
+  --foreground: #1f2a22;
+
+  --card: #fcfdfa;
+  --card-foreground: #1f2a22;
+
+  --popover: #fcfdfa;
+  --popover-foreground: #1f2a22;
+  --popover-border: #dbe5d4;
+
+  --primary: #4f7a42;
+  --primary-foreground: #fcfdfa;
+
+  --secondary: #edf3e8;
+  --secondary-foreground: #1f2a22;
+
+  --muted: #edf3e8;
+  --muted-foreground: #7a8a7e;
+
+  --accent: #edf3e8;
+  --accent-foreground: #1f2a22;
+
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+
+  --border: #dbe5d4;
+  --input: #dbe5d4;
+  --ring: #4f7a42;
+
+  --sidebar: #f4f8f0;
+  --sidebar-foreground: #1f2a22;
+  --sidebar-border: #dbe5d4;
+  --sidebar-accent: #e6efe0;
+  --sidebar-accent-foreground: #1f2a22;
+}
+
+.dark[data-palette="forest"] {
+  --background: #131b16;
+  --foreground: #eef5ef;
+
+  --card: #1a241d;
+  --card-foreground: #eef5ef;
+
+  --popover: #1d2a22;
+  --popover-foreground: #eef5ef;
+  --popover-border: #2c3b31;
+
+  --primary: #9ac4a3;
+  --primary-foreground: #131b16;
+
+  --secondary: #1d2a22;
+  --secondary-foreground: #eef5ef;
+
+  --muted: #1a241d;
+  --muted-foreground: #8ba091;
+
+  --accent: #1d2a22;
+  --accent-foreground: #eef5ef;
+
+  --destructive: #ef4444;
+  --destructive-foreground: #131b16;
+
+  --border: #243029;
+  --input: #35473b;
+  --ring: #9ac4a3;
+
+  --sidebar: #0d1310;
+  --sidebar-foreground: #eef5ef;
+  --sidebar-border: #243029;
+  --sidebar-accent: #1a241d;
+  --sidebar-accent-foreground: #eef5ef;
+}
+
+:root[data-palette="indigo"] {
+  --background: #f8fafc;
+  --foreground: #1a2330;
+
+  --card: #fbfcfe;
+  --card-foreground: #1a2330;
+
+  --popover: #fbfcfe;
+  --popover-foreground: #1a2330;
+  --popover-border: #dbe3ee;
+
+  --primary: #3f66a3;
+  --primary-foreground: #fbfcfe;
+
+  --secondary: #eef2f8;
+  --secondary-foreground: #1a2330;
+
+  --muted: #eef2f8;
+  --muted-foreground: #74839a;
+
+  --accent: #eef2f8;
+  --accent-foreground: #1a2330;
+
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+
+  --border: #dbe3ee;
+  --input: #dbe3ee;
+  --ring: #3f66a3;
+
+  --sidebar: #f3f6fb;
+  --sidebar-foreground: #1a2330;
+  --sidebar-border: #dbe3ee;
+  --sidebar-accent: #e4eaf4;
+  --sidebar-accent-foreground: #1a2330;
+}
+
+.dark[data-palette="indigo"] {
+  --background: #121924;
+  --foreground: #eef3fa;
+
+  --card: #18212e;
+  --card-foreground: #eef3fa;
+
+  --popover: #1b2533;
+  --popover-foreground: #eef3fa;
+  --popover-border: #2a3a50;
+
+  --primary: #8fb3e0;
+  --primary-foreground: #121924;
+
+  --secondary: #1b2533;
+  --secondary-foreground: #eef3fa;
+
+  --muted: #18212e;
+  --muted-foreground: #8a9bb2;
+
+  --accent: #1b2533;
+  --accent-foreground: #eef3fa;
+
+  --destructive: #ef4444;
+  --destructive-foreground: #121924;
+
+  --border: #223044;
+  --input: #33465e;
+  --ring: #8fb3e0;
+
+  --sidebar: #0c1118;
+  --sidebar-foreground: #eef3fa;
+  --sidebar-border: #223044;
+  --sidebar-accent: #18212e;
+  --sidebar-accent-foreground: #eef3fa;
 }
 
 @theme inline {
@@ -65,6 +366,11 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -76,10 +382,83 @@
     @apply border-border outline-ring/50;
   }
 
+  html {
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
   body {
     @apply bg-background text-foreground;
+    font-family:
+      "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system,
+      "Microsoft YaHei UI", "PingFang SC", sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04";
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  code,
+  pre,
+  kbd,
+  samp {
+    font-family:
+      "Cascadia Code", "Cascadia Mono", Consolas, "JetBrains Mono", monospace;
+  }
+
+  ::selection {
+    background: color-mix(in oklch, var(--primary) 24%, transparent);
   }
 }
+
+/* Shared floating surfaces. Border and shadow together carry the elevation. */
+@layer components {
+  .app-popover {
+    background-color: var(--popover);
+    color: var(--popover-foreground);
+    border: 1px solid var(--popover-border);
+    box-shadow: var(--shadow-popover), var(--surface-highlight);
+  }
+
+  .app-dialog {
+    background-color: var(--popover);
+    color: var(--popover-foreground);
+    border: 1px solid var(--popover-border);
+    box-shadow: var(--shadow-dialog), var(--surface-highlight);
+  }
+
+  .app-overlay {
+    background-color: var(--overlay);
+    backdrop-filter: blur(2px);
+  }
+
+  .app-raised {
+    background-color: var(--card);
+    border: 1px solid color-mix(in oklch, var(--border) 80%, transparent);
+    box-shadow: var(--shadow-raised);
+  }
+
+  /* A selection tick that reads as a file tab, not a colored pill. */
+  .app-selected-row {
+    position: relative;
+    background-color: var(--sidebar-accent);
+    color: var(--sidebar-accent-foreground);
+  }
+
+  .app-selected-row::before {
+    content: "";
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    left: 0;
+    width: 2px;
+    border-radius: 999px;
+    background-color: var(--primary);
+  }
+}
+
 @layer utilities {
   .scrollbar-none {
     scrollbar-width: none;

@@ -89,7 +89,7 @@ function MessageBubbleComponent({
       <div
         role="alert"
         data-item-id={item.id}
-        className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+        className="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive"
       >
         {text}
       </div>
@@ -99,10 +99,10 @@ function MessageBubbleComponent({
   if (item.kind === "thought") {
     if (showThinking) {
       return (
-        <div
-          data-item-id={item.id}
-          className="whitespace-pre-wrap text-xs italic text-muted-foreground"
-        >
+      <div
+        data-item-id={item.id}
+        className="border-l-2 border-border pl-3 whitespace-pre-wrap text-xs italic text-muted-foreground"
+      >
           {text}
         </div>
       );
@@ -150,7 +150,7 @@ function MessageBubbleComponent({
           </div>
         ) : null}
         {text ? (
-          <div className="min-w-0 break-words whitespace-pre-wrap rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground">
+          <div className="min-w-0 break-words whitespace-pre-wrap rounded-2xl rounded-br-md bg-primary px-3.5 py-2 text-sm text-primary-foreground shadow-sm">
             {text}
           </div>
         ) : null}
@@ -192,7 +192,7 @@ function MessageBubbleComponent({
       data-item-id={item.id}
       className="group flex max-w-[85%] flex-col items-start gap-0.5 self-start"
     >
-      <div className="min-w-0 break-words rounded-lg bg-muted px-3 py-2 text-sm text-foreground">
+      <div className="min-w-0 break-words rounded-2xl rounded-bl-md border border-border/60 bg-card px-3.5 py-2.5 text-sm text-foreground shadow-[var(--shadow-raised)]">
         {split.stable ? <MarkdownMessage text={split.stable} /> : null}
         <MarkdownMessage text={split.tail} />
       </div>

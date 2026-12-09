@@ -11,9 +11,29 @@ const theme = {
 describe("ThemeSettings", () => {
   beforeEach(() => {
     localStorage.clear();
+    delete document.documentElement.dataset.palette;
   });
 
   afterEach(cleanup);
+
+  it("switches between the four built-in palettes", () => {
+    render(<ThemeSettings />);
+
+    expect(screen.getByRole("button", { name: /墨白/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /苔绿/ }));
+
+    expect(screen.getByRole("button", { name: /苔绿/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(document.documentElement.dataset.palette).toBe("forest");
+    expect(localStorage.getItem("zoder.theme-palette")).toContain("forest");
+    expect(screen.getByText("已切换配色：苔绿")).toBeInTheDocument();
+  });
 
   it("applies pasted theme JSON and saves it", () => {
     render(<ThemeSettings />);

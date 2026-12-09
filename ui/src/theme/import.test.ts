@@ -54,14 +54,13 @@ describe("normalizeTheme", () => {
     const result = normalizeTheme(registryItem);
 
     expect(result.theme.cssVars.light?.["--chart-1"]).toBeUndefined();
-    expect(result.theme.cssVars.light?.["--sidebar"]).toBeUndefined();
+    expect(result.theme.cssVars.light?.["--sidebar"]).toBe("oklch(0.98 0 0)");
     expect(result.theme.cssVars.light?.["--letter-spacing"]).toBeUndefined();
     expect(result.theme.cssVars.theme?.["--tracking-tight"]).toBeUndefined();
     expect(result.theme.cssVars.theme?.["--tracking-normal"]).toBe("0em");
     expect(result.ignored).toEqual([
       "--chart-1",
       "--letter-spacing",
-      "--sidebar",
       "--tracking-tight",
     ]);
   });

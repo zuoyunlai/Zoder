@@ -628,6 +628,16 @@ const EN: Record<string, string> = {
   "正在读取主题链接…": "Reading the theme link…",
   "已忽略 {count} 个不支持的变量": "Ignored {count} unsupported variables",
   "外观": "Appearance",
+  "内置配色": "Built-in palettes",
+  "四套内置配色，各自适配浅色与深色模式。":
+    "Four built-in palettes, each tuned for light and dark mode.",
+  "墨白": "Ink",
+  "琥珀": "Amber",
+  "苔绿": "Moss",
+  "靛蓝": "Indigo",
+  "已切换配色：{name}": "Palette: {name}",
+  "切换内置配色会清除当前自定义主题，确定继续？":
+    "Switching to a built-in palette clears the current custom theme. Continue?",
   "主题 JSON": "Theme JSON",
   "选择主题文件": "Choose theme file",
   "应用主题": "Apply theme",

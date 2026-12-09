@@ -151,11 +151,11 @@ export function ContextInspector({
       role="dialog"
       aria-modal="true"
       aria-label={t("上下文检查器")}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
+        className="app-dialog flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <header className="flex items-center gap-2 border-b border-border px-4 py-2.5">

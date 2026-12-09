@@ -96,13 +96,13 @@ export function BranchChip({
         aria-label={t("分支")}
         title={current}
         onClick={() => setOpen((value) => !value)}
-        className="flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+        className="flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
       >
         <GitBranch className="h-3.5 w-3.5 shrink-0" />
         <span className="max-w-24 truncate">{current}</span>
       </button>
       {open ? (
-        <div className="absolute bottom-full left-0 z-30 mb-2 w-64 overflow-hidden rounded-xl border border-border bg-card shadow-xl">
+        <div className="app-popover absolute bottom-full left-0 z-30 mb-2 w-64 overflow-hidden rounded-xl">
           <div className="max-h-64 overflow-y-auto py-1">
             {loading ? (
               <p className="px-3 py-2 text-xs text-muted-foreground">
@@ -119,7 +119,7 @@ export function BranchChip({
                   type="button"
                   disabled={switching !== null}
                   onClick={() => void checkout(item)}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-muted disabled:opacity-50"
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-accent disabled:opacity-50"
                 >
                   <span className="flex-1 truncate">{item}</span>
                   {item === current ? (

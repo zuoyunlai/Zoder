@@ -61,7 +61,7 @@ export function SessionRenameDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6">
+    <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-6">
       <section
         role="dialog"
         aria-modal="true"
@@ -69,7 +69,7 @@ export function SessionRenameDialog({
         onKeyDown={(event) => {
           if (event.key === "Escape") onClose();
         }}
-        className="w-full max-w-sm rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xl"
+        className="app-dialog w-full max-w-sm rounded-2xl p-6"
       >
         <h2 id="session-rename-title" className="text-lg font-semibold">
           {t(heading ?? "重命名会话")}

@@ -66,7 +66,7 @@ export function SideChatPanel({
           title={t("关闭侧边对话")}
           onClick={onClose}
           disabled={!sideChat}
-          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+          className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
         >
           <Trash2 className="h-3.5 w-3.5" />
         </button>

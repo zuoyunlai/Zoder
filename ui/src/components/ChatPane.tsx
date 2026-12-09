@@ -253,7 +253,7 @@ export function ChatPane({
         </div>
       ) : null}
       {findOpen ? (
-        <div className="mx-4 mt-3 flex items-center gap-2 rounded-md border border-border bg-card px-2 py-1.5">
+        <div className="mx-4 mt-3 flex items-center gap-2 rounded-lg border border-border/70 bg-card px-3 py-1.5 shadow-[var(--shadow-raised)]">
           <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           <input
             ref={findInputRef}
@@ -323,7 +323,7 @@ export function ChatPane({
           className="app-scroll h-full w-full overflow-x-hidden overflow-y-auto"
         >
           <div
-            className="mx-auto flex w-full flex-col gap-3 p-4"
+            className="mx-auto flex w-full flex-col gap-4 p-5"
             style={
               contentWidth ? { maxWidth: `${contentWidth}px` } : undefined
             }
@@ -383,7 +383,7 @@ export function ChatPane({
             aria-label={t("回到底部")}
             title={t("回到底部")}
             onClick={scrollToBottom}
-            className="absolute bottom-2 right-3 flex h-8 w-8 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-md hover:text-foreground"
+            className="absolute bottom-3 right-4 flex h-8 w-8 items-center justify-center rounded-full border border-border/70 bg-card text-muted-foreground shadow-[var(--shadow-popover)] transition-colors hover:text-foreground"
           >
             <ArrowDown className="h-4 w-4" />
           </button>

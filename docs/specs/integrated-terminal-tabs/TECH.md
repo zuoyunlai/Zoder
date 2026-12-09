@@ -63,7 +63,7 @@
 - 4 标签实测（UIA 选择→`aria-selected`，20 次）：平均 71.8 ms、p95 94.4 ms、最大 99 ms；4 个 PowerShell 子进程工作集合计约 312 MB（每进程约 78 MB 的 shell 基线，按 NFR-002 不计入）。
 - Zoder 自身内存（应用 + 其 WebView2 子进程，含测量噪声）：0 标签 856.6 MB、4 标签 858.4 MB，增量约 1.8 MB（WebView2 +1.5 MB），低于 80 MB 阈值；实现为单 xterm 实例 + 每标签 256 KB Rust 缓冲。
 - 真实键盘冒烟：终端面板聚焦后按 `Ctrl+Shift+T`，标签数 2→3（新增 PowerShell 12），对应 PowerShell 子进程 +1。
-- 未验证：需求清单仍待评审勾选，因此 PRODUCT 状态保持草稿。
+- 需求清单已于 2026-12-09 评审勾选，PRODUCT 状态改为已实现。
 
 ## 宪法检查
 

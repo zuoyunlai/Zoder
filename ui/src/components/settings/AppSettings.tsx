@@ -354,9 +354,9 @@ export function AppSettings() {
       ) : null}
 
       {preview ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6">
-          <div className="flex h-[80vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xl">
-            <div className="flex items-center justify-between border-b border-border px-4 py-2">
+        <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-6">
+          <div className="app-dialog flex h-[80vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl">
+            <div className="flex items-center justify-between border-b border-border/70 bg-background/40 px-4 py-2">
               <span className="truncate text-sm font-medium">{preview.name}</span>
               <button
                 type="button"

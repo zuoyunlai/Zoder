@@ -189,7 +189,7 @@ export function AttentionCenter({
         aria-expanded={open}
         title={t("通知")}
         onClick={() => setOpen((value) => !value)}
-        className="relative rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+        className="relative rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
       >
         <Bell className="h-4 w-4" />
         {unread > 0 ? (
@@ -240,7 +240,7 @@ export function AttentionCenter({
             }
             buttons[next]?.focus();
           }}
-          className="absolute right-0 top-full z-50 mt-1 w-80 max-w-[85vw] overflow-hidden rounded-xl border border-border bg-card shadow-xl"
+          className="app-popover absolute right-0 top-full z-50 mt-1 w-80 max-w-[85vw] overflow-hidden rounded-xl"
         >
           <div className="flex items-center justify-between border-b border-border px-3 py-2">
             <span className="text-sm font-medium">{t("通知")}</span>
@@ -310,7 +310,7 @@ export function AttentionCenter({
                             })
                           : groupTitle
                       }
-                      className="sticky top-0 z-10 bg-card"
+                      className="sticky top-0 z-10 bg-popover"
                     >
                       <button
                         type="button"
@@ -376,7 +376,7 @@ export function AttentionCenter({
                               pendingDismissFocus.current = true;
                               onDismiss(item.id);
                             }}
-                            className="mt-0.5 rounded p-1 text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground focus:opacity-100 group-hover:opacity-100"
+                            className="mt-0.5 rounded p-1 text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground focus:opacity-100 group-hover:opacity-100"
                           >
                             <X className="h-3.5 w-3.5" />
                           </button>

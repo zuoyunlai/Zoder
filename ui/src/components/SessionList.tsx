@@ -354,8 +354,14 @@ export function SessionList({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex gap-2 p-3">
+    <div className="@container flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center gap-2 px-4 pb-1 pt-4">
+        <span className="grid h-6 w-6 place-items-center rounded-md bg-primary text-[11px] font-bold text-primary-foreground shadow-sm">
+          Z
+        </span>
+        <span className="text-sm font-semibold tracking-tight">Zoder</span>
+      </div>
+      <div className="flex flex-col gap-2 px-3 pb-2 pt-2 @min-[270px]:flex-row">
         <button
           type="button"
           onClick={() => {
@@ -364,7 +370,7 @@ export function SessionList({
             }
           }}
           disabled={!activeGroup}
-          className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
+          className="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 disabled:opacity-50"
         >
           <MessageSquarePlus className="h-4 w-4" />
           {t("新建会话")}
@@ -373,9 +379,9 @@ export function SessionList({
           <button
             type="button"
             onClick={onNewProject}
-            className="flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-sm"
+            className="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-sidebar-border bg-card/60 px-3 py-2 text-sm transition-colors hover:bg-card"
           >
-            <FolderPlus className="h-4 w-4 text-muted-foreground" />
+            <FolderPlus className="h-4 w-4 shrink-0 text-muted-foreground" />
             {t("新建工作区")}
           </button>
         ) : null}
@@ -383,13 +389,13 @@ export function SessionList({
 
       <div className="px-3 pb-2">
         <div className="relative">
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder={t("搜索会话")}
             aria-label={t("搜索会话")}
-            className="w-full rounded-md border border-input bg-background py-1.5 pl-7 pr-2 text-sm"
+            className="w-full rounded-lg border border-sidebar-border bg-card/60 py-1.5 pl-8 pr-2 text-sm outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-primary/40 focus:bg-card focus:ring-2 focus:ring-primary/15"
           />
         </div>
       </div>
@@ -406,8 +412,8 @@ export function SessionList({
           return (
             <li key={group.key} className="mb-2">
               <div
-                className={`relative flex items-center rounded-md ${
-                  isActive ? "bg-accent/60" : ""
+                className={`relative flex items-center rounded-lg ${
+                  isActive ? "bg-sidebar-accent/70" : "hover:bg-sidebar-accent/40"
                 }`}
                 onContextMenu={(event) => {
                   event.preventDefault();
@@ -498,10 +504,10 @@ export function SessionList({
                       return (
                         <li key={session.sessionId} className="mb-1">
                           <div
-                            className={`group relative ml-2 flex items-center rounded-md ${
+                            className={`group relative ml-2 flex items-center rounded-lg ${
                               currentId === session.sessionId
-                                ? "bg-accent text-accent-foreground"
-                                : "hover:bg-muted"
+                                ? "app-selected-row"
+                                : "hover:bg-sidebar-accent/60"
                             }`}
                             onMouseEnter={(event) => {
                               const rect =
@@ -546,7 +552,7 @@ export function SessionList({
                               ) : kinds.includes("elicitation") ? (
                                 <MessageSquare
                                   aria-label={t("等待输入")}
-                                  className="h-3.5 w-3.5 shrink-0 text-sky-500"
+                                  className="h-3.5 w-3.5 shrink-0 text-primary"
                                 />
                               ) : runningIds.includes(session.sessionId) ? (
                                 <Loader2
@@ -659,7 +665,7 @@ export function SessionList({
             <button
               type="button"
               onClick={onManageArchives}
-              className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-sm font-medium hover:bg-muted"
+              className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-sm font-medium hover:bg-accent"
             >
               <Archive className="h-4 w-4 shrink-0 text-muted-foreground" />
               <span className="truncate">{t("已归档")}</span>
@@ -683,7 +689,7 @@ export function SessionList({
       ) : null}
       {menuGroup && menuFor ? (
         <div
-          className="fixed z-30 rounded-lg border border-border bg-card py-1 text-sm shadow-xl"
+          className="app-popover fixed z-30 rounded-lg py-1 text-sm"
           style={{
             left: menuFor.left,
             top: menuFor.top,
@@ -697,7 +703,7 @@ export function SessionList({
                 setMenuFor(null);
                 onRenameWorkspace(menuGroup.project as Project);
               }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
             >
               <Pencil className="h-3.5 w-3.5" />
               {t("重命名")}
@@ -709,7 +715,7 @@ export function SessionList({
               setMenuFor(null);
               onRevealWorkspace?.(menuGroup.path);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
           >
             <ExternalLink className="h-3.5 w-3.5" />
             {t("在文件夹显示")}
@@ -720,7 +726,7 @@ export function SessionList({
               setMenuFor(null);
               onCopyWorkspace?.(menuGroup.path);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
           >
             <Copy className="h-3.5 w-3.5" />
             {t("复制目录")}
@@ -731,7 +737,7 @@ export function SessionList({
               setMenuFor(null);
               onOpenWorkspace?.(menuGroup.path);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
           >
             <FolderOpen className="h-3.5 w-3.5" />
             {t("打开目录")}
@@ -743,7 +749,7 @@ export function SessionList({
               setMenuFor(null);
               onArchiveWorkspace?.(menuGroup.path);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
           >
             <Archive className="h-3.5 w-3.5" />
             {t("归档工作区")}
@@ -754,7 +760,7 @@ export function SessionList({
               setMenuFor(null);
               onDeleteWorkspace?.(menuGroup.path);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-muted"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-accent"
           >
             <Trash2 className="h-3.5 w-3.5" />
             {t("删除工作区")}
@@ -764,7 +770,7 @@ export function SessionList({
       {sessionMenu ? (
         <div
           data-testid="session-menu"
-          className="fixed z-30 rounded-lg border border-border bg-card py-1 text-sm shadow-xl"
+          className="app-popover fixed z-30 rounded-lg py-1 text-sm"
           style={{
             left: sessionMenu.left,
             top: sessionMenu.top,
@@ -777,7 +783,7 @@ export function SessionList({
               setSessionMenu(null);
               togglePin(sessionMenu.session.sessionId);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
           >
             <Pin className="h-3.5 w-3.5" />
             {menuSessionPinned ? t("取消置顶") : t("置顶会话")}
@@ -788,7 +794,7 @@ export function SessionList({
               setSessionMenu(null);
               onRename(sessionMenu.session);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
           >
             <Pencil className="h-3.5 w-3.5" />
             {t("重命名")}
@@ -799,7 +805,7 @@ export function SessionList({
               setSessionMenu(null);
               void copySessionId(sessionMenu.session.sessionId);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
           >
             <Copy className="h-3.5 w-3.5" />
             {t("复制 Session ID")}
@@ -810,7 +816,7 @@ export function SessionList({
               setSessionMenu(null);
               onExport(sessionMenu.session);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
           >
             <Download className="h-3.5 w-3.5" />
             {t("导出 Markdown")}
@@ -821,7 +827,7 @@ export function SessionList({
               setSessionMenu(null);
               onExportHtml(sessionMenu.session);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
           >
             <FileCode className="h-3.5 w-3.5" />
             {t("导出 HTML")}
@@ -832,7 +838,7 @@ export function SessionList({
               setSessionMenu(null);
               onExportHtmlAs(sessionMenu.session);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
           >
             <Save className="h-3.5 w-3.5" />
             {t("导出为 HTML 到…")}
@@ -840,7 +846,7 @@ export function SessionList({
           <button
             type="button"
             onClick={() => setMoveMenuOpen((open) => !open)}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
           >
             <FolderOpen className="h-3.5 w-3.5" />
             <span className="flex-1">{t("移动到工作区")}</span>
@@ -875,7 +881,7 @@ export function SessionList({
                           workspace.path,
                         );
                       }}
-                      className="flex w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-muted"
+                      className="flex w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-accent"
                     >
                       {workspace.name}
                     </button>
@@ -890,7 +896,7 @@ export function SessionList({
               setSessionMenu(null);
               onArchive(sessionMenu.session);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
           >
             <Archive className="h-3.5 w-3.5" />
             {t("归档会话")}
@@ -901,7 +907,7 @@ export function SessionList({
               setSessionMenu(null);
               onDelete(sessionMenu.session);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-muted"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-accent"
           >
             <Trash2 className="h-3.5 w-3.5" />
             {t("删除会话")}
@@ -910,7 +916,7 @@ export function SessionList({
       ) : null}
       {hoverInfo ? (
         <div
-          className="pointer-events-none fixed z-40 w-64 rounded-xl border border-border bg-card p-3 text-sm shadow-xl"
+          className="app-popover pointer-events-none fixed z-40 w-64 rounded-xl p-3 text-sm"
           style={{ top: hoverInfo.top, left: hoverInfo.left }}
         >
           <p className="truncate font-medium">
