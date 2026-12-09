@@ -16,6 +16,8 @@ const { storeState, lockMocks, invokeMock, runProbeMock } = vi.hoisted(() => ({
     deleteSkill: vi.fn(),
     exportSkill: vi.fn(),
     importSkill: vi.fn(),
+    listTools: vi.fn(),
+    currentId: undefined as string | undefined,
     workspace: "G:\\work",
   },
   lockMocks: {
@@ -93,6 +95,7 @@ describe("SkillSettings", () => {
       storeState.deleteSkill,
       storeState.exportSkill,
       storeState.importSkill,
+      storeState.listTools,
       lockMocks.load,
       lockMocks.save,
       lockMocks.record,
@@ -118,6 +121,8 @@ describe("SkillSettings", () => {
       { ...projectSkill, name: "导入一" },
       { ...projectSkill, name: "导入二" },
     ]);
+    storeState.currentId = undefined;
+    storeState.listTools.mockResolvedValue([]);
     lockMocks.load.mockResolvedValue(null);
     lockMocks.save.mockResolvedValue(undefined);
     lockMocks.record.mockResolvedValue(undefined);
@@ -141,6 +146,25 @@ describe("SkillSettings", () => {
     expect(
       screen.queryByRole("button", { name: "删除 项目约定" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("warns when a skill allows a tool the session does not provide", async () => {
+    storeState.currentId = "s1";
+    storeState.listTools.mockResolvedValue([
+      { name: "read", description: "", parameters: [], inputSchema: {} },
+    ]);
+    storeState.listSkills.mockResolvedValue([
+      {
+        ...reviewSkill,
+        name: "工具技能",
+        properties: { "allowed-tools": ["read", "missing_tool"] },
+      },
+    ]);
+    render(<SkillSettings />);
+
+    expect(
+      await screen.findByText("工具不可用：missing_tool"),
+    ).toBeInTheDocument();
   });
 
   it("labels the winning skill layer", async () => {

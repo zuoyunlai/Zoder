@@ -938,6 +938,7 @@ const EN: Record<string, string> = {
   "不在 / 菜单": "Hidden from / menu",
   "仅手动调用": "Manual only",
   "工具受限": "Tools limited",
+  "工具不可用：{names}": "Unavailable tools: {names}",
   "本会话触发 {count} 次": "Triggered {count} time(s) this session",
   "累计 {count} 次": "{count} time(s) total",
   "共 {total} 个技能，{unused} 个从未使用":

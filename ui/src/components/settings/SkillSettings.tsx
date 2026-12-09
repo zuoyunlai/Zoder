@@ -152,13 +152,46 @@ export function SkillSettings() {
   const workspace = useAppStore((state) => state.workspace);
   const items = useAppStore((state) => state.items);
   const configOptions = useAppStore((state) => state.configOptions);
+  const currentId = useAppStore((state) => state.currentId);
+  const listTools = useAppStore((state) => state.listTools);
   const usageCounts = skillUsage(items);
   const [usageTotals, setUsageTotals] = useState(() => loadSkillUsage());
+  const [toolNames, setToolNames] = useState<Set<string> | null>(null);
   const [unusedOnly, setUnusedOnly] = useState(false);
 
   useEffect(() => {
     setUsageTotals(loadSkillUsage());
   }, [items]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setToolNames(null);
+    if (!currentId) return;
+    void listTools(currentId)
+      .then((tools) => {
+        if (cancelled) return;
+        setToolNames(
+          tools.length > 0 ? new Set(tools.map((tool) => tool.name)) : null,
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setToolNames(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentId, listTools]);
+
+  function missingAllowedTools(allowed: string[]): string[] {
+    if (!toolNames) return [];
+    const missing: string[] = [];
+    for (const value of allowed) {
+      const name = value.trim();
+      if (!name || /[()[\]{}*?]/.test(name)) continue;
+      if (!toolNames.has(name)) missing.push(name);
+    }
+    return missing;
+  }
 
   const [skills, setSkills] = useState<SkillEntry[]>([]);
   const [layers, setLayers] = useState<SkillEntry[]>([]);
@@ -1019,6 +1052,7 @@ export function SkillSettings() {
           {visibleSkills.map((skill) => {
             const meta = skillMeta(skill);
             const layer = skillLayer(skill);
+            const missingTools = missingAllowedTools(meta.allowedTools);
             return (
             <li
               key={skill.path}
@@ -1053,6 +1087,16 @@ export function SkillSettings() {
                       title={meta.allowedTools.join("\n")}
                     >
                       {t("工具受限")}
+                    </span>
+                  ) : null}
+                  {missingTools.length > 0 ? (
+                    <span
+                      className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-600 dark:text-amber-400"
+                      title={missingTools.join("\n")}
+                    >
+                      {t("工具不可用：{names}", {
+                        names: missingTools.join("、"),
+                      })}
                     </span>
                   ) : null}
                   {(usageCounts.get(skill.name) ?? 0) > 0 ? (
