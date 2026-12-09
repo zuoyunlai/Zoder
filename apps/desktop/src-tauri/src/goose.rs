@@ -475,6 +475,7 @@ pub(crate) fn configure_goose_command(
     }
 
     let mut secret_names = crate::provider_models::all_env_names();
+    secret_names.push("OPENAI_API_KEY".to_string());
     secret_names.push("GOOSE_SERVER__SECRET_KEY".to_string());
     secret_names.push("ZODER_SECRET_BROKER_TOKEN".to_string());
     command.env("ZODER_SECRET_ENV_NAMES", secret_names.join(","));

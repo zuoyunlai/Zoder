@@ -194,7 +194,10 @@ export function ArchiveManager({
                               type="button"
                               aria-label={t("打开 {title}", { title })}
                               title={t("打开")}
-                              onClick={() => onOpenSession(session)}
+                              onClick={() => {
+                                onOpenSession(session);
+                                onClose();
+                              }}
                               className="rounded border border-border px-2 py-1 hover:bg-muted"
                             >
                               {t("打开")}

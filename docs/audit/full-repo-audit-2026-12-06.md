@@ -265,14 +265,14 @@ New-Item -ItemType Directory $Replay | Out-Null
 ### 外部/环境
 
 - **Windows 代码签名**：按选择暂不启用。
-- **libclang 本机校验**：本机未安装 LLVM；GitHub 下载当前不可达，`cargo check -p goose-cli` 的 tree-sitter features 校验暂时跳过，CI 构建已通过。
-- **构建产物**：`target/` 仍占用磁盘；`.build/` 已在清理后按需重建。
+- **libclang 本机校验**：本机仍未安装 LLVM，`where clang` 无结果；`cargo check -p goose-cli` 的 tree-sitter features 校验继续跳过，CI 构建已通过。
+- **构建产物**：`target/`（约 1.3 GB）与 `.build/`（约 4.0 GB）在 2026-12-09 清理后为 sidecar 与桌面端重建重新生成；`.build/goose` 的源码与补丁保留，构建缓存可按需删除。
 
 ### 分支
 
 - `feat/attention-queue` 已合并，远端分支已删除。
-- `feat/preview-ui` 为当前分支，与远端同步。
-- `main` 本地落后远端；`feat/right-dock`、`workspace-trust` 等工作树仍存在，清理属于本机维护。
+- `feat/preview-ui` 为当前分支。
+- `main` 本地落后远端 36 个提交；`feat/right-dock`、`workspace-trust` 等工作树已清理，当前只剩主工作区。
 
 ## 15. 第八轮修复（2026-12-07）
 
@@ -495,3 +495,12 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 - **无上限线程**：`SecretBroker` 每接受一个连接就起一个线程，本机任意进程都能堆积线程与 3 秒读超时连接。现在最多 16 个并发连接，超出直接回 503，线程结束归还计数。
 - **验证**：secret_broker 5 项、Rust 全量 339 项通过，fmt 干净。clippy 本轮被正在运行的 debug 版应用占用 `target/debug` 侧车文件而阻塞（tauri-build 无法替换被锁定的二进制），与本改动无关。
+
+## 47. 审计后新增功能复查：归档、分支与工作区身份（2026-12-09）
+
+- **分支菜单被裁剪**：`SessionBranchChip` 的下拉菜单用 `absolute` 渲染在 `overflow-y-auto` 的会话列表里，靠下的会话展开时菜单会被裁掉。改为视口固定定位并夹取坐标，新增全屏遮罩关闭与 Escape 关闭（与 SessionList 菜单一致）。
+- **工作区身份键不完整**：`canonicalWorkspaceKey` 已统一分隔符与大小写，但未去掉尾分隔符；`zoder.lastSessions` 仍按 `normalizeWorkspacePath` 存储，`C:\Work`、`c:\work\` 会被当成两个工作区，导致「上次打开的会话」丢失。现在键统一走 canonical 形式（尾分隔符折叠），读取时把旧键迁移到新键。
+- **项目查找区分大小写**：`projectForPath` 仍用 `normalizeWorkspacePath` 比较，同一目录以不同大小写出现时会重复创建项目；改用 `canonicalWorkspaceKey`。
+- **打开归档会话不关面板**：归档管理里点「打开」后会话在模态框背后加载，面板仍停留在最上层；现在选择后立即关闭面板。
+- **HTML 导出上限按字符而非字节**：`sessionToHtml` 的 5 MB 上限用 `string.length` 比较，中文内容最多可到上限的三倍字节数；改为 `TextEncoder` 计算 UTF-8 字节。
+- **验证**：SessionBranchChip、ArchiveManager、projects、workspace、exportHtml 定向测试 32 项通过；随后 `tsc -b`、UI 全量 173 文件 / 1235 项与构建均通过。

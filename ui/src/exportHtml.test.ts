@@ -86,6 +86,18 @@ describe("sessionToHtml", () => {
     expect(result.html).toContain("已截断");
   });
 
+  it("counts UTF-8 bytes when applying the size cap", () => {
+    const items: TranscriptItem[] = [
+      { kind: "assistant", id: "a1", text: "汉".repeat(100) },
+    ];
+    const full = html(items);
+    const bytes = new TextEncoder().encode(full).length;
+    expect(bytes).toBeGreaterThan(full.length);
+
+    const cap = Math.floor((full.length + bytes) / 2);
+    expect(sessionToHtml({ ...base, items }, cap).truncated).toBe(true);
+  });
+
   it("renders notices as a divider line", () => {
     const output = html([
       { kind: "notice", id: "1", text: "上下文已压缩" },

@@ -31,4 +31,9 @@ describe("projects", () => {
     expect(projectForPath([project], "\\\\?\\C:\\work\\app")?.id).toBe(project.id);
     expect(projectForPath([project], "C:\\other")).toBeUndefined();
   });
+
+  it("finds a project across case and trailing separators", () => {
+    const project = createProject("C:\\Work\\App");
+    expect(projectForPath([project], "c:/work/app/")?.id).toBe(project.id);
+  });
 });

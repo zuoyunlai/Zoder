@@ -41,7 +41,7 @@ export const FEATURE_DEFINITIONS = [
   {
     id: "Dictation",
     label: "语音听写",
-    description: "用麦克风录音并由当前聊天模型转写。",
+    description: "用麦克风录音并由语音识别服务转写。",
     defaultValue: true,
   },
   {

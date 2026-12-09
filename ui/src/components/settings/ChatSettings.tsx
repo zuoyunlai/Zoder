@@ -1,6 +1,10 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../../i18n";
 import {
+  getDictationProvider,
   setDefaultMode,
+  setDictationProvider,
   setGuardrailsEnabled,
   setModelStatusLineEnabled,
   setToolCallTitlesEnabled,
@@ -10,6 +14,7 @@ import {
   setSpellCheckEnabled,
   setTurnBudgetUsd,
   useDefaultMode,
+  useDictationProvider,
   useGuardrailsEnabled,
   useModelStatusLineEnabled,
   useToolCallTitlesEnabled,
@@ -19,6 +24,7 @@ import {
   useSpellCheckEnabled,
   useTurnBudgetUsd,
   type DefaultMode,
+  type DictationProviderChoice,
   type ReplyStyle,
 } from "../../preferences";
 
@@ -59,6 +65,21 @@ function parseBudgetInput(value: string): number | null {
   return trimmed && Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+const SILICONFLOW_DEFAULTS = {
+  baseUrl: "https://api.siliconflow.cn/v1",
+  model: "FunAudioLLM/SenseVoiceSmall",
+};
+
+interface VoiceSettings {
+  baseUrl: string;
+  model: string;
+  hasKey: boolean;
+}
+
 export function ChatSettings({
   workspace,
   onConfigureHints,
@@ -76,6 +97,128 @@ export function ChatSettings({
   const guardrailsEnabled = useGuardrailsEnabled();
   const sessionBudgetUsd = useSessionBudgetUsd();
   const turnBudgetUsd = useTurnBudgetUsd();
+  const dictationProvider = useDictationProvider();
+  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>({
+    baseUrl: "",
+    model: "",
+    hasKey: false,
+  });
+  const [voiceKey, setVoiceKey] = useState("");
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceMessage, setVoiceMessage] = useState<string | null>(null);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    invoke<VoiceSettings>("read_voice_settings")
+      .then((settings) => {
+        if (cancelled) return;
+        const needsPreset =
+          getDictationProvider() === "siliconflow" &&
+          !settings.baseUrl &&
+          !settings.model;
+        const next = needsPreset
+          ? {
+              ...settings,
+              baseUrl: SILICONFLOW_DEFAULTS.baseUrl,
+              model: SILICONFLOW_DEFAULTS.model,
+            }
+          : settings;
+        setVoiceSettings(next);
+        if (needsPreset) {
+          void invoke("save_voice_settings", {
+            baseUrl: next.baseUrl,
+            model: next.model,
+          }).catch(() => undefined);
+        }
+      })
+      .catch((loadError) => {
+        if (!cancelled) setVoiceError(errorMessage(loadError));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function saveVoiceFields(baseUrl: string, model: string) {
+    const trimmedBaseUrl = baseUrl.trim();
+    if (
+      trimmedBaseUrl &&
+      !/^https?:\/\/\S+$/i.test(trimmedBaseUrl)
+    ) {
+      setVoiceMessage(null);
+      setVoiceError(t("接口地址格式无效"));
+      return;
+    }
+    setVoiceBusy(true);
+    setVoiceError(null);
+    setVoiceMessage(null);
+    try {
+      await invoke("save_voice_settings", {
+        baseUrl: trimmedBaseUrl,
+        model: model.trim(),
+      });
+      setVoiceMessage(t("语音识别设置已保存"));
+    } catch (saveError) {
+      setVoiceError(errorMessage(saveError));
+    } finally {
+      setVoiceBusy(false);
+    }
+  }
+
+  function selectDictationProvider(value: DictationProviderChoice) {
+    setDictationProvider(value);
+    setVoiceError(null);
+    setVoiceMessage(null);
+    if (value === "siliconflow") {
+      const next = {
+        ...voiceSettings,
+        baseUrl: SILICONFLOW_DEFAULTS.baseUrl,
+        model: SILICONFLOW_DEFAULTS.model,
+      };
+      setVoiceSettings(next);
+      void saveVoiceFields(next.baseUrl, next.model);
+    }
+  }
+
+  async function saveVoiceKey() {
+    const key = voiceKey.trim();
+    if (!key) return;
+    const replacing = voiceSettings.hasKey;
+    setVoiceBusy(true);
+    setVoiceError(null);
+    setVoiceMessage(null);
+    try {
+      await invoke("set_voice_key", { key });
+      setVoiceKey("");
+      setVoiceSettings((previous) => ({ ...previous, hasKey: true }));
+      setVoiceMessage(
+        replacing
+          ? t("语音识别 API Key 已保存，重启应用后生效")
+          : t("语音识别 API Key 已保存"),
+      );
+    } catch (saveError) {
+      setVoiceError(errorMessage(saveError));
+    } finally {
+      setVoiceBusy(false);
+    }
+  }
+
+  async function clearVoiceKey() {
+    if (!window.confirm(t("清除语音识别 API Key？"))) return;
+    setVoiceBusy(true);
+    setVoiceError(null);
+    setVoiceMessage(null);
+    try {
+      await invoke("clear_voice_key");
+      setVoiceSettings((previous) => ({ ...previous, hasKey: false }));
+      setVoiceMessage(t("语音识别 API Key 已清除，重启应用后生效"));
+    } catch (clearError) {
+      setVoiceError(errorMessage(clearError));
+    } finally {
+      setVoiceBusy(false);
+    }
+  }
 
   function resetChat() {
     if (!window.confirm(`${t("恢复默认设置")}?`)) return;
@@ -86,6 +229,14 @@ export function ChatSettings({
     setGuardrailsEnabled(true);
     setSessionBudgetUsd(null);
     setTurnBudgetUsd(null);
+    setDictationProvider("siliconflow");
+    const next = {
+      ...voiceSettings,
+      baseUrl: SILICONFLOW_DEFAULTS.baseUrl,
+      model: SILICONFLOW_DEFAULTS.model,
+    };
+    setVoiceSettings(next);
+    void saveVoiceFields(next.baseUrl, next.model);
   }
 
   return (
@@ -294,21 +445,124 @@ export function ChatSettings({
             </span>
             <input type="checkbox" disabled className="h-4 w-4" />
           </label>
-          <label className="flex items-center justify-between gap-3 text-sm">
-            <span className="flex items-center gap-2">
-              {t("语音输入提供商")}
-              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                {t("暂不支持")}
-              </span>
-            </span>
-            <select
-              disabled
-              aria-label={t("语音输入提供商")}
-              className="rounded-md border border-input bg-background px-2 py-1 text-xs text-muted-foreground"
-            >
-              <option>{t("已禁用")}</option>
-            </select>
-          </label>
+          <div className="space-y-2">
+            <label className="flex items-center justify-between gap-3 text-sm">
+              <span>{t("语音输入提供商")}</span>
+              <select
+                aria-label={t("语音输入提供商")}
+                value={dictationProvider}
+                onChange={(event) =>
+                  selectDictationProvider(
+                    event.target.value as DictationProviderChoice,
+                  )
+                }
+                className="rounded-md border border-input bg-background px-2 py-1 text-xs"
+              >
+                <option value="siliconflow">{t("硅基流动")}</option>
+                <option value="custom">{t("自定义 OpenAI 兼容")}</option>
+                <option value="model">{t("当前聊天模型")}</option>
+              </select>
+            </label>
+            {dictationProvider === "model" ? (
+              <p className="text-[11px] text-muted-foreground">
+                {t("使用当前聊天模型转写，模型需支持音频输入。")}
+              </p>
+            ) : (
+              <div className="space-y-2 rounded-md border border-border/60 p-3">
+                <label className="flex items-center justify-between gap-3 text-sm">
+                  <span>{t("接口地址")}</span>
+                  <input
+                    aria-label={t("接口地址")}
+                    value={voiceSettings.baseUrl}
+                    onChange={(event) =>
+                      setVoiceSettings((previous) => ({
+                        ...previous,
+                        baseUrl: event.target.value,
+                      }))
+                    }
+                    className="w-64 rounded-md border border-input bg-background px-2 py-1 text-xs"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-3 text-sm">
+                  <span>{t("识别模型")}</span>
+                  <input
+                    aria-label={t("识别模型")}
+                    value={voiceSettings.model}
+                    onChange={(event) =>
+                      setVoiceSettings((previous) => ({
+                        ...previous,
+                        model: event.target.value,
+                      }))
+                    }
+                    className="w-64 rounded-md border border-input bg-background px-2 py-1 text-xs"
+                  />
+                </label>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={voiceBusy}
+                    onClick={() =>
+                      void saveVoiceFields(
+                        voiceSettings.baseUrl,
+                        voiceSettings.model,
+                      )
+                    }
+                    className="rounded-md border border-border px-3 py-1.5 text-xs disabled:opacity-50"
+                  >
+                    {t("保存")}
+                  </button>
+                </div>
+                <label className="flex items-center justify-between gap-3 text-sm">
+                  <span>{t("语音识别 API Key")}</span>
+                  <input
+                    type="password"
+                    aria-label={t("语音识别 API Key")}
+                    value={voiceKey}
+                    onChange={(event) => setVoiceKey(event.target.value)}
+                    placeholder={
+                      voiceSettings.hasKey
+                        ? t("语音识别 API Key 已存在，输入新值可替换。")
+                        : t("输入 API 密钥")
+                    }
+                    className="w-64 rounded-md border border-input bg-background px-2 py-1 text-xs"
+                  />
+                </label>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={voiceBusy || !voiceKey.trim()}
+                    onClick={() => void saveVoiceKey()}
+                    className="rounded-md border border-border px-3 py-1.5 text-xs disabled:opacity-50"
+                  >
+                    {t("保存密钥")}
+                  </button>
+                  {voiceSettings.hasKey ? (
+                    <button
+                      type="button"
+                      disabled={voiceBusy}
+                      onClick={() => void clearVoiceKey()}
+                      className="rounded-md border border-border px-3 py-1.5 text-xs disabled:opacity-50"
+                    >
+                      {t("清除密钥")}
+                    </button>
+                  ) : null}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  {dictationProvider === "siliconflow"
+                    ? t("SenseVoiceSmall 免费，需在硅基流动控制台完成实名认证。")
+                    : t(
+                        "填写兼容 OpenAI /audio/transcriptions 的服务地址，例如 https://api.siliconflow.cn/v1。",
+                      )}
+                </p>
+              </div>
+            )}
+            {voiceError ? (
+              <p className="text-[11px] text-destructive">{voiceError}</p>
+            ) : null}
+            {voiceMessage ? (
+              <p className="text-[11px] text-muted-foreground">{voiceMessage}</p>
+            ) : null}
+          </div>
           <label className="flex items-center justify-between gap-3 text-sm">
             <span>{t("启用拼写检查")}</span>
             <input

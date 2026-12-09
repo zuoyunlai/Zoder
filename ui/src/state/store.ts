@@ -48,7 +48,11 @@ import {
   subagentAttentionItem,
   type AttentionItem,
 } from "./attention";
-import { getDefaultMode, getModelStatusLineEnabled } from "../preferences";
+import {
+  getDefaultMode,
+  getDictationProvider,
+  getModelStatusLineEnabled,
+} from "../preferences";
 import { harnessStatusLine } from "../harnessStatus";
 import { errorMessage } from "../errors";
 import {
@@ -117,6 +121,12 @@ export interface Usage {
   size: number;
 }
 
+export interface TerminalTab {
+  id: string;
+  title: string;
+  workspace: string;
+}
+
 export interface SideChatState {
   sessionId: string;
   items: TranscriptItem[];
@@ -160,6 +170,8 @@ export interface AppState {
     description?: string;
   } | null;
   sideChat: SideChatState | null;
+  terminalTabs: TerminalTab[];
+  activeTerminalId: string | null;
   init(): Promise<void>;
   newSession(recipeId?: string): Promise<void>;
   openSession(id: string): Promise<void>;
@@ -167,6 +179,10 @@ export interface AppState {
   closeSideChat(): Promise<void>;
   sendSideMessage(text: string): Promise<void>;
   cancelSideChat(): Promise<void>;
+  addTerminalTab(tab: TerminalTab): void;
+  removeTerminalTab(id: string): void;
+  setActiveTerminalId(id: string | null): void;
+  clearTerminalTabs(): void;
   answerSidePermission(optionId: string): void;
   rejectSidePermission(): void;
   loadSessionItems(id: string): Promise<TranscriptItem[]>;
@@ -1596,6 +1612,8 @@ function createState(
     notice: null,
     permission: null,
     sideChat: null,
+    terminalTabs: [],
+    activeTerminalId: null,
     elicitation: null,
     oauth: null,
 
@@ -1803,6 +1821,35 @@ function createState(
           ? { sideChat: { ...state.sideChat, status: "ready" } }
           : {},
       );
+    },
+
+    addTerminalTab(tab) {
+      set((state) => ({
+        terminalTabs: [...state.terminalTabs, tab],
+        activeTerminalId: tab.id,
+      }));
+    },
+
+    removeTerminalTab(id) {
+      set((state) => {
+        const index = state.terminalTabs.findIndex((tab) => tab.id === id);
+        const terminalTabs = state.terminalTabs.filter((tab) => tab.id !== id);
+        const activeTerminalId =
+          state.activeTerminalId === id
+            ? (terminalTabs[Math.max(0, index - 1)]?.id ??
+              terminalTabs[0]?.id ??
+              null)
+            : state.activeTerminalId;
+        return { terminalTabs, activeTerminalId };
+      });
+    },
+
+    setActiveTerminalId(id) {
+      set({ activeTerminalId: id });
+    },
+
+    clearTerminalTabs() {
+      set({ terminalTabs: [], activeTerminalId: null });
     },
 
     answerSidePermission(optionId) {
@@ -2845,13 +2892,21 @@ function createState(
         if (!conn.dictationConfig) {
           return { ready: false, message: "当前后端不支持语音输入" };
         }
+        const provider =
+          getDictationProvider() === "model" ? "model" : "openai";
         const config = await conn.dictationConfig();
-        if (config.providers.model?.configured) {
+        if (config.providers[provider]?.configured) {
           return { ready: true, message: "" };
+        }
+        if (provider === "model") {
+          return {
+            ready: false,
+            message: "当前聊天模型不接受音频输入；请切换到支持音频的模型",
+          };
         }
         return {
           ready: false,
-          message: "当前聊天模型不接受音频输入；请切换到支持音频的模型",
+          message: "请先在 设置 → 聊天 中填写语音识别 API Key",
         };
       } catch (error) {
         return { ready: false, message: errorMessage(error) };
@@ -2863,7 +2918,9 @@ function createState(
       if (!conn.transcribeDictation) {
         throw new Error("当前后端不支持语音输入");
       }
-      return conn.transcribeDictation(audio, mimeType, "model");
+      const provider =
+        getDictationProvider() === "model" ? "model" : "openai";
+      return conn.transcribeDictation(audio, mimeType, provider);
     },
 
     async checkSkillsLock() {

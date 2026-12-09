@@ -1,5 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+
+const { invokeMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+
 import {
   getDefaultMode,
   getGuardrailsEnabled,
@@ -11,6 +24,7 @@ import {
   getToolCallTitlesEnabled,
   getTurnBudgetUsd,
   setDefaultMode,
+  setDictationProvider,
   setGuardrailsEnabled,
   setModelStatusLineEnabled,
   setReplyStyle,
@@ -24,6 +38,18 @@ import { ChatSettings } from "./ChatSettings";
 
 describe("ChatSettings", () => {
   beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "read_voice_settings") {
+        return {
+          baseUrl: "https://api.siliconflow.cn/v1",
+          model: "FunAudioLLM/SenseVoiceSmall",
+          hasKey: true,
+        };
+      }
+      return undefined;
+    });
+    setDictationProvider("siliconflow");
     setDefaultMode("auto");
     setReplyStyle("detailed");
     setShowThinking(true);
@@ -37,6 +63,7 @@ describe("ChatSettings", () => {
 
   afterEach(() => {
     cleanup();
+    setDictationProvider("siliconflow");
     setDefaultMode("smart_approve");
     setReplyStyle("compact");
     setShowThinking(false);
@@ -119,5 +146,75 @@ describe("ChatSettings", () => {
 
     fireEvent.click(screen.getByRole("checkbox", { name: "启用护栏" }));
     expect(getGuardrailsEnabled()).toBe(false);
+  });
+
+  it("switches voice input between SiliconFlow and the chat model", async () => {
+    render(<ChatSettings />);
+
+    const select = screen.getByLabelText("语音输入提供商");
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("read_voice_settings"),
+    );
+
+    fireEvent.change(select, { target: { value: "model" } });
+
+    expect(
+      screen.getByText("使用当前聊天模型转写，模型需支持音频输入。"),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("接口地址")).not.toBeInTheDocument();
+
+    fireEvent.change(select, { target: { value: "siliconflow" } });
+
+    expect(screen.getByLabelText("接口地址")).toHaveValue(
+      "https://api.siliconflow.cn/v1",
+    );
+    expect(invokeMock).toHaveBeenCalledWith("save_voice_settings", {
+      baseUrl: "https://api.siliconflow.cn/v1",
+      model: "FunAudioLLM/SenseVoiceSmall",
+    });
+  });
+
+  it("saves and clears the speech recognition key", async () => {
+    render(<ChatSettings />);
+
+    const keyInput = await screen.findByLabelText("语音识别 API Key");
+    fireEvent.change(keyInput, { target: { value: "sk-test" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存密钥" }));
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("set_voice_key", {
+        key: "sk-test",
+      }),
+    );
+
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "清除密钥" }));
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("clear_voice_key"),
+    );
+    confirm.mockRestore();
+  });
+
+  it("saves a custom ASR endpoint", async () => {
+    render(<ChatSettings />);
+
+    const select = screen.getByLabelText("语音输入提供商");
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("read_voice_settings"),
+    );
+    fireEvent.change(select, { target: { value: "custom" } });
+
+    fireEvent.change(screen.getByLabelText("接口地址"), {
+      target: { value: "https://asr.example.com/v1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("save_voice_settings", {
+        baseUrl: "https://asr.example.com/v1",
+        model: "FunAudioLLM/SenseVoiceSmall",
+      }),
+    );
   });
 });

@@ -1,5 +1,5 @@
 use serde::Serialize;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -152,11 +152,11 @@ impl Drop for Terminal {
     }
 }
 
-pub struct TerminalState(Mutex<Option<Terminal>>);
+pub struct TerminalState(Mutex<HashMap<String, Terminal>>);
 
 impl Default for TerminalState {
     fn default() -> Self {
-        Self(Mutex::new(None))
+        Self(Mutex::new(HashMap::new()))
     }
 }
 
@@ -556,50 +556,55 @@ fn flush_loop<O, E>(
     }
 }
 
+const MAX_TERMINALS: usize = 8;
+
 fn lock_state<'a>(
     state: &'a State<'_, TerminalState>,
-) -> Result<std::sync::MutexGuard<'a, Option<Terminal>>, String> {
+) -> Result<std::sync::MutexGuard<'a, HashMap<String, Terminal>>, String> {
     state.0.lock().map_err(|_| "终端状态不可用".to_string())
 }
 
 fn terminal_by_id<'a>(
-    guard: &'a mut Option<Terminal>,
+    guard: &'a mut HashMap<String, Terminal>,
     id: &str,
 ) -> Result<&'a mut Terminal, String> {
-    let terminal = guard.as_mut().ok_or_else(|| "终端未启动".to_string())?;
-    if terminal.id != id {
-        return Err("终端标识不匹配".to_string());
-    }
-    Ok(terminal)
+    guard.get_mut(id).ok_or_else(|| "终端未启动".to_string())
 }
 
-#[tauri::command(async)]
-pub fn terminal_start(
-    app: AppHandle,
-    state: State<'_, TerminalState>,
-    workspace: String,
-) -> Result<TerminalInfo, String> {
-    let mut guard = lock_state(&state)?;
-    if let Some(terminal) = guard.as_ref() {
-        if terminal.running.load(Ordering::SeqCst) {
-            return Ok(terminal.info());
-        }
+fn insert_terminal(
+    guard: &mut HashMap<String, Terminal>,
+    terminal: Terminal,
+) -> Result<(), String> {
+    if guard.len() >= MAX_TERMINALS {
+        return Err("终端数量已达上限".to_string());
     }
-    let root = validate_workspace(&workspace)?;
-    let (_, command_line) = powershell_command();
-    let id = crate::goose::generate_token();
-    let output_id = id.clone();
-    let exit_id = id.clone();
+    guard.insert(terminal.id.clone(), terminal);
+    Ok(())
+}
+
+fn take_terminal(guard: &mut HashMap<String, Terminal>, id: &str) -> Option<Terminal> {
+    guard.remove(id)
+}
+
+fn spawn_for(
+    app: &AppHandle,
+    id: &str,
+    root: &Path,
+    command_line: &str,
+    shell: &str,
+) -> Result<Terminal, String> {
+    let output_id = id.to_string();
+    let exit_id = id.to_string();
     let output_app = app.clone();
     let exit_app = app.clone();
-    let terminal = spawn_terminal_with(
+    spawn_terminal_with(
         SpawnConfig {
-            id,
-            cwd: &root,
+            id: id.to_string(),
+            cwd: root,
             cols: DEFAULT_COLS,
             rows: DEFAULT_ROWS,
-            command_line: &command_line,
-            shell: "PowerShell".to_string(),
+            command_line,
+            shell: shell.to_string(),
         },
         move |chunk| {
             let _ = output_app.emit(
@@ -619,9 +624,22 @@ pub fn terminal_start(
                 },
             );
         },
-    )?;
+    )
+}
+
+#[tauri::command(async)]
+pub fn terminal_start(
+    app: AppHandle,
+    state: State<'_, TerminalState>,
+    workspace: String,
+) -> Result<TerminalInfo, String> {
+    let root = validate_workspace(&workspace)?;
+    let (_, command_line) = powershell_command();
+    let id = crate::goose::generate_token();
+    let terminal = spawn_for(&app, &id, &root, &command_line, "PowerShell")?;
     let info = terminal.info();
-    *guard = Some(terminal);
+    let mut guard = lock_state(&state)?;
+    insert_terminal(&mut guard, terminal)?;
     Ok(info)
 }
 
@@ -717,48 +735,61 @@ pub fn terminal_resize(
 
 #[tauri::command(async)]
 pub fn terminal_stop(state: State<'_, TerminalState>, id: String) -> Result<(), String> {
-    let mut guard = lock_state(&state)?;
-    if guard.as_ref().map(|terminal| terminal.id == id) != Some(true) {
-        return Ok(());
-    }
-    drop(guard.take());
+    let removed = {
+        let mut guard = lock_state(&state)?;
+        take_terminal(&mut guard, &id)
+    };
+    drop(removed);
     Ok(())
+}
+
+#[tauri::command(async)]
+pub fn terminal_stop_all(state: State<'_, TerminalState>) -> Result<(), String> {
+    let removed: Vec<Terminal> = {
+        let mut guard = lock_state(&state)?;
+        guard.drain().map(|(_, terminal)| terminal).collect()
+    };
+    drop(removed);
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn terminal_list(state: State<'_, TerminalState>) -> Result<Vec<TerminalInfo>, String> {
+    let guard = lock_state(&state)?;
+    Ok(guard.values().map(Terminal::info).collect())
 }
 
 #[tauri::command(async)]
 pub fn terminal_restart(
     app: AppHandle,
     state: State<'_, TerminalState>,
+    id: String,
     workspace: String,
 ) -> Result<TerminalInfo, String> {
-    {
+    let root = validate_workspace(&workspace)?;
+    let (_, command_line) = powershell_command();
+    let removed = {
         let mut guard = lock_state(&state)?;
-        drop(guard.take());
-    }
-    terminal_start(app, state, workspace)
+        take_terminal(&mut guard, &id)
+    };
+    drop(removed);
+    let terminal = spawn_for(&app, &id, &root, &command_line, "PowerShell")?;
+    let info = terminal.info();
+    let mut guard = lock_state(&state)?;
+    guard.insert(id, terminal);
+    Ok(info)
 }
 
 #[tauri::command(async)]
 pub fn terminal_snapshot(state: State<'_, TerminalState>, id: String) -> Result<String, String> {
     let guard = lock_state(&state)?;
-    let Some(terminal) = guard.as_ref() else {
-        return Err("终端未启动".to_string());
-    };
-    if terminal.id != id {
-        return Err("终端标识不匹配".to_string());
-    }
+    let terminal = guard.get(&id).ok_or_else(|| "终端未启动".to_string())?;
     let ring = terminal
         .ring
         .lock()
         .map_err(|_| "终端缓冲不可用".to_string())?;
     let bytes: Vec<u8> = ring.iter().copied().collect();
     Ok(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-#[tauri::command(async)]
-pub fn terminal_status(state: State<'_, TerminalState>) -> Option<TerminalInfo> {
-    let guard = lock_state(&state).ok()?;
-    guard.as_ref().map(Terminal::info)
 }
 
 #[cfg(test)]
@@ -774,9 +805,22 @@ mod tests {
         O: Fn(&[u8]) + Send + 'static,
         E: Fn(i32) + Send + 'static,
     {
+        spawn_test_id("test", command, on_output, on_exit)
+    }
+
+    fn spawn_test_id<O, E>(
+        id: &str,
+        command: &str,
+        on_output: O,
+        on_exit: E,
+    ) -> Result<Terminal, String>
+    where
+        O: Fn(&[u8]) + Send + 'static,
+        E: Fn(i32) + Send + 'static,
+    {
         spawn_terminal_with(
             SpawnConfig {
-                id: "test".to_string(),
+                id: id.to_string(),
                 cwd: Path::new("C:\\"),
                 cols: 80,
                 rows: 24,
@@ -962,5 +1006,64 @@ mod tests {
         });
         let text = String::from_utf8(chunks.into_inner().concat()).unwrap();
         assert_eq!(text, "中");
+    }
+
+    #[test]
+    fn two_terminals_keep_their_output_separate() {
+        let alpha = Arc::new(Mutex::new(Vec::new()));
+        let beta = Arc::new(Mutex::new(Vec::new()));
+        let (tx_a, rx_a) = std::sync::mpsc::channel();
+        let (tx_b, rx_b) = std::sync::mpsc::channel();
+        let a_sink = Arc::clone(&alpha);
+        let b_sink = Arc::clone(&beta);
+        let a = spawn_test_id(
+            "a",
+            &cmd_line("echo alpha"),
+            move |chunk| a_sink.lock().unwrap().extend_from_slice(chunk),
+            move |code| {
+                let _ = tx_a.send(code);
+            },
+        )
+        .unwrap();
+        let b = spawn_test_id(
+            "b",
+            &cmd_line("echo beta"),
+            move |chunk| b_sink.lock().unwrap().extend_from_slice(chunk),
+            move |code| {
+                let _ = tx_b.send(code);
+            },
+        )
+        .unwrap();
+
+        assert_eq!(rx_a.recv_timeout(Duration::from_secs(10)).unwrap(), 0);
+        assert_eq!(rx_b.recv_timeout(Duration::from_secs(10)).unwrap(), 0);
+        let a_text = String::from_utf8_lossy(&alpha.lock().unwrap()).into_owned();
+        let b_text = String::from_utf8_lossy(&beta.lock().unwrap()).into_owned();
+        assert!(
+            a_text.contains("alpha") && !a_text.contains("beta"),
+            "{a_text}"
+        );
+        assert!(
+            b_text.contains("beta") && !b_text.contains("alpha"),
+            "{b_text}"
+        );
+        drop(a);
+        drop(b);
+    }
+
+    #[test]
+    fn taking_one_terminal_leaves_the_other_running() {
+        let mut terminals: HashMap<String, Terminal> = HashMap::new();
+        let a = spawn_test_id("a", "cmd.exe /Q", |_| {}, |_| {}).unwrap();
+        let b = spawn_test_id("b", "cmd.exe /Q", |_| {}, |_| {}).unwrap();
+        terminals.insert("a".to_string(), a);
+        terminals.insert("b".to_string(), b);
+
+        let removed = take_terminal(&mut terminals, "a");
+        assert!(removed.is_some());
+        drop(removed);
+        assert!(!terminals.contains_key("a"));
+        assert!(terminals.get("b").unwrap().running.load(Ordering::SeqCst));
+        assert!(take_terminal(&mut terminals, "missing").is_none());
     }
 }

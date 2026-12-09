@@ -1274,14 +1274,10 @@ export default function App() {
 
   useEffect(() => {
     if (terminalEnabled || !isTauri()) return;
-    void invoke<{ id: string } | null>("terminal_status")
-      .then((info) => {
-        if (info) return invoke("terminal_stop", { id: info.id });
-        return undefined;
-      })
-      .catch(() => {
-        // Stopping a hidden terminal is best effort.
-      });
+    useAppStore.getState().clearTerminalTabs();
+    void invoke("terminal_stop_all").catch(() => {
+      // Stopping hidden terminals is best effort.
+    });
   }, [terminalEnabled]);
 
   useEffect(() => {

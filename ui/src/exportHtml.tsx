@@ -6,6 +6,12 @@ import { redactText } from "./redaction";
 
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
 
+const encoder = new TextEncoder();
+
+function byteLength(text: string): number {
+  return encoder.encode(text).length;
+}
+
 const STATUS_LABEL: Record<string, string> = {
   pending: "等待中",
   in_progress: "执行中",
@@ -211,26 +217,27 @@ export function sessionToHtml(
   )}</p></header>`;
 
   const sections: string[] = [];
-  let size = header.length;
+  let size = byteLength(header);
   let truncated = false;
   let omittedImages = false;
   let redacted = false;
   for (const item of input.items) {
     let section = itemHtml(item);
-    if (size + section.html.length > maxBytes && section.hasImages) {
+    if (size + byteLength(section.html) > maxBytes && section.hasImages) {
       const slim = itemHtml(item, true);
-      if (size + slim.html.length <= maxBytes) {
+      if (size + byteLength(slim.html) <= maxBytes) {
         omittedImages = true;
         section = slim;
       }
     }
-    if (size + section.html.length > maxBytes) {
+    const sectionBytes = byteLength(section.html);
+    if (size + sectionBytes > maxBytes) {
       truncated = true;
       break;
     }
     if (section.redacted) redacted = true;
     sections.push(section.html);
-    size += section.html.length;
+    size += sectionBytes;
   }
 
   const notices = [

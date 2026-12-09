@@ -59,6 +59,36 @@ describe("SessionBranchChip", () => {
     expect(screen.getByText("继承 3 条消息")).toBeInTheDocument();
   });
 
+  it("renders the branch menu fixed so the session list cannot clip it", () => {
+    render(
+      <SessionBranchChip
+        session={sessions[1]}
+        sessions={sessions}
+        onOpen={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /分支自 Two/ }));
+
+    expect(screen.getByRole("menu")).toHaveClass("fixed");
+  });
+
+  it("closes the branch menu with Escape", () => {
+    render(
+      <SessionBranchChip
+        session={sessions[1]}
+        sessions={sessions}
+        onOpen={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /分支自 Two/ }));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
   it("renders nothing without a parent", () => {
     const { container } = render(
       <SessionBranchChip

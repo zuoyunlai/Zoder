@@ -90,10 +90,17 @@ describe("ArchiveManager", () => {
     const onOpenSession = vi.fn();
     const onUnarchiveSession = vi.fn();
     const onDeleteSession = vi.fn();
-    renderManager({ onOpenSession, onUnarchiveSession, onDeleteSession });
+    const onClose = vi.fn();
+    renderManager({
+      onOpenSession,
+      onUnarchiveSession,
+      onDeleteSession,
+      onClose,
+    });
 
     fireEvent.click(screen.getByLabelText("打开 Archived A"));
     expect(onOpenSession).toHaveBeenCalledWith(sessions[0]);
+    expect(onClose).toHaveBeenCalled();
 
     fireEvent.click(screen.getByLabelText("恢复 Archived A"));
     expect(onUnarchiveSession).toHaveBeenCalledWith(sessions[0]);

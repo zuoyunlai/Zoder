@@ -1,4 +1,4 @@
-import { normalizeWorkspacePath, workspaceName } from "./workspace";
+import { canonicalWorkspaceKey, normalizeWorkspacePath, workspaceName } from "./workspace";
 import { createVersionedStorage } from "./settings/schema";
 
 export interface Project {
@@ -29,9 +29,9 @@ export function projectForPath(
   projects: Project[],
   path: string,
 ): Project | undefined {
-  const normalized = normalizeWorkspacePath(path);
+  const key = canonicalWorkspaceKey(path);
   return projects.find(
-    (project) => normalizeWorkspacePath(project.path) === normalized,
+    (project) => canonicalWorkspaceKey(project.path) === key,
   );
 }
 
