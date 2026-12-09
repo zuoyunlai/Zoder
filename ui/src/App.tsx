@@ -100,6 +100,7 @@ import {
   saveProjects,
   type Project,
 } from "./projects";
+import { visibleProviderOptions } from "./providers";
 import { applyThemeMode, loadThemeMode } from "./theme/mode";
 import type { DirEntry } from "./workspace";
 import {
@@ -438,6 +439,24 @@ export default function App() {
   );
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [configuredProviderIds, setConfiguredProviderIds] = useState<
+    Set<string> | null
+  >(null);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let cancelled = false;
+    void invoke<Array<{ id: string }>>("list_model_providers")
+      .then((list) => {
+        if (cancelled) return;
+        setConfiguredProviderIds(
+          new Set(list.map((provider) => provider.id)),
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [settingsOpen]);
   const [archiveManagerOpen, setArchiveManagerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [handoff, setHandoff] = useState<{
@@ -1116,6 +1135,11 @@ export default function App() {
   const providerState = parseProviders(configOptions);
   const thinkingState = parseThinkingEffort(configOptions);
   const providerOptions = providerState?.options ?? [];
+  const composerProviderOptions = visibleProviderOptions(
+    providerOptions,
+    configuredProviderIds,
+    providerState?.currentValue,
+  );
   const currentSession = sessions.find(
     (session) => session.sessionId === currentId,
   );
@@ -1701,17 +1725,24 @@ export default function App() {
 
   const leftPanel = (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center justify-between border-b border-border px-3 py-2">
-        <span className="flex items-center gap-2 text-sm font-semibold">
-          <MessageSquare className="h-4 w-4 text-primary" />
-          {t("会话")}
+      <div className="flex items-center justify-between border-b border-border/70 px-3 py-2">
+        <span className="flex min-w-0 items-center gap-2">
+          <img
+            src="/zoder.svg"
+            alt=""
+            aria-hidden="true"
+            className="h-5 w-5 shrink-0"
+          />
+          <span className="truncate text-sm font-semibold tracking-tight">
+            Zoder
+          </span>
         </span>
         <button
           type="button"
           onClick={() => setLeftOpen(false)}
           aria-label={t("收起左侧栏")}
           title={t("收起左侧栏")}
-          className="rounded p-1 text-muted-foreground hover:text-foreground"
+          className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
           <PanelLeftClose className="h-4 w-4" />
         </button>
@@ -1943,7 +1974,7 @@ export default function App() {
             )?.name ??
             modelState.current ??
             "",
-          providers: providerOptions.map((provider) => ({
+          providers: composerProviderOptions.map((provider) => ({
             value: provider.value,
             label: provider.name,
           })),
@@ -2152,13 +2183,13 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-screen flex-col bg-background text-foreground">
-      <div className="relative flex min-h-0 flex-1">
+    <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {isDesktop && leftOpen ? (
           <>
             <aside
               style={{ width: leftWidth }}
-              className="flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground"
+              className="flex shrink-0 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground"
             >
               {leftPanel}
             </aside>
@@ -2181,13 +2212,13 @@ export default function App() {
               className="app-overlay fixed inset-0 z-30"
               onClick={() => setLeftOpen(false)}
             />
-            <aside className="fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground shadow-2xl">
+            <aside className="fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground shadow-2xl">
               {leftPanel}
             </aside>
           </>
         ) : null}
 
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <header className="relative z-20 flex items-center gap-2 border-b border-border/70 bg-background/80 px-4 py-2.5 backdrop-blur-sm">
             <button
               type="button"
@@ -2380,7 +2411,7 @@ export default function App() {
             />
             <aside
               style={{ width: rightWidth }}
-              className="flex shrink-0 flex-col border-l border-sidebar-border bg-sidebar text-sidebar-foreground"
+              className="flex shrink-0 flex-col overflow-hidden border-l border-sidebar-border bg-sidebar text-sidebar-foreground"
             >
               {rightPanel}
             </aside>
@@ -2392,7 +2423,7 @@ export default function App() {
               className="app-overlay fixed inset-0 z-30"
               onClick={closeRightPanel}
             />
-            <aside className="fixed inset-y-0 right-0 z-40 flex w-80 max-w-[85vw] flex-col border-l border-sidebar-border bg-sidebar text-sidebar-foreground shadow-2xl">
+            <aside className="fixed inset-y-0 right-0 z-40 flex w-80 max-w-[85vw] flex-col overflow-hidden border-l border-sidebar-border bg-sidebar text-sidebar-foreground shadow-2xl">
               {rightPanel}
             </aside>
           </>

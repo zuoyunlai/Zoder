@@ -244,7 +244,7 @@ export function ChatSettings({
 
   return (
     <div className="space-y-4">
-      <section className="rounded-lg border border-border p-4">
+      <section className="rounded-lg border border-border bg-background/60 p-4">
         <h3 className="text-sm font-medium">{t("默认模式")}</h3>
         <p className="mt-1 text-xs text-muted-foreground">
           {t("选择新会话使用的默认模式；已有会话保持当前模式。")}
@@ -281,7 +281,7 @@ export function ChatSettings({
         </div>
       </section>
 
-      <section className="flex items-center justify-between gap-3 rounded-lg border border-border p-4">
+      <section className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background/60 p-4">
         <div>
           <h3 className="text-sm font-medium">{t("项目提示（.goosehints）")}</h3>
           <p className="mt-1 text-xs text-muted-foreground">
@@ -300,7 +300,7 @@ export function ChatSettings({
         </button>
       </section>
 
-      <section className="rounded-lg border border-border p-4">
+      <section className="rounded-lg border border-border bg-background/60 p-4">
         <h3 className="text-sm font-medium">{t("回复风格")}</h3>
         <p className="mt-1 text-xs text-muted-foreground">
           {t("选择工具调用和回复的展示方式。")}
@@ -351,7 +351,7 @@ export function ChatSettings({
         </div>
       </section>
 
-      <section className="rounded-lg border border-border p-4">
+      <section className="rounded-lg border border-border bg-background/60 p-4">
         <h3 className="text-sm font-medium">{t("上下文与成本护栏")}</h3>
         <p className="mt-1 text-xs text-muted-foreground">
           {t("上下文接近上限或成本超过预算时，在聊天上方显示提示。")}
@@ -400,7 +400,7 @@ export function ChatSettings({
         </div>
       </section>
 
-      <section className="rounded-lg border border-border p-4">
+      <section className="rounded-lg border border-border bg-background/60 p-4">
         <h3 className="text-sm font-medium">{t("模型可见状态")}</h3>
         <p className="mt-1 text-xs text-muted-foreground">
           {t(
@@ -436,7 +436,7 @@ export function ChatSettings({
         </p>
       </section>
 
-      <section className="rounded-lg border border-border p-4">
+      <section className="rounded-lg border border-border bg-background/60 p-4">
         <h3 className="text-sm font-medium">{t("输入建议")}</h3>
         <label className="mt-3 flex items-center justify-between gap-3 text-sm">
           <span>{t("每轮结束后建议下一个问题")}</span>
@@ -456,7 +456,7 @@ export function ChatSettings({
         </p>
       </section>
 
-      <section className="rounded-lg border border-border p-4">
+      <section className="rounded-lg border border-border bg-background/60 p-4">
         <h3 className="text-sm font-medium">{t("输入与安全")}</h3>
         <div className="mt-3 space-y-3">
           <label className="flex items-center justify-between gap-3 text-sm">

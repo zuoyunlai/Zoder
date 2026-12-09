@@ -169,53 +169,54 @@ export function RightDock({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-1 border-b border-border/70 px-2 py-1.5">
-        <button
-          type="button"
-          aria-label={t("从这里开始")}
-          title={t("从这里开始")}
-          onClick={() => onModeChange("home")}
-          className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <Home className="h-3.5 w-3.5" />
-        </button>
-        {modes.map((value) => {
-          const label = t(
-            value === "files"
-              ? "文件"
-              : value === "browser"
-                ? "浏览器"
-                : value === "changes"
-                  ? "代码变更"
-                  : value === "git"
-                    ? "Git"
-                    : value === "sidechat"
-                      ? "侧边对话"
-                      : value === "terminal"
-                        ? "终端"
-                        : "可视化",
-          );
-          return (
-            <button
-              key={value}
-              type="button"
-              aria-label={label}
-              title={label}
-              aria-pressed={mode === value}
-              onClick={() => onModeChange(value)}
-              className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
-                mode === value
-                  ? "bg-primary/10 text-primary"
-                  : "text-muted-foreground hover:bg-accent hover:text-foreground"
-              }`}
-            >
-              {MODE_ICONS[value]}
-              <span className="hidden @min-[420px]:inline">{label}</span>
-            </button>
-          );
-        })}
-        <span className="flex-1" />
+    <div className="@container flex min-h-0 flex-1 flex-col">
+      <div className="flex items-start gap-1 border-b border-border/70 px-2 py-1.5">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+          <button
+            type="button"
+            aria-label={t("从这里开始")}
+            title={t("从这里开始")}
+            onClick={() => onModeChange("home")}
+            className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <Home className="h-3.5 w-3.5" />
+          </button>
+          {modes.map((value) => {
+            const label = t(
+              value === "files"
+                ? "文件"
+                : value === "browser"
+                  ? "浏览器"
+                  : value === "changes"
+                    ? "代码变更"
+                    : value === "git"
+                      ? "Git"
+                      : value === "sidechat"
+                        ? "侧边对话"
+                        : value === "terminal"
+                          ? "终端"
+                          : "可视化",
+            );
+            return (
+              <button
+                key={value}
+                type="button"
+                aria-label={label}
+                title={label}
+                aria-pressed={mode === value}
+                onClick={() => onModeChange(value)}
+                className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
+                  mode === value
+                    ? "bg-primary/10 text-primary"
+                    : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                }`}
+              >
+                {MODE_ICONS[value]}
+                <span className="hidden @min-[420px]:inline">{label}</span>
+              </button>
+            );
+          })}
+        </div>
         <CloseButton label={t("关闭右侧栏")} onClick={onClosePanel} />
       </div>
 
@@ -284,7 +285,7 @@ function CloseButton({ label, onClick }: { label: string; onClick: () => void })
       aria-label={label}
       title={label}
       onClick={onClick}
-      className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+      className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
     >
       <PanelRightClose className="h-4 w-4" />
     </button>

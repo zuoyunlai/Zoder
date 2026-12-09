@@ -355,13 +355,7 @@ export function SessionList({
 
   return (
     <div className="@container flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-2 px-4 pb-1 pt-4">
-        <span className="grid h-6 w-6 place-items-center rounded-md bg-primary text-[11px] font-bold text-primary-foreground shadow-sm">
-          Z
-        </span>
-        <span className="text-sm font-semibold tracking-tight">Zoder</span>
-      </div>
-      <div className="flex flex-col gap-2 px-3 pb-2 pt-2 @min-[270px]:flex-row">
+      <div className="flex flex-col gap-2 px-3 pb-2 pt-3 @min-[270px]:flex-row">
         <button
           type="button"
           onClick={() => {
@@ -370,7 +364,7 @@ export function SessionList({
             }
           }}
           disabled={!activeGroup}
-          className="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 disabled:opacity-50"
+          className="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-primary-surface px-3 py-2 text-sm font-medium text-primary-surface-foreground shadow-sm transition-colors hover:bg-[var(--primary-surface-hover)] disabled:opacity-50"
         >
           <MessageSquarePlus className="h-4 w-4" />
           {t("新建会话")}

@@ -2,6 +2,7 @@ import type {
   SessionNotification,
   SessionUpdate,
 } from "@agentclientprotocol/sdk";
+import type { WireUsage } from "../usage";
 import { translate } from "../i18n";
 
 export interface DiffFile {
@@ -65,6 +66,7 @@ export type TranscriptItem =
       text?: string;
       messageId?: string;
       created?: number;
+      usage?: WireUsage;
     }
   | {
       kind: "thought";

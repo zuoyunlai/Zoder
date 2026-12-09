@@ -258,7 +258,7 @@ export function AgentSettings() {
 
   return (
     <div className="space-y-4">
-      <section className="rounded-lg border border-border p-4">
+      <section className="rounded-lg border border-border bg-background/60 p-4">
         <h3 className="text-sm font-medium">{t("Agent 循环")}</h3>
         <p className="mt-1 text-xs text-muted-foreground">
           {t("控制智能体的轮次、上下文压缩与命令识别。")}
@@ -441,7 +441,7 @@ export function AgentSettings() {
         ) : null}
       </section>
 
-      <section className="rounded-lg border border-border p-4">
+      <section className="rounded-lg border border-border bg-background/60 p-4">
         <h3 className="flex items-center gap-2 text-sm font-medium">
           {t("外部后端（ACP）")}
           <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">

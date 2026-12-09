@@ -100,7 +100,7 @@ export function PrivacySettings() {
         ) : null}
       </div>
 
-      <details className="rounded-md border border-border p-3 text-xs">
+      <details className="rounded-md border border-border bg-background/60 p-3 text-xs">
         <summary className="cursor-pointer font-medium">
           {t("内置规则")}（{builtin.length}）
         </summary>

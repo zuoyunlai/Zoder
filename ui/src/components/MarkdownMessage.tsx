@@ -21,16 +21,16 @@ function CodeBlock({ code, language }: { code: string; language?: string }) {
   }
 
   return (
-    <div className="my-2 overflow-hidden rounded-md border border-border">
-      <div className="flex items-center justify-between border-b border-border bg-muted/50 px-3 py-1 text-[11px] text-muted-foreground">
-        <span>{language ?? t("代码")}</span>
-        <span className="flex items-center gap-2">
+    <div className="my-3 overflow-hidden rounded-lg border border-border/80 bg-background/60">
+      <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/40 px-3 py-1.5 text-[11px] text-muted-foreground">
+        <span className="truncate font-mono">{language ?? t("代码")}</span>
+        <span className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             aria-label={t("自动换行")}
             aria-pressed={wrap}
             onClick={() => setWrap((value) => !value)}
-            className={`rounded px-1 py-0.5 hover:text-foreground ${
+            className={`rounded px-1.5 py-0.5 transition-colors hover:bg-accent hover:text-foreground ${
               wrap ? "text-foreground" : ""
             }`}
           >
@@ -40,7 +40,7 @@ function CodeBlock({ code, language }: { code: string; language?: string }) {
             type="button"
             aria-label={copied ? t("已复制") : t("复制代码")}
             onClick={() => void copy()}
-            className="flex items-center gap-1 rounded px-1 py-0.5 hover:text-foreground"
+            className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-accent hover:text-foreground"
           >
             {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
             {copied ? t("已复制") : t("复制")}
@@ -48,7 +48,7 @@ function CodeBlock({ code, language }: { code: string; language?: string }) {
         </span>
       </div>
       <pre
-        className={`overflow-x-auto bg-background p-3 text-xs leading-relaxed ${
+        className={`overflow-x-auto p-3.5 text-xs leading-[1.65] ${
           wrap ? "whitespace-pre-wrap break-words" : ""
         }`}
       >
@@ -82,7 +82,7 @@ type CodeElementProps = { className?: string; children?: ReactNode };
 const components: Components = {
   pre({ children, node }) {
     if (!isValidElement<CodeElementProps>(children)) {
-      return <pre className="overflow-x-auto text-xs">{children}</pre>;
+      return <pre className="overflow-x-auto text-xs leading-[1.65]">{children}</pre>;
     }
     const code = String(children.props.children ?? "").replace(/\n$/, "");
     const language = /language-([\w-]+)/.exec(
@@ -95,12 +95,11 @@ const components: Components = {
     );
   },
   code({ children, className }) {
+    if (/language-/.test(className ?? "")) {
+      return <code className={className}>{children}</code>;
+    }
     return (
-      <code
-        className={`rounded bg-muted px-1 py-0.5 font-mono text-[0.85em] ${
-          className ?? ""
-        }`}
-      >
+      <code className="rounded-md border border-border/60 bg-muted/60 px-1.5 py-0.5 font-mono text-[0.85em] text-foreground">
         {children}
       </code>
     );
@@ -109,7 +108,7 @@ const components: Components = {
     return (
       <p
         data-line={sourceLine(node)}
-        className="my-1.5 leading-relaxed first:mt-0 last:mb-0"
+        className="my-2.5 leading-[1.7] first:mt-0 last:mb-0"
       >
         {children}
       </p>
@@ -125,10 +124,20 @@ const components: Components = {
         href={target}
         target="_blank"
         rel="noreferrer noopener"
-        className="text-sky-600 underline underline-offset-2 dark:text-sky-400"
+        className="font-medium text-primary underline decoration-primary/40 underline-offset-[3px] transition-colors hover:decoration-primary"
       >
         {children}
       </a>
+    );
+  },
+  strong({ children }) {
+    return <strong className="font-semibold text-foreground">{children}</strong>;
+  },
+  del({ children }) {
+    return (
+      <del className="text-muted-foreground decoration-muted-foreground/60">
+        {children}
+      </del>
     );
   },
   img({ src, alt }) {
@@ -138,32 +147,48 @@ const components: Components = {
         alt={alt ?? ""}
         loading="lazy"
         referrerPolicy="no-referrer"
-        className="my-2 max-h-80 max-w-full rounded-md border border-border object-contain"
+        className="my-3 max-h-80 max-w-full rounded-lg border border-border/70 object-contain shadow-[var(--shadow-raised)]"
       />
     );
   },
   ul({ children }) {
     return (
-      <ul className="my-1.5 list-disc space-y-0.5 pl-5">{children}</ul>
+      <ul className="my-2 list-disc space-y-1 pl-5 marker:text-muted-foreground">
+        {children}
+      </ul>
     );
   },
   ol({ children }) {
     return (
-      <ol className="my-1.5 list-decimal space-y-0.5 pl-5">{children}</ol>
+      <ol className="my-2 list-decimal space-y-1 pl-5 marker:text-muted-foreground">
+        {children}
+      </ol>
     );
   },
   li({ children, node }) {
     return (
-      <li data-line={sourceLine(node)} className="leading-relaxed">
+      <li data-line={sourceLine(node)} className="leading-[1.7]">
         {children}
       </li>
+    );
+  },
+  input({ type, checked }) {
+    if (type !== "checkbox") return null;
+    return (
+      <input
+        type="checkbox"
+        checked={Boolean(checked)}
+        disabled
+        readOnly
+        className="mr-1.5 h-3.5 w-3.5 translate-y-[1px] accent-primary"
+      />
     );
   },
   h1({ children, node }) {
     return (
       <h1
         data-line={sourceLine(node)}
-        className="mb-1 mt-3 text-base font-semibold first:mt-0"
+        className="mb-2 mt-5 text-[1.0625rem] font-semibold leading-snug tracking-tight first:mt-0"
       >
         {children}
       </h1>
@@ -173,7 +198,7 @@ const components: Components = {
     return (
       <h2
         data-line={sourceLine(node)}
-        className="mb-1 mt-3 text-sm font-semibold first:mt-0"
+        className="mb-1.5 mt-4 text-[0.95rem] font-semibold leading-snug tracking-tight first:mt-0"
       >
         {children}
       </h2>
@@ -183,37 +208,55 @@ const components: Components = {
     return (
       <h3
         data-line={sourceLine(node)}
-        className="mb-1 mt-2 text-sm font-semibold first:mt-0"
+        className="mb-1 mt-3 text-sm font-semibold leading-snug first:mt-0"
       >
         {children}
       </h3>
+    );
+  },
+  h4({ children, node }) {
+    return (
+      <h4
+        data-line={sourceLine(node)}
+        className="mb-1 mt-2.5 text-sm font-medium leading-snug first:mt-0"
+      >
+        {children}
+      </h4>
     );
   },
   blockquote({ children, node }) {
     return (
       <blockquote
         data-line={sourceLine(node)}
-        className="my-2 border-l-2 border-border pl-3 text-muted-foreground"
+        className="my-3 rounded-r-lg border-l-2 border-primary/50 bg-primary/5 py-1 pl-3 pr-2 text-muted-foreground"
       >
         {children}
       </blockquote>
     );
   },
   hr({ node }) {
-    return <hr data-line={sourceLine(node)} className="my-3 border-border" />;
+    return <hr data-line={sourceLine(node)} className="my-4 border-border/70" />;
   },
   table({ children, node }) {
     return (
-      <div data-line={sourceLine(node)} className="my-2 overflow-x-auto">
-        <table className="w-full border-collapse text-xs">{children}</table>
+      <div
+        data-line={sourceLine(node)}
+        className="my-3 overflow-hidden rounded-lg border border-border/80"
+      >
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-[13px]">{children}</table>
+        </div>
       </div>
     );
+  },
+  tr({ children }) {
+    return <tr className="even:bg-muted/20">{children}</tr>;
   },
   th({ children, node }) {
     return (
       <th
         data-line={sourceLine(node)}
-        className="border border-border bg-muted/50 px-2 py-1 text-left font-medium"
+        className="border-b border-border bg-muted/60 px-2.5 py-1.5 text-left font-medium text-foreground"
       >
         {children}
       </th>
@@ -223,7 +266,7 @@ const components: Components = {
     return (
       <td
         data-line={sourceLine(node)}
-        className="border border-border px-2 py-1 align-top"
+        className="border-b border-border/60 px-2.5 py-1.5 align-top"
       >
         {children}
       </td>
@@ -235,7 +278,7 @@ const REMARK_PLUGINS = [remarkGfm];
 
 function MarkdownMessageComponent({ text }: { text: string }) {
   return (
-    <div className="text-sm">
+    <div className="markdown-body text-sm">
       <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
         {text}
       </ReactMarkdown>

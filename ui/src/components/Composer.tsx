@@ -678,7 +678,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       >
         <div
           ref={menuRootRef}
-          className="@container relative rounded-2xl border border-border/80 bg-card shadow-[var(--shadow-raised)] transition-[border-color,box-shadow] focus-within:border-primary/40 focus-within:ring-4 focus-within:ring-primary/10"
+          className="@container relative rounded-[calc(var(--radius)+0.25rem)] border border-border/80 bg-card shadow-[var(--shadow-raised)] transition-[border-color,box-shadow] focus-within:border-primary/40 focus-within:ring-4 focus-within:ring-primary/10"
         >
           {showCommandsDisabledHint ? (
             <p

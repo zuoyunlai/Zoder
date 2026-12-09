@@ -136,7 +136,7 @@ export function AutonomySettings() {
           className="ml-auto w-48 rounded-md border border-input bg-background px-2 py-1 text-xs outline-none"
         />
       </div>
-      <ul className="divide-y divide-border rounded-lg border border-border">
+      <ul className="divide-y divide-border rounded-lg border border-border bg-background/60">
         {filtered.map((tool) => {
           const localized = localizedToolDescription(
             tool.name,

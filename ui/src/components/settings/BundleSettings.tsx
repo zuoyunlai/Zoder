@@ -191,7 +191,7 @@ export function BundleSettings() {
         </p>
       </div>
 
-      <div className="space-y-2 rounded-md border border-border p-3">
+      <div className="space-y-2 rounded-md border border-border bg-background/60 p-3">
         <p className="text-sm font-medium">{t("导出集合包")}</p>
         <div className="grid gap-2 md:grid-cols-2">
           <input
@@ -235,7 +235,7 @@ export function BundleSettings() {
         ) : null}
       </div>
 
-      <div className="space-y-2 rounded-md border border-border p-3">
+      <div className="space-y-2 rounded-md border border-border bg-background/60 p-3">
         <p className="text-sm font-medium">{t("导入集合包")}</p>
         <textarea
           aria-label={t("导入集合包 JSON")}
@@ -263,7 +263,7 @@ export function BundleSettings() {
         </button>
       </div>
 
-      <div className="space-y-2 rounded-md border border-border p-3">
+      <div className="space-y-2 rounded-md border border-border bg-background/60 p-3">
         <p className="text-sm font-medium">{t("从 catalog 导入")}</p>
         <div className="flex gap-2">
           <input

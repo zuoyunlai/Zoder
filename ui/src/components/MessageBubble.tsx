@@ -4,10 +4,11 @@ import {
   useMemo,
   useState,
 } from "react";
-import { Check, Copy, FileText, GitBranch, Quote, RotateCcw } from "lucide-react";
+import { Check, Copy, FileText, GitBranch, Quote, RotateCcw, Zap } from "lucide-react";
 import { transcriptText, type TranscriptItem } from "../acp/transcript";
 import { splitStableMarkdown } from "../acp/markdownSplit";
 import { useT } from "../i18n";
+import { formatCost, type WireUsage } from "../usage";
 import { MarkdownMessage } from "./MarkdownMessage";
 
 type BubbleItem = Extract<
@@ -37,13 +38,185 @@ function CopyButton({ text, dark }: { text: string; dark?: boolean }) {
       onClick={() => void copy()}
       className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 ${
         dark
-          ? "text-primary-foreground/70 hover:text-primary-foreground"
+          ? "text-primary-surface-foreground/70 hover:text-primary-surface-foreground"
           : "text-muted-foreground hover:text-foreground"
       }`}
     >
       {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
       {copied ? t("已复制") : t("复制")}
     </button>
+  );
+}
+
+function compactTokens(value: number): string {
+  const trim = (text: string) => text.replace(/\.0$/, "");
+  if (value >= 1_000_000) {
+    return `${trim((value / 1_000_000).toFixed(value < 10_000_000 ? 1 : 0))}m`;
+  }
+  if (value >= 1000) {
+    return `${trim((value / 1000).toFixed(value < 10_000 ? 1 : 0))}k`;
+  }
+  return String(value);
+}
+
+function formatDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
+}
+
+function formatLatency(ms: number): string {
+  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
+}
+
+function UsageRow({
+  label,
+  value,
+  hint,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+}) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="text-right text-foreground tabular-nums">
+        {value}
+        {hint ? (
+          <span className="ml-1 text-muted-foreground">{hint}</span>
+        ) : null}
+      </dd>
+    </div>
+  );
+}
+
+function UsageFooter({ usage }: { usage: WireUsage }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const input = usage.inputTokens ?? 0;
+  const output = usage.outputTokens ?? 0;
+  const total = usage.totalTokens ?? input + output;
+  const cacheRead = usage.cacheReadTokens ?? 0;
+  const elapsed = usage.elapsedMs ?? 0;
+  const ttft = usage.timeToFirstTokenMs ?? 0;
+  const speed =
+    elapsed > 0 && output > 0
+      ? Math.round(output / (elapsed / 1000))
+      : null;
+  const cost = usage.cost ?? null;
+  const estimated = usage.costSource === "estimated";
+  const costText =
+    cost === null ? null : `${estimated ? "~" : ""}${formatCost(cost)}`;
+  const summary = [
+    speed ? `${speed} tok/s` : null,
+    costText,
+    total > 0 ? `${compactTokens(total)} tok` : null,
+  ].filter((part): part is string => Boolean(part));
+  if (summary.length === 0) return null;
+
+  const tokenRows = [
+    input > 0
+      ? { label: t("输入"), value: compactTokens(input) }
+      : null,
+    cacheRead > 0
+      ? {
+          label: t("缓存读取"),
+          value: compactTokens(cacheRead),
+          hint:
+            input > 0
+              ? t("（占输入的 {percent}%）", {
+                  percent: Math.round((cacheRead / input) * 100),
+                })
+              : undefined,
+        }
+      : null,
+    output > 0
+      ? { label: t("输出"), value: compactTokens(output) }
+      : null,
+    total > 0
+      ? { label: t("总计"), value: compactTokens(total) }
+      : null,
+  ].filter((row): row is { label: string; value: string; hint?: string } =>
+    Boolean(row),
+  );
+  const timingRows = [
+    ttft > 0
+      ? { label: t("首个词元"), value: formatLatency(ttft) }
+      : null,
+    elapsed > 0
+      ? { label: t("总耗时"), value: formatDuration(elapsed) }
+      : null,
+    speed
+      ? { label: t("速度"), value: `${speed} tok/s` }
+      : null,
+  ].filter((row): row is { label: string; value: string } => Boolean(row));
+  const costRows = costText
+    ? [
+        {
+          label: t("费用"),
+          value: costText,
+          hint: estimated ? t("（估算）") : undefined,
+        },
+      ]
+    : [];
+
+  return (
+    <span
+      className="relative ml-auto"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+    >
+      <button
+        type="button"
+        aria-label={t("用量详情")}
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 tabular-nums"
+      >
+        <Zap className="h-3 w-3 shrink-0" />
+        <span className="truncate">{summary.join(" · ")}</span>
+      </button>
+      {open ? (
+        <div
+          role="tooltip"
+          className="app-popover absolute bottom-full right-0 z-30 mb-2 w-64 rounded-xl p-3 text-[11px]"
+        >
+          <span
+            aria-hidden="true"
+            className="absolute -bottom-[5px] right-5 h-2 w-2 rotate-45 border-r border-b border-[var(--popover-border)] bg-popover"
+          />
+          <dl className="space-y-1">
+            {tokenRows.map((row) => (
+              <UsageRow key={row.label} {...row} />
+            ))}
+          </dl>
+          {timingRows.length > 0 ? (
+            <>
+              <div className="my-2 border-t border-border/60" />
+              <dl className="space-y-1">
+                {timingRows.map((row) => (
+                  <UsageRow key={row.label} {...row} />
+                ))}
+              </dl>
+            </>
+          ) : null}
+          {costRows.length > 0 ? (
+            <>
+              <div className="my-2 border-t border-border/60" />
+              <dl className="space-y-1">
+                {costRows.map((row) => (
+                  <UsageRow key={row.label} {...row} />
+                ))}
+              </dl>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+    </span>
   );
 }
 
@@ -150,7 +323,7 @@ function MessageBubbleComponent({
           </div>
         ) : null}
         {text ? (
-          <div className="min-w-0 break-words whitespace-pre-wrap rounded-2xl rounded-br-md bg-primary px-3.5 py-2 text-sm text-primary-foreground shadow-sm">
+          <div className="min-w-0 break-words whitespace-pre-wrap rounded-2xl rounded-br-md bg-primary-surface px-3.5 py-2 text-sm text-primary-surface-foreground shadow-sm">
             {text}
           </div>
         ) : null}
@@ -163,7 +336,7 @@ function MessageBubbleComponent({
                 aria-label={t("分支")}
                 title={t("分支")}
                 onClick={() => onBranch(item.id)}
-                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-primary-foreground/70 opacity-0 transition-opacity hover:text-primary-foreground focus-visible:opacity-100 group-hover:opacity-100"
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-primary-surface-foreground/70 opacity-0 transition-opacity hover:text-primary-surface-foreground focus-visible:opacity-100 group-hover:opacity-100"
               >
                 <GitBranch className="h-3 w-3" />
                 {t("分支")}
@@ -175,7 +348,7 @@ function MessageBubbleComponent({
                 aria-label={t("引用消息")}
                 title={t("引用消息")}
                 onClick={() => onQuote(text)}
-                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-primary-foreground/70 opacity-0 transition-opacity hover:text-primary-foreground focus-visible:opacity-100 group-hover:opacity-100"
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-primary-surface-foreground/70 opacity-0 transition-opacity hover:text-primary-surface-foreground focus-visible:opacity-100 group-hover:opacity-100"
               >
                 <Quote className="h-3 w-3" />
                 {t("引用")}
@@ -196,7 +369,7 @@ function MessageBubbleComponent({
         {split.stable ? <MarkdownMessage text={split.stable} /> : null}
         <MarkdownMessage text={split.tail} />
       </div>
-      <div className="flex items-center gap-1">
+      <div className="flex w-full items-center gap-1">
         <CopyButton text={text} />
         {onBranch ? (
           <button
@@ -233,6 +406,9 @@ function MessageBubbleComponent({
             <RotateCcw className="h-3 w-3" />
             {t("重新生成")}
           </button>
+        ) : null}
+        {item.kind === "assistant" && item.usage ? (
+          <UsageFooter usage={item.usage} />
         ) : null}
       </div>
     </div>

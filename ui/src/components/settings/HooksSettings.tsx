@@ -94,7 +94,7 @@ export function HooksSettings() {
           {hooks.map((hook, index) => (
             <div
               key={`${hook.source}-${hook.event}-${index}`}
-              className="rounded-md border border-border p-3"
+              className="rounded-md border border-border bg-background/60 p-3"
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
