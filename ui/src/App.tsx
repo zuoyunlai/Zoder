@@ -103,6 +103,8 @@ import {
 import { applyThemeMode, loadThemeMode } from "./theme/mode";
 import type { DirEntry } from "./workspace";
 import {
+  archivedWorkspaceKeys,
+  canonicalWorkspaceKey,
   loadArchivedWorkspaces,
   normalizeWorkspacePath,
   saveArchivedWorkspaces,
@@ -1585,23 +1587,24 @@ export default function App() {
 
   function archiveWorkspace(path: string) {
     if (
-      normalizeWorkspacePath(path) === normalizeWorkspacePath(workspace)
+      canonicalWorkspaceKey(path) === canonicalWorkspaceKey(workspace)
     ) {
       showToast(t("请先切换到其他工作区再归档或删除"));
       return;
     }
-    const next = Array.from(
-      new Set([...archivedWorkspaces, normalizeWorkspacePath(path)]),
-    );
+    const key = canonicalWorkspaceKey(path);
+    const next = archivedWorkspaceKeys(archivedWorkspaces).has(key)
+      ? archivedWorkspaces
+      : [...archivedWorkspaces, normalizeWorkspacePath(path)];
     setArchivedWorkspaces(next);
     saveArchivedWorkspaces(next);
     showToast(t("工作区已归档"));
   }
 
   function deleteWorkspace(path: string) {
+    const key = canonicalWorkspaceKey(path);
     const project = projects.find(
-      (item) =>
-        normalizeWorkspacePath(item.path) === normalizeWorkspacePath(path),
+      (item) => canonicalWorkspaceKey(item.path) === key,
     );
     const name = project?.name ?? workspaceName(path);
     if (
@@ -1615,38 +1618,37 @@ export default function App() {
     }
     updateProjects(
       projects.filter(
-        (item) =>
-          normalizeWorkspacePath(item.path) !== normalizeWorkspacePath(path),
+        (item) => canonicalWorkspaceKey(item.path) !== key,
       ),
     );
     archiveWorkspace(path);
   }
 
   function unarchiveWorkspace(path: string) {
-    const normalized = normalizeWorkspacePath(path);
+    const key = canonicalWorkspaceKey(path);
     const next = archivedWorkspaces.filter(
-      (item) => normalizeWorkspacePath(item) !== normalized,
+      (item) => canonicalWorkspaceKey(item) !== key,
     );
     setArchivedWorkspaces(next);
     saveArchivedWorkspaces(next);
     if (
       !projects.some(
-        (item) => normalizeWorkspacePath(item.path) === normalized,
+        (item) => canonicalWorkspaceKey(item.path) === key,
       )
     ) {
-      updateProjects([...projects, createProject(normalized)]);
+      updateProjects([
+        ...projects,
+        createProject(normalizeWorkspacePath(path)),
+      ]);
     }
   }
 
-  const archivedSet = new Set(
-    archivedWorkspaces.map((path) => normalizeWorkspacePath(path)),
-  );
+  const archivedSet = archivedWorkspaceKeys(archivedWorkspaces);
   const visibleProjects = projects.filter(
-    (project) =>
-      !archivedSet.has(normalizeWorkspacePath(project.path)),
+    (project) => !archivedSet.has(canonicalWorkspaceKey(project.path)),
   );
   const visibleSessions = sessions.filter(
-    (session) => !archivedSet.has(normalizeWorkspacePath(session.cwd)),
+    (session) => !archivedSet.has(canonicalWorkspaceKey(session.cwd)),
   );
 
   const leftPanel = (

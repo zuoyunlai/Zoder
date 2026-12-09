@@ -10,7 +10,7 @@ import {
 import { useT } from "../i18n";
 import { projectForPath, type Project } from "../projects";
 import { formatSessionTime, isArchived } from "../sessionArchive";
-import { normalizeWorkspacePath, workspaceName } from "../workspace";
+import { canonicalWorkspaceKey, workspaceName } from "../workspace";
 
 export interface ArchiveManagerProps {
   open: boolean;
@@ -29,10 +29,6 @@ interface WorkspaceRow {
   path: string;
   name: string;
   count: number;
-}
-
-function workspaceKey(path: string): string {
-  return normalizeWorkspacePath(path).replace(/\//g, "\\").toLowerCase();
 }
 
 export function ArchiveManager({
@@ -69,7 +65,7 @@ export function ArchiveManager({
   const workspaceRows = useMemo<WorkspaceRow[]>(() => {
     const unique = new Map<string, string>();
     for (const path of archivedWorkspaces) {
-      const key = workspaceKey(path);
+      const key = canonicalWorkspaceKey(path);
       if (!unique.has(key)) unique.set(key, path);
     }
     return [...unique.entries()].map(([key, path]) => ({
@@ -77,7 +73,7 @@ export function ArchiveManager({
       path,
       name: workspaceName(path),
       count: sessions.filter(
-        (session) => workspaceKey(session.cwd) === key,
+        (session) => canonicalWorkspaceKey(session.cwd) === key,
       ).length,
     }));
   }, [archivedWorkspaces, sessions]);
@@ -166,7 +162,7 @@ export function ArchiveManager({
                     {visibleSessions.map((session) => {
                       const title = session.title ?? session.sessionId;
                       const workspaceArchived = archivedWorkspaceKeys.has(
-                        workspaceKey(session.cwd),
+                        canonicalWorkspaceKey(session.cwd),
                       );
                       const workspace =
                         projectForPath(projects, session.cwd)?.name ??
