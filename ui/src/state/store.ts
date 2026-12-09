@@ -147,6 +147,7 @@ export interface AppState {
   init(): Promise<void>;
   newSession(recipeId?: string): Promise<void>;
   openSession(id: string): Promise<void>;
+  loadSessionItems(id: string): Promise<TranscriptItem[]>;
   renameSession(id: string, title: string): Promise<void>;
   forkFromMessage(itemId: string): Promise<void>;
   moveSession(id: string, workingDir: string): Promise<void>;
@@ -397,6 +398,7 @@ function createState(
   }
   const idleWaiters = new Map<string, Set<() => void>>();
   const loadingSessions = new Map<string, Promise<void>>();
+  const replayCaptures = new Map<string, TranscriptItem[]>();
   const resumedLoads = new Set<string>();
   const runningSessions = new Set<string>();
   const failedSessions = new Set<string>();
@@ -826,6 +828,16 @@ function createState(
             !notification.update ||
             typeof notification.update !== "object"
           ) {
+            return;
+          }
+          const capture = replayCaptures.get(notification.sessionId);
+          if (capture) {
+            replayCaptures.set(
+              notification.sessionId,
+              applyUpdate(capture, notification, {
+                forceNewUserMessage: false,
+              }),
+            );
             return;
           }
           lastActivityBySession.set(notification.sessionId, Date.now());
@@ -2010,6 +2022,23 @@ function createState(
         set({ notice: "工具权限已更新" });
       } catch (error) {
         set({ error: errorMessage(error) });
+      }
+    },
+
+    async loadSessionItems(id) {
+      if (get().currentId === id) return get().items;
+      const conn = await ensureConnection();
+      const items: TranscriptItem[] = [];
+      replayCaptures.set(id, items);
+      try {
+        await conn.loadSession(
+          id,
+          cwdForSession(id),
+          toAcpMcpServers(loadMcpServers()),
+        );
+        return replayCaptures.get(id) ?? items;
+      } finally {
+        replayCaptures.delete(id);
       }
     },
 

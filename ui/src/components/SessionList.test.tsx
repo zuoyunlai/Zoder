@@ -31,6 +31,7 @@ function renderList(overrides: Partial<ComponentProps<typeof SessionList>> = {})
     onRename: () => {},
     onDelete: () => {},
     onExport: () => {},
+    onExportHtml: () => {},
     onArchive: () => {},
     onUnarchive: () => {},
     onNewProject: () => {},
@@ -145,6 +146,17 @@ describe("SessionList", () => {
     );
     fireEvent.click(screen.getByText("删除会话"));
     expect(onDelete).toHaveBeenCalledWith(sessions[0]);
+  });
+
+  it("offers an HTML export action in the session menu", () => {
+    const onExportHtml = vi.fn();
+    renderList({ onExportHtml });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "会话操作 Alpha" }),
+    );
+    fireEvent.click(screen.getByText("导出 HTML"));
+    expect(onExportHtml).toHaveBeenCalledWith(sessions[0]);
   });
 
   it("pins a session and keeps it above the others", () => {

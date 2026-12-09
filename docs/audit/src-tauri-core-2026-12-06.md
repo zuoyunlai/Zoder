@@ -270,7 +270,7 @@ fs::copy(&source, backup_dir.join(name))?;
 
 ## 五、修复状态（2026-12-06 第二轮）
 
-- **H1**：已加固。写入/创建/重命名/删除时用不带 `FILE_SHARE_DELETE` 的目录句柄钉住父目录，拒绝 reparse-point 父目录，目标文件经 `FILE_FLAG_OPEN_REPARSE_POINT` 句柄截断写入；重命名/删除仍为路径 API（句柄相对重命名未实现）。
+- **H1**：已加固。写入/创建/重命名/删除时用不带 `FILE_SHARE_DELETE` 的目录句柄钉住父目录，拒绝 reparse-point 父目录，目标文件经 `FILE_FLAG_OPEN_REPARSE_POINT` 句柄截断写入；重命名改用 `NtSetInformationFile(FileRenameInformation)` 的 `RootDirectory` 句柄，删除改用对象句柄 + `FileDispositionInfo`（2026-12-09 补齐，见全量审计第 45 节）。
 - **M3/M5/L9**：`/pair` 缺失 `Origin` 直接拒绝，token 常量时间比较，失败退避改为**按来源 IP** 记录并指数增长（不再让单个 LAN 对端锁死所有人），全局并发连接上限 64；`/pair` 仅接受 `application/json`；监听地址改为配对链接中公布的 LAN IP（离线时 127.0.0.1），不再绑定 `0.0.0.0`。
 - **M4/L10/L11**：请求头改为 `peek` + 按需消费的分块读取（不会吞掉 body），保留 10 秒 body 读取超时，并设置 30 秒写超时；上游握手读取设 10 秒超时，101 后清除；客户端与上游套接字启用 TCP keepalive（60/10 秒）；WebSocket 应用层心跳仍未实现。
 - **M6/M7**：原子写、按头部流式读取与备份保留策略此前已完成。

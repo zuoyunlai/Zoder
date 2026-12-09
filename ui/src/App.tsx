@@ -1478,11 +1478,22 @@ export default function App() {
   }
 
   async function handleExportHtml(session: SessionInfo) {
-    if (session.sessionId !== currentId) {
-      useAppStore.setState({ error: t("HTML 导出仅支持当前会话") });
-      return;
-    }
     const title = session.title ?? session.sessionId;
+    let items = useAppStore.getState().items;
+    if (session.sessionId !== currentId) {
+      try {
+        items = await useAppStore
+          .getState()
+          .loadSessionItems(session.sessionId);
+      } catch (error) {
+        useAppStore.setState({
+          error: t("读取会话导出失败：{message}", {
+            message: error instanceof Error ? error.message : String(error),
+          }),
+        });
+        return;
+      }
+    }
     const safe =
       title
         .replace(/[\\/:*?"<>|\s]+/g, "-")
@@ -1491,7 +1502,7 @@ export default function App() {
     const { html, truncated } = sessionToHtml({
       title,
       exportedAt: Date.now(),
-      items: useAppStore.getState().items,
+      items,
     });
     try {
       await invoke("write_workspace_file", {
@@ -1663,6 +1674,7 @@ export default function App() {
         onRename={(session) => setRenameTarget(session)}
         onDelete={(session) => void confirmDelete(session)}
         onExport={(session) => void handleExport(session)}
+        onExportHtml={(session) => void handleExportHtml(session)}
         onArchive={(session) => void archiveSession(session.sessionId)}
         onUnarchive={(session) => void unarchiveSession(session.sessionId)}
         onNewProject={() => setNewProjectOpen(true)}

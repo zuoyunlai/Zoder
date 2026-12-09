@@ -827,12 +827,12 @@ fn rename_entry(root: &Path, from: &str, to: &str) -> io::Result<PathBuf> {
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "路径为空"))?;
     let _source_guard = crate::platform::open_dir_guard(source_parent, &root)?;
-    let _target_guard = crate::platform::open_dir_guard(target_parent, &root)?;
+    let target_guard = crate::platform::open_dir_guard(target_parent, &root)?;
     recheck_parent(&root, &target)?;
     if target.exists() {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, "目标已存在"));
     }
-    std::fs::rename(source, &target)?;
+    crate::platform::rename_relative(&source, &target, &target_guard)?;
     Ok(target)
 }
 
@@ -850,10 +850,37 @@ fn delete_entry(root: &Path, relative: &str) -> io::Result<()> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "路径为空"))?;
     let _guard = crate::platform::open_dir_guard(parent, &root)?;
     recheck_parent(&root, &target)?;
-    if std::fs::symlink_metadata(&target)?.is_dir() {
-        std::fs::remove_dir_all(target)
+    delete_path(&root, &target)
+}
+
+#[cfg(windows)]
+fn delete_path(root: &Path, path: &Path) -> io::Result<()> {
+    use std::os::windows::fs::MetadataExt;
+
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    let metadata = std::fs::symlink_metadata(path)?;
+    if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 || !metadata.is_dir() {
+        return crate::platform::delete_object(path);
+    }
+    let children: Vec<PathBuf> = {
+        let _guard = crate::platform::open_dir_guard(path, root)?;
+        std::fs::read_dir(path)?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .collect()
+    };
+    for child in children {
+        delete_path(root, &child)?;
+    }
+    crate::platform::delete_object(path)
+}
+
+#[cfg(not(windows))]
+fn delete_path(_root: &Path, path: &Path) -> io::Result<()> {
+    if std::fs::symlink_metadata(path)?.is_dir() {
+        std::fs::remove_dir_all(path)
     } else {
-        std::fs::remove_file(target)
+        std::fs::remove_file(path)
     }
 }
 
@@ -1520,6 +1547,68 @@ mod tests {
         assert!(!root.join("src").exists());
         assert!(delete_entry(&root, "").is_err());
 
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn renames_across_directories() {
+        let root = temp_workspace();
+        create_entry(&root, "docs", true).unwrap();
+
+        rename_entry(&root, "README.md", "docs/GUIDE.md").unwrap();
+        assert!(!root.join("README.md").exists());
+        assert_eq!(
+            fs::read_to_string(root.join("docs/GUIDE.md")).unwrap(),
+            "hello"
+        );
+
+        rename_entry(&root, "docs", "notes").unwrap();
+        assert!(!root.join("docs").exists());
+        assert!(root.join("notes/GUIDE.md").is_file());
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn deletes_a_junction_without_touching_its_target() {
+        let root = temp_workspace();
+        create_entry(&root, "nested", true).unwrap();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let outside = std::env::temp_dir().join(format!(
+            "zoder-delete-junction-{}-{stamp}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret.txt"), "keep").unwrap();
+        let junction = root.join("nested/jump");
+        let created = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&outside)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !created {
+            fs::remove_dir_all(&outside).ok();
+            fs::remove_dir_all(&root).ok();
+            return;
+        }
+
+        delete_entry(&root, "nested").unwrap();
+
+        assert!(!root.join("nested").exists());
+        assert_eq!(
+            fs::read_to_string(outside.join("secret.txt")).unwrap(),
+            "keep"
+        );
+
+        fs::remove_dir_all(&outside).ok();
         fs::remove_dir_all(root).ok();
     }
 

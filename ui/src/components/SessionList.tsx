@@ -9,6 +9,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileCode,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -40,6 +41,7 @@ export interface SessionListProps {
   onRename: (session: SessionInfo) => void;
   onDelete: (session: SessionInfo) => void;
   onExport: (session: SessionInfo) => void;
+  onExportHtml: (session: SessionInfo) => void;
   onArchive: (session: SessionInfo) => void;
   onUnarchive: (session: SessionInfo) => void;
   onNewProject: () => void;
@@ -176,6 +178,7 @@ export function SessionList({
   onRename,
   onDelete,
   onExport,
+  onExportHtml,
   onArchive,
   onUnarchive,
   onNewProject,
@@ -948,6 +951,17 @@ export function SessionList({
           >
             <Download className="h-3.5 w-3.5" />
             {t("导出 Markdown")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSessionMenu(null);
+              onExportHtml(sessionMenu.session);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+          >
+            <FileCode className="h-3.5 w-3.5" />
+            {t("导出 HTML")}
           </button>
           <button
             type="button"

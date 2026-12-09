@@ -1,10 +1,12 @@
 use crate::provider_models;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
+
+const MAX_CONNECTIONS: usize = 16;
 
 pub struct SecretBroker {
     pub url: String,
@@ -21,13 +23,22 @@ impl SecretBroker {
         let stop = Arc::new(AtomicBool::new(false));
         let serve_stop = Arc::clone(&stop);
         let serve_token = token.clone();
+        let active = Arc::new(AtomicUsize::new(0));
+        let serve_active = Arc::clone(&active);
         thread::spawn(move || {
             while !serve_stop.load(Ordering::SeqCst) {
                 match listener.accept() {
-                    Ok((stream, _)) => {
+                    Ok((mut stream, _)) => {
+                        if serve_active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                            serve_active.fetch_sub(1, Ordering::SeqCst);
+                            let _ = respond(&mut stream, 503, "Service Unavailable", "");
+                            continue;
+                        }
                         let token = serve_token.clone();
+                        let active = Arc::clone(&serve_active);
                         thread::spawn(move || {
                             let _ = handle(stream, &token);
+                            active.fetch_sub(1, Ordering::SeqCst);
                         });
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {

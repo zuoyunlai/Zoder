@@ -18,10 +18,14 @@ mod windows {
     use std::fs;
     use std::io;
     use std::mem::zeroed;
+    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::AsRawHandle;
     use std::path::{Path, PathBuf};
     use std::process::Child;
 
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FileRenameInformation, NtSetInformationFile, RtlNtStatusToDosErrorNoTeb,
+    };
     use windows_sys::Win32::Foundation::{
         CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, INVALID_HANDLE_VALUE,
     };
@@ -30,9 +34,11 @@ mod windows {
     };
     use windows_sys::Win32::Networking::WinSock::AF_INET;
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FileAttributeTagInfo, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        CreateFileW, FileAttributeTagInfo, FileDispositionInfo, GetFileInformationByHandleEx,
+        GetFinalPathNameByHandleW, SetFileInformationByHandle, DELETE, FILE_ADD_FILE,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_DISPOSITION_INFO,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
+        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
         OPEN_EXISTING,
     };
     use windows_sys::Win32::System::JobObjects::{
@@ -44,6 +50,7 @@ mod windows {
         CreateMutexW, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
         WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
     };
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         FindWindowW, MessageBoxW, SetForegroundWindow, ShowWindow, MB_ICONERROR, MB_OK, SW_RESTORE,
     };
@@ -186,6 +193,147 @@ mod windows {
             ));
         }
         Ok(guard)
+    }
+
+    /// Renames `source` into the pinned `target_parent` handle, so the target
+    /// directory cannot be swapped between the workspace check and the rename.
+    pub fn rename_relative(
+        source: &Path,
+        target: &Path,
+        _target_parent: &DirGuard,
+    ) -> io::Result<()> {
+        #[repr(C)]
+        #[allow(dead_code)]
+        struct RenameInfo {
+            replace: u32,
+            root: HANDLE,
+            name_length: u32,
+            name: [u16; 1],
+        }
+
+        let name: Vec<u16> = target
+            .file_name()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "路径为空"))?
+            .encode_wide()
+            .collect();
+        if name.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "路径为空"));
+        }
+
+        let source = wide(source.to_string_lossy().as_ref());
+        let handle = unsafe {
+            CreateFileW(
+                source.as_ptr(),
+                DELETE | FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+
+        let parent_path = target
+            .parent()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "路径为空"))?;
+        let parent_path = wide(parent_path.to_string_lossy().as_ref());
+        let target_root = unsafe {
+            CreateFileW(
+                parent_path.as_ptr(),
+                FILE_LIST_DIRECTORY | FILE_ADD_FILE | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                std::ptr::null_mut(),
+            )
+        };
+        if target_root == INVALID_HANDLE_VALUE {
+            let error = io::Error::last_os_error();
+            unsafe { CloseHandle(handle) };
+            return Err(error);
+        }
+
+        let name_bytes = name.len() * std::mem::size_of::<u16>();
+        let size = std::mem::offset_of!(RenameInfo, name) + name_bytes;
+        let mut buffer = vec![0u64; size.div_ceil(std::mem::size_of::<u64>())];
+        let base = buffer.as_mut_ptr().cast::<u8>();
+        unsafe {
+            (base.add(std::mem::offset_of!(RenameInfo, replace)) as *mut u32).write_unaligned(0);
+            (base.add(std::mem::offset_of!(RenameInfo, root)) as *mut HANDLE)
+                .write_unaligned(target_root);
+            (base.add(std::mem::offset_of!(RenameInfo, name_length)) as *mut u32)
+                .write_unaligned(name_bytes as u32);
+            std::ptr::copy_nonoverlapping(
+                name.as_ptr().cast::<u8>(),
+                base.add(std::mem::offset_of!(RenameInfo, name)),
+                name_bytes,
+            );
+        }
+        let result = unsafe {
+            let mut status_block: IO_STATUS_BLOCK = zeroed();
+            NtSetInformationFile(
+                handle,
+                &mut status_block,
+                base.cast(),
+                size as u32,
+                FileRenameInformation,
+            )
+        };
+        let error = if result >= 0 {
+            None
+        } else {
+            Some(io::Error::from_raw_os_error(
+                unsafe { RtlNtStatusToDosErrorNoTeb(result) } as i32,
+            ))
+        };
+        unsafe {
+            CloseHandle(target_root);
+            CloseHandle(handle);
+        }
+        match error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    /// Deletes the object referenced by the opened handle instead of re-resolving
+    /// its path, closing the final-component swap window.
+    pub fn delete_object(path: &Path) -> io::Result<()> {
+        let path = wide(path.to_string_lossy().as_ref());
+        let handle = unsafe {
+            CreateFileW(
+                path.as_ptr(),
+                DELETE | FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+        let result = unsafe {
+            SetFileInformationByHandle(
+                handle,
+                FileDispositionInfo,
+                &info as *const _ as *const c_void,
+                std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+        };
+        let error = io::Error::last_os_error();
+        unsafe { CloseHandle(handle) };
+        if result == 0 {
+            Err(error)
+        } else {
+            Ok(())
+        }
     }
 
     pub fn ensure_single_instance() -> bool {
@@ -367,6 +515,18 @@ mod fallback {
 
     pub fn open_dir_guard(_path: &Path, _root: &Path) -> io::Result<DirGuard> {
         Ok(DirGuard)
+    }
+
+    pub fn rename_relative(
+        source: &Path,
+        target: &Path,
+        _target_parent: &DirGuard,
+    ) -> io::Result<()> {
+        fs::rename(source, target)
+    }
+
+    pub fn delete_object(path: &Path) -> io::Result<()> {
+        fs::remove_file(path)
     }
 
     pub fn show_error_dialog(title: &str, message: &str) {

@@ -740,6 +740,7 @@ const EN: Record<string, string> = {
   "取消置顶 {title}": "Unpin {title}",
   "复制 Session ID": "Copy Session ID",
   "导出 Markdown": "Export Markdown",
+  "导出 HTML": "Export HTML",
   "归档会话": "Archive chat",
   "删除会话": "Delete chat",
   "移动到工作区": "Move to workspace",

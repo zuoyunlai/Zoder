@@ -84,7 +84,7 @@ CSP `null` 意味着 WebView 内任意被注入的脚本都能 `fetch` 任意地
 - 删除/重命名同样先以句柄打开目标父目录，校验 `FILE_ATTRIBUTE_REPARSE_POINT` 并拒绝；
 - 加一组 Windows 集成测试：junction / symlink / 大小写不敏感路径 / `..` / UNC。
 
-**状态（2026-12-06 已加固）**：新增 `platform::open_dir_guard`：写入/创建/重命名/删除前以 `CreateFileW(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)` 打开父目录，**省略 `FILE_SHARE_DELETE`** 钉住目录，拒绝 reparse-point 父目录，并用 `GetFinalPathNameByHandleW` 再校验真实路径仍在工作区内；文件写入改为在同一 `FILE_FLAG_OPEN_REPARSE_POINT` 句柄上截断+写入。`resolve_for_write`/`recheck_parent` 保留为第一道防线。覆盖测试：`refuses_to_write_through_a_symlink`、`refuses_to_write_through_a_junction`。重命名/删除仍为路径 API，但父目录在调用期间不可被替换；句柄相对重命名（`NtSetInformationFile`）未实现。
+**状态（2026-12-06 已加固，2026-12-09 补齐句柄相对操作）**：新增 `platform::open_dir_guard`：写入/创建/重命名/删除前以 `CreateFileW(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)` 打开父目录，**省略 `FILE_SHARE_DELETE`** 钉住目录，拒绝 reparse-point 父目录，并用 `GetFinalPathNameByHandleW` 再校验真实路径仍在工作区内；文件写入改为在同一 `FILE_FLAG_OPEN_REPARSE_POINT` 句柄上截断+写入。`resolve_for_write`/`recheck_parent` 保留为第一道防线。覆盖测试：`refuses_to_write_through_a_symlink`、`refuses_to_write_through_a_junction`。重命名改用 `NtSetInformationFile(FileRenameInformation)` 的 `RootDirectory` 句柄，删除改用对象句柄 + `FileDispositionInfo`；见第 45 节。
 
 #### P0-5 会话切换竞态与 `closedSignal` 永久挂起（前端卡在「正在生成」）
 `ui/src/state/store.ts:934-985`、`1048-1064`、`407-432`
@@ -476,3 +476,10 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **修复**：回退分支增加词法折叠（去掉 `.`、按需消费 `..`），不再依赖文件系统；新增“回退键折叠父目录后仍能正确匹配”的测试。
 - **其余审查**：最长前缀匹配、大小写归一、verbatim 前缀与尾分隔符、损坏注册表备份后重写、进程内写锁均未发现问题；`matching_root` 已有 `allow(dead_code)` 说明。
 - **验证**：workspace_trust 10 项、Rust 全量 337 项（4 ignored）、fmt/clippy 干净；UI 未改动。
+
+## 45. 句柄相对重命名与删除（2026-12-09）
+
+- **重命名**：改走 `NtSetInformationFile(FileRenameInformation)`，源对象以 `DELETE | FILE_FLAG_OPEN_REPARSE_POINT` 打开，目标父目录先由 `open_dir_guard` 钉住，再以 `FILE_ADD_FILE | FILE_TRAVERSE` 句柄作为 `RootDirectory`。目标目录在检查与改名之间不能被替换；`SetFileInformationByHandle` 不支持非空 `RootDirectory`，因此必须用 NT API。
+- **删除文件/链接**：以 `DELETE | FILE_FLAG_OPEN_REPARSE_POINT` 打开对象句柄，`FileDispositionInfo` 标记删除后关闭，删除的是已打开的对象而不是重新解析的路径；符号链接与 junction 只删除链接本身。
+- **删除目录**：逐层钉住目录后再枚举，子项递归删除；reparse point 走链接删除，不进入目标。非 Windows 分支保持原有 `fs` 实现。
+- **验证**：新增跨目录文件/目录重命名与“删除含 junction 的目录不触碰目标”测试；workspace 38 项、Rust 全量 339 项（4 ignored）、fmt/clippy 干净；UI 未改动。
