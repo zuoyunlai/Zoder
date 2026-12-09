@@ -30,9 +30,11 @@ export function AppSettings() {
   const [message, setMessage] = useState<string | null>(null);
   const [importHtml, setImportHtml] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
-  const [preview, setPreview] = useState<{ name: string; html: string } | null>(
-    null,
-  );
+  const [preview, setPreview] = useState<{
+    name: string;
+    url?: string;
+    html?: string;
+  } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [, setSourcesReady] = useState(false);
@@ -116,7 +118,15 @@ export function AppSettings() {
     setError(null);
     try {
       const html = await exportApp(app.name);
-      setPreview({ name: app.name, html });
+      if (getPlatformCapabilities().desktop) {
+        const url = await invoke<string>("prepare_app_html", {
+          name: app.name,
+          html,
+        });
+        setPreview({ name: app.name, url });
+      } else {
+        setPreview({ name: app.name, html });
+      }
     } catch (exportError) {
       setError(errorMessage(exportError));
     } finally {
@@ -344,7 +354,12 @@ export function AppSettings() {
               <button
                 type="button"
                 aria-label={t("关闭预览")}
-                onClick={() => setPreview(null)}
+                onClick={() => {
+                  if (preview.url) {
+                    void invoke("release_app_html").catch(() => {});
+                  }
+                  setPreview(null);
+                }}
                 className="rounded p-1 text-muted-foreground hover:text-foreground"
               >
                 <X className="h-4 w-4" />
@@ -352,8 +367,13 @@ export function AppSettings() {
             </div>
             <iframe
               title={preview.name}
-              sandbox="allow-scripts"
-              srcDoc={preview.html}
+              {...(preview.url
+                ? {
+                    src: preview.url,
+                    sandbox:
+                      "allow-scripts allow-same-origin allow-forms allow-modals",
+                  }
+                : { srcDoc: preview.html ?? "", sandbox: "allow-scripts" })}
               className="min-h-0 flex-1 bg-white"
             />
           </div>

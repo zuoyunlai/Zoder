@@ -314,6 +314,8 @@ fn main() {
             media::release_workspace_media,
             html_preview::prepare_workspace_html,
             html_preview::release_workspace_html,
+            html_preview::prepare_app_html,
+            html_preview::release_app_html,
             workspace::write_workspace_file,
             review_package::write_review_package,
             workspace::create_workspace_entry,

@@ -397,3 +397,10 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **一次性迁移**：哈希口径加入 frontmatter 属性后，已有 `skills-lock.json` 会显示一次「已修改」，重新点「更新技能锁」即可对齐。
 - **仍存在**：LSP 缓存只按当前文件 mtime 与 5 分钟 TTL 失效，跨文件改动最长 5 分钟后才反映；后端列出的 `supporting_files` 恒为空，技能附属文件内容仍未纳入锁校验。
 - **验证**：Rust fmt/clippy 通过，287 项测试通过（3 ignored）；UI `tsc -b` 与构建通过，152 文件 / 1035 项测试通过。
+
+## 33. 应用预览空白修复（2026-12-09）
+
+- **现象**：设置 → 应用里点「预览」打开 clock 等应用时 iframe 空白。
+- **原因**：预览用 `srcDoc` iframe，`srcdoc` 文档继承主窗口 CSP 的 `script-src 'self'`，应用 HTML 里的内联脚本被拦截，画布无法渲染。
+- **修复**：新增 `prepare_app_html` / `release_app_html` 命令，把导出 HTML 写入临时目录并用本地预览服务器（独立令牌 origin，CSP 放行内联脚本）提供，iframe 改用 `src`；浏览器模式仍回退 `srcDoc`。预览关闭时释放令牌。
+- **验证**：UI `tsc -b`、构建通过，AppSettings 测试改为断言 `prepare_app_html` 调用、iframe `src` 与关闭释放；Rust 319 项、UI 165 文件 / 1124 项通过。
