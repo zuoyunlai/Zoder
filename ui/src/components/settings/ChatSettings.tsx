@@ -7,6 +7,7 @@ import {
   setDictationProvider,
   setGuardrailsEnabled,
   setModelStatusLineEnabled,
+  setNextQuestionEnabled,
   setToolCallTitlesEnabled,
   setReplyStyle,
   setSessionBudgetUsd,
@@ -17,6 +18,7 @@ import {
   useDictationProvider,
   useGuardrailsEnabled,
   useModelStatusLineEnabled,
+  useNextQuestionEnabled,
   useToolCallTitlesEnabled,
   useReplyStyle,
   useSessionBudgetUsd,
@@ -93,6 +95,7 @@ export function ChatSettings({
   const showThinking = useShowThinking();
   const modelStatusLine = useModelStatusLineEnabled();
   const toolCallTitles = useToolCallTitlesEnabled();
+  const nextQuestion = useNextQuestionEnabled();
   const spellCheck = useSpellCheckEnabled();
   const guardrailsEnabled = useGuardrailsEnabled();
   const sessionBudgetUsd = useSessionBudgetUsd();
@@ -429,6 +432,26 @@ export function ChatSettings({
         <p className="mt-1 text-[11px] text-muted-foreground">
           {t(
             "标题由后台模型异步生成，会多一次模型调用；关闭后使用原始命令作为标题，便于对比评测。",
+          )}
+        </p>
+      </section>
+
+      <section className="rounded-lg border border-border p-4">
+        <h3 className="text-sm font-medium">{t("输入建议")}</h3>
+        <label className="mt-3 flex items-center justify-between gap-3 text-sm">
+          <span>{t("每轮结束后建议下一个问题")}</span>
+          <input
+            type="checkbox"
+            checked={nextQuestion}
+            onChange={(event) =>
+              setNextQuestionEnabled(event.target.checked)
+            }
+            className="h-4 w-4 accent-primary"
+          />
+        </label>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {t(
+            "额外调用当前模型生成一条建议，可能产生费用；不计入会话成本。",
           )}
         </p>
       </section>

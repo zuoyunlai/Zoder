@@ -146,6 +146,10 @@ export interface AcpConnection {
     sessionId: string,
     format: "markdown" | "json",
   ) => Promise<string>;
+  suggestQuestion?: (
+    sessionId: string,
+    context: string,
+  ) => Promise<string | null>;
   listTools?: (sessionId: string) => Promise<ToolListItem[]>;
   listAgentMentions?: (options: {
     cwd?: string;
@@ -412,6 +416,17 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         { sessionId, format },
       );
       return redactText(response.data);
+    },
+    suggestQuestion: async (sessionId, context) => {
+      const response = await conn.request<
+        { suggestion?: string | null },
+        Record<string, unknown>
+      >("_goose/unstable/session/suggest", { sessionId, context });
+      const suggestion =
+        typeof response.suggestion === "string"
+          ? response.suggestion.trim()
+          : "";
+      return suggestion || null;
     },
     listTools: async (sessionId) => {
       const response = await conn.request<

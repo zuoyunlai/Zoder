@@ -25,6 +25,7 @@ import {
   interruptedMarker,
   subagentEvent,
   subagentEventFromPayload,
+  transcriptText,
   type TranscriptItem,
 } from "../acp/transcript";
 import {
@@ -52,6 +53,7 @@ import {
   getDefaultMode,
   getDictationProvider,
   getModelStatusLineEnabled,
+  getNextQuestionEnabled,
 } from "../preferences";
 import { harnessStatusLine } from "../harnessStatus";
 import { errorMessage } from "../errors";
@@ -162,6 +164,7 @@ export interface AppState {
   configOptions: unknown;
   error: string | null;
   notice: string | null;
+  suggestion: string | null;
   permission: {
     title: string;
     options: PermissionOption[];
@@ -183,6 +186,7 @@ export interface AppState {
   removeTerminalTab(id: string): void;
   setActiveTerminalId(id: string | null): void;
   clearTerminalTabs(): void;
+  clearSuggestion(): void;
   answerSidePermission(optionId: string): void;
   rejectSidePermission(): void;
   loadSessionItems(id: string): Promise<TranscriptItem[]>;
@@ -618,6 +622,54 @@ function createState(
     if (reason === "max_tokens") return "已达到输出上限，回复可能不完整";
     if (reason === "cancelled") return "已停止生成";
     return null;
+  }
+
+  function suggestionContext(items: TranscriptItem[]): string {
+    const parts: string[] = [];
+    for (const item of items.slice(-8)) {
+      const text = transcriptText(item).trim();
+      if (!text) continue;
+      const label =
+        item.kind === "user"
+          ? "User"
+          : item.kind === "assistant"
+            ? "Assistant"
+            : "Other";
+      parts.push(`${label}: ${text.slice(0, 600)}`);
+    }
+    return parts.join("\n\n").slice(-3000);
+  }
+
+  async function maybeSuggestQuestion(sessionId: string) {
+    if (!getNextQuestionEnabled() || get().readOnly) return;
+    if (get().currentId !== sessionId || get().status !== "ready") return;
+    if ((queuedBySession.get(sessionId)?.length ?? 0) > 0) return;
+    const context = suggestionContext(get().items);
+    if (!context) return;
+    let conn: AcpConnection;
+    try {
+      conn = await ensureConnection();
+    } catch {
+      return;
+    }
+    if (!conn.suggestQuestion) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const suggestion = await Promise.race([
+        conn.suggestQuestion(sessionId, context),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), 15_000);
+        }),
+      ]);
+      if (!suggestion) return;
+      if (get().currentId !== sessionId || get().status !== "ready") return;
+      if ((queuedBySession.get(sessionId)?.length ?? 0) > 0) return;
+      set({ suggestion });
+    } catch {
+      // Suggestions are best effort; failures stay silent.
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
   }
 
   const RECONNECT_DELAYS_MS = [1000, 3000, 6000, 12000, 20000];
@@ -1466,6 +1518,7 @@ function createState(
       set((state) => ({
         status: "streaming",
         notice: null,
+        suggestion: null,
         items: [
           ...state.items,
           {
@@ -1535,6 +1588,7 @@ function createState(
         const notice = stopNotice(response);
         if (notice) set({ notice });
         await drainQueue(sessionId);
+        void maybeSuggestQuestion(sessionId);
       }
     } catch (error) {
       if (sessionId) {
@@ -1610,6 +1664,7 @@ function createState(
     configOptions: null,
     error: null,
     notice: null,
+    suggestion: null,
     permission: null,
     sideChat: null,
     terminalTabs: [],
@@ -1850,6 +1905,10 @@ function createState(
 
     clearTerminalTabs() {
       set({ terminalTabs: [], activeTerminalId: null });
+    },
+
+    clearSuggestion() {
+      set({ suggestion: null });
     },
 
     answerSidePermission(optionId) {
@@ -2487,6 +2546,7 @@ function createState(
             contextReport: null,
             error: null,
             notice: null,
+            suggestion: null,
             status: activeRunBySession.has(id) ? "streaming" : "ready",
           });
           syncQueued();
@@ -2515,6 +2575,7 @@ function createState(
         contextReport: null,
         error: null,
         notice: null,
+        suggestion: null,
         status: activeRunBySession.has(id) ? "streaming" : "ready",
       });
       syncQueued();
@@ -2805,6 +2866,7 @@ function createState(
           items: items.slice(0, lastUser + 1),
           status: "streaming",
           notice: null,
+          suggestion: null,
           permission: null,
         });
         const response = await promptWithWatchdog(
@@ -2821,6 +2883,7 @@ function createState(
           const notice = stopNotice(response);
           if (notice) set({ notice });
           await drainQueue(sessionId);
+        void maybeSuggestQuestion(sessionId);
         }
       } catch (error) {
         if (get().currentId === sessionId) {

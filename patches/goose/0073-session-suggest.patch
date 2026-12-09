@@ -1,0 +1,117 @@
+diff --git a/crates/goose-acp-types/src/custom_requests.rs b/crates/goose-acp-types/src/custom_requests.rs
+index b816cb7..6eb3dea 100644
+--- a/crates/goose-acp-types/src/custom_requests.rs
++++ b/crates/goose-acp-types/src/custom_requests.rs
+@@ -927,6 +927,21 @@ pub struct ExportSessionResponse {
+     pub data: String,
+ }
+ 
++/// Generate a suggested next user question from a bounded transcript excerpt.
++#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
++#[request(method = "_goose/unstable/session/suggest", response = SuggestSessionQuestionResponse)]
++#[serde(rename_all = "camelCase")]
++pub struct SuggestSessionQuestionRequest {
++    pub session_id: String,
++    pub context: String,
++}
++
++#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
++#[serde(rename_all = "camelCase")]
++pub struct SuggestSessionQuestionResponse {
++    pub suggestion: Option<String>,
++}
++
+ /// Import a session from a serialized session JSON string.
+ #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
+ #[request(method = "_goose/unstable/session/import", response = ImportSessionResponse)]
+diff --git a/crates/goose/src/acp/server/custom_dispatch.rs b/crates/goose/src/acp/server/custom_dispatch.rs
+index 3b60eb9..6556081 100644
+--- a/crates/goose/src/acp/server/custom_dispatch.rs
++++ b/crates/goose/src/acp/server/custom_dispatch.rs
+@@ -494,6 +494,14 @@ impl AcpConnection {
+         self.on_export_session(req).await
+     }
+ 
++    #[custom_method(SuggestSessionQuestionRequest)]
++    async fn dispatch_suggest_session_question(
++        &self,
++        req: SuggestSessionQuestionRequest,
++    ) -> Result<SuggestSessionQuestionResponse, agent_client_protocol::Error> {
++        self.on_suggest_session_question(req).await
++    }
++
+     #[custom_method(ImportSessionRequest)]
+     async fn dispatch_import_session(
+         &self,
+diff --git a/crates/goose/src/acp/server/manage_sessions.rs b/crates/goose/src/acp/server/manage_sessions.rs
+index dda48bf..9909ff7 100644
+--- a/crates/goose/src/acp/server/manage_sessions.rs
++++ b/crates/goose/src/acp/server/manage_sessions.rs
+@@ -1,4 +1,12 @@
+ use super::*;
++use crate::utils::safe_truncate;
++
++const SUGGEST_SYSTEM_PROMPT: &str =
++    "Suggest the single most useful next question the user could ask about this coding session. \
++     Reply with the question only, in the user's language, at most 20 words, \
++     with no quotes or prefixes.";
++const SUGGEST_CONTEXT_MAX_CHARS: usize = 4000;
++const SUGGEST_OUTPUT_MAX_CHARS: usize = 200;
+ 
+ impl AcpConnection {
+     pub(super) async fn on_update_working_dir(
+@@ -132,6 +140,54 @@ impl AcpConnection {
+         Ok(ExportSessionResponse { data })
+     }
+ 
++    pub(super) async fn on_suggest_session_question(
++        &self,
++        req: SuggestSessionQuestionRequest,
++    ) -> Result<SuggestSessionQuestionResponse, agent_client_protocol::Error> {
++        let empty = SuggestSessionQuestionResponse { suggestion: None };
++        let context = req.context.trim();
++        if context.is_empty() {
++            return Ok(empty);
++        }
++        let Ok(provider) = self.services.provider(&req.session_id).await else {
++            return Ok(empty);
++        };
++        let Ok(model_config) = self.services.model_config_for_session(&req.session_id).await else {
++            return Ok(empty);
++        };
++        if provider.manages_own_context() {
++            return Ok(empty);
++        }
++        let bounded = safe_truncate(context, SUGGEST_CONTEXT_MAX_CHARS);
++        let message = Message::user().with_text(format!("Recent conversation:\n{bounded}"));
++        let Ok((response, _)) = crate::model_config::complete_one_shot(
++            provider.as_ref(),
++            &model_config,
++            &req.session_id,
++            SUGGEST_SYSTEM_PROMPT,
++            std::slice::from_ref(&message),
++            &[],
++        )
++        .await
++        else {
++            return Ok(empty);
++        };
++        let text = response
++            .content
++            .iter()
++            .filter_map(MessageContent::as_text)
++            .collect::<String>();
++        let suggestion = text.trim().lines().next().unwrap_or("").trim();
++        if suggestion.is_empty() {
++            return Ok(empty);
++        }
++        Ok(SuggestSessionQuestionResponse {
++            suggestion: Some(
++                safe_truncate(suggestion, SUGGEST_OUTPUT_MAX_CHARS).to_string(),
++            ),
++        })
++    }
++
+     pub(super) async fn on_import_session(
+         &self,
+         req: ImportSessionRequest,

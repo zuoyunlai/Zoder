@@ -634,6 +634,12 @@ pub fn terminal_start(
     workspace: String,
 ) -> Result<TerminalInfo, String> {
     let root = validate_workspace(&workspace)?;
+    {
+        let guard = lock_state(&state)?;
+        if guard.len() >= MAX_TERMINALS {
+            return Err("终端数量已达上限".to_string());
+        }
+    }
     let (_, command_line) = powershell_command();
     let id = crate::goose::generate_token();
     let terminal = spawn_for(&app, &id, &root, &command_line, "PowerShell")?;
@@ -776,6 +782,9 @@ pub fn terminal_restart(
     let terminal = spawn_for(&app, &id, &root, &command_line, "PowerShell")?;
     let info = terminal.info();
     let mut guard = lock_state(&state)?;
+    if guard.len() >= MAX_TERMINALS {
+        return Err("终端数量已达上限".to_string());
+    }
     guard.insert(id, terminal);
     Ok(info)
 }
