@@ -395,7 +395,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **上下文用量**：切换模型或供应商时清空 `usage` 与 `contextReport`，避免用旧模型的窗口大小计算百分比；`loadContextReport` 在结果返回后校验会话未变，迟到的报告不会写进新会话。
 - **快照大文件**：`scan_large_files` 去掉一次性标记，每个回合重新扫描并去重追加，之后新建的 >1 MB 文件不会再进入快照。
 - **一次性迁移**：哈希口径加入 frontmatter 属性后，已有 `skills-lock.json` 会显示一次「已修改」，重新点「更新技能锁」即可对齐。
-- **仍存在**：LSP 缓存只按当前文件 mtime 与 5 分钟 TTL 失效，跨文件改动最长 5 分钟后才反映；后端列出的 `supporting_files` 恒为空，技能附属文件内容仍未纳入锁校验。
+- **仍存在**：LSP 缓存默认按当前文件 mtime 与 5 分钟 TTL 失效，跨文件改动依赖手动「刷新大纲」强制重查；后端列出的 `supporting_files` 恒为空，技能附属文件内容仍未纳入锁校验。
 - **验证**：Rust fmt/clippy 通过，287 项测试通过（3 ignored）；UI `tsc -b` 与构建通过，152 文件 / 1035 项测试通过。
 
 ## 33. 应用预览空白修复（2026-12-09）
@@ -404,3 +404,9 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **原因**：预览用 `srcDoc` iframe，`srcdoc` 文档继承主窗口 CSP 的 `script-src 'self'`，应用 HTML 里的内联脚本被拦截，画布无法渲染。
 - **修复**：新增 `prepare_app_html` / `release_app_html` 命令，把导出 HTML 写入临时目录并用本地预览服务器（独立令牌 origin，CSP 放行内联脚本）提供，iframe 改用 `src`；浏览器模式仍回退 `srcDoc`。预览关闭时释放令牌。
 - **验证**：UI `tsc -b`、构建通过，AppSettings 测试改为断言 `prepare_app_html` 调用、iframe `src` 与关闭释放；Rust 319 项、UI 165 文件 / 1124 项通过。
+
+## 34. LSP 诊断强制刷新（2026-12-09）
+
+- **问题**：`lsp_diagnostics` 命中 5 分钟缓存时，手动「刷新大纲」也拿不到新结果，跨文件改动无处强制重查。
+- **修复**：命令新增 `force` 参数，`FileOutline` 的手动刷新以 `force=true` 调用，跳过缓存并重新拉起语言服务器；自动刷新仍走缓存。
+- **验证**：LSP 12 项、UI 166 文件 / 1135 项测试与构建通过；全量 Rust 测试当前被并行会话未提交的 `terminal.rs` PTY 测试阻塞，与本改动无关。

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ChevronDown,
@@ -61,6 +61,7 @@ export function FileOutline({
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(true);
   const [reloadToken, setReloadToken] = useState(0);
+  const forceDiagnostics = useRef(false);
   const [filter, setFilter] = useState("");
   const [diagnostics, setDiagnostics] = useState<LspDiagnostic[] | null>(
     null,
@@ -99,8 +100,10 @@ export function FileOutline({
       return;
     }
     let cancelled = false;
+    const force = forceDiagnostics.current;
+    forceDiagnostics.current = false;
     setDiagnosticsLoading(true);
-    void fileDiagnostics(workspace, path)
+    void fileDiagnostics(workspace, path, undefined, force)
       .then((result) => {
         if (cancelled) return;
         setDiagnostics(result.available ? result.diagnostics : []);
@@ -192,7 +195,10 @@ export function FileOutline({
           type="button"
           aria-label={t("刷新大纲")}
           title={t("刷新大纲")}
-          onClick={() => setReloadToken((value) => value + 1)}
+          onClick={() => {
+            forceDiagnostics.current = true;
+            setReloadToken((value) => value + 1);
+          }}
           className="rounded p-1 text-muted-foreground hover:text-foreground"
         >
           <RefreshCw className="h-3.5 w-3.5" />
