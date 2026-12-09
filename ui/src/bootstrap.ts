@@ -56,6 +56,25 @@ async function exchangePairToken(acpUrl: string, token: string): Promise<string>
   }
 }
 
+export function storedBootstrap(): Bootstrap | null {
+  const stored = sessionStorage.getItem(STORAGE_KEY);
+  if (!stored) return null;
+  try {
+    const parsed = JSON.parse(stored) as Partial<Bootstrap>;
+    if (typeof parsed.acpUrl !== "string" || typeof parsed.token !== "string") {
+      return null;
+    }
+    return {
+      acpUrl: parsed.acpUrl,
+      token: parsed.token,
+      cwd: typeof parsed.cwd === "string" ? parsed.cwd : "",
+      ...(parsed.readOnly ? { readOnly: true } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function resolveBootstrap(): Promise<Bootstrap> {
   if (isTauri()) {
     return invoke<Bootstrap>("bootstrap");
