@@ -46,6 +46,35 @@ export function directoryListing(
   ].join("\n");
 }
 
+export interface DirectoryAttachmentSummary {
+  count: number;
+  preview: string[];
+  hidden: number;
+}
+
+export function directoryAttachmentSummary(
+  text: string,
+): DirectoryAttachmentSummary | null {
+  const lines = text.split("\n");
+  if (!lines[0]?.startsWith("Directory: ")) return null;
+  const entries: string[] = [];
+  let hidden = 0;
+  for (const line of lines.slice(1)) {
+    const more = /^\.\.\. (\d+) more entries$/.exec(line);
+    if (more) {
+      hidden = Number(more[1]);
+      continue;
+    }
+    if (line.trim()) entries.push(line);
+  }
+  const preview = entries.slice(0, 8);
+  return {
+    count: entries.length + hidden,
+    preview,
+    hidden: entries.length - preview.length + hidden,
+  };
+}
+
 export interface TruncatedMentionText {
   text: string;
   truncated: boolean;

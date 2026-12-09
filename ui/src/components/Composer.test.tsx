@@ -905,6 +905,82 @@ describe("Composer", () => {
     );
   });
 
+  it("groups symbol mentions under their file", async () => {
+    const attachMention = vi.fn(async () => null);
+    const searchMentions = vi.fn(async () => [
+      {
+        name: "greet",
+        path: "src/app.ts",
+        isDir: false,
+        kind: "symbol" as const,
+        line: 1,
+        symbolKind: "function",
+      },
+      {
+        name: "Greeter",
+        path: "src/app.ts",
+        isDir: false,
+        kind: "symbol" as const,
+        line: 12,
+        symbolKind: "class",
+      },
+    ]);
+    render(
+      <MentionHarness
+        searchMentions={searchMentions}
+        attachMention={attachMention}
+      />,
+    );
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@gre" } });
+
+    await screen.findByText("greet");
+    const groups = screen.getAllByTestId("mention-symbol-group");
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toHaveTextContent("src/app.ts");
+  });
+
+  it("expands and collapses a directory attachment preview", async () => {
+    const attachment: PromptAttachment = {
+      id: "dir-1",
+      name: "src/",
+      mimeType: "text/plain",
+      kind: "text",
+      size: 40,
+      text: "Directory: src\n[dir] components\nmain.ts",
+    };
+    render(
+      <MentionHarness
+        searchMentions={async () => [
+          { name: "src", path: "src", isDir: true },
+        ]}
+        attachMention={async () => attachment}
+      />,
+    );
+    const composer = screen.getByPlaceholderText(/发送消息/);
+
+    fireEvent.change(composer, { target: { value: "@src" } });
+    fireEvent.mouseDown((await screen.findAllByText("src"))[0]);
+
+    const toggle = await screen.findByRole("button", {
+      name: "预览目录 2 项",
+    });
+    expect(
+      screen.queryByTestId("directory-preview"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    const preview = screen.getByTestId("directory-preview");
+    expect(preview).toHaveTextContent("[dir] components");
+    expect(preview).toHaveTextContent("main.ts");
+
+    fireEvent.click(screen.getByRole("button", { name: "收起目录预览" }));
+    expect(
+      screen.queryByTestId("directory-preview"),
+    ).not.toBeInTheDocument();
+  });
+
   it("cycles through sent messages with ArrowUp and ArrowDown", () => {
     render(<HistoryHarness />);
     const composer = screen.getByPlaceholderText(/发送消息/);

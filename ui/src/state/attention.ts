@@ -2,7 +2,7 @@ import type { SubagentProgress } from "../acp/transcript";
 import { createVersionedStorage } from "../settings/schema";
 import { translate } from "../i18n";
 
-export type AttentionKind = "permission" | "done" | "error";
+export type AttentionKind = "permission" | "elicitation" | "done" | "error";
 
 export interface AttentionItem {
   id: string;
@@ -17,7 +17,16 @@ export interface AttentionItem {
 export const ATTENTION_STORAGE_KEY = "zoder.attention";
 export const MAX_ATTENTION_ITEMS = 100;
 
-const KINDS: AttentionKind[] = ["permission", "done", "error"];
+const KINDS: AttentionKind[] = [
+  "permission",
+  "elicitation",
+  "done",
+  "error",
+];
+
+export function isTransientAttentionKind(kind: AttentionKind): boolean {
+  return kind === "permission" || kind === "elicitation";
+}
 
 export function subagentAttentionItem(
   sessionId: string,
@@ -45,11 +54,13 @@ export function subagentAttentionItem(
 export function pruneAttentionItems(
   items: AttentionItem[],
 ): AttentionItem[] {
-  const nonPermissions = items.filter((item) => item.kind !== "permission");
-  if (nonPermissions.length <= MAX_ATTENTION_ITEMS) return items;
+  const persistent = items.filter(
+    (item) => !isTransientAttentionKind(item.kind),
+  );
+  if (persistent.length <= MAX_ATTENTION_ITEMS) return items;
 
-  const unread = nonPermissions.filter((item) => !item.read);
-  const read = nonPermissions
+  const unread = persistent.filter((item) => !item.read);
+  const read = persistent
     .filter((item) => item.read)
     .sort((left, right) => right.createdAt - left.createdAt);
   const keepRead = read.slice(
@@ -58,7 +69,7 @@ export function pruneAttentionItems(
   );
   const keepIds = new Set(
     [
-      ...items.filter((item) => item.kind === "permission"),
+      ...items.filter((item) => isTransientAttentionKind(item.kind)),
       ...unread,
       ...keepRead,
     ].map((item) => item.id),
@@ -71,7 +82,7 @@ export function addAttentionItem(
   item: AttentionItem,
 ): AttentionItem[] {
   const withoutSameId = items.filter((existing) => existing.id !== item.id);
-  if (item.kind === "permission") {
+  if (isTransientAttentionKind(item.kind)) {
     return pruneAttentionItems([item, ...withoutSameId]);
   }
   return pruneAttentionItems([
@@ -98,12 +109,15 @@ export function markAttentionRead(
 
 export function markAllAttentionRead(items: AttentionItem[]): AttentionItem[] {
   return items.map((item) =>
-    item.read || item.kind === "permission" ? item : { ...item, read: true },
+    item.read || isTransientAttentionKind(item.kind)
+      ? item
+      : { ...item, read: true },
   );
 }
 
 export function attentionTitleKey(kind: AttentionKind): string {
   if (kind === "permission") return "工具调用";
+  if (kind === "elicitation") return "需要补充信息";
   if (kind === "error") return "会话出错";
   return "会话已完成";
 }
@@ -176,7 +190,9 @@ function parseAttentionItem(value: unknown): AttentionItem | null {
   if (typeof raw.sessionId !== "string" || !raw.sessionId) return null;
   if (typeof raw.title !== "string") return null;
   if (typeof raw.summary !== "string") return null;
-  if (!isAttentionKind(raw.kind) || raw.kind === "permission") return null;
+  if (!isAttentionKind(raw.kind) || isTransientAttentionKind(raw.kind)) {
+    return null;
+  }
   if (typeof raw.createdAt !== "number" || !Number.isFinite(raw.createdAt)) {
     return null;
   }
@@ -230,7 +246,7 @@ export function saveAttentionItems(
   if (!storage) return;
   try {
     const persisted = pruneAttentionItems(
-      items.filter((item) => item.kind !== "permission"),
+      items.filter((item) => !isTransientAttentionKind(item.kind)),
     );
     attentionStorage(storage).save(persisted);
   } catch {

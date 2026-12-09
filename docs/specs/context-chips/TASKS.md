@@ -15,5 +15,5 @@
 
 ## Phase 2: 收敛
 
-- [ ] T008 [FR-002] 收敛：目录 chip 支持展开/收起预览文件数（`ui/src/components/Composer.tsx`）（剩余工作）。
-- [ ] T009 [FR-004] 收敛：补齐 Markdown 预览模式下的选区行号映射（`ui/src/components/FilePreview.tsx`）（剩余工作）。
+- [x] T008 [FR-002] 收敛：目录 chip 支持展开/收起预览文件数（`ui/src/components/Composer.tsx`、`ui/src/contextChips.ts`）。
+- [x] T009 [FR-004] 收敛：补齐 Markdown 预览模式下的选区行号映射（`ui/src/components/MarkdownMessage.tsx`、`ui/src/components/FilePreview.tsx`）。

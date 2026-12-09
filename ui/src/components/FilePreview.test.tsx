@@ -368,6 +368,37 @@ describe("FilePreview", () => {
     expect(screen.getByText(/# 标题/)).toBeInTheDocument();
   });
 
+  it("maps a markdown preview selection to source lines", () => {
+    const onAttachSelection = vi.fn();
+    render(
+      <FilePreview
+        path="README.md"
+        content={"# 标题\n\n第一段\n\n第二段"}
+        markdownPreview
+        onClose={() => {}}
+        onAttachSelection={onAttachSelection}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "预览" }));
+    const paragraph = screen.getByText("第一段");
+    expect(paragraph.closest("[data-line]")).toHaveAttribute("data-line", "3");
+
+    const range = document.createRange();
+    range.selectNodeContents(paragraph);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent.mouseUp(paragraph);
+    fireEvent.click(screen.getByRole("button", { name: "添加选区" }));
+
+    expect(onAttachSelection).toHaveBeenCalledWith({
+      text: "第一段",
+      startLine: 3,
+      endLine: 3,
+    });
+  });
+
   it("does not infer a markdown preview from the file name", () => {
     render(
       <FilePreview path="README.md" content="# 标题" onClose={() => {}} />,

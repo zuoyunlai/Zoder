@@ -63,17 +63,24 @@ function CodeBlock({ code, language }: { code: string; language?: string }) {
 }
 
 const SAFE_LINK = /^(https?:|mailto:|#|\/|\.{1,2}\/)/i;
-
 function safeHref(href: string | undefined): string | null {
   if (!href) return null;
   const value = href.trim();
   return SAFE_LINK.test(value) ? value : null;
 }
 
+type NodeWithPosition = {
+  position?: { start?: { line?: number } };
+};
+
+function sourceLine(node?: NodeWithPosition): number | undefined {
+  return node?.position?.start?.line;
+}
+
 type CodeElementProps = { className?: string; children?: ReactNode };
 
 const components: Components = {
-  pre({ children }) {
+  pre({ children, node }) {
     if (!isValidElement<CodeElementProps>(children)) {
       return <pre className="overflow-x-auto text-xs">{children}</pre>;
     }
@@ -81,7 +88,11 @@ const components: Components = {
     const language = /language-([\w-]+)/.exec(
       children.props.className ?? "",
     )?.[1];
-    return <CodeBlock code={code} language={language} />;
+    return (
+      <div data-line={sourceLine(node)}>
+        <CodeBlock code={code} language={language} />
+      </div>
+    );
   },
   code({ children, className }) {
     return (
@@ -94,9 +105,14 @@ const components: Components = {
       </code>
     );
   },
-  p({ children }) {
+  p({ children, node }) {
     return (
-      <p className="my-1.5 leading-relaxed first:mt-0 last:mb-0">{children}</p>
+      <p
+        data-line={sourceLine(node)}
+        className="my-1.5 leading-relaxed first:mt-0 last:mb-0"
+      >
+        {children}
+      </p>
     );
   },
   a({ href, children }) {
@@ -136,57 +152,81 @@ const components: Components = {
       <ol className="my-1.5 list-decimal space-y-0.5 pl-5">{children}</ol>
     );
   },
-  li({ children }) {
-    return <li className="leading-relaxed">{children}</li>;
-  },
-  h1({ children }) {
+  li({ children, node }) {
     return (
-      <h1 className="mb-1 mt-3 text-base font-semibold first:mt-0">
+      <li data-line={sourceLine(node)} className="leading-relaxed">
+        {children}
+      </li>
+    );
+  },
+  h1({ children, node }) {
+    return (
+      <h1
+        data-line={sourceLine(node)}
+        className="mb-1 mt-3 text-base font-semibold first:mt-0"
+      >
         {children}
       </h1>
     );
   },
-  h2({ children }) {
+  h2({ children, node }) {
     return (
-      <h2 className="mb-1 mt-3 text-sm font-semibold first:mt-0">
+      <h2
+        data-line={sourceLine(node)}
+        className="mb-1 mt-3 text-sm font-semibold first:mt-0"
+      >
         {children}
       </h2>
     );
   },
-  h3({ children }) {
+  h3({ children, node }) {
     return (
-      <h3 className="mb-1 mt-2 text-sm font-semibold first:mt-0">
+      <h3
+        data-line={sourceLine(node)}
+        className="mb-1 mt-2 text-sm font-semibold first:mt-0"
+      >
         {children}
       </h3>
     );
   },
-  blockquote({ children }) {
+  blockquote({ children, node }) {
     return (
-      <blockquote className="my-2 border-l-2 border-border pl-3 text-muted-foreground">
+      <blockquote
+        data-line={sourceLine(node)}
+        className="my-2 border-l-2 border-border pl-3 text-muted-foreground"
+      >
         {children}
       </blockquote>
     );
   },
-  hr() {
-    return <hr className="my-3 border-border" />;
+  hr({ node }) {
+    return <hr data-line={sourceLine(node)} className="my-3 border-border" />;
   },
-  table({ children }) {
+  table({ children, node }) {
     return (
-      <div className="my-2 overflow-x-auto">
+      <div data-line={sourceLine(node)} className="my-2 overflow-x-auto">
         <table className="w-full border-collapse text-xs">{children}</table>
       </div>
     );
   },
-  th({ children }) {
+  th({ children, node }) {
     return (
-      <th className="border border-border bg-muted/50 px-2 py-1 text-left font-medium">
+      <th
+        data-line={sourceLine(node)}
+        className="border border-border bg-muted/50 px-2 py-1 text-left font-medium"
+      >
         {children}
       </th>
     );
   },
-  td({ children }) {
+  td({ children, node }) {
     return (
-      <td className="border border-border px-2 py-1 align-top">{children}</td>
+      <td
+        data-line={sourceLine(node)}
+        className="border border-border px-2 py-1 align-top"
+      >
+        {children}
+      </td>
     );
   },
 };

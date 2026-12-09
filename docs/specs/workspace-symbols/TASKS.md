@@ -13,5 +13,5 @@
 
 ## Phase 2: 收敛
 
-- [ ] T006 [FR-002] 收敛：补齐 `@` 菜单的符号分组与文件大纲面板（`ui/src/components/Composer.tsx`）（剩余工作）。
-- [ ] T007 [NFR-002] 收敛：接入 `workspace_watch` 增量重解析，防抖后只更新变更文件（`apps/desktop/src-tauri/src/symbol_index.rs`）（剩余工作）。
+- [x] T006 [FR-002] 收敛：`@` 菜单符号结果按文件分组；文件大纲面板由 `ui/src/components/FileOutline.tsx` 接入右侧面板。
+- [x] T007 [NFR-002] 收敛：`workspace_watch` 的 `workspace-changed` 事件在 UI 侧防抖后调用 `update_workspace_file`，只重解析变更文件（`ui/src/App.tsx`、`apps/desktop/src-tauri/src/symbol_index.rs`）。

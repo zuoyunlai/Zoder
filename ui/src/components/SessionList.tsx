@@ -251,6 +251,9 @@ export function SessionList({
     if (kinds.includes("permission")) {
       return { tone: "bg-amber-500", label: t("等待审批") };
     }
+    if (kinds.includes("elicitation")) {
+      return { tone: "bg-sky-500", label: t("等待输入") };
+    }
     if (sessionId === streamingId || runningIds.includes(sessionId)) {
       return { tone: "bg-sky-500", label: t("生成中") };
     }
@@ -571,6 +574,11 @@ export function SessionList({
                                 <ShieldCheck
                                   aria-label={t("等待审批")}
                                   className="h-3.5 w-3.5 shrink-0 text-amber-500"
+                                />
+                              ) : kinds.includes("elicitation") ? (
+                                <MessageSquare
+                                  aria-label={t("等待输入")}
+                                  className="h-3.5 w-3.5 shrink-0 text-sky-500"
                                 />
                               ) : runningIds.includes(session.sessionId) ? (
                                 <Loader2
