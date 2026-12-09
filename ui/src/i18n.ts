@@ -156,7 +156,6 @@ const EN: Record<string, string> = {
   "已归档": "Archived",
   "恢复 {title}": "Restore {title}",
   "恢复": "Restore",
-  "管理归档…": "Manage archives…",
   "归档管理": "Archive manager",
   "搜索归档…": "Search archives…",
   "暂无归档会话": "No archived chats",

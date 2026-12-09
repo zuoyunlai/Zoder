@@ -1718,7 +1718,6 @@ export default function App() {
         onExportHtml={(session) => void handleExportHtml(session)}
         onExportHtmlAs={(session) => void handleExportHtmlAs(session)}
         onArchive={(session) => void archiveSession(session.sessionId)}
-        onUnarchive={(session) => void unarchiveSession(session.sessionId)}
         onNewProject={() => setNewProjectOpen(true)}
         onSearchSessions={(query) => searchSessions(query)}
         onRenameWorkspace={(project) => setWorkspaceRenameTarget(project)}
@@ -1728,7 +1727,6 @@ export default function App() {
         onArchiveWorkspace={archiveWorkspace}
         onDeleteWorkspace={deleteWorkspace}
         archivedWorkspaces={archivedWorkspaces}
-        onUnarchiveWorkspace={unarchiveWorkspace}
         onManageArchives={() => setArchiveManagerOpen(true)}
         workspaces={visibleProjects.map((project) => ({
           name: project.name,
