@@ -395,7 +395,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **上下文用量**：切换模型或供应商时清空 `usage` 与 `contextReport`，避免用旧模型的窗口大小计算百分比；`loadContextReport` 在结果返回后校验会话未变，迟到的报告不会写进新会话。
 - **快照大文件**：`scan_large_files` 去掉一次性标记，每个回合重新扫描并去重追加，之后新建的 >1 MB 文件不会再进入快照。
 - **一次性迁移**：哈希口径加入 frontmatter 属性后，已有 `skills-lock.json` 会显示一次「已修改」，重新点「更新技能锁」即可对齐。
-- **仍存在**：LSP 缓存默认按当前文件 mtime 与 5 分钟 TTL 失效，跨文件改动依赖手动「刷新大纲」强制重查；后端列出的 `supporting_files` 恒为空，技能附属文件内容仍未纳入锁校验。
+- **仍存在（2026-12-09 已修复，见第 42 节）**：LSP 缓存默认按当前文件 mtime 与 5 分钟 TTL 失效，跨文件改动依赖手动「刷新大纲」强制重查；后端列出的 `supporting_files` 恒为空，技能附属文件内容仍未纳入锁校验。
 - **验证**：Rust fmt/clippy 通过，287 项测试通过（3 ignored）；UI `tsc -b` 与构建通过，152 文件 / 1035 项测试通过。
 
 ## 33. 应用预览空白修复（2026-12-09）
@@ -456,6 +456,12 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **修复**：每次调用使用独立随机后缀，成功或失败后都清理临时文件；新增两线程各写 20 次的并发测试，断言最终内容完整且不残留 `.tmp`。
 - **顺带审查**：`app_store`（文件名白名单、JSON 校验、1–4 MB 上限）、`recipe_sources`（对象校验、1 MB 上限）、`skill_files`（SKILL.md 校验、canonical 包含、跳过符号链接、深度/数量/总大小上限）未发现实质问题。
 - **验证**：fsutil 2 项、Rust 全量 335 项（4 ignored）、fmt/clippy 干净；UI 未改动。
+
+## 42. LSP 跨文件刷新与技能附属文件校验（2026-12-09）
+
+- **LSP 跨文件失效**：新增 `lsp_invalidate_cache`，`App` 在 `workspace-changed` 含任意受支持源文件（或空 payload 全量刷新）时防抖 300ms 清空诊断缓存；`FileOutline` 在非当前源文件变化时置 `force` 并单独刷新诊断，不再依赖手动「刷新大纲」。
+- **技能附属文件内容**：新增 Tauri 命令 `skill_supporting_digests`，以 `SKILL.md` 为根递归计算附属文件 SHA-256，跳过嵌套技能、符号链接与 `.git` 等目录，限制 500 文件 / 64 MB；`skillHash` 将摘要纳入锁哈希，附属文件内容变化会触发「已修改」。
+- **验证**：skill_files 3 项、LSP 缓存 1 项、FileOutline 跨文件刷新 1 项、skillsLock 摘要 1 项通过；Rust 全量 335 项（4 ignored）、clippy/fmt 干净；UI 166 文件 / 1160 项与构建通过。
 
 ## 43. 代理列表与 OAuth 日志尾部（2026-12-09）
 

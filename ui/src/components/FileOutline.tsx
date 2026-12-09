@@ -10,6 +10,7 @@ import { useFeature } from "../features";
 import { useT } from "../i18n";
 import {
   fileDiagnostics,
+  isDiagnosticsSource,
   type DiagnosticSeverity,
   type LspDiagnostic,
 } from "../lsp";
@@ -61,6 +62,7 @@ export function FileOutline({
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(true);
   const [reloadToken, setReloadToken] = useState(0);
+  const [diagnosticsToken, setDiagnosticsToken] = useState(0);
   const forceDiagnostics = useRef(false);
   const [filter, setFilter] = useState("");
   const [diagnostics, setDiagnostics] = useState<LspDiagnostic[] | null>(
@@ -118,7 +120,14 @@ export function FileOutline({
     return () => {
       cancelled = true;
     };
-  }, [workspace, path, reloadToken, lspEnabled, platform.workspaceFiles]);
+  }, [
+    workspace,
+    path,
+    reloadToken,
+    diagnosticsToken,
+    lspEnabled,
+    platform.workspaceFiles,
+  ]);
 
   useEffect(() => {
     if (!platform.workspaceFiles) return;
@@ -131,14 +140,29 @@ export function FileOutline({
       if (disposed) return;
       unlisten = await listen<string[]>("workspace-changed", (event) => {
         const paths = Array.isArray(event.payload) ? event.payload : [];
-        if (!paths.some((entry) => entry.replace(/\\/g, "/") === target)) {
-          return;
-        }
+        const changed =
+          paths.length === 0
+            ? [target]
+            : paths.filter(
+                (entry) =>
+                  isDiagnosticsSource(entry) ||
+                  entry.replace(/\\/g, "/") === target,
+              );
+        if (changed.length === 0) return;
+        const targetChanged =
+          paths.length === 0 ||
+          changed.some((entry) => entry.replace(/\\/g, "/") === target);
+        const delay = changed.length > 20 ? 1500 : 300;
         if (timer) window.clearTimeout(timer);
         timer = window.setTimeout(() => {
           timer = undefined;
-          setReloadToken((value) => value + 1);
-        }, 300);
+          if (targetChanged) {
+            setReloadToken((value) => value + 1);
+          } else {
+            forceDiagnostics.current = true;
+            setDiagnosticsToken((value) => value + 1);
+          }
+        }, delay);
       });
     })();
     return () => {

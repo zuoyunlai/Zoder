@@ -12,8 +12,14 @@ import {
   SKILLS_LOCK_PATH,
 } from "./skillsLock";
 
-const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+const { invokeMock, isTauriMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn(),
+  isTauriMock: vi.fn(),
+}));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+  isTauri: isTauriMock,
+}));
 
 function skill(
   name: string,
@@ -34,6 +40,8 @@ function skill(
 describe("skill locks", () => {
   beforeEach(() => {
     invokeMock.mockReset();
+    isTauriMock.mockReset();
+    isTauriMock.mockReturnValue(false);
   });
 
   it("hashes skill content deterministically", async () => {
@@ -62,8 +70,22 @@ describe("skill locks", () => {
     );
   });
 
-  it("captures only project skills", async () => {
-    const lock = await buildSkillsLock([
+  it("includes supporting file contents in the hash", async () => {
+    isTauriMock.mockReturnValue(true);
+    invokeMock
+      .mockResolvedValueOnce([{ relative: "guide.md", hash: "a".repeat(64) }])
+      .mockResolvedValueOnce([{ relative: "guide.md", hash: "b".repeat(64) }]);
+
+    const first = await skillHash(skill("review", "check the diff"));
+    const second = await skillHash(skill("review", "check the diff"));
+
+    expect(first).not.toBe(second);
+    expect(invokeMock).toHaveBeenCalledWith("skill_supporting_digests", {
+      skillDir: "C:\\skills\\review",
+    });
+  });
+
+  it("captures only project skills", async () => {    const lock = await buildSkillsLock([
       skill("review", "global", true),
       skill("conventions", "project"),
     ]);

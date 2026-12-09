@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { SkillEntry } from "./skills";
+import { supportingFileDigests } from "./skillSupportingFiles";
 
 export const SKILLS_LOCK_PATH = ".agents/skills/skills-lock.json";
 export const SKILLS_LOCK_VERSION = 1;
@@ -95,12 +96,14 @@ async function digest(payload: string): Promise<string> {
 }
 
 export async function skillHash(entry: SkillEntry): Promise<string> {
+  const digests = await supportingFileDigests(entry.path);
   const payload = [
     entry.name,
     entry.description,
     entry.content.trim(),
     entry.properties ? stableStringify(entry.properties) : "",
     ...(entry.supportingFiles ?? []).slice().sort(),
+    ...digests.map((digest) => `${digest.relative}:${digest.hash}`),
   ].join("\u0000");
   return digest(payload);
 }

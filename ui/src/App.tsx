@@ -59,6 +59,7 @@ import {
 import { setLanguage, useT } from "./i18n";
 import { mergeSlashCommands } from "./slashCommands";
 import { logError } from "./log";
+import { invalidateLspCache, isDiagnosticsSource } from "./lsp";
 import { errorMessage } from "./errors";
 import { createVersionedStorage } from "./settings/schema";
 import { dispatchLocalControl, LocalControlError } from "./localControl";
@@ -925,6 +926,31 @@ export default function App() {
         if (indexGeneration.current === generation) setSymbolIndexing(false);
       });
   }, [workspace, symbolIndexEnabled]);
+
+  useEffect(() => {
+    if (!isTauri() || !workspace) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    let timer: number | undefined;
+    void (async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      if (disposed) return;
+      unlisten = await listen<string[]>("workspace-changed", (event) => {
+        const paths = Array.isArray(event.payload) ? event.payload : [];
+        if (paths.length > 0 && !paths.some(isDiagnosticsSource)) return;
+        if (timer) window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          timer = undefined;
+          void invalidateLspCache();
+        }, 300);
+      });
+    })();
+    return () => {
+      disposed = true;
+      unlisten?.();
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [workspace]);
 
   useEffect(() => {
     if (!isTauri()) return;

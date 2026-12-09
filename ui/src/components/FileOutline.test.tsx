@@ -20,11 +20,14 @@ vi.mock("../symbols", async (importOriginal) => {
   return { ...actual, fileOutline: vi.fn() };
 });
 
-vi.mock("../lsp", () => ({ fileDiagnostics: vi.fn() }));
+vi.mock("../lsp", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lsp")>();
+  return { ...actual, fileDiagnostics: vi.fn() };
+});
 
-vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn().mockResolvedValue(() => {}),
-}));
+const { listenMock } = vi.hoisted(() => ({ listenMock: vi.fn() }));
+
+vi.mock("@tauri-apps/api/event", () => ({ listen: listenMock }));
 
 describe("FileOutline", () => {
   afterEach(() => {
@@ -35,6 +38,8 @@ describe("FileOutline", () => {
   beforeEach(() => {
     configurePlatformCapabilities({ workspaceFiles: true });
     setFeatureEnabled("LspDiagnostics", false);
+    listenMock.mockReset();
+    listenMock.mockImplementation(async () => () => {});
     vi.mocked(fileDiagnostics).mockResolvedValue({
       available: false,
       server: null,
@@ -263,6 +268,48 @@ describe("FileOutline", () => {
     expect(await screen.findByText("greet")).toBeInTheDocument();
     await waitFor(() => expect(fileDiagnostics).toHaveBeenCalled());
     expect(screen.queryByText("问题")).not.toBeInTheDocument();
+  });
+
+  it("refreshes diagnostics when another source file changes", async () => {
+    setFeatureEnabled("LspDiagnostics", true);
+    vi.mocked(fileOutline).mockResolvedValue([
+      {
+        name: "greet",
+        kind: "function",
+        file: "src/main.rs",
+        line: 3,
+        signature: "fn greet()",
+      },
+    ]);
+    let handler: ((event: { payload: string[] }) => void) | undefined;
+    listenMock.mockImplementation(
+      async (_name: string, callback: typeof handler) => {
+        handler = callback;
+        return () => {};
+      },
+    );
+    render(
+      <FileOutline
+        workspace={"C:\\work"}
+        path="src/main.rs"
+        onSelect={() => {}}
+      />,
+    );
+
+    await waitFor(() => expect(handler).toBeDefined());
+    await waitFor(() => expect(fileDiagnostics).toHaveBeenCalled());
+    vi.mocked(fileDiagnostics).mockClear();
+
+    handler?.({ payload: ["src/other.rs"] });
+
+    await waitFor(() =>
+      expect(fileDiagnostics).toHaveBeenCalledWith(
+        "C:\\work",
+        "src/main.rs",
+        undefined,
+        true,
+      ),
+    );
   });
 
   it("forces a fresh diagnostics pass from the refresh button", async () => {
