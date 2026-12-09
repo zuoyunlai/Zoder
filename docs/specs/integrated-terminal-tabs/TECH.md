@@ -60,7 +60,9 @@
 - 已实现：Rust `TerminalState` 多实例（按 id 查找）、`terminal_stop_all`、`terminal_list`、保留 id 的重启；前端标签栏（新建/切换/关闭/空状态）、按 id 事件路由、切换时快照回放、每标签工作区、8 个上限、方向键导航与 `Ctrl+Shift+T`；关闭功能开关调用 `terminal_stop_all` 并清空标签。
 - 测试：Rust 终端 11 项（新增两终端输出隔离、移除其一不影响另一个）；前端 TerminalPanel 10 项；全量前端 172 个文件 1215 项与构建通过。
 - 真机冒烟：应用内新建/切换/关闭标签，应用子进程 `powershell.exe` 数量 1→2→1→0；关闭最后一个标签显示“还没有终端。”；应用保持响应。
-- 未验证：4 标签下的切换/输入延迟与内存增量（AC-010、NFR-001/002），真实键盘的 `Ctrl+Shift+T`（组件测试覆盖）；需求清单仍待评审勾选，因此 PRODUCT 状态保持草稿。
+- 4 标签实测（UIA 选择→`aria-selected`，20 次）：平均 71.8 ms、p95 94.4 ms、最大 99 ms；4 个 PowerShell 子进程工作集合计约 312 MB（每进程约 78 MB 的 shell 基线，按 NFR-002 不计入）。
+- Zoder 自身内存（应用 + 其 WebView2 子进程，含测量噪声）：0 标签 856.6 MB、4 标签 858.4 MB，增量约 1.8 MB（WebView2 +1.5 MB），低于 80 MB 阈值；实现为单 xterm 实例 + 每标签 256 KB Rust 缓冲。
+- 未验证：真实键盘的 `Ctrl+Shift+T`（组件测试覆盖）；需求清单仍待评审勾选，因此 PRODUCT 状态保持草稿。
 
 ## 宪法检查
 
