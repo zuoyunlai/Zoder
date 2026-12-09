@@ -102,6 +102,7 @@ export interface ComposerProps {
   contentWidth?: number | null;
   commands?: SlashCommand[];
   commandsDisabled?: boolean;
+  onSideChat?: (question?: string) => void;
   onNewSession?: () => void;
   lastMessage?: string | null;
   history?: string[];
@@ -134,6 +135,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   contentWidth,
   commands = [],
   commandsDisabled = false,
+  onSideChat,
   onNewSession,
   lastMessage,
   history = [],
@@ -299,6 +301,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     if (name === "new") {
       onChange("");
       onNewSession?.();
+      return;
+    }
+    if (name === "side" && onSideChat) {
+      onChange("");
+      onSideChat();
+      inputRef.current?.focus();
       return;
     }
     if (name === "model") {
@@ -578,6 +586,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const text = value.trim();
     setHistoryIndex(null);
     if (!text && attachments.length === 0) return;
+    const side = /^\/side(?:\s+([\s\S]*))?$/i.exec(text);
+    if (side && onSideChat) {
+      setMention(null);
+      setSlashNotice(null);
+      onChange("");
+      onSideChat(side[1]?.trim() || undefined);
+      return;
+    }
     const unknown = unknownSlashCommand(text);
     if (unknown) {
       setMention(null);

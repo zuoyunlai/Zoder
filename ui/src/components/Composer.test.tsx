@@ -179,9 +179,11 @@ const commands = [
 function SlashHarness({
   onSend,
   disabled = false,
+  onSideChat,
 }: {
   onSend: (text: string, attachments: PromptAttachment[]) => void;
   disabled?: boolean;
+  onSideChat?: (question?: string) => void;
 }) {
   const [value, setValue] = useState("");
   return (
@@ -190,6 +192,7 @@ function SlashHarness({
       value={value}
       commands={disabled ? [] : commands}
       commandsDisabled={disabled}
+      onSideChat={onSideChat}
       lastMessage="上一条问题"
       onChange={setValue}
       onSend={onSend}
@@ -447,6 +450,20 @@ describe("Composer", () => {
     fireEvent.change(composer, { target: { value: "/etc/hosts" } });
     fireEvent.keyDown(composer, { key: "Enter" });
     expect(onSend).toHaveBeenCalledWith("/etc/hosts", []);
+  });
+
+  it("opens the side chat for /side and passes the inline question", () => {
+    const onSideChat = vi.fn();
+    render(<SlashHarness onSend={() => {}} onSideChat={onSideChat} />);
+
+    const composer = screen.getByPlaceholderText(/发送消息/);
+    fireEvent.change(composer, { target: { value: "/side" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    expect(onSideChat).toHaveBeenCalledWith(undefined);
+
+    fireEvent.change(composer, { target: { value: "/side 解释一下这个模块" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    expect(onSideChat).toHaveBeenLastCalledWith("解释一下这个模块");
   });
 
   it("explains when slash completion is turned off", () => {

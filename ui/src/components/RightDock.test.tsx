@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { setFeatureEnabled } from "../features";
+import { useAppStore } from "../state/store";
 import { RightDock, isRightMode } from "./RightDock";
 
 const props = {
@@ -33,6 +34,41 @@ afterEach(() => {
   cleanup();
   invokeMock.mockReset();
   setFeatureEnabled("Terminal", false);
+});
+
+describe("RightDock side chat mode", () => {
+  afterEach(() => {
+    useAppStore.setState({ currentId: null, sideChat: null });
+  });
+
+  it("opens the side chat from home", () => {
+    const onModeChange = vi.fn();
+
+    render(<RightDock {...props} mode="home" onModeChange={onModeChange} />);
+    fireEvent.click(screen.getByText("侧边对话"));
+
+    expect(onModeChange).toHaveBeenCalledWith("sidechat");
+  });
+
+  it("renders the side chat empty state", () => {
+    useAppStore.setState({ currentId: "s1" });
+
+    render(<RightDock {...props} mode="sidechat" onModeChange={() => {}} />);
+
+    expect(
+      screen.getByRole("button", { name: "开始侧边对话" }),
+    ).toBeInTheDocument();
+  });
+
+  it("asks for a session when none is open", () => {
+    render(<RightDock {...props} mode="sidechat" onModeChange={() => {}} />);
+
+    expect(screen.getByText("请先打开一个会话")).toBeInTheDocument();
+  });
+
+  it("accepts sidechat as a persisted mode", () => {
+    expect(isRightMode("sidechat")).toBe(true);
+  });
 });
 
 describe("RightDock companion mode", () => {

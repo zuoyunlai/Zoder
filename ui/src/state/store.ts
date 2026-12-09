@@ -116,6 +116,20 @@ export interface Usage {
   size: number;
 }
 
+export interface SideChatState {
+  sessionId: string;
+  items: TranscriptItem[];
+  status: "starting" | "ready" | "streaming" | "error";
+  error: string | null;
+  permission: {
+    title: string;
+    options: PermissionOption[];
+    kind?: string;
+    details?: string;
+    description?: string;
+  } | null;
+}
+
 export interface AppState {
   status: ConnectionStatus;
   readOnly: boolean;
@@ -144,9 +158,16 @@ export interface AppState {
     details?: string;
     description?: string;
   } | null;
+  sideChat: SideChatState | null;
   init(): Promise<void>;
   newSession(recipeId?: string): Promise<void>;
   openSession(id: string): Promise<void>;
+  openSideChat(): Promise<void>;
+  closeSideChat(): Promise<void>;
+  sendSideMessage(text: string): Promise<void>;
+  cancelSideChat(): Promise<void>;
+  answerSidePermission(optionId: string): void;
+  rejectSidePermission(): void;
   loadSessionItems(id: string): Promise<TranscriptItem[]>;
   renameSession(id: string, title: string): Promise<void>;
   forkFromMessage(itemId: string): Promise<void>;
@@ -336,6 +357,13 @@ function modelAvailable(configOptions: unknown, modelId: string): boolean {
 }
 
 const READ_ONLY_TOOL_KINDS = new Set(["read", "search", "fetch", "think"]);
+const SIDE_CHAT_ITEM_UPDATES = new Set([
+  "user_message_chunk",
+  "agent_message_chunk",
+  "agent_thought_chunk",
+  "tool_call",
+  "tool_call_update",
+]);
 
 function toolMayWrite(kind: unknown): boolean {
   return typeof kind !== "string" || !READ_ONLY_TOOL_KINDS.has(kind);
@@ -376,6 +404,29 @@ function createState(
   const discardedConnections = new WeakSet<AcpConnection>();
   let initRetryActive = false;
   const activeRunBySession = new Map<string, string>();
+  const hiddenSessionIds = new Set<string>();
+  const SIDE_CHAT_KEY = "zoder.sideChat.session";
+  let sideChatEpoch = 0;
+
+  function storedSideSession(): string | null {
+    try {
+      return window.localStorage.getItem(SIDE_CHAT_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  function rememberSideSession(id: string | null) {
+    try {
+      if (id) window.localStorage.setItem(SIDE_CHAT_KEY, id);
+      else window.localStorage.removeItem(SIDE_CHAT_KEY);
+    } catch {
+      // Storage may be unavailable; the session is still deleted on close.
+    }
+  }
+
+  const staleSideSession = storedSideSession();
+  if (staleSideSession) hiddenSessionIds.add(staleSideSession);
   const pendingSteerMessages = new Set<string>();
   const queuedBySession = loadQueued();
 
@@ -676,6 +727,49 @@ function createState(
     syncElicitation();
   }
 
+  function syncSidePermissionState() {
+    const side = get().sideChat;
+    if (!side) return;
+    const first = pendingPermissions.find(
+      (pending) => pending.sessionId === side.sessionId,
+    );
+    set((state) =>
+      state.sideChat && state.sideChat.sessionId === side.sessionId
+        ? {
+            sideChat: {
+              ...state.sideChat,
+              permission: first
+                ? {
+                    title: first.request.toolCall?.title ?? "",
+                    options: first.request.options,
+                    kind: first.request.toolCall?.kind ?? undefined,
+                    details: formatDetails(first.request.toolCall?.rawInput),
+                    description: textFromToolCallContent(
+                      first.request.toolCall?.content,
+                    ),
+                  }
+                : null,
+            },
+          }
+        : {},
+    );
+  }
+
+  async function cleanupStaleSideSession(conn: AcpConnection) {
+    if (get().sideChat) return;
+    const stale = storedSideSession();
+    if (!stale) return;
+    hiddenSessionIds.add(stale);
+    if (!conn.deleteSession) return;
+    try {
+      await conn.deleteSession(stale);
+      hiddenSessionIds.delete(stale);
+      rememberSideSession(null);
+    } catch {
+      // Keep it hidden; the cleanup is retried on the next launch.
+    }
+  }
+
   function syncElicitation() {
     const sessionId = get().currentId;
     const active = sessionId
@@ -774,6 +868,7 @@ function createState(
     );
     publishAttention();
     syncPermissionState();
+    syncSidePermissionState();
   }
 
   function resolveAllPermissions(response: RequestPermissionResponse) {
@@ -841,6 +936,61 @@ function createState(
             return;
           }
           lastActivityBySession.set(notification.sessionId, Date.now());
+          const activeSideChat = get().sideChat;
+          if (
+            activeSideChat &&
+            notification.sessionId === activeSideChat.sessionId
+          ) {
+            const update = notification.update;
+            if (update.sessionUpdate === "session_info_update") {
+              const goose = (
+                update._meta as
+                  | { goose?: Record<string, unknown> }
+                  | null
+                  | undefined
+              )?.goose;
+              if (goose && "activeRunId" in goose) {
+                const runId = goose.activeRunId;
+                if (typeof runId === "string" && runId) {
+                  set((state) =>
+                    state.sideChat
+                      ? {
+                          sideChat: {
+                            ...state.sideChat,
+                            status: "streaming",
+                            error: null,
+                          },
+                        }
+                      : {},
+                  );
+                } else {
+                  set((state) =>
+                    state.sideChat
+                      ? { sideChat: { ...state.sideChat, status: "ready" } }
+                      : {},
+                  );
+                  resolvePermissionsForSession(notification.sessionId, {
+                    outcome: { outcome: "cancelled" },
+                  });
+                }
+              }
+              return;
+            }
+            if (!SIDE_CHAT_ITEM_UPDATES.has(update.sessionUpdate)) return;
+            set((state) =>
+              state.sideChat
+                ? {
+                    sideChat: {
+                      ...state.sideChat,
+                      items: applyUpdate(state.sideChat.items, notification, {
+                        forceNewUserMessage: false,
+                      }),
+                    },
+                  }
+                : {},
+            );
+            return;
+          }
           if (
             notification.update.sessionUpdate === "tool_call" ||
             notification.update.sessionUpdate === "tool_call_update"
@@ -1126,6 +1276,18 @@ function createState(
               outcome: { outcome: "cancelled" },
             } as RequestPermissionResponse);
           }
+          const sideSession = get().sideChat?.sessionId;
+          if (sideSession && target === sideSession) {
+            return new Promise<RequestPermissionResponse>((resolve) => {
+              pendingPermissions.push({
+                attentionId: "",
+                sessionId: target,
+                request: candidate,
+                resolve,
+              });
+              syncSidePermissionState();
+            });
+          }
           return new Promise<RequestPermissionResponse>((resolve) => {
             const attentionId = uniqueId("attention");
             pendingPermissions.push({
@@ -1176,6 +1338,7 @@ function createState(
           });
         });
         connection = conn;
+        void cleanupStaleSideSession(conn);
         return conn;
       })().catch((error) => {
         connecting = null;
@@ -1234,12 +1397,20 @@ function createState(
     try {
       if (conn.listAllSessions) {
         const result = (await conn.listAllSessions()) as ListSessionsResponse;
-        set({ sessions: result.sessions ?? [] });
+        set({
+          sessions: (result.sessions ?? []).filter(
+            (session) => !hiddenSessionIds.has(session.sessionId),
+          ),
+        });
       } else {
         const result = (await conn.listSessions(
           get().workspace,
         )) as ListSessionsResponse;
-        set({ sessions: result.sessions ?? [] });
+        set({
+          sessions: (result.sessions ?? []).filter(
+            (session) => !hiddenSessionIds.has(session.sessionId),
+          ),
+        });
       }
     } catch (error) {
       set({ error: errorMessage(error) });
@@ -1423,6 +1594,7 @@ function createState(
     error: null,
     notice: null,
     permission: null,
+    sideChat: null,
     elicitation: null,
     oauth: null,
 
@@ -1454,11 +1626,206 @@ function createState(
       }
     },
 
+    async openSideChat() {
+      if (get().readOnly) return;
+      if (get().sideChat) return;
+      const currentId = get().currentId;
+      if (!currentId || !get().workspace) return;
+      const epoch = ++sideChatEpoch;
+      set({
+        sideChat: {
+          sessionId: "",
+          items: [],
+          status: "starting",
+          error: null,
+          permission: null,
+        },
+      });
+      try {
+        const conn = await ensureConnection();
+        if (!conn.forkSession) {
+          set({
+            sideChat: {
+              sessionId: "",
+              items: [],
+              status: "error",
+              error: "当前后端不支持分叉会话",
+              permission: null,
+            },
+          });
+          return;
+        }
+        const forked = await conn.forkSession(currentId, cwdForSession(currentId));
+        if (epoch !== sideChatEpoch) {
+          if (conn.deleteSession) {
+            void conn.deleteSession(forked.sessionId).catch(() => {});
+          }
+          return;
+        }
+        hiddenSessionIds.add(forked.sessionId);
+        rememberSideSession(forked.sessionId);
+        if (conn.setMode) {
+          try {
+            await conn.setMode(forked.sessionId, "approve");
+          } catch {
+            // Keep the inherited mode; approvals still reach the side panel.
+          }
+        }
+        set({
+          sideChat: {
+            sessionId: forked.sessionId,
+            items: [],
+            status: "ready",
+            error: null,
+            permission: null,
+          },
+        });
+        await loadSessions(conn);
+      } catch (error) {
+        if (epoch !== sideChatEpoch) return;
+        set({
+          sideChat: {
+            sessionId: "",
+            items: [],
+            status: "error",
+            error: errorMessage(error),
+            permission: null,
+          },
+        });
+      }
+    },
+
+    async closeSideChat() {
+      const side = get().sideChat;
+      sideChatEpoch += 1;
+      set({ sideChat: null });
+      if (!side || !side.sessionId) return;
+      const id = side.sessionId;
+      hiddenSessionIds.delete(id);
+      rememberSideSession(null);
+      resolvePermissionsForSession(id, {
+        outcome: { outcome: "cancelled" },
+      });
+      try {
+        const conn = await ensureConnection();
+        try {
+          await conn.cancel(id);
+        } catch {
+          // The run may already be finished.
+        }
+        if (!conn.deleteSession) {
+          hiddenSessionIds.add(id);
+          rememberSideSession(id);
+          return;
+        }
+        try {
+          await conn.deleteSession(id);
+          await loadSessions(conn);
+        } catch {
+          hiddenSessionIds.add(id);
+          rememberSideSession(id);
+        }
+      } catch {
+        hiddenSessionIds.add(id);
+        rememberSideSession(id);
+      }
+    },
+
+    async sendSideMessage(text) {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const side = get().sideChat;
+      if (
+        !side ||
+        !side.sessionId ||
+        side.status === "streaming" ||
+        side.status === "starting"
+      ) {
+        return;
+      }
+      const sessionId = side.sessionId;
+      const userId = uniqueId("user");
+      set((state) =>
+        state.sideChat && state.sideChat.sessionId === sessionId
+          ? {
+              sideChat: {
+                ...state.sideChat,
+                status: "streaming",
+                error: null,
+                items: [
+                  ...state.sideChat.items,
+                  { kind: "user", id: userId, text: trimmed },
+                ],
+              },
+            }
+          : {},
+      );
+      try {
+        const conn = await ensureConnection();
+        await promptWithWatchdog(conn, sessionId, [
+          { type: "text", text: trimmed },
+        ]);
+      } catch (error) {
+        set((state) =>
+          state.sideChat && state.sideChat.sessionId === sessionId
+            ? {
+                sideChat: {
+                  ...state.sideChat,
+                  status: "error",
+                  error: errorMessage(error),
+                },
+              }
+            : {},
+        );
+      } finally {
+        set((state) =>
+          state.sideChat &&
+          state.sideChat.sessionId === sessionId &&
+          state.sideChat.status === "streaming"
+            ? { sideChat: { ...state.sideChat, status: "ready" } }
+            : {},
+        );
+      }
+    },
+
+    async cancelSideChat() {
+      const side = get().sideChat;
+      if (!side || !side.sessionId) return;
+      try {
+        const conn = await ensureConnection();
+        await conn.cancel(side.sessionId);
+      } catch {
+        // Ignore cancel failures; the turn may already be over.
+      }
+      set((state) =>
+        state.sideChat && state.sideChat.sessionId === side.sessionId
+          ? { sideChat: { ...state.sideChat, status: "ready" } }
+          : {},
+      );
+    },
+
+    answerSidePermission(optionId) {
+      const side = get().sideChat;
+      if (!side || !side.sessionId) return;
+      get().answerPermissionForSession(side.sessionId, optionId);
+      syncSidePermissionState();
+    },
+
+    rejectSidePermission() {
+      const side = get().sideChat;
+      if (!side || !side.sessionId) return;
+      resolvePermissionsForSession(side.sessionId, {
+        outcome: { outcome: "cancelled" },
+      });
+      syncSidePermissionState();
+    },
+
     async newSession(recipeId) {
       if (get().readOnly) {
         set({ error: "只读连接无法创建会话" });
         return;
       }
+      if (get().sideChat) void get().closeSideChat();
       cancelReconnect();
       try {
         const conn = await ensureConnection();
@@ -2054,6 +2421,7 @@ function createState(
 
     async openSession(id: string) {
       if (get().currentId === id && get().status === "streaming") return;
+      if (get().sideChat && get().currentId !== id) void get().closeSideChat();
       const inFlight = loadingSessions.get(id);
       if (inFlight) {
         if (get().currentId !== id) {
@@ -2183,6 +2551,7 @@ function createState(
 
     async setWorkspace(path: string) {
       if (get().status === "streaming") return;
+      if (get().sideChat) void get().closeSideChat();
 
       let trust: WorkspaceTrust | "unknown" = "unknown";
       if (isTauri()) {

@@ -49,6 +49,7 @@ export interface ChatPaneProps {
   contentWidth?: number | null;
   commands?: SlashCommand[];
   commandsDisabled?: boolean;
+  onSideChat?: (question?: string) => void;
   onNewSession?: () => void;
   lastMessage?: string | null;
   history?: string[];
@@ -106,6 +107,7 @@ export function ChatPane({
   contentWidth,
   commands,
   commandsDisabled = false,
+  onSideChat,
   onNewSession,
   lastMessage: lastMessageProp,
   history: historyProp,
@@ -459,6 +461,7 @@ export function ChatPane({
           contentWidth={contentWidth}
           commands={commands}
           commandsDisabled={commandsDisabled}
+          onSideChat={onSideChat}
           onNewSession={onNewSession}
           lastMessage={lastMessage}
           history={history}
