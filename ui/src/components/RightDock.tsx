@@ -20,6 +20,7 @@ import { RightPanel, type RightPanelProps } from "./RightPanel";
 import { DiffView } from "./DiffView";
 import { GitPanel } from "./GitPanel";
 import { CompanionPanel } from "./CompanionPanel";
+import { SideChatPanel } from "./SideChatPanel";
 
 const TerminalPanel = lazy(() =>
   import("./TerminalPanel").then((module) => ({
@@ -34,6 +35,7 @@ export type RightMode =
   | "changes"
   | "git"
   | "companion"
+  | "sidechat"
   | "terminal";
 
 const RIGHT_MODES = [
@@ -43,6 +45,7 @@ const RIGHT_MODES = [
   "changes",
   "git",
   "companion",
+  "sidechat",
   "terminal",
 ] as const;
 
@@ -67,6 +70,7 @@ const MODE_ICONS: Record<RightMode, ReactNode> = {
   changes: <ListChecks className="h-3.5 w-3.5" />,
   git: <GitBranch className="h-3.5 w-3.5" />,
   companion: <Sparkles className="h-3.5 w-3.5" />,
+  sidechat: <MessageSquare className="h-3.5 w-3.5" />,
   terminal: <Terminal className="h-3.5 w-3.5" />,
 };
 
@@ -84,12 +88,25 @@ export function RightDock({
   const storeItems = useAppStore((state) => state.items);
   const items = itemsProp ?? storeItems;
   const terminalEnabled = useFeature("Terminal");
+  const sideChat = useAppStore((state) => state.sideChat);
+  const currentId = useAppStore((state) => state.currentId);
+  const openSideChat = useAppStore((state) => state.openSideChat);
+  const closeSideChat = useAppStore((state) => state.closeSideChat);
+  const sendSideMessage = useAppStore((state) => state.sendSideMessage);
+  const cancelSideChat = useAppStore((state) => state.cancelSideChat);
+  const answerSidePermission = useAppStore(
+    (state) => state.answerSidePermission,
+  );
+  const rejectSidePermission = useAppStore(
+    (state) => state.rejectSidePermission,
+  );
   const modes: RightMode[] = [
     "files",
     "browser",
     "changes",
     "git",
     "companion",
+    "sidechat",
     ...(terminalEnabled ? (["terminal"] as const) : []),
   ];
 
@@ -132,9 +149,8 @@ export function RightDock({
           <HomeItem
             icon={<MessageSquare className="h-4 w-4" />}
             label={t("侧边对话")}
-            description={t("即将支持")}
-            disabled
-            onClick={() => {}}
+            description={t("基于当前会话临时提问，关闭后丢弃")}
+            onClick={() => onModeChange("sidechat")}
           />
           <HomeItem
             icon={<Terminal className="h-4 w-4" />}
@@ -174,9 +190,11 @@ export function RightDock({
                   ? "代码变更"
                   : value === "git"
                     ? "Git"
-                    : value === "terminal"
-                      ? "终端"
-                      : "可视化",
+                    : value === "sidechat"
+                      ? "侧边对话"
+                      : value === "terminal"
+                        ? "终端"
+                        : "可视化",
           );
           return (
             <button
@@ -231,6 +249,17 @@ export function RightDock({
             }
           />
         </div>
+      ) : mode === "sidechat" ? (
+        <SideChatPanel
+          sideChat={sideChat}
+          available={Boolean(currentId)}
+          onOpen={() => void openSideChat()}
+          onClose={() => void closeSideChat()}
+          onSend={(text) => void sendSideMessage(text)}
+          onCancel={() => void cancelSideChat()}
+          onAnswerPermission={answerSidePermission}
+          onRejectPermission={rejectSidePermission}
+        />
       ) : mode === "terminal" ? (
         <Suspense
           fallback={

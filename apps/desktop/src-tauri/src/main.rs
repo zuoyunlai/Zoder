@@ -31,6 +31,7 @@ mod recipe_sources;
 mod redaction;
 mod redaction_settings;
 mod review_package;
+mod save_dialog;
 mod secret_broker;
 mod secrets;
 mod session_db;
@@ -327,6 +328,7 @@ fn main() {
             html_preview::prepare_app_html,
             html_preview::release_app_html,
             workspace::write_workspace_file,
+            save_dialog::save_file_as,
             review_package::write_review_package,
             workspace::create_workspace_entry,
             workspace::rename_workspace_entry,

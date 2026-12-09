@@ -20,6 +20,14 @@ export function normalizeWorkspacePath(path: string): string {
   return path;
 }
 
+export function canonicalWorkspaceKey(path: string): string {
+  return normalizeWorkspacePath(path).replace(/\//g, "\\").toLowerCase();
+}
+
+export function archivedWorkspaceKeys(paths: string[]): Set<string> {
+  return new Set(paths.map(canonicalWorkspaceKey));
+}
+
 function parseStringArray(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   return value.filter((path): path is string => typeof path === "string");

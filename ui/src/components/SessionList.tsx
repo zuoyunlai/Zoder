@@ -20,6 +20,7 @@ import {
   Pencil,
   Pin,
   Plus,
+  Save,
   Search,
   ShieldCheck,
   Star,
@@ -29,6 +30,7 @@ import { createProject, type Project } from "../projects";
 import { createVersionedStorage } from "../settings/schema";
 import { useT } from "../i18n";
 import { normalizeWorkspacePath, workspaceName } from "../workspace";
+import { formatSessionTime, isArchived } from "../sessionArchive";
 import type { AttentionKind } from "../state/attention";
 
 export interface SessionListProps {
@@ -42,6 +44,7 @@ export interface SessionListProps {
   onDelete: (session: SessionInfo) => void;
   onExport: (session: SessionInfo) => void;
   onExportHtml: (session: SessionInfo) => void;
+  onExportHtmlAs: (session: SessionInfo) => void;
   onArchive: (session: SessionInfo) => void;
   onUnarchive: (session: SessionInfo) => void;
   onNewProject: () => void;
@@ -54,6 +57,7 @@ export interface SessionListProps {
   onDeleteWorkspace?: (path: string) => void;
   archivedWorkspaces?: string[];
   onUnarchiveWorkspace?: (path: string) => void;
+  onManageArchives?: () => void;
   workspaces?: Array<{ name: string; path: string }>;
   onMoveSession?: (sessionId: string, path: string) => void;
   streamingId?: string | null;
@@ -69,23 +73,6 @@ interface SessionGroup {
   project: Project | null;
   sessions: SessionInfo[];
   visible: boolean;
-}
-
-function formatTime(value?: string | null): string {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function isArchived(session: SessionInfo): boolean {
-  const value = session._meta?.archivedAt;
-  return typeof value === "string" && value.length > 0;
 }
 
 function messageCount(session: SessionInfo): number | null {
@@ -179,6 +166,7 @@ export function SessionList({
   onDelete,
   onExport,
   onExportHtml,
+  onExportHtmlAs,
   onArchive,
   onUnarchive,
   onNewProject,
@@ -191,6 +179,7 @@ export function SessionList({
   onDeleteWorkspace,
   archivedWorkspaces = [],
   onUnarchiveWorkspace,
+  onManageArchives,
   workspaces = [],
   onMoveSession,
   streamingId = null,
@@ -711,7 +700,7 @@ export function SessionList({
               <ul className="mt-1">
                 {archivedSessions.map((session) => {
                   const title = session.title ?? session.sessionId;
-                  const time = formatTime(session.updatedAt);
+                  const time = formatSessionTime(session.updatedAt);
                   return (
                     <li key={session.sessionId} className="mb-1">
                       <div className="ml-2 flex items-center rounded-md hover:bg-muted">
@@ -805,6 +794,19 @@ export function SessionList({
                 ))}
               </ul>
             ) : null}
+          </li>
+        ) : null}
+        {onManageArchives &&
+        (archivedSessions.length > 0 || archivedWorkspaces.length > 0) ? (
+          <li className="mb-2 mt-2 border-t border-border pt-2">
+            <button
+              type="button"
+              onClick={onManageArchives}
+              className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-sm text-muted-foreground hover:text-foreground"
+            >
+              <Archive className="h-4 w-4 shrink-0" />
+              <span className="truncate">{t("管理归档…")}</span>
+            </button>
           </li>
         ) : null}
       </ul>
@@ -962,6 +964,17 @@ export function SessionList({
           >
             <FileCode className="h-3.5 w-3.5" />
             {t("导出 HTML")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSessionMenu(null);
+              onExportHtmlAs(sessionMenu.session);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {t("导出为 HTML 到…")}
           </button>
           <button
             type="button"

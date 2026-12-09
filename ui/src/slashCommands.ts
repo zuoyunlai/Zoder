@@ -11,6 +11,10 @@ export const LOCAL_SLASH_COMMANDS: SlashCommand[] = [
   { name: "mode", description: "Switch the permission preset" },
   { name: "model", description: "Choose the model for this session" },
   { name: "new", description: "Start a new session" },
+  {
+    name: "side",
+    description: "Ask a side question in a temporary chat",
+  },
 ];
 
 const LOCAL_COMMAND_NAMES = new Set(
@@ -31,6 +35,7 @@ const BUILTIN_ZH: Record<string, string> = {
   mode: "切换权限预设",
   model: "选择本会话使用的模型",
   new: "新建会话",
+  side: "在右侧开启临时侧边对话；/side 问题 可直接提问",
 };
 
 export function hasRemoteSlashCommands(commands: SlashCommand[]): boolean {

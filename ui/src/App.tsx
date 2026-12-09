@@ -27,6 +27,7 @@ import { WorkspaceTrustBannerGate } from "./components/WorkspaceTrustBannerGate"
 import { WorkspaceTrustDialog } from "./components/WorkspaceTrustDialog";
 import { AttentionCenter } from "./components/AttentionCenter";
 import { NewProjectDialog } from "./components/NewProjectDialog";
+import { ArchiveManager } from "./components/ArchiveManager";
 import { PermissionDialog } from "./components/PermissionDialog";
 import { ElicitationDialog } from "./components/ElicitationDialog";
 import { ResizeHandle } from "./components/ResizeHandle";
@@ -102,6 +103,8 @@ import {
 import { applyThemeMode, loadThemeMode } from "./theme/mode";
 import type { DirEntry } from "./workspace";
 import {
+  archivedWorkspaceKeys,
+  canonicalWorkspaceKey,
   loadArchivedWorkspaces,
   normalizeWorkspacePath,
   saveArchivedWorkspaces,
@@ -409,6 +412,10 @@ export default function App() {
   const searchSessions = useAppStore((state) => state.searchSessions);
   const setWorkspace = useAppStore((state) => state.setWorkspace);
   const send = useAppStore((state) => state.send);
+  const openSideChat = useAppStore((state) => state.openSideChat);
+  const sendSideMessage = useAppStore((state) => state.sendSideMessage);
+  const closeSideChat = useAppStore((state) => state.closeSideChat);
+  const sideChat = useAppStore((state) => state.sideChat);
   const steer = useAppStore((state) => state.steer);
   const cancel = useAppStore((state) => state.cancel);
   const regenerate = useAppStore((state) => state.regenerate);
@@ -431,6 +438,7 @@ export default function App() {
   );
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [archiveManagerOpen, setArchiveManagerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [handoff, setHandoff] = useState<{
     sourceTitle: string;
@@ -1477,7 +1485,7 @@ export default function App() {
     setRightOpen(true);
   }
 
-  async function handleExportHtml(session: SessionInfo) {
+  async function buildExportHtml(session: SessionInfo) {
     const title = session.title ?? session.sessionId;
     let items = useAppStore.getState().items;
     if (session.sessionId !== currentId) {
@@ -1491,24 +1499,30 @@ export default function App() {
             message: error instanceof Error ? error.message : String(error),
           }),
         });
-        return;
+        return null;
       }
     }
     const safe =
       title
         .replace(/[\\/:*?"<>|\s]+/g, "-")
         .replace(/^-+|-+$/g, "") || "session";
-    const relative = `${safe}-${session.sessionId}.html`;
     const { html, truncated } = sessionToHtml({
       title,
       exportedAt: Date.now(),
       items,
     });
+    return { html, truncated, safe };
+  }
+
+  async function handleExportHtml(session: SessionInfo) {
+    const built = await buildExportHtml(session);
+    if (!built) return;
+    const relative = `${built.safe}-${session.sessionId}.html`;
     try {
       await invoke("write_workspace_file", {
         workspace,
         relative,
-        content: html,
+        content: built.html,
       });
     } catch (error) {
       useAppStore.setState({
@@ -1518,12 +1532,39 @@ export default function App() {
       });
       return;
     }
-    if (truncated) {
+    if (built.truncated) {
       useAppStore.setState({ error: t("会话较大，HTML 导出已截断") });
     }
     if (relative !== selectedFile && !confirmDiscardFile()) return;
     setSelectedFile(relative);
     setRightOpen(true);
+  }
+
+  async function handleExportHtmlAs(session: SessionInfo) {
+    if (!isTauri()) {
+      showToast(t("另存为仅在桌面应用中可用"));
+      return;
+    }
+    const built = await buildExportHtml(session);
+    if (!built) return;
+    try {
+      const path = await invoke<string | null>("save_file_as", {
+        defaultName: `${built.safe}-${session.sessionId}.html`,
+        content: built.html,
+        title: t("保存导出文件"),
+        filterLabel: t("HTML 文件"),
+      });
+      if (built.truncated) {
+        useAppStore.setState({ error: t("会话较大，HTML 导出已截断") });
+      }
+      if (path) showToast(t("已保存到 {path}", { path }));
+    } catch (error) {
+      useAppStore.setState({
+        error: t("保存导出文件失败：{message}", {
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      });
+    }
   }
 
   function showToast(message: string) {
@@ -1583,28 +1624,29 @@ export default function App() {
 
   function archiveWorkspace(path: string) {
     if (
-      normalizeWorkspacePath(path) === normalizeWorkspacePath(workspace)
+      canonicalWorkspaceKey(path) === canonicalWorkspaceKey(workspace)
     ) {
       showToast(t("请先切换到其他工作区再归档或删除"));
       return;
     }
-    const next = Array.from(
-      new Set([...archivedWorkspaces, normalizeWorkspacePath(path)]),
-    );
+    const key = canonicalWorkspaceKey(path);
+    const next = archivedWorkspaceKeys(archivedWorkspaces).has(key)
+      ? archivedWorkspaces
+      : [...archivedWorkspaces, normalizeWorkspacePath(path)];
     setArchivedWorkspaces(next);
     saveArchivedWorkspaces(next);
     showToast(t("工作区已归档"));
   }
 
   function deleteWorkspace(path: string) {
+    const key = canonicalWorkspaceKey(path);
     const project = projects.find(
-      (item) =>
-        normalizeWorkspacePath(item.path) === normalizeWorkspacePath(path),
+      (item) => canonicalWorkspaceKey(item.path) === key,
     );
     const name = project?.name ?? workspaceName(path);
     if (
       !window.confirm(
-        t("删除工作区“{name}”？不会删除磁盘文件，会话会一并归档。", {
+        t("删除工作区“{name}”？不会删除磁盘文件，会话会随工作区隐藏。", {
           name,
         }),
       )
@@ -1613,38 +1655,37 @@ export default function App() {
     }
     updateProjects(
       projects.filter(
-        (item) =>
-          normalizeWorkspacePath(item.path) !== normalizeWorkspacePath(path),
+        (item) => canonicalWorkspaceKey(item.path) !== key,
       ),
     );
     archiveWorkspace(path);
   }
 
   function unarchiveWorkspace(path: string) {
-    const normalized = normalizeWorkspacePath(path);
+    const key = canonicalWorkspaceKey(path);
     const next = archivedWorkspaces.filter(
-      (item) => normalizeWorkspacePath(item) !== normalized,
+      (item) => canonicalWorkspaceKey(item) !== key,
     );
     setArchivedWorkspaces(next);
     saveArchivedWorkspaces(next);
     if (
       !projects.some(
-        (item) => normalizeWorkspacePath(item.path) === normalized,
+        (item) => canonicalWorkspaceKey(item.path) === key,
       )
     ) {
-      updateProjects([...projects, createProject(normalized)]);
+      updateProjects([
+        ...projects,
+        createProject(normalizeWorkspacePath(path)),
+      ]);
     }
   }
 
-  const archivedSet = new Set(
-    archivedWorkspaces.map((path) => normalizeWorkspacePath(path)),
-  );
+  const archivedSet = archivedWorkspaceKeys(archivedWorkspaces);
   const visibleProjects = projects.filter(
-    (project) =>
-      !archivedSet.has(normalizeWorkspacePath(project.path)),
+    (project) => !archivedSet.has(canonicalWorkspaceKey(project.path)),
   );
   const visibleSessions = sessions.filter(
-    (session) => !archivedSet.has(normalizeWorkspacePath(session.cwd)),
+    (session) => !archivedSet.has(canonicalWorkspaceKey(session.cwd)),
   );
 
   const leftPanel = (
@@ -1675,6 +1716,7 @@ export default function App() {
         onDelete={(session) => void confirmDelete(session)}
         onExport={(session) => void handleExport(session)}
         onExportHtml={(session) => void handleExportHtml(session)}
+        onExportHtmlAs={(session) => void handleExportHtmlAs(session)}
         onArchive={(session) => void archiveSession(session.sessionId)}
         onUnarchive={(session) => void unarchiveSession(session.sessionId)}
         onNewProject={() => setNewProjectOpen(true)}
@@ -1687,6 +1729,7 @@ export default function App() {
         onDeleteWorkspace={deleteWorkspace}
         archivedWorkspaces={archivedWorkspaces}
         onUnarchiveWorkspace={unarchiveWorkspace}
+        onManageArchives={() => setArchiveManagerOpen(true)}
         workspaces={visibleProjects.map((project) => ({
           name: project.name,
           path: project.path,
@@ -1734,6 +1777,23 @@ export default function App() {
     void closePreview();
   }
 
+  function closeRightPanel() {
+    setRightOpen(false);
+    if (sideChat) void closeSideChat();
+  }
+
+  async function openSideQuestion(question?: string) {
+    await openSideChat();
+    setRightMode("sidechat");
+    try {
+      window.localStorage.setItem(RIGHT_MODE_KEY, "sidechat");
+    } catch {
+      // ignore
+    }
+    setRightOpen(true);
+    if (question) await sendSideMessage(question);
+  }
+
   const rightPanel = (
     <RightDock
       workspace={workspace}
@@ -1752,7 +1812,7 @@ export default function App() {
       }}
       onFileDirtyChange={setFileDirty}
       onCloseFile={() => setSelectedFile(null)}
-      onClosePanel={() => setRightOpen(false)}
+      onClosePanel={closeRightPanel}
       onSaveFile={platform.workspaceFiles ? saveFile : undefined}
       onAttachSelection={attachFileSelection}
       onAttachSection={attachMarkdownSection}
@@ -1765,6 +1825,7 @@ export default function App() {
       mode={rightMode}
       onModeChange={(mode) => {
         setRightMode(mode);
+        if (mode === "sidechat") void openSideChat();
         try {
           window.localStorage.setItem(RIGHT_MODE_KEY, mode);
         } catch {
@@ -2043,6 +2104,14 @@ export default function App() {
       handoffs: [{ label: "导出当前会话", commandId: "session.export" }],
       run: () => void handleExportHtml(currentSession),
     });
+    paletteCommands.push({
+      id: "session.exportHtmlAs",
+      title: "导出为 HTML 到…",
+      keywords: ["export", "html", "save", "另存为"],
+      section: "会话",
+      handoffs: [{ label: "导出为 HTML", commandId: "session.exportHtml" }],
+      run: () => void handleExportHtmlAs(currentSession),
+    });
   }
 
   function runHandoff(item: CommandHandoff) {
@@ -2223,6 +2292,7 @@ export default function App() {
                 showThinking={showThinking}
                 commands={composerSlashCommands}
                 commandsDisabled={!slashCommandsEnabled}
+                onSideChat={(question) => void openSideQuestion(question)}
                 onNewSession={() => void newSession()}
                 detailedTools={replyStyle === "detailed"}
                 onQuote={quoteMessage}
@@ -2307,7 +2377,7 @@ export default function App() {
           <>
             <div
               className="fixed inset-0 z-30 bg-black/40"
-              onClick={() => setRightOpen(false)}
+              onClick={closeRightPanel}
             />
             <aside className="fixed inset-y-0 right-0 z-40 flex w-80 max-w-[85vw] flex-col border-l border-border bg-card shadow-xl">
               {rightPanel}
@@ -2371,6 +2441,17 @@ export default function App() {
         open={newProjectOpen}
         onClose={() => setNewProjectOpen(false)}
         onSubmit={submitNewProject}
+      />
+      <ArchiveManager
+        open={archiveManagerOpen}
+        onClose={() => setArchiveManagerOpen(false)}
+        sessions={sessions}
+        projects={projects}
+        archivedWorkspaces={archivedWorkspaces}
+        onOpenSession={(session) => void openSessionInProject(session)}
+        onUnarchiveSession={(session) => void unarchiveSession(session.sessionId)}
+        onDeleteSession={(session) => void confirmDelete(session)}
+        onUnarchiveWorkspace={unarchiveWorkspace}
       />
       <WorkspaceTrustDialog
         open={workspaceTrustPrompt !== null}
