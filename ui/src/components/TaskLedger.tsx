@@ -59,7 +59,11 @@ function TaskReview({
       .then((value) =>
         setResult({ path: value.path, truncated: value.truncated }),
       )
-      .catch(() => setError(t("生成审查包失败")))
+      .catch((failure) => {
+        const message =
+          failure instanceof Error ? failure.message : String(failure);
+        setError(t("生成审查包失败：{error}", { error: message }));
+      })
       .finally(() => setBusy(false));
   };
 

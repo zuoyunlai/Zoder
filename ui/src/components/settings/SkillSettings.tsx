@@ -211,9 +211,19 @@ export function SkillSettings() {
   );
   const [probeError, setProbeError] = useState<string | null>(null);
   const activeProbe = useRef<string | null>(null);
+  const probeCancelled = useRef(false);
   const draftKey = draft
     ? (draft.entry?.path ?? draft.entry?.name ?? "new")
     : null;
+
+  useEffect(() => {
+    return () => {
+      const probeId = activeProbe.current;
+      if (!probeId) return;
+      activeProbe.current = null;
+      void invoke("stop_skill_probe", { probeId });
+    };
+  }, []);
 
   useEffect(() => {
     const probeId = activeProbe.current;
@@ -238,6 +248,7 @@ export function SkillSettings() {
     setProbeError(null);
     setProbeVerdict(null);
     setProbeState("running");
+    probeCancelled.current = false;
     let probeId: string | null = null;
     try {
       const session = await invoke<{
@@ -256,6 +267,10 @@ export function SkillSettings() {
         },
       });
       probeId = session.probeId;
+      if (probeCancelled.current) {
+        setProbeState("cancelled");
+        return;
+      }
       activeProbe.current = probeId;
       const result = await runSkillProbe({
         acpUrl: session.acpUrl,
@@ -269,6 +284,7 @@ export function SkillSettings() {
       setProbeVerdict(result.verdict);
       setProbeState("done");
     } catch (probeFailure) {
+      if (probeCancelled.current) return;
       if (activeProbe.current === probeId) {
         setProbeError(errorMessage(probeFailure));
         setProbeState("failed");
@@ -282,8 +298,12 @@ export function SkillSettings() {
   }
 
   async function cancelProbe() {
+    probeCancelled.current = true;
     const probeId = activeProbe.current;
-    if (!probeId) return;
+    if (!probeId) {
+      setProbeState("cancelled");
+      return;
+    }
     activeProbe.current = null;
     setProbeState("cancelled");
     await invoke("stop_skill_probe", { probeId }).catch(() => {});

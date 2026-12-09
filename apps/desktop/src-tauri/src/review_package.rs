@@ -1,8 +1,11 @@
 use serde::Serialize;
 use std::fs;
+use std::io::Read;
 use std::path::Path;
+use std::process::Stdio;
 
 pub const MAX_DIFF_BYTES: usize = 256 * 1024;
+pub const MAX_SECTION_BYTES: usize = 64 * 1024;
 
 pub struct ReviewPackage {
     pub relative: String,
@@ -30,20 +33,60 @@ fn is_hex_ref(value: &str) -> bool {
     (4..=40).contains(&value.len()) && value.chars().all(|ch| ch.is_ascii_hexdigit())
 }
 
-fn run_git(workspace: &Path, args: &[&str]) -> Result<std::process::Output, String> {
-    let output = crate::platform::quiet_command("git")
+fn run_git_limited(
+    workspace: &Path,
+    args: &[&str],
+    limit: usize,
+) -> Result<(String, bool), String> {
+    let mut child = crate::platform::quiet_command("git")
         .arg("-C")
         .arg(workspace)
         .args(["-c", "core.quotepath=false", "-c", "core.autocrlf=false"])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|error| format!("无法运行 git：{error}"))?;
-    if !output.status.success() {
+
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "无法读取 git 输出".to_string())?;
+    let mut buffer = Vec::with_capacity(limit.min(64 * 1024));
+    let mut chunk = [0u8; 8192];
+    let mut truncated = false;
+    loop {
+        let read = stdout
+            .read(&mut chunk)
+            .map_err(|error| format!("无法读取 git 输出：{error}"))?;
+        if read == 0 {
+            break;
+        }
+        let remaining = limit.saturating_sub(buffer.len());
+        if remaining == 0 {
+            truncated = true;
+            let _ = child.kill();
+            break;
+        }
+        let take = read.min(remaining);
+        buffer.extend_from_slice(&chunk[..take]);
+        if take < read {
+            truncated = true;
+            let _ = child.kill();
+            break;
+        }
+    }
+    drop(stdout);
+
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("无法等待 git：{error}"))?;
+    if !truncated && !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
-    Ok(output)
+    Ok((String::from_utf8_lossy(&buffer).to_string(), truncated))
 }
 
 fn truncate_at_boundary(text: &str, max: usize) -> (String, bool) {
@@ -63,15 +106,41 @@ pub fn review_package(
     base: &str,
     head: &str,
 ) -> Result<ReviewPackage, String> {
-    review_package_with_limit(workspace, task_id, base, head, MAX_DIFF_BYTES)
+    review_package_with_limits(
+        workspace,
+        task_id,
+        base,
+        head,
+        MAX_DIFF_BYTES,
+        MAX_SECTION_BYTES,
+    )
 }
 
+#[cfg(test)]
 fn review_package_with_limit(
     workspace: &Path,
     task_id: &str,
     base: &str,
     head: &str,
     max_diff_bytes: usize,
+) -> Result<ReviewPackage, String> {
+    review_package_with_limits(
+        workspace,
+        task_id,
+        base,
+        head,
+        max_diff_bytes,
+        MAX_SECTION_BYTES,
+    )
+}
+
+fn review_package_with_limits(
+    workspace: &Path,
+    task_id: &str,
+    base: &str,
+    head: &str,
+    max_diff_bytes: usize,
+    max_section_bytes: usize,
 ) -> Result<ReviewPackage, String> {
     if !workspace.is_dir() {
         return Err("工作区不是目录".to_string());
@@ -81,30 +150,47 @@ fn review_package_with_limit(
     }
 
     let range = format!("{base}..{head}");
-    let log =
-        String::from_utf8_lossy(&run_git(workspace, &["log", "--format=%h %s", &range])?.stdout)
-            .trim_end()
-            .to_string();
-    let stat = String::from_utf8_lossy(&run_git(workspace, &["diff", "--stat", &range])?.stdout)
-        .trim_end()
-        .to_string();
-    let raw_diff = String::from_utf8_lossy(
-        &run_git(workspace, &["diff", "--no-color", "--no-ext-diff", &range])?.stdout,
-    )
-    .to_string();
-    let (diff, truncated) = truncate_at_boundary(&raw_diff, max_diff_bytes);
+    let (log_raw, log_cut) = run_git_limited(
+        workspace,
+        &["log", "--format=%h %s", &range],
+        max_section_bytes,
+    )?;
+    let (stat_raw, stat_cut) =
+        run_git_limited(workspace, &["diff", "--stat", &range], max_section_bytes)?;
+    let (diff_raw, diff_cut) = run_git_limited(
+        workspace,
+        &["diff", "--no-color", "--no-ext-diff", &range],
+        max_diff_bytes,
+    )?;
+
+    let (log, log_boundary) = truncate_at_boundary(log_raw.trim_end(), max_section_bytes);
+    let (stat, stat_boundary) = truncate_at_boundary(stat_raw.trim_end(), max_section_bytes);
+    let (diff, diff_boundary) = truncate_at_boundary(&diff_raw, max_diff_bytes);
+    let log_truncated = log_cut || log_boundary;
+    let stat_truncated = stat_cut || stat_boundary;
+    let diff_truncated = diff_cut || diff_boundary;
 
     let mut content = format!(
         "# 审查包：{task_id}\n\n- base: {base}\n- head: {head}\n\n## 提交\n{log}\n\n## 变更统计\n{stat}\n\n## 差异\n{diff}"
     );
-    if truncated {
+    if log_truncated {
+        content.push_str(&format!(
+            "\n\n[已截断：提交列表超过 {max_section_bytes} 字节]\n"
+        ));
+    }
+    if stat_truncated {
+        content.push_str(&format!(
+            "\n\n[已截断：变更统计超过 {max_section_bytes} 字节]\n"
+        ));
+    }
+    if diff_truncated {
         content.push_str(&format!("\n\n[已截断：diff 超过 {max_diff_bytes} 字节]\n"));
     }
 
     Ok(ReviewPackage {
         relative: format!(".zoder/sdd/reviews/{}.review.md", safe_task_id(task_id)),
         content,
-        truncated,
+        truncated: log_truncated || stat_truncated || diff_truncated,
     })
 }
 
@@ -250,6 +336,15 @@ mod tests {
         let package = review_package_with_limit(&root, "t", &base, &head, 20).unwrap();
         assert!(package.truncated);
         assert!(package.content.contains("已截断"));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn truncates_large_metadata_sections() {
+        let (root, base, head) = repo_with_two_commits();
+        let package = review_package_with_limits(&root, "t", &base, &head, 1024, 5).unwrap();
+        assert!(package.truncated);
+        assert!(package.content.contains("提交列表超过"));
         fs::remove_dir_all(root).ok();
     }
 

@@ -82,4 +82,20 @@ describe("SubagentPanel", () => {
     expect(await screen.findByText("Ledger task")).toBeInTheDocument();
     expect(screen.getByText(/通过/)).toBeInTheDocument();
   });
+
+  it("labels a ledger-only panel as SDD tasks", async () => {
+    invokeMock.mockResolvedValue(
+      JSON.stringify({
+        version: 1,
+        tasks: [{ id: "1", title: "Ledger task", status: "done" }],
+      }),
+    );
+
+    render(
+      <SubagentPanel items={[]} workspace={"G:\\work"} revision={1} />,
+    );
+
+    expect(await screen.findByText("SDD 任务")).toBeInTheDocument();
+    expect(screen.queryByText(/子代理运行/)).not.toBeInTheDocument();
+  });
 });
