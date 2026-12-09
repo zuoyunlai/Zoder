@@ -39,6 +39,9 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
   const termRef = useRef<Xterm | null>(null);
   const fitRef = useRef<{ fit: () => void } | null>(null);
   const activeIdRef = useRef<string | null>(null);
+  const replayTokenRef = useRef(0);
+  const pendingSnapshotIdRef = useRef<string | null>(null);
+  const pendingOutputRef = useRef<string[]>([]);
   const tabButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
@@ -145,9 +148,12 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         unlistenOutput = await listen<{ id: string; data: string }>(
           "terminal://output",
           (event) => {
-            if (event.payload.id === activeIdRef.current) {
-              term.write(event.payload.data);
+            if (event.payload.id !== activeIdRef.current) return;
+            if (pendingSnapshotIdRef.current === event.payload.id) {
+              pendingOutputRef.current.push(event.payload.data);
+              return;
             }
+            term.write(event.payload.data);
           },
         );
         unlistenExit = await listen<{ id: string; code: number }>(
@@ -239,6 +245,42 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
     };
   }, [ready, desktop]);
 
+  async function replaySnapshot(id: string, term: Xterm): Promise<boolean> {
+    const token = ++replayTokenRef.current;
+    pendingSnapshotIdRef.current = id;
+    pendingOutputRef.current = [];
+    let applied = false;
+    try {
+      const snapshot = await invoke<string>("terminal_snapshot", { id });
+      if (
+        replayTokenRef.current === token &&
+        activeIdRef.current === id &&
+        termRef.current === term
+      ) {
+        term.write(snapshot);
+        applied = true;
+      }
+    } catch {
+      applied =
+        replayTokenRef.current === token &&
+        activeIdRef.current === id &&
+        termRef.current === term;
+    }
+    if (replayTokenRef.current === token) {
+      pendingSnapshotIdRef.current = null;
+      const buffered = pendingOutputRef.current;
+      pendingOutputRef.current = [];
+      if (
+        buffered.length > 0 &&
+        activeIdRef.current === id &&
+        termRef.current === term
+      ) {
+        term.write(buffered.join(""));
+      }
+    }
+    return applied;
+  }
+
   useEffect(() => {
     activeIdRef.current = activeId;
     if (!ready || !activeId) return;
@@ -246,23 +288,19 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
     if (!term) return;
     let cancelled = false;
     term.reset();
-    void invoke<string>("terminal_snapshot", { id: activeId })
-      .then((snapshot) => {
-        if (cancelled) return;
-        term.write(snapshot);
-        fitRef.current?.fit();
-        term.focus();
-        void invoke("terminal_resize", {
-          id: activeId,
-          cols: term.cols,
-          rows: term.rows,
-        }).catch(() => {
-          // A failed resize keeps the previous size.
-        });
-      })
-      .catch(() => {
-        if (!cancelled) term.focus();
+    void replaySnapshot(activeId, term).then((applied) => {
+      if (cancelled) return;
+      fitRef.current?.fit();
+      term.focus();
+      if (!applied) return;
+      void invoke("terminal_resize", {
+        id: activeId,
+        cols: term.cols,
+        rows: term.rows,
+      }).catch(() => {
+        // A failed resize keeps the previous size.
       });
+    });
     return () => {
       cancelled = true;
     };
@@ -298,10 +336,7 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
       const term = termRef.current;
       if (term) {
         term.reset();
-        const snapshot = await invoke<string>("terminal_snapshot", {
-          id: restarted.id,
-        });
-        term.write(snapshot);
+        await replaySnapshot(restarted.id, term);
         fitRef.current?.fit();
         term.focus();
       }

@@ -190,6 +190,36 @@ describe("TerminalPanel", () => {
     expect((await screen.findAllByText("退出码 3")).length).toBeGreaterThan(0);
   });
 
+  it("buffers live output until the snapshot is replayed", async () => {
+    let resolveSnapshot: (value: string) => void = () => {};
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "terminal_list") return [];
+      if (command === "terminal_start") return info;
+      if (command === "terminal_snapshot") {
+        return new Promise<string>((resolve) => {
+          resolveSnapshot = resolve;
+        });
+      }
+      return undefined;
+    });
+    render(<TerminalPanel workspace={WORKSPACE} />);
+    await waitFor(() => expect(terminalState.instances).toHaveLength(1));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("terminal_snapshot", {
+        id: "term-1",
+      }),
+    );
+    const terminal = terminalState.instances[0];
+
+    listeners.get("terminal://output")?.({
+      payload: { id: "term-1", data: "live" },
+    });
+    expect(terminal.writes).not.toContain("live");
+
+    resolveSnapshot("history");
+    await waitFor(() => expect(terminal.writes).toEqual(["history", "live"]));
+  });
+
   it("stops, restarts and clears", async () => {
     render(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(terminalState.instances).toHaveLength(1));
