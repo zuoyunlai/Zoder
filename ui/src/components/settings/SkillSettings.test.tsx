@@ -676,4 +676,68 @@ describe("SkillSettings", () => {
 
     expect(screen.queryByText(/写代码前加载/)).not.toBeInTheDocument();
   });
+
+  it("cancels a probe that is still starting", async () => {
+    const startProbe: { resolve?: (value: unknown) => void } = {};
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "start_skill_probe") {
+        return new Promise((resolve) => {
+          startProbe.resolve = resolve;
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    render(<SkillSettings />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑 代码审查" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "开始测试" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消测试" }));
+    startProbe.resolve?.({
+      probeId: "p1",
+      acpUrl: "ws://127.0.0.1:1/acp#ticket-auth",
+      ticket: "t",
+      cwd: "G:\\probe",
+      timeoutSecs: 60,
+    });
+
+    expect(await screen.findByText("已取消")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("stop_skill_probe", {
+        probeId: "p1",
+      }),
+    );
+    expect(runProbeMock).not.toHaveBeenCalled();
+  });
+
+  it("stops an active probe on unmount", async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "start_skill_probe") {
+        return Promise.resolve({
+          probeId: "p1",
+          acpUrl: "ws://127.0.0.1:1/acp#ticket-auth",
+          ticket: "t",
+          cwd: "G:\\probe",
+          timeoutSecs: 60,
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+    runProbeMock.mockReturnValue(new Promise(() => {}));
+
+    const { unmount } = render(<SkillSettings />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑 代码审查" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "开始测试" }));
+    await waitFor(() => expect(runProbeMock).toHaveBeenCalled());
+    unmount();
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("stop_skill_probe", {
+        probeId: "p1",
+      }),
+    );
+  });
 });

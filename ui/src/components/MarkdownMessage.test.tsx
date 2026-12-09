@@ -101,4 +101,16 @@ describe("MessageBubble", () => {
 
     expect(screen.getByText("**好**")).toBeInTheDocument();
   });
+
+  it("renders notices as a divider", () => {
+    render(
+      <MessageBubble
+        item={{ kind: "notice", id: "3", text: "上下文已压缩" }}
+      />,
+    );
+
+    expect(
+      screen.getByRole("separator", { name: "上下文已压缩" }),
+    ).toBeInTheDocument();
+  });
 });

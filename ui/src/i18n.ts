@@ -352,6 +352,7 @@ const EN: Record<string, string> = {
   "始终允许此工具": "Always allow this tool",
   "上下文构成": "Context composition",
   "下一轮将自动压缩": "The next turn will compact automatically",
+  "上下文已压缩": "Context compacted",
   "该 provider 自行管理上下文，无法拆分":
     "This provider manages context itself; it cannot be broken down",
   "复制用量": "Copy usage",
@@ -964,6 +965,7 @@ const EN: Record<string, string> = {
   "审查包已生成": "Review package written",
   "审查包已截断（超过 256 KiB）": "Review package truncated (over 256 KiB)",
   "生成审查包失败": "Could not generate the review package",
+  "生成审查包失败：{error}": "Could not generate the review package: {error}",
   "SDD 任务": "SDD tasks",
   "可视化选项": "Visual options",
   "可视化": "Visualization",

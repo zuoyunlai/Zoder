@@ -71,7 +71,7 @@ export function SubagentPanel({
       open={totals.running > 0 ? true : undefined}
     >
       <summary className="cursor-pointer px-3 py-2 font-medium">
-        {t("子代理运行")}
+        {runs.length > 0 ? t("子代理运行") : t("SDD 任务")}
         {runs.length > 0
           ? ` · ${t("{done}/{total} 完成", {
               done,
@@ -156,7 +156,9 @@ export function SubagentPanel({
       ) : null}
       {ledgerTasks.length > 0 ? (
         <div className="border-t border-border px-3 py-2">
-          <p className="font-medium">{t("SDD 任务")}</p>
+          {runs.length > 0 ? (
+            <p className="font-medium">{t("SDD 任务")}</p>
+          ) : null}
           <ul aria-label={t("SDD 任务")} className="mt-1 space-y-1">
             {ledgerTasks.map((task) => (
               <li key={task.id} className="flex items-start gap-2">

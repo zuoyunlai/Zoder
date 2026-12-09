@@ -145,6 +145,12 @@ function itemHtml(item: TranscriptItem, omitImages = false): RenderedItem {
         redacted,
         hasImages: false,
       };
+    case "notice":
+      return {
+        html: `<p class="notice">${escapeHtml(redact(item.text))}</p>`,
+        redacted,
+        hasImages: false,
+      };
   }
 }
 
@@ -170,6 +176,7 @@ summary{cursor:pointer;font-weight:600;color:#374151}
 .diff .old{background:#3f1d1d}
 .diff .new{background:#14301f}
 .error{color:#b91c1c;background:#fee2e2;padding:8px 12px;border-radius:8px}
+.notice{color:#6b7280;text-align:center;font-size:12px;margin:16px 0}
 .redacted,.omitted-note{color:#92400e;background:#fef3c7;padding:8px 12px;border-radius:8px;margin:0 0 12px}
 .omitted{color:#6b7280;font-size:12px;margin:8px 0 0}
 figure.attachment{margin:8px 0 0;text-align:right}

@@ -88,7 +88,8 @@ export type TranscriptItem =
       meta?: Record<string, unknown>;
       subagent?: SubagentProgress;
     }
-  | { kind: "error"; id: string; text: string };
+  | { kind: "error"; id: string; text: string }
+  | { kind: "notice"; id: string; text: string };
 
 export function transcriptText(item: TranscriptItem): string {
   switch (item.kind) {

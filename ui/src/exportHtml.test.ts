@@ -86,6 +86,14 @@ describe("sessionToHtml", () => {
     expect(result.html).toContain("已截断");
   });
 
+  it("renders notices as a divider line", () => {
+    const output = html([
+      { kind: "notice", id: "1", text: "上下文已压缩" },
+    ]);
+    expect(output).toContain('class="notice"');
+    expect(output).toContain("上下文已压缩");
+  });
+
   it("redacts common secret patterns and says so", () => {
     const secret = "sk-ant-abcdefghijklmnopqrstuvwx";
     const output = html([

@@ -17,6 +17,7 @@ import { getPlatformCapabilities } from "../../platform/policy";
 import { BUILTIN_SKILL_COLLECTION } from "../../builtinSkillCollection";
 import { useT } from "../../i18n";
 import { lintSkill, skillMeta, type SkillEntry } from "../../skills";
+import { missingToolNames } from "../../toolCoverage";
 import { skillLayer, skillLayerKey } from "../../skillLayers";
 import { skillUsage } from "../../skillUsage";
 import { loadSkillUsage, totalFor } from "../../skillUsageStore";
@@ -182,17 +183,6 @@ export function SkillSettings() {
     };
   }, [currentId, listTools]);
 
-  function missingAllowedTools(allowed: string[]): string[] {
-    if (!toolNames) return [];
-    const missing: string[] = [];
-    for (const value of allowed) {
-      const name = value.trim();
-      if (!name || /[()[\]{}*?]/.test(name)) continue;
-      if (!toolNames.has(name)) missing.push(name);
-    }
-    return missing;
-  }
-
   const [skills, setSkills] = useState<SkillEntry[]>([]);
   const [layers, setLayers] = useState<SkillEntry[]>([]);
   const [lockStatus, setLockStatus] = useState<SkillLockStatus[]>([]);
@@ -221,9 +211,19 @@ export function SkillSettings() {
   );
   const [probeError, setProbeError] = useState<string | null>(null);
   const activeProbe = useRef<string | null>(null);
+  const probeCancelled = useRef(false);
   const draftKey = draft
     ? (draft.entry?.path ?? draft.entry?.name ?? "new")
     : null;
+
+  useEffect(() => {
+    return () => {
+      const probeId = activeProbe.current;
+      if (!probeId) return;
+      activeProbe.current = null;
+      void invoke("stop_skill_probe", { probeId });
+    };
+  }, []);
 
   useEffect(() => {
     const probeId = activeProbe.current;
@@ -248,6 +248,7 @@ export function SkillSettings() {
     setProbeError(null);
     setProbeVerdict(null);
     setProbeState("running");
+    probeCancelled.current = false;
     let probeId: string | null = null;
     try {
       const session = await invoke<{
@@ -266,6 +267,10 @@ export function SkillSettings() {
         },
       });
       probeId = session.probeId;
+      if (probeCancelled.current) {
+        setProbeState("cancelled");
+        return;
+      }
       activeProbe.current = probeId;
       const result = await runSkillProbe({
         acpUrl: session.acpUrl,
@@ -279,6 +284,7 @@ export function SkillSettings() {
       setProbeVerdict(result.verdict);
       setProbeState("done");
     } catch (probeFailure) {
+      if (probeCancelled.current) return;
       if (activeProbe.current === probeId) {
         setProbeError(errorMessage(probeFailure));
         setProbeState("failed");
@@ -292,8 +298,12 @@ export function SkillSettings() {
   }
 
   async function cancelProbe() {
+    probeCancelled.current = true;
     const probeId = activeProbe.current;
-    if (!probeId) return;
+    if (!probeId) {
+      setProbeState("cancelled");
+      return;
+    }
     activeProbe.current = null;
     setProbeState("cancelled");
     await invoke("stop_skill_probe", { probeId }).catch(() => {});
@@ -1052,7 +1062,10 @@ export function SkillSettings() {
           {visibleSkills.map((skill) => {
             const meta = skillMeta(skill);
             const layer = skillLayer(skill);
-            const missingTools = missingAllowedTools(meta.allowedTools);
+            const missingTools = missingToolNames(
+              meta.allowedTools,
+              toolNames,
+            );
             return (
             <li
               key={skill.path}

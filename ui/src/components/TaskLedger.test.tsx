@@ -165,4 +165,34 @@ describe("TaskLedger", () => {
       head: "def5678",
     });
   });
+
+  it("shows an error and its cause when generating a review package fails", async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "read_workspace_file") {
+        return Promise.resolve(
+          JSON.stringify({
+            version: 1,
+            tasks: [
+              {
+                id: "1",
+                title: "Task one",
+                status: "done",
+                base: "abc1234",
+                head: "def5678",
+              },
+            ],
+          }),
+        );
+      }
+      if (command === "write_review_package") {
+        return Promise.reject(new Error("不是 git 仓库"));
+      }
+      return Promise.resolve(undefined);
+    });
+
+    render(<TaskLedger workspace="G:\\work" revision={1} />);
+    fireEvent.click(await screen.findByRole("button", { name: "生成审查包" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("不是 git 仓库");
+  });
 });

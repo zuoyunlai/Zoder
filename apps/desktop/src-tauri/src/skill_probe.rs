@@ -126,6 +126,32 @@ struct Probe {
 
 static PROBES: OnceLock<Mutex<HashMap<String, Probe>>> = OnceLock::new();
 
+fn cleanup_probe_root(paths: &ProbePaths) {
+    let _ = fs::remove_dir_all(&paths.root);
+}
+
+fn prepare_probe(
+    paths: &ProbePaths,
+    app_home: &Path,
+    name: &str,
+    description: &str,
+    content: &str,
+) -> Result<(), String> {
+    if let Err(error) = prepare_goose_home(&paths.root) {
+        cleanup_probe_root(paths);
+        return Err(format!("无法准备探测配置：{error}"));
+    }
+    if let Err(error) = copy_probe_config(app_home, &paths.home) {
+        cleanup_probe_root(paths);
+        return Err(error);
+    }
+    if let Err(error) = write_probe_workspace(&paths.workspace, name, description, content) {
+        cleanup_probe_root(paths);
+        return Err(error);
+    }
+    Ok(())
+}
+
 fn probes() -> &'static Mutex<HashMap<String, Probe>> {
     PROBES.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -175,17 +201,13 @@ pub fn start_skill_probe(
 
     let probe_id = generate_token();
     let paths = probe_paths(&base, &probe_id);
-    prepare_goose_home(&paths.root).map_err(|error| format!("无法准备探测配置：{error}"))?;
-    copy_probe_config(&state.home, &paths.home)?;
-    if let Err(error) = write_probe_workspace(
-        &paths.workspace,
+    prepare_probe(
+        &paths,
+        &state.home,
         &request.name,
         &request.description,
         &request.content,
-    ) {
-        let _ = fs::remove_dir_all(&paths.root);
-        return Err(error);
-    }
+    )?;
 
     let token = generate_token();
     let mut extra = probe_env();
@@ -212,9 +234,13 @@ pub fn start_skill_probe(
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("无法启动探测引擎：{error}"))?;
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            cleanup_probe_root(&paths);
+            return Err(format!("无法启动探测引擎：{error}"));
+        }
+    };
 
     let Some(port) = wait_for_discovered_sidecar(&mut child, &token, SIDECAR_READY_TIMEOUT) else {
         let _ = child.kill();
@@ -238,17 +264,26 @@ pub fn start_skill_probe(
         timeout_secs: PROBE_TIMEOUT_SECS,
     };
 
-    probes()
-        .lock()
-        .map_err(|_| "探测状态不可用".to_string())?
-        .insert(
-            probe_id,
-            Probe {
-                child,
-                proxy,
-                paths,
-            },
-        );
+    let inserted = probes().lock().map_err(|_| "探测状态不可用".to_string());
+    match inserted {
+        Ok(mut map) => {
+            map.insert(
+                probe_id,
+                Probe {
+                    child,
+                    proxy,
+                    paths,
+                },
+            );
+        }
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            drop(proxy);
+            cleanup_probe_root(&paths);
+            return Err(error);
+        }
+    }
 
     Ok(session)
 }
@@ -375,5 +410,26 @@ mod tests {
     #[test]
     fn unknown_probe_ids_are_ignored() {
         stop_skill_probe("missing".to_string());
+    }
+
+    #[test]
+    fn cleans_up_when_probe_preparation_fails() {
+        let base = unique_root();
+        let paths = probe_paths(&base, "p1");
+        let blocked = paths
+            .workspace
+            .join(".agents")
+            .join("skills")
+            .join("my-skill")
+            .join("SKILL.md");
+        fs::create_dir_all(&blocked).unwrap();
+        let app_home = base.join("app-home");
+        fs::create_dir_all(&app_home).unwrap();
+
+        let result = prepare_probe(&paths, &app_home, "my skill", "desc", "body");
+
+        assert!(result.is_err());
+        assert!(!paths.root.exists());
+        fs::remove_dir_all(base).ok();
     }
 }
