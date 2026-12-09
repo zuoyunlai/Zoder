@@ -45,6 +45,7 @@ mod symbol_index;
 mod terminal;
 mod transcript_archive;
 mod updater;
+mod voice;
 mod workspace;
 mod workspace_trust;
 mod workspace_watch;
@@ -261,6 +262,10 @@ fn main() {
             engine_settings::reset_prompt,
             engine_settings::has_typesafe_key,
             engine_settings::set_typesafe_key,
+            voice::read_voice_settings,
+            voice::save_voice_settings,
+            voice::set_voice_key,
+            voice::clear_voice_key,
             provider_models::list_model_providers,
             provider_models::save_model_provider,
             provider_models::delete_model_provider,
@@ -300,9 +305,10 @@ fn main() {
             terminal::terminal_input,
             terminal::terminal_resize,
             terminal::terminal_stop,
+            terminal::terminal_stop_all,
+            terminal::terminal_list,
             terminal::terminal_restart,
             terminal::terminal_snapshot,
-            terminal::terminal_status,
             hooks_info::list_hooks,
             skill_collection::fetch_skill_collection,
             skill_collection::fetch_remote_text,

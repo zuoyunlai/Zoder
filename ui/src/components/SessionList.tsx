@@ -3,7 +3,6 @@ import type { SessionInfo } from "@agentclientprotocol/sdk";
 import {
   AlertTriangle,
   Archive,
-  ArchiveRestore,
   CheckCircle2,
   ChevronRight,
   Copy,
@@ -30,7 +29,7 @@ import { createProject, type Project } from "../projects";
 import { createVersionedStorage } from "../settings/schema";
 import { useT } from "../i18n";
 import { normalizeWorkspacePath, workspaceName } from "../workspace";
-import { formatSessionTime, isArchived } from "../sessionArchive";
+import { isArchived } from "../sessionArchive";
 import type { AttentionKind } from "../state/attention";
 
 export interface SessionListProps {
@@ -46,7 +45,6 @@ export interface SessionListProps {
   onExportHtml: (session: SessionInfo) => void;
   onExportHtmlAs: (session: SessionInfo) => void;
   onArchive: (session: SessionInfo) => void;
-  onUnarchive: (session: SessionInfo) => void;
   onNewProject: () => void;
   onSearchSessions?: (query: string) => Promise<SessionInfo[]>;
   onRenameWorkspace?: (project: Project) => void;
@@ -56,7 +54,6 @@ export interface SessionListProps {
   onArchiveWorkspace?: (path: string) => void;
   onDeleteWorkspace?: (path: string) => void;
   archivedWorkspaces?: string[];
-  onUnarchiveWorkspace?: (path: string) => void;
   onManageArchives?: () => void;
   workspaces?: Array<{ name: string; path: string }>;
   onMoveSession?: (sessionId: string, path: string) => void;
@@ -168,7 +165,6 @@ export function SessionList({
   onExportHtml,
   onExportHtmlAs,
   onArchive,
-  onUnarchive,
   onNewProject,
   onSearchSessions,
   onRenameWorkspace,
@@ -178,7 +174,6 @@ export function SessionList({
   onArchiveWorkspace,
   onDeleteWorkspace,
   archivedWorkspaces = [],
-  onUnarchiveWorkspace,
   onManageArchives,
   workspaces = [],
   onMoveSession,
@@ -189,7 +184,6 @@ export function SessionList({
 }: SessionListProps) {
   const t = useT();
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
-  const [archivedWorkspacesOpen, setArchivedWorkspacesOpen] = useState(false);
   const [menuFor, setMenuFor] = useState<{
     group: SessionGroup;
     left: number;
@@ -258,7 +252,6 @@ export function SessionList({
     return { tone: "bg-muted-foreground/50", label: t("空闲") };
   }
 
-  const [archivedOpen, setArchivedOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [remote, setRemote] = useState<{
     query: string;
@@ -292,11 +285,7 @@ export function SessionList({
   const usingRemote = Boolean(query) && remote?.query === query;
   const sourceSessions = usingRemote && remote ? remote.sessions : sessions;
   const activeSessions = sourceSessions.filter((session) => !isArchived(session));
-  const archivedSessions = sourceSessions.filter(
-    (session) =>
-      isArchived(session) &&
-      (!query || usingRemote || matches(session.title ?? session.sessionId)),
-  );
+  const archivedCount = sourceSessions.filter(isArchived).length;
 
   const groups: SessionGroup[] = projects.map((project) => {
     const projectMatches = query.length > 0 && matches(project.name);
@@ -350,19 +339,6 @@ export function SessionList({
   const menuSessionPinned = menuSession
     ? pinned.has(menuSession.sessionId)
     : false;
-
-  function metaLine(session: SessionInfo, time: string) {
-    const count = messageCount(session);
-    if (!time && count === null) return null;
-    return (
-      <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-        {time}
-        {count !== null
-          ? `${time ? " · " : ""}${t("{count} 条消息", { count })}`
-          : ""}
-      </span>
-    );
-  }
 
   function toggle(key: string) {
     setCollapsed((previous) => {
@@ -677,135 +653,20 @@ export function SessionList({
             </li>
           );
         })}
-        {archivedSessions.length > 0 ? (
-          <li className="mb-2 mt-2 border-t border-border pt-2">
-            <button
-              type="button"
-              onClick={() => setArchivedOpen((previous) => !previous)}
-              aria-expanded={archivedOpen}
-              className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-sm font-medium"
-            >
-              <ChevronRight
-                className={`h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform ${
-                  archivedOpen ? "rotate-90" : ""
-                }`}
-              />
-              <Archive className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <span className="truncate">{t("已归档")}</span>
-              <span className="shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground">
-                {archivedSessions.length}
-              </span>
-            </button>
-            {archivedOpen ? (
-              <ul className="mt-1">
-                {archivedSessions.map((session) => {
-                  const title = session.title ?? session.sessionId;
-                  const time = formatSessionTime(session.updatedAt);
-                  return (
-                    <li key={session.sessionId} className="mb-1">
-                      <div className="ml-2 flex items-center rounded-md hover:bg-muted">
-                        <button
-                          type="button"
-                          onClick={() => onOpen(session)}
-                          className="flex min-w-0 flex-1 items-center gap-1.5 px-3 py-1.5 text-left text-sm"
-                        >
-                          <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                          <span className="min-w-0">
-                            <span className="block truncate">{title}</span>
-                            {metaLine(session, time)}
-                          </span>
-                        </button>
-                        <span className="flex shrink-0 items-center gap-1 pr-2">
-                          <button
-                            type="button"
-                            aria-label={t("恢复 {title}", { title })}
-                            title={t("恢复")}
-                            onClick={() => onUnarchive(session)}
-                            className="rounded p-1 text-muted-foreground hover:text-foreground"
-                          >
-                            <ArchiveRestore className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={t("删除 {title}", { title })}
-                            title={t("删除")}
-                            onClick={() => onDelete(session)}
-                            className="rounded p-1 text-muted-foreground hover:text-destructive"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </span>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : null}
-          </li>
-        ) : null}
-        {archivedWorkspaces.length > 0 ? (
-          <li className="mb-2 mt-2 border-t border-border pt-2">
-            <button
-              type="button"
-              onClick={() =>
-                setArchivedWorkspacesOpen((previous) => !previous)
-              }
-              aria-expanded={archivedWorkspacesOpen}
-              className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-sm font-medium"
-            >
-              <ChevronRight
-                className={`h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform ${
-                  archivedWorkspacesOpen ? "rotate-90" : ""
-                }`}
-              />
-              <Archive className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <span className="truncate">{t("已归档工作区")}</span>
-              <span className="shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground">
-                {archivedWorkspaces.length}
-              </span>
-            </button>
-            {archivedWorkspacesOpen ? (
-              <ul className="mt-1 space-y-1">
-                {archivedWorkspaces.map((path) => (
-                  <li
-                    key={path}
-                    className="flex items-center gap-2 rounded-md px-3 py-1 text-sm"
-                  >
-                    <span className="min-w-0 flex-1" title={path}>
-                      <span className="block truncate">
-                        {workspaceName(path)}
-                      </span>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {path}
-                      </span>
-                    </span>
-                    <button
-                      type="button"
-                      aria-label={t("恢复工作区 {name}", {
-                        name: workspaceName(path),
-                      })}
-                      title={t("恢复工作区")}
-                      onClick={() => onUnarchiveWorkspace?.(path)}
-                      className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
-                    >
-                      <ArchiveRestore className="h-3.5 w-3.5" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </li>
-        ) : null}
         {onManageArchives &&
-        (archivedSessions.length > 0 || archivedWorkspaces.length > 0) ? (
+        (archivedCount > 0 || archivedWorkspaces.length > 0) ? (
           <li className="mb-2 mt-2 border-t border-border pt-2">
             <button
               type="button"
               onClick={onManageArchives}
-              className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-sm text-muted-foreground hover:text-foreground"
+              className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-sm font-medium hover:bg-muted"
             >
-              <Archive className="h-4 w-4 shrink-0" />
-              <span className="truncate">{t("管理归档…")}</span>
+              <Archive className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <span className="truncate">{t("已归档")}</span>
+              <span className="shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground">
+                {archivedCount + archivedWorkspaces.length}
+              </span>
+              <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             </button>
           </li>
         ) : null}

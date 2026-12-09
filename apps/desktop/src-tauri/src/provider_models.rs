@@ -492,11 +492,18 @@ pub fn env_key(name: &str) -> Option<String> {
     if name == "TYPESAFE_API_KEY" {
         return crate::secrets::get_service_key("typesafe");
     }
-    let providers = list_providers().ok()?;
-    providers
+    let providers = list_providers().unwrap_or_default();
+    let provider_key = providers
         .into_iter()
         .find(|provider| provider.api_key_env == name && provider.has_key)
-        .and_then(|provider| key_for(&provider.key_account))
+        .and_then(|provider| key_for(&provider.key_account));
+    if provider_key.is_some() {
+        return provider_key;
+    }
+    if name == "OPENAI_API_KEY" {
+        return crate::secrets::get_service_key(crate::voice::ASR_KEY_ACCOUNT);
+    }
+    None
 }
 
 pub fn all_env_names() -> Vec<String> {

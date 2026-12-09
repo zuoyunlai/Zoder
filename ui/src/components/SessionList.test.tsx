@@ -34,7 +34,6 @@ function renderList(overrides: Partial<ComponentProps<typeof SessionList>> = {})
     onExportHtml: () => {},
     onExportHtmlAs: () => {},
     onArchive: () => {},
-    onUnarchive: () => {},
     onNewProject: () => {},
     ...overrides,
   };
@@ -261,22 +260,23 @@ describe("SessionList", () => {
     expect(onArchive).toHaveBeenCalledWith(sessions[0]);
   });
 
-  it("lists archived sessions separately and restores them", () => {
+  it("keeps archived sessions out of the sidebar list", () => {
     const archived = {
       ...sessions[0],
       _meta: { archivedAt: "2026-12-04T00:00:00Z" },
     } as SessionInfo;
-    const onUnarchive = vi.fn();
-    renderList({ sessions: [archived, sessions[1]], onUnarchive });
+    const onManageArchives = vi.fn();
+    renderList({
+      sessions: [archived, sessions[1]],
+      onManageArchives,
+    });
 
     expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
     expect(screen.getByText("Beta")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /已归档/ }));
-    expect(screen.getByText("Alpha")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "恢复 Alpha" }));
-    expect(onUnarchive).toHaveBeenCalledWith(archived);
+    expect(onManageArchives).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
   });
 
   it("remembers collapsed projects across mounts", () => {
@@ -353,21 +353,22 @@ describe("SessionList", () => {
     expect(screen.getByText("打开目录")).toBeInTheDocument();
   });
 
-  it("restores an archived workspace", () => {
-    const onUnarchiveWorkspace = vi.fn();
+  it("shows one archived entry with the combined count", () => {
     renderList({
+      sessions: [
+        sessions[0],
+        {
+          ...sessions[1],
+          _meta: { archivedAt: "2026-12-04T00:00:00Z" },
+        } as SessionInfo,
+      ],
       archivedWorkspaces: ["C:\\work\\old"],
-      onUnarchiveWorkspace,
+      onManageArchives: () => {},
     });
 
-    fireEvent.click(
-      screen.getByRole("button", { name: /已归档工作区/ }),
-    );
-    expect(screen.getByText("old")).toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole("button", { name: "恢复工作区 old" }),
-    );
-    expect(onUnarchiveWorkspace).toHaveBeenCalledWith("C:\\work\\old");
+    expect(
+      screen.getByRole("button", { name: /已归档/ }),
+    ).toHaveTextContent("2");
   });
 
   it("shows an empty state without projects", () => {
@@ -391,14 +392,14 @@ describe("SessionList", () => {
       onManageArchives,
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "管理归档…" }));
+    fireEvent.click(screen.getByRole("button", { name: /已归档/ }));
     expect(onManageArchives).toHaveBeenCalledTimes(1);
   });
 
   it("hides archive management when nothing is archived", () => {
     renderList({ onManageArchives: () => {} });
     expect(
-      screen.queryByRole("button", { name: "管理归档…" }),
+      screen.queryByRole("button", { name: /已归档/ }),
     ).not.toBeInTheDocument();
   });
 });

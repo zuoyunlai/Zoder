@@ -21,7 +21,13 @@ export function normalizeWorkspacePath(path: string): string {
 }
 
 export function canonicalWorkspaceKey(path: string): string {
-  return normalizeWorkspacePath(path).replace(/\//g, "\\").toLowerCase();
+  const normalized = normalizeWorkspacePath(path)
+    .replace(/\//g, "\\")
+    .toLowerCase();
+  const stripped = normalized.replace(/\\+$/, "");
+  if (!stripped) return "\\";
+  if (/^[a-z]:$/.test(stripped)) return `${stripped}\\`;
+  return stripped;
 }
 
 export function archivedWorkspaceKeys(paths: string[]): Set<string> {
@@ -101,12 +107,21 @@ function saveLastSessions(map: Record<string, string>): void {
 
 export function loadLastSession(workspace: string): string | null {
   const map = loadLastSessions();
-  return map[normalizeWorkspacePath(workspace)] ?? null;
+  const key = canonicalWorkspaceKey(workspace);
+  if (map[key]) return map[key];
+  const legacy = Object.keys(map).find(
+    (stored) => canonicalWorkspaceKey(stored) === key,
+  );
+  if (!legacy) return null;
+  map[key] = map[legacy];
+  delete map[legacy];
+  saveLastSessions(map);
+  return map[key];
 }
 
 export function saveLastSession(workspace: string, sessionId: string): void {
   const map = loadLastSessions();
-  map[normalizeWorkspacePath(workspace)] = sessionId;
+  map[canonicalWorkspaceKey(workspace)] = sessionId;
   saveLastSessions(map);
 }
 

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   getChatWidth,
+  getDictationProvider,
   getExportFormat,
   getFontSize,
   getGuardrailsEnabled,
@@ -11,6 +12,7 @@ import {
   getTurnBudgetUsd,
   getUpdateChannel,
   setChatWidth,
+  setDictationProvider,
   setExportFormat,
   setFontSize,
   setGuardrailsEnabled,
@@ -33,6 +35,7 @@ describe("preferences", () => {
     setTurnBudgetUsd(null);
     setModelStatusLineEnabled(false);
     setToolCallTitlesEnabled(true);
+    setDictationProvider("siliconflow");
     window.localStorage.clear();
   });
 
@@ -74,6 +77,17 @@ describe("preferences", () => {
       window.localStorage.getItem("zoder.settings") ?? "{}",
     );
     expect(stored.values.toolCallTitles).toBe(false);
+  });
+
+  it("defaults voice input to SiliconFlow and persists the choice", () => {
+    expect(getDictationProvider()).toBe("siliconflow");
+
+    setDictationProvider("custom");
+
+    expect(getDictationProvider()).toBe("custom");
+    expect(window.localStorage.getItem("zoder.dictationProvider")).toBe(
+      "custom",
+    );
   });
 
   it("mirrors preferences into the versioned settings schema", () => {    setChatWidth(720);

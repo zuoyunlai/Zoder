@@ -6,6 +6,7 @@ export type ExportFormat = "markdown" | "json";
 export type DefaultMode = "auto" | "approve" | "smart_approve";
 export type ReplyStyle = "detailed" | "compact";
 export type UpdateChannel = "stable" | "preview";
+export type DictationProviderChoice = "siliconflow" | "custom" | "model";
 
 const WIDTH_KEY = "zoder.chatWidth";
 const FONT_KEY = "zoder.fontSize";
@@ -23,6 +24,7 @@ const SESSION_BUDGET_KEY = "zoder.sessionBudgetUsd";
 const TURN_BUDGET_KEY = "zoder.turnBudgetUsd";
 const MODEL_STATUS_LINE_KEY = "zoder.modelStatusLine";
 const TOOL_CALL_TITLES_KEY = "zoder.toolCallTitles";
+const DICTATION_PROVIDER_KEY = "zoder.dictationProvider";
 const DEFAULT_WIDTH = 900;
 export const DEFAULT_CHAT_WIDTH = DEFAULT_WIDTH;
 
@@ -50,6 +52,7 @@ interface AppSettings {
   turnBudgetUsd: number | null;
   modelStatusLine: boolean;
   toolCallTitles: boolean;
+  dictationProvider: DictationProviderChoice;
 }
 
 function stringValue(key: string): string | null {
@@ -136,6 +139,13 @@ const definitions: {
   turnBudgetUsd: { defaultValue: null, parse: parseBudget },
   modelStatusLine: { defaultValue: false, parse: parseBoolean },
   toolCallTitles: { defaultValue: true, parse: parseBoolean },
+  dictationProvider: {
+    defaultValue: "siliconflow",
+    parse: (value) =>
+      value === "siliconflow" || value === "custom" || value === "model"
+        ? value
+        : undefined,
+  },
 };
 
 function readLegacySettings(): Partial<AppSettings> {
@@ -487,6 +497,24 @@ export function useToolCallTitlesEnabled(): boolean {
     subscribe,
     getToolCallTitlesEnabled,
     getToolCallTitlesEnabled,
+  );
+}
+
+export function getDictationProvider(): DictationProviderChoice {
+  return current.dictationProvider;
+}
+
+export function setDictationProvider(value: DictationProviderChoice): void {
+  update("dictationProvider", value, () =>
+    window.localStorage.setItem(DICTATION_PROVIDER_KEY, value),
+  );
+}
+
+export function useDictationProvider(): DictationProviderChoice {
+  return useSyncExternalStore(
+    subscribe,
+    getDictationProvider,
+    getDictationProvider,
   );
 }
 

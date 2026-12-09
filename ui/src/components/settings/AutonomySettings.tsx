@@ -3,8 +3,9 @@ import type {
   ToolListItem,
   ToolPermissionLevel,
 } from "../../acp/connection";
-import { useT } from "../../i18n";
+import { getLanguage, useT } from "../../i18n";
 import { useAppStore } from "../../state/store";
+import { localizedToolDescription } from "../../toolDescriptions";
 
 const LEVELS: ToolPermissionLevel[] = [
   "always_allow",
@@ -101,9 +102,17 @@ export function AutonomySettings() {
   }
 
   const needle = query.trim().toLowerCase();
-  const filtered = tools.filter((tool) =>
-    `${tool.name} ${tool.description}`.toLowerCase().includes(needle),
-  );
+  const language = getLanguage();
+  const filtered = tools.filter((tool) => {
+    const localized = localizedToolDescription(
+      tool.name,
+      tool.description,
+      language,
+    );
+    return `${tool.name} ${tool.description} ${localized}`
+      .toLowerCase()
+      .includes(needle);
+  });
 
   return (
     <div className="space-y-3">
@@ -128,45 +137,59 @@ export function AutonomySettings() {
         />
       </div>
       <ul className="divide-y divide-border rounded-lg border border-border">
-        {filtered.map((tool) => (
-          <li
-            key={tool.name}
-            className="flex items-center gap-3 px-3 py-2 text-sm"
-          >
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-medium">{tool.name}</p>
-              {tool.description ? (
-                <p className="truncate text-xs text-muted-foreground">
-                  {tool.description}
-                </p>
-              ) : null}
-            </div>
-            <select
-              aria-label={`${tool.name} ${t("权限")}`}
-              value={tool.permission ?? "ask_before"}
-              disabled={saving}
-              onChange={(event) => {
-                const permission = event.target
-                  .value as ToolPermissionLevel;
-                setTools((previous) =>
-                  previous.map((item) =>
-                    item.name === tool.name
-                      ? { ...item, permission }
-                      : item,
-                  ),
-                );
-                void save([{ toolName: tool.name, permission }]);
-              }}
-              className="rounded-md border border-input bg-background px-2 py-1 text-xs"
+        {filtered.map((tool) => {
+          const localized = localizedToolDescription(
+            tool.name,
+            tool.description,
+            language,
+          );
+          return (
+            <li
+              key={tool.name}
+              className="flex items-center gap-3 px-3 py-2 text-sm"
             >
-              {LEVELS.map((level) => (
-                <option key={level} value={level}>
-                  {levelLabel(level)}
-                </option>
-              ))}
-            </select>
-          </li>
-        ))}
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium">{tool.name}</p>
+                {tool.description ? (
+                  <p
+                    className="truncate text-xs text-muted-foreground"
+                    title={
+                      localized === tool.description
+                        ? undefined
+                        : tool.description
+                    }
+                  >
+                    {localized}
+                  </p>
+                ) : null}
+              </div>
+              <select
+                aria-label={`${tool.name} ${t("权限")}`}
+                value={tool.permission ?? "ask_before"}
+                disabled={saving}
+                onChange={(event) => {
+                  const permission = event.target
+                    .value as ToolPermissionLevel;
+                  setTools((previous) =>
+                    previous.map((item) =>
+                      item.name === tool.name
+                        ? { ...item, permission }
+                        : item,
+                    ),
+                  );
+                  void save([{ toolName: tool.name, permission }]);
+                }}
+                className="rounded-md border border-input bg-background px-2 py-1 text-xs"
+              >
+                {LEVELS.map((level) => (
+                  <option key={level} value={level}>
+                    {levelLabel(level)}
+                  </option>
+                ))}
+              </select>
+            </li>
+          );
+        })}
       </ul>
       {filtered.length === 0 ? (
         <p className="text-xs text-muted-foreground">{t("未找到工具")}</p>

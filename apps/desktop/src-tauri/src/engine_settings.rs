@@ -102,15 +102,15 @@ pub struct PromptFile {
     pub customized: bool,
 }
 
-fn config_dir(state: &GooseState) -> PathBuf {
+pub(crate) fn config_dir(state: &GooseState) -> PathBuf {
     state.home.join("Block").join("goose").join("config")
 }
 
-fn config_path(state: &GooseState) -> PathBuf {
+pub(crate) fn config_path(state: &GooseState) -> PathBuf {
     config_dir(state).join("config.yaml")
 }
 
-fn read_value(content: &str, key: &str) -> String {
+pub(crate) fn read_value(content: &str, key: &str) -> String {
     let prefix = format!("{key}:");
     for line in content.lines() {
         if let Some(rest) = line.trim_start().strip_prefix(&prefix) {
@@ -178,7 +178,7 @@ fn validate_setting_value(key: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn update_setting_content(content: &str, key: &str, value: &str) -> String {
+pub(crate) fn update_setting_content(content: &str, key: &str, value: &str) -> String {
     let newline = if content.contains("\r\n") {
         "\r\n"
     } else {

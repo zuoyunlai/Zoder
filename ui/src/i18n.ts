@@ -156,7 +156,6 @@ const EN: Record<string, string> = {
   "已归档": "Archived",
   "恢复 {title}": "Restore {title}",
   "恢复": "Restore",
-  "管理归档…": "Manage archives…",
   "归档管理": "Archive manager",
   "搜索归档…": "Search archives…",
   "暂无归档会话": "No archived chats",
@@ -955,6 +954,8 @@ const EN: Record<string, string> = {
     "Implement a new feature: add an export button to the settings page and start writing.",
   "测试触发": "Test trigger",
   "测试提示词": "Test prompt",
+  "用与技能描述相符的任务测试；默认提示词只是示例。":
+    "Use a task that matches the skill description; the default prompt is only an example.",
   "开始测试": "Run test",
   "取消测试": "Cancel test",
   "测试运行中…": "Test running…",
@@ -1300,6 +1301,28 @@ const EN: Record<string, string> = {
   "实时语音": "Live voice",
   "语音输入提供商": "Voice input provider",
   "已禁用": "Disabled",
+  "硅基流动": "SiliconFlow",
+  "自定义 OpenAI 兼容": "Custom OpenAI-compatible",
+  "当前聊天模型": "Active chat model",
+  "接口地址": "Endpoint",
+  "接口地址格式无效": "Invalid endpoint format",
+  "识别模型": "Transcription model",
+  "语音识别 API Key": "Speech recognition API key",
+  "语音识别 API Key 已保存": "Speech recognition API key saved",
+  "语音识别 API Key 已保存，重启应用后生效":
+    "Speech recognition API key saved. Restart the app to apply it.",
+  "语音识别 API Key 已清除，重启应用后生效":
+    "Speech recognition API key cleared. Restart the app to apply it.",
+  "清除语音识别 API Key？": "Clear the speech recognition API key?",
+  "语音识别设置已保存": "Speech recognition settings saved",
+  "语音识别 API Key 已存在，输入新值可替换。":
+    "A speech recognition API key is saved; enter a new value to replace it.",
+  "SenseVoiceSmall 免费，需在硅基流动控制台完成实名认证。":
+    "SenseVoiceSmall is free; real-name verification is required in the SiliconFlow console.",
+  "填写兼容 OpenAI /audio/transcriptions 的服务地址，例如 https://api.siliconflow.cn/v1。":
+    "Enter a service compatible with OpenAI /audio/transcriptions, for example https://api.siliconflow.cn/v1.",
+  "使用当前聊天模型转写，模型需支持音频输入。":
+    "Transcribe with the active chat model; the model must accept audio input.",
   "启用拼写检查": "Enable spell check",
   "启用提示注入检测": "Enable prompt injection detection",
   "自动思考强度": "Automatic thinking effort",
@@ -1428,8 +1451,8 @@ const EN: Record<string, string> = {
   "在工具卡中展示子代理任务进度与失败。":
     "Show subagent task progress and failures in tool cards.",
   "语音听写": "Voice dictation",
-  "用麦克风录音并由当前聊天模型转写。":
-    "Record with the microphone and transcribe with the active chat model.",
+  "用麦克风录音并由语音识别服务转写。":
+    "Record with the microphone and transcribe with a speech recognition service.",
   "本地预览": "Local preview",
   "在右侧面板打开工具输出中的本地开发服务器。":
     "Open local dev servers from tool output in the right panel.",
@@ -1534,6 +1557,12 @@ const EN: Record<string, string> = {
   "复制归档": "Copy archive",
   "关闭归档": "Close archive",
   "终端仅桌面端可用": "The terminal is available in the desktop app only",
+  "终端标签": "Terminal tabs",
+  "新建终端": "New terminal",
+  "关闭终端 {title}": "Close {title}",
+  "最多 {count} 个终端": "Up to {count} terminals",
+  "还没有终端。": "No terminals yet.",
+  "已退出": "Exited",
   "启动终端": "Start terminal",
   "重启": "Restart",
   "清屏": "Clear",

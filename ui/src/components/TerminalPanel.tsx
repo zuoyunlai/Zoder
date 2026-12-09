@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { Plus, X } from "lucide-react";
 import { useT } from "../i18n";
+import { useAppStore } from "../state/store";
 
 interface TerminalInfo {
   id: string;
@@ -16,21 +19,75 @@ interface TerminalInfo {
 type Xterm = import("@xterm/xterm").Terminal;
 
 const INPUT_CHUNK_CHARS = 8 * 1024;
+const MAX_TABS = 8;
+let tabCounter = 0;
+
+interface RuntimeState {
+  running: boolean;
+  exitCode: number | null;
+}
 
 export function TerminalPanel({ workspace }: { workspace: string }) {
   const t = useT();
+  const tabs = useAppStore((state) => state.terminalTabs);
+  const activeId = useAppStore((state) => state.activeTerminalId);
+  const addTerminalTab = useAppStore((state) => state.addTerminalTab);
+  const removeTerminalTab = useAppStore((state) => state.removeTerminalTab);
+  const setActiveTerminalId = useAppStore((state) => state.setActiveTerminalId);
+
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Xterm | null>(null);
   const fitRef = useRef<{ fit: () => void } | null>(null);
-  const idRef = useRef<string | null>(null);
-  const [info, setInfo] = useState<TerminalInfo | null>(null);
-  const [exitCode, setExitCode] = useState<number | null>(null);
+  const activeIdRef = useRef<string | null>(null);
+  const tabButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
+  const [runtime, setRuntime] = useState<Record<string, RuntimeState>>({});
+  const [ready, setReady] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const desktop = isTauri();
 
+  const activeTab = tabs.find((tab) => tab.id === activeId) ?? null;
+  const activeRuntime = activeId ? runtime[activeId] : undefined;
+
+  async function createTab(targetWorkspace: string) {
+    if (!targetWorkspace) {
+      setError(t("未选择工作区"));
+      return;
+    }
+    if (useAppStore.getState().terminalTabs.length >= MAX_TABS) {
+      setError(t("最多 {count} 个终端").replace("{count}", String(MAX_TABS)));
+      return;
+    }
+    setStarting(true);
+    setError(null);
+    try {
+      const started = await invoke<TerminalInfo>("terminal_start", {
+        workspace: targetWorkspace,
+      });
+      tabCounter += 1;
+      addTerminalTab({
+        id: started.id,
+        title: `PowerShell ${tabCounter}`,
+        workspace: targetWorkspace,
+      });
+      setRuntime((previous) => ({
+        ...previous,
+        [started.id]: {
+          running: started.running,
+          exitCode: started.exitCode ?? null,
+        },
+      }));
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      setStarting(false);
+    }
+  }
+
   useEffect(() => {
-    if (!desktop || !workspace) return;
+    if (!desktop) return;
     let disposed = false;
     let unlistenOutput: UnlistenFn | null = null;
     let unlistenExit: UnlistenFn | null = null;
@@ -38,8 +95,6 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
     let dataDisposable: { dispose: () => void } | null = null;
 
     async function mount() {
-      setStarting(true);
-      setError(null);
       try {
         const [{ Terminal }, { FitAddon }] = await Promise.all([
           import("@xterm/xterm"),
@@ -67,37 +122,16 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         termRef.current = term;
         fitRef.current = fit;
 
-        const started = await invoke<TerminalInfo>("terminal_start", {
-          workspace,
-        });
-        if (disposed) return;
-        idRef.current = started.id;
-        setInfo(started);
-        setExitCode(started.exitCode ?? null);
-        const snapshot = await invoke<string>("terminal_snapshot", {
-          id: started.id,
-        });
-        if (disposed) return;
-        term.write(snapshot);
-        fit.fit();
-        void invoke<TerminalInfo>("terminal_resize", {
-          id: started.id,
-          cols: term.cols,
-          rows: term.rows,
-        })
-          .then((resized) => {
-            if (!disposed) setInfo(resized);
-          })
-          .catch(() => {
-            // A resize failure keeps the previous size.
-          });
-
         dataDisposable = term.onData((data) => {
-          const id = idRef.current;
+          const id = activeIdRef.current;
           if (!id) return;
           void (async () => {
             try {
-              for (let offset = 0; offset < data.length; offset += INPUT_CHUNK_CHARS) {
+              for (
+                let offset = 0;
+                offset < data.length;
+                offset += INPUT_CHUNK_CHARS
+              ) {
                 await invoke("terminal_input", {
                   id,
                   data: data.slice(offset, offset + INPUT_CHUNK_CHARS),
@@ -111,7 +145,7 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         unlistenOutput = await listen<{ id: string; data: string }>(
           "terminal://output",
           (event) => {
-            if (event.payload.id === idRef.current) {
+            if (event.payload.id === activeIdRef.current) {
               term.write(event.payload.data);
             }
           },
@@ -119,19 +153,19 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         unlistenExit = await listen<{ id: string; code: number }>(
           "terminal://exit",
           (event) => {
-            if (event.payload.id !== idRef.current) return;
-            setExitCode(event.payload.code);
-            setInfo((current) =>
-              current
-                ? { ...current, running: false, exitCode: event.payload.code }
-                : current,
-            );
+            setRuntime((previous) => ({
+              ...previous,
+              [event.payload.id]: {
+                running: false,
+                exitCode: event.payload.code,
+              },
+            }));
           },
         );
         if (typeof ResizeObserver !== "undefined") {
           observer = new ResizeObserver(() => {
             fit.fit();
-            const id = idRef.current;
+            const id = activeIdRef.current;
             if (id) {
               void invoke("terminal_resize", {
                 id,
@@ -144,10 +178,9 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
           });
           observer.observe(hostRef.current);
         }
+        if (!disposed) setReady(true);
       } catch (failure) {
         if (!disposed) setError(String(failure));
-      } finally {
-        if (!disposed) setStarting(false);
       }
     }
 
@@ -161,42 +194,163 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
       termRef.current?.dispose();
       termRef.current = null;
       fitRef.current = null;
-      idRef.current = null;
+      activeIdRef.current = null;
+      setReady(false);
     };
-    // workspace changes remount the panel; the Rust process keeps running.
-  }, [desktop, workspace]);
+  }, [desktop]);
+
+  useEffect(() => {
+    if (!ready || !desktop) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const infos = await invoke<TerminalInfo[]>("terminal_list");
+        if (cancelled) return;
+        const known = new Map(infos.map((info) => [info.id, info]));
+        setRuntime(
+          Object.fromEntries(
+            infos.map((info) => [
+              info.id,
+              {
+                running: info.running,
+                exitCode: info.exitCode ?? null,
+              },
+            ]),
+          ),
+        );
+        const state = useAppStore.getState();
+        for (const tab of state.terminalTabs) {
+          if (!known.has(tab.id)) state.removeTerminalTab(tab.id);
+        }
+        const remaining = useAppStore.getState().terminalTabs;
+        if (remaining.length === 0) {
+          await createTab(workspaceRef.current);
+        } else if (
+          !remaining.some((tab) => tab.id === state.activeTerminalId)
+        ) {
+          state.setActiveTerminalId(remaining[0].id);
+        }
+      } catch (failure) {
+        if (!cancelled) setError(String(failure));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, desktop]);
+
+  useEffect(() => {
+    activeIdRef.current = activeId;
+    if (!ready || !activeId) return;
+    const term = termRef.current;
+    if (!term) return;
+    let cancelled = false;
+    term.reset();
+    void invoke<string>("terminal_snapshot", { id: activeId })
+      .then((snapshot) => {
+        if (cancelled) return;
+        term.write(snapshot);
+        fitRef.current?.fit();
+        term.focus();
+        void invoke("terminal_resize", {
+          id: activeId,
+          cols: term.cols,
+          rows: term.rows,
+        }).catch(() => {
+          // A failed resize keeps the previous size.
+        });
+      })
+      .catch(() => {
+        if (!cancelled) term.focus();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, activeId]);
+
+  useEffect(() => {
+    if (!desktop) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "t") {
+        event.preventDefault();
+        void createTab(workspaceRef.current);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [desktop]);
 
   async function restart() {
+    if (!activeTab) return;
     setError(null);
     try {
-      termRef.current?.reset();
       const restarted = await invoke<TerminalInfo>("terminal_restart", {
-        workspace,
+        id: activeTab.id,
+        workspace: activeTab.workspace,
       });
-      idRef.current = restarted.id;
-      setInfo(restarted);
-      setExitCode(restarted.exitCode ?? null);
-      const snapshot = await invoke<string>("terminal_snapshot", {
-        id: restarted.id,
-      });
-      termRef.current?.write(snapshot);
-      fitRef.current?.fit();
+      setRuntime((previous) => ({
+        ...previous,
+        [activeTab.id]: {
+          running: restarted.running,
+          exitCode: restarted.exitCode ?? null,
+        },
+      }));
+      const term = termRef.current;
+      if (term) {
+        term.reset();
+        const snapshot = await invoke<string>("terminal_snapshot", {
+          id: restarted.id,
+        });
+        term.write(snapshot);
+        fitRef.current?.fit();
+        term.focus();
+      }
     } catch (failure) {
       setError(String(failure));
     }
   }
 
   async function stop() {
-    const id = idRef.current;
-    if (!id) return;
+    if (!activeId) return;
     try {
-      await invoke("terminal_stop", { id });
-      setInfo((current) =>
-        current ? { ...current, running: false } : current,
-      );
+      await invoke("terminal_stop", { id: activeId });
+      setRuntime((previous) => ({
+        ...previous,
+        [activeId]: {
+          running: false,
+          exitCode: previous[activeId]?.exitCode ?? null,
+        },
+      }));
     } catch (failure) {
       setError(String(failure));
     }
+  }
+
+  async function closeTab(id: string) {
+    try {
+      await invoke("terminal_stop", { id });
+    } catch {
+      // Closing a tab should still remove it from the UI.
+    }
+    removeTerminalTab(id);
+    setRuntime((previous) => {
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
+  }
+
+  function onTabKeyDown(event: ReactKeyboardEvent, index: number) {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    if (tabs.length === 0) return;
+    event.preventDefault();
+    const nextIndex =
+      event.key === "ArrowRight"
+        ? (index + 1) % tabs.length
+        : (index - 1 + tabs.length) % tabs.length;
+    const next = tabs[nextIndex];
+    setActiveTerminalId(next.id);
+    tabButtonRefs.current[next.id]?.focus();
   }
 
   if (!desktop) {
@@ -209,47 +363,127 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-2 border-b border-border px-2 py-1 text-[11px] text-muted-foreground">
-        <span className="min-w-0 flex-1 truncate" title={info?.cwd}>
-          {info ? `${info.shell} · ${info.cwd}` : t("终端未运行")}
-        </span>
-        {exitCode !== null ? (
-          <span>{t("退出码 {code}").replace("{code}", String(exitCode))}</span>
+      <div
+        role="tablist"
+        aria-label={t("终端标签")}
+        className="flex items-center gap-1 overflow-x-auto border-b border-border px-2 py-1"
+      >
+        {tabs.map((tab, index) => {
+          const selected = tab.id === activeId;
+          const state = runtime[tab.id];
+          return (
+            <div
+              key={tab.id}
+              className={`flex shrink-0 items-center rounded ${
+                selected ? "bg-accent text-accent-foreground" : "hover:bg-muted"
+              }`}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
+                ref={(element) => {
+                  tabButtonRefs.current[tab.id] = element;
+                }}
+                title={tab.workspace}
+                onClick={() => setActiveTerminalId(tab.id)}
+                onKeyDown={(event) => onTabKeyDown(event, index)}
+                className="flex items-center gap-1 px-2 py-1 text-[11px]"
+              >
+                <span className="max-w-36 truncate">{tab.title}</span>
+                {state && !state.running ? (
+                  <span className="text-[10px] text-muted-foreground">
+                    {state.exitCode !== null
+                      ? t("退出码 {code}").replace(
+                          "{code}",
+                          String(state.exitCode),
+                        )
+                      : t("已退出")}
+                  </span>
+                ) : null}
+              </button>
+              <button
+                type="button"
+                aria-label={t("关闭终端 {title}").replace("{title}", tab.title)}
+                title={t("关闭终端 {title}").replace("{title}", tab.title)}
+                onClick={() => void closeTab(tab.id)}
+                className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          aria-label={t("新建终端")}
+          title={t("新建终端")}
+          disabled={starting || tabs.length >= MAX_TABS}
+          onClick={() => void createTab(workspace)}
+          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+        {tabs.length >= MAX_TABS ? (
+          <span className="shrink-0 text-[10px] text-muted-foreground">
+            {t("最多 {count} 个终端").replace("{count}", String(MAX_TABS))}
+          </span>
         ) : null}
-        {info && info.cwd !== workspace ? (
+      </div>
+
+      {activeTab ? (
+        <div className="flex items-center gap-2 border-b border-border px-2 py-1 text-[11px] text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate" title={activeTab.workspace}>
+            PowerShell · {activeTab.workspace}
+          </span>
+          {activeRuntime && !activeRuntime.running ? (
+            <span>
+              {activeRuntime.exitCode !== null
+                ? t("退出码 {code}").replace(
+                    "{code}",
+                    String(activeRuntime.exitCode),
+                  )
+                : t("已退出")}
+            </span>
+          ) : null}
           <button
             type="button"
-            onClick={() => void restart()}
+            onClick={() => void (activeRuntime?.running ? stop() : restart())}
             className="rounded border border-border px-1.5 py-0.5 hover:text-foreground"
           >
-            {t("在当前工作区重启")}
+            {activeRuntime?.running ? t("停止") : t("重启")}
           </button>
-        ) : null}
-        <button
-          type="button"
-          onClick={() => void (info?.running ? stop() : restart())}
-          className="rounded border border-border px-1.5 py-0.5 hover:text-foreground"
-        >
-          {info?.running ? t("停止") : t("重启")}
-        </button>
-        <button
-          type="button"
-          onClick={() => termRef.current?.clear()}
-          className="rounded border border-border px-1.5 py-0.5 hover:text-foreground"
-        >
-          {t("清屏")}
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => termRef.current?.clear()}
+            className="rounded border border-border px-1.5 py-0.5 hover:text-foreground"
+          >
+            {t("清屏")}
+          </button>
+        </div>
+      ) : null}
+
       {error ? (
         <div className="px-2 py-1 text-[11px] text-destructive">
           {t("终端启动失败：{message}").replace("{message}", error)}
-          <button
-            type="button"
-            onClick={() => void restart()}
-            className="ml-2 rounded border border-border px-1.5 py-0.5 hover:text-foreground"
-          >
-            {t("重启")}
-          </button>
+          {activeTab ? (
+            <button
+              type="button"
+              onClick={() => void restart()}
+              className="ml-2 rounded border border-border px-1.5 py-0.5 hover:text-foreground"
+            >
+              {t("重启")}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void createTab(workspace)}
+              className="ml-2 rounded border border-border px-1.5 py-0.5 hover:text-foreground"
+            >
+              {t("新建终端")}
+            </button>
+          )}
         </div>
       ) : null}
       {starting ? (
@@ -257,10 +491,26 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
           {t("启动中…")}
         </p>
       ) : null}
+
+      {tabs.length === 0 ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-xs text-muted-foreground">
+          <p>{t("还没有终端。")}</p>
+          <button
+            type="button"
+            onClick={() => void createTab(workspace)}
+            className="rounded border border-border px-2 py-1 hover:text-foreground"
+          >
+            {t("新建终端")}
+          </button>
+        </div>
+      ) : null}
+
       <div
         ref={hostRef}
         aria-label={t("终端")}
-        className="min-h-0 flex-1 overflow-hidden bg-background p-1"
+        className={`min-h-0 flex-1 overflow-hidden bg-background p-1 ${
+          tabs.length === 0 ? "hidden" : ""
+        }`}
       />
     </div>
   );

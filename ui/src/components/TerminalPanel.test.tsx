@@ -75,6 +75,7 @@ vi.mock("@xterm/addon-fit", () => ({
 }));
 
 import { TerminalPanel } from "./TerminalPanel";
+import { useAppStore } from "../state/store";
 
 const WORKSPACE = "C:\\work";
 
@@ -88,6 +89,15 @@ const info = {
   rows: 30,
 };
 
+let terminalList: Array<typeof info> = [];
+let startCount = 0;
+
+function snapshotIds(): string[] {
+  return invokeMock.mock.calls
+    .filter(([command]) => command === "terminal_snapshot")
+    .map(([, args]) => (args as { id: string }).id);
+}
+
 describe("TerminalPanel", () => {
   beforeEach(() => {
     listeners.clear();
@@ -95,11 +105,21 @@ describe("TerminalPanel", () => {
     invokeMock.mockReset();
     isTauriMock.mockReset();
     isTauriMock.mockReturnValue(true);
-    invokeMock.mockImplementation(async (command: string) => {
-      if (command === "terminal_start") return info;
+    terminalList = [];
+    startCount = 0;
+    useAppStore.setState({ terminalTabs: [], activeTerminalId: null });
+    invokeMock.mockImplementation(async (command: string, args?: unknown) => {
+      if (command === "terminal_list") return terminalList;
+      if (command === "terminal_start") {
+        startCount += 1;
+        return { ...info, id: `term-${startCount}` };
+      }
       if (command === "terminal_snapshot") return "history";
       if (command === "terminal_resize") return info;
-      if (command === "terminal_restart") return { ...info, id: "term-2" };
+      if (command === "terminal_restart") {
+        const restarted = args as { id: string; workspace: string };
+        return { ...info, id: restarted.id, cwd: restarted.workspace };
+      }
       return undefined;
     });
   });
@@ -117,14 +137,18 @@ describe("TerminalPanel", () => {
   it("starts a terminal, restores the snapshot and forwards input", async () => {
     render(<TerminalPanel workspace={WORKSPACE} />);
 
-    await waitFor(() =>
-      expect(invokeMock).toHaveBeenCalledWith("terminal_start", {
-        workspace: WORKSPACE,
-      }),
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+    expect(screen.getAllByRole("tab")[0]).toHaveAttribute(
+      "aria-selected",
+      "true",
     );
+    expect(invokeMock).toHaveBeenCalledWith("terminal_start", {
+      workspace: WORKSPACE,
+    });
     await waitFor(() => expect(terminalState.instances).toHaveLength(1));
     const terminal = terminalState.instances[0];
     await waitFor(() => expect(terminal.writes).toContain("history"));
+    expect(snapshotIds()).toContain("term-1");
 
     terminal.emitData("echo hi\r");
     expect(invokeMock).toHaveBeenCalledWith("terminal_input", {
@@ -137,11 +161,7 @@ describe("TerminalPanel", () => {
     render(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(terminalState.instances).toHaveLength(1));
     const terminal = terminalState.instances[0];
-    await waitFor(() =>
-      expect(invokeMock).toHaveBeenCalledWith("terminal_start", {
-        workspace: WORKSPACE,
-      }),
-    );
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
 
     const payload = "x".repeat(20_000);
     terminal.emitData(payload);
@@ -167,13 +187,14 @@ describe("TerminalPanel", () => {
     expect(terminal.writes).toContain("hello\r\n");
 
     listeners.get("terminal://exit")?.({ payload: { id: "term-1", code: 3 } });
-    expect(await screen.findByText("退出码 3")).toBeInTheDocument();
+    expect((await screen.findAllByText("退出码 3")).length).toBeGreaterThan(0);
   });
 
   it("stops, restarts and clears", async () => {
     render(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(terminalState.instances).toHaveLength(1));
     const terminal = terminalState.instances[0];
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
 
     fireEvent.click(screen.getByRole("button", { name: "清屏" }));
     expect(terminal.cleared).toBe(1);
@@ -188,21 +209,130 @@ describe("TerminalPanel", () => {
     fireEvent.click(await screen.findByRole("button", { name: "重启" }));
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("terminal_restart", {
+        id: "term-1",
         workspace: WORKSPACE,
       }),
     );
-    expect(terminal.resetCount).toBe(1);
+    expect(terminal.resetCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("creates, switches and closes tabs", async () => {
+    render(<TerminalPanel workspace={WORKSPACE} />);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+
+    fireEvent.click(screen.getAllByRole("button", { name: "新建终端" })[0]);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
+    expect(screen.getAllByRole("tab")[1]).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await waitFor(() => expect(snapshotIds()).toContain("term-2"));
+
+    const first = screen.getAllByRole("tab")[0];
+    fireEvent.click(first);
+    await waitFor(() => expect(snapshotIds()).toContain("term-1"));
+    expect(screen.getAllByRole("tab")[0]).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    const title = first.textContent ?? "";
+    fireEvent.click(
+      screen.getByRole("button", { name: `关闭终端 ${title}` }),
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("terminal_stop", {
+        id: "term-1",
+      }),
+    );
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+  });
+
+  it("marks tabs with independent exit codes", async () => {
+    render(<TerminalPanel workspace={WORKSPACE} />);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+    fireEvent.click(screen.getAllByRole("button", { name: "新建终端" })[0]);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
+
+    listeners.get("terminal://exit")?.({ payload: { id: "term-1", code: 2 } });
+
+    await waitFor(() =>
+      expect(screen.getAllByRole("tab")[0]).toHaveTextContent("退出码 2"),
+    );
+    expect(screen.getAllByRole("tab")[1]).not.toHaveTextContent("退出码");
+  });
+
+  it("disables new tabs at the limit", async () => {
+    const seeded = Array.from({ length: 8 }, (_, index) => ({
+      id: `t${index}`,
+      title: `PowerShell ${index + 1}`,
+      workspace: WORKSPACE,
+    }));
+    terminalList = seeded.map((tab) => ({ ...info, id: tab.id }));
+    useAppStore.setState({
+      terminalTabs: seeded,
+      activeTerminalId: seeded[0].id,
+    });
+
+    render(<TerminalPanel workspace={WORKSPACE} />);
+
+    expect(await screen.findByText("最多 8 个终端")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "新建终端" }),
+    ).toBeDisabled();
+  });
+
+  it("moves between tabs with the arrow keys and opens one with the shortcut", async () => {
+    render(<TerminalPanel workspace={WORKSPACE} />);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+    fireEvent.click(screen.getAllByRole("button", { name: "新建终端" })[0]);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
+
+    const first = screen.getAllByRole("tab")[0];
+    fireEvent.click(first);
+    fireEvent.keyDown(first, { key: "ArrowRight" });
+    expect(screen.getAllByRole("tab")[1]).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    fireEvent.keyDown(window, { key: "t", ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(3));
+    expect(screen.getAllByRole("tab")[2]).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("keeps tabs across remounts", async () => {
+    const view = render(<TerminalPanel workspace={WORKSPACE} />);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+    terminalList = [{ ...info, id: "term-1" }];
+    view.unmount();
+
+    render(<TerminalPanel workspace={WORKSPACE} />);
+
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("terminal_snapshot", {
+        id: "term-1",
+      }),
+    );
   });
 
   it("shows a start failure with a retry", async () => {
-    invokeMock.mockRejectedValueOnce(new Error("no conpty"));
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "terminal_list") return [];
+      if (command === "terminal_start") throw new Error("no conpty");
+      return undefined;
+    });
     render(<TerminalPanel workspace={WORKSPACE} />);
 
     expect(
       await screen.findByText(/终端启动失败：.*no conpty/),
     ).toBeInTheDocument();
     expect(
-      screen.getAllByRole("button", { name: "重启" }).length,
+      screen.getAllByRole("button", { name: "新建终端" }).length,
     ).toBeGreaterThan(0);
   });
 });

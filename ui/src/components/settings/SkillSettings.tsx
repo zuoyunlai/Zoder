@@ -807,6 +807,9 @@ export function SkillSettings() {
               rows={2}
               className="mt-1 w-full resize-y rounded-md border border-input bg-background p-2 text-xs"
             />
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              {t("用与技能描述相符的任务测试；默认提示词只是示例。")}
+            </p>
           </label>
           <div className="mt-2 flex items-center gap-2">
             <button
