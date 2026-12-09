@@ -27,6 +27,7 @@ import { WorkspaceTrustBannerGate } from "./components/WorkspaceTrustBannerGate"
 import { WorkspaceTrustDialog } from "./components/WorkspaceTrustDialog";
 import { AttentionCenter } from "./components/AttentionCenter";
 import { NewProjectDialog } from "./components/NewProjectDialog";
+import { ArchiveManager } from "./components/ArchiveManager";
 import { PermissionDialog } from "./components/PermissionDialog";
 import { ElicitationDialog } from "./components/ElicitationDialog";
 import { ResizeHandle } from "./components/ResizeHandle";
@@ -431,6 +432,7 @@ export default function App() {
   );
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [archiveManagerOpen, setArchiveManagerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [handoff, setHandoff] = useState<{
     sourceTitle: string;
@@ -1604,7 +1606,7 @@ export default function App() {
     const name = project?.name ?? workspaceName(path);
     if (
       !window.confirm(
-        t("删除工作区“{name}”？不会删除磁盘文件，会话会一并归档。", {
+        t("删除工作区“{name}”？不会删除磁盘文件，会话会随工作区隐藏。", {
           name,
         }),
       )
@@ -1687,6 +1689,7 @@ export default function App() {
         onDeleteWorkspace={deleteWorkspace}
         archivedWorkspaces={archivedWorkspaces}
         onUnarchiveWorkspace={unarchiveWorkspace}
+        onManageArchives={() => setArchiveManagerOpen(true)}
         workspaces={visibleProjects.map((project) => ({
           name: project.name,
           path: project.path,
@@ -2371,6 +2374,17 @@ export default function App() {
         open={newProjectOpen}
         onClose={() => setNewProjectOpen(false)}
         onSubmit={submitNewProject}
+      />
+      <ArchiveManager
+        open={archiveManagerOpen}
+        onClose={() => setArchiveManagerOpen(false)}
+        sessions={sessions}
+        projects={projects}
+        archivedWorkspaces={archivedWorkspaces}
+        onOpenSession={(session) => void openSessionInProject(session)}
+        onUnarchiveSession={(session) => void unarchiveSession(session.sessionId)}
+        onDeleteSession={(session) => void confirmDelete(session)}
+        onUnarchiveWorkspace={unarchiveWorkspace}
       />
       <WorkspaceTrustDialog
         open={workspaceTrustPrompt !== null}

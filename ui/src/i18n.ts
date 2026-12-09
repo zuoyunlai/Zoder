@@ -742,8 +742,8 @@ const EN: Record<string, string> = {
   "请先切换到其他工作区再归档或删除":
     "Switch to another workspace before archiving or deleting this one",
   "工作区已归档": "Workspace archived",
-  "删除工作区“{name}”？不会删除磁盘文件，会话会一并归档。":
-    "Delete workspace \"{name}\"? Files on disk are kept; its chats are archived.",
+  "删除工作区“{name}”？不会删除磁盘文件，会话会随工作区隐藏。":
+    "Delete workspace \"{name}\"? Files on disk are kept; its chats are hidden with it.",
   "会话操作 {title}": "Chat actions for {title}",
   "会话操作": "Chat actions",
   "置顶会话": "Pin chat",
