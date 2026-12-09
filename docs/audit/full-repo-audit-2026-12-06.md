@@ -504,3 +504,10 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **打开归档会话不关面板**：归档管理里点「打开」后会话在模态框背后加载，面板仍停留在最上层；现在选择后立即关闭面板。
 - **HTML 导出上限按字符而非字节**：`sessionToHtml` 的 5 MB 上限用 `string.length` 比较，中文内容最多可到上限的三倍字节数；改为 `TextEncoder` 计算 UTF-8 字节。
 - **验证**：SessionBranchChip、ArchiveManager、projects、workspace、exportHtml 定向测试 32 项通过；随后 `tsc -b`、UI 全量 173 文件 / 1235 项与构建均通过。
+
+## 48. 审计后新增功能复查：语音输入与多标签终端（2026-12-09）
+
+- **录音跨会话泄漏**：切换会话时 `App` 不会停止正在进行的录音，麦克风会一直开到用户再次点击，录音结果也因会话不符被静默丢弃。现在会话变化即停止并丢弃当前录音；`startDictation` 返回前若会话已切换，同样停止新开的录音，不再留下无主麦克风流。
+- **终端上限检查晚于启动**：`terminal_start` 先拉起 ConPTY 再在插入时检查 8 个上限，达到上限时仍会创建并立即杀掉一个进程；改为启动前先检查，插入时保留二次校验。`terminal_restart` 对未知 id 的插入也补上上限检查。
+- **顺带审查**：`voice.rs` 的 base URL / 模型校验、密钥写入凭据管理器与 ACL、`dictation.ts` 的录音停止与轨道释放未发现实质问题；sidecar 对 base64 解码后的音频有 50 MB 上限。
+- **验证**：`cargo fmt --check`、clippy `-D warnings`、Rust 全量 349 项（4 ignored）、UI `tsc -b`、全量 173 文件 / 1235 项与构建均通过。录音停止逻辑没有单元测试覆盖，本轮未在真实麦克风上人工点验。

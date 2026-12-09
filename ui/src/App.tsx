@@ -532,6 +532,15 @@ export default function App() {
   const dictationRecorder = useRef<DictationRecorder | null>(null);
   const dictationSession = useRef<string | null>(null);
 
+  useEffect(() => {
+    const recorder = dictationRecorder.current;
+    if (!recorder || dictationSession.current === currentId) return;
+    dictationRecorder.current = null;
+    dictationSession.current = null;
+    setDictation({ recording: false, busy: false, message: null });
+    void recorder.stop().catch(() => {});
+  }, [currentId]);
+
   async function toggleDictation() {
     if (dictationRecorder.current) {
       const recorder = dictationRecorder.current;
@@ -587,7 +596,13 @@ export default function App() {
         });
         return;
       }
-      dictationRecorder.current = await startDictation();
+      const recorder = await startDictation();
+      if (useAppStore.getState().currentId !== sessionId) {
+        void recorder.stop().catch(() => {});
+        setDictation({ recording: false, busy: false, message: null });
+        return;
+      }
+      dictationRecorder.current = recorder;
       dictationSession.current = sessionId;
       setDictation({ recording: true, busy: false, message: null });
     } catch (error) {
