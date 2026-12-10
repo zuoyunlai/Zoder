@@ -71,7 +71,6 @@ jobs:
     env:
       AWS_LC_SYS_PREBUILT_NASM: '1'
       NO_PROXY: 127.0.0.1,localhost,::1
-      no_proxy: 127.0.0.1,localhost,::1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
