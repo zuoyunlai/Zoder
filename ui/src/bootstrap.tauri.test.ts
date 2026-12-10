@@ -22,11 +22,29 @@ describe("tauri bootstrap", () => {
       cwd: "C:\\work",
       backendId: "alpha",
       backendKind: "stdio",
+      generation: 3,
     });
 
     const bootstrap = await resolveBootstrap();
 
     expect(bootstrap.backendId).toBe("alpha");
     expect(bootstrap.cwd).toBe("C:\\work");
+  });
+
+  it("carries the backend kind and reconnect generation to the store", async () => {
+    invokeMock.mockResolvedValue({
+      acpUrl: "ws://127.0.0.1:1/acp",
+      token: "ticket",
+      cwd: "C:\\work",
+      backendId: "alpha",
+      backendKind: "websocket",
+      generation: 5,
+    });
+
+    const bootstrap = await resolveBootstrap();
+
+    expect(bootstrap.backendKind).toBe("websocket");
+    expect(bootstrap.generation).toBe(5);
+    expect(invokeMock).toHaveBeenCalledWith("bootstrap");
   });
 });

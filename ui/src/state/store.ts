@@ -705,6 +705,27 @@ function createState(
     }
   }
 
+  function externalBackendKind(kind?: string): boolean {
+    return kind === "stdio" || kind === "websocket" || kind === "ssh";
+  }
+
+  /**
+   * The backend a reconnect attempt is talking to. `undefined` fields mean the
+   * source cannot tell (web pairing, legacy payloads, a failed read) and every
+   * kind/generation check below then behaves exactly as before.
+   */
+  async function reconnectScope(): Promise<{
+    kind?: string;
+    generation?: number;
+  }> {
+    try {
+      const boot = await bootstrapProvider();
+      return { kind: boot.backendKind, generation: boot.generation };
+    } catch {
+      return {};
+    }
+  }
+
   function cwdForSession(id: string): string {
     const info = get().sessions.find((session) => session.sessionId === id);
     return info?.cwd || get().workspace;
@@ -724,6 +745,9 @@ function createState(
       const epoch = actionEpoch;
       const sessionEpoch = connectEpoch;
       void (async () => {
+        // Captured before dialing: the failure path must know whether the
+        // backend this attempt targets is the bundled one.
+        const attemptScope = await reconnectScope();
         let conn: AcpConnection;
         try {
           conn = await ensureConnection();
@@ -734,7 +758,13 @@ function createState(
           // failing session reload below must not, or a deleted workspace or
           // stale session would kill and respawn the sidecar forever.
           reconnectAttempt += 1;
-          if (!backendRestartAttempted) {
+          // An external backend is never restarted behind the user's back
+          // (FR-015): it keeps redialing its own upstream and surfaces `error`
+          // once the delays are exhausted.
+          if (
+            !backendRestartAttempted &&
+            !externalBackendKind(attemptScope.kind)
+          ) {
             backendRestartAttempted = true;
             await tryRestartBackend();
           }
@@ -745,6 +775,18 @@ function createState(
         // A send or session switch happened while connecting; it owns the
         // connection now, so do not reload over it or reset its status.
         if (epoch !== actionEpoch) return;
+
+        // TECH.md:107: a reconnect that landed after the backend was replaced
+        // belongs to the old one. Additive to the epoch guards above; without a
+        // generation on either side the check is a no-op.
+        const currentScope = await reconnectScope();
+        if (
+          typeof attemptScope.generation === "number" &&
+          typeof currentScope.generation === "number" &&
+          attemptScope.generation !== currentScope.generation
+        ) {
+          return;
+        }
 
         reconnectAttempt = 0;
         backendRestartAttempted = false;

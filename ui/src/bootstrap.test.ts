@@ -164,4 +164,48 @@ describe("browser bootstrap", () => {
       backendId: "alpha",
     });
   });
+
+  it("round-trips the backend kind and reconnect generation of a stored payload", () => {
+    sessionStorage.setItem(
+      "zoder.bootstrap",
+      JSON.stringify({
+        acpUrl: "ws://192.168.0.5:51789/acp",
+        token: "client-token",
+        cwd: "C:\\work",
+        backendId: "local",
+        backendKind: "stdio",
+        generation: 4,
+      }),
+    );
+
+    expect(storedBootstrap()).toEqual({
+      acpUrl: "ws://192.168.0.5:51789/acp",
+      token: "client-token",
+      cwd: "C:\\work",
+      backendId: "local",
+      backendKind: "stdio",
+      generation: 4,
+    });
+  });
+
+  it("drops a malformed stored generation instead of trusting it", () => {
+    sessionStorage.setItem(
+      "zoder.bootstrap",
+      JSON.stringify({
+        acpUrl: "ws://192.168.0.5:51789/acp",
+        token: "client-token",
+        cwd: "C:\\work",
+        backendKind: 7,
+        generation: "4",
+      }),
+    );
+
+    const bootstrap = storedBootstrap();
+
+    expect(bootstrap).toEqual({
+      acpUrl: "ws://192.168.0.5:51789/acp",
+      token: "client-token",
+      cwd: "C:\\work",
+    });
+  });
 });

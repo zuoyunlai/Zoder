@@ -11,6 +11,16 @@ export interface Bootstrap {
   cwd: string;
   /** Absent on the web pairing path; treated as the bundled backend. */
   backendId?: string;
+  /**
+   * `"bundled" | "stdio" | "websocket" | "ssh"`. Absent on the web pairing path
+   * and in legacy stored payloads; treated as the bundled backend there.
+   */
+  backendKind?: string;
+  /**
+   * Public reconnect epoch carried from the desktop backend. A reconnect whose
+   * generation no longer matches is dropped (TECH.md:107). Absent off desktop.
+   */
+  generation?: number;
   readOnly?: boolean;
 }
 
@@ -72,6 +82,12 @@ export function storedBootstrap(): Bootstrap | null {
       cwd: typeof parsed.cwd === "string" ? parsed.cwd : "",
       ...(typeof parsed.backendId === "string"
         ? { backendId: parsed.backendId }
+        : {}),
+      ...(typeof parsed.backendKind === "string"
+        ? { backendKind: parsed.backendKind }
+        : {}),
+      ...(typeof parsed.generation === "number"
+        ? { generation: parsed.generation }
         : {}),
       ...(parsed.readOnly ? { readOnly: true } : {}),
     };
