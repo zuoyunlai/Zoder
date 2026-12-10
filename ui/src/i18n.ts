@@ -1642,6 +1642,11 @@ const EN: Record<string, string> = {
   "远程工作区": "Remote workspace",
   "内置后端不需要确认：它随 Zoder 一起提供，不会运行外部命令。":
     "The built-in backend needs no confirmation: it ships with Zoder and runs no external command.",
+  "外部 ACP 后端": "External ACP backends",
+  "在设置中添加第三方 ACP 智能体（本机进程或 WebSocket 服务），并切换 Zoder 使用的后端。":
+    "Add third-party ACP agents (a local process or a WebSocket service) in settings and switch which backend Zoder uses.",
+  "无法切回内置后端：{message}；外部后端开关保持开启。":
+    "Could not switch back to the built-in backend: {message}. The external backend flag stays on.",
 };
 
 export function hasEnglishTranslation(key: string): boolean {

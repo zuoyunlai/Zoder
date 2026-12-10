@@ -16,6 +16,8 @@ describe("feature flags", () => {
     expect(isFeatureEnabled("SymbolIndex")).toBe(true);
     expect(isFeatureEnabled("LspDiagnostics")).toBe(false);
     expect(isFeatureEnabled("LocalControl")).toBe(true);
+    // NFR-007: external backends stay hidden and inert until opted into.
+    expect(isFeatureEnabled("ExternalBackend")).toBe(false);
     expect(FEATURE_DEFINITIONS.length).toBeGreaterThan(0);
   });
 

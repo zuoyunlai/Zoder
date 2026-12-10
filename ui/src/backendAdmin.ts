@@ -1,0 +1,81 @@
+/**
+ * Thin IPC layer for the external-backend management page (FR-013).
+ *
+ * Every call goes straight to the command: nothing is cached, because
+ * `backends.json` is the single source of truth and the Rust side re-reads it on
+ * each command (`apps/desktop/src-tauri/src/bootstrap.rs`).
+ *
+ * The credential calls carry a value in one direction only: there is no read of
+ * a stored environment value or WebSocket token, only the `*_present` probes
+ * (FR-011, NFR-004). Never mirror a value into component state.
+ */
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  BackendListView,
+  BackendProfile,
+  BackendTestView,
+} from "./backendProfiles";
+
+export function listBackends(): Promise<BackendListView> {
+  return invoke<BackendListView>("backend_list");
+}
+
+/** Replaces the profile with the same id, or appends it. Never touches secrets. */
+export function saveBackend(profile: BackendProfile): Promise<BackendListView> {
+  return invoke<BackendListView>("backend_save", { profile });
+}
+
+/** Deleting the active profile falls back to the bundled backend in Rust. */
+export function deleteBackend(id: string): Promise<BackendListView> {
+  return invoke<BackendListView>("backend_delete", { id });
+}
+
+export function selectBackend(id: string): Promise<BackendListView> {
+  return invoke<BackendListView>("backend_select", { id });
+}
+
+/** Static check for an unconfirmed profile; a live probe only for a confirmed one. */
+export function testBackend(profile: BackendProfile): Promise<BackendTestView> {
+  return invoke<BackendTestView>("backend_test", { profile });
+}
+
+export async function cancelBackendTest(): Promise<void> {
+  await invoke("backend_test_cancel");
+}
+
+export async function setBackendEnv(
+  profileId: string,
+  name: string,
+  value: string,
+): Promise<void> {
+  await invoke("backend_env_set", { profileId, name, value });
+}
+
+export async function clearBackendEnv(
+  profileId: string,
+  name: string,
+): Promise<void> {
+  await invoke("backend_env_clear", { profileId, name });
+}
+
+export function backendEnvPresent(
+  profileId: string,
+  name: string,
+): Promise<boolean> {
+  return invoke<boolean>("backend_env_present", { profileId, name });
+}
+
+export async function setBackendToken(
+  profileId: string,
+  token: string,
+): Promise<void> {
+  await invoke("backend_token_set", { profileId, token });
+}
+
+export async function clearBackendToken(profileId: string): Promise<void> {
+  await invoke("backend_token_clear", { profileId });
+}
+
+export function backendTokenPresent(profileId: string): Promise<boolean> {
+  return invoke<boolean>("backend_token_present", { profileId });
+}
