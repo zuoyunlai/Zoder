@@ -97,3 +97,27 @@ export const BACKEND_PRESETS: readonly BackendPreset[] = [
 export function findBackendPreset(id: string): BackendPreset | undefined {
   return BACKEND_PRESETS.find((preset) => preset.id === id);
 }
+
+/**
+ * How each dependency is named in the install hint. These are the installed
+ * products' own names (`Node.js`, `npx`, `goose`, `Gemini CLI`), so they are
+ * shown verbatim in every language — the sentence around them is translated.
+ */
+export const PRESET_DEPENDENCY_LABELS: Record<PresetDependency, string> = {
+  goose: "goose",
+  gemini: "Gemini CLI",
+  node: "Node.js",
+  npx: "npx",
+};
+
+/**
+ * The preset's dependencies the probe did not report as available, in table
+ * order. A token the probe never answered counts as missing: an incomplete
+ * answer must not read as "installed".
+ */
+export function missingPresetDependencies(
+  preset: BackendPreset,
+  available: Readonly<Record<string, boolean>>,
+): PresetDependency[] {
+  return preset.dependencies.filter((token) => available[token] !== true);
+}

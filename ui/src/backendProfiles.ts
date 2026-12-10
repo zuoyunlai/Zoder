@@ -67,6 +67,27 @@ export type BackendListView = {
 };
 
 /**
+ * What `backend_probe_presets` reported for one built-in adapter dependency
+ * (FR-016, AC-017). Advisory only: `resolved` is what `where.exe` printed, not a
+ * command anything may spawn.
+ */
+export type DependencyProbeView = {
+  token: string;
+  available: boolean;
+  resolved: string[];
+};
+
+/**
+ * A built-in preset resolved into a command the stdio supervisor can spawn.
+ * `backend_resolve_preset` either returns this or fails: the `cmd.exe` fallback
+ * is never handed out, so a resolved command is always directly spawnable.
+ */
+export type ResolvedPresetCommandView = {
+  command: string;
+  args: string[];
+};
+
+/**
  * A labelled line of the confirmation. `labelKey` goes through `t()`; a `null`
  * value means the profile has nothing there and the dialog renders its own
  * localized placeholder, so no raw text is ever shown untranslated.

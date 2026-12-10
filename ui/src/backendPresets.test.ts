@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   BACKEND_PRESETS,
   findBackendPreset,
+  missingPresetDependencies,
+  PRESET_DEPENDENCY_LABELS,
   USER_INSTALLED_VERSION,
   type PresetDependency,
 } from "./backendPresets";
@@ -131,5 +133,35 @@ describe("findBackendPreset", () => {
 
   it("returns undefined for an id that is not a preset", () => {
     expect(findBackendPreset("bundled")).toBeUndefined();
+  });
+});
+
+describe("missingPresetDependencies", () => {
+  it("names the declared dependencies the probe did not find", () => {
+    const codex = findBackendPreset("codex")!;
+    expect(
+      missingPresetDependencies(codex, { node: true, npx: false }),
+    ).toEqual(["npx"]);
+    expect(missingPresetDependencies(codex, {})).toEqual(["node", "npx"]);
+  });
+
+  it("keeps the table order and never reports a token the preset omits", () => {
+    const gemini = findBackendPreset("gemini")!;
+    // A probe answer about node/npx says nothing about gemini.
+    expect(missingPresetDependencies(gemini, { node: true, npx: true })).toEqual([
+      "gemini",
+    ]);
+    expect(missingPresetDependencies(gemini, { gemini: true })).toEqual([]);
+  });
+});
+
+describe("PRESET_DEPENDENCY_LABELS", () => {
+  it("names every probe token with the product it belongs to", () => {
+    expect(PRESET_DEPENDENCY_LABELS).toEqual({
+      goose: "goose",
+      gemini: "Gemini CLI",
+      node: "Node.js",
+      npx: "npx",
+    });
   });
 });

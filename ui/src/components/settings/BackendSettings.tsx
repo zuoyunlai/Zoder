@@ -19,12 +19,22 @@ import {
   clearBackendToken,
   deleteBackend,
   listBackends,
+  probeBackendPresets,
+  resolveBackendPreset,
   saveBackend,
   selectBackend,
   setBackendEnv,
   setBackendToken,
   testBackend,
 } from "../../backendAdmin";
+import {
+  BACKEND_PRESETS,
+  findBackendPreset,
+  missingPresetDependencies,
+  PRESET_DEPENDENCY_LABELS,
+  USER_INSTALLED_VERSION,
+  type PresetAuthHint,
+} from "../../backendPresets";
 import {
   backendProfileKey,
   describeBackendTarget,
@@ -33,6 +43,7 @@ import {
   type BackendProfile,
   type BackendTestView,
   type BackendTransport,
+  type DependencyProbeView,
 } from "../../backendProfiles";
 
 function errorMessage(error: unknown): string {
@@ -333,6 +344,35 @@ function targetSummary(transport: BackendTransport): string {
 
 type EnvRow = { key: number; name: string; value: string };
 
+type Translate = (text: string, params?: Record<string, string | number>) => string;
+
+/**
+ * The authentication sentence for a preset (FR-016). The preset table carries
+ * the stable key, so the copy lives here and is translated once.
+ */
+function authHintText(t: Translate, hint: PresetAuthHint): string {
+  switch (hint) {
+    case "goose-provider-config":
+      return t("需要先在 goose 中配置 provider（模型与密钥）；Zoder 不代管这些凭据。");
+    case "claude-login":
+      return t("需要先登录 Claude CLI；订阅额度与 Agent SDK 计费不同，请按需选择。");
+    case "codex-app-server":
+      return t("需要 Codex 登录；适配器会启动并固定自己的 codex app-server 版本。");
+    case "gemini-login":
+      return t("需要先登录 Gemini CLI。");
+  }
+}
+
+/**
+ * The dependency probe (FR-016): one answer per create dialog, not one per
+ * preset switch. A failed probe degrades to a notice and never blocks manual
+ * entry — it is advisory, the FR-012 confirmation is the gate.
+ */
+type ProbeState =
+  | { phase: "running" }
+  | { phase: "done"; probes: DependencyProbeView[] }
+  | { phase: "failed" };
+
 /**
  * Add/edit form (FR-001). It only collects a draft: the static check, the trust
  * dialog and the credential writes are the page's business, so an edit never
@@ -390,10 +430,74 @@ function BackendFormDialog({
   const [tokenPresent, setTokenPresent] = useState(false);
   const [tokenCleared, setTokenCleared] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  // Presets are a create-mode template: an edit keeps its stored command.
+  const creating = editing === undefined;
+  const [presetId, setPresetId] = useState("");
+  const [probe, setProbe] = useState<ProbeState>({ phase: "running" });
+  const [resolveFailed, setResolveFailed] = useState(false);
+  const resolveToken = useRef(0);
 
   useEffect(() => {
     dialogRef.current?.focus();
   }, []);
+
+  // One probe per dialog: the answer only depends on the machine, and the
+  // dialog stays mounted while the trust dialog owns the screen, so a second
+  // `where.exe` round trip would buy nothing.
+  useEffect(() => {
+    if (!creating) return;
+    let cancelled = false;
+    setProbe({ phase: "running" });
+    void probeBackendPresets()
+      .then((probes) => {
+        if (!cancelled) setProbe({ phase: "done", probes });
+      })
+      .catch((probeError: unknown) => {
+        logError("backend-preset-probe", probeError);
+        if (!cancelled) setProbe({ phase: "failed" });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [creating]);
+
+  /**
+   * A preset only fills the form (FR-016): nothing is saved, spawned, installed
+   * or upgraded here, and the draft still goes through the FR-012 trust dialog.
+   *
+   * The command comes from the resolver because a bare `npx` is not spawnable.
+   * When the resolver refuses — the command is not on PATH, or `npx` resolved
+   * only to the `cmd.exe` shim — the fields stay empty and the hint below the
+   * selector says what to install; there is no bypass.
+   */
+  function choosePreset(next: string) {
+    setPresetId(next);
+    setResolveFailed(false);
+    // A late answer for a previously chosen preset must not overwrite this one.
+    resolveToken.current += 1;
+    const preset = findBackendPreset(next);
+    if (!preset) return;
+    setKind("stdio");
+    setName(preset.label);
+    setId(preset.id);
+    setIdEdited(true);
+    setCommand("");
+    setArgs("");
+    const token = resolveToken.current;
+    void resolveBackendPreset(preset.id)
+      .then((resolved) => {
+        if (resolveToken.current !== token) return;
+        setCommand(resolved.command);
+        setArgs(resolved.args.join("\n"));
+      })
+      .catch((resolveError: unknown) => {
+        logError("backend-preset-resolve", resolveError);
+        if (resolveToken.current !== token) return;
+        setCommand("");
+        setArgs("");
+        setResolveFailed(true);
+      });
+  }
 
   // Presence only, one probe per declared name: the value never leaves the vault.
   const editingId = editing?.id ?? null;
@@ -521,6 +625,17 @@ function BackendFormDialog({
     });
   }
 
+  const selectedPreset = findBackendPreset(presetId);
+  const missingDependencies =
+    selectedPreset !== undefined && probe.phase === "done"
+      ? missingPresetDependencies(
+          selectedPreset,
+          Object.fromEntries(
+            probe.probes.map((entry) => [entry.token, entry.available]),
+          ),
+        )
+      : [];
+
   if (hidden) return null;
 
   return (
@@ -559,6 +674,70 @@ function BackendFormDialog({
               <option value="webSocket">WebSocket</option>
             </select>
           </label>
+
+          {creating && kind === "stdio" ? (
+            <div className="space-y-2 rounded-md border border-border p-3">
+              <label className="block">
+                <span className="text-xs text-muted-foreground">
+                  {t("从预设开始")}
+                </span>
+                <select
+                  aria-label={t("从预设开始")}
+                  value={presetId}
+                  onChange={(event) => choosePreset(event.target.value)}
+                  className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
+                >
+                  <option value="">{t("自定义")}</option>
+                  {/* Labels are the products' own names and stay untranslated. */}
+                  {BACKEND_PRESETS.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {probe.phase === "running" ? (
+                <p className="text-[11px] text-muted-foreground">
+                  {t("正在检测依赖…")}
+                </p>
+              ) : null}
+              {probe.phase === "failed" ? (
+                <p className="text-[11px] text-muted-foreground">
+                  {t("无法检测依赖")}
+                </p>
+              ) : null}
+
+              {selectedPreset ? (
+                <div className="space-y-1 text-[11px] text-muted-foreground">
+                  <p>
+                    {selectedPreset.verifiedVersion === USER_INSTALLED_VERSION
+                      ? t("以你安装的版本为准")
+                      : t("已验证版本：{version}", {
+                          version: selectedPreset.verifiedVersion,
+                        })}
+                  </p>
+                  {missingDependencies.length > 0 ? (
+                    <p className="text-amber-700 dark:text-amber-300">
+                      {t("缺少：{dependencies}。请先安装后再选择该预设。", {
+                        dependencies: missingDependencies
+                          .map((token) => PRESET_DEPENDENCY_LABELS[token])
+                          .join(t("、")),
+                      })}
+                    </p>
+                  ) : null}
+                  {resolveFailed ? (
+                    <p role="alert" className="text-destructive">
+                      {t(
+                        "未能自动填入该预设的命令：请先安装它需要的组件，或手动填写命令与参数。",
+                      )}
+                    </p>
+                  ) : null}
+                  <p>{authHintText(t, selectedPreset.authHint)}</p>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
           <label className="block">
             <span className="text-xs text-muted-foreground">{t("名称")}</span>

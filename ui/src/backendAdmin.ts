@@ -14,6 +14,8 @@ import type {
   BackendListView,
   BackendProfile,
   BackendTestView,
+  DependencyProbeView,
+  ResolvedPresetCommandView,
 } from "./backendProfiles";
 
 export function listBackends(): Promise<BackendListView> {
@@ -78,4 +80,24 @@ export async function clearBackendToken(profileId: string): Promise<void> {
 
 export function backendTokenPresent(profileId: string): Promise<boolean> {
   return invoke<boolean>("backend_token_present", { profileId });
+}
+
+/**
+ * Which built-in adapter dependencies are installed (FR-016). Takes no
+ * arguments on purpose: the probed tokens live only in the Rust preset table.
+ */
+export function probeBackendPresets(): Promise<DependencyProbeView[]> {
+  return invoke<DependencyProbeView[]>("backend_probe_presets");
+}
+
+/**
+ * A preset turned into a command the stdio supervisor can spawn. Rejects when
+ * the preset cannot be prefilled (its command is missing, or `npx` resolved
+ * only to the unspawnable `cmd.exe` shim); the form then shows guidance instead
+ * of a command.
+ */
+export function resolveBackendPreset(
+  id: string,
+): Promise<ResolvedPresetCommandView> {
+  return invoke<ResolvedPresetCommandView>("backend_resolve_preset", { id });
 }

@@ -1710,6 +1710,69 @@ fn first_existing_file(token: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
+/// The reason a preset gets no prefill when [`resolve_npx`] produced only the
+/// `cmd.exe` fallback. The selector carries its own localized guidance; this
+/// text is what the command returns and what the logs show.
+pub const CMD_SHIM_REJECTED: &str =
+    "npx resolved only to a cmd.exe shim; install Node.js so node.exe and npx-cli.js are available";
+
+/// Turns a built-in adapter preset into a command [`build_stdio_command`] can
+/// spawn unchanged (FR-016, AC-017) — EB T031.
+///
+/// Only a directly spawnable answer is `Ok`. [`resolve_npx`] falls back to a
+/// `cmd.exe` composite that has to reach the child through `raw_arg`, a path the
+/// stdio supervisor does not take, so that fallback is an error here: the
+/// selector then shows install guidance instead of prefilling a command that
+/// cannot start. An id that is not a preset is an error too, and an id that
+/// failed [`valid_profile_id`] is never echoed back.
+///
+/// Error text carries no environment value and no path the user did not
+/// install: the not-found case names the bare command token from the table.
+pub fn resolve_preset(id: &str) -> Result<ResolvedPresetCommand, String> {
+    resolve_preset_with(id, resolve_npx, |token| {
+        probe_preset_dependencies()
+            .into_iter()
+            .find(|probe| probe.token == token)
+            .and_then(|probe| probe.resolved.into_iter().next())
+    })
+}
+
+/// [`resolve_preset`] with both lookups injected, so the `cmd.exe` rejection and
+/// the not-found branch are asserted without a broken npm install and without a
+/// particular PATH.
+fn resolve_preset_with(
+    id: &str,
+    npx: impl FnOnce(&[String]) -> Result<ResolvedPresetCommand, String>,
+    locate: impl FnOnce(&str) -> Option<String>,
+) -> Result<ResolvedPresetCommand, String> {
+    if !valid_profile_id(id) {
+        return Err("invalid preset id".to_string());
+    }
+    let preset =
+        crate::backend_presets::preset(id).ok_or_else(|| format!("unknown preset id: {id}"))?;
+    let args: Vec<String> = preset.args.iter().map(|arg| arg.to_string()).collect();
+    if preset.command == crate::backend_presets::Dependency::Npx.token() {
+        let resolved = npx(&args)?;
+        if is_cmd_interpreter(&resolved.command) {
+            return Err(CMD_SHIM_REJECTED.to_string());
+        }
+        return Ok(resolved);
+    }
+    locate(preset.command)
+        .map(|command| ResolvedPresetCommand { command, args })
+        .ok_or_else(|| format!("{} was not found on PATH", preset.command))
+}
+
+/// Whether `command` names the `cmd.exe` fallback: a `cmd.exe` basename in any
+/// directory and any case. Only the basename counts, so a path that merely
+/// contains `cmd.exe` as a directory is not mistaken for it.
+fn is_cmd_interpreter(command: &str) -> bool {
+    Path::new(command)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("cmd.exe"))
+}
+
 /// `npx-cli.js` candidates beside the `npx` shim, in precedence order, keeping
 /// only the ones that exist.
 ///
@@ -4158,6 +4221,152 @@ echo ARG2=[!ARG2!]\r\n";
                 assert!(resolved.args[3].starts_with('"'));
                 assert!(resolved.args[3].ends_with('"'));
             }
+        }
+    }
+
+    /// EB T031: the preset → form prefill. Both lookups are injected, so the
+    /// refusal branches are asserted without a broken npm install and without a
+    /// particular PATH; only the last case spawns anything.
+    mod preset_resolution {
+        use super::*;
+
+        /// The preferred `npx` answer: `node.exe` plus the script, then `args`.
+        fn node_with_cli(args: &[String]) -> ResolvedPresetCommand {
+            let mut argv = vec![r"C:\node\node_modules\npm\bin\npx-cli.js".to_string()];
+            argv.extend(args.iter().cloned());
+            ResolvedPresetCommand {
+                command: r"C:\node\node.exe".to_string(),
+                args: argv,
+            }
+        }
+
+        #[test]
+        fn hands_the_preset_arguments_to_npx_and_keeps_its_answer() {
+            let resolved = resolve_preset_with(
+                "codex",
+                |args| {
+                    assert_eq!(args.len(), 2);
+                    assert_eq!(args[0], "-y");
+                    assert_eq!(args[1], "@agentclientprotocol/codex-acp@2.13.0");
+                    Ok(node_with_cli(args))
+                },
+                |_| panic!("an npx preset must not locate its bare command token"),
+            )
+            .unwrap();
+
+            assert_eq!(resolved.command, r"C:\node\node.exe");
+            assert!(
+                resolved.args[0]
+                    .to_ascii_lowercase()
+                    .ends_with("npx-cli.js"),
+                "{}",
+                resolved.args[0]
+            );
+            assert_eq!(resolved.args[1], "-y");
+            assert_eq!(resolved.args[2], "@agentclientprotocol/codex-acp@2.13.0");
+        }
+
+        /// The carried-over ruling: the `cmd.exe` composite cannot be spawned
+        /// through plain argv, so it is an error rather than a prefill.
+        #[test]
+        fn refuses_the_cmd_exe_fallback_instead_of_prefilling_it() {
+            let fallback = ResolvedPresetCommand {
+                command: r"C:\Windows\System32\CMD.EXE".to_string(),
+                args: vec![
+                    "/d".to_string(),
+                    "/s".to_string(),
+                    "/c".to_string(),
+                    "\"C:\\node\\npx.cmd\" \"-y\"".to_string(),
+                ],
+            };
+
+            let error = resolve_preset_with("claude-code", |_| Ok(fallback), |_| None).unwrap_err();
+
+            assert_eq!(error, CMD_SHIM_REJECTED);
+        }
+
+        /// Only the basename counts, and any case does: a directory that merely
+        /// is named `cmd.exe` is not the interpreter.
+        #[test]
+        fn only_a_cmd_exe_basename_counts_as_the_fallback() {
+            assert!(is_cmd_interpreter(r"C:\Windows\System32\cmd.exe"));
+            assert!(is_cmd_interpreter(r"C:\Windows\System32\CMD.EXE"));
+            assert!(!is_cmd_interpreter(r"C:\cmd.exe\node.exe"));
+            assert!(!is_cmd_interpreter("node.exe"));
+            assert!(!is_cmd_interpreter("cmd"));
+            assert!(!is_cmd_interpreter(""));
+        }
+
+        #[test]
+        fn prefills_a_located_preset_command_with_its_arguments() {
+            let resolved = resolve_preset_with(
+                "gemini",
+                |_| panic!("gemini is not an npx preset"),
+                |token| {
+                    assert_eq!(token, "gemini");
+                    Some(r"C:\tools\gemini.exe".to_string())
+                },
+            )
+            .unwrap();
+
+            assert_eq!(resolved.command, r"C:\tools\gemini.exe");
+            assert_eq!(resolved.args.len(), 1);
+            assert_eq!(resolved.args[0], "--acp");
+        }
+
+        #[test]
+        fn reports_a_preset_command_that_is_not_on_path() {
+            let error =
+                resolve_preset_with("goose", |_| panic!("goose is not an npx preset"), |_| None)
+                    .unwrap_err();
+
+            assert_eq!(error, "goose was not found on PATH");
+        }
+
+        /// An id that is not a preset is an error, and an id that fails the
+        /// format check is never echoed back.
+        #[test]
+        fn rejects_an_unknown_preset_id_without_echoing_an_invalid_one() {
+            assert_eq!(
+                resolve_preset("nope").unwrap_err(),
+                "unknown preset id: nope"
+            );
+            let error = resolve_preset("Nope!").unwrap_err();
+            assert_eq!(error, "invalid preset id");
+            assert!(!error.contains("Nope"), "{error} echoes the id");
+        }
+
+        /// The real path on a Windows host with Node.js installed. Same
+        /// assumption as `resolves_the_npx_preset_on_this_host` above: without
+        /// Node the preset is unusable and this host cannot run the UI suite
+        /// either.
+        #[cfg(windows)]
+        #[test]
+        fn resolves_a_known_npx_preset_on_this_host() {
+            let resolved = resolve_preset("claude-code").unwrap();
+
+            assert!(
+                Path::new(&resolved.command).is_file(),
+                "{} is not a file",
+                resolved.command
+            );
+            assert!(
+                !is_cmd_interpreter(&resolved.command),
+                "{}",
+                resolved.command
+            );
+            assert!(
+                resolved.args[0]
+                    .to_ascii_lowercase()
+                    .ends_with("npx-cli.js"),
+                "{}",
+                resolved.args[0]
+            );
+            assert_eq!(resolved.args[1], "-y");
+            assert_eq!(
+                resolved.args[2],
+                "@agentclientprotocol/claude-agent-acp@0.116.0"
+            );
         }
     }
 }

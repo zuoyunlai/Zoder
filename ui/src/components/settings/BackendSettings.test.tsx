@@ -25,11 +25,13 @@ vi.mock("../../state/store", () => ({
 }));
 
 import { BackendSettings, BackendTrustDialog } from "./BackendSettings";
+import { findBackendPreset } from "../../backendPresets";
 import type {
   BackendListView,
   BackendProfile,
   BackendTestView,
   BackendTransport,
+  DependencyProbeView,
 } from "../../backendProfiles";
 
 const WARNING =
@@ -523,7 +525,29 @@ type InstallOptions = {
   test?: (profile: BackendProfile) => unknown;
   envPresent?: (name: string) => boolean;
   tokenPresent?: boolean;
+  /** The dependency probe behind the preset selector; defaults to "installed". */
+  probe?: () => unknown;
+  /** The prefill behind the preset selector; defaults to a plausible answer. */
+  resolve?: (id: string) => unknown;
 };
+
+/** Every preset dependency found: the default probe answer. */
+const ALL_DEPENDENCIES_PRESENT: DependencyProbeView[] = [
+  { token: "goose", available: true, resolved: ["C:\\tools\\goose.exe"] },
+  { token: "gemini", available: true, resolved: ["C:\\tools\\gemini.exe"] },
+  { token: "node", available: true, resolved: ["C:\\node\\node.exe"] },
+  { token: "npx", available: true, resolved: ["C:\\node\\npx.cmd"] },
+];
+
+/** What the default resolver hands back for a preset: a spawnable command. */
+function resolvedPreset(id: string): unknown {
+  const preset = findBackendPreset(id);
+  if (!preset) return Promise.reject(new Error(`unknown preset id: ${id}`));
+  return {
+    command: `C:\\tools\\${preset.command}.exe`,
+    args: [...preset.args],
+  };
+}
 
 /**
  * A little in-memory `backends.json`: saves, deletes and selects change what the
@@ -576,6 +600,16 @@ function install(options: InstallOptions = {}): FakeBackend {
         );
       case "backend_token_present":
         return Promise.resolve(options.tokenPresent === true);
+      case "backend_probe_presets":
+        return Promise.resolve(
+          options.probe ? options.probe() : ALL_DEPENDENCIES_PRESENT,
+        );
+      case "backend_resolve_preset":
+        return Promise.resolve(
+          options.resolve
+            ? options.resolve(args.id as string)
+            : resolvedPreset(args.id as string),
+        );
       default:
         return Promise.resolve(undefined);
     }
@@ -1273,5 +1307,236 @@ describe("BackendSettings", () => {
     // Nothing was re-read: the marker still sits where the list left it.
     expect(listsBefore).toBe(1);
     expect(callsTo("backend_list")).toHaveLength(1);
+  });
+
+  // ---- FR-016 presets in the form -----------------------------------------
+
+  /** The preferred `npx` answer: `node.exe`, the script, then the preset args. */
+  const NODE_WITH_NPX_CLI = {
+    command: "C:\\node\\node.exe",
+    args: [
+      "C:\\node\\node_modules\\npm\\bin\\npx-cli.js",
+      "-y",
+      "@agentclientprotocol/claude-agent-acp@0.116.0",
+    ],
+  };
+
+  it("offers the preset selector only for a new stdio backend", async () => {
+    install({ profiles: [claudeProfile()] });
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑 Claude Code" }),
+    );
+    expect(screen.queryByLabelText("从预设开始")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
+    const selector = screen.getByLabelText("从预设开始");
+    // Labels are the products' own names: 自定义 plus the four table labels.
+    expect(
+      within(selector)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["自定义", "Goose", "Claude Code", "Codex", "Gemini CLI"]);
+
+    fireEvent.change(screen.getByLabelText("传输方式"), {
+      target: { value: "webSocket" },
+    });
+    expect(screen.queryByLabelText("从预设开始")).toBeNull();
+  });
+
+  it("prefills name, id, command and arguments from a preset", async () => {
+    install({
+      resolve: (id) => (id === "claude-code" ? NODE_WITH_NPX_CLI : resolvedPreset(id)),
+    });
+    render(<BackendSettings />);
+    await waitFor(() => expect(callsTo("backend_list")).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
+    fireEvent.change(screen.getByLabelText("从预设开始"), {
+      target: { value: "claude-code" },
+    });
+
+    expect(argumentOf("backend_resolve_preset")).toEqual({ id: "claude-code" });
+    expect(screen.getByLabelText("后端名称")).toHaveValue("Claude Code");
+    expect(screen.getByLabelText("后端 id")).toHaveValue("claude-code");
+    await waitFor(() =>
+      expect(screen.getByLabelText("命令")).toHaveValue("C:\\node\\node.exe"),
+    );
+    expect(screen.getByLabelText("参数")).toHaveValue(
+      "C:\\node\\node_modules\\npm\\bin\\npx-cli.js\n-y\n@agentclientprotocol/claude-agent-acp@0.116.0",
+    );
+    expect(screen.getByLabelText("传输方式")).toHaveValue("stdio");
+  });
+
+  it("names the preset dependencies the probe did not find", async () => {
+    install({
+      probe: () =>
+        ALL_DEPENDENCIES_PRESENT.map((entry) =>
+          entry.token === "npx"
+            ? { ...entry, available: false, resolved: [] }
+            : entry,
+        ),
+    });
+    render(<BackendSettings />);
+    await waitFor(() => expect(callsTo("backend_list")).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
+    fireEvent.change(screen.getByLabelText("从预设开始"), {
+      target: { value: "codex" },
+    });
+
+    expect(
+      await screen.findByText("缺少：npx。请先安装后再选择该预设。"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the checking state until the probe resolves", async () => {
+    let settle: (probes: DependencyProbeView[]) => void = () => {};
+    install({
+      probe: () =>
+        new Promise<DependencyProbeView[]>((resolve) => {
+          settle = resolve;
+        }),
+    });
+    render(<BackendSettings />);
+    await waitFor(() => expect(callsTo("backend_list")).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
+    expect(screen.getByText("正在检测依赖…")).toBeInTheDocument();
+
+    await act(async () => {
+      settle(ALL_DEPENDENCIES_PRESENT);
+    });
+    expect(screen.queryByText("正在检测依赖…")).toBeNull();
+  });
+
+  it("degrades to a notice when the dependency probe fails", async () => {
+    install({ probe: () => Promise.reject(new Error("where.exe is gone")) });
+    render(<BackendSettings />);
+    await waitFor(() => expect(callsTo("backend_list")).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
+    expect(await screen.findByText("无法检测依赖")).toBeInTheDocument();
+
+    // Advisory only: manual entry keeps working.
+    fireEvent.change(screen.getByLabelText("后端名称"), {
+      target: { value: "Manual" },
+    });
+    expect(screen.getByLabelText("后端 id")).toHaveValue("manual");
+  });
+
+  it("leaves the command empty and explains a preset that cannot be resolved", async () => {
+    install({
+      resolve: () =>
+        Promise.reject(
+          new Error(
+            "npx resolved only to a cmd.exe shim; install Node.js so node.exe and npx-cli.js are available",
+          ),
+        ),
+    });
+    render(<BackendSettings />);
+    await waitFor(() => expect(callsTo("backend_list")).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
+    fireEvent.change(screen.getByLabelText("从预设开始"), {
+      target: { value: "claude-code" },
+    });
+
+    expect(
+      await screen.findByText(
+        "未能自动填入该预设的命令：请先安装它需要的组件，或手动填写命令与参数。",
+      ),
+    ).toBeInTheDocument();
+    // Id and name come from the table, but nothing unspawnable is prefilled.
+    expect(screen.getByLabelText("后端名称")).toHaveValue("Claude Code");
+    expect(screen.getByLabelText("命令")).toHaveValue("");
+    expect(screen.getByLabelText("参数")).toHaveValue("");
+  });
+
+  it("shows the verified version and the authentication hint of a preset", async () => {
+    install();
+    render(<BackendSettings />);
+    await waitFor(() => expect(callsTo("backend_list")).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
+    fireEvent.change(screen.getByLabelText("从预设开始"), {
+      target: { value: "codex" },
+    });
+    expect(await screen.findByText("已验证版本：2.13.0")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "需要 Codex 登录；适配器会启动并固定自己的 codex app-server 版本。",
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("从预设开始"), {
+      target: { value: "gemini" },
+    });
+    expect(await screen.findByText("以你安装的版本为准")).toBeInTheDocument();
+    expect(screen.getByText("需要先登录 Gemini CLI。")).toBeInTheDocument();
+    expect(screen.queryByText("已验证版本：2.13.0")).toBeNull();
+  });
+
+  it("probes once per dialog and resolves on every preset switch", async () => {
+    install();
+    render(<BackendSettings />);
+    await waitFor(() => expect(callsTo("backend_list")).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
+    fireEvent.change(screen.getByLabelText("从预设开始"), {
+      target: { value: "goose" },
+    });
+    fireEvent.change(screen.getByLabelText("从预设开始"), {
+      target: { value: "codex" },
+    });
+
+    await waitFor(() =>
+      expect(callsTo("backend_resolve_preset")).toHaveLength(2),
+    );
+    expect(callsTo("backend_probe_presets")).toHaveLength(1);
+    expect(argumentOf("backend_resolve_preset", 1)).toEqual({ id: "codex" });
+  });
+
+  it("still confirms a preset-filled command through the trust dialog", async () => {
+    install({
+      resolve: (id) => (id === "claude-code" ? NODE_WITH_NPX_CLI : resolvedPreset(id)),
+    });
+    render(<BackendSettings />);
+    await waitFor(() => expect(callsTo("backend_list")).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
+    fireEvent.change(screen.getByLabelText("从预设开始"), {
+      target: { value: "claude-code" },
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText("命令")).toHaveValue("C:\\node\\node.exe"),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    expect(
+      await screen.findByText("确认外部后端“Claude Code”"),
+    ).toBeInTheDocument();
+    // The gate is unchanged: a static check first, with no trusted hash.
+    expect(
+      (argumentOf("backend_test").profile as BackendProfile).trustedHash,
+    ).toBeNull();
+    expect(callsTo("backend_save")).toHaveLength(0);
+
+    const confirmButton = screen.getByRole("button", { name: "确认并保存" });
+    await waitFor(() => expect(confirmButton).toBeEnabled());
+    fireEvent.click(confirmButton);
+
+    await waitFor(() => expect(callsTo("backend_save")).toHaveLength(1));
+    const saved = argumentOf("backend_save").profile as BackendProfile;
+    expect(saved.id).toBe("claude-code");
+    expect(saved.name).toBe("Claude Code");
+    expect(saved.transport.kind).toBe("stdio");
+    if (saved.transport.kind === "stdio") {
+      expect(saved.transport.command).toBe("C:\\node\\node.exe");
+      expect(saved.transport.args).toEqual(NODE_WITH_NPX_CLI.args);
+    }
   });
 });

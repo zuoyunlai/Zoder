@@ -1281,6 +1281,18 @@ pub fn backend_probe_presets() -> Vec<backend::DependencyProbe> {
     backend::probe_preset_dependencies()
 }
 
+/// Prefills one built-in adapter preset (FR-016, AC-017) — EB T031.
+///
+/// `async` because an `npx` preset runs the same `where.exe` lookups as the
+/// probe. The answer is either a command the stdio supervisor spawns unchanged
+/// or an error the selector turns into install guidance: the `cmd.exe` fallback
+/// is never returned, because plain argv re-quoting breaks it and the `raw_arg`
+/// path is not wired into `build_stdio_command`.
+#[tauri::command(async)]
+pub fn backend_resolve_preset(id: String) -> Result<backend::ResolvedPresetCommand, String> {
+    backend::resolve_preset(&id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
