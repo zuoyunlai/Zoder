@@ -2796,7 +2796,7 @@ mod tests {
         }
 
         #[test]
-        fn rejects_invalid_environment_names() {
+        fn rejects_invalid_or_undeclared_environment_pairs() {
             let root = temp_root("env-names");
             let exe = system32("cmd.exe");
 

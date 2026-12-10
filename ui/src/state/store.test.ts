@@ -1065,6 +1065,9 @@ describe("app store sessions", () => {
     const first = store.getState().send("first");
     await vi.waitFor(() => expect(connection.prompts).toBe(1));
 
+    // A deadline far below the 15s idle wait still proves the short-circuit while
+    // leaving a loaded machine room to schedule the rejection before it fires.
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     const outcome = await Promise.race([
       store
         .getState()
@@ -1073,8 +1076,11 @@ describe("app store sessions", () => {
           () => "exported",
           (error: Error) => error.message,
         ),
-      new Promise((resolve) => setTimeout(() => resolve("still waiting"), 50)),
+      new Promise((resolve) => {
+        deadline = setTimeout(() => resolve("still waiting"), 2000);
+      }),
     ]);
+    clearTimeout(deadline);
     // The static `off` answer must short-circuit the 15s idle wait.
     expect(outcome).toBe("当前后端不支持导出会话");
     expect(connection.exported).toHaveLength(0);
