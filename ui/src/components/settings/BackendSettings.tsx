@@ -731,7 +731,10 @@ function BackendFormDialog({
                         ? t("已保存 token")
                         : t("未保存 token")}
                   </span>
-                  {tokenPresent && !deletingToken ? (
+                  {/* A typed token supersedes the delete action: the save writes
+                      the new value, so hiding the button keeps it from looking
+                      like it would clear what the field is about to set. */}
+                  {tokenPresent && !deletingToken && token === "" ? (
                     <button
                       type="button"
                       onClick={() => setTokenCleared(true)}

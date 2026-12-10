@@ -894,9 +894,8 @@ describe("BackendSettings", () => {
     // A typed token supersedes the delete marker, so the status and the button
     // agree with what the save will do.
     expect(screen.queryByText("已标记删除 token")).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "删除 token" }),
-    ).toBeInTheDocument();
+    expect(screen.getByText("已保存 token")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "删除 token" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
@@ -912,6 +911,44 @@ describe("BackendSettings", () => {
     expect(
       saved.transport.kind === "webSocket" ? saved.transport.tokenRef : null,
     ).toBe("zoder.backend.remote.ws.token");
+  });
+
+  it("hides 删除 token while a token is typed and restores it when cleared", async () => {
+    install({ profiles: [remoteProfile()], tokenPresent: true });
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑 Remote ACP" }),
+    );
+    expect(await screen.findByText("已保存 token")).toBeInTheDocument();
+    // With an empty field the delete action is live: it marks the stored token
+    // for clearing on save.
+    expect(
+      screen.getByRole("button", { name: "删除 token" }),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("token"), {
+      target: { value: "tok-new" },
+    });
+    // While a value is typed the save sets a token, so a visible delete button
+    // would do nothing; it is hidden instead of inert.
+    expect(screen.queryByRole("button", { name: "删除 token" })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("token"), {
+      target: { value: "" },
+    });
+    expect(
+      screen.getByRole("button", { name: "删除 token" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "删除 token" }));
+    expect(screen.getByText("已标记删除 token")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() =>
+      expect(callsTo("backend_token_clear")).toHaveLength(1),
+    );
+    expect(callsTo("backend_token_set")).toHaveLength(0);
   });
 
   it("writes no token when the profile save is rejected", async () => {
