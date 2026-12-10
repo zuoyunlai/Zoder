@@ -2173,6 +2173,7 @@ export default function App() {
       title: "导出当前会话",
       keywords: ["export", "markdown", "json"],
       section: "会话",
+      capability: "sessionOps",
       handoffs: [{ label: "导出为 HTML", commandId: "session.exportHtml" }],
       run: () => void handleExport(currentSession),
     });

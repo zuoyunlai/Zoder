@@ -1,4 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCapability,
+  type Availability,
+  type CapabilityId,
+} from "../backendCapabilities";
 import { useT } from "../i18n";
 import { createVersionedStorage } from "../settings/schema";
 
@@ -15,6 +20,8 @@ export interface Command {
   keywords?: string[];
   section: string;
   handoffs?: CommandHandoff[];
+  /** Hidden while the active backend answers `off` for this family. */
+  capability?: CapabilityId;
   run: () => void | Promise<void>;
 }
 
@@ -73,10 +80,23 @@ export function CommandPalette({
 
   const recent = useMemo(loadRecent, [open]);
 
+  // Hooks must run in a stable order, so palette-gateable families get one
+  // explicit `useCapability` call each — never a loop over `commands`. Only
+  // `sessionOps` is tagged today; a new tag needs one more line here.
+  const sessionOps = useCapability("sessionOps");
+  const capabilityAvailability = useMemo<
+    Partial<Record<CapabilityId, Availability>>
+  >(() => ({ sessionOps }), [sessionOps]);
+
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return commands
       .filter((command) => {
+        if (command.capability !== undefined) {
+          if (capabilityAvailability[command.capability] === "off") {
+            return false;
+          }
+        }
         if (!needle) return true;
         const haystack =
           `${command.title} ${command.section} ${(command.keywords ?? []).join(" ")}`.toLowerCase();
@@ -87,7 +107,7 @@ export function CommandPalette({
         (left, right) =>
           recentRank(recent, left.id) - recentRank(recent, right.id),
       );
-  }, [commands, query, recent]);
+  }, [capabilityAvailability, commands, query, recent]);
 
   useEffect(() => {
     setActive(0);

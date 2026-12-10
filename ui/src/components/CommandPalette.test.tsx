@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { resetCapabilityProbes } from "../backendCapabilities";
+import { useAppStore } from "../state/store";
 import { CommandPalette, type Command } from "./CommandPalette";
 
 const commands: Command[] = [
@@ -36,7 +38,33 @@ beforeEach(() => {
   onClose.mockClear();
 });
 
-afterEach(cleanup);
+const gatedCommands: Command[] = [
+  ...commands,
+  {
+    id: "session.export",
+    title: "导出当前会话",
+    keywords: ["export"],
+    section: "会话",
+    capability: "sessionOps",
+    run: vi.fn(),
+  },
+];
+
+function setBackend(agentName: string) {
+  useAppStore.setState({
+    backendInfo: {
+      protocolVersion: 1,
+      agentInfo: { name: agentName, version: "1.0.0" },
+      agentCapabilities: {},
+    },
+  });
+}
+
+afterEach(() => {
+  cleanup();
+  resetCapabilityProbes();
+  useAppStore.setState({ backendInfo: null, backendStatus: null });
+});
 
 describe("CommandPalette", () => {
   it("renders nothing when closed", () => {
@@ -111,5 +139,35 @@ describe("CommandPalette", () => {
     fireEvent.click(screen.getByText("新建会话"));
 
     expect(onCommandRun).toHaveBeenCalledWith(commands[0]);
+  });
+});
+
+describe("CommandPalette capability gate", () => {
+  it("hides a command the active backend does not offer", () => {
+    setBackend("claude");
+    render(
+      <CommandPalette open commands={gatedCommands} onClose={onClose} />,
+    );
+
+    expect(screen.queryByText("导出当前会话")).not.toBeInTheDocument();
+    expect(screen.getByText("新建会话")).toBeInTheDocument();
+  });
+
+  it("shows the same command on a goose backend", () => {
+    setBackend("goose");
+    render(
+      <CommandPalette open commands={gatedCommands} onClose={onClose} />,
+    );
+
+    expect(screen.getByText("导出当前会话")).toBeInTheDocument();
+  });
+
+  it("shows gated commands while the handshake is unknown", () => {
+    render(
+      <CommandPalette open commands={gatedCommands} onClose={onClose} />,
+    );
+
+    expect(screen.getByText("导出当前会话")).toBeInTheDocument();
+    expect(screen.getByText("新建会话")).toBeInTheDocument();
   });
 });
