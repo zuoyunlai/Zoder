@@ -21,7 +21,7 @@ pub struct GooseState {
     pub home: PathBuf,
     pub pid_file: PathBuf,
     /// Loopback proxy handing the WebView a per-run ticket instead of `token`.
-    pub proxy: crate::acp_proxy::AcpProxy,
+    pub proxy: crate::acp_bridge::AcpBridge,
     pub child: Mutex<Option<Child>>,
     /// Set when the app starts shutting down; in-flight restarts abort.
     pub exiting: std::sync::atomic::AtomicBool,

@@ -3,7 +3,7 @@
 #[cfg(not(windows))]
 compile_error!("Zoder desktop currently supports Windows only");
 
-mod acp_proxy;
+mod acp_bridge;
 mod app_store;
 mod backend;
 mod bootstrap;
@@ -171,7 +171,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
 
     let job = platform::keep_sidecar_alive_with_app(&child);
     let port = std::sync::Arc::new(std::sync::atomic::AtomicU16::new(port));
-    let proxy = acp_proxy::AcpProxy::start(std::sync::Arc::clone(&port), token.clone())
+    let proxy = acp_bridge::AcpBridge::start(std::sync::Arc::clone(&port), token.clone())
         .map_err(|error| format!("无法启动 ACP 票据代理：{error}"))?;
     let sidecar_log = goose::sidecar_log_path(&home);
 

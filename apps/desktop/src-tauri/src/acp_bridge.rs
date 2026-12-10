@@ -14,29 +14,43 @@ const TUNNEL_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// Loopback WebSocket proxy for the desktop WebView. The UI holds a per-run
-/// ticket instead of the sidecar secret, and the proxy only forwards `/acp`.
-pub struct AcpProxy {
+/// Where the bridge sends authorized ACP traffic.
+#[derive(Clone)]
+enum Upstream {
+    /// The bundled goose sidecar: a loopback port that may be swapped by a
+    /// restart, plus the run secret the sidecar expects.
+    Sidecar {
+        port: Arc<AtomicU16>,
+        secret: String,
+    },
+}
+
+/// Loopback WebSocket bridge for the desktop WebView. The UI holds a per-run
+/// ticket instead of the sidecar secret, and the bridge only forwards `/acp`.
+pub struct AcpBridge {
     pub port: u16,
     pub ticket: String,
     stop: Arc<AtomicBool>,
     _handle: JoinHandle<()>,
 }
 
-impl Drop for AcpProxy {
+impl Drop for AcpBridge {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
     }
 }
 
-impl AcpProxy {
-    pub fn start(upstream: Arc<AtomicU16>, secret: String) -> io::Result<Self> {
-        Self::start_with(upstream, secret, HEARTBEAT_INTERVAL, HEARTBEAT_TIMEOUT)
+impl AcpBridge {
+    pub fn start(port: Arc<AtomicU16>, secret: String) -> io::Result<Self> {
+        Self::start_with(
+            Upstream::Sidecar { port, secret },
+            HEARTBEAT_INTERVAL,
+            HEARTBEAT_TIMEOUT,
+        )
     }
 
     fn start_with(
-        upstream: Arc<AtomicU16>,
-        secret: String,
+        upstream: Upstream,
         heartbeat_interval: Duration,
         heartbeat_timeout: Duration,
     ) -> io::Result<Self> {
@@ -69,14 +83,12 @@ impl AcpProxy {
                         }
                         let slot = ActiveSlot(Arc::clone(&active));
                         let ticket = accept_ticket.clone();
-                        let upstream = Arc::clone(&upstream);
-                        let secret = secret.clone();
+                        let upstream = upstream.clone();
                         thread::spawn(move || {
                             let _slot = slot;
                             if let Err(error) = handle_client(
                                 stream,
                                 &upstream,
-                                &secret,
                                 &ticket,
                                 heartbeat_interval,
                                 heartbeat_timeout,
@@ -127,8 +139,7 @@ impl Drop for ActiveSlot {
 
 fn handle_client(
     mut client: TcpStream,
-    upstream_port: &AtomicU16,
-    secret: &str,
+    upstream: &Upstream,
     ticket: &str,
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
@@ -167,6 +178,9 @@ fn handle_client(
         return respond(client, 403, "Forbidden", b"");
     }
 
+    let (upstream_port, secret) = match upstream {
+        Upstream::Sidecar { port, secret } => (port, secret),
+    };
     let port = upstream_port.load(Ordering::SeqCst);
     if port == 0 {
         return respond(client, 503, "Service Unavailable", b"");
@@ -689,7 +703,7 @@ mod tests {
             conn.flush().unwrap();
         });
 
-        let proxy = AcpProxy::start(
+        let proxy = AcpBridge::start(
             Arc::new(AtomicU16::new(upstream_port)),
             "sidecar-secret".to_string(),
         )
@@ -736,7 +750,7 @@ mod tests {
             }
         });
 
-        let proxy = AcpProxy::start(
+        let proxy = AcpBridge::start(
             Arc::new(AtomicU16::new(upstream_port)),
             "sidecar-secret".to_string(),
         )
@@ -775,7 +789,7 @@ mod tests {
             .unwrap();
         });
 
-        let proxy = AcpProxy::start(
+        let proxy = AcpBridge::start(
             Arc::new(AtomicU16::new(upstream_port)),
             "sidecar-secret".to_string(),
         )
@@ -815,7 +829,7 @@ mod tests {
             .unwrap();
         });
 
-        let proxy = AcpProxy::start(
+        let proxy = AcpBridge::start(
             Arc::new(AtomicU16::new(upstream_port)),
             "sidecar-secret".to_string(),
         )
@@ -854,9 +868,11 @@ mod tests {
             let _ = conn.read(&mut byte);
         });
 
-        let proxy = AcpProxy::start_with(
-            Arc::new(AtomicU16::new(upstream_port)),
-            "sidecar-secret".to_string(),
+        let proxy = AcpBridge::start_with(
+            Upstream::Sidecar {
+                port: Arc::new(AtomicU16::new(upstream_port)),
+                secret: "sidecar-secret".to_string(),
+            },
             Duration::from_millis(50),
             Duration::from_millis(200),
         )
@@ -902,7 +918,7 @@ mod tests {
     #[test]
     fn rejects_a_bad_ticket_before_reaching_upstream() {
         let proxy =
-            AcpProxy::start(Arc::new(AtomicU16::new(1)), "sidecar-secret".to_string()).unwrap();
+            AcpBridge::start(Arc::new(AtomicU16::new(1)), "sidecar-secret".to_string()).unwrap();
         let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
         client
             .write_all(handshake(proxy.port, "wrong").as_bytes())
@@ -914,7 +930,7 @@ mod tests {
     #[test]
     fn rejects_plain_http_requests() {
         let proxy =
-            AcpProxy::start(Arc::new(AtomicU16::new(1)), "sidecar-secret".to_string()).unwrap();
+            AcpBridge::start(Arc::new(AtomicU16::new(1)), "sidecar-secret".to_string()).unwrap();
         let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
         client
             .write_all(
