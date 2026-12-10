@@ -1,14 +1,18 @@
+import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { WebSocketServer } from "ws";
+import { fileURLToPath } from "node:url";
+import { WebSocketServer, WebSocket } from "ws";
 
 const PORT = 4399;
+const BRIDGE_PORT = 4400;
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "Content-Type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-const server = createServer((req, res) => {
+/** Web pairing handshake: the browser exchanges the link token for the one it keeps. */
+function servePair(req, res) {
   if (req.method === "OPTIONS") {
     res.writeHead(204, CORS);
     res.end();
@@ -36,7 +40,9 @@ const server = createServer((req, res) => {
   }
   res.writeHead(404);
   res.end();
-});
+}
+
+const server = createServer(servePair);
 
 const wss = new WebSocketServer({ server, path: "/acp" });
 
@@ -606,4 +612,198 @@ wss.on("connection", (socket, request) => {
   });
 });
 
-server.listen(PORT);
+/**
+ * `--stdio`: the smallest third-party ACP agent the UI has to accept (EB T024).
+ *
+ * NDJSON on stdin/stdout, one JSON object per line — the shape the Rust bridge
+ * relays frame by frame (EB T003/T004). Deliberately non-goose: no `goose`
+ * agent name, no `session/list`/`session/delete`, no `_goose/unstable/*`
+ * methods, so every goose-only surface must stay off and every probe answering
+ * `-32601` must be tolerated.
+ */
+function runStdioAgent() {
+  const log = (line) => process.stderr.write(`[fake-stdio] ${line}\n`);
+  const write = (message) =>
+    process.stdout.write(`${JSON.stringify(message)}\n`);
+  const respond = (id, result) => write({ jsonrpc: "2.0", id, result });
+  const fail = (id, message) =>
+    write({
+      jsonrpc: "2.0",
+      id,
+      error: { code: -32601, message },
+    });
+
+  let sessionSeq = 0;
+  let buffered = "";
+
+  function handle(message) {
+    if (!message || typeof message.method !== "string") {
+      // Responses to server-initiated requests: this agent sends none.
+      return;
+    }
+    const { id, method, params } = message;
+    const isRequest = id !== undefined && id !== null;
+    const reply = (result) => {
+      if (isRequest) respond(id, result);
+    };
+
+    switch (method) {
+      case "initialize":
+        reply({
+          protocolVersion: 1,
+          agentCapabilities: { loadSession: false },
+          agentInfo: { name: "fake-stdio-agent", version: "1.0.0" },
+          authMethods: [],
+        });
+        return;
+
+      case "session/new": {
+        sessionSeq += 1;
+        reply({
+          sessionId: `fake-stdio-${sessionSeq}`,
+          modes: modeState(),
+          configOptions: configOptions(),
+        });
+        return;
+      }
+
+      case "session/prompt": {
+        const sessionId = params?.sessionId ?? `fake-stdio-${sessionSeq}`;
+        const text = params?.prompt?.[0]?.text ?? "";
+        const notify = (update) =>
+          write({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: { sessionId, update },
+          });
+        notify({
+          sessionUpdate: "user_message_chunk",
+          content: { type: "text", text },
+        });
+        notify({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: `${text}完成` },
+        });
+        reply({ stopReason: "end_turn" });
+        return;
+      }
+
+      case "session/cancel":
+        reply({});
+        return;
+
+      default:
+        log(`unsupported ${method}`);
+        if (isRequest) fail(id, "Method not found");
+    }
+  }
+
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk) => {
+    buffered += chunk;
+    let newline = buffered.indexOf("\n");
+    while (newline >= 0) {
+      const line = buffered.slice(0, newline).trim();
+      buffered = buffered.slice(newline + 1);
+      newline = buffered.indexOf("\n");
+      if (!line) continue;
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        log(`dropped a non-JSON line: ${line.slice(0, 120)}`);
+        continue;
+      }
+      handle(message);
+    }
+  });
+  process.stdin.on("end", () => process.exit(0));
+  log("ready");
+}
+
+const DISCONNECT_PROMPT = "disconnect";
+
+/** Control keyword: a prompt that must kill the child, not reach it. */
+function isDisconnectPrompt(frame) {
+  try {
+    const message = JSON.parse(frame);
+    return (
+      message?.method === "session/prompt" &&
+      message?.params?.prompt?.[0]?.text === DISCONNECT_PROMPT
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `--bridge-stdio <port>`: the WS shape the desktop bridge exposes, backed by a
+ * real `--stdio` child instead of an in-process fake. One child per connected
+ * client; a reconnect spawns a fresh one (the retry path), and a child exit
+ * closes the socket (the disconnect the UI has to surface).
+ */
+function startBridge(port) {
+  const log = (line) => process.stderr.write(`[bridge] ${line}\n`);
+  const bridgeServer = createServer(servePair);
+  const bridgeWss = new WebSocketServer({ server: bridgeServer, path: "/acp" });
+
+  bridgeWss.on("connection", (socket, request) => {
+    const url = new URL(request.url ?? "", `http://127.0.0.1:${port}`);
+    if (url.searchParams.get("token") !== "test-token") {
+      socket.close();
+      return;
+    }
+
+    const child = spawn(
+      process.execPath,
+      [fileURLToPath(import.meta.url), "--stdio"],
+      { stdio: ["pipe", "pipe", "inherit"] },
+    );
+    log(`child ${child.pid} attached`);
+
+    let buffered = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      buffered += chunk;
+      let newline = buffered.indexOf("\n");
+      while (newline >= 0) {
+        const line = buffered.slice(0, newline).trim();
+        buffered = buffered.slice(newline + 1);
+        newline = buffered.indexOf("\n");
+        if (line && socket.readyState === WebSocket.OPEN) socket.send(line);
+      }
+    });
+    // The child may be killed mid-frame; a failed write is not an error here.
+    child.stdin.on("error", () => {});
+    child.on("exit", (code, signal) => {
+      log(`child ${child.pid} exited (${code ?? signal})`);
+      socket.close();
+    });
+
+    socket.on("message", (raw) => {
+      const frame = raw.toString();
+      if (isDisconnectPrompt(frame)) {
+        log("disconnect prompt: killing the child");
+        child.kill();
+        return;
+      }
+      if (!child.stdin.destroyed) child.stdin.write(`${frame}\n`);
+    });
+    socket.on("close", () => {
+      if (child.exitCode === null && !child.killed) child.kill();
+    });
+  });
+
+  bridgeServer.listen(port);
+  log(`listening on ${port}`);
+}
+
+const [mode, ...modeArgs] = process.argv.slice(2);
+
+if (mode === "--stdio") {
+  runStdioAgent();
+} else if (mode === "--bridge-stdio") {
+  startBridge(Number(modeArgs[0] ?? BRIDGE_PORT));
+} else {
+  server.listen(PORT);
+}
