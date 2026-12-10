@@ -652,6 +652,9 @@ pub fn backend_env_present(profile_id: String, name: String) -> bool {
 #[tauri::command]
 pub fn backend_token_set(profile_id: String, token: String) -> Result<(), String> {
     check_credential_profile_id(&profile_id)?;
+    if token.is_empty() {
+        return Err("WebSocket token 不能为空".to_string());
+    }
     secrets::set_backend_token(&profile_id, &token)
 }
 
@@ -1676,6 +1679,20 @@ mod tests {
         assert!(backend_token_set(String::new(), "value".to_string()).is_err());
         assert!(backend_token_clear("Bad Id".to_string()).is_err());
         assert!(!backend_token_present(String::new()));
+    }
+
+    /// FR-011: an empty token is refused at the IPC boundary. The id is valid, so
+    /// only the emptiness check can reject it, and that check fires before any
+    /// vault call — otherwise the empty value would later read back as present
+    /// and the dial would go out without an `Authorization` header.
+    #[test]
+    fn credential_commands_refuse_an_empty_token() {
+        let id = format!("t019-empty-token-{}", std::process::id());
+
+        let error =
+            backend_token_set(id, String::new()).expect_err("an empty token must be refused");
+
+        assert_eq!(error, "WebSocket token 不能为空");
     }
 
     // ---- EB T007 fix round 1: the effective backend identity ----------------

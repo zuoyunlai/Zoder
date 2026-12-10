@@ -131,6 +131,9 @@ pub fn clear_backend_env(profile_id: &str, name: &str) -> Result<(), String> {
 }
 
 /// Presence only: the value never leaves this module for an IPC call.
+/// A vault read failure is reported as `false` too (`get_service_key` maps any
+/// non-`NoEntry` error to `None`), so `false` is not proof the vault is empty
+/// when the credential store is unavailable.
 pub fn has_backend_env(profile_id: &str, name: &str) -> bool {
     get_backend_env(profile_id, name).is_some()
 }
@@ -151,13 +154,16 @@ pub fn clear_backend_token(profile_id: &str) -> Result<(), String> {
 }
 
 /// Presence only: the token never leaves this module for an IPC call.
+/// A vault read failure is reported as `false` too (`get_service_key` maps any
+/// non-`NoEntry` error to `None`), so `false` is not proof the vault is empty
+/// when the credential store is unavailable.
 pub fn has_backend_token(profile_id: &str) -> bool {
     get_backend_token(profile_id).is_some()
 }
 
 /// Best-effort deletion of everything a removed profile could have stored: every
 /// declared environment value plus the WebSocket token. Every account is tried —
-/// one failure does not skip the rest — and the first failure is returned.
+/// one failure does not skip the rest — and the last failure is the one returned.
 pub fn clear_backend_credentials(profile_id: &str, env_names: &[String]) -> Result<(), String> {
     check_backend_id(profile_id)?;
     let mut failure = None;
