@@ -182,14 +182,15 @@ pub fn start_bundled_sidecar(state: &BackendState) -> Result<(), String> {
     Err(last_error)
 }
 
-/// Cold-starts the bundled backend, or switches back to it: the sidecar loop
-/// above plus a **new** bridge (the previous one pointed at another upstream),
-/// then `active = Bundled` and `status = Ready`.
+/// The bridge half of a bundled start: a **new** loopback bridge over the port
+/// the sidecar loop just discovered, then `active = Bundled` and `status = Ready`
+/// (or `error` when the listener cannot come up, leaving the sidecar running —
+/// FR-015 lets the user retry instead of the app degrading silently).
 ///
-/// A failed bridge leaves the sidecar running but reports `error`; the user
-/// retries (select or restart) instead of the app silently degrading (FR-015).
-pub fn start_bundled(state: &BackendState) -> Result<(), String> {
-    start_bundled_sidecar(state)?;
+/// Split from [`start_bundled`] so startup can report the two phases with the
+/// messages it always used: a spawn failure carries the log-file suffix, a bridge
+/// failure does not. The returned reason is already user-facing and prefixed.
+pub fn start_bundled_bridge(state: &BackendState) -> Result<(), String> {
     let bridge = match AcpBridge::start(std::sync::Arc::clone(&state.port), state.token.clone()) {
         Ok(bridge) => bridge,
         Err(error) => {
@@ -204,13 +205,36 @@ pub fn start_bundled(state: &BackendState) -> Result<(), String> {
     Ok(())
 }
 
+/// Cold-starts the bundled backend, or switches back to it: the sidecar loop
+/// above plus [`start_bundled_bridge`].
+///
+/// Every failure is recorded: a spawn failure sets `error` with the reason and
+/// logs it, because a switch to the built-in backend must never leave
+/// `status = Starting` behind with the explanation lost (FR-015, AC-014).
+pub fn start_bundled(state: &BackendState) -> Result<(), String> {
+    if let Err(error) = start_bundled_sidecar(state) {
+        state.set_status(BackendRunStatus::error(error.clone()));
+        crate::log_error!("backend", "{error}");
+        return Err(error);
+    }
+    start_bundled_bridge(state)
+}
+
 // Blocking process control runs on Tauri's blocking pool, not an async worker.
 //
 // Until EB T011 owns per-kind restart dispatch, this command only serves the
 // built-in backend: restarting an external backend through the bundled path
 // would spawn a sidecar behind it, which FR-015 forbids.
+//
+// A successful restart publishes `Ready` and emits `backend://changed`, so the
+// UI leaves the status the sidecar had before the restart. A failed restart
+// still returns the raw error and leaves the status alone; T011 owns the full
+// per-kind dispatch.
 #[tauri::command(async)]
-pub fn restart_backend(state: State<'_, BackendState>) -> Result<(), String> {
+pub fn restart_backend(
+    app: tauri::AppHandle,
+    state: State<'_, BackendState>,
+) -> Result<(), String> {
     if state.active_backend().is_external() {
         return Err("当前活动后端不是内置后端".to_string());
     }
@@ -236,6 +260,7 @@ pub fn restart_backend(state: State<'_, BackendState>) -> Result<(), String> {
 
     start_bundled_sidecar(&state)?;
     state.set_status(BackendRunStatus::Ready);
+    emit_backend_changed(&app, &state);
     Ok(())
 }
 
@@ -526,6 +551,47 @@ fn resolve_switch_target(file: &backend::BackendsFile, id: &str) -> Result<Switc
     Ok(SwitchTarget::External(Box::new(profile.clone())))
 }
 
+/// Returned when a start finished after the runtime it was meant for had already
+/// been replaced. The startup path treats it exactly like a cancel: silent, no
+/// event, no status write.
+pub const START_SUPERSEDED: &str = "backend start superseded";
+
+/// True when `error` reports a superseded start rather than a real failure, so a
+/// late startup apply stays silent instead of publishing a stale status.
+pub fn is_superseded(error: &str) -> bool {
+    error == START_SUPERSEDED
+}
+
+/// Serializes "start the runtime" against "switch the runtime": a switch holds it
+/// from `Starting` through the final status, and every startup store happens
+/// under it, so a multi-second external spawn cannot land between a switch's
+/// teardown and its start.
+static RUNTIME_APPLY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock_runtime() -> std::sync::MutexGuard<'static, ()> {
+    RUNTIME_APPLY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// True once the runtime no longer belongs to the start that captured
+/// `expected_generation`: something bumped the epoch, or the app is exiting.
+fn superseded(state: &BackendState, expected_generation: u64) -> bool {
+    state.backend_generation.load(Ordering::SeqCst) != expected_generation
+        || state.exiting.load(Ordering::SeqCst)
+}
+
+/// Records a failed start as `error` — unless the runtime was superseded
+/// meanwhile, in which case nothing is written: a stale start must not overwrite
+/// the status the newer owner already published.
+fn fail_start(state: &BackendState, expected_generation: u64, reason: String) -> String {
+    if superseded(state, expected_generation) {
+        return START_SUPERSEDED.to_string();
+    }
+    state.set_status(BackendRunStatus::error(reason.clone()));
+    reason
+}
+
 /// Stops whatever backend is running and leaves no child of Zoder's behind
 /// (NFR-002).
 ///
@@ -536,12 +602,14 @@ fn stop_running(state: &BackendState) {
     // upstream they pointed at.
     drop(state.take_proxy());
 
-    if let Some(mut supervisor) = state
+    // Take the supervisor out and release the `external` lock before the kill and
+    // wait: holding it would block the stdio death monitor for the whole teardown.
+    let taken = state
         .external
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .take()
-    {
+        .take();
+    if let Some(mut supervisor) = taken {
         supervisor.stop();
     }
 
@@ -579,57 +647,86 @@ fn stop_running(state: &BackendState) {
 /// Contract:
 /// - `Ok` — `proxy` and (for stdio) `external` hold the running backend,
 ///   `status = Ready`.
-/// - `Err(SPAWN_CANCELLED)` — the app is exiting; nothing was started and the
-///   status is left alone, so no error is reported for a cancel.
+/// - `Err([`backend::is_cancelled`])` — the app is exiting; nothing was started
+///   and the status is left alone, so no error is reported for a cancel.
+/// - `Err([`is_superseded`])` — a newer switch (or the exit path) took the
+///   runtime while this start was in flight: whatever it spawned is stopped,
+///   nothing is stored and no status is written.
 /// - `Err(reason)` — `status = Error(reason)` and no bridge is left behind.
+///
+/// Guard: the whole apply runs under [`RUNTIME_APPLY`] and every store also
+/// checks that `expected_generation` — captured by the caller before the work
+/// began — still describes the runtime. A late startup apply therefore can never
+/// replace a backend a select switched to (FR-015).
 ///
 /// Reasons stay user-facing and never carry a URL or a token: the URL policy
 /// messages from the bridge describe the rule, not the address.
 pub fn apply_external(
     state: &BackendState,
     profile: &backend::BackendProfile,
+    expected_generation: u64,
+) -> Result<(), String> {
+    let _guard = lock_runtime();
+    apply_external_locked(state, profile, expected_generation)
+}
+
+/// [`apply_external`] with [`RUNTIME_APPLY`] already held by the caller.
+fn apply_external_locked(
+    state: &BackendState,
+    profile: &backend::BackendProfile,
+    expected_generation: u64,
 ) -> Result<(), String> {
     match &profile.transport {
-        backend::BackendTransport::Stdio { .. } => apply_external_stdio(state, profile),
+        backend::BackendTransport::Stdio { .. } => {
+            apply_external_stdio(state, profile, expected_generation)
+        }
         backend::BackendTransport::WebSocket { url, token_ref } => {
             if token_ref.is_some() {
                 // The credential broker path arrives in EB T019; dialing without
                 // the token would only fail at the remote.
-                let reason = "WebSocket 后端凭据引用尚未接入（EB T019）".to_string();
-                state.set_status(BackendRunStatus::error(reason.clone()));
-                return Err(reason);
+                return Err(fail_start(
+                    state,
+                    expected_generation,
+                    "WebSocket 后端凭据引用尚未接入（EB T019）".to_string(),
+                ));
             }
             match AcpBridge::start_remote_ws(url, None) {
                 Ok(bridge) => {
+                    // A superseded start drops the bridge, which closes its
+                    // listener; nothing is stored and no status is written.
+                    if superseded(state, expected_generation) {
+                        return Err(START_SUPERSEDED.to_string());
+                    }
                     state.set_proxy(Some(bridge));
                     state.set_status(BackendRunStatus::Ready);
                     Ok(())
                 }
-                Err(error) => {
-                    let reason = format!("无法连接 WebSocket 后端：{error}");
-                    state.set_status(BackendRunStatus::error(reason.clone()));
-                    Err(reason)
-                }
+                Err(error) => Err(fail_start(
+                    state,
+                    expected_generation,
+                    format!("无法连接 WebSocket 后端：{error}"),
+                )),
             }
         }
-        backend::BackendTransport::Ssh { .. } => {
-            let reason = "SSH 后端将在 remote-workspace 规格中启用".to_string();
-            state.set_status(BackendRunStatus::error(reason.clone()));
-            Err(reason)
-        }
+        backend::BackendTransport::Ssh { .. } => Err(fail_start(
+            state,
+            expected_generation,
+            "SSH 后端将在 remote-workspace 规格中启用".to_string(),
+        )),
         // Startup and select both map a bundled transport to the bundled target,
         // so this arm is unreachable; refusing loudly beats a silent mismatch.
-        backend::BackendTransport::Bundled => {
-            let reason = "内置后端不经过外部启动路径".to_string();
-            state.set_status(BackendRunStatus::error(reason.clone()));
-            Err(reason)
-        }
+        backend::BackendTransport::Bundled => Err(fail_start(
+            state,
+            expected_generation,
+            "内置后端不经过外部启动路径".to_string(),
+        )),
     }
 }
 
 fn apply_external_stdio(
     state: &BackendState,
     profile: &backend::BackendProfile,
+    expected_generation: u64,
 ) -> Result<(), String> {
     // The T003 retry budget; the credential values arrive in EB T019, so the
     // child gets only the whitelisted environment for now.
@@ -646,17 +743,21 @@ fn apply_external_stdio(
         // A cancel is not a failure: say nothing, and leave the status alone.
         Err(error) if backend::is_cancelled(&error) => return Err(error),
         Err(error) => {
-            let reason = format!("外部后端启动失败：{error}");
-            state.set_status(BackendRunStatus::error(reason.clone()));
-            return Err(reason);
+            return Err(fail_start(
+                state,
+                expected_generation,
+                format!("外部后端启动失败：{error}"),
+            ))
         }
     };
 
     let (Some(stdin), Some(stdout)) = (supervisor.take_stdin(), supervisor.take_stdout()) else {
         supervisor.stop();
-        let reason = "外部后端未提供标准输入输出管道".to_string();
-        state.set_status(BackendRunStatus::error(reason.clone()));
-        return Err(reason);
+        return Err(fail_start(
+            state,
+            expected_generation,
+            "外部后端未提供标准输入输出管道".to_string(),
+        ));
     };
 
     let bridge = match AcpBridge::start_child_stdio(ChildStdioPipes {
@@ -666,12 +767,32 @@ fn apply_external_stdio(
         Ok(bridge) => bridge,
         Err(error) => {
             supervisor.stop();
-            let reason = format!("无法启动 ACP 票据代理：{error}");
-            state.set_status(BackendRunStatus::error(reason.clone()));
-            return Err(reason);
+            return Err(fail_start(
+                state,
+                expected_generation,
+                format!("无法启动 ACP 票据代理：{error}"),
+            ));
         }
     };
 
+    store_external_stdio(state, expected_generation, supervisor, bridge)
+}
+
+/// Records a fully started stdio backend as the live one — but only while the
+/// runtime still belongs to `expected_generation`. A switch that finished during
+/// the spawn owns the runtime now, so the new child is stopped and nothing is
+/// stored: keeping it would leave an external child behind a bundled bridge
+/// (FR-015). The caller holds [`RUNTIME_APPLY`].
+fn store_external_stdio(
+    state: &BackendState,
+    expected_generation: u64,
+    mut supervisor: backend::StdioSupervisor,
+    bridge: AcpBridge,
+) -> Result<(), String> {
+    if superseded(state, expected_generation) {
+        supervisor.stop();
+        return Err(START_SUPERSEDED.to_string());
+    }
     *state
         .external
         .lock()
@@ -684,21 +805,39 @@ fn apply_external_stdio(
 /// Stops the old upstream and starts `target` in the order FR-009 needs:
 /// `Starting` first (the death monitor gates on it, so the teardown can never be
 /// mistaken for a crash), then the stop, then the start. Pure of file IO and
-/// events: the command persists the selection, remembers the target's identity,
-/// bumps the generation and emits.
-fn switch_runtime(state: &BackendState, target: &SwitchTarget) -> Result<(), String> {
+/// events: the command persists the selection and emits.
+///
+/// The whole switch runs under [`RUNTIME_APPLY`], and this is the only place that
+/// bumps `backend_generation`: the new epoch starts once the final status is
+/// recorded, so a select bumps exactly once and a startup apply that captured an
+/// older epoch is refused instead of clobbering the switch.
+fn switch_runtime(
+    state: &BackendState,
+    target: &SwitchTarget,
+    expected_generation: u64,
+) -> Result<(), String> {
+    let _guard = lock_runtime();
+
     state.set_status(BackendRunStatus::Starting);
     stop_running(state);
-    match target {
-        SwitchTarget::Bundled => start_bundled(state),
+    let outcome = match target {
+        SwitchTarget::Bundled => {
+            // Record the intent before starting, exactly like the external arm: a
+            // failed switch must still leave `active` naming what the user chose.
+            // `start_bundled` records the outcome (`error` plus the reason).
+            state.set_active(ActiveBackend::Bundled);
+            start_bundled(state)
+        }
         SwitchTarget::External(profile) => {
             state.set_active(ActiveBackend::External {
                 id: profile.id.clone(),
                 kind: backend::transport_kind(&profile.transport),
             });
-            apply_external(state, profile)
+            apply_external_locked(state, profile, expected_generation)
         }
-    }
+    };
+    state.backend_generation.fetch_add(1, Ordering::SeqCst);
+    outcome
 }
 
 /// Selects `id` and switches the runtime to it.
@@ -712,8 +851,9 @@ fn switch_runtime(state: &BackendState, target: &SwitchTarget) -> Result<(), Str
 /// is restarting, an unknown id, or a profile that fails validation (in which
 /// case nothing is persisted and nothing is stopped).
 ///
-/// The generation bump invalidates reconnects and cached UI state that belong to
-/// the previous backend (the UI side lands in EB T010/T022).
+/// The generation bump (inside [`switch_runtime`], after the final status)
+/// invalidates reconnects and cached UI state that belong to the previous
+/// backend (the UI side lands in EB T010/T022).
 #[tauri::command(async)]
 pub fn backend_select(
     id: String,
@@ -734,6 +874,10 @@ pub fn backend_select(
         return Err("后端正在重启，请稍候".to_string());
     }
 
+    // The epoch this switch starts from, captured before any work: a start that
+    // still carries it after a newer switch is refused as superseded.
+    let expected_generation = state.backend_generation.load(Ordering::SeqCst);
+
     // Validate against a fresh read before anything is written or stopped.
     let target = resolve_switch_target(&load_backends()?, &id)?;
 
@@ -741,11 +885,9 @@ pub fn backend_select(
     let (file, _) = mutate_backends(|file| backend::select_profile(file, &id))?;
 
     // Ruling: the outcome is conveyed by the status/event, not by the result.
-    let _ = switch_runtime(&state, &target);
+    // The one bump per select happens at the end of `switch_runtime`.
+    let _ = switch_runtime(&state, &target, expected_generation);
 
-    // Exactly one bump per select, after the switch so the event describes the
-    // new epoch.
-    state.backend_generation.fetch_add(1, Ordering::SeqCst);
     emit_backend_changed(&app, &state);
     Ok(list_view(file))
 }
@@ -1214,7 +1356,15 @@ mod tests {
         let state = test_state(&root);
         let target = SwitchTarget::External(Box::new(long_lived_profile("long-lived", &root)));
 
-        switch_runtime(&state, &target).expect("the dummy backend must start");
+        let generation = state.backend_generation.load(Ordering::SeqCst);
+        switch_runtime(&state, &target, generation).expect("the dummy backend must start");
+        // Exactly one bump per switch, and it happens inside `switch_runtime`
+        // (the command no longer adds a second one).
+        assert_eq!(
+            state.backend_generation.load(Ordering::SeqCst),
+            generation + 1,
+            "one switch must bump the epoch exactly once"
+        );
         assert_eq!(state.run_status(), BackendRunStatus::Ready);
         assert_eq!(
             state.active_backend(),
@@ -1240,6 +1390,7 @@ mod tests {
         assert!(accepted.starts_with("HTTP/1.1 101"), "{accepted}");
 
         // Switching to the SSH placeholder tears the runtime down.
+        let generation = state.backend_generation.load(Ordering::SeqCst);
         let outcome = switch_runtime(
             &state,
             &SwitchTarget::External(Box::new(profile(
@@ -1254,8 +1405,14 @@ mod tests {
                     connect_timeout_ms: 10_000,
                 },
             ))),
+            generation,
         );
         assert!(outcome.is_err(), "SSH is not available yet");
+        // A failed switch still bumps: it replaced the runtime all the same.
+        assert_eq!(
+            state.backend_generation.load(Ordering::SeqCst),
+            generation + 1
+        );
         assert!(state.external.lock().unwrap().is_none());
         assert_eq!(state.proxy_port(), None);
         assert_eq!(
@@ -1271,6 +1428,53 @@ mod tests {
         assert!(
             wait_until(|| !process_alive(pid)),
             "the stdio child {pid} outlived the switch"
+        );
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// A start whose runtime was replaced while it was spawning must leave
+    /// nothing behind: no supervisor, no bridge, and the status the winning
+    /// switch published (FR-015).
+    #[cfg(windows)]
+    #[test]
+    fn a_superseded_start_stores_nothing_and_kills_the_child() {
+        let root = temp_root("superseded");
+        let state = test_state(&root);
+        let profile = long_lived_profile("late", &root);
+
+        let mut supervisor = backend::StdioSupervisor::new();
+        supervisor.start(&profile, &[]).expect("the dummy child");
+        let pid = supervisor.pid().expect("pid");
+        let (Some(stdin), Some(stdout)) = (supervisor.take_stdin(), supervisor.take_stdout())
+        else {
+            panic!("the dummy child must expose both pipes");
+        };
+        let bridge = AcpBridge::start_child_stdio(ChildStdioPipes {
+            stdin,
+            stdout: std::io::BufReader::new(stdout),
+        })
+        .expect("a bridge over the dummy child");
+
+        // A select finished while this start was spawning: the epoch it captured
+        // is stale, and `Ready` is the status that select published.
+        let stale_generation = state.backend_generation.load(Ordering::SeqCst);
+        state.backend_generation.fetch_add(1, Ordering::SeqCst);
+        state.set_status(BackendRunStatus::Ready);
+
+        let error = store_external_stdio(&state, stale_generation, supervisor, bridge)
+            .expect_err("a superseded store must be refused");
+
+        assert!(is_superseded(&error), "{error}");
+        assert!(
+            state.external.lock().unwrap().is_none(),
+            "a supervisor leaked"
+        );
+        assert_eq!(state.proxy_port(), None, "a bridge leaked");
+        assert_eq!(state.run_status(), BackendRunStatus::Ready);
+        assert!(
+            wait_until(|| !process_alive(pid)),
+            "the superseded child {pid} outlived the refused store"
         );
 
         std::fs::remove_dir_all(root).ok();

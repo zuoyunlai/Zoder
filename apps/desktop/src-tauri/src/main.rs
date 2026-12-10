@@ -174,34 +174,22 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
 
     match &plan {
         // FR-002: the built-in path keeps its spawn loop, its fail-fast exit and
-        // its sidecar-only event plumbing.
+        // its sidecar-only event plumbing. The two halves are called directly so
+        // each keeps the message it always reported: only the spawn loop carries
+        // the log-file suffix.
         crate::bootstrap::StartupPlan::Bundled => {
-            crate::bootstrap::start_bundled(&state).map_err(|error| {
+            crate::bootstrap::start_bundled_sidecar(&state).map_err(|error| {
                 format!(
                     "{error}。日志：{}",
                     goose::sidecar_log_path(&state.home).display()
                 )
             })?;
+            // The bridge helper already returns the user-facing reason prefixed
+            // with "无法启动 ACP 票据代理", so it is reported verbatim here: the
+            // pre-T008 bridge failure never carried the log suffix, and a second
+            // prefix would double it.
+            crate::bootstrap::start_bundled_bridge(&state)?;
             start_preview_proxy(app)?;
-
-            // If the sidecar dies on its own, stop advertising its port so the
-            // proxy never forwards the secret to a port that another process may
-            // reuse.
-            let monitor = app.handle().clone();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(std::time::Duration::from_secs(1));
-                let state = monitor.state::<BackendState>();
-                let mut guard = match state.child.lock() {
-                    Ok(guard) => guard,
-                    Err(_) => return,
-                };
-                if let Some(child) = guard.as_mut() {
-                    if child.try_wait().ok().flatten().is_some() {
-                        state.port.store(0, std::sync::atomic::Ordering::SeqCst);
-                        *guard = None;
-                    }
-                }
-            });
 
             crate::sidecar_events::watch_oauth(
                 app.handle().clone(),
@@ -214,11 +202,19 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
             start_preview_proxy(app)?;
             let handle = app.handle().clone();
             let profile = profile.clone();
+            // Captured before the thread does any work: a select that switches
+            // while this start is spawning supersedes it, and the late store is
+            // refused instead of clobbering the switched-to backend.
+            let expected_generation = state
+                .backend_generation
+                .load(std::sync::atomic::Ordering::SeqCst);
             std::thread::spawn(move || {
                 let state = handle.state::<BackendState>();
-                match crate::bootstrap::apply_external(&state, &profile) {
-                    // A cancel during exit is not a failure: stay silent.
+                match crate::bootstrap::apply_external(&state, &profile, expected_generation) {
+                    // A cancel during exit and a start that already lost the
+                    // runtime to a switch are not failures: stay silent.
                     Err(error) if crate::backend::is_cancelled(&error) => {}
+                    Err(error) if crate::bootstrap::is_superseded(&error) => {}
                     _ => crate::bootstrap::emit_backend_changed(&handle, &state),
                 }
             });
@@ -235,6 +231,10 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     }
 
     spawn_external_backend_monitor(app);
+    // Also for external plans: a switch back to the built-in backend (EB T009)
+    // can store the first sidecar long after startup, and that one needs the same
+    // death monitor as a bundled cold start.
+    spawn_sidecar_monitor(app);
 
     Ok(())
 }
@@ -251,8 +251,10 @@ fn start_preview_proxy(app: &tauri::App) -> Result<(), String> {
 /// dialing a dead bridge.
 ///
 /// The `Ready` gate keeps a switch from being mistaken for a crash — a switch
-/// sets `Starting` before it stops the old child. A WebSocket upstream's
-/// disconnect status stays with EB T011/T035.
+/// sets `Starting` before it stops the old child. The generation bump drops a
+/// reconnect that started against the backend that just died (TECH.md:107), so it
+/// cannot be applied to a dead upstream. A WebSocket upstream's disconnect status
+/// stays with EB T011/T035.
 fn spawn_external_backend_monitor(app: &tauri::App) {
     let handle = app.handle().clone();
     std::thread::spawn(move || loop {
@@ -277,7 +279,36 @@ fn spawn_external_backend_monitor(app: &tauri::App) {
         drop(guard);
         crate::log_error!("backend", "external backend exited on its own");
         state.set_status(BackendRunStatus::error("外部后端已退出"));
+        state
+            .backend_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         crate::bootstrap::emit_backend_changed(&handle, &state);
+    });
+}
+
+/// Stops advertising a bundled sidecar that died on its own: the port goes back
+/// to 0 so the ticket proxy never forwards the secret to a port that another
+/// process may reuse.
+///
+/// Created for every plan, not only the bundled one: an app that starts external
+/// and later switches to the built-in backend (EB T009) stores its first sidecar
+/// long after startup. For an external backend `child` stays empty, so the thread
+/// is a no-op until such a switch.
+fn spawn_sidecar_monitor(app: &tauri::App) {
+    let monitor = app.handle().clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let state = monitor.state::<BackendState>();
+        let mut guard = match state.child.lock() {
+            Ok(guard) => guard,
+            Err(_) => return,
+        };
+        if let Some(child) = guard.as_mut() {
+            if child.try_wait().ok().flatten().is_some() {
+                state.port.store(0, std::sync::atomic::Ordering::SeqCst);
+                *guard = None;
+            }
+        }
     });
 }
 
