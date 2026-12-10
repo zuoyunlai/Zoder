@@ -12,14 +12,17 @@
 //! preset is never a runtime profile.
 //!
 //! Everything below is public for EB T029 (dependency probing) and EB T031
-//! (the selector); no runtime code reads it yet.
-#![allow(dead_code)] // consumer is EB T029, added after this task
+//! (the selector); no runtime code reads the preset table yet. T029 reads
+//! `Dependency::ALL`, `token()` and `where_name()`, so each item that still has
+//! no non-test caller carries its own allow rather than the whole file, and
+//! those allows go away when T031 reads the table.
 
 /// Sentinel: this preset runs whatever version the user installed.
+#[allow(dead_code)] // read by the preset table, which EB T031 consumes
 pub const USER_INSTALLED_VERSION: &str = "user-installed";
 
 /// The dependencies a preset may name and `where.exe` is asked about on
-/// Windows (TECH.md §1.1).
+/// Windows (TECH.md §1.1). EB T029 probes `ALL` in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Dependency {
     Goose,
@@ -56,6 +59,7 @@ impl Dependency {
         self.token()
     }
 
+    #[allow(dead_code)] // the selector (EB T031) is the first non-test caller
     pub fn from_token(token: &str) -> Option<Dependency> {
         Dependency::ALL
             .into_iter()
@@ -65,6 +69,7 @@ impl Dependency {
 
 /// Stable id for the authentication hint. The sentence itself belongs to the
 /// selector (EB T031), so the preset carries the key and the UI carries copy.
+#[allow(dead_code)] // the selector (EB T031) is the first non-test caller
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum AuthHint {
     GooseProviderConfig,
@@ -74,6 +79,7 @@ pub enum AuthHint {
 }
 
 impl AuthHint {
+    #[allow(dead_code)] // the selector (EB T031) is the first non-test caller
     pub fn id(self) -> &'static str {
         match self {
             AuthHint::GooseProviderConfig => "goose-provider-config",
@@ -86,6 +92,7 @@ impl AuthHint {
 
 /// One read-only preset row. Field order matches the TS type. `Serialize` so
 /// the secret sweep can scan every field, including any added later.
+#[allow(dead_code)] // the selector (EB T031) is the first non-test caller
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct BackendPreset {
     pub id: &'static str,
@@ -99,6 +106,7 @@ pub struct BackendPreset {
     pub auth_hint: AuthHint,
 }
 
+#[allow(dead_code)] // the selector (EB T031) is the first non-test caller
 pub const BACKEND_PRESETS: [BackendPreset; 4] = [
     BackendPreset {
         id: "goose",
@@ -145,6 +153,7 @@ pub const BACKEND_PRESETS: [BackendPreset; 4] = [
 ];
 
 /// The preset with this id, or `None` for anything that is not built in.
+#[allow(dead_code)] // the selector (EB T031) is the first non-test caller
 pub fn preset(id: &str) -> Option<&'static BackendPreset> {
     BACKEND_PRESETS.iter().find(|preset| preset.id == id)
 }

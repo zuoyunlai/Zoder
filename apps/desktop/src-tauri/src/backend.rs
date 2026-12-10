@@ -1378,6 +1378,162 @@ pub fn probe_stdio(
     outcome
 }
 
+/// What `where.exe` reported for one preset dependency (FR-016, AC-017) — EB
+/// T029.
+///
+/// The answer is advisory: `resolved` lists the paths `where.exe` printed, not a
+/// command anything may spawn. Turning the `npx` shim into the `npx.cmd`
+/// wrapper is EB T030, so nothing here is handed to a `Command`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DependencyProbe {
+    /// One of `backend_presets::Dependency::token()`.
+    pub token: String,
+    pub available: bool,
+    /// Absolute paths in the order `where.exe` printed them, at most
+    /// [`WHERE_MAX_ENTRIES`] of them.
+    pub resolved: Vec<String>,
+}
+
+/// How long one lookup may take before the child is killed.
+const WHERE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How often the bounded wait polls the child.
+const WHERE_POLL: Duration = Duration::from_millis(10);
+/// A hit is a short path line; anything past this is a runaway answer and is
+/// dropped before splitting.
+const WHERE_MAX_BYTES: usize = 64 * 1024;
+/// How many resolved paths one probe keeps.
+const WHERE_MAX_ENTRIES: usize = 8;
+
+/// Probes every dependency the preset table names, in table order.
+///
+/// The Tauri command takes no parameters, so the tokens come from
+/// `backend_presets::Dependency::ALL` alone: no IPC caller can choose what is
+/// looked up. This is the one place the module starts a process without a
+/// profile — the fixed System32 `where.exe`, once per entry, and nothing else.
+pub fn probe_preset_dependencies() -> Vec<DependencyProbe> {
+    crate::backend_presets::Dependency::ALL
+        .into_iter()
+        .map(|dependency| probe_dependency(dependency.where_name()))
+        .collect()
+}
+
+/// One `where.exe` lookup for `token`.
+///
+/// Every failure — a spawn error, a timeout, a non-zero exit and an empty
+/// answer — collapses to "not available" with no paths. There is deliberately no
+/// error string field: the only judge a caller needs is the boolean, and an
+/// answer without free text cannot carry anything else.
+fn probe_dependency(token: &str) -> DependencyProbe {
+    let unavailable = || DependencyProbe {
+        token: token.to_string(),
+        available: false,
+        resolved: Vec::new(),
+    };
+    let Some(mut child) = spawn_where(token) else {
+        return unavailable();
+    };
+    // Read on a helper thread: the wait below must not stall on a child that
+    // fills the stdout pipe, and the read is capped so it cannot grow unbounded.
+    let reader = child.stdout.take().map(|mut stdout| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = (&mut stdout)
+                .take(WHERE_MAX_BYTES as u64)
+                .read_to_end(&mut bytes);
+            bytes
+        })
+    });
+
+    let succeeded = wait_bounded(&mut child, Instant::now() + WHERE_TIMEOUT);
+    let bytes = reader
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+    if !succeeded {
+        return unavailable();
+    }
+    let resolved = parse_where_output(&bytes);
+    DependencyProbe {
+        token: token.to_string(),
+        available: !resolved.is_empty(),
+        resolved,
+    }
+}
+
+/// Starts `%SystemRoot%\System32\where.exe` for one token.
+///
+/// The program is that fixed path, never the name `where.exe` handed to a PATH
+/// search: probing must not become "run whatever `where` resolves to". The child
+/// gets the same [`ENV_ALLOWLIST`] `build_stdio_command` grants, because
+/// `where.exe` searches the *child's* PATH and PATHEXT; everything else from
+/// Zoder's environment stays out. Stderr is discarded rather than kept — its
+/// text is `where.exe`'s and is never surfaced.
+fn spawn_where(token: &str) -> Option<Child> {
+    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    let program = Path::new(&system_root).join("System32").join("where.exe");
+    let mut command = crate::platform::quiet_command(&program);
+    command
+        .arg(token)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    command.env_clear();
+    for name in ENV_ALLOWLIST {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command.spawn().ok()
+}
+
+/// Waits for `child` until `deadline`, true only when it exited in time and
+/// reported success.
+///
+/// A timeout and a wait error both kill the child and then reap it, so no
+/// `where.exe` outlives the probe and no handle is left open.
+fn wait_bounded(child: &mut Child, deadline: Instant) -> bool {
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(WHERE_POLL),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
+/// Turns `where.exe`'s stdout into at most [`WHERE_MAX_ENTRIES`] path lines.
+///
+/// Pure, so the CRLF, blank-line and non-UTF8 cases are testable without a
+/// process. Decoding is lossy and the text is cut at [`WHERE_MAX_BYTES`] before
+/// splitting: a hit is a short absolute path, so a longer answer is a runaway
+/// worth ignoring rather than parsing. Empty lines (including the trailing one)
+/// are dropped; the order `where.exe` printed stays the order reported.
+fn parse_where_output(stdout: &[u8]) -> Vec<String> {
+    let decoded = String::from_utf8_lossy(stdout);
+    // `lines` handles both LF and CRLF; the trim below covers stray padding.
+    let text = if decoded.len() <= WHERE_MAX_BYTES {
+        decoded.as_ref()
+    } else {
+        // Cut on a character boundary, or the slice would panic.
+        let cut = decoded
+            .char_indices()
+            .map(|(index, _)| index)
+            .take_while(|index| *index <= WHERE_MAX_BYTES)
+            .last()
+            .unwrap_or(0);
+        &decoded[..cut]
+    };
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(WHERE_MAX_ENTRIES)
+        .map(str::to_string)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3330,6 +3486,114 @@ mod tests {
 
             assert_eq!(outcome, ProbeOutcome::Failed(PROBE_CLOSED.to_string()));
             fs::remove_dir_all(root).ok();
+        }
+    }
+
+    /// `where.exe` writes CRLF on Windows; the parser has to cope with both line
+    /// endings, padding, blank lines and the trailing newline.
+    #[test]
+    fn parses_where_output_into_trimmed_paths_in_order() {
+        assert_eq!(
+            parse_where_output(b"C:\\a\\goose.exe\r\nC:\\b\\goose.exe\r\n"),
+            ["C:\\a\\goose.exe", "C:\\b\\goose.exe"]
+        );
+        assert_eq!(
+            parse_where_output(b"  C:\\a\\node.exe  \n\tC:\\b\\node.exe\t\n\n   \n"),
+            ["C:\\a\\node.exe", "C:\\b\\node.exe"]
+        );
+        assert_eq!(parse_where_output(b""), Vec::<String>::new());
+        assert_eq!(parse_where_output(b"\r\n\r\n \r\n"), Vec::<String>::new());
+    }
+
+    /// A path can carry bytes that are not valid UTF-8: the decode is lossy, so
+    /// one bad byte costs one replacement character instead of the whole answer.
+    #[test]
+    fn parses_lossy_bytes_without_panicking() {
+        let mut output = b"C:\\tools\\".to_vec();
+        output.extend_from_slice(&[0xff, 0xfe, 0x80]);
+        output.extend_from_slice(b"\\goose.exe\r\n");
+
+        let resolved = parse_where_output(&output);
+
+        assert_eq!(resolved.len(), 1);
+        assert!(resolved[0].starts_with("C:\\tools\\"), "{}", resolved[0]);
+        assert!(resolved[0].ends_with("\\goose.exe"), "{}", resolved[0]);
+    }
+
+    #[test]
+    fn keeps_at_most_eight_hits_in_order() {
+        let output: String = (0..12)
+            .map(|index| format!("C:\\tools\\{index}\\node.exe\r\n"))
+            .collect();
+
+        let resolved = parse_where_output(output.as_bytes());
+
+        assert_eq!(resolved.len(), WHERE_MAX_ENTRIES);
+        assert_eq!(resolved[0], "C:\\tools\\0\\node.exe");
+        assert_eq!(resolved[7], "C:\\tools\\7\\node.exe");
+    }
+
+    /// A runaway answer is cut before splitting, so a hit printed past the cap is
+    /// never reported as if it had been.
+    #[test]
+    fn ignores_output_past_the_cap() {
+        let long = "x".repeat(WHERE_MAX_BYTES + 1);
+        let output = format!("{long}\r\nC:\\late\\node.exe\r\n");
+
+        let resolved = parse_where_output(output.as_bytes());
+
+        assert_eq!(resolved.len(), 1, "{resolved:?}");
+        assert!(resolved[0].len() <= WHERE_MAX_BYTES);
+    }
+
+    /// Availability is host-dependent, so only the shape is asserted here: one
+    /// probe per table entry, in table order, asking each entry's `where_name()`.
+    #[test]
+    fn probes_every_dependency_in_table_order() {
+        let probes = probe_preset_dependencies();
+
+        assert_eq!(probes.len(), 4);
+        assert_eq!(probes.len(), crate::backend_presets::Dependency::ALL.len());
+        for (probe, dependency) in probes.iter().zip(crate::backend_presets::Dependency::ALL) {
+            assert_eq!(probe.token, dependency.token());
+            assert_eq!(probe.token, dependency.where_name());
+        }
+    }
+
+    /// Only Windows has `where.exe`, so the tests that genuinely spawn it stay
+    /// here.
+    #[cfg(windows)]
+    mod where_probe {
+        use super::*;
+
+        /// A name no PATH should hold: the probe has to come back empty rather
+        /// than invent an answer, and it has to do so through a real spawn.
+        #[test]
+        fn probe_reports_an_absent_token_as_unavailable() {
+            let token = format!("zoder-probe-nonexistent-{:08x}", std::process::id());
+
+            let probe = probe_dependency(&token);
+
+            assert_eq!(probe.token, token);
+            assert!(!probe.available, "{:?}", probe.resolved);
+            assert!(probe.resolved.is_empty());
+        }
+
+        /// `cmd.exe` sits in System32, which is always on PATH: a hit has to be
+        /// reported as such, and every hit has to be an absolute path.
+        #[test]
+        fn probe_finds_the_command_interpreter() {
+            let probe = probe_dependency("cmd");
+
+            assert!(probe.available, "where.exe found no cmd.exe");
+            assert!(!probe.resolved.is_empty());
+            for path in &probe.resolved {
+                assert!(
+                    path.to_ascii_lowercase().ends_with("cmd.exe"),
+                    "{path} is not cmd.exe"
+                );
+                assert!(Path::new(path).is_absolute(), "{path} is not absolute");
+            }
         }
     }
 }

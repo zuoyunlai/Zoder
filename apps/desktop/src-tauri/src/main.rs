@@ -356,6 +356,7 @@ fn main() {
             bootstrap::backend_status,
             bootstrap::backend_test,
             bootstrap::backend_test_cancel,
+            bootstrap::backend_probe_presets,
             bootstrap::backend_env_set,
             bootstrap::backend_env_clear,
             bootstrap::backend_env_present,

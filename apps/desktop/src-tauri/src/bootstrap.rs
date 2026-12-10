@@ -1269,6 +1269,18 @@ pub fn backend_test(profile: backend::BackendProfile) -> BackendTestView {
     }
 }
 
+/// Which built-in adapter dependencies are installed (FR-016, AC-017) — EB T029.
+///
+/// Takes no parameters on purpose: the tokens live only in the Rust preset table,
+/// so an IPC caller cannot ask the app to look up a program of its choosing.
+/// `async` because each lookup may wait up to five seconds on `where.exe`; a
+/// blocking command would freeze the window. The answer is advisory — it never
+/// becomes a spawnable command (the `npx.cmd` wrapper is EB T030).
+#[tauri::command(async)]
+pub fn backend_probe_presets() -> Vec<backend::DependencyProbe> {
+    backend::probe_preset_dependencies()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
