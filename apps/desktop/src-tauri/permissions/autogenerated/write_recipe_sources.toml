@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-write-recipe-sources"
+description = "Enables the write_recipe_sources command without any pre-configured scope."
+commands.allow = ["write_recipe_sources"]
+
+[[permission]]
+identifier = "deny-write-recipe-sources"
+description = "Denies the write_recipe_sources command without any pre-configured scope."
+commands.deny = ["write_recipe_sources"]

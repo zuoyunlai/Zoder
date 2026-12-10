@@ -1,6 +1,6 @@
 # 高风险命令门控清单
 
-本文件是 Track B（高风险命令 capability 分组）的输入：只列需要显式授权的 28 条命令，其余约 90 条命令不在门控范围内。
+本文件是 Track B（高风险命令 capability 分组）的输入：先列需要显式授权的 28 条高风险命令（写盘 / 起进程 / 暴露网络 / 秘密 / 改仓库状态）。注册表里其余 96 条命令同样要显式授权，原因见文末「app ACL 是全有或全无」。
 
 ## 依据（已逐条核对）
 
@@ -20,37 +20,47 @@
 
 | 命令 | 风险类别（为什么危险） | 调用方（文件:行） | 是否门控 |
 | --- | --- | --- | --- |
-| `write_workspace_file` | 写盘：用前端给定的内容覆盖工作区内任意文件 | `ui/src/App.tsx:1419,1505,1557,1892`<br>`ui/src/components/CompanionPanel.tsx:36`<br>`ui/src/components/settings/AppSettings.tsx:107`<br>`ui/src/components/settings/RecipeSettings.tsx:551`<br>`ui/src/skillsLock.ts:280` | 否 |
-| `create_workspace_entry` | 写盘：在工作区内新建文件或目录 | `ui/src/components/WorkspaceTree.tsx:310` | 否 |
-| `rename_workspace_entry` | 写盘：重命名/移动条目，可覆盖既有路径 | `ui/src/components/WorkspaceTree.tsx:296` | 否 |
-| `delete_workspace_entry` | 写盘：删除工作区文件，无回收站 | `ui/src/components/WorkspaceTree.tsx:380` | 否 |
-| `open_path` | 起进程：以 `explorer` 拉起任意本地绝对路径（只挡 UNC，不限工作区） | `ui/src/components/FilePreview.tsx:358`<br>`ui/src/components/RightPanel.tsx:507`<br>`ui/src/components/WorkspaceTree.tsx:691` | 否 |
-| `reveal_path` | 起进程：以 `explorer /select` 定位任意本地路径 | `ui/src/App.tsx:1645`<br>`ui/src/components/FilePreview.tsx:368`<br>`ui/src/components/RightPanel.tsx:635,693`<br>`ui/src/components/SettingsDialog.tsx:431`<br>`ui/src/components/WorkspaceChip.tsx:138`<br>`ui/src/components/WorkspaceTree.tsx:356`<br>`ui/src/components/settings/SnapshotSettings.tsx:53` | 否 |
-| `terminal_start` | 起进程：在工作区根目录拉起 PowerShell | `ui/src/components/TerminalPanel.tsx:69` | 否 |
-| `terminal_input` | 起进程：向 PTY 写入任意命令（等价于远程执行） | `ui/src/components/TerminalPanel.tsx:138` | 否 |
-| `terminal_resize` | 起进程：改变 PTY 尺寸，属于同一条会话通道 | `ui/src/components/TerminalPanel.tsx:176,296` | 否 |
-| `terminal_restart` | 起进程：重开 shell 会话，保留原工作区 | `ui/src/components/TerminalPanel.tsx:325` | 否 |
-| `terminal_stop` | 起进程：终止指定终端进程树 | `ui/src/components/TerminalPanel.tsx:351,366` | 否 |
-| `terminal_stop_all` | 起进程：终止全部终端进程 | `ui/src/App.tsx:1317` | 否 |
-| `save_engine_setting` | 写盘：改写引擎配置（模型、运行参数），影响后续所有会话 | `ui/src/components/settings/AgentSettings.tsx:158,193` | 否 |
-| `save_prompt` | 写盘：改写 goose 提示词文件 | `ui/src/components/settings/PromptSettings.tsx:66` | 否 |
-| `reset_prompt` | 写盘：用内置模板覆盖用户提示词 | `ui/src/components/settings/PromptSettings.tsx:87,109` | 否 |
-| `set_typesafe_key` | 秘密：写入/清除凭据库中的 typesafe key | `ui/src/components/settings/AgentSettings.tsx:127,142` | 否 |
-| `has_typesafe_key` | 秘密：探测凭据库是否已存 key（只读） | `ui/src/components/settings/AgentSettings.tsx:62` | 否 |
-| `set_provider_key` | 秘密：写入 provider key | 无（`ui/src` 无 `invoke` 调用点；现有界面走 `provider_models::set_model_provider_key`） | 否 |
-| `clear_provider_key` | 秘密：删除 provider key | 无（同上，界面走 `clear_model_provider_key`） | 否 |
-| `start_local_control` | 暴露网络：在 127.0.0.1 起本地控制 HTTP 端点并写发现文件 | `ui/src/components/settings/PairingSettings.tsx:155`（与 `stop_local_control` 按运行态二选一） | 否 |
-| `stop_local_control` | 暴露网络：关闭本地控制端点 | `ui/src/components/settings/PairingSettings.tsx:155` | 否 |
-| `start_pairing` | 暴露网络：在 LAN IP 上监听配对端口并签发令牌 | `ui/src/components/settings/PairingSettings.tsx:211,228` | 否 |
-| `stop_pairing` | 暴露网络：关闭配对监听 | `ui/src/components/settings/PairingSettings.tsx:247` | 否 |
-| `revoke_pairing_client` | 暴露网络：撤销已配对客户端的访问权 | `ui/src/components/settings/PairingSettings.tsx:175` | 否 |
-| `preview_open` | 暴露网络：起本地预览代理端口并转发到任意本机端口 | `ui/src/preview.ts:24`（`ui/src/App.tsx:1800` 调用） | 否 |
-| `snapshot_undo` | 写盘：把工作区文件回滚到检查点 | `ui/src/snapshots.ts:91`（`ui/src/App.tsx:912` 调用） | 否 |
-| `snapshot_restore_overwritten` | 写盘：用快照内容覆盖被改写的文件 | `ui/src/snapshots.ts:103`（`ui/src/App.tsx:925` 调用） | 否 |
-| `workspace_git_checkout` | 改仓库状态：切换工作区仓库分支 | `ui/src/components/BranchChip.tsx:77` | 否 |
+| `write_workspace_file` | 写盘：用前端给定的内容覆盖工作区内任意文件 | `ui/src/App.tsx:1419,1505,1557,1892`<br>`ui/src/components/CompanionPanel.tsx:36`<br>`ui/src/components/settings/AppSettings.tsx:107`<br>`ui/src/components/settings/RecipeSettings.tsx:551`<br>`ui/src/skillsLock.ts:280` | 是 |
+| `create_workspace_entry` | 写盘：在工作区内新建文件或目录 | `ui/src/components/WorkspaceTree.tsx:310` | 是 |
+| `rename_workspace_entry` | 写盘：重命名/移动条目，可覆盖既有路径 | `ui/src/components/WorkspaceTree.tsx:296` | 是 |
+| `delete_workspace_entry` | 写盘：删除工作区文件，无回收站 | `ui/src/components/WorkspaceTree.tsx:380` | 是 |
+| `open_path` | 起进程：以 `explorer` 拉起任意本地绝对路径（只挡 UNC，不限工作区） | `ui/src/components/FilePreview.tsx:358`<br>`ui/src/components/RightPanel.tsx:507`<br>`ui/src/components/WorkspaceTree.tsx:691` | 是 |
+| `reveal_path` | 起进程：以 `explorer /select` 定位任意本地路径 | `ui/src/App.tsx:1645`<br>`ui/src/components/FilePreview.tsx:368`<br>`ui/src/components/RightPanel.tsx:635,693`<br>`ui/src/components/SettingsDialog.tsx:431`<br>`ui/src/components/WorkspaceChip.tsx:138`<br>`ui/src/components/WorkspaceTree.tsx:356`<br>`ui/src/components/settings/SnapshotSettings.tsx:53` | 是 |
+| `terminal_start` | 起进程：在工作区根目录拉起 PowerShell | `ui/src/components/TerminalPanel.tsx:69` | 是 |
+| `terminal_input` | 起进程：向 PTY 写入任意命令（等价于远程执行） | `ui/src/components/TerminalPanel.tsx:138` | 是 |
+| `terminal_resize` | 起进程：改变 PTY 尺寸，属于同一条会话通道 | `ui/src/components/TerminalPanel.tsx:176,296` | 是 |
+| `terminal_restart` | 起进程：重开 shell 会话，保留原工作区 | `ui/src/components/TerminalPanel.tsx:325` | 是 |
+| `terminal_stop` | 起进程：终止指定终端进程树 | `ui/src/components/TerminalPanel.tsx:351,366` | 是 |
+| `terminal_stop_all` | 起进程：终止全部终端进程 | `ui/src/App.tsx:1317` | 是 |
+| `save_engine_setting` | 写盘：改写引擎配置（模型、运行参数），影响后续所有会话 | `ui/src/components/settings/AgentSettings.tsx:158,193` | 是 |
+| `save_prompt` | 写盘：改写 goose 提示词文件 | `ui/src/components/settings/PromptSettings.tsx:66` | 是 |
+| `reset_prompt` | 写盘：用内置模板覆盖用户提示词 | `ui/src/components/settings/PromptSettings.tsx:87,109` | 是 |
+| `set_typesafe_key` | 秘密：写入/清除凭据库中的 typesafe key | `ui/src/components/settings/AgentSettings.tsx:127,142` | 是 |
+| `has_typesafe_key` | 秘密：探测凭据库是否已存 key（只读） | `ui/src/components/settings/AgentSettings.tsx:62` | 是 |
+| `set_provider_key` | 秘密：写入 provider key | 无（`ui/src` 无 `invoke` 调用点；现有界面走 `provider_models::set_model_provider_key`） | 是 |
+| `clear_provider_key` | 秘密：删除 provider key | 无（同上，界面走 `clear_model_provider_key`） | 是 |
+| `start_local_control` | 暴露网络：在 127.0.0.1 起本地控制 HTTP 端点并写发现文件 | `ui/src/components/settings/PairingSettings.tsx:155`（与 `stop_local_control` 按运行态二选一） | 是 |
+| `stop_local_control` | 暴露网络：关闭本地控制端点 | `ui/src/components/settings/PairingSettings.tsx:155` | 是 |
+| `start_pairing` | 暴露网络：在 LAN IP 上监听配对端口并签发令牌 | `ui/src/components/settings/PairingSettings.tsx:211,228` | 是 |
+| `stop_pairing` | 暴露网络：关闭配对监听 | `ui/src/components/settings/PairingSettings.tsx:247` | 是 |
+| `revoke_pairing_client` | 暴露网络：撤销已配对客户端的访问权 | `ui/src/components/settings/PairingSettings.tsx:175` | 是 |
+| `preview_open` | 暴露网络：起本地预览代理端口并转发到任意本机端口 | `ui/src/preview.ts:24`（`ui/src/App.tsx:1800` 调用） | 是 |
+| `snapshot_undo` | 写盘：把工作区文件回滚到检查点 | `ui/src/snapshots.ts:91`（`ui/src/App.tsx:912` 调用） | 是 |
+| `snapshot_restore_overwritten` | 写盘：用快照内容覆盖被改写的文件 | `ui/src/snapshots.ts:103`（`ui/src/App.tsx:925` 调用） | 是 |
+| `workspace_git_checkout` | 改仓库状态：切换工作区仓库分支 | `ui/src/components/BranchChip.tsx:77` | 是 |
 
-## 现状与后续
+## 现状
 
-- `apps/desktop/src-tauri/capabilities/default.json` 目前只声明插件权限（`core:default`、`window-state:default`、`notification:default`、`updater:default`），没有任何应用命令条目，所以上表 28 条的“是否门控”全部为“否”。
-- 后续任务在 `build.rs` 用 `AppManifest::new().commands(&[...])` 声明命令，让构建生成 `allow-*` 权限，再在 `capabilities/default.json` 引用；接入后本表该列改为“是”。首个门控子集只挑 `open_path`，验证构建产物里 `gen/schemas/desktop-schema.json` 的真实权限名，不猜命名规则。
+- 上表 28 条已在 `apps/desktop/src-tauri/build.rs` 的 `GATED_COMMANDS` 中声明，构建生成 `permissions/autogenerated/<command>.toml`，并在 `capabilities/default.json` 以 `allow-<kebab>` 显式授权（例如 `open_path` → `allow-open-path`）。标识符取自构建产物 `gen/schemas/desktop-schema.json`，不是猜的命名规则。
 - `set_provider_key` / `clear_provider_key` 当前无界面调用点，但仍是可被任意 webview 调用的注册命令，且直接写凭据库，保留在清单里。
+
+## app ACL 是全有或全无（实测结论）
+
+在 `AppManifest::commands` 里声明任意一条应用命令后，Tauri 会把应用 ACL 切成“应用命令一律拒绝、只放行 capability 里有的条目”（tauri 2.13.0 `webview/mod.rs` 的 `has_app_acl_manifest` 分支；`tauri-utils` 的 `has_app_manifest` 只看 ACL 清单里是否存在应用清单条目）。也就是说“只门控 28 条、其余命令保持现状”在机制上做不到：只声明 28 条时，其余注册命令会以 `Command X not allowed by ACL` 被拒。
+
+因此本批提交同时做了两件事：
+
+- `GATED_COMMANDS` 与 `capabilities/default.json` 覆盖 `main.rs` 注册表里的全部 124 条命令，其中上表 28 条高风险命令排在最前，其余 96 条作为基线授权（注释里标明），保证本批提交不改变任何既有行为。
+- 应用命令从此是 fail-closed 白名单：新增命令若不在 `GATED_COMMANDS` 与 capability 里，会在运行期被拒绝，而不是默认放行。
+
+真正的“少授权”要改界面流程：高风险命令背后的功能得先有替代实现（例如终端会话改由后端服务承载），才能把对应 `allow-*` 从 capability 里去掉；只删授权会直接打断对应界面。基线授权清单与 `GATED_COMMANDS` 的漂移由 Task 6 的 `scripts/check-capabilities.mjs` 守住。

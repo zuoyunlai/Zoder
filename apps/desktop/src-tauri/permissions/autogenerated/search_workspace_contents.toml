@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-search-workspace-contents"
+description = "Enables the search_workspace_contents command without any pre-configured scope."
+commands.allow = ["search_workspace_contents"]
+
+[[permission]]
+identifier = "deny-search-workspace-contents"
+description = "Denies the search_workspace_contents command without any pre-configured scope."
+commands.deny = ["search_workspace_contents"]

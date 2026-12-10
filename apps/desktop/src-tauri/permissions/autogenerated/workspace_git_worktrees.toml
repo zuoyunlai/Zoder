@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workspace-git-worktrees"
+description = "Enables the workspace_git_worktrees command without any pre-configured scope."
+commands.allow = ["workspace_git_worktrees"]
+
+[[permission]]
+identifier = "deny-workspace-git-worktrees"
+description = "Denies the workspace_git_worktrees command without any pre-configured scope."
+commands.deny = ["workspace_git_worktrees"]

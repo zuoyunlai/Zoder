@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-release-app-html"
+description = "Enables the release_app_html command without any pre-configured scope."
+commands.allow = ["release_app_html"]
+
+[[permission]]
+identifier = "deny-release-app-html"
+description = "Denies the release_app_html command without any pre-configured scope."
+commands.deny = ["release_app_html"]

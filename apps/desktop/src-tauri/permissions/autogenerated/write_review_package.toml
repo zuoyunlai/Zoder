@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-write-review-package"
+description = "Enables the write_review_package command without any pre-configured scope."
+commands.allow = ["write_review_package"]
+
+[[permission]]
+identifier = "deny-write-review-package"
+description = "Denies the write_review_package command without any pre-configured scope."
+commands.deny = ["write_review_package"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-recipe-sources"
+description = "Enables the read_recipe_sources command without any pre-configured scope."
+commands.allow = ["read_recipe_sources"]
+
+[[permission]]
+identifier = "deny-read-recipe-sources"
+description = "Denies the read_recipe_sources command without any pre-configured scope."
+commands.deny = ["read_recipe_sources"]

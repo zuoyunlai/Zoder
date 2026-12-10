@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pairing-clients"
+description = "Enables the pairing_clients command without any pre-configured scope."
+commands.allow = ["pairing_clients"]
+
+[[permission]]
+identifier = "deny-pairing-clients"
+description = "Denies the pairing_clients command without any pre-configured scope."
+commands.deny = ["pairing_clients"]

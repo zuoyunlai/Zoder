@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-index-workspace"
+description = "Enables the index_workspace command without any pre-configured scope."
+commands.allow = ["index_workspace"]
+
+[[permission]]
+identifier = "deny-index-workspace"
+description = "Denies the index_workspace command without any pre-configured scope."
+commands.deny = ["index_workspace"]

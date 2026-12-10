@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-snapshot-plan-undo"
+description = "Enables the snapshot_plan_undo command without any pre-configured scope."
+commands.allow = ["snapshot_plan_undo"]
+
+[[permission]]
+identifier = "deny-snapshot-plan-undo"
+description = "Denies the snapshot_plan_undo command without any pre-configured scope."
+commands.deny = ["snapshot_plan_undo"]

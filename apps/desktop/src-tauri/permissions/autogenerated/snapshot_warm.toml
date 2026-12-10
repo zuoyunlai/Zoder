@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-snapshot-warm"
+description = "Enables the snapshot_warm command without any pre-configured scope."
+commands.allow = ["snapshot_warm"]
+
+[[permission]]
+identifier = "deny-snapshot-warm"
+description = "Denies the snapshot_warm command without any pre-configured scope."
+commands.deny = ["snapshot_warm"]

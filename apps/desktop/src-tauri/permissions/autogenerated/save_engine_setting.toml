@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-engine-setting"
+description = "Enables the save_engine_setting command without any pre-configured scope."
+commands.allow = ["save_engine_setting"]
+
+[[permission]]
+identifier = "deny-save-engine-setting"
+description = "Denies the save_engine_setting command without any pre-configured scope."
+commands.deny = ["save_engine_setting"]
