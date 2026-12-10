@@ -1,23 +1,40 @@
+use crate::acp_bridge::{AcpBridge, ChildStdioPipes};
 use crate::backend;
-use crate::goose::GooseState;
+use crate::goose::{ActiveBackend, BackendRunStatus, BackendState};
 use crate::secrets;
 use serde::Serialize;
+use std::sync::atomic::Ordering;
 use tauri::{Emitter, State};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bootstrap {
+    /// Empty while no ACP bridge is up (an external backend is still starting,
+    /// or its start failed); the UI then waits for `backend://changed` instead
+    /// of dialing a dead endpoint.
     pub acp_url: String,
     pub token: String,
     pub cwd: String,
+    /// The backend the app intends to run, and its transport kind. `agentInfo`
+    /// and `workspaceScope` arrive with the connection/session tasks
+    /// (TECH.md:105).
+    pub backend_id: String,
+    pub backend_kind: String,
 }
 
 #[tauri::command]
-pub fn bootstrap(state: State<'_, GooseState>) -> Bootstrap {
+pub fn bootstrap(state: State<'_, BackendState>) -> Bootstrap {
+    let target = state.acp_target();
+    let active = state.active_backend();
     Bootstrap {
-        acp_url: format!("ws://127.0.0.1:{}/acp#ticket-auth", state.proxy.port),
-        token: state.proxy.ticket.clone(),
+        acp_url: target
+            .as_ref()
+            .map(|(port, _)| format!("ws://127.0.0.1:{port}/acp#ticket-auth"))
+            .unwrap_or_default(),
+        token: target.map(|(_, ticket)| ticket).unwrap_or_default(),
         cwd: state.cwd.clone(),
+        backend_id: active.id().to_string(),
+        backend_kind: active.kind().to_string(),
     }
 }
 
@@ -47,37 +64,35 @@ impl Drop for RestartGuard {
     }
 }
 
-// Blocking process control runs on Tauri's blocking pool, not an async worker.
-#[tauri::command(async)]
-pub fn restart_backend(state: State<'_, GooseState>) -> Result<(), String> {
-    if RESTART_IN_PROGRESS
-        .compare_exchange(
-            false,
-            true,
-            std::sync::atomic::Ordering::SeqCst,
-            std::sync::atomic::Ordering::SeqCst,
-        )
-        .is_err()
-    {
-        return Err("后端正在重启，请稍候".to_string());
-    }
-    let _restart_guard = RestartGuard;
-    fn aborting(state: &GooseState) -> bool {
-        state.exiting.load(std::sync::atomic::Ordering::SeqCst)
-    }
-    fn abort_restart(state: &GooseState, child: &mut std::process::Child) -> Result<(), String> {
-        let _ = child.kill();
-        let _ = child.wait();
-        crate::platform::clear_sidecar_pid(&state.pid_file);
-        Err("应用正在退出".to_string())
-    }
+fn aborting(state: &BackendState) -> bool {
+    state.exiting.load(Ordering::SeqCst)
+}
 
-    if aborting(&state) {
+fn abort_start(state: &BackendState, child: &mut std::process::Child) -> Result<(), String> {
+    let _ = child.kill();
+    let _ = child.wait();
+    crate::platform::clear_sidecar_pid(&state.pid_file);
+    Err("应用正在退出".to_string())
+}
+
+/// The bundled sidecar's start loop, extracted verbatim from `restart_backend`
+/// so that `restart_backend` and a switch back to the built-in backend share one
+/// implementation (FR-002: the retry budget, abort checks, pid file and job
+/// replacement must not drift).
+///
+/// It stops whatever sidecar is running, kills anything the pid file still
+/// points at, then tries three times — 300 ms, then 600 ms — to spawn a sidecar
+/// and discover its port, recording the pid file and replacing the job object on
+/// success. It deliberately does **not** create the ACP bridge: the bridge reads
+/// the port through the shared `Arc<AtomicU16>` on every connection, so a
+/// restart keeps the WebView's URL and ticket valid, exactly as before.
+pub fn start_bundled_sidecar(state: &BackendState) -> Result<(), String> {
+    if aborting(state) {
         return Err("应用正在退出".to_string());
     }
 
     // Stop handing the sidecar secret to a port that is about to be reused.
-    state.port.store(0, std::sync::atomic::Ordering::SeqCst);
+    state.port.store(0, Ordering::SeqCst);
     let previous = {
         let mut guard = state
             .child
@@ -94,7 +109,7 @@ pub fn restart_backend(state: State<'_, GooseState>) -> Result<(), String> {
     let goose_bin = crate::goose::resolve_goose_binary();
     let mut last_error = String::from("Zoder 后端未能重新启动");
     for attempt in 0..3 {
-        if aborting(&state) {
+        if aborting(state) {
             return Err("应用正在退出".to_string());
         }
         if attempt > 0 {
@@ -120,24 +135,32 @@ pub fn restart_backend(state: State<'_, GooseState>) -> Result<(), String> {
             last_error = format!("无法记录 Zoder 后端进程：{error}");
             continue;
         }
-        if aborting(&state) {
-            return abort_restart(&state, &mut child);
+        if aborting(state) {
+            return abort_start(state, &mut child);
         }
         let Some(port) = crate::goose::wait_for_discovered_sidecar(
             &mut child,
             &state.token,
             crate::goose::SIDECAR_READY_TIMEOUT,
         ) else {
+            // The exit code is the only clue a failed cold start leaves behind,
+            // and the startup path has always reported it.
+            let status = child
+                .try_wait()
+                .ok()
+                .flatten()
+                .map(|status| format!("，退出码 {status}"))
+                .unwrap_or_default();
             let _ = child.kill();
             let _ = child.wait();
             crate::platform::clear_sidecar_pid(&state.pid_file);
-            last_error = "Zoder 后端未在启动超时内就绪".to_string();
+            last_error = format!("Zoder 后端未在启动超时内就绪{status}");
             continue;
         };
-        if aborting(&state) {
-            return abort_restart(&state, &mut child);
+        if aborting(state) {
+            return abort_start(state, &mut child);
         }
-        state.port.store(port, std::sync::atomic::Ordering::SeqCst);
+        state.port.store(port, Ordering::SeqCst);
 
         let job = crate::platform::keep_sidecar_alive_with_app(&child);
         let old_job = {
@@ -158,6 +181,64 @@ pub fn restart_backend(state: State<'_, GooseState>) -> Result<(), String> {
 
     Err(last_error)
 }
+
+/// Cold-starts the bundled backend, or switches back to it: the sidecar loop
+/// above plus a **new** bridge (the previous one pointed at another upstream),
+/// then `active = Bundled` and `status = Ready`.
+///
+/// A failed bridge leaves the sidecar running but reports `error`; the user
+/// retries (select or restart) instead of the app silently degrading (FR-015).
+pub fn start_bundled(state: &BackendState) -> Result<(), String> {
+    start_bundled_sidecar(state)?;
+    let bridge = match AcpBridge::start(std::sync::Arc::clone(&state.port), state.token.clone()) {
+        Ok(bridge) => bridge,
+        Err(error) => {
+            let reason = format!("无法启动 ACP 票据代理：{error}");
+            state.set_status(BackendRunStatus::error(reason.clone()));
+            return Err(reason);
+        }
+    };
+    state.set_proxy(Some(bridge));
+    state.set_active(ActiveBackend::Bundled);
+    state.set_status(BackendRunStatus::Ready);
+    Ok(())
+}
+
+// Blocking process control runs on Tauri's blocking pool, not an async worker.
+//
+// Until EB T011 owns per-kind restart dispatch, this command only serves the
+// built-in backend: restarting an external backend through the bundled path
+// would spawn a sidecar behind it, which FR-015 forbids.
+#[tauri::command(async)]
+pub fn restart_backend(state: State<'_, BackendState>) -> Result<(), String> {
+    if state.active_backend().is_external() {
+        return Err("当前活动后端不是内置后端".to_string());
+    }
+    if SWITCH_IN_PROGRESS.load(Ordering::SeqCst) {
+        return Err("后端正在切换，请稍候".to_string());
+    }
+    if RESTART_IN_PROGRESS
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        )
+        .is_err()
+    {
+        return Err("后端正在重启，请稍候".to_string());
+    }
+    let _restart_guard = RestartGuard;
+
+    if aborting(&state) {
+        return Err("应用正在退出".to_string());
+    }
+
+    start_bundled_sidecar(&state)?;
+    state.set_status(BackendRunStatus::Ready);
+    Ok(())
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Diagnostics {
@@ -169,7 +250,7 @@ pub struct Diagnostics {
 }
 
 #[tauri::command]
-pub fn app_diagnostics(state: State<'_, GooseState>) -> Diagnostics {
+pub fn app_diagnostics(state: State<'_, BackendState>) -> Diagnostics {
     Diagnostics {
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
@@ -183,8 +264,9 @@ pub fn app_diagnostics(state: State<'_, GooseState>) -> Diagnostics {
     }
 }
 
-/// Emitted after a successful profile save/delete/select. The payload is exactly
-/// [`BackendStatusView`], so the UI can refresh its status from one event.
+/// Emitted after a save/delete/select and after every runtime status change.
+/// The payload is exactly [`BackendStatusView`], so the UI can refresh its
+/// status from one event.
 pub const BACKEND_CHANGED_EVENT: &str = "backend://changed";
 
 #[derive(Clone, Serialize)]
@@ -202,6 +284,11 @@ pub struct BackendStatusView {
     pub active_id: String,
     /// `"bundled" | "stdio" | "websocket" | "ssh"`.
     pub kind: String,
+    /// `"starting" | "ready" | "error"`, from the running backend, not the file.
+    pub state: String,
+    /// Present only for `state = "error"`; never carries a URL or a token.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -224,13 +311,18 @@ fn list_view(file: backend::BackendsFile) -> BackendListView {
     }
 }
 
-fn status_view(state: &GooseState, file: &backend::BackendsFile) -> BackendStatusView {
+/// Runtime state, not the file: `active_id`/`kind` describe what is supposed to
+/// be running, `generation` invalidates stale reconnects, and `state`/`reason`
+/// carry the outcome of the last start or switch.
+fn status_view(state: &BackendState) -> BackendStatusView {
+    let active = state.active_backend();
+    let status = state.run_status();
     BackendStatusView {
-        generation: state
-            .backend_generation
-            .load(std::sync::atomic::Ordering::SeqCst),
-        active_id: file.active_id.clone(),
-        kind: backend::active_kind(file).to_string(),
+        generation: state.backend_generation.load(Ordering::SeqCst),
+        active_id: active.id().to_string(),
+        kind: active.kind().to_string(),
+        state: status.name().to_string(),
+        reason: status.reason().map(str::to_string),
     }
 }
 
@@ -238,6 +330,12 @@ fn emit_changed(app: &tauri::AppHandle, status: &BackendStatusView) {
     if let Err(error) = app.emit(BACKEND_CHANGED_EVENT, status) {
         crate::log_warn!("backend", "failed to emit {BACKEND_CHANGED_EVENT}: {error}");
     }
+}
+
+/// Publishes the current runtime status. Startup and the switch/apply paths use
+/// this so every state change reaches the UI through one event.
+pub fn emit_backend_changed(app: &tauri::AppHandle, state: &BackendState) {
+    emit_changed(app, &status_view(state));
 }
 
 /// The runtime identity of the active backend. Any change invalidates a
@@ -300,15 +398,13 @@ pub fn backend_list() -> Result<BackendListView, String> {
 pub fn backend_save(
     profile: backend::BackendProfile,
     app: tauri::AppHandle,
-    state: State<'_, GooseState>,
+    state: State<'_, BackendState>,
 ) -> Result<BackendListView, String> {
     let (file, changed) = mutate_backends(|file| backend::upsert_profile(file, profile))?;
     if changed {
-        state
-            .backend_generation
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        state.backend_generation.fetch_add(1, Ordering::SeqCst);
     }
-    emit_changed(&app, &status_view(&state, &file));
+    emit_backend_changed(&app, &state);
     Ok(list_view(file))
 }
 
@@ -318,50 +414,345 @@ pub fn backend_save(
 /// That fallback changes the effective backend, so it bumps `backend_generation`
 /// before the event, exactly like a select: a reconnect that started against the
 /// deleted backend must not be applied to the bundled one.
+///
+/// The running backend is untouched (the same rule as a failed select: FR-015
+/// never tears down implicitly); EB T011 dispatches the restart by kind.
 #[tauri::command]
 pub fn backend_delete(
     id: String,
     app: tauri::AppHandle,
-    state: State<'_, GooseState>,
+    state: State<'_, BackendState>,
 ) -> Result<BackendListView, String> {
     let (file, changed) = mutate_backends(|file| backend::delete_profile(file, &id))?;
     if changed {
-        state
-            .backend_generation
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        state.backend_generation.fetch_add(1, Ordering::SeqCst);
     }
-    emit_changed(&app, &status_view(&state, &file));
+    emit_backend_changed(&app, &state);
     Ok(list_view(file))
 }
 
-/// Persists the new `active_id`, bumps `backend_generation` and emits
-/// `backend://changed`.
+static SWITCH_IN_PROGRESS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+struct SwitchGuard;
+
+impl Drop for SwitchGuard {
+    fn drop(&mut self) {
+        SWITCH_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// What a select switches the runtime to, resolved from the file before anything
+/// is persisted.
+enum SwitchTarget {
+    Bundled,
+    // Boxed: a profile is two orders of magnitude larger than `Bundled`, and the
+    // enum is only ever built once per select.
+    External(Box<backend::BackendProfile>),
+}
+
+/// The profile the file's `active_id` names, unless that id is the bundled one,
+/// missing, or carries the bundled transport. `startup_plan` and
+/// [`active_backend`] share this lookup so the startup decision and the recorded
+/// runtime identity can never disagree.
+fn active_profile(file: &backend::BackendsFile) -> Option<&backend::BackendProfile> {
+    if file.active_id == backend::BUNDLED_ID {
+        return None;
+    }
+    file.profiles
+        .iter()
+        .find(|profile| profile.id == file.active_id)
+        .filter(|profile| !matches!(profile.transport, backend::BackendTransport::Bundled))
+}
+
+/// What startup should run, derived purely from `backends.json` (FR-002,
+/// FR-015).
+pub enum StartupPlan {
+    Bundled,
+    External(backend::BackendProfile),
+    Blocked(Vec<String>),
+}
+
+/// Startup follows the recorded selection only: the `ExternalBackend` feature
+/// flag lives in the UI's localStorage, which Rust cannot read before the window
+/// exists. EB T022 resets the selection to `bundled` before hiding the feature,
+/// which is what keeps a hidden feature on the bundled path.
 ///
-/// It deliberately starts and stops nothing: the safe switch (confirmation,
-/// stopping the old upstream, terminating the child, creating the new bridge
-/// upstream) lands in EB T009, so until then a select only records the intent.
-/// The bump here stays unconditional, and T009 owns the switch itself: it must
-/// keep exactly one bump on this path and not add a second one for the same
-/// switch.
-#[tauri::command]
+/// A profile that no longer validates — the file can be hand-edited — is
+/// reported as [`StartupPlan::Blocked`] instead of being started unvalidated.
+pub fn startup_plan(file: &backend::BackendsFile) -> StartupPlan {
+    let Some(profile) = active_profile(file) else {
+        return StartupPlan::Bundled;
+    };
+    let problems = backend::validate_profile(profile);
+    if problems.is_empty() {
+        StartupPlan::External(profile.clone())
+    } else {
+        StartupPlan::Blocked(problems)
+    }
+}
+
+/// The runtime identity startup records for the file's selection. It reports the
+/// same backend [`startup_plan`] would start, so a blocked or unknown selection
+/// never claims an external backend is running.
+pub fn active_backend(file: &backend::BackendsFile) -> ActiveBackend {
+    match active_profile(file) {
+        Some(profile) => ActiveBackend::External {
+            id: profile.id.clone(),
+            kind: backend::transport_kind(&profile.transport),
+        },
+        None => ActiveBackend::Bundled,
+    }
+}
+
+/// Resolves `id` without touching the disk or the runtime. This is where an
+/// invalid profile is refused, so neither startup nor a select can start an
+/// external backend that was never validated (T007 review).
+fn resolve_switch_target(file: &backend::BackendsFile, id: &str) -> Result<SwitchTarget, String> {
+    if id == backend::BUNDLED_ID {
+        return Ok(SwitchTarget::Bundled);
+    }
+    let Some(profile) = file.profiles.iter().find(|profile| profile.id == id) else {
+        return Err(format!("不存在的后端配置 id：{id}"));
+    };
+    // A profile that declares the bundled transport runs the built-in sidecar.
+    if matches!(profile.transport, backend::BackendTransport::Bundled) {
+        return Ok(SwitchTarget::Bundled);
+    }
+    let problems = backend::validate_profile(profile);
+    if !problems.is_empty() {
+        return Err(problems.join("；"));
+    }
+    Ok(SwitchTarget::External(Box::new(profile.clone())))
+}
+
+/// Stops whatever backend is running and leaves no child of Zoder's behind
+/// (NFR-002).
+///
+/// Teardown failures are logged, not propagated: a pid-file or job hiccup must
+/// not stop the user from switching, and FR-015 lets them retry.
+fn stop_running(state: &BackendState) {
+    // Dropping the bridge stops its loopback listener; its tunnels die with the
+    // upstream they pointed at.
+    drop(state.take_proxy());
+
+    if let Some(mut supervisor) = state
+        .external
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take()
+    {
+        supervisor.stop();
+    }
+
+    // Never hand the sidecar secret to a port that is about to be reused.
+    state.port.store(0, Ordering::SeqCst);
+    let previous = state
+        .child
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    if let Some(mut child) = previous {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    // A restart may have spawned a replacement that is not in `child` yet; its
+    // pid file is the only handle to it.
+    if let Err(error) = crate::platform::kill_stale_sidecar(&state.pid_file) {
+        crate::log_warn!("backend", "failed to kill a stale sidecar: {error}");
+    }
+    crate::platform::clear_sidecar_pid(&state.pid_file);
+    // No child of ours is left in the job, so closing it only drops the handle.
+    crate::platform::close_sidecar_job(
+        state
+            .job
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take(),
+    );
+}
+
+/// Starts the external backend described by `profile` and records the outcome in
+/// `status`; the caller decides whether it runs inline (select, already async) or
+/// on a background thread (startup, NFR-003).
+///
+/// Contract:
+/// - `Ok` — `proxy` and (for stdio) `external` hold the running backend,
+///   `status = Ready`.
+/// - `Err(SPAWN_CANCELLED)` — the app is exiting; nothing was started and the
+///   status is left alone, so no error is reported for a cancel.
+/// - `Err(reason)` — `status = Error(reason)` and no bridge is left behind.
+///
+/// Reasons stay user-facing and never carry a URL or a token: the URL policy
+/// messages from the bridge describe the rule, not the address.
+pub fn apply_external(
+    state: &BackendState,
+    profile: &backend::BackendProfile,
+) -> Result<(), String> {
+    match &profile.transport {
+        backend::BackendTransport::Stdio { .. } => apply_external_stdio(state, profile),
+        backend::BackendTransport::WebSocket { url, token_ref } => {
+            if token_ref.is_some() {
+                // The credential broker path arrives in EB T019; dialing without
+                // the token would only fail at the remote.
+                let reason = "WebSocket 后端凭据引用尚未接入（EB T019）".to_string();
+                state.set_status(BackendRunStatus::error(reason.clone()));
+                return Err(reason);
+            }
+            match AcpBridge::start_remote_ws(url, None) {
+                Ok(bridge) => {
+                    state.set_proxy(Some(bridge));
+                    state.set_status(BackendRunStatus::Ready);
+                    Ok(())
+                }
+                Err(error) => {
+                    let reason = format!("无法连接 WebSocket 后端：{error}");
+                    state.set_status(BackendRunStatus::error(reason.clone()));
+                    Err(reason)
+                }
+            }
+        }
+        backend::BackendTransport::Ssh { .. } => {
+            let reason = "SSH 后端将在 remote-workspace 规格中启用".to_string();
+            state.set_status(BackendRunStatus::error(reason.clone()));
+            Err(reason)
+        }
+        // Startup and select both map a bundled transport to the bundled target,
+        // so this arm is unreachable; refusing loudly beats a silent mismatch.
+        backend::BackendTransport::Bundled => {
+            let reason = "内置后端不经过外部启动路径".to_string();
+            state.set_status(BackendRunStatus::error(reason.clone()));
+            Err(reason)
+        }
+    }
+}
+
+fn apply_external_stdio(
+    state: &BackendState,
+    profile: &backend::BackendProfile,
+) -> Result<(), String> {
+    // The T003 retry budget; the credential values arrive in EB T019, so the
+    // child gets only the whitelisted environment for now.
+    let spawned = backend::spawn_with_retry(
+        || {
+            let mut supervisor = backend::StdioSupervisor::new();
+            supervisor.start(profile, &[])?;
+            Ok(supervisor)
+        },
+        &state.exiting,
+    );
+    let mut supervisor = match spawned {
+        Ok(supervisor) => supervisor,
+        // A cancel is not a failure: say nothing, and leave the status alone.
+        Err(error) if backend::is_cancelled(&error) => return Err(error),
+        Err(error) => {
+            let reason = format!("外部后端启动失败：{error}");
+            state.set_status(BackendRunStatus::error(reason.clone()));
+            return Err(reason);
+        }
+    };
+
+    let (Some(stdin), Some(stdout)) = (supervisor.take_stdin(), supervisor.take_stdout()) else {
+        supervisor.stop();
+        let reason = "外部后端未提供标准输入输出管道".to_string();
+        state.set_status(BackendRunStatus::error(reason.clone()));
+        return Err(reason);
+    };
+
+    let bridge = match AcpBridge::start_child_stdio(ChildStdioPipes {
+        stdin,
+        stdout: std::io::BufReader::new(stdout),
+    }) {
+        Ok(bridge) => bridge,
+        Err(error) => {
+            supervisor.stop();
+            let reason = format!("无法启动 ACP 票据代理：{error}");
+            state.set_status(BackendRunStatus::error(reason.clone()));
+            return Err(reason);
+        }
+    };
+
+    *state
+        .external
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(supervisor);
+    state.set_proxy(Some(bridge));
+    state.set_status(BackendRunStatus::Ready);
+    Ok(())
+}
+
+/// Stops the old upstream and starts `target` in the order FR-009 needs:
+/// `Starting` first (the death monitor gates on it, so the teardown can never be
+/// mistaken for a crash), then the stop, then the start. Pure of file IO and
+/// events: the command persists the selection, remembers the target's identity,
+/// bumps the generation and emits.
+fn switch_runtime(state: &BackendState, target: &SwitchTarget) -> Result<(), String> {
+    state.set_status(BackendRunStatus::Starting);
+    stop_running(state);
+    match target {
+        SwitchTarget::Bundled => start_bundled(state),
+        SwitchTarget::External(profile) => {
+            state.set_active(ActiveBackend::External {
+                id: profile.id.clone(),
+                kind: backend::transport_kind(&profile.transport),
+            });
+            apply_external(state, profile)
+        }
+    }
+}
+
+/// Selects `id` and switches the runtime to it.
+///
+/// Contract (EB T009): `Ok` means **the selection was recorded**. Whether the new
+/// backend started is reported through [`backend_status`] and
+/// `backend://changed` (`state = "error"` plus a reason), never through this
+/// value — a failed switch is not rolled back, because FR-015 lets the user retry
+/// or switch back explicitly. `Err` is reserved for requests that changed
+/// nothing at all: a switch already in progress, an exiting app, a backend that
+/// is restarting, an unknown id, or a profile that fails validation (in which
+/// case nothing is persisted and nothing is stopped).
+///
+/// The generation bump invalidates reconnects and cached UI state that belong to
+/// the previous backend (the UI side lands in EB T010/T022).
+#[tauri::command(async)]
 pub fn backend_select(
     id: String,
     app: tauri::AppHandle,
-    state: State<'_, GooseState>,
+    state: State<'_, BackendState>,
 ) -> Result<BackendListView, String> {
+    if SWITCH_IN_PROGRESS
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("后端正在切换，请稍候".to_string());
+    }
+    let _switch_guard = SwitchGuard;
+    if state.exiting.load(Ordering::SeqCst) {
+        return Err("应用正在退出".to_string());
+    }
+    if RESTART_IN_PROGRESS.load(Ordering::SeqCst) {
+        return Err("后端正在重启，请稍候".to_string());
+    }
+
+    // Validate against a fresh read before anything is written or stopped.
+    let target = resolve_switch_target(&load_backends()?, &id)?;
+
     // The `changed` flag is ignored on purpose: a select always bumps.
     let (file, _) = mutate_backends(|file| backend::select_profile(file, &id))?;
-    state
-        .backend_generation
-        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    emit_changed(&app, &status_view(&state, &file));
+
+    // Ruling: the outcome is conveyed by the status/event, not by the result.
+    let _ = switch_runtime(&state, &target);
+
+    // Exactly one bump per select, after the switch so the event describes the
+    // new epoch.
+    state.backend_generation.fetch_add(1, Ordering::SeqCst);
+    emit_backend_changed(&app, &state);
     Ok(list_view(file))
 }
 
 #[tauri::command]
-pub fn backend_status(state: State<'_, GooseState>) -> Result<BackendStatusView, String> {
-    let file = load_backends()?;
-    Ok(status_view(&state, &file))
+pub fn backend_status(state: State<'_, BackendState>) -> Result<BackendStatusView, String> {
+    Ok(status_view(&state))
 }
 
 /// Static validation only (FR-012): it never spawns, dials or reads a secret, so
@@ -386,6 +777,7 @@ pub fn backend_test(profile: backend::BackendProfile) -> BackendTestView {
 mod tests {
     use super::*;
     use crate::backend::{BackendProfile, BackendTransport};
+    use crate::goose::BackendRunStatus;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -583,5 +975,356 @@ mod tests {
         );
         file.active_id = "ghost".to_string();
         assert_eq!(effective_backend(&file), ("ghost".to_string(), None));
+    }
+
+    // ---- EB T008: the startup plan -----------------------------------------
+
+    #[test]
+    fn startup_plan_defaults_to_bundled() {
+        assert!(matches!(
+            startup_plan(&backend::BackendsFile::default()),
+            StartupPlan::Bundled
+        ));
+
+        // An unknown active id can only come from a hand-edited file.
+        let file = backends_file("ghost", vec![profile("local", stdio("goose.exe"))]);
+        assert!(matches!(startup_plan(&file), StartupPlan::Bundled));
+
+        // A profile that declares the bundled transport runs the bundled path.
+        let file = backends_file("local", vec![profile("local", BackendTransport::Bundled)]);
+        assert!(matches!(startup_plan(&file), StartupPlan::Bundled));
+        assert_eq!(active_backend(&file), ActiveBackend::Bundled);
+    }
+
+    #[test]
+    fn startup_plan_accepts_a_valid_active_profile() {
+        let file = backends_file("local", vec![profile("local", stdio("goose.exe"))]);
+
+        match startup_plan(&file) {
+            StartupPlan::External(planned) => {
+                assert_eq!(planned.id, "local");
+                assert_eq!(planned, file.profiles[0]);
+            }
+            _ => panic!("a valid stdio profile must be started"),
+        }
+        assert_eq!(
+            active_backend(&file),
+            ActiveBackend::External {
+                id: "local".to_string(),
+                kind: "stdio"
+            }
+        );
+    }
+
+    #[test]
+    fn startup_plan_blocks_an_invalid_active_profile() {
+        // The file is hand-editable, so a saved profile can rot before startup.
+        let file = backends_file(
+            "local",
+            vec![profile(
+                "local",
+                BackendTransport::Stdio {
+                    command: "   ".to_string(),
+                    args: Vec::new(),
+                    cwd: String::new(),
+                    env_names: Vec::new(),
+                },
+            )],
+        );
+
+        match startup_plan(&file) {
+            StartupPlan::Blocked(problems) => {
+                assert!(!problems.is_empty());
+                assert!(
+                    problems.iter().any(|problem| problem.contains("命令")),
+                    "{problems:?}"
+                );
+            }
+            _ => panic!("an invalid active profile must not be started"),
+        }
+        // The runtime still names what the user selected, so the error is
+        // attached to the right backend.
+        assert_eq!(
+            active_backend(&file),
+            ActiveBackend::External {
+                id: "local".to_string(),
+                kind: "stdio"
+            }
+        );
+    }
+
+    // ---- EB T008/T009: the status contract ---------------------------------
+
+    #[test]
+    fn run_status_serializes_to_the_documented_shape() {
+        assert_eq!(
+            serde_json::to_string(&BackendRunStatus::Starting).unwrap(),
+            r#"{"state":"starting"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&BackendRunStatus::Ready).unwrap(),
+            r#"{"state":"ready"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&BackendRunStatus::error("外部后端已退出")).unwrap(),
+            r#"{"state":"error","reason":"外部后端已退出"}"#
+        );
+        assert_eq!(BackendRunStatus::Ready.reason(), None);
+        assert_eq!(BackendRunStatus::error("x").name(), "error");
+    }
+
+    fn test_state(root: &std::path::Path) -> BackendState {
+        BackendState {
+            port: std::sync::Arc::new(std::sync::atomic::AtomicU16::new(0)),
+            token: crate::goose::generate_token(),
+            broker_url: String::new(),
+            broker_token: String::new(),
+            cwd: root.to_string_lossy().into_owned(),
+            home: root.to_path_buf(),
+            pid_file: root.join("goose-sidecar.pid"),
+            proxy: std::sync::RwLock::new(None),
+            child: std::sync::Mutex::new(None),
+            exiting: std::sync::atomic::AtomicBool::new(false),
+            job: std::sync::Mutex::new(None),
+            backend_generation: std::sync::atomic::AtomicU64::new(0),
+            active: std::sync::RwLock::new(ActiveBackend::Bundled),
+            status: std::sync::RwLock::new(BackendRunStatus::Starting),
+            external: std::sync::Mutex::new(None),
+        }
+    }
+
+    #[test]
+    fn status_view_reports_the_runtime_state_not_the_file() {
+        let root = temp_root("status-view");
+        let state = test_state(&root);
+        state.backend_generation.store(7, Ordering::SeqCst);
+
+        let starting = status_view(&state);
+        assert_eq!(starting.generation, 7);
+        assert_eq!(starting.active_id, "bundled");
+        assert_eq!(starting.kind, "bundled");
+        assert_eq!(starting.state, "starting");
+        assert_eq!(starting.reason, None);
+
+        state.set_active(ActiveBackend::External {
+            id: "local".to_string(),
+            kind: "stdio",
+        });
+        state.set_status(BackendRunStatus::error("外部后端已退出"));
+        let value = serde_json::to_value(status_view(&state)).unwrap();
+        assert_eq!(value["activeId"], "local");
+        assert_eq!(value["kind"], "stdio");
+        assert_eq!(value["generation"], 7);
+        assert_eq!(value["state"], "error");
+        assert_eq!(value["reason"], "外部后端已退出");
+        // The reason is omitted entirely for a healthy backend.
+        state.set_status(BackendRunStatus::Ready);
+        let value = serde_json::to_value(status_view(&state)).unwrap();
+        assert!(value.get("reason").is_none(), "{value}");
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    // ---- EB T009: resolving and switching ----------------------------------
+
+    #[test]
+    fn resolve_switch_target_refuses_an_invalid_profile_without_side_effects() {
+        let file = backends_file(
+            "local",
+            vec![
+                profile("local", stdio("goose.exe")),
+                profile(
+                    "broken",
+                    BackendTransport::Stdio {
+                        command: String::new(),
+                        args: Vec::new(),
+                        cwd: String::new(),
+                        env_names: Vec::new(),
+                    },
+                ),
+            ],
+        );
+        let before = file.clone();
+
+        let error = match resolve_switch_target(&file, "broken") {
+            Ok(_) => panic!("an invalid profile must be refused"),
+            Err(error) => error,
+        };
+        assert!(error.contains("命令"), "{error}");
+        // Nothing was persisted: resolution is pure.
+        assert_eq!(file, before);
+
+        assert!(resolve_switch_target(&file, "ghost")
+            .err()
+            .is_some_and(|error| error.contains("不存在的后端配置 id")));
+        assert!(matches!(
+            resolve_switch_target(&file, backend::BUNDLED_ID).unwrap(),
+            SwitchTarget::Bundled
+        ));
+        assert!(matches!(
+            resolve_switch_target(&file, "local").unwrap(),
+            SwitchTarget::External(profile) if profile.id == "local"
+        ));
+    }
+
+    /// A stdio child that keeps running (and writing) without speaking ACP, so a
+    /// switch has a live process and a live bridge to tear down.
+    #[cfg(windows)]
+    fn long_lived_profile(id: &str, cwd: &std::path::Path) -> BackendProfile {
+        BackendProfile {
+            id: id.to_string(),
+            name: "长驻后端".to_string(),
+            transport: BackendTransport::Stdio {
+                command: system32("cmd.exe").to_string_lossy().into_owned(),
+                args: vec![
+                    "/d".to_string(),
+                    "/c".to_string(),
+                    "ping".to_string(),
+                    "-n".to_string(),
+                    "30".to_string(),
+                    "127.0.0.1".to_string(),
+                ],
+                cwd: cwd.to_string_lossy().into_owned(),
+                env_names: Vec::new(),
+            },
+            trusted_hash: None,
+        }
+    }
+
+    #[cfg(windows)]
+    fn process_alive(pid: u32) -> bool {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        // SAFETY: OpenProcess only inspects the pid; the handle is closed once.
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() {
+            return false;
+        }
+        // SAFETY: `handle` is non-null and closed exactly once.
+        unsafe { CloseHandle(handle) };
+        true
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn switching_to_stdio_starts_a_bridge_and_switching_away_kills_the_child() {
+        let root = temp_root("switch-stdio");
+        let state = test_state(&root);
+        let target = SwitchTarget::External(Box::new(long_lived_profile("long-lived", &root)));
+
+        switch_runtime(&state, &target).expect("the dummy backend must start");
+        assert_eq!(state.run_status(), BackendRunStatus::Ready);
+        assert_eq!(
+            state.active_backend(),
+            ActiveBackend::External {
+                id: "long-lived".to_string(),
+                kind: "stdio"
+            }
+        );
+        let pid = {
+            let mut guard = state.external.lock().unwrap();
+            let supervisor = guard.as_mut().expect("the supervisor must be recorded");
+            assert!(supervisor.is_running(), "the child exited immediately");
+            supervisor.pid().expect("pid")
+        };
+        let port = state.proxy_port().expect("a bridge must be up");
+
+        // Ticket gate: without the ticket the bridge refuses, with it the
+        // child-stdio upstream completes the upgrade itself.
+        let rejected = handshake_response(port, None);
+        assert!(rejected.starts_with("HTTP/1.1 403"), "{rejected}");
+        let ticket = state.acp_target().expect("bridge target").1;
+        let accepted = handshake_response(port, Some(&ticket));
+        assert!(accepted.starts_with("HTTP/1.1 101"), "{accepted}");
+
+        // Switching to the SSH placeholder tears the runtime down.
+        let outcome = switch_runtime(
+            &state,
+            &SwitchTarget::External(Box::new(profile(
+                "ssh-dev",
+                BackendTransport::Ssh {
+                    host: "dev.example.com".to_string(),
+                    user: "zoder".to_string(),
+                    port: 2222,
+                    identity_file: None,
+                    remote_command: "goose acp".to_string(),
+                    remote_workspace: "/srv/app".to_string(),
+                    connect_timeout_ms: 10_000,
+                },
+            ))),
+        );
+        assert!(outcome.is_err(), "SSH is not available yet");
+        assert!(state.external.lock().unwrap().is_none());
+        assert_eq!(state.proxy_port(), None);
+        assert_eq!(
+            state.run_status(),
+            BackendRunStatus::error("SSH 后端将在 remote-workspace 规格中启用")
+        );
+        // The old bridge port stops accepting once the dropped bridge's accept
+        // loop notices the stop flag (one 50 ms poll), and the child is dead.
+        assert!(
+            wait_until(|| !port_accepts(port)),
+            "the old bridge kept listening on {port}"
+        );
+        assert!(
+            wait_until(|| !process_alive(pid)),
+            "the stdio child {pid} outlived the switch"
+        );
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[cfg(windows)]
+    fn wait_until(mut condition: impl FnMut() -> bool) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if condition() {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+
+    #[cfg(windows)]
+    fn port_accepts(port: u16) -> bool {
+        std::net::TcpStream::connect_timeout(
+            &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+            std::time::Duration::from_millis(200),
+        )
+        .is_ok()
+    }
+
+    /// One handshake against the bridge, returning the response head. A `None`
+    /// ticket presents nothing, which must be refused before any upstream traffic.
+    #[cfg(windows)]
+    fn handshake_response(port: u16, ticket: Option<&str>) -> String {
+        use std::io::{Read, Write};
+
+        let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).expect("bridge port");
+        client
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let query = ticket
+            .map(|ticket| format!("?token={ticket}"))
+            .unwrap_or_default();
+        let request = format!(
+            "GET /acp{query} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        );
+        client.write_all(request.as_bytes()).unwrap();
+        client.flush().unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            if client.read_exact(&mut byte).is_err() {
+                break;
+            }
+            head.push(byte[0]);
+        }
+        String::from_utf8_lossy(&head).into_owned()
     }
 }

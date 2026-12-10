@@ -1,4 +1,4 @@
-use crate::goose::GooseState;
+use crate::goose::BackendState;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -102,11 +102,11 @@ pub struct PromptFile {
     pub customized: bool,
 }
 
-pub(crate) fn config_dir(state: &GooseState) -> PathBuf {
+pub(crate) fn config_dir(state: &BackendState) -> PathBuf {
     state.home.join("Block").join("goose").join("config")
 }
 
-pub(crate) fn config_path(state: &GooseState) -> PathBuf {
+pub(crate) fn config_path(state: &BackendState) -> PathBuf {
     config_dir(state).join("config.yaml")
 }
 
@@ -125,7 +125,7 @@ pub(crate) fn read_value(content: &str, key: &str) -> String {
 
 #[tauri::command]
 pub fn read_engine_settings(
-    state: State<'_, GooseState>,
+    state: State<'_, BackendState>,
 ) -> Result<BTreeMap<String, String>, String> {
     let content = std::fs::read_to_string(config_path(&state)).map_err(|e| e.to_string())?;
     Ok(schema()
@@ -206,7 +206,7 @@ pub(crate) fn update_setting_content(content: &str, key: &str, value: &str) -> S
 
 #[tauri::command]
 pub fn save_engine_setting(
-    state: State<'_, GooseState>,
+    state: State<'_, BackendState>,
     key: String,
     value: String,
 ) -> Result<(), String> {
@@ -222,7 +222,7 @@ pub fn save_engine_setting(
 }
 
 #[tauri::command]
-pub fn list_prompts(state: State<'_, GooseState>) -> Vec<PromptFile> {
+pub fn list_prompts(state: State<'_, BackendState>) -> Vec<PromptFile> {
     let dir = config_dir(&state).join("prompts");
     PROMPTS
         .iter()
@@ -241,7 +241,7 @@ pub fn list_prompts(state: State<'_, GooseState>) -> Vec<PromptFile> {
 
 #[tauri::command]
 pub fn save_prompt(
-    state: State<'_, GooseState>,
+    state: State<'_, BackendState>,
     name: String,
     content: String,
 ) -> Result<(), String> {
@@ -254,7 +254,7 @@ pub fn save_prompt(
 }
 
 #[tauri::command]
-pub fn reset_prompt(state: State<'_, GooseState>, name: String) -> Result<(), String> {
+pub fn reset_prompt(state: State<'_, BackendState>, name: String) -> Result<(), String> {
     if !PROMPTS.iter().any(|(prompt, _, _)| *prompt == name) {
         return Err("不支持的提示词".to_string());
     }

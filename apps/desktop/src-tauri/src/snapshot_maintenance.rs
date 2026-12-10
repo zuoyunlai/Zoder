@@ -1,4 +1,4 @@
-use crate::goose::GooseState;
+use crate::goose::BackendState;
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -109,7 +109,7 @@ pub fn prune_at(root: &Path, older_than_days: u64, now: SystemTime) -> SnapshotP
 }
 
 #[tauri::command]
-pub async fn snapshot_usage(state: State<'_, GooseState>) -> Result<SnapshotUsage, String> {
+pub async fn snapshot_usage(state: State<'_, BackendState>) -> Result<SnapshotUsage, String> {
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         Ok(usage_at(&crate::snapshots::snapshots_root(&home)))
@@ -120,7 +120,7 @@ pub async fn snapshot_usage(state: State<'_, GooseState>) -> Result<SnapshotUsag
 
 #[tauri::command]
 pub async fn snapshot_prune(
-    state: State<'_, GooseState>,
+    state: State<'_, BackendState>,
     older_than_days: u64,
 ) -> Result<SnapshotPrune, String> {
     let home = state.home.clone();

@@ -51,7 +51,7 @@ mod workspace;
 mod workspace_trust;
 mod workspace_watch;
 
-use goose::{generate_token, prepare_goose_home, spawn_goose, GooseState, SIDECAR_READY_TIMEOUT};
+use goose::{generate_token, prepare_goose_home, ActiveBackend, BackendRunStatus, BackendState};
 use std::sync::Mutex;
 use tauri::Manager;
 
@@ -126,96 +126,159 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
             .into_owned(),
     };
 
-    let mut started: Option<(std::process::Child, u16)> = None;
-    let mut last_error = String::new();
-    for attempt in 0..3 {
-        match spawn_goose(&home, &token, &broker.url, &broker.token) {
-            Ok(mut child) => {
-                if let Err(error) = platform::record_sidecar_pid(&pid_file, &child, &goose_bin) {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    platform::clear_sidecar_pid(&pid_file);
-                    last_error = format!("无法记录 Zoder 后端进程：{error}");
-                } else if let Some(port) =
-                    goose::wait_for_discovered_sidecar(&mut child, &token, SIDECAR_READY_TIMEOUT)
-                {
-                    started = Some((child, port));
-                    break;
-                } else {
-                    let status = child
-                        .try_wait()
-                        .ok()
-                        .flatten()
-                        .map(|status| format!("，退出码 {status}"))
-                        .unwrap_or_default();
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    platform::clear_sidecar_pid(&pid_file);
-                    last_error = format!("Zoder 后端未在启动超时内就绪{status}");
-                }
-            }
-            Err(error) => {
-                last_error = format!("无法启动 Zoder 后端：{error}");
-            }
+    // Startup honors the recorded selection only (the feature flag lives in the
+    // UI's localStorage). An unreadable file is not fatal: the bundled backend is
+    // the documented default (FR-002).
+    let backends = backend::load(&root).unwrap_or_else(|error| {
+        crate::log_error!("backend", "{error}");
+        backend::BackendsFile::default()
+    });
+    let plan = crate::bootstrap::startup_plan(&backends);
+    let (active, status) = match &plan {
+        crate::bootstrap::StartupPlan::Bundled => {
+            (ActiveBackend::Bundled, BackendRunStatus::Starting)
         }
-        if attempt < 2 {
-            std::thread::sleep(std::time::Duration::from_millis(300 * (attempt + 1)));
-        }
-    }
-    let (child, port) = started.ok_or_else(|| {
-        format!(
-            "{last_error}。日志：{}",
-            goose::sidecar_log_path(&home).display()
-        )
-    })?;
+        crate::bootstrap::StartupPlan::External(profile) => (
+            ActiveBackend::External {
+                id: profile.id.clone(),
+                kind: backend::transport_kind(&profile.transport),
+            },
+            BackendRunStatus::Starting,
+        ),
+        crate::bootstrap::StartupPlan::Blocked(problems) => (
+            crate::bootstrap::active_backend(&backends),
+            BackendRunStatus::error(problems.join("；")),
+        ),
+    };
 
-    let job = platform::keep_sidecar_alive_with_app(&child);
-    let port = std::sync::Arc::new(std::sync::atomic::AtomicU16::new(port));
-    let proxy = acp_bridge::AcpBridge::start(std::sync::Arc::clone(&port), token.clone())
-        .map_err(|error| format!("无法启动 ACP 票据代理：{error}"))?;
-    let sidecar_log = goose::sidecar_log_path(&home);
-
-    app.manage(GooseState {
-        port,
+    app.manage(BackendState {
+        port: std::sync::Arc::new(std::sync::atomic::AtomicU16::new(0)),
         token,
         broker_url: broker.url.clone(),
         broker_token: broker.token.clone(),
         cwd,
         home,
         pid_file,
-        proxy,
-        child: Mutex::new(Some(child)),
+        proxy: std::sync::RwLock::new(None),
+        child: Mutex::new(None),
         exiting: std::sync::atomic::AtomicBool::new(false),
-        job: Mutex::new(job),
+        job: Mutex::new(None),
         backend_generation: std::sync::atomic::AtomicU64::new(0),
+        active: std::sync::RwLock::new(active),
+        status: std::sync::RwLock::new(status),
+        external: Mutex::new(None),
     });
     app.manage(broker);
 
+    let state = app.state::<BackendState>();
+
+    match &plan {
+        // FR-002: the built-in path keeps its spawn loop, its fail-fast exit and
+        // its sidecar-only event plumbing.
+        crate::bootstrap::StartupPlan::Bundled => {
+            crate::bootstrap::start_bundled(&state).map_err(|error| {
+                format!(
+                    "{error}。日志：{}",
+                    goose::sidecar_log_path(&state.home).display()
+                )
+            })?;
+            start_preview_proxy(app)?;
+
+            // If the sidecar dies on its own, stop advertising its port so the
+            // proxy never forwards the secret to a port that another process may
+            // reuse.
+            let monitor = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let state = monitor.state::<BackendState>();
+                let mut guard = match state.child.lock() {
+                    Ok(guard) => guard,
+                    Err(_) => return,
+                };
+                if let Some(child) = guard.as_mut() {
+                    if child.try_wait().ok().flatten().is_some() {
+                        state.port.store(0, std::sync::atomic::Ordering::SeqCst);
+                        *guard = None;
+                    }
+                }
+            });
+
+            crate::sidecar_events::watch_oauth(
+                app.handle().clone(),
+                goose::sidecar_log_path(&state.home),
+            );
+        }
+        // An external backend never blocks window creation and never exits: a
+        // failure only becomes a visible `error` status (FR-015, NFR-003).
+        crate::bootstrap::StartupPlan::External(profile) => {
+            start_preview_proxy(app)?;
+            let handle = app.handle().clone();
+            let profile = profile.clone();
+            std::thread::spawn(move || {
+                let state = handle.state::<BackendState>();
+                match crate::bootstrap::apply_external(&state, &profile) {
+                    // A cancel during exit is not a failure: stay silent.
+                    Err(error) if crate::backend::is_cancelled(&error) => {}
+                    _ => crate::bootstrap::emit_backend_changed(&handle, &state),
+                }
+            });
+        }
+        crate::bootstrap::StartupPlan::Blocked(problems) => {
+            crate::log_error!(
+                "backend",
+                "external backend configuration cannot start: {}",
+                problems.join("；")
+            );
+            start_preview_proxy(app)?;
+            crate::bootstrap::emit_backend_changed(app.handle(), &state);
+        }
+    }
+
+    spawn_external_backend_monitor(app);
+
+    Ok(())
+}
+
+fn start_preview_proxy(app: &tauri::App) -> Result<(), String> {
     let preview = preview_proxy::PreviewProxy::start()
         .map_err(|error| format!("无法启动预览代理：{error}"))?;
     app.manage(preview_proxy::PreviewState::new(preview));
+    Ok(())
+}
 
-    // If the sidecar dies on its own, stop advertising its port so the proxy
-    // never forwards the secret to a port that another process may reuse.
-    let monitor = app.handle().clone();
+/// FR-015's crash floor for an externally started stdio backend: a child that
+/// exits on its own turns the status into `error` instead of leaving the UI
+/// dialing a dead bridge.
+///
+/// The `Ready` gate keeps a switch from being mistaken for a crash — a switch
+/// sets `Starting` before it stops the old child. A WebSocket upstream's
+/// disconnect status stays with EB T011/T035.
+fn spawn_external_backend_monitor(app: &tauri::App) {
+    let handle = app.handle().clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(1));
-        let state = monitor.state::<GooseState>();
-        let mut guard = match state.child.lock() {
-            Ok(guard) => guard,
-            Err(_) => return,
-        };
-        if let Some(child) = guard.as_mut() {
-            if child.try_wait().ok().flatten().is_some() {
-                state.port.store(0, std::sync::atomic::Ordering::SeqCst);
-                *guard = None;
-            }
+        let state = handle.state::<BackendState>();
+        if state.active_backend().kind() != "stdio" || state.run_status() != BackendRunStatus::Ready
+        {
+            continue;
         }
+        let mut guard = match state.external.lock() {
+            Ok(guard) => guard,
+            Err(_) => continue,
+        };
+        if !guard
+            .as_mut()
+            .is_some_and(|supervisor| !supervisor.is_running())
+        {
+            continue;
+        }
+        // Dropping the supervisor reaps the child and closes its job object.
+        *guard = None;
+        drop(guard);
+        crate::log_error!("backend", "external backend exited on its own");
+        state.set_status(BackendRunStatus::error("外部后端已退出"));
+        crate::bootstrap::emit_backend_changed(&handle, &state);
     });
-
-    crate::sidecar_events::watch_oauth(app.handle().clone(), sidecar_log);
-
-    Ok(())
 }
 
 fn main() {
@@ -387,7 +450,7 @@ fn main() {
     app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {
             crate::skill_probe::stop_all();
-            if let Some(state) = app.try_state::<GooseState>() {
+            if let Some(state) = app.try_state::<BackendState>() {
                 state
                     .exiting
                     .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -400,6 +463,18 @@ fn main() {
                 // `child` yet; its pid file is the only handle to it.
                 let _ = platform::kill_stale_sidecar(&state.pid_file);
                 platform::clear_sidecar_pid(&state.pid_file);
+                // An external stdio backend owns its own process tree (EB T003);
+                // stopping the supervisor kills the tree, not just the child.
+                if let Some(mut supervisor) = state
+                    .external
+                    .lock()
+                    .ok()
+                    .and_then(|mut guard| guard.take())
+                {
+                    supervisor.stop();
+                }
+                // Dropping the bridge closes its loopback listener.
+                drop(state.take_proxy());
             } else if let Ok(root) = data_root() {
                 platform::clear_sidecar_pid(&root.join("goose-sidecar.pid"));
             }

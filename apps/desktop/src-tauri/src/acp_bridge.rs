@@ -98,9 +98,7 @@ impl AcpBridge {
     }
 
     /// Serves an external ACP agent that speaks NDJSON over the given child
-    /// pipes. EB T007 wires this to `backend::StdioSupervisor`; until then only
-    /// the tests construct it.
-    #[allow(dead_code)]
+    /// pipes. EB T008/T009 construct it from a `backend::StdioSupervisor`.
     pub(crate) fn start_child_stdio(pipes: ChildStdioPipes) -> io::Result<Self> {
         Self::start_with(
             Upstream::ChildStdio {
@@ -113,9 +111,8 @@ impl AcpBridge {
 
     /// Serves an external ACP agent reachable over `ws://` or `wss://`. The URL
     /// policy is applied here, once, so no connection can be opened to an
-    /// endpoint the user never could have configured. EB T007 supplies the
-    /// resolved token; until then only the tests construct this.
-    #[allow(dead_code)]
+    /// endpoint the user never could have configured. EB T008/T009 supply the
+    /// resolved token (EB T019 supplies the value; until then it is `None`).
     pub(crate) fn start_remote_ws(url: &str, token: Option<String>) -> io::Result<Self> {
         let target = validate_remote_ws(url)
             .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;

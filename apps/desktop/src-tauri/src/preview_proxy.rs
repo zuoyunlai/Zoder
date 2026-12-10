@@ -126,13 +126,15 @@ impl PreviewState {
 #[tauri::command]
 pub fn preview_open(
     app: tauri::AppHandle,
-    state: tauri::State<'_, crate::goose::GooseState>,
+    state: tauri::State<'_, crate::goose::BackendState>,
     preview: tauri::State<'_, PreviewState>,
     port: u16,
 ) -> Result<PreviewTarget, String> {
     use tauri::Manager;
 
-    let mut blocked = vec![state.proxy.port];
+    // The ACP bridge port is blocked whenever a bridge is up: a preview page
+    // must never be able to reach the agent endpoint.
+    let mut blocked: Vec<u16> = state.proxy_port().into_iter().collect();
     let sidecar = state.port.load(Ordering::SeqCst);
     if sidecar != 0 {
         blocked.push(sidecar);

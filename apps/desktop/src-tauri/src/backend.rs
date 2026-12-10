@@ -8,16 +8,11 @@
 //! credential broker is EB T019.
 //!
 //! EB T007 added the profile validation and persistence helpers plus the Tauri
-//! commands in `bootstrap.rs`; nothing in that surface is dead code. The process
-//! layer below stays unused until EB T008 (startup flow) and EB T009 (switching)
-//! call it: `ENV_ALLOWLIST`, `SPAWN_ATTEMPTS`, `SPAWN_BACKOFF_MS`,
-//! `STDERR_TAIL_BYTES`, `SPAWN_CANCELLED`, `is_cancelled`, `build_stdio_command`,
-//! `StderrTail`, `drain_stderr`, `StdioSupervisor`, `RetryPolicy`,
-//! `sleep_unless_cancelled`, `spawn_with_retry` and `spawn_with_policy`.
-
-// The Tauri commands now cover the profile half of this module; the supervisor
-// half is only referenced from this module's tests until EB T008/T009 call it, so
-// the module keeps a file-wide allow instead of per-item attributes.
+//! commands in `bootstrap.rs`. EB T008 (startup flow) and EB T009 (switching) now
+//! call the process layer: `spawn_with_retry`, `StdioSupervisor` and `is_cancelled`
+//! start external backends and recognize a cancel. What remains test-only
+//! (`stderr_tail`, `pid`, `tree_managed`, `spawn_with_policy`'s injected policy)
+//! keeps the file-wide allow instead of per-item attributes.
 #![allow(dead_code)]
 
 use serde::{Deserialize, Serialize};

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use crate::goose::GooseState;
+use crate::goose::BackendState;
 
 const MAX_PAIRING_CONNECTIONS: usize = 64;
 const MAX_FAILED_PAIR_ATTEMPTS: u32 = 5;
@@ -310,7 +310,7 @@ struct Gateway {
 #[tauri::command]
 pub fn start_pairing(
     app: AppHandle,
-    goose: tauri::State<'_, GooseState>,
+    goose: tauri::State<'_, BackendState>,
     pairing: tauri::State<'_, PairingState>,
     read_only: Option<bool>,
 ) -> Result<String, String> {

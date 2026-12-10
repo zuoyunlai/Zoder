@@ -1,4 +1,4 @@
-use crate::goose::GooseState;
+use crate::goose::BackendState;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;
@@ -242,7 +242,7 @@ pub fn matching_root(goose_home: &Path, workspace: &str) -> Option<PathBuf> {
 
 #[tauri::command]
 pub fn workspace_trust_status(
-    state: tauri::State<'_, GooseState>,
+    state: tauri::State<'_, BackendState>,
     workspace: String,
 ) -> Result<Option<String>, String> {
     status(&state.home, &workspace).map(|value| {
@@ -255,7 +255,7 @@ pub fn workspace_trust_status(
 
 #[tauri::command]
 pub fn set_workspace_trust(
-    state: tauri::State<'_, GooseState>,
+    state: tauri::State<'_, BackendState>,
     workspace: String,
     trusted: bool,
 ) -> Result<(), String> {
@@ -264,7 +264,7 @@ pub fn set_workspace_trust(
 
 #[tauri::command]
 pub fn list_workspace_trust(
-    state: tauri::State<'_, GooseState>,
+    state: tauri::State<'_, BackendState>,
 ) -> Result<Vec<TrustEntry>, String> {
     list(&state.home)
 }
