@@ -162,7 +162,11 @@ export interface SideChatState {
 export interface AppState {
   status: ConnectionStatus;
   backendStatus: BackendStatus | null;
-  /** InitializeResponse of the connected backend (FR-006); null before the first successful handshake. */
+  /**
+   * InitializeResponse of the last successful handshake (FR-006): may still
+   * describe the previous runtime while a switch is failing or erroring. Null
+   * before the first successful handshake.
+   */
   backendInfo: InitializeResponse | null;
   readOnly: boolean;
   sessions: SessionInfo[];

@@ -462,6 +462,36 @@ describe("app store sessions", () => {
     expect(store.getState().backendInfo?.agentInfo?.version).toBe("1.62.0");
   });
 
+  it("keeps no backendInfo when the replacement runtime never handshakes", async () => {
+    vi.useFakeTimers();
+    try {
+      class FailingInitializeConnection extends FakeConnection {
+        async initialize(): Promise<never> {
+          this.initializeCalls += 1;
+          throw new Error("sidecar not ready");
+        }
+      }
+      const first = new FakeConnection();
+      const failing = new FailingInitializeConnection();
+      const store = makeReconnectStore(first, failing);
+
+      await store.getState().init();
+      expect(store.getState().backendInfo).toEqual(INITIALIZE_PAYLOAD);
+
+      const reset = store.getState().resetBackend();
+      await vi.advanceTimersByTimeAsync(60_000);
+      await reset;
+
+      // The retry budget was spent and the replacement never handshook: the
+      // reset's clear must survive instead of falling back to the old payload.
+      expect(failing.initializeCalls).toBeGreaterThan(1);
+      expect(store.getState().backendInfo).toBeNull();
+      expect(store.getState().status).toBe("error");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("replays history when opening a session without duplicating it", async () => {
     const store = makeStore();
     await store.getState().init();
@@ -2013,6 +2043,47 @@ describe("app store reconnection", () => {
     expect(store.getState().status).toBe("ready");
     expect(store.getState().backendInfo).toEqual(second.initializeResult);
     vi.useRealTimers();
+  });
+
+  it("does not store backendInfo from a superseded reconnect attempt", async () => {
+    vi.useFakeTimers();
+    try {
+      const first = new FakeConnection();
+      const second = new FakeConnection();
+      second.initializeResult = {
+        ...INITIALIZE_PAYLOAD,
+        agentInfo: { name: "goose", version: "1.62.0" },
+      };
+      let releaseInitialize!: () => void;
+      const handshake = new Promise<InitializeResponse>((resolve) => {
+        releaseInitialize = () => resolve(second.initializeResult);
+      });
+      second.initialize = async () => {
+        second.initializeCalls += 1;
+        return handshake;
+      };
+      const store = makeReconnectStore(first, second);
+
+      await store.getState().init();
+      expect(store.getState().backendInfo).toEqual(INITIALIZE_PAYLOAD);
+
+      first.emitClosed();
+      await vi.advanceTimersByTimeAsync(1100);
+      // The reconnect attempt has dialed and is parked inside `initialize`.
+      expect(second.initializeCalls).toBe(1);
+
+      // A session switch owns the connection now, so the pending handshake is
+      // superseded: its payload must never reach `backendInfo`.
+      await store.getState().openSession("s2");
+
+      releaseInitialize();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(store.getState().backendInfo).toEqual(INITIALIZE_PAYLOAD);
+      expect(store.getState().backendInfo?.agentInfo?.version).toBe("1.61.1");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("sends a message queued before the connection dropped", async () => {
