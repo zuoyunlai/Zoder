@@ -46,6 +46,163 @@ impl Drop for RestartGuard {
     }
 }
 
+pub(crate) trait RestartHost {
+    fn exiting(&self) -> bool;
+    fn stop_previous(&mut self);
+    fn kill_stale(&mut self) -> Result<(), String>;
+    fn spawn(&mut self) -> Result<(), String>;
+    fn record_pid(&mut self) -> Result<(), String>;
+    fn wait_ready(&mut self) -> Option<u16>;
+    fn commit(&mut self, port: u16) -> Result<(), String>;
+    fn cleanup_child(&mut self);
+    fn sleep(&mut self, delay: std::time::Duration);
+}
+
+pub(crate) fn run_restart(host: &mut impl RestartHost) -> Result<(), String> {
+    let mut last_error = String::from("Zoder 后端未能重新启动");
+    for attempt in 0..3 {
+        if host.exiting() {
+            return Err("应用正在退出".to_string());
+        }
+        if attempt > 0 {
+            host.sleep(std::time::Duration::from_millis(300 * attempt));
+        }
+        if let Err(error) = host.spawn() {
+            last_error = format!("无法启动 Zoder 后端：{error}");
+            continue;
+        }
+        if let Err(error) = host.record_pid() {
+            host.cleanup_child();
+            last_error = format!("无法记录 Zoder 后端进程：{error}");
+            continue;
+        }
+        let Some(port) = host.wait_ready() else {
+            host.cleanup_child();
+            last_error = "Zoder 后端未在启动超时内就绪".to_string();
+            continue;
+        };
+        if host.exiting() {
+            host.cleanup_child();
+            return Err("应用正在退出".to_string());
+        }
+        host.commit(port)?;
+        return Ok(());
+    }
+    Err(last_error)
+}
+
+struct RealRestartHost<'a> {
+    state: &'a GooseState,
+    goose_bin: std::path::PathBuf,
+    child: Option<std::process::Child>,
+}
+
+impl RealRestartHost<'_> {
+    fn new(state: &GooseState) -> RealRestartHost<'_> {
+        RealRestartHost {
+            state,
+            goose_bin: crate::goose::resolve_goose_binary(),
+            child: None,
+        }
+    }
+}
+
+impl RestartHost for RealRestartHost<'_> {
+    fn exiting(&self) -> bool {
+        self.state.exiting.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn stop_previous(&mut self) {
+        // Stop handing the sidecar secret to a port that is about to be reused.
+        self.state
+            .port
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+        let previous = self
+            .state
+            .child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(mut child) = previous {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    fn kill_stale(&mut self) -> Result<(), String> {
+        crate::platform::kill_stale_sidecar(&self.state.pid_file).map_err(|error| error.to_string())
+    }
+
+    fn spawn(&mut self) -> Result<(), String> {
+        let child = crate::goose::spawn_goose(
+            &self.state.home,
+            &self.state.token,
+            &self.state.broker_url,
+            &self.state.broker_token,
+        )
+        .map_err(|error| error.to_string())?;
+        self.child = Some(child);
+        Ok(())
+    }
+
+    fn record_pid(&mut self) -> Result<(), String> {
+        let child = self
+            .child
+            .as_ref()
+            .ok_or_else(|| "后端进程状态不可用".to_string())?;
+        crate::platform::record_sidecar_pid(&self.state.pid_file, child, &self.goose_bin)
+            .map_err(|error| error.to_string())
+    }
+
+    fn wait_ready(&mut self) -> Option<u16> {
+        let child = self.child.as_mut()?;
+        crate::goose::wait_for_discovered_sidecar(
+            child,
+            &self.state.token,
+            crate::goose::SIDECAR_READY_TIMEOUT,
+        )
+    }
+
+    fn commit(&mut self, port: u16) -> Result<(), String> {
+        let child = self
+            .child
+            .as_ref()
+            .ok_or_else(|| "后端进程状态不可用".to_string())?;
+        self.state
+            .port
+            .store(port, std::sync::atomic::Ordering::SeqCst);
+        let job = crate::platform::keep_sidecar_alive_with_app(child);
+        let old_job = {
+            let mut guard = self
+                .state
+                .job
+                .lock()
+                .map_err(|_| "后端进程状态不可用".to_string())?;
+            std::mem::replace(&mut *guard, job)
+        };
+        crate::platform::close_sidecar_job(old_job);
+        let mut guard = self
+            .state
+            .child
+            .lock()
+            .map_err(|_| "后端进程状态不可用".to_string())?;
+        *guard = self.child.take();
+        Ok(())
+    }
+
+    fn cleanup_child(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        crate::platform::clear_sidecar_pid(&self.state.pid_file);
+    }
+
+    fn sleep(&mut self, delay: std::time::Duration) {
+        std::thread::sleep(delay);
+    }
+}
+
 // Blocking process control runs on Tauri's blocking pool, not an async worker.
 #[tauri::command(async)]
 pub fn restart_backend(state: State<'_, GooseState>) -> Result<(), String> {
@@ -61,101 +218,14 @@ pub fn restart_backend(state: State<'_, GooseState>) -> Result<(), String> {
         return Err("后端正在重启，请稍候".to_string());
     }
     let _restart_guard = RestartGuard;
-    fn aborting(state: &GooseState) -> bool {
-        state.exiting.load(std::sync::atomic::Ordering::SeqCst)
-    }
-    fn abort_restart(state: &GooseState, child: &mut std::process::Child) -> Result<(), String> {
-        let _ = child.kill();
-        let _ = child.wait();
-        crate::platform::clear_sidecar_pid(&state.pid_file);
-        Err("应用正在退出".to_string())
-    }
 
-    if aborting(&state) {
+    let mut host = RealRestartHost::new(&state);
+    if host.exiting() {
         return Err("应用正在退出".to_string());
     }
-
-    // Stop handing the sidecar secret to a port that is about to be reused.
-    state.port.store(0, std::sync::atomic::Ordering::SeqCst);
-    let previous = {
-        let mut guard = state
-            .child
-            .lock()
-            .map_err(|_| "后端进程状态不可用".to_string())?;
-        guard.take()
-    };
-    if let Some(mut child) = previous {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    crate::platform::kill_stale_sidecar(&state.pid_file).map_err(|error| error.to_string())?;
-
-    let goose_bin = crate::goose::resolve_goose_binary();
-    let mut last_error = String::from("Zoder 后端未能重新启动");
-    for attempt in 0..3 {
-        if aborting(&state) {
-            return Err("应用正在退出".to_string());
-        }
-        if attempt > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(300 * attempt));
-        }
-        let mut child = match crate::goose::spawn_goose(
-            &state.home,
-            &state.token,
-            &state.broker_url,
-            &state.broker_token,
-        ) {
-            Ok(child) => child,
-            Err(error) => {
-                last_error = format!("无法启动 Zoder 后端：{error}");
-                continue;
-            }
-        };
-        if let Err(error) = crate::platform::record_sidecar_pid(&state.pid_file, &child, &goose_bin)
-        {
-            let _ = child.kill();
-            let _ = child.wait();
-            crate::platform::clear_sidecar_pid(&state.pid_file);
-            last_error = format!("无法记录 Zoder 后端进程：{error}");
-            continue;
-        }
-        if aborting(&state) {
-            return abort_restart(&state, &mut child);
-        }
-        let Some(port) = crate::goose::wait_for_discovered_sidecar(
-            &mut child,
-            &state.token,
-            crate::goose::SIDECAR_READY_TIMEOUT,
-        ) else {
-            let _ = child.kill();
-            let _ = child.wait();
-            crate::platform::clear_sidecar_pid(&state.pid_file);
-            last_error = "Zoder 后端未在启动超时内就绪".to_string();
-            continue;
-        };
-        if aborting(&state) {
-            return abort_restart(&state, &mut child);
-        }
-        state.port.store(port, std::sync::atomic::Ordering::SeqCst);
-
-        let job = crate::platform::keep_sidecar_alive_with_app(&child);
-        let old_job = {
-            let mut guard = state
-                .job
-                .lock()
-                .map_err(|_| "后端进程状态不可用".to_string())?;
-            std::mem::replace(&mut *guard, job)
-        };
-        crate::platform::close_sidecar_job(old_job);
-        let mut guard = state
-            .child
-            .lock()
-            .map_err(|_| "后端进程状态不可用".to_string())?;
-        *guard = Some(child);
-        return Ok(());
-    }
-
-    Err(last_error)
+    host.stop_previous();
+    host.kill_stale()?;
+    run_restart(&mut host)
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -179,5 +249,100 @@ pub fn app_diagnostics(state: State<'_, GooseState>) -> Diagnostics {
         sidecar_log: crate::goose::sidecar_log_path(&state.home)
             .to_string_lossy()
             .into_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[derive(Default)]
+    struct FakeHost {
+        spawn_results: Vec<Result<(), String>>,
+        ready_results: Vec<Option<u16>>,
+        exiting: bool,
+        commits: Vec<u16>,
+        sleeps: Vec<Duration>,
+        cleaned: usize,
+    }
+
+    impl RestartHost for FakeHost {
+        fn exiting(&self) -> bool {
+            self.exiting
+        }
+        fn stop_previous(&mut self) {}
+        fn kill_stale(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn spawn(&mut self) -> Result<(), String> {
+            self.spawn_results.remove(0)
+        }
+        fn record_pid(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn wait_ready(&mut self) -> Option<u16> {
+            self.ready_results.remove(0)
+        }
+        fn commit(&mut self, port: u16) -> Result<(), String> {
+            self.commits.push(port);
+            Ok(())
+        }
+        fn cleanup_child(&mut self) {
+            self.cleaned += 1;
+        }
+        fn sleep(&mut self, delay: Duration) {
+            self.sleeps.push(delay);
+        }
+    }
+
+    #[test]
+    fn restart_succeeds_on_first_ready() {
+        let mut host = FakeHost {
+            spawn_results: vec![Ok(())],
+            ready_results: vec![Some(5199)],
+            ..Default::default()
+        };
+        assert!(run_restart(&mut host).is_ok());
+        assert_eq!(host.commits, vec![5199]);
+        assert!(host.sleeps.is_empty());
+        assert_eq!(host.cleaned, 0);
+    }
+
+    #[test]
+    fn restart_retries_spawn_failures_with_backoff() {
+        let mut host = FakeHost {
+            spawn_results: vec![Err("boom".into()), Err("boom".into()), Ok(())],
+            ready_results: vec![Some(5199)],
+            ..Default::default()
+        };
+        assert!(run_restart(&mut host).is_ok());
+        assert_eq!(
+            host.sleeps,
+            vec![Duration::from_millis(300), Duration::from_millis(600)]
+        );
+    }
+
+    #[test]
+    fn restart_retries_ready_timeouts() {
+        let mut host = FakeHost {
+            spawn_results: vec![Ok(()), Ok(())],
+            ready_results: vec![None, Some(5200)],
+            ..Default::default()
+        };
+        assert!(run_restart(&mut host).is_ok());
+        assert_eq!(host.commits, vec![5200]);
+        assert_eq!(host.cleaned, 1);
+    }
+
+    #[test]
+    fn restart_aborts_when_exiting() {
+        let mut host = FakeHost {
+            exiting: true,
+            spawn_results: vec![Ok(())],
+            ready_results: vec![Some(5199)],
+            ..Default::default()
+        };
+        assert_eq!(run_restart(&mut host).unwrap_err(), "应用正在退出");
     }
 }
