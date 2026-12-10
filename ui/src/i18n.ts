@@ -1618,6 +1618,28 @@ const EN: Record<string, string> = {
   "右栏：预览": "Dock: Preview",
   "当前后端不支持该功能": "This feature is not supported by the current backend",
   "切换到内置后端后可用": "Switch to the built-in backend to use it",
+  "确认外部后端“{name}”": "Confirm external backend \"{name}\"",
+  "保存前请核对这条命令就是你要运行的；确认后命令的任何改动都需要重新确认。":
+    "Check that this is the command you mean to run; any later change to it needs a new confirmation.",
+  "外部智能体以你的身份运行，不受 Zoder 的工作区信任与命令策略保护。":
+    "The external agent runs as you and is NOT protected by Zoder's workspace trust or command policy.",
+  "它可能读写你的文件并访问网络；请只确认你信任的命令。":
+    "It can read and write your files and reach the network; confirm only commands you trust.",
+  "（无）": "(none)",
+  "正在检查…": "Checking…",
+  "已确认": "Confirmed",
+  "需要重新确认": "Confirmation required",
+  "命令指纹：{hash}": "Command fingerprint: {hash}",
+  "检查未通过：": "Check did not pass:",
+  "原因：{reason}": "Reason: {reason}",
+  "后端操作失败：{message}": "Backend action failed: {message}",
+  "确认并保存": "Confirm and save",
+  "可执行文件": "Executable",
+  "工作目录": "Working directory",
+  "地址": "URL",
+  "远程目标": "Remote target",
+  "远程命令": "Remote command",
+  "远程工作区": "Remote workspace",
 };
 
 export function hasEnglishTranslation(key: string): boolean {

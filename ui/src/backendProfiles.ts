@@ -1,0 +1,137 @@
+/**
+ * Wire shapes for external ACP backends (`backends.json`, `backend_*` commands)
+ * and the pure mapping the trust dialog uses to describe what will run.
+ *
+ * Only the fields the UI reads are mirrored; `apps/desktop/src-tauri/src/backend.rs`
+ * is the authority and stores no secret in the profile: stdio keeps environment
+ * *names* and a WebSocket profile keeps a `tokenRef` handle.
+ */
+
+export type BackendTransport =
+  | { kind: "bundled" }
+  | {
+      kind: "stdio";
+      command: string;
+      args: string[];
+      cwd: string;
+      envNames: string[];
+    }
+  | { kind: "webSocket"; url: string; tokenRef?: string | null }
+  | {
+      kind: "ssh";
+      host: string;
+      user: string;
+      port: number;
+      identityFile?: string | null;
+      remoteCommand: string;
+      remoteWorkspace: string;
+      connectTimeoutMs: number;
+    };
+
+export type BackendProfile = {
+  id: string;
+  name: string;
+  transport: BackendTransport;
+  trustedHash?: string | null;
+};
+
+/** The `initialize` handshake a live stdio probe reported (FR-008). */
+export type BackendLiveTestView = {
+  agentName?: string | null;
+  agentVersion?: string | null;
+  protocolVersion?: number | null;
+  capabilities?: unknown;
+};
+
+/**
+ * Result of `backend_test`. `hash` is the fingerprint of the profile *as sent*
+ * and is what gets persisted as `trustedHash`; `confirmed` says whether the
+ * stored `trustedHash` vouched for exactly this target. An unconfirmed profile
+ * only gets the static check, so calling this on mount never spawns anything.
+ */
+export type BackendTestView = {
+  ok: boolean;
+  problems: string[];
+  resolved?: string | null;
+  hash: string;
+  confirmed: boolean;
+  live?: BackendLiveTestView | null;
+  reason?: string | null;
+  elapsedMs?: number | null;
+};
+
+export type BackendListView = {
+  version: number;
+  activeId: string;
+  profiles: BackendProfile[];
+};
+
+/**
+ * A labelled line of the confirmation. `labelKey` goes through `t()`; a `null`
+ * value means the profile has nothing there and the dialog renders its own
+ * localized placeholder, so no raw text is ever shown untranslated.
+ */
+export type BackendTargetRow = { labelKey: string; value: string | null };
+
+/**
+ * Drops the parts of a URL that can carry a credential: the query/fragment
+ * (`?token=…`) and any `user:pass@` userinfo. Used only as a fallback when
+ * `backend_test` could not resolve the target, because `resolved` is already
+ * the redacted form the Rust side returns.
+ */
+function withoutUrlSecrets(url: string): string {
+  const withoutQuery = url.split(/[?#]/, 1)[0] ?? "";
+  return withoutQuery.replace(/^([a-zA-Z][\w+.-]*:\/\/)[^/@]*@/, "$1");
+}
+
+/**
+ * What the user is about to trust, per transport. `resolved` is the absolute
+ * executable `backend_test` resolved; without it the raw command is shown so a
+ * failed or missing resolution is never hidden — nothing here trims a value.
+ */
+export function describeBackendTarget(
+  transport: BackendTransport,
+  resolved?: string | null,
+): { rows: BackendTargetRow[] } {
+  switch (transport.kind) {
+    case "stdio":
+      return {
+        rows: [
+          { labelKey: "可执行文件", value: resolved || transport.command },
+          {
+            labelKey: "参数",
+            value: transport.args.length > 0 ? transport.args.join(" ") : null,
+          },
+          { labelKey: "工作目录", value: transport.cwd || null },
+        ],
+      };
+    case "webSocket":
+      return {
+        rows: [
+          {
+            labelKey: "地址",
+            value: resolved || withoutUrlSecrets(transport.url),
+          },
+        ],
+      };
+    case "ssh":
+      return {
+        rows: [
+          {
+            labelKey: "远程目标",
+            value: `${transport.user}@${transport.host}:${transport.port}`,
+          },
+          { labelKey: "远程命令", value: transport.remoteCommand || null },
+          { labelKey: "远程工作区", value: transport.remoteWorkspace || null },
+        ],
+      };
+    case "bundled":
+      // The bundled backend is not a confirmation case: nothing external runs.
+      return { rows: [] };
+  }
+}
+
+/** The short fingerprint the dialog shows; `trustedHash` stores the full one. */
+export function shortFingerprint(hash: string): string {
+  return hash.slice(0, 12);
+}
