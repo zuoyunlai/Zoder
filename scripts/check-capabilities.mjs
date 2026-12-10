@@ -112,18 +112,24 @@ export function checkCapabilities({
     .filter((stem) => !declaredSet.has(stem))
     .sort();
 
+  const counts = {
+    registry: registry.length,
+    declared: declared.length,
+    allowed: allowed.length,
+    generated: permissionFiles.length,
+  };
+
   return {
+    // Fails closed: an empty registry or an empty GATED_COMMANDS means the
+    // parser found nothing, so the empty diff lists below prove nothing.
     ok:
+      counts.registry > 0 &&
+      counts.declared > 0 &&
       missingInBuild.length === 0 &&
       missingInCapability.length === 0 &&
       extraInCapability.length === 0 &&
       stalePermissions.length === 0,
-    counts: {
-      registry: registry.length,
-      declared: declared.length,
-      allowed: allowed.length,
-      generated: permissionFiles.length,
-    },
+    counts,
     missingInBuild,
     missingInCapability,
     extraInCapability,
@@ -185,6 +191,19 @@ if (invokedDirectly) {
     "generated permissions for undeclared commands; delete the stale TOMLs",
     result.stalePermissions,
   );
+
+  // The diff lists above are empty when nothing was parsed, so say so plainly
+  // instead of exiting 1 with no explanation.
+  if (counts.registry === 0) {
+    console.error(
+      "error: no commands parsed from src/main.rs; expected a tauri::generate_handler![...] registry (did invoke_handler move to lib.rs?)",
+    );
+  }
+  if (counts.declared === 0) {
+    console.error(
+      "error: no commands parsed from build.rs; expected a GATED_COMMANDS array",
+    );
+  }
 
   if (!result.ok) {
     process.exit(1);
