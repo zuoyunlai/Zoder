@@ -135,3 +135,27 @@ export function describeBackendTarget(
 export function shortFingerprint(hash: string): string {
   return hash.slice(0, 12);
 }
+
+/** Recursively sorts object keys; array order is content and is preserved. */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value !== null && typeof value === "object") {
+    const source = value as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.keys(source)
+        .sort()
+        .map((key) => [key, canonical(source[key])]),
+    );
+  }
+  return value;
+}
+
+/**
+ * Identity of a profile by content, for effects that must re-run only when the
+ * target really changes. `JSON.stringify` alone is key-order sensitive, so an
+ * equivalent profile with reordered fields would look different and — for an
+ * already confirmed profile — trigger a second live probe.
+ */
+export function backendProfileKey(profile: BackendProfile): string {
+  return JSON.stringify(canonical(profile));
+}

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { hasEnglishTranslation } from "./i18n";
 import {
+  backendProfileKey,
   describeBackendTarget,
   shortFingerprint,
+  type BackendProfile,
   type BackendTransport,
 } from "./backendProfiles";
 
@@ -112,5 +114,81 @@ describe("shortFingerprint", () => {
 
   it("returns a short hash unchanged", () => {
     expect(shortFingerprint("abc")).toBe("abc");
+  });
+});
+
+describe("backendProfileKey", () => {
+  const stdioTransport: Extract<BackendTransport, { kind: "stdio" }> = {
+    kind: "stdio",
+    command: "claude",
+    args: ["--acp", "--verbose"],
+    cwd: "D:\\work",
+    envNames: ["ANTHROPIC_API_KEY"],
+  };
+  const profile: BackendProfile = {
+    id: "claude-code",
+    name: "Claude Code",
+    trustedHash: null,
+    transport: stdioTransport,
+  };
+
+  it("is stable across field insertion order", () => {
+    const reordered: BackendProfile = {
+      transport: {
+        envNames: ["ANTHROPIC_API_KEY"],
+        cwd: "D:\\work",
+        args: ["--acp", "--verbose"],
+        command: "claude",
+        kind: "stdio",
+      },
+      trustedHash: null,
+      name: "Claude Code",
+      id: "claude-code",
+    };
+
+    expect(backendProfileKey(reordered)).toBe(backendProfileKey(profile));
+    expect(backendProfileKey(profile)).toBe(
+      backendProfileKey({
+        ...profile,
+        transport: { ...stdioTransport, cwd: "D:\\work" },
+      }),
+    );
+  });
+
+  it("changes whenever any part of the profile changes", () => {
+    const base = backendProfileKey(profile);
+    const variants: BackendProfile[] = [
+      { ...profile, id: "other" },
+      { ...profile, name: "Other" },
+      { ...profile, trustedHash: "abc" },
+      { ...profile, transport: { ...stdioTransport, command: "claude2" } },
+      { ...profile, transport: { ...stdioTransport, args: ["--acp"] } },
+      { ...profile, transport: { ...stdioTransport, args: ["--verbose", "--acp"] } },
+      { ...profile, transport: { ...stdioTransport, cwd: "D:\\other" } },
+      { ...profile, transport: { ...stdioTransport, envNames: [] } },
+    ];
+
+    for (const variant of variants) {
+      expect(backendProfileKey(variant)).not.toBe(base);
+    }
+  });
+
+  it("keyed on the URL for a WebSocket profile", () => {
+    const ws = (url: string): BackendProfile => ({
+      id: "remote",
+      name: "Remote",
+      transport: { kind: "webSocket", url, tokenRef: null },
+    });
+
+    expect(backendProfileKey(ws("wss://a.example.com/acp"))).not.toBe(
+      backendProfileKey(ws("wss://b.example.com/acp")),
+    );
+    expect(backendProfileKey(ws("wss://a.example.com/acp"))).toBe(
+      backendProfileKey({
+        transport: { tokenRef: null, url: "wss://a.example.com/acp", kind: "webSocket" },
+        name: "Remote",
+        id: "remote",
+      }),
+    );
   });
 });
