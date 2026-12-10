@@ -8,9 +8,11 @@ import {
   X,
 } from "lucide-react";
 import { useT } from "../i18n";
+import { useCapability } from "../backendCapabilities";
 import { projectForPath, type Project } from "../projects";
 import { formatSessionTime, isArchived } from "../sessionArchive";
 import { canonicalWorkspaceKey, workspaceName } from "../workspace";
+import { UnsupportedNotice } from "./UnsupportedNotice";
 
 export interface ArchiveManagerProps {
   open: boolean;
@@ -43,6 +45,7 @@ export function ArchiveManager({
   onUnarchiveWorkspace,
 }: ArchiveManagerProps) {
   const t = useT();
+  const sessionOpsOff = useCapability("sessionOps") === "off";
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement | null>(null);
 
@@ -127,6 +130,12 @@ export function ArchiveManager({
           </button>
         </div>
 
+        {sessionOpsOff ? (
+          <div className="mt-4">
+            <UnsupportedNotice capability="sessionOps" />
+          </div>
+        ) : null}
+
         <div className="relative mt-4">
           <Search className="pointer-events-none absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
           <input
@@ -202,20 +211,22 @@ export function ArchiveManager({
                             >
                               {t("打开")}
                             </button>
-                            <button
-                              type="button"
-                              aria-label={t("恢复 {title}", { title })}
-                              title={
-                                workspaceArchived
-                                  ? t("恢复工作区后此会话才会重新出现")
-                                  : t("恢复")
-                              }
-                              disabled={workspaceArchived}
-                              onClick={() => onUnarchiveSession(session)}
-                              className="rounded border border-border px-2 py-1 hover:bg-accent disabled:opacity-50"
-                            >
-                              {t("恢复")}
-                            </button>
+                            {sessionOpsOff ? null : (
+                              <button
+                                type="button"
+                                aria-label={t("恢复 {title}", { title })}
+                                title={
+                                  workspaceArchived
+                                    ? t("恢复工作区后此会话才会重新出现")
+                                    : t("恢复")
+                                }
+                                disabled={workspaceArchived}
+                                onClick={() => onUnarchiveSession(session)}
+                                className="rounded border border-border px-2 py-1 hover:bg-accent disabled:opacity-50"
+                              >
+                                {t("恢复")}
+                              </button>
+                            )}
                             <button
                               type="button"
                               aria-label={t("删除 {title}", { title })}

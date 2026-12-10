@@ -26,6 +26,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { createProject, type Project } from "../projects";
+import { useCapability } from "../backendCapabilities";
 import { createVersionedStorage } from "../settings/schema";
 import { useT } from "../i18n";
 import { normalizeWorkspacePath, workspaceName } from "../workspace";
@@ -183,6 +184,7 @@ export function SessionList({
   canCreateProject = true,
 }: SessionListProps) {
   const t = useT();
+  const sessionOpsOff = useCapability("sessionOps") === "off";
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
   const [menuFor, setMenuFor] = useState<{
     group: SessionGroup;
@@ -615,15 +617,17 @@ export function SessionList({
                               >
                                 <MoreHorizontal className="h-3.5 w-3.5" />
                               </button>
-                              <button
-                                type="button"
-                                aria-label={t("归档 {title}", { title })}
-                                title={t("归档会话")}
-                                onClick={() => onArchive(session)}
-                                className="rounded p-1 text-muted-foreground hover:text-foreground"
-                              >
-                                <Archive className="h-3.5 w-3.5" />
-                              </button>
+                              {sessionOpsOff ? null : (
+                                <button
+                                  type="button"
+                                  aria-label={t("归档 {title}", { title })}
+                                  title={t("归档会话")}
+                                  onClick={() => onArchive(session)}
+                                  className="rounded p-1 text-muted-foreground hover:text-foreground"
+                                >
+                                  <Archive className="h-3.5 w-3.5" />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 aria-label={
@@ -654,6 +658,7 @@ export function SessionList({
           );
         })}
         {onManageArchives &&
+        !sessionOpsOff &&
         (archivedCount > 0 || archivedWorkspaces.length > 0) ? (
           <li className="mb-2 mt-2 border-t border-border pt-2">
             <button
@@ -782,17 +787,19 @@ export function SessionList({
             <Pin className="h-3.5 w-3.5" />
             {menuSessionPinned ? t("取消置顶") : t("置顶会话")}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSessionMenu(null);
-              onRename(sessionMenu.session);
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-            {t("重命名")}
-          </button>
+          {sessionOpsOff ? null : (
+            <button
+              type="button"
+              onClick={() => {
+                setSessionMenu(null);
+                onRename(sessionMenu.session);
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              {t("重命名")}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -804,97 +811,103 @@ export function SessionList({
             <Copy className="h-3.5 w-3.5" />
             {t("复制 Session ID")}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSessionMenu(null);
-              onExport(sessionMenu.session);
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
-          >
-            <Download className="h-3.5 w-3.5" />
-            {t("导出 Markdown")}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSessionMenu(null);
-              onExportHtml(sessionMenu.session);
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
-          >
-            <FileCode className="h-3.5 w-3.5" />
-            {t("导出 HTML")}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSessionMenu(null);
-              onExportHtmlAs(sessionMenu.session);
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
-          >
-            <Save className="h-3.5 w-3.5" />
-            {t("导出为 HTML 到…")}
-          </button>
-          <button
-            type="button"
-            onClick={() => setMoveMenuOpen((open) => !open)}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
-          >
-            <FolderOpen className="h-3.5 w-3.5" />
-            <span className="flex-1">{t("移动到工作区")}</span>
-            <ChevronRight className="h-3 w-3 text-muted-foreground" />
-          </button>
-          {moveMenuOpen ? (
-            <div className="ml-6 border-l border-border pl-1">
-              {workspaces.filter(
-                (workspace) =>
-                  normalizeWorkspacePath(workspace.path) !==
-                  normalizeWorkspacePath(sessionMenu.session.cwd),
-              ).length === 0 ? (
-                <p className="px-3 py-1 text-xs text-muted-foreground">
-                  {t("没有其他工作区")}
-                </p>
-              ) : (
-                workspaces
-                  .filter(
+          {sessionOpsOff ? null : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setSessionMenu(null);
+                  onExport(sessionMenu.session);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+              >
+                <Download className="h-3.5 w-3.5" />
+                {t("导出 Markdown")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSessionMenu(null);
+                  onExportHtml(sessionMenu.session);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+              >
+                <FileCode className="h-3.5 w-3.5" />
+                {t("导出 HTML")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSessionMenu(null);
+                  onExportHtmlAs(sessionMenu.session);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {t("导出为 HTML 到…")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMoveMenuOpen((open) => !open)}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                <span className="flex-1">{t("移动到工作区")}</span>
+                <ChevronRight className="h-3 w-3 text-muted-foreground" />
+              </button>
+              {moveMenuOpen ? (
+                <div className="ml-6 border-l border-border pl-1">
+                  {workspaces.filter(
                     (workspace) =>
                       normalizeWorkspacePath(workspace.path) !==
                       normalizeWorkspacePath(sessionMenu.session.cwd),
-                  )
-                  .map((workspace) => (
-                    <button
-                      key={workspace.path}
-                      type="button"
-                      onClick={() => {
-                        setSessionMenu(null);
-                        setMoveMenuOpen(false);
-                        onMoveSession?.(
-                          sessionMenu.session.sessionId,
-                          workspace.path,
-                        );
-                      }}
-                      className="flex w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-accent"
-                    >
-                      {workspace.name}
-                    </button>
-                  ))
-              )}
-            </div>
-          ) : null}
+                  ).length === 0 ? (
+                    <p className="px-3 py-1 text-xs text-muted-foreground">
+                      {t("没有其他工作区")}
+                    </p>
+                  ) : (
+                    workspaces
+                      .filter(
+                        (workspace) =>
+                          normalizeWorkspacePath(workspace.path) !==
+                          normalizeWorkspacePath(sessionMenu.session.cwd),
+                      )
+                      .map((workspace) => (
+                        <button
+                          key={workspace.path}
+                          type="button"
+                          onClick={() => {
+                            setSessionMenu(null);
+                            setMoveMenuOpen(false);
+                            onMoveSession?.(
+                              sessionMenu.session.sessionId,
+                              workspace.path,
+                            );
+                          }}
+                          className="flex w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-accent"
+                        >
+                          {workspace.name}
+                        </button>
+                      ))
+                  )}
+                </div>
+              ) : null}
+            </>
+          )}
           <div className="my-1 border-t border-border" />
-          <button
-            type="button"
-            onClick={() => {
-              setSessionMenu(null);
-              onArchive(sessionMenu.session);
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
-          >
-            <Archive className="h-3.5 w-3.5" />
-            {t("归档会话")}
-          </button>
+          {sessionOpsOff ? null : (
+            <button
+              type="button"
+              onClick={() => {
+                setSessionMenu(null);
+                onArchive(sessionMenu.session);
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+            >
+              <Archive className="h-3.5 w-3.5" />
+              {t("归档会话")}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

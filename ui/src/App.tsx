@@ -128,6 +128,7 @@ import { searchMarkdownSectionMentions } from "./markdownMentions";
 import type { ComposerHandle } from "./components/Composer";
 import type { FileSelection } from "./components/FilePreview";
 import { useAppStore, type BackendStatus } from "./state/store";
+import { useCapability } from "./backendCapabilities";
 import {
   hydrateDrafts,
   loadDrafts,
@@ -291,6 +292,9 @@ export default function App() {
   const status = useAppStore((state) => state.status);
   const backendStatus = useAppStore((state) => state.backendStatus);
   const readOnly = useAppStore((state) => state.readOnly);
+  // Visible-surface gate (FR-007): `"unknown"` keeps today's behavior.
+  const sessionOpsOff = useCapability("sessionOps") === "off";
+  const dictationOff = useCapability("dictation") === "off";
   const platform = usePlatformCapabilities();
   const attentionCenterEnabled = useFeature("AttentionCenter");
   const contextChipsEnabled = useFeature("ContextChips");
@@ -2131,6 +2135,11 @@ export default function App() {
       onSelect: () => insertCommand("doctor"),
     },
   ];
+  // The export entry reaches a sessionOps backend call; hide it when the
+  // family is off (the other entries are local prompt insertions).
+  const visibleComposerMenuActions = sessionOpsOff
+    ? composerMenuActions.filter((action) => action.id !== "export")
+    : composerMenuActions;
 
   const paletteCommands: Command[] = [
     {
@@ -2375,7 +2384,7 @@ export default function App() {
                 chips={contextChipsEnabled ? composerChips : undefined}
                 mode={composerMode}
                 model={composerModel}
-                menuActions={composerMenuActions}
+                menuActions={visibleComposerMenuActions}
                 composerRef={composerRef}
                 contentWidth={chatWidth}
                 showThinking={showThinking}
@@ -2392,8 +2401,10 @@ export default function App() {
                   platform.workspaceFiles ? attachMention : undefined
                 }
                 onOpenAttachment={openAttachment}
-                dictation={dictation}
-                onToggleDictation={() => void toggleDictation()}
+                dictation={dictationOff ? undefined : dictation}
+                onToggleDictation={
+                  dictationOff ? undefined : () => void toggleDictation()
+                }
                 onDraftChange={(text) =>
                   setDrafts((previous) => ({
                     ...previous,
@@ -2413,7 +2424,7 @@ export default function App() {
                     ? undefined
                     : handleBranch
                 }
-                onRegenerate={regenerateLast}
+                onRegenerate={sessionOpsOff ? undefined : regenerateLast}
                 onAlwaysAllowTool={(toolName) =>
                   void setToolPermissions([
                     { toolName, permission: "always_allow" },
