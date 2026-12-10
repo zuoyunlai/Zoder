@@ -2,7 +2,7 @@
 
 - 代码核实日期：2026-12-09
 - 手工核实：2026-12-10 在本机跑了一轮 `goose acp`（stdio）与 `goose serve`（WS）的 ACP 序列，被测版本 **goose 1.61.1**（PATH 安装的发行版，不是 `.build/goose` 的 v1.62.0，也不是 §5 的规划版本）；结论回填在 §1、§2、§4、§8、§9
-- 代码核实：`feat/external-backend` 分支，提交 `678b550` 为止的 T001–T022 与 T028–T032；T023–T027 为实测（见各节），T033–T035 未做；引用 Zoder 自身代码时只给文件与符号，不给行号（行号会漂移）
+- 代码核实：`feat/external-backend` 分支，提交 `678b550` 为止的 T001–T022 与 T028–T032；T023（文档）、T024（e2e）见各节，T025–T027 为实测，T033–T035 未做；引用 Zoder 自身代码时只给文件与符号，不给行号（行号会漂移）
 - 上游基线：goose `v1.62.0`（tag `v1.62.0`，commit `12226d4`，见 `patches/goose/README.md`；本地 `.build/goose` 不提交）
 - ACP SDK：`@agentclientprotocol/sdk` 1.5.0（`ui/package.json`），其常量 `PROTOCOL_VERSION = 1`
 - 许可证：Apache-2.0（见 `licenses/goose-LICENSE` 与 `THIRD_PARTY_NOTICES.md`）
