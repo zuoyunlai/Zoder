@@ -24,7 +24,7 @@ export interface ShortcutCommandMeta {
   categoryKey: string;
   defaultBindings: ShortcutBinding[];
   scope: ShortcutScope;
-  /** Gamepad-free, non-terminal only: command may fire while focus is in an input/textarea/contenteditable. */
+  /** Non-terminal only: command may fire while focus is in an input/textarea/contenteditable. */
   allowInInput?: boolean;
   /** Only terminal-scope commands set this. */
   allowInTerminal?: boolean;
@@ -36,6 +36,7 @@ export interface ShortcutCommand extends ShortcutCommandMeta {
   run: () => void | Promise<void>;
 }
 
+/** Declaration order only, not resolution priority; priority belongs to the dispatcher in T005. */
 export const SHORTCUT_SCOPES: readonly ShortcutScope[] = [
   "global",
   "dialog",

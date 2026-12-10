@@ -4,7 +4,7 @@ import { SHORTCUT_SCOPES, type ShortcutBinding } from "./types";
 
 const ID_PATTERN = /^[a-z][a-z0-9.-]*$/;
 
-/** The commands FR-002 expects to fire from inside a text field; the rest must not. */
+/** The commands FR-010/AC-003 expect to fire from inside a text field; the rest must not. */
 const INPUT_FRIENDLY_IDS: readonly string[] = [
   "app.settings",
   "chat.find",
@@ -12,23 +12,6 @@ const INPUT_FRIENDLY_IDS: readonly string[] = [
   "dock.terminal",
   "palette.open",
   "session.new",
-];
-
-/** Written out here rather than derived from the table under test: a rename has to fail. */
-const EXPECTED_IDS: readonly string[] = [
-  "app.settings",
-  "chat.find",
-  "dock.files",
-  "dock.terminal",
-  "palette.open",
-  "session.new",
-  "session.next",
-  "session.prev",
-  "session.rename",
-  "session.stop",
-  "sidebar.toggle",
-  "terminal.close-tab",
-  "terminal.new-tab",
 ];
 
 function bindingTuple(binding: ShortcutBinding): string {
@@ -40,14 +23,6 @@ function bindingTuple(binding: ShortcutBinding): string {
   ].join("|");
 }
 
-function findCommand(id: string) {
-  const command = DEFAULT_SHORTCUT_COMMANDS.find(
-    (candidate) => candidate.id === id,
-  );
-  expect(command, `${id} is missing from DEFAULT_SHORTCUT_COMMANDS`).toBeDefined();
-  return command!;
-}
-
 describe("DEFAULT_SHORTCUT_COMMANDS", () => {
   it("uses FR-001 ids that are unique", () => {
     const ids = DEFAULT_SHORTCUT_COMMANDS.map((command) => command.id);
@@ -55,13 +30,6 @@ describe("DEFAULT_SHORTCUT_COMMANDS", () => {
       expect(id, `${id} does not match ${ID_PATTERN}`).toMatch(ID_PATTERN);
     }
     expect(new Set(ids).size).toBe(ids.length);
-  });
-
-  it("pins the first-release table to exactly thirteen rows", () => {
-    expect(DEFAULT_SHORTCUT_COMMANDS).toHaveLength(13);
-    expect([...DEFAULT_SHORTCUT_COMMANDS.map((command) => command.id)].sort()).toEqual(
-      [...EXPECTED_IDS].sort(),
-    );
   });
 
   it("gives every command non-empty, unambiguous default bindings", () => {
@@ -104,29 +72,34 @@ describe("DEFAULT_SHORTCUT_COMMANDS", () => {
     expect(inputFriendly.sort()).toEqual([...INPUT_FRIENDLY_IDS].sort());
   });
 
-  it("keeps the bindings most likely to drift as FR-002 states them", () => {
-    expect(findCommand("app.settings").defaultBindings).toEqual([
-      { key: ",", ctrl: true },
-    ]);
-    expect(findCommand("terminal.new-tab").defaultBindings).toEqual([
-      { key: "t", ctrl: true, shift: true },
-    ]);
-    // Bare Escape: any modifier would stop it closing the topmost dialog.
-    expect(findCommand("session.stop").defaultBindings).toEqual([
-      { key: "Escape" },
-    ]);
-    expect(findCommand("session.prev").defaultBindings).toEqual([
-      { key: "ArrowUp", alt: true },
-    ]);
-    expect(findCommand("session.next").defaultBindings).toEqual([
-      { key: "ArrowDown", alt: true },
+  it("pins the full default table, row for row, in reviewed order", () => {
+    const actual = DEFAULT_SHORTCUT_COMMANDS.map((command) => ({
+      id: command.id,
+      scope: command.scope,
+      defaultBindings: command.defaultBindings,
+    }));
+
+    expect(actual).toEqual([
+      { id: "app.settings", scope: "global", defaultBindings: [{ key: ",", ctrl: true }] },
+      { id: "session.new", scope: "global", defaultBindings: [{ key: "n", ctrl: true }] },
+      { id: "palette.open", scope: "global", defaultBindings: [{ key: "k", ctrl: true }] },
+      { id: "chat.find", scope: "chat", defaultBindings: [{ key: "f", ctrl: true }] },
+      { id: "dock.terminal", scope: "global", defaultBindings: [{ key: "j", ctrl: true }] },
+      { id: "dock.files", scope: "global", defaultBindings: [{ key: "e", ctrl: true, shift: true }] },
+      { id: "sidebar.toggle", scope: "global", defaultBindings: [{ key: "b", ctrl: true }] },
+      { id: "session.prev", scope: "global", defaultBindings: [{ key: "ArrowUp", alt: true }] },
+      { id: "session.next", scope: "global", defaultBindings: [{ key: "ArrowDown", alt: true }] },
+      // Bare Escape: any modifier would stop it closing the topmost dialog.
+      { id: "session.stop", scope: "global", defaultBindings: [{ key: "Escape" }] },
+      { id: "terminal.new-tab", scope: "terminal", defaultBindings: [{ key: "t", ctrl: true, shift: true }] },
+      { id: "terminal.close-tab", scope: "terminal", defaultBindings: [{ key: "w", ctrl: true, shift: true }] },
+      { id: "session.rename", scope: "global", defaultBindings: [{ key: "F2" }] },
     ]);
   });
 
   it("stays metadata-only, with no run action", () => {
     for (const command of DEFAULT_SHORTCUT_COMMANDS) {
       expect(Object.prototype.hasOwnProperty.call(command, "run")).toBe(false);
-      expect(Object.keys(command)).not.toContain("run");
     }
   });
 });
