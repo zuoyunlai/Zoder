@@ -46,9 +46,10 @@ let serverRequestId = 1000;
 
 /**
  * The default mode (port 4399): an in-process stand-in for the goose engine, so
- * it reports the goose identity the capability gate keys on. Only this branch
- * builds it — a `--stdio` child or the relay must construct no WS server, even
- * though a server that never listens would be harmless.
+ * it reports the goose identity the capability gate keys on. Only the default
+ * branch builds this server; a `--stdio` child must not construct one, even
+ * though a server that never listens would be harmless. The relay builds its
+ * own WS server for its own port elsewhere.
  */
 function startDefaultServer() {
   const server = createServer(servePair);

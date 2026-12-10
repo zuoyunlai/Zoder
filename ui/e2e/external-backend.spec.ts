@@ -9,9 +9,10 @@ import { expect, test } from "@playwright/test";
  * it advertises no session list/delete and answers every other method with
  * JSON-RPC `-32601`.
  *
- * The default (4399) fake is the goose stand-in, so nothing asserted here may
- * be reachable through it: the prompts used below produce replies it cannot
- * emit.
+ * Every case fails if the UI silently falls back to the default (4399) goose
+ * stand-in: case 1 pins a reply only the child can produce (the default fake's
+ * answer is fixed), case 2 expects goose-only surfaces hidden, and case 3
+ * expects a child death the default fake never causes.
  */
 const bootstrap =
   "/?acp=ws://127.0.0.1:4400/acp&token=test-token&cwd=C%3A%5C";
@@ -34,7 +35,6 @@ test("core chat works against a minimal stdio agent", async ({ page }) => {
   // Deterministic reply from the child: prompt text + 完成, streamed back
   // through the relay as an agent_message_chunk.
   await expect(page.getByText("stdin-check完成")).toBeVisible();
-  await expect(page.getByText("stdin-check").first()).toBeVisible();
 });
 
 test("goose-only surfaces stay hidden for a non-goose agent", async ({
