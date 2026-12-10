@@ -42,7 +42,8 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 - Zoder 唯一实现并发送的是 `protocolVersion: 1`（SDK `PROTOCOL_VERSION`）。
 - 代码里没有显式的最低版本校验：`backend_test` 只把上游应答的 `protocolVersion` 原样记录并显示在“测试连接”里（`apps/desktop/src-tauri/src/backend.rs` 的 `response_outcome`），`store` 保存的 `backendInfo` 也不再比较版本。应答其他版本的后端不会被主动拒绝，但同样没有验证，风险由用户承担。
 - 因此当前可接受基线就是 **1**：只有应答 `protocolVersion: 1`、且在 5 秒内完成 `initialize` 的后端属于受测目标（超时见 `backend::TEST_TIMEOUT`）。
-- 受测的最小外部 agent 是 `ui/e2e/fake-agent.mjs`：`protocolVersion: 1`、`agentInfo.name` 不为 `goose`、`loadSession: true`、`sessionCapabilities.list`，`promptCapabilities` 全为 `false`。
+- 受测的最小非 goose 外部 agent 是 `ui/e2e/fake-agent.mjs --stdio`，由同一文件的 `--bridge-stdio 4400` 中继以 WS `/acp` 形态暴露：`protocolVersion: 1`、`agentInfo.name` 为 `fake-stdio-agent`、只声明 `loadSession: false`（没有 `sessionCapabilities` 与 `promptCapabilities`），除核心方法外一律回 `-32601`。
+- 同一个 fake 的默认模式（4399 端口）扮演 goose 替身，供需要 goose 专属入口的用例使用：`agentInfo.name` 为 `goose`、版本 `1.0.0`（替身版本号，不代表真实 goose 的 cargo 版本），`loadSession: true`、`sessionCapabilities.list`，`promptCapabilities` 全为 `false`，并实现 `_goose/unstable/*` 方法。
 
 ## 3. Zoder 调用的方法清单
 
@@ -179,3 +180,4 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 - §2 中 `initialize` 应答的 `agentInfo`、`agentCapabilities`、`authMethods` 具体取值，以及 `.build/goose/crates/goose/src/acp/server.rs` 的引用行。
 - §4 中内置 goose 三列的全部支持状态（需在本机重跑 T025/T033 后回填）。
 - 外部后端的实时连接测试对 WebSocket/SSH 的覆盖（T018 已裁定延后）。
+- §2.1 的 e2e 中继（`ui/e2e/fake-agent.mjs --bridge-stdio`）与桌面桥的子进程生命周期不同：中继每条 WS 连接都新起一个 `--stdio` 子进程、连接关闭即杀掉；Rust 桥（`acp_bridge.rs` 的 `relay_child_stdio` 及其归还管道的槽位）对一个桥只保留一个子进程，重连时重新挂上仍在运行的那个。因此 `external-backend.spec.ts` 的重连用例证明的是“断开后在一个新子进程上恢复”，不是“存活上游的重新初始化”；后者只由 Rust 侧测试覆盖。

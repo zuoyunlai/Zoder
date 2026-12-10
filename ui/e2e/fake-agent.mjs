@@ -42,11 +42,20 @@ function servePair(req, res) {
   res.end();
 }
 
-const server = createServer(servePair);
-
-const wss = new WebSocketServer({ server, path: "/acp" });
-
 let serverRequestId = 1000;
+
+/**
+ * The default mode (port 4399): an in-process stand-in for the goose engine, so
+ * it reports the goose identity the capability gate keys on. Only this branch
+ * builds it — a `--stdio` child or the relay must construct no WS server, even
+ * though a server that never listens would be harmless.
+ */
+function startDefaultServer() {
+  const server = createServer(servePair);
+  const wss = new WebSocketServer({ server, path: "/acp" });
+  wss.on("connection", handleDefaultConnection);
+  server.listen(PORT);
+}
 
 function modeState() {
   return {
@@ -83,7 +92,7 @@ function configOptions(provider = "zoder-deepseek") {
   ];
 }
 
-wss.on("connection", (socket, request) => {
+function handleDefaultConnection(socket, request) {
   const url = new URL(request.url ?? "", `http://127.0.0.1:${PORT}`);
   if (url.searchParams.get("token") !== "test-token") {
     socket.close();
@@ -214,7 +223,10 @@ wss.on("connection", (socket, request) => {
             },
             sessionCapabilities: { list: {} },
           },
-          agentInfo: { name: "fake-agent", version: "1.0.0" },
+          // This mode emulates the goose engine's whole method set, so it must
+          // report the goose identity: the capability gate enables every
+          // goose-only surface only for the exact name "goose".
+          agentInfo: { name: "goose", version: "1.0.0" },
           authMethods: [],
         });
         break;
@@ -610,7 +622,7 @@ wss.on("connection", (socket, request) => {
         respond(message.id, {});
     }
   });
-});
+}
 
 /**
  * `--stdio`: the smallest third-party ACP agent the UI has to accept (EB T024).
@@ -800,10 +812,11 @@ function startBridge(port) {
 
 const [mode, ...modeArgs] = process.argv.slice(2);
 
+// One process, one mode: only the default branch builds the 4399 fake.
 if (mode === "--stdio") {
   runStdioAgent();
 } else if (mode === "--bridge-stdio") {
   startBridge(Number(modeArgs[0] ?? BRIDGE_PORT));
 } else {
-  server.listen(PORT);
+  startDefaultServer();
 }

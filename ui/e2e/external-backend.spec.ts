@@ -8,6 +8,10 @@ import { expect, test } from "@playwright/test";
  * The stdio agent is deliberately non-goose: `agentInfo.name` is not `"goose"`,
  * it advertises no session list/delete and answers every other method with
  * JSON-RPC `-32601`.
+ *
+ * The default (4399) fake is the goose stand-in, so nothing asserted here may
+ * be reachable through it: the prompts used below produce replies it cannot
+ * emit.
  */
 const bootstrap =
   "/?acp=ws://127.0.0.1:4400/acp&token=test-token&cwd=C%3A%5C";
@@ -21,13 +25,16 @@ test.beforeEach(async ({ page }) => {
 test("core chat works against a minimal stdio agent", async ({ page }) => {
   await page.getByRole("button", { name: "新建会话", exact: true }).click();
   const composer = page.getByPlaceholder(composerPlaceholder);
-  await composer.fill("你好");
+  // A prompt only the child can answer: the default (4399) fake always replies
+  // `你好` + `完成` whatever it is sent, so `stdin-check完成` can only come
+  // from the stdio child relayed through the bridge.
+  await composer.fill("stdin-check");
   await composer.press("Enter");
 
   // Deterministic reply from the child: prompt text + 完成, streamed back
   // through the relay as an agent_message_chunk.
-  await expect(page.getByText("你好完成")).toBeVisible();
-  await expect(page.getByText("你好").first()).toBeVisible();
+  await expect(page.getByText("stdin-check完成")).toBeVisible();
+  await expect(page.getByText("stdin-check").first()).toBeVisible();
 });
 
 test("goose-only surfaces stay hidden for a non-goose agent", async ({
@@ -62,18 +69,29 @@ test("surfaces a child death and retries", async ({ page }) => {
   await composer.fill("disconnect");
   await composer.press("Enter");
 
-  // Durable evidence in the transcript: the interrupted turn is recorded and
-  // the last reply is marked as stopped by the drop.
-  await expect(page.getByText("连接已断开，正在重连…")).toBeVisible();
-
-  // The connection banner carries the failure plus the browser build's retry
-  // affordance. Its text is the ACP SDK's own close reason, which is also the
-  // reason the in-flight prompt is rejected with (no localized wrapper here).
-  const banner = page
-    .getByRole("alert")
-    .filter({ has: page.getByRole("button", { name: "重连" }) });
-  await expect(banner).toContainText("ACP connection closed");
-  await banner.getByRole("button", { name: "重连" }).click();
+  // One retry block, re-located on every attempt: the banner is the short-lived
+  // surface (the store auto-reconnects after ~1 s and the alert renders 重连
+  // only while `status === "error"`), and the transcript line is durable
+  // evidence that the interrupted turn was recorded and the last reply marked
+  // as stopped by the drop. Asserting the banner first and the transcript only
+  // once the alert is already in hand keeps the clock off the tight surface,
+  // and each attempt keeps its own timeouts short: a single attempt that waits
+  // out the default 5 s would spend the whole `toPass` budget before the first
+  // retry, so a loaded machine would get no second look at the alert.
+  await expect(async () => {
+    const banner = page
+      .getByRole("alert")
+      .filter({ has: page.getByRole("button", { name: "重连" }) });
+    // Its text is the ACP SDK's own close reason, which is also the reason the
+    // in-flight prompt is rejected with (no localized wrapper here).
+    await expect(banner).toContainText("ACP connection closed", {
+      timeout: 750,
+    });
+    await expect(page.getByText("连接已断开，正在重连…")).toBeVisible({
+      timeout: 750,
+    });
+    await banner.getByRole("button", { name: "重连" }).click({ timeout: 750 });
+  }).toPass({ timeout: 5_000 });
 
   // Wait for the redial to settle. The fresh child answers `session/list` with
   // -32601 again, which the compat baseline records in the error slot
