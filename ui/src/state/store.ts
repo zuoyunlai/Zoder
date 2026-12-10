@@ -3,6 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import type {
   CreateElicitationRequest,
   CreateElicitationResponse,
+  InitializeResponse,
   ListSessionsResponse,
   PermissionOption,
   RequestPermissionRequest,
@@ -161,6 +162,8 @@ export interface SideChatState {
 export interface AppState {
   status: ConnectionStatus;
   backendStatus: BackendStatus | null;
+  /** InitializeResponse of the connected backend (FR-006); null before the first successful handshake. */
+  backendInfo: InitializeResponse | null;
   readOnly: boolean;
   sessions: SessionInfo[];
   workspace: string;
@@ -792,9 +795,10 @@ function createState(
         // backend this attempt targets is the bundled one.
         const attemptScope = await reconnectScope();
         let conn: AcpConnection;
+        let info: InitializeResponse;
         try {
           conn = await ensureConnection();
-          await conn.initialize();
+          info = await conn.initialize();
         } catch {
           if (epoch !== actionEpoch) return;
           // Only connection-level failures restart the shared backend. A
@@ -833,7 +837,7 @@ function createState(
 
         reconnectAttempt = 0;
         backendRestartAttempted = false;
-        set({ status: "ready", error: null });
+        set({ status: "ready", error: null, backendInfo: info });
 
         await loadSessions(conn, sessionEpoch);
         if (epoch !== actionEpoch) return;
@@ -1570,7 +1574,10 @@ function createState(
 
   const CONNECT_RETRY_DELAYS_MS = [250, 500, 1000, 2000, 3000, 5000];
 
-  async function connectWithRetry(): Promise<AcpConnection> {
+  async function connectWithRetry(): Promise<{
+    conn: AcpConnection;
+    info: InitializeResponse;
+  }> {
     initRetryActive = true;
     const epoch = connectEpoch;
     try {
@@ -1583,8 +1590,8 @@ function createState(
         let conn: AcpConnection | null = null;
         try {
           conn = await ensureConnection();
-          await conn.initialize();
-          return conn;
+          const info = await conn.initialize();
+          return { conn, info };
         } catch (error) {
           lastError = error;
           // A reset owns the retry now; do not redial the abandoned backend.
@@ -1804,6 +1811,7 @@ function createState(
   return {
     status: "connecting",
     backendStatus: null,
+    backendInfo: null,
     readOnly: false,
     sessions: [],
     workspace: "",
@@ -1837,8 +1845,11 @@ function createState(
       const epoch = connectEpoch;
       set({ status: "connecting", error: null });
       try {
-        const conn = await connectWithRetry();
+        const { conn, info } = await connectWithRetry();
         if (epoch !== connectEpoch) return;
+        // Only the winning attempt may write: a superseded handshake belongs
+        // to a backend that is already being torn down.
+        set({ backendInfo: info });
         await loadSessions(conn, epoch);
         if (epoch !== connectEpoch) return;
         let currentId = get().currentId;
@@ -1915,6 +1926,8 @@ function createState(
       saveQueued(queuedBySession);
       set({
         status: "connecting",
+        // The info belongs to the runtime being left behind.
+        backendInfo: null,
         sessions: [],
         workspace: "",
         workspaceTrust: "unknown",

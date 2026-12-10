@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  InitializeResponse,
   PromptResponse,
   SessionInfo,
   SessionNotification,
@@ -62,6 +63,14 @@ beforeEach(() => {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+/** Full `initialize` handshake result, shaped like goose's (FR-006). */
+const INITIALIZE_PAYLOAD: InitializeResponse = {
+  protocolVersion: 1,
+  agentInfo: { name: "goose", version: "1.61.1" },
+  agentCapabilities: { loadSession: true },
+  authMethods: [{ id: "token", name: "Token" }],
+};
+
 class FakeConnection implements AcpConnection {
   loads = 0;
   failLoads = false;
@@ -101,14 +110,15 @@ class FakeConnection implements AcpConnection {
 
   initializeCalls = 0;
   failInitializeCount = 0;
+  initializeResult: InitializeResponse = INITIALIZE_PAYLOAD;
 
-  async initialize() {
+  async initialize(): Promise<InitializeResponse> {
     this.initializeCalls += 1;
     if (this.failInitializeCount > 0) {
       this.failInitializeCount -= 1;
       throw new Error("sidecar not ready");
     }
-    return { protocolVersion: 1 };
+    return this.initializeResult;
   }
 
   sessionList: Array<Record<string, unknown>> = [
@@ -404,6 +414,52 @@ describe("app store sessions", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("stores the typed initialize result as backendInfo", async () => {
+    const conn = new FakeConnection();
+    const store = makeStore(conn);
+    expect(store.getState().backendInfo).toBeNull();
+
+    await store.getState().init();
+
+    expect(store.getState().backendInfo).toEqual(INITIALIZE_PAYLOAD);
+  });
+
+  it("stores backendInfo from the attempt that finally handshakes", async () => {
+    vi.useFakeTimers();
+    try {
+      const conn = new FakeConnection();
+      conn.failInitializeCount = 1;
+      const store = makeStore(conn);
+
+      const init = store.getState().init();
+      await vi.advanceTimersByTimeAsync(1000);
+      await init;
+
+      expect(conn.initializeCalls).toBe(2);
+      expect(store.getState().backendInfo).toEqual(INITIALIZE_PAYLOAD);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("replaces backendInfo with the payload of the new backend", async () => {
+    const first = new FakeConnection();
+    const second = new FakeConnection();
+    second.initializeResult = {
+      ...INITIALIZE_PAYLOAD,
+      agentInfo: { name: "goose", version: "1.62.0" },
+    };
+    const store = makeReconnectStore(first, second);
+
+    await store.getState().init();
+    expect(store.getState().backendInfo).toEqual(INITIALIZE_PAYLOAD);
+
+    await store.getState().resetBackend();
+
+    expect(store.getState().backendInfo).toEqual(second.initializeResult);
+    expect(store.getState().backendInfo?.agentInfo?.version).toBe("1.62.0");
   });
 
   it("replays history when opening a session without duplicating it", async () => {
@@ -1935,6 +1991,27 @@ describe("app store reconnection", () => {
     expect(second.loads).toBe(1);
     expect(store.getState().currentId).toBe("s2");
     expect(store.getState().items).toHaveLength(2);
+    vi.useRealTimers();
+  });
+
+  it("stores the backendInfo of the reconnect handshake", async () => {
+    vi.useFakeTimers();
+    const first = new FakeConnection();
+    const second = new FakeConnection();
+    second.initializeResult = {
+      ...INITIALIZE_PAYLOAD,
+      agentInfo: { name: "goose", version: "1.62.0" },
+    };
+    const store = makeReconnectStore(first, second);
+
+    await store.getState().init();
+    expect(store.getState().backendInfo).toEqual(INITIALIZE_PAYLOAD);
+
+    first.emitClosed();
+    await vi.advanceTimersByTimeAsync(1100);
+
+    expect(store.getState().status).toBe("ready");
+    expect(store.getState().backendInfo).toEqual(second.initializeResult);
     vi.useRealTimers();
   });
 

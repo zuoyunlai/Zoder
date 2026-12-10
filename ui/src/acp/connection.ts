@@ -4,6 +4,7 @@ import type {
   CreateElicitationRequest,
   CreateElicitationResponse,
   ForkSessionResponse,
+  InitializeResponse,
   LoadSessionResponse,
   McpServer,
   NewSessionResponse,
@@ -99,7 +100,7 @@ export interface ContextReport {
 }
 
 export interface AcpConnection {
-  initialize(): Promise<unknown>;
+  initialize(): Promise<InitializeResponse>;
   listSessions(cwd: string): Promise<unknown>;
   listAllSessions?: () => Promise<unknown>;
   searchSessions?: (query: string) => Promise<unknown>;

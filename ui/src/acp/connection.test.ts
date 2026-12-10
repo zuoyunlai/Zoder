@@ -189,7 +189,12 @@ describe("connectAcp", () => {
       authMethods: [],
     });
 
-    await expect(pending).resolves.toMatchObject({ protocolVersion: 1 });
+    await expect(pending).resolves.toMatchObject({
+      protocolVersion: 1,
+      agentInfo: { name: "goose", version: "1.61.1" },
+      agentCapabilities: {},
+      authMethods: [],
+    });
   });
 
   it("can disable model-generated tool titles", async () => {
