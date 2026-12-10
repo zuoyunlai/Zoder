@@ -364,6 +364,39 @@ enum TunnelStop {
     Upstream,
 }
 
+/// Classifies a child-side pump stop (stdout pump, stdin writer). A stop with
+/// the shared `done` flag already set is this tunnel being torn down — the
+/// watchdog reaped it, or another pump reported first — not the child dying, so
+/// it has to stay neutral instead of logging an upstream exit.
+fn classify_child_stop(done: bool, result: io::Result<()>) -> (TunnelStop, io::Result<()>) {
+    if done {
+        (TunnelStop::Client, Ok(()))
+    } else {
+        (TunnelStop::Upstream, result)
+    }
+}
+
+/// Classifies a client-side pump stop. A queue overflow or a closed stdin is the
+/// child's failure and has to be reported as an upstream exit; anything after
+/// the tunnel was already asked to stop is neutral, which is what the sidecar
+/// path does when the watchdog closes its sockets.
+fn classify_client_stop(done: bool, result: io::Result<()>) -> (TunnelStop, io::Result<()>) {
+    if done {
+        return (TunnelStop::Client, Ok(()));
+    }
+    match &result {
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::BrokenPipe
+            ) =>
+        {
+            (TunnelStop::Upstream, result)
+        }
+        _ => (TunnelStop::Client, result),
+    }
+}
+
 /// Keeps the child's pipes recoverable: however this tunnel ends, the handles it
 /// still owns go back into the slot, so the next connection can re-attach to a
 /// child that is still running. Killing the child is the supervisor's job.
@@ -454,10 +487,12 @@ fn relay_child_stdio(
     let (stdin_tx, stdin_rx) = mpsc::channel::<ChildStdin>();
     let writer_queued = Arc::clone(&queued);
     let writer_finish = stop_tx.clone();
+    let writer_done = Arc::clone(&done);
     let stdin_writer = thread::spawn(move || {
         let (stdin, result) = write_child_stdin(stdin, queue_rx, writer_queued);
-        if result.is_err() {
-            let _ = writer_finish.send((TunnelStop::Upstream, result));
+        if let Err(error) = result {
+            let stop = classify_child_stop(writer_done.load(Ordering::SeqCst), Err(error));
+            let _ = writer_finish.send(stop);
         }
         let _ = stdin_tx.send(stdin);
     });
@@ -477,7 +512,8 @@ fn relay_child_stdio(
             &stdout_activity,
             pipe_has_data,
         );
-        let _ = stdout_finish.send((TunnelStop::Upstream, result));
+        let stop = classify_child_stop(stdout_done.load(Ordering::SeqCst), result);
+        let _ = stdout_finish.send(stop);
         stdout
     });
 
@@ -499,19 +535,10 @@ fn relay_child_stdio(
             &reader_done,
         );
         // A queue overflow or a closed stdin is the child's failure, not the
-        // client's: it has to be reported as an upstream exit.
-        let stop = match &result {
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::BrokenPipe
-                ) =>
-            {
-                TunnelStop::Upstream
-            }
-            _ => TunnelStop::Client,
-        };
-        let _ = reader_finish.send((stop, result));
+        // client's: it has to be reported as an upstream exit. A teardown that
+        // already happened is neutral.
+        let stop = classify_client_stop(reader_done.load(Ordering::SeqCst), result);
+        let _ = reader_finish.send(stop);
     });
 
     spawn_keepalive(
@@ -757,10 +784,13 @@ fn spawn_keepalive(
                 .map(|last| last.elapsed())
                 .unwrap_or_default();
             if idle >= heartbeat_timeout {
+                // Flag the teardown before the sockets go: a pump that then sees
+                // the socket fail reads a `done` tunnel and ends neutrally,
+                // instead of blaming the child or the connection.
+                done.store(true, Ordering::SeqCst);
                 for socket in &idle_sockets {
                     let _ = socket.shutdown(Shutdown::Both);
                 }
-                done.store(true, Ordering::SeqCst);
                 return;
             }
         }
@@ -819,7 +849,15 @@ impl<R: Read> ClientFrames<R> {
                 127 => {
                     let mut extended = [0u8; 8];
                     self.reader.read_exact(&mut extended)?;
-                    u64::from_be_bytes(extended)
+                    let length = u64::from_be_bytes(extended);
+                    // RFC 6455 §5.2: the 64-bit form must leave the most
+                    // significant bit clear.
+                    if length & (1 << 63) != 0 {
+                        return Err(invalid_data(
+                            "client frame sets the most significant length bit",
+                        ));
+                    }
+                    length
                 }
                 short => short,
             };
@@ -855,8 +893,16 @@ impl<R: Read> ClientFrames<R> {
                 _ => return Err(invalid_data("client sent an unknown frame")),
             }
             // The cap is on the whole message and applies before the payload is
-            // read, so an oversized frame is never allocated.
-            if self.message.len() as u64 + length > MAX_STDIO_MESSAGE as u64 {
+            // read, so an oversized frame is never allocated. The frame length is
+            // attacker controlled, so the single-frame rejection comes first and
+            // the running total is added with checked arithmetic.
+            if length > MAX_STDIO_MESSAGE as u64 {
+                return Err(invalid_data("client message exceeds 8 MiB"));
+            }
+            let total = usize::try_from(length)
+                .ok()
+                .and_then(|length| self.message.len().checked_add(length));
+            if !matches!(total, Some(total) if total <= MAX_STDIO_MESSAGE) {
                 return Err(invalid_data("client message exceeds 8 MiB"));
             }
             read_masked(&mut self.reader, length, &mask, &mut self.message)?;
@@ -877,11 +923,19 @@ fn read_masked(
     mask: &[u8; 4],
     sink: &mut Vec<u8>,
 ) -> io::Result<()> {
+    // Belt and braces: a frame length must never reach `resize` without having
+    // been bounded first, so the arithmetic here is exact and capped too.
+    let end = usize::try_from(length)
+        .ok()
+        .and_then(|length| sink.len().checked_add(length))
+        .filter(|end| *end <= MAX_STDIO_MESSAGE)
+        .ok_or_else(|| invalid_data("client frame length exceeds 8 MiB"))?;
     let start = sink.len();
-    sink.resize(start + length as usize, 0);
+    sink.resize(end, 0);
+    let length = end - start;
     let mut position = 0usize;
-    while position < length as usize {
-        let read = reader.read(&mut sink[start + position..])?;
+    while position < length {
+        let read = reader.read(&mut sink[start + position..end])?;
         if read == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
@@ -929,7 +983,11 @@ impl WriteQueue {
     fn push(&self, mut line: Vec<u8>) -> io::Result<()> {
         line.push(b'\n');
         let length = line.len();
-        if self.queued.fetch_add(length, Ordering::SeqCst) + length > MAX_STDIO_QUEUE {
+        let previous = self.queued.fetch_add(length, Ordering::SeqCst);
+        // The cap is on the backlog, not on one line: a single message may use
+        // the whole per-message budget while the queue is empty, and a child
+        // that stopped reading still cannot make the tunnel buffer past 4 MiB.
+        if previous > 0 && previous.saturating_add(length) > MAX_STDIO_QUEUE {
             self.queued.fetch_sub(length, Ordering::SeqCst);
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
@@ -980,8 +1038,22 @@ fn pump_client_frames<R: Read, W: Write>(
         }
         let frame = match frames.next_frame() {
             Ok(frame) => frame,
-            // A client that vanished without a close frame is still gone.
-            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+            // A client that vanished without a close frame is still gone, and so
+            // is a socket the watchdog closed or a read that hit the idle
+            // timeout: neither is a connection failure.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::UnexpectedEof
+                        | io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Ok(())
+            }
+            // The read can also fail outright once the watchdog shut the socket
+            // down; the stop flag is what tells the two apart.
+            Err(_) if stop.load(Ordering::SeqCst) => return Ok(()),
             Err(error) => return Err(error),
         };
         // Any frame from the client counts as activity, the same way every byte
@@ -1869,6 +1941,15 @@ mod tests {
         frame
     }
 
+    /// A frame header with an arbitrary 64-bit length and no payload at all: the
+    /// decoder has to judge it from the header alone.
+    fn header_only_frame(opcode: u8, fin: bool, length: u64) -> Vec<u8> {
+        let mut frame = vec![(if fin { 0x80 } else { 0x00 }) | opcode, 0x80 | 127];
+        frame.extend_from_slice(&length.to_be_bytes());
+        frame.extend_from_slice(&TEST_MASK);
+        frame
+    }
+
     fn decode_frames(bytes: &[u8]) -> io::Result<Vec<ClientFrame>> {
         let mut frames = ClientFrames::new(std::io::Cursor::new(bytes.to_vec()));
         let mut decoded = Vec::new();
@@ -1986,6 +2067,61 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_fragment_whose_length_overflows_the_message_cap() {
+        // One byte of text, then a continuation claiming 2^64 - 1 bytes: the
+        // running total must not wrap into a "small enough" message. §5.2
+        // rejects that length from its own top bit, before any arithmetic.
+        let mut bytes = client_frame(0x1, false, b"{");
+        bytes.extend(header_only_frame(0x0, false, u64::MAX));
+
+        let error = decode_frames(&bytes).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(
+            error.to_string().contains("most significant length bit"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn rejects_a_fragment_length_over_the_cap_with_the_top_bit_clear() {
+        // The largest length §5.2 allows is still far past the message cap, and
+        // is refused from the header alone, before any allocation.
+        let mut bytes = client_frame(0x1, false, b"{");
+        bytes.extend(header_only_frame(0x0, false, u64::MAX >> 1));
+
+        let error = decode_frames(&bytes).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("8 MiB"), "{error}");
+    }
+
+    #[test]
+    fn rejects_a_fragmented_message_that_just_exceeds_the_cap() {
+        // The same wrap-free total, but only one byte over: the cap is exact.
+        let mut bytes = client_frame(0x1, false, &vec![b'x'; MAX_STDIO_MESSAGE]);
+        bytes.extend(header_only_frame(0x0, true, 2));
+
+        let error = decode_frames(&bytes).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("8 MiB"), "{error}");
+    }
+
+    #[test]
+    fn rejects_a_64_bit_length_with_the_top_bit_set() {
+        // RFC 6455 §5.2: the 64-bit length form must have its MSB clear.
+        let error =
+            decode_frames(&header_only_frame(0x1, true, 0x8000_0000_0000_0000)).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(
+            error.to_string().contains("most significant length bit"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn answers_a_ping_and_echoes_the_close() {
         let mut bytes = client_frame(0x9, true, b"hi");
         bytes.extend(client_frame(0x8, true, b"\x03\xe8"));
@@ -2077,6 +2213,56 @@ mod tests {
     }
 
     #[test]
+    fn forwards_a_single_message_over_the_queue_cap() {
+        let (sender, receiver) = mpsc::channel();
+        let queued = Arc::new(AtomicUsize::new(0));
+        let queue = WriteQueue {
+            sender,
+            queued: Arc::clone(&queued),
+        };
+        // A legal 5 MiB message on an empty queue is backlog, not overflow: the
+        // cap bounds how far a client may run ahead of a stalled child, and the
+        // per-message budget is what bounds one line.
+        let line = vec![b'x'; MAX_STDIO_QUEUE + MAX_STDIO_QUEUE / 4];
+        assert!(line.len() <= MAX_STDIO_MESSAGE);
+        queue.push(line.clone()).unwrap();
+        assert_eq!(receiver.try_recv().unwrap().len(), line.len() + 1);
+
+        // Backlog past the cap still tears the tunnel down.
+        let error = queue.push(vec![b'y']).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert!(error.to_string().contains("4 MiB"), "{error}");
+        assert_eq!(queued.load(Ordering::SeqCst), line.len() + 1);
+    }
+
+    #[test]
+    fn a_reap_is_not_an_upstream_exit() {
+        // The stdout pump and the stdin writer only blame the child when the
+        // tunnel was not already being torn down.
+        assert!(matches!(
+            classify_child_stop(false, Ok(())).0,
+            TunnelStop::Upstream
+        ));
+        let (stop, outcome) = classify_child_stop(true, Err(invalid_data("socket gone")));
+        assert!(matches!(stop, TunnelStop::Client));
+        assert!(outcome.is_ok());
+
+        // Queue overflow and closed stdin are still upstream failures...
+        let overflow = Err(io::Error::new(io::ErrorKind::WouldBlock, "queue full"));
+        assert!(matches!(
+            classify_client_stop(false, overflow).0,
+            TunnelStop::Upstream
+        ));
+        // ...but a stop after the watchdog fired is neutral, which is how the
+        // sidecar path ends.
+        let shutdown = Err(io::Error::new(io::ErrorKind::ConnectionAborted, "closed"));
+        let (stop, outcome) = classify_client_stop(true, shutdown);
+        assert!(matches!(stop, TunnelStop::Client));
+        assert!(outcome.is_ok());
+    }
+
+    #[test]
     fn forwards_lines_and_skips_the_noise() {
         let (result, written) = run_child_pump(b"one\r\n\n two\n");
 
@@ -2135,6 +2321,13 @@ mod tests {
     #[cfg(windows)]
     fn quiet_child() -> (std::process::Child, ChildStdioPipes) {
         spawn_child(&["/d", "/c", "ping", "-n", "30", "127.0.0.1"])
+    }
+
+    /// Stays alive and never writes a byte, so nothing but a teardown can end an
+    /// idle tunnel on it.
+    #[cfg(windows)]
+    fn silent_child() -> (std::process::Child, ChildStdioPipes) {
+        spawn_child(&["/d", "/c", "ping -n 30 127.0.0.1 >nul"])
     }
 
     #[cfg(windows)]
@@ -2276,6 +2469,112 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
         }
 
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_frame_length_overflow_ends_the_tunnel_and_frees_the_pipes() {
+        let (mut child, pipes) = silent_child();
+        let proxy = AcpBridge::start_child_stdio(pipes).unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        client
+            .write_all(handshake(proxy.port, &proxy.ticket).as_bytes())
+            .unwrap();
+        assert!(read_test_head(&mut client).starts_with("HTTP/1.1 101"));
+
+        // A fragmented message whose continuation claims 2^64 - 1 bytes: it has
+        // to be refused from the header alone, without allocating and without
+        // wedging the tunnel with the pipes still reserved.
+        let mut bytes = client_frame(0x1, false, b"{");
+        bytes.extend(header_only_frame(0x0, false, u64::MAX));
+        client.write_all(&bytes).unwrap();
+
+        let mut sink = Vec::new();
+        let _ = client.read_to_end(&mut sink);
+
+        // The pipes have to be back in the slot; otherwise every later
+        // connection is refused with 503 forever.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let mut second = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+            second
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            second
+                .write_all(handshake(proxy.port, &proxy.ticket).as_bytes())
+                .unwrap();
+            let response = read_test_head(&mut second);
+            if response.starts_with("HTTP/1.1 101") {
+                break;
+            }
+            assert!(response.starts_with("HTTP/1.1 503"), "{response}");
+            assert!(
+                Instant::now() < deadline,
+                "the child's pipes were never handed back"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_watchdog_reap_ends_the_tunnel_without_an_upstream_exit() {
+        let (mut child, pipes) = silent_child();
+        let slot = Arc::new(Mutex::new(Some(pipes)));
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let request = format!(
+            "GET /acp?token=t HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+            addr.port()
+        );
+        // A client that handshakes and then says nothing, and does not even
+        // read: only the watchdog can end this tunnel, and the child stays alive
+        // and quiet throughout.
+        let client = thread::spawn(move || {
+            let mut client = TcpStream::connect(addr).unwrap();
+            client.write_all(request.as_bytes()).unwrap();
+            thread::sleep(Duration::from_secs(2));
+            // A real client drops the socket as soon as the tunnel closes; a
+            // pending recv on Windows only ends when the peer does.
+            drop(client);
+        });
+
+        let (mut server, _) = listener.accept().unwrap();
+        let head = read_test_head(&mut server);
+        let started = Instant::now();
+        let result = relay_child_stdio(
+            server,
+            &slot,
+            &head,
+            None,
+            Duration::from_millis(50),
+            Duration::from_millis(150),
+        );
+
+        // A reaped idle tunnel is a clean end, not "stdio upstream exited".
+        assert!(
+            result.is_ok(),
+            "a reaped idle tunnel was reported as a failure: {:?}",
+            result.err()
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the reaped tunnel did not end"
+        );
+        assert!(
+            slot.lock().unwrap().is_some(),
+            "the child's pipes were not handed back"
+        );
+
+        client.join().unwrap();
         let _ = child.kill();
         let _ = child.wait();
     }
