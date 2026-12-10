@@ -42,12 +42,12 @@ function compareStrings(a: string, b: string): number {
 
 /** Same-scope conflicts over effective bindings. Optional `scope` filters to one scope. */
 export function findConflicts(
-  commands: ShortcutCommandMeta[],
+  commands: readonly ShortcutCommandMeta[],
   overrides: BindingOverrides,
   scope?: ShortcutScope,
 ): BindingConflict[] {
-  // Groups are keyed per scope, and a Set of command ids makes a command collide
-  // with itself only if it appears twice in `commands`.
+  // Groups are keyed per scope, and the id Set collapses duplicate rows: a command
+  // that lists the same key twice still counts once, so it cannot collide with itself.
   const groups = new Map<
     string,
     { scope: ShortcutScope; bindingKey: string; commandIds: Set<string> }
@@ -84,7 +84,7 @@ export function findConflicts(
 
 /** Same binding key used in two or more different scopes (allowed; settings shows a priority hint). */
 export function findCrossScopeDuplicates(
-  commands: ShortcutCommandMeta[],
+  commands: readonly ShortcutCommandMeta[],
   overrides: BindingOverrides,
 ): CrossScopeDuplicate[] {
   const holders = new Map<string, Map<ShortcutScope, Set<string>>>();
@@ -134,7 +134,7 @@ export function findCrossScopeDuplicates(
 export function setBindingWithConflictCheck(
   commandId: string,
   bindings: ShortcutBinding[],
-  commands: ShortcutCommandMeta[],
+  commands: readonly ShortcutCommandMeta[],
   overrides: BindingOverrides,
   options?: { replace?: boolean },
 ): SetBindingOutcome {

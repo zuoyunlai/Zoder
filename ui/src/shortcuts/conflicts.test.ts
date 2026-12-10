@@ -110,6 +110,26 @@ describe("findConflicts", () => {
     ]);
   });
 
+  it("sorts same-scope conflicts by binding key when inserted in reverse order", () => {
+    const overrides: BindingOverrides = {
+      // app.settings lists ctrl+q first, so the ctrl+q group is inserted before ctrl+n.
+      "app.settings": [CTRL_Q, CTRL_N],
+      "palette.open": [CTRL_Q],
+    };
+    expect(findConflicts(COMMANDS, overrides)).toEqual([
+      {
+        scope: "global",
+        bindingKey: "ctrl+n",
+        commandIds: ["app.settings", "session.new"],
+      },
+      {
+        scope: "global",
+        bindingKey: "ctrl+q",
+        commandIds: ["app.settings", "palette.open"],
+      },
+    ]);
+  });
+
   it("clears the conflict when one side is unbound", () => {
     expect(
       findConflicts(COMMANDS, {
@@ -136,6 +156,21 @@ describe("findConflicts", () => {
         (conflict) => `${conflict.scope}:${conflict.bindingKey}`,
       ),
     ).toEqual(["chat:ctrl+l", "global:ctrl+n"]);
+  });
+
+  it("sorts conflicts by scope when scopes are inserted in reverse order", () => {
+    const TERMINAL_CLOSE = command("terminal.close", "terminal", [CTRL_Q]);
+    // Declaration order puts the terminal rows first; the sort must still start with chat.
+    const commands = [TERMINAL_NEW_TAB, TERMINAL_CLOSE, CHAT_FIND, CHAT_CLEAR];
+    const overrides: BindingOverrides = {
+      "terminal.close": [CTRL_SHIFT_T],
+      "chat.find": [CTRL_L],
+    };
+    expect(
+      findConflicts(commands, overrides).map(
+        (conflict) => `${conflict.scope}:${conflict.bindingKey}`,
+      ),
+    ).toEqual(["chat:ctrl+l", "terminal:ctrl+shift+t"]);
   });
 
   it("filters to one scope when asked", () => {
@@ -194,6 +229,30 @@ describe("findCrossScopeDuplicates", () => {
           { id: "chat.find", scope: "chat" },
           { id: "palette.open", scope: "global" },
           { id: "session.new", scope: "global" },
+        ],
+      },
+    ]);
+  });
+
+  it("sorts duplicate groups by binding key when inserted in reverse order", () => {
+    const overrides: BindingOverrides = {
+      // app.settings comes first, so the ctrl+q group is inserted before ctrl+n.
+      "app.settings": [CTRL_Q],
+      "chat.find": [CTRL_Q, CTRL_N],
+    };
+    expect(findCrossScopeDuplicates(COMMANDS, overrides)).toEqual([
+      {
+        bindingKey: "ctrl+n",
+        entries: [
+          { id: "chat.find", scope: "chat" },
+          { id: "session.new", scope: "global" },
+        ],
+      },
+      {
+        bindingKey: "ctrl+q",
+        entries: [
+          { id: "chat.find", scope: "chat" },
+          { id: "app.settings", scope: "global" },
         ],
       },
     ]);
