@@ -13,7 +13,10 @@ export interface KeyboardEventLike {
   repeat?: boolean;
 }
 
-/** Keys that cannot form a command binding: bare modifiers and "no character" keys. */
+/**
+ * Keys that cannot form a command binding: bare modifiers, the left/right code
+ * forms the `event.code` fallback can produce, and "no character" keys.
+ */
 const NON_COMMAND_KEYS: ReadonlySet<string> = new Set([
   "Shift",
   "Control",
@@ -22,6 +25,14 @@ const NON_COMMAND_KEYS: ReadonlySet<string> = new Set([
   "AltGraph",
   "CapsLock",
   "Dead",
+  "ShiftLeft",
+  "ShiftRight",
+  "ControlLeft",
+  "ControlRight",
+  "AltLeft",
+  "AltRight",
+  "MetaLeft",
+  "MetaRight",
 ]);
 
 /** Converts a keydown event to a binding; `null` means "not a shortcut". */
@@ -33,6 +44,7 @@ export function bindingFromEvent(
   // Auto-repeat would re-run the command while a key is held (FR-009).
   if (event.repeat === true) return null;
 
+  // Codes are copied verbatim, not remapped: "KeyN" stays "KeyN", never "n".
   const key = event.key !== "" ? event.key : (event.code ?? "");
   if (key === "" || NON_COMMAND_KEYS.has(key)) return null;
 

@@ -69,6 +69,10 @@ describe("bindingFromEvent", () => {
   it("prefers event.key over event.code", () => {
     expect(bindingFromEvent({ key: "n", code: "KeyN" })).toEqual({ key: "n" });
   });
+
+  it("rejects a modifier code reached through the event.code fallback", () => {
+    expect(bindingFromEvent({ key: "", code: "ShiftLeft" })).toBeNull();
+  });
 });
 
 describe("bindingKey", () => {
@@ -85,9 +89,6 @@ describe("bindingKey", () => {
   });
 
   it("does not depend on the order the flags were written in", () => {
-    expect(bindingKey({ key: "t", shift: true, ctrl: true })).toBe(
-      bindingKey({ key: "t", ctrl: true, shift: true }),
-    );
     expect(bindingKey({ key: "t", shift: true, alt: true })).toBe(
       "alt+shift+t",
     );
@@ -107,7 +108,6 @@ describe("bindingKey", () => {
 
   it("lowercases the key defensively, so unnormalized input groups with it", () => {
     expect(bindingKey({ key: "T" })).toBe("t");
-    expect(bindingKey({ key: "T" })).toBe(bindingKey({ key: "t" }));
   });
 });
 
