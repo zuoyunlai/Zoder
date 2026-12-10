@@ -17,19 +17,23 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Model-surface checks diff the PR against its base branch.
+          fetch-depth: 0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: ui/package-lock.json
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
+          toolchain: stable
           components: clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: 'apps/desktop/src-tauri -> target'
 
@@ -37,6 +41,15 @@ jobs:
         shell: pwsh
         working-directory: ui
         run: npm ci
+
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
+        with:
+          tool: cargo-deny@0.22.3
+
+      - name: Dependency policy
+        shell: pwsh
+        working-directory: apps/desktop/src-tauri
+        run: cargo deny check
 
       # The Tauri build script only needs the external binary to exist; this
       # job never bundles, and the real sidecar is built in release.yml.
@@ -46,6 +59,45 @@ jobs:
           New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries | Out-Null
           New-Item -ItemType File -Force apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe | Out-Null
 
+      # Patch compatibility runs in patch-compat.yml for patch changes and on a
+      # daily schedule, so PRs do not clone goose twice.
       - name: Presubmit
         shell: pwsh
         run: ./scripts/presubmit.ps1 -SkipPatchCompat
+
+  coverage:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: '1'
+      NO_PROXY: 127.0.0.1,localhost,::1
+      no_proxy: 127.0.0.1,localhost,::1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: 'apps/desktop/src-tauri -> target'
+
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
+        with:
+          tool: cargo-llvm-cov@0.9.4
+
+      - name: Install llvm tools
+        shell: pwsh
+        run: rustup component add llvm-tools-preview
+
+      - name: Stub the sidecar binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries | Out-Null
+          New-Item -ItemType File -Force apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe | Out-Null
+
+      - name: Coverage
+        shell: pwsh
+        run: cargo llvm-cov --manifest-path apps/desktop/src-tauri/Cargo.toml --fail-under-lines 70
+

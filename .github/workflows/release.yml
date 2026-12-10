@@ -26,19 +26,24 @@ concurrency:
 jobs:
   installer:
     runs-on: windows-latest
-    timeout-minutes: 240
+    timeout-minutes: 300
     env:
       AWS_LC_SYS_PREBUILT_NASM: '1'
       RUSTUP_TOOLCHAIN: stable
-      ZODER_WINDOWS_CERT_THUMBPRINT: ${{ secrets.ZODER_WINDOWS_CERT_THUMBPRINT }}
-      ZODER_WINDOWS_TIMESTAMP_URL: ${{ secrets.ZODER_WINDOWS_TIMESTAMP_URL }}
-      ZODER_WINDOWS_SIGN_COMMAND: ${{ secrets.ZODER_WINDOWS_SIGN_COMMAND }}
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            apps/desktop/src-tauri -> target
+            .build/goose -> target
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           cache: npm
@@ -49,13 +54,17 @@ jobs:
         working-directory: ui
         run: npm ci
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Release artifacts must be built from a revision that passes the same
+      # gates as CI; E2E stays in ci.yml to keep the release window shorter.
+      - name: Stub the sidecar binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries | Out-Null
+          New-Item -ItemType File -Force apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe | Out-Null
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            apps/desktop/src-tauri -> target
-            .build/goose -> target
+      - name: Presubmit
+        shell: pwsh
+        run: ./scripts/presubmit.ps1 -SkipE2e
 
       - name: Verify versions
         shell: pwsh
@@ -80,7 +89,31 @@ jobs:
 
       - name: Build installer
         shell: pwsh
-        run: ./scripts/build-installer.ps1
+        env:
+          ZODER_WINDOWS_CERT_THUMBPRINT: ${{ secrets.ZODER_WINDOWS_CERT_THUMBPRINT }}
+          ZODER_WINDOWS_TIMESTAMP_URL: ${{ secrets.ZODER_WINDOWS_TIMESTAMP_URL }}
+          ZODER_WINDOWS_SIGN_COMMAND: ${{ secrets.ZODER_WINDOWS_SIGN_COMMAND }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            throw 'TAURI_SIGNING_PRIVATE_KEY is required to sign the updater artifact'
+          }
+          ./scripts/build-installer.ps1
+          $sig = Get-ChildItem -LiteralPath 'apps/desktop/src-tauri/target/release/bundle/nsis' -Filter '*.sig' -ErrorAction SilentlyContinue
+          if (-not $sig) { throw 'updater signature is missing; the installer was not signed' }
+
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
+        with:
+          tool: cargo-cyclonedx@0.5.10
+
+      - name: Generate SBOM
+        shell: pwsh
+        run: |
+          cargo cyclonedx --manifest-path apps/desktop/src-tauri/Cargo.toml --format json --override-filename zoder-desktop --spec-version 1.6
+          $sbom = 'apps/desktop/src-tauri/zoder-desktop.json'
+          if (-not (Test-Path $sbom)) { throw 'SBOM was not generated' }
+          Copy-Item $sbom 'apps/desktop/src-tauri/target/release/bundle/nsis/zoder-desktop.cdx.json' -Force
 
       - name: Compose updater manifest
         shell: pwsh
@@ -113,25 +146,27 @@ jobs:
           }
 
       - name: Upload installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: zoder-installer-${{ inputs.tag }}
           path: |
             apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
             apps/desktop/src-tauri/target/release/bundle/nsis/*.sig
             apps/desktop/src-tauri/target/release/bundle/nsis/latest.json
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.cdx.json
           if-no-files-found: error
 
       - name: Publish release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ inputs.tag }}
           name: ${{ inputs.tag }}
           prerelease: ${{ inputs.channel == 'preview' }}
-          overwrite_files: true
+          overwrite_files: false
           make_latest: ${{ inputs.channel == 'stable' && 'true' || 'false' }}
           files: |
             apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
             apps/desktop/src-tauri/target/release/bundle/nsis/*.sig
             apps/desktop/src-tauri/target/release/bundle/nsis/latest.json
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.cdx.json
           fail_on_unmatched_files: true

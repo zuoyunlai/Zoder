@@ -40,7 +40,7 @@ Step 'spec quality' { & node scripts/check-specs.mjs }
 Step 'spec quality tests' { & node --test scripts/check-specs.test.mjs }
 Step 'spec analysis' { & node scripts/analyze-specs.mjs --strict }
 Step 'spec analysis tests' { & node --test scripts/analyze-specs.test.mjs }
-Step 'model-visible surface' { & node scripts/check-model-surface.mjs }
+Step 'model-visible surface' { & node scripts/check-model-surface.mjs --strict }
 Step 'model-visible surface tests' { & node --test scripts/check-model-surface.test.mjs }
 Step 'behavior copy eval tests' { & node --test scripts/behavior-copy-eval.test.mjs }
 Step 'session recovery tests' { & node --test scripts/recover-sessions-db-pages.test.mjs }

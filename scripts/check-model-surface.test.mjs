@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { classify, evaluate } from "./check-model-surface.mjs";
+import { changedPaths, classify, evaluate } from "./check-model-surface.mjs";
 
 test("flags model-visible surfaces", () => {
   const result = classify([
@@ -52,4 +56,31 @@ test("normalizes backslashes and quoted paths", () => {
   ]);
 
   assert.equal(result.surfaces.length, 2);
+});
+
+test("includes commits ahead of the base branch and uncommitted files", () => {
+  const dir = mkdtempSync(join(tmpdir(), "model-surface-"));
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+  try {
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "test");
+    writeFileSync(join(dir, "readme.txt"), "base");
+    git("add", ".");
+    git("commit", "-q", "-m", "base");
+    git("checkout", "-q", "-b", "feature");
+    mkdirSync(join(dir, "patches"));
+    writeFileSync(join(dir, "patches", "0060-hint.patch"), "x");
+    git("add", ".");
+    git("commit", "-q", "-m", "committed surface change");
+    writeFileSync(join(dir, "dirty.txt"), "x");
+
+    const paths = changedPaths(dir, "main");
+
+    assert.ok(paths.includes("patches/0060-hint.patch"));
+    assert.ok(paths.includes("dirty.txt"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
