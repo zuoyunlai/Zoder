@@ -62,8 +62,7 @@ pub fn clear_provider_key(provider: String) -> Result<(), String> {
 /// backend one of them just started. A single claim (EB T011) replaces the old
 /// load-then-CAS pair of separate flags, which let both commands pass their
 /// checks and run concurrently.
-static RUNTIME_BUSY: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static RUNTIME_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Held for the whole command; dropping it — including on every early return —
 /// releases the runtime.
@@ -249,13 +248,22 @@ pub fn start_bundled(state: &BackendState) -> Result<(), String> {
 /// path (stop old runtime, start/redial, publish status, bump both epochs);
 /// bundled keeps the historical sidecar-only restart (FR-002).
 ///
+/// `file` carries the saved profiles for the external arm only. The bundled arm
+/// never reads it, so a `backends.json` that cannot be loaded can no longer turn
+/// a restart that worked before into an `Err` (FR-002): the command only loads
+/// the file when an external backend is active.
+///
 /// External contract (FR-009, FR-015): `Err` is reserved for a request that
-/// changed nothing — the active profile is missing from `file` or no longer
-/// validates, and that is decided before anything is stopped or bumped. The
-/// restart's own outcome is conveyed through `status` (and the event the command
-/// emits), exactly like [`backend_select`]: an SSH or WebSocket failure becomes a
-/// visible `error` and never falls back to the bundled sidecar.
-fn restart_runtime(state: &BackendState, file: &backend::BackendsFile) -> Result<(), String> {
+/// changed nothing — the active profile is missing from `file`, no longer
+/// validates, or no longer declares an external transport — and that is decided
+/// before anything is stopped or bumped. The restart's own outcome is conveyed
+/// through `status` (and the event the command emits), exactly like
+/// [`backend_select`]: an SSH or WebSocket failure becomes a visible `error` and
+/// never falls back to the bundled sidecar.
+fn restart_runtime(
+    state: &BackendState,
+    file: Option<&backend::BackendsFile>,
+) -> Result<(), String> {
     if !state.active_backend().is_external() {
         // The bundled restart: no bridge recreation and no epoch bump — the
         // bridge reads the port through the shared `Arc<AtomicU16>` on every
@@ -265,9 +273,21 @@ fn restart_runtime(state: &BackendState, file: &backend::BackendsFile) -> Result
         return Ok(());
     }
     let id = state.active_backend().id().to_string();
+    // The command loads the file for every external restart; reaching here
+    // without one is a dispatch bug, and refusing loudly beats starting the
+    // wrong backend.
+    let Some(file) = file else {
+        return Err("后端配置不可用".to_string());
+    };
     // Resolution is pure and validates the profile, so a bad file is refused
     // while the running backend is still untouched.
     let target = resolve_switch_target(file, &id)?;
+    // FR-015: `active` still says external, so a profile that now declares the
+    // bundled transport must be refused instead of starting the sidecar behind
+    // an external identity.
+    if matches!(target, SwitchTarget::Bundled) {
+        return Err("活动后端配置不是外部传输".to_string());
+    }
     // The switch already redials a WebSocket or spawns a stdio child (and turns
     // SSH into a visible placeholder error); it needs no kind-specific arm here.
     if let Err(error) = switch_runtime(state, &target) {
@@ -299,10 +319,15 @@ pub fn restart_backend(
         return Err("应用正在退出".to_string());
     }
 
-    // Read before touching the runtime: only the external arm needs it, but a
-    // load error must be an `Err` that changed nothing.
-    let file = load_backends()?;
-    restart_runtime(&state, &file)?;
+    // Only the external arm needs the file: loading it unconditionally would let
+    // a data-dir read error break the bundled restart that always worked
+    // (FR-002). A load failure is still an `Err` that changed nothing.
+    if state.active_backend().is_external() {
+        let file = load_backends()?;
+        restart_runtime(&state, Some(&file))?;
+    } else {
+        restart_runtime(&state, None)?;
+    }
     // Emitted for both kinds, so an external restart that ended in `error`
     // reaches the UI exactly like a failed select.
     emit_backend_changed(&app, &state);
@@ -867,9 +892,11 @@ fn store_external_stdio(
 ///   final status, so a select bumps exactly once and the public reconnect epoch
 ///   moves with the runtime it describes.
 ///
-/// [`RUNTIME_APPLY`] is **not** held across the slow start: a select queueing
-/// behind an in-flight start waits only for phase A's teardown, not for a
-/// multi-second spawn.
+/// [`RUNTIME_APPLY`] is **not** held across the bundled sidecar spawn: a select
+/// queueing behind a bundled switch waits only for phase A's teardown. An
+/// external start is different: phase B goes through [`apply_external`], which
+/// holds the lock across its spawn/dial, so a select arriving during a slow
+/// external start queues until that start's retry budget ends.
 fn switch_runtime(state: &BackendState, target: &SwitchTarget) -> Result<(), String> {
     // Phase A: claim the runtime, then tear the old one down. The epoch is bumped
     // before `Starting` is published, so a startup apply that observes either of
@@ -882,8 +909,9 @@ fn switch_runtime(state: &BackendState, target: &SwitchTarget) -> Result<(), Str
         apply_epoch
     };
 
-    // Phase B: start the target without the lock. The apply guard, not the lock,
-    // is what keeps a late startup store out.
+    // Phase B: start the target without holding the lock here; an external start
+    // takes it inside `apply_external`, around its spawn/dial. The apply guard,
+    // not the lock, is what keeps a late startup store out.
     let outcome = match target {
         SwitchTarget::Bundled => {
             // Record the intent before starting, exactly like the external arm: a
@@ -1536,7 +1564,7 @@ mod tests {
         let generation = state.backend_generation.load(Ordering::SeqCst);
         let apply_epoch = state.apply_epoch.load(Ordering::SeqCst);
 
-        restart_runtime(&state, &file)
+        restart_runtime(&state, Some(&file))
             .expect("an external restart reports through the status, not the result");
 
         let new_pid = {
@@ -1617,7 +1645,7 @@ mod tests {
         });
         let generation = state.backend_generation.load(Ordering::SeqCst);
 
-        restart_runtime(&state, &file).expect("switch outcomes are conveyed by the status");
+        restart_runtime(&state, Some(&file)).expect("switch outcomes are conveyed by the status");
 
         assert_eq!(
             state.run_status(),
@@ -1641,7 +1669,10 @@ mod tests {
             0,
             "an SSH restart must never record a sidecar port"
         );
-        assert!(state.child.lock().unwrap().is_none(), "a sidecar was started");
+        assert!(
+            state.child.lock().unwrap().is_none(),
+            "a sidecar was started"
+        );
         assert_eq!(state.proxy_port(), None, "a bridge was left behind");
 
         std::fs::remove_dir_all(root).ok();
@@ -1663,7 +1694,7 @@ mod tests {
         let file = backends_file("other", vec![profile("other", stdio("goose.exe"))]);
 
         let error =
-            restart_runtime(&state, &file).expect_err("a missing profile must be refused");
+            restart_runtime(&state, Some(&file)).expect_err("a missing profile must be refused");
 
         assert!(error.contains("不存在的后端配置 id"), "{error}");
         assert_eq!(state.backend_generation.load(Ordering::SeqCst), generation);
@@ -1683,12 +1714,62 @@ mod tests {
         std::fs::remove_dir_all(root).ok();
     }
 
+    /// FR-015: an active backend that is external in memory must never be
+    /// restarted as the bundled sidecar, even if the saved profile was hand-edited
+    /// to the bundled transport. The refusal happens before any teardown or bump.
+    #[test]
+    fn restart_external_refuses_a_profile_that_became_bundled() {
+        let root = temp_root("restart-became-bundled");
+        let state = test_state(&root);
+        state.set_active(ActiveBackend::External {
+            id: "local".to_string(),
+            kind: "stdio",
+        });
+        state.set_status(BackendRunStatus::error("外部后端已退出"));
+        // A sidecar port proves the bundled path was not taken: nothing may clear
+        // it on a refused restart.
+        state.port.store(4321, Ordering::SeqCst);
+        let generation = state.backend_generation.load(Ordering::SeqCst);
+        let apply_epoch = state.apply_epoch.load(Ordering::SeqCst);
+        let file = backends_file("local", vec![profile("local", BackendTransport::Bundled)]);
+
+        let error = restart_runtime(&state, Some(&file))
+            .expect_err("an external restart must never resolve to the built-in backend");
+
+        assert_eq!(error, "活动后端配置不是外部传输");
+        assert_eq!(state.backend_generation.load(Ordering::SeqCst), generation);
+        assert_eq!(state.apply_epoch.load(Ordering::SeqCst), apply_epoch);
+        assert_eq!(
+            state.run_status(),
+            BackendRunStatus::error("外部后端已退出")
+        );
+        assert_eq!(
+            state.active_backend(),
+            ActiveBackend::External {
+                id: "local".to_string(),
+                kind: "stdio"
+            }
+        );
+        assert_eq!(
+            state.port.load(Ordering::SeqCst),
+            4321,
+            "the refused restart touched the bundled sidecar port"
+        );
+        assert!(
+            state.child.lock().unwrap().is_none(),
+            "a sidecar was started"
+        );
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
     /// A bundled restart that failed at its first check bumps no epoch and tears
     /// nothing down. The command still returns the raw error without emitting.
     ///
     /// The real spawn is never attempted: `start_bundled_sidecar` refuses an
     /// exiting app before it looks for a goose binary, which keeps this test
-    /// independent of the machine it runs on.
+    /// independent of the machine it runs on. No file is passed at all: the
+    /// bundled arm must not depend on `backends.json` (FR-002).
     #[test]
     fn bundled_restart_failure_leaves_generation_and_bridge_untouched() {
         let root = temp_root("restart-bundled-fail");
@@ -1697,9 +1778,8 @@ mod tests {
         state.port.store(4321, Ordering::SeqCst);
         state.set_status(BackendRunStatus::error("上一次启动失败"));
         let generation = state.backend_generation.load(Ordering::SeqCst);
-        let file = backends_file(backend::BUNDLED_ID, Vec::new());
 
-        let error = restart_runtime(&state, &file).expect_err("a restart while exiting fails");
+        let error = restart_runtime(&state, None).expect_err("a restart while exiting fails");
 
         assert_eq!(error, "应用正在退出");
         assert_eq!(
@@ -1734,7 +1814,8 @@ mod tests {
     /// private `apply_epoch`, which is the only thing the store guard tracks.
     #[cfg(windows)]
     #[test]
-    fn a_superseded_start_stores_nothing_and_kills_the_child() {        let root = temp_root("superseded");
+    fn a_superseded_start_stores_nothing_and_kills_the_child() {
+        let root = temp_root("superseded");
         let state = test_state(&root);
         let profile = long_lived_profile("late", &root);
 
