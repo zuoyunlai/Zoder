@@ -116,6 +116,45 @@ describe("backend-aware reconnect", () => {
     }
   });
 
+  it("keeps a failed bootstrap read from restarting an external backend", async () => {
+    vi.useFakeTimers();
+    try {
+      invokeMock.mockClear();
+      let calls = 0;
+      let bootCalls = 0;
+      const first = new ReconnectConnection(["s1"]);
+      const store = createAppStore(
+        async () => {
+          calls += 1;
+          if (calls === 1) return first;
+          throw new Error("down");
+        },
+        async () => {
+          bootCalls += 1;
+          // The one successful read happens during init; every reconnect read
+          // fails, which used to make the backend look bundled.
+          if (bootCalls > 1) throw new Error("bootstrap unavailable");
+          return { ...LOCAL_BOOT };
+        },
+      );
+
+      await store.getState().init();
+      expect(store.getState().status).toBe("ready");
+      expect(bootCalls).toBe(1);
+
+      first.drop();
+      await advanceReconnect();
+
+      // FR-015: the cached kind keeps the external backend external, so the
+      // bundled restart path is never invoked.
+      expect(restartCalls()).toHaveLength(0);
+      expect(store.getState().status).toBe("error");
+      expect(bootCalls).toBeGreaterThan(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("still restarts the bundled sidecar once per reconnect cycle", async () => {
     vi.useFakeTimers();
     try {

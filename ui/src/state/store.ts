@@ -710,9 +710,28 @@ function createState(
   }
 
   /**
+   * The last scope that was actually read. A failed `bootstrapProvider()` call
+   * must not make an external backend look bundled, so the reconnect path reuses
+   * this instead of falling back to "unknown" (FR-015).
+   */
+  let lastReconnectScope: { kind?: string; generation?: number } | null = null;
+
+  /**
+   * Records a successful bootstrap read for the reconnect path. Every reader
+   * feeds it, so one failing read never discards what another one just learned.
+   */
+  function rememberBackendScope(resolved: Bootstrap) {
+    lastReconnectScope = {
+      kind: resolved.backendKind,
+      generation: resolved.generation,
+    };
+  }
+
+  /**
    * The backend a reconnect attempt is talking to. `undefined` fields mean the
-   * source cannot tell (web pairing, legacy payloads, a failed read) and every
-   * kind/generation check below then behaves exactly as before.
+   * source cannot tell (web pairing, legacy payloads, a failed read before any
+   * successful one) and every kind/generation check below then behaves exactly
+   * as before.
    */
   async function reconnectScope(): Promise<{
     kind?: string;
@@ -720,9 +739,12 @@ function createState(
   }> {
     try {
       const boot = await bootstrapProvider();
+      rememberBackendScope(boot);
       return { kind: boot.backendKind, generation: boot.generation };
     } catch {
-      return {};
+      // Fail closed: keep the last known scope, so a read failure can never turn
+      // an external backend into a bundled one and restart it behind the user.
+      return lastReconnectScope ?? {};
     }
   }
 
@@ -1049,6 +1071,7 @@ function createState(
         const resolved = await bootstrapProvider();
         if (epoch !== connectEpoch) throw new Error("后端已切换，连接已取消");
         bootstrap = resolved;
+        rememberBackendScope(resolved);
         if (resolved.readOnly) set({ readOnly: true });
         if (!get().workspace) {
           const workspace = loadWorkspace(
