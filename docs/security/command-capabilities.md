@@ -66,3 +66,41 @@
 - 应用命令从此是 fail-closed 白名单：新增命令若不在 `GATED_COMMANDS` 与 capability 里，会在运行期被拒绝，而不是默认放行。
 
 真正的“少授权”要改界面流程：高风险命令背后的功能得先有替代实现（例如终端会话改由后端服务承载），才能把对应 `allow-*` 从 capability 里去掉；只删授权会直接打断对应界面。基线授权清单与 `GATED_COMMANDS` 的漂移由 Task 6 的 `scripts/check-capabilities.mjs` 守住。
+
+## 人工负向验证（未执行）
+
+本节是操作清单，**至今尚未执行**；执行后按第 6 步在本节末尾补记录。
+
+- 为什么只能人工：仓库里没有可自动化的 Tauri IPC 测试台。`npm --prefix ui run test:e2e`（Playwright）跑在普通浏览器里，`isTauri()` 为 false（`ui/src/bootstrap.ts:79`），走的是配对 / 浏览器后备路径，从不经过真实 IPC，因此观察不到 ACL 判定。
+- 能自动化的那部分已在门禁里：`scripts/check-capabilities.mjs` 比较 `main.rs` 注册表、`build.rs` 的 `GATED_COMMANDS`、capability 的 `allow-*` 与生成的 TOML 四方一致。它证明“清单一致”，不证明“运行期真的拒绝”；后者只能靠本节。
+- 频率：每个 release candidate 由人跑一次。
+
+### 步骤
+
+1. 临时从 `apps/desktop/src-tauri/capabilities/default.json` 删掉 `"allow-open-path"`（第 15 行），其余内容不动，尤其不要改 `build.rs` 的 `GATED_COMMANDS`。
+2. 重新构建并启动（改了 capability 必须重新编译，仅热重载 UI 不会重新生成 ACL）：
+
+   ```powershell
+   cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml
+   ```
+
+   终端 A：`npm --prefix ui run dev`（Vite 起在 `http://localhost:5199`，即 `tauri.conf.json` 的 `devUrl`）；终端 B：`cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml`。仓库没有 `npm --prefix ui run tauri dev` 这个脚本；上面两条就是 `docs/runbook.md` §1 记录的启动方式，根目录的 `npm run tauri:dev` 与终端 B 等价。
+3. 从界面触发 open path，任一入口均可：
+   - 工作区文件树里右键一个文件 →「用系统默认程序打开」（`ui/src/components/WorkspaceTree.tsx:691`）；
+   - 文件预览工具栏的同名按钮（`ui/src/components/FilePreview.tsx:358`）；
+   - 文件面板里的「用系统默认程序打开」（`ui/src/components/RightPanel.tsx:507`）。
+4. 预期结果：invoke 被拒（错误信息形如 `open_path not allowed by ACL`），资源管理器**不**被拉起；应用不崩溃。错误可见性因入口而异，判定时按入口区分：
+   - 右键菜单：错误显示在文件树的 `actionError` 文本里；
+   - 预览工具栏：该 `invoke` 没有 `catch`，以 unhandled rejection 出现在 webview 控制台；
+   - 文件面板：`.catch(() => {})` 静默吞掉，界面上看不到任何提示；这一入口只算“没有崩溃”，不算“错误可见”。
+   同时确认其它命令仍可用（例如「在文件夹显示」走 `reveal_path`，应照常打开资源管理器）。若出现所有命令一律被拒或窗口白屏，那是 ACL / capability 解析异常，不是本步骤的预期结果，应停下来排查。
+5. 恢复 `"allow-open-path"`，重新 `cargo build`，重新启动，确认同一入口能拉起资源管理器。
+6. 在本节下面的记录表里补一行：日期、构建版本（`git rev-parse --short HEAD`，并注明工作区是否 dirty）、执行人、结果、备注。
+
+> 第 1–4 步期间 `node scripts/check-capabilities.mjs` 会报 `open_path` 落在 `missingInCapability`，`scripts/presubmit.ps1` 也会红；这是预期，不要为此改 `build.rs` 或 capability 之外的任何东西。第 5 步恢复后应重新变绿。这段删除不得提交。
+
+### 记录
+
+| 日期 | 构建版本 | 执行人 | 结果 | 备注 |
+| --- | --- | --- | --- | --- |
+| （未执行） | — | — | — | 本清单尚未运行过 |
