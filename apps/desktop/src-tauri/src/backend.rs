@@ -2816,6 +2816,9 @@ mod tests {
                 ("GOOSE_MODE", "va\0lue", "NUL character"),
                 // A value the profile never declared must not be injected.
                 ("UNDECLARED_VAR", "x", "does not declare"),
+                // Being on `ENV_ALLOWLIST` is not a declaration: a pair naming an
+                // allowlisted variable cannot replace the value Zoder passes on.
+                ("PATH", "x", "does not declare"),
             ] {
                 let error = build_stdio_command(&profile, &[(name.to_string(), value.to_string())])
                     .unwrap_err();
