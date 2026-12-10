@@ -435,6 +435,9 @@ function BackendFormDialog({
   const [presetId, setPresetId] = useState("");
   const [probe, setProbe] = useState<ProbeState>({ phase: "running" });
   const [resolveFailed, setResolveFailed] = useState(false);
+  // The resolver's own sentence. The selector shows one localized guidance line
+  // for every refusal reason, so the raw text is what tells the two apart.
+  const [resolveDetail, setResolveDetail] = useState<string | null>(null);
   const resolveToken = useRef(0);
 
   useEffect(() => {
@@ -473,6 +476,7 @@ function BackendFormDialog({
   function choosePreset(next: string) {
     setPresetId(next);
     setResolveFailed(false);
+    setResolveDetail(null);
     // A late answer for a previously chosen preset must not overwrite this one.
     resolveToken.current += 1;
     const preset = findBackendPreset(next);
@@ -496,7 +500,24 @@ function BackendFormDialog({
         setCommand("");
         setArgs("");
         setResolveFailed(true);
+        setResolveDetail(errorMessage(resolveError));
       });
+  }
+
+  /**
+   * Typing into 命令 or 参数 invalidates a resolve still in flight: the answer
+   * is only ever a prefill, so it must not land on top of a manual edit (the
+   * same token the preset switch bumps). Without this a slow `where.exe` answer
+   * arriving seconds later would silently replace what the user wrote.
+   */
+  function editCommand(value: string) {
+    resolveToken.current += 1;
+    setCommand(value);
+  }
+
+  function editArgs(value: string) {
+    resolveToken.current += 1;
+    setArgs(value);
   }
 
   // Presence only, one probe per declared name: the value never leaves the vault.
@@ -727,13 +748,30 @@ function BackendFormDialog({
                     </p>
                   ) : null}
                   {resolveFailed ? (
-                    <p role="alert" className="text-destructive">
-                      {t(
-                        "未能自动填入该预设的命令：请先安装它需要的组件，或手动填写命令与参数。",
-                      )}
-                    </p>
+                    <>
+                      <p role="alert" className="text-destructive">
+                        {t(
+                          "未能自动填入该预设的命令：请先安装它需要的组件，或手动填写命令与参数。",
+                        )}
+                      </p>
+                      {/* The resolver names the reason (not found vs. shim
+                          only); the sentence above is shared, so the raw text
+                          is the diagnosis. It carries no path or env value. */}
+                      {resolveDetail !== null ? (
+                        <p>{t("诊断：{detail}", { detail: resolveDetail })}</p>
+                      ) : null}
+                    </>
                   ) : null}
                   <p>{authHintText(t, selectedPreset.authHint)}</p>
+                  {/* FR-016 来源说明: where the preset's version pins come from. */}
+                  <a
+                    href={selectedPreset.sourceUrl}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className="text-sky-600 underline underline-offset-2 dark:text-sky-400"
+                  >
+                    {t("来源")}
+                  </a>
                 </div>
               ) : null}
             </div>
@@ -781,7 +819,7 @@ function BackendFormDialog({
                 <input
                   aria-label={t("命令")}
                   value={command}
-                  onChange={(event) => setCommand(event.target.value)}
+                  onChange={(event) => editCommand(event.target.value)}
                   placeholder="C:\\bin\\claude.exe"
                   className="mt-1 w-full rounded-md border border-input bg-background p-2 font-mono text-xs"
                 />
@@ -793,7 +831,7 @@ function BackendFormDialog({
                 <textarea
                   aria-label={t("参数")}
                   value={args}
-                  onChange={(event) => setArgs(event.target.value)}
+                  onChange={(event) => editArgs(event.target.value)}
                   rows={3}
                   placeholder={"--acp\n--verbose"}
                   className="mt-1 w-full resize-y rounded-md border border-input bg-background p-2 font-mono text-xs"

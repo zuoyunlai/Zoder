@@ -1716,6 +1716,41 @@ fn first_existing_file(token: &str) -> Option<PathBuf> {
 pub const CMD_SHIM_REJECTED: &str =
     "npx resolved only to a cmd.exe shim; install Node.js so node.exe and npx-cli.js are available";
 
+/// The reason a bare-command preset (goose, gemini) gets no prefill when
+/// `where.exe` listed only shims Rust's `Command` cannot start: `.cmd`/`.bat`
+/// need a `cmd.exe` wrapper (the parked `raw_arg` decision), `.ps1` needs
+/// PowerShell, and the extension-less entry is a POSIX shell script. `{command}`
+/// is the preset's install-free command token; no path and no environment value
+/// reaches this text.
+pub const PRESET_SHIM_NOT_SPAWNABLE: &str =
+    "{command} resolved only to a shim that Zoder cannot start; install a build that provides a .exe";
+
+/// [`PRESET_SHIM_NOT_SPAWNABLE`] with the preset's command token substituted.
+fn preset_shim_not_spawnable(command: &str) -> String {
+    PRESET_SHIM_NOT_SPAWNABLE.replace("{command}", command)
+}
+
+/// The first `where.exe` hit that [`build_stdio_command`] can spawn on its own:
+/// a file name ending in `.exe`.
+///
+/// Only `.exe` qualifies. `.cmd`/`.bat` are batch files that need a `cmd.exe`
+/// wrapper, `.ps1` needs PowerShell and the extension-less entry `where.exe`
+/// lists first on Windows is the POSIX shell script from the same directory —
+/// none of them is a PE image, so `Command` cannot start any of them. This is
+/// deliberately *not* the `.cmd`/`.exe` preference [`resolve_npx_shim`] uses:
+/// that path has the wrapper, this one has no shell.
+fn first_spawnable_executable(resolved: &[String]) -> Option<String> {
+    resolved
+        .iter()
+        .find(|path| {
+            Path::new(path)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
+        })
+        .cloned()
+}
+
 /// Turns a built-in adapter preset into a command [`build_stdio_command`] can
 /// spawn unchanged (FR-016, AC-017) — EB T031.
 ///
@@ -1726,24 +1761,34 @@ pub const CMD_SHIM_REJECTED: &str =
 /// cannot start. An id that is not a preset is an error too, and an id that
 /// failed [`valid_profile_id`] is never echoed back.
 ///
+/// A bare-command preset (goose, gemini) goes through
+/// [`first_spawnable_executable`]: `where.exe` lists the extension-less shim
+/// first on a standard npm install, and neither that nor a `.cmd` can be
+/// spawned without a shell (see there).
+///
 /// Error text carries no environment value and no path the user did not
-/// install: the not-found case names the bare command token from the table.
+/// install: the not-found case names the bare command token from the table, and
+/// the shim case names the same token.
 pub fn resolve_preset(id: &str) -> Result<ResolvedPresetCommand, String> {
     resolve_preset_with(id, resolve_npx, |token| {
         probe_preset_dependencies()
             .into_iter()
             .find(|probe| probe.token == token)
-            .and_then(|probe| probe.resolved.into_iter().next())
+            .map(|probe| probe.resolved)
+            .unwrap_or_default()
     })
 }
 
-/// [`resolve_preset`] with both lookups injected, so the `cmd.exe` rejection and
-/// the not-found branch are asserted without a broken npm install and without a
-/// particular PATH.
+/// [`resolve_preset`] with both lookups injected, so the `cmd.exe` rejection,
+/// the shim-only rejection and the not-found branch are asserted without a
+/// broken npm install and without a particular PATH.
+///
+/// `locate` returns every path `where.exe` reported for the token, in its order;
+/// an empty list means no hit at all.
 fn resolve_preset_with(
     id: &str,
     npx: impl FnOnce(&[String]) -> Result<ResolvedPresetCommand, String>,
-    locate: impl FnOnce(&str) -> Option<String>,
+    locate: impl FnOnce(&str) -> Vec<String>,
 ) -> Result<ResolvedPresetCommand, String> {
     if !valid_profile_id(id) {
         return Err("invalid preset id".to_string());
@@ -1758,9 +1803,14 @@ fn resolve_preset_with(
         }
         return Ok(resolved);
     }
-    locate(preset.command)
-        .map(|command| ResolvedPresetCommand { command, args })
-        .ok_or_else(|| format!("{} was not found on PATH", preset.command))
+    let resolved = locate(preset.command);
+    if resolved.is_empty() {
+        return Err(format!("{} was not found on PATH", preset.command));
+    }
+    match first_spawnable_executable(&resolved) {
+        Some(command) => Ok(ResolvedPresetCommand { command, args }),
+        None => Err(preset_shim_not_spawnable(preset.command)),
+    }
 }
 
 /// Whether `command` names the `cmd.exe` fallback: a `cmd.exe` basename in any
@@ -4280,7 +4330,8 @@ echo ARG2=[!ARG2!]\r\n";
                 ],
             };
 
-            let error = resolve_preset_with("claude-code", |_| Ok(fallback), |_| None).unwrap_err();
+            let error =
+                resolve_preset_with("claude-code", |_| Ok(fallback), |_| Vec::new()).unwrap_err();
 
             assert_eq!(error, CMD_SHIM_REJECTED);
         }
@@ -4297,6 +4348,43 @@ echo ARG2=[!ARG2!]\r\n";
             assert!(!is_cmd_interpreter(""));
         }
 
+        /// I1: `where.exe` lists the extension-less POSIX shim first on a
+        /// standard npm install, so taking the first hit would hand
+        /// `build_stdio_command` something `Command` cannot start. The `.exe`
+        /// is picked wherever it sits in the list.
+        #[test]
+        fn picks_the_first_spawnable_executable_and_ignores_shims() {
+            let all_shim_shapes = [
+                r"C:\npm\gemini".to_string(),
+                r"C:\npm\gemini.cmd".to_string(),
+                r"C:\npm\gemini.bat".to_string(),
+                r"C:\npm\gemini.ps1".to_string(),
+            ];
+            assert_eq!(first_spawnable_executable(&all_shim_shapes), None);
+
+            let with_exe = [
+                r"C:\npm\gemini".to_string(),
+                r"C:\npm\gemini.cmd".to_string(),
+                r"C:\npm\gemini.exe".to_string(),
+            ];
+            assert_eq!(
+                first_spawnable_executable(&with_exe),
+                Some(r"C:\npm\gemini.exe".to_string())
+            );
+
+            // Case-insensitive, ASCII style: `where.exe` echoes what is on disk.
+            assert_eq!(
+                first_spawnable_executable(&[r"C:\tools\GEMINI.EXE".to_string()]),
+                Some(r"C:\tools\GEMINI.EXE".to_string())
+            );
+            // A batch file never qualifies, even when it is the only hit.
+            assert_eq!(
+                first_spawnable_executable(&[r"C:\npm\gemini.cmd".to_string()]),
+                None
+            );
+            assert_eq!(first_spawnable_executable(&[]), None);
+        }
+
         #[test]
         fn prefills_a_located_preset_command_with_its_arguments() {
             let resolved = resolve_preset_with(
@@ -4304,7 +4392,7 @@ echo ARG2=[!ARG2!]\r\n";
                 |_| panic!("gemini is not an npx preset"),
                 |token| {
                     assert_eq!(token, "gemini");
-                    Some(r"C:\tools\gemini.exe".to_string())
+                    vec![r"C:\tools\gemini.exe".to_string()]
                 },
             )
             .unwrap();
@@ -4314,11 +4402,37 @@ echo ARG2=[!ARG2!]\r\n";
             assert_eq!(resolved.args[0], "--acp");
         }
 
+        /// I1: hits, but none of them a `.exe`. No shell exists on this branch,
+        /// so the preset is unusable and the error names only the table token.
+        #[test]
+        fn refuses_a_preset_that_resolved_only_to_shims() {
+            let error = resolve_preset_with(
+                "gemini",
+                |_| panic!("gemini is not an npx preset"),
+                |_| {
+                    vec![
+                        r"C:\Users\me\AppData\Roaming\npm\gemini".to_string(),
+                        r"C:\Users\me\AppData\Roaming\npm\gemini.cmd".to_string(),
+                    ]
+                },
+            )
+            .unwrap_err();
+
+            assert_eq!(
+                error,
+                "gemini resolved only to a shim that Zoder cannot start; install a build that provides a .exe"
+            );
+            assert!(!error.contains(r"C:\Users"), "{error} leaks a path");
+        }
+
         #[test]
         fn reports_a_preset_command_that_is_not_on_path() {
-            let error =
-                resolve_preset_with("goose", |_| panic!("goose is not an npx preset"), |_| None)
-                    .unwrap_err();
+            let error = resolve_preset_with(
+                "goose",
+                |_| panic!("goose is not an npx preset"),
+                |_| Vec::new(),
+            )
+            .unwrap_err();
 
             assert_eq!(error, "goose was not found on PATH");
         }
@@ -4367,6 +4481,30 @@ echo ARG2=[!ARG2!]\r\n";
                 resolved.args[2],
                 "@agentclientprotocol/claude-agent-acp@0.116.0"
             );
+        }
+
+        /// The real path for a bare-command preset on this Windows host, which
+        /// installs goose as `goose.exe` through winget. This is the I1
+        /// regression guard: the answer must be the `.exe`, never the
+        /// extension-less shim `where.exe` may list first. Gemini is not
+        /// required here — a standard npm install of it resolves to a shim and
+        /// is deliberately unavailable (see `PRESET_SHIM_NOT_SPAWNABLE`).
+        #[cfg(windows)]
+        #[test]
+        fn resolves_the_goose_preset_to_a_spawnable_exe_on_this_host() {
+            let resolved = resolve_preset("goose").unwrap();
+
+            assert!(
+                resolved.command.to_ascii_lowercase().ends_with(".exe"),
+                "{} is not spawnable",
+                resolved.command
+            );
+            assert!(
+                Path::new(&resolved.command).is_file(),
+                "{} is not a file",
+                resolved.command
+            );
+            assert_eq!(resolved.args, vec!["acp".to_string()]);
         }
     }
 }

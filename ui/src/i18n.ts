@@ -1708,6 +1708,8 @@ const EN: Record<string, string> = {
   "、": ", ",
   "未能自动填入该预设的命令：请先安装它需要的组件，或手动填写命令与参数。":
     "The preset's command could not be filled in: install what it needs, or enter the command and arguments yourself.",
+  "诊断：{detail}": "Diagnostic: {detail}",
+  "来源": "Source",
   "需要先在 goose 中配置 provider（模型与密钥）；Zoder 不代管这些凭据。":
     "Configure a provider (model and key) in goose first; Zoder does not manage those credentials.",
   "需要先登录 Claude CLI；订阅额度与 Agent SDK 计费不同，请按需选择。":

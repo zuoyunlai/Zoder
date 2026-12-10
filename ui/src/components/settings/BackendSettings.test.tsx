@@ -1449,10 +1449,116 @@ describe("BackendSettings", () => {
         "未能自动填入该预设的命令：请先安装它需要的组件，或手动填写命令与参数。",
       ),
     ).toBeInTheDocument();
+    // The guidance sentence is shared by both refusal reasons, so the
+    // resolver's own text is shown as the diagnosis.
+    expect(
+      screen.getByText(
+        "诊断：npx resolved only to a cmd.exe shim; install Node.js so node.exe and npx-cli.js are available",
+      ),
+    ).toBeInTheDocument();
     // Id and name come from the table, but nothing unspawnable is prefilled.
     expect(screen.getByLabelText("后端名称")).toHaveValue("Claude Code");
     expect(screen.getByLabelText("命令")).toHaveValue("");
     expect(screen.getByLabelText("参数")).toHaveValue("");
+  });
+
+  it("keeps manual command and argument edits when a slow resolve lands", async () => {
+    let settle: (value: unknown) => void = () => {};
+    install({
+      resolve: () =>
+        new Promise((resolve) => {
+          settle = resolve;
+        }),
+    });
+    render(<BackendSettings />);
+    await waitFor(() => expect(callsTo("backend_list")).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
+    fireEvent.change(screen.getByLabelText("从预设开始"), {
+      target: { value: "claude-code" },
+    });
+
+    // Typed while the resolve is still pending (up to 4 × 5 s of where.exe).
+    fireEvent.change(screen.getByLabelText("命令"), {
+      target: { value: "C:\\mine\\claude.exe" },
+    });
+    fireEvent.change(screen.getByLabelText("参数"), {
+      target: { value: "--verbose" },
+    });
+
+    await act(async () => {
+      settle(NODE_WITH_NPX_CLI);
+    });
+
+    // The prefill is stale now: both fields keep what the user typed.
+    expect(screen.getByLabelText("命令")).toHaveValue("C:\\mine\\claude.exe");
+    expect(screen.getByLabelText("参数")).toHaveValue("--verbose");
+  });
+
+  it("round-trips a preset argument that contains a space", async () => {
+    const spaced = { command: "C:\\tools\\codex.exe", args: ["-y", "a b"] };
+    install({ resolve: () => spaced });
+    render(<BackendSettings />);
+    await waitFor(() => expect(callsTo("backend_list")).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
+    fireEvent.change(screen.getByLabelText("从预设开始"), {
+      target: { value: "codex" },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("命令")).toHaveValue("C:\\tools\\codex.exe"),
+    );
+    // One argument per line: a space inside an argument survives the join.
+    expect(screen.getByLabelText("参数")).toHaveValue("-y\na b");
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    expect(
+      await screen.findByText("确认外部后端“Codex”"),
+    ).toBeInTheDocument();
+    // The trust dialog shows the same argv, space preserved.
+    expect(screen.getByText("-y a b")).toBeInTheDocument();
+
+    const confirmButton = screen.getByRole("button", { name: "确认并保存" });
+    await waitFor(() => expect(confirmButton).toBeEnabled());
+    fireEvent.click(confirmButton);
+
+    await waitFor(() => expect(callsTo("backend_save")).toHaveLength(1));
+    const saved = argumentOf("backend_save").profile as BackendProfile;
+    expect(saved.transport.kind).toBe("stdio");
+    if (saved.transport.kind === "stdio") {
+      // Split back on newlines: still exactly one argument for "a b".
+      expect(saved.transport.args).toEqual(["-y", "a b"]);
+    }
+  });
+
+  it("links to the preset's source", async () => {
+    install();
+    render(<BackendSettings />);
+    await waitFor(() => expect(callsTo("backend_list")).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
+    fireEvent.change(screen.getByLabelText("从预设开始"), {
+      target: { value: "goose" },
+    });
+
+    const link = await screen.findByRole("link", { name: "来源" });
+    expect(link).toHaveAttribute(
+      "href",
+      "https://github.com/aaif-goose/goose/tree/v1.62.0",
+    );
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noreferrer noopener");
+
+    // The link follows the selection.
+    fireEvent.change(screen.getByLabelText("从预设开始"), {
+      target: { value: "gemini" },
+    });
+    expect(screen.getByRole("link", { name: "来源" })).toHaveAttribute(
+      "href",
+      "https://geminicli.com/docs/cli/acp-mode",
+    );
   });
 
   it("shows the verified version and the authentication hint of a preset", async () => {
