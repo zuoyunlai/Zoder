@@ -1,6 +1,7 @@
 # ACP 后端兼容性基线
 
 - 核实日期：2026-12-09
+- 手工核实：2026-12-10 在本机跑了一轮 `goose acp`（stdio）与 `goose serve`（WS）的 ACP 序列，被测版本 **goose 1.61.1**（PATH 安装的发行版，不是 `.build/goose` 的 v1.62.0，也不是 §5 的规划版本）；结论回填在 §1、§2、§4、§8
 - 代码核实：`feat/external-backend` 分支，提交 `e77d2c6` 为止的 T001–T022；引用 Zoder 自身代码时只给文件与符号，不给行号（行号会漂移）
 - 上游基线：goose `v1.62.0`（tag `v1.62.0`，commit `12226d4`，见 `patches/goose/README.md`；本地 `.build/goose` 不提交）
 - ACP SDK：`@agentclientprotocol/sdk` 1.5.0（`ui/package.json`），其常量 `PROTOCOL_VERSION = 1`
@@ -13,27 +14,48 @@
 
 | 形态 | 命令/入口 | 认证 | 事实来源 |
 | --- | --- | --- | --- |
-| stdio ACP agent | `goose acp` | 由父进程的 stdin/stdout 通道承载，无独立 token | `.build/goose/crates/goose-cli/src/cli.rs:850` |
+| stdio ACP agent | `goose acp` | 由父进程的 stdin/stdout 通道承载，无独立 token | 本机 goose 1.61.1 实测（见 §1 注） |
 | Claude Code ACP 适配器 | `npx -y @agentclientprotocol/claude-agent-acp` | Claude CLI / Agent SDK 登录 | npm `@agentclientprotocol/claude-agent-acp` 0.116.0（规划核对，见 §8） |
 | Codex ACP 适配器 | `npx -y @agentclientprotocol/codex-acp` | Codex app-server 认证 | npm `@agentclientprotocol/codex-acp` 2.13.0（规划核对，见 §8） |
 | Gemini CLI | `gemini --acp`（旧版 `--experimental-acp`） | Gemini CLI 自己的登录 | [Gemini CLI ACP Mode](https://geminicli.com/docs/cli/acp-mode)（未在本分支核实，见 §8） |
-| HTTP/WebSocket ACP 服务 | `goose serve --host 127.0.0.1 --port 3284` | `GOOSE_SERVER__SECRET_KEY`；`--dangerously-unauthenticated` 仅限本地测试 | `.build/goose/crates/goose-cli/src/cli.rs:874`、`:50` |
+| HTTP/WebSocket ACP 服务 | `goose serve --host 127.0.0.1 --port 3284` | `GOOSE_SERVER__SECRET_KEY`；`--dangerously-unauthenticated` 仅限本地测试 | 本机 goose 1.61.1 实测（见 §1 注） |
 | SSH stdio | `ssh -T host -- goose acp` | SSH 密钥/agent；远端无需监听 ACP 端口 | Zoder `remote-workspace` 规格 |
 | 内置 sidecar | `zoder-engine.exe`（回退 `goose.exe`）`serve --host 127.0.0.1 --port 0 --enable-scheduler` | 一次性票据 + `GOOSE_SERVER__SECRET_KEY` | `apps/desktop/src-tauri/src/goose.rs`（`configure_goose_command`）、`acp_bridge.rs`（`Upstream::Sidecar`） |
+
+goose 1.61.1 的入口行为（2026-12-10 本机实测）：
+
+- `goose acp` 在 stdin/stdout 上收发按行分隔的 JSON-RPC，不需要任何凭据或 token。
+- `goose serve` 的 `--help` 给出默认 `--host 127.0.0.1 --port 3284`；ACP 端点在 `ws://<host>:<port>/acp`，客户端握手后直接收发 JSON-RPC（本轮用 Node `ws` 连上即可，没有被要求额外的子协议）。
+- 不带 `--dangerously-unauthenticated`、且环境里没有 `GOOSE_SERVER__SECRET_KEY` 时，`goose serve` 立即以退出码 1 结束，并打印：`` GOOSE_SERVER__SECRET_KEY must be set to start `goose serve`; pass --dangerously-unauthenticated to run without ACP authentication ``；带该开关时匿名 WS 握手成功。
+- 正常启动的 `goose serve` 不往 `stdout`/`stderr` 打印任何内容（本轮没有看到 token 或 URL 回显）。
+- 两个入口对同一个 `initialize` 请求的应答逐字节相同：`serve` 只是把 `acp` 的 JSON-RPC 层挂到 WebSocket 上。
+- `goose acp` 的断开行为：父进程关闭 stdin（EOF）时它自行退出，退出码 `0`、stdout 关闭；被强杀时（Windows 上是 `TerminateProcess`，Node 报 `SIGTERM`、`code` 为 `null`）stdout 同样关闭，没有额外输出。回合进行中被杀与空闲被杀的表现相同（没有残留进程、没有崩溃日志）。
+
+Zoder 侧对这些形态的约束（读代码得出，与上面的 1.61.1 实测无关）：
 
 - Zoder 的 `BackendProfile` 把这几种形态记录为 `bundled`、`stdio`、`webSocket`、`ssh`（`apps/desktop/src-tauri/src/backend.rs`）。`webSocket` 上游只接受 `wss://` 或回环 `ws://`；token 由桥以 `Authorization: Bearer` 注入，URL 中的 `token`/`access_token`/`secret` 查询键在保存时即被拒绝（`backend.rs` 的 `validate_profile`、`acp_bridge.rs` 的 URL 策略）。
 - 所有形态最终都汇入本机桥的 `/acp`；桥不代理其他 HTTP 路由（因此 `/config.json` 对外部后端不可用）。
 
 ## 2. 初始化与能力
 
-`initialize` 返回：
+`initialize`（Zoder 发 `protocolVersion: 1`）返回的取值如下（2026-12-10 本机 goose 1.61.1 的实际应答，不是从源码推的）：
 
-- `protocolVersion`：goose 当前实现为协议最新版（`agent_client_protocol::schema::ProtocolVersion::LATEST`）。
-- `agentInfo`：`{ name: "goose", version: "<cargo version>" }`。
-- `agentCapabilities`：至少包含 `loadSession`、会话列表/删除/关闭、图片与嵌入上下文、MCP HTTP。其中“关闭”（`session/close`）是 goose 自己声明的能力，Zoder 从不发送该方法（`ui/src` 里没有 `closeSession`），它不参与任何门禁。
-- `authMethods`：goose 返回 `goose-provider` 的说明性方法，Zoder 不使用它做弹窗认证。
+- `protocolVersion`：`1`，与请求一致。本文件只记录“请求 1 应答 1”；goose 对其它请求版本如何应答未测试。
+- `agentInfo`：`{ "name": "goose", "version": "1.61.1" }`——`version` 取自 cargo 版本，随发行版变化。
+- `agentCapabilities`：
+  - `loadSession: true`；
+  - `promptCapabilities: { "image": true, "audio": false, "embeddedContext": true }`；
+  - `mcpCapabilities: { "http": true, "sse": false }`；
+  - `sessionCapabilities: { "list": {}, "delete": {}, "close": {} }`，三项都是空对象。其中“关闭”（`session/close`）是 goose 自己声明的能力，Zoder 从不发送该方法（`ui/src` 里没有 `closeSession`），它不参与任何门禁；
+  - `auth: {}`，`_meta.goose: { "recipeParameterScopes": {}, "localInference": {} }`；应答里没有 elicitation、plan 之类的其他能力字段。
+- `authMethods`：单条 `` { "id": "goose-provider", "name": "Configure Provider", "description": "Run `goose configure` to set up your AI provider and API key" } ``。它是说明性的，Zoder 不使用它做弹窗认证。
 
-事实来源：`.build/goose/crates/goose/src/acp/server.rs:1825`。
+`session/new`（`{ cwd, mcpServers: [] }`）返回 `sessionId`、`modes` 与 `configOptions`：
+
+- `modes`：`{ currentModeId: "smart_approve", availableModes: [auto, approve, smart_approve] }`，三项都带 `description`（自动批准 / 每次工具调用前询问 / 只对敏感工具询问）。
+- `configOptions`：`provider`、`mode`、`model`、`thinking_effort` 四个 select，都带 `options` 与 `currentValue`。`provider` 的选项是 goose 内置的供应商目录（近百项，含 `goose`、`openai`、`anthropic`、`ollama` 等）；`model` 的选项由当前供应商决定；`mode` 的选项与 `modes` 重复；只有 `mode`/`model`/`thinking_effort` 带 `category`。
+
+事实来源：2026-12-10 本机 goose 1.61.1 的 `goose acp`（stdio）与 `goose serve`（WS）两次运行，两者应答逐字节相同。
 
 Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVersion: 1`；`clientCapabilities` 为 `fs.readTextFile = false`、`fs.writeTextFile = false`、`terminal = false`、`elicitation.form = {}`，并带 `_meta.goose.customNotifications = true` 与 `toolCallLabelEnrichment`；`clientInfo` 为 `{ name: "Zoder", version: <应用版本> }`。外部 agent 不能指望 Zoder 提供文件读写或终端能力。
 
@@ -105,17 +127,17 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 
 | 能力 | 内置 goose | `goose acp` | `goose serve` | Claude Code | Codex | Gemini CLI | 其他 ACP agent |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 核心对话 | 是 | 是 | 是 | 是 | 是 | 是 | 按实现 |
-| 会话列表 | 是 | 是 | 是 | 按能力 | 按能力 | 按能力 | 按能力 |
-| 删除会话（`session/close` Zoder 不发送） | 是 | 是 | 是 | 按能力 | 按能力 | 按能力 | 按能力 |
-| 图片/嵌入上下文 | 是 | 是 | 是 | 按能力 | 按能力 | 按能力 | 按能力 |
-| 权限请求 | 是 | 是 | 是 | 按实现 | 按实现 | 按实现 | 按实现 |
-| 结构化提问 | 是 | 是 | 是 | 按能力 | 按能力 | 按能力 | 按能力 |
-| 配方/技能/扩展/应用/调度 | 是 | 是（调度需 `--enable-scheduler`，未启用时首次调用报错；入口不会隐藏，见 §3.1） | 是 | 否 | 否 | 否 | 否 |
-| 上下文报告/诊断/建议问题 | 是 | 是 | 是 | 否 | 否 | 否 | 否 |
+| 核心对话 | 是 | 是（实测 `initialize`/`session/new`/`session/prompt` 方法与会话建立；成功回合见 §8） | 是（同左，WS 上实测） | 是 | 是 | 是 | 按实现 |
+| 会话列表 | 是 | 是（`session/list` 实测返回会话与 `_meta`） | 是（`session/list` 实测） | 按能力 | 按能力 | 按能力 | 按能力 |
+| 删除会话（`session/close` Zoder 不发送） | 是 | 是（`session/delete` 实测成功，删后不再出现在 `session/list`） | 是（`sessionCapabilities.delete` 声明；本轮在 WS 上只实测了 `session/list`） | 按能力 | 按能力 | 按能力 | 按能力 |
+| 图片/嵌入上下文 | 是 | 是（`promptCapabilities.image`/`embeddedContext` 声明为真；图片回合未实测） | 是（同 acp 的声明） | 按能力 | 按能力 | 按能力 | 按能力 |
+| 权限请求 | 是 | 是（声明层面；`session/request_permission` 未实测，见 §8） | 是（同左） | 按实现 | 按实现 | 按实现 | 按实现 |
+| 结构化提问 | 是 | 是（声明层面；未实测，见 §8） | 是（同左） | 按能力 | 按能力 | 按能力 | 按能力 |
+| 配方/技能/扩展/应用/调度 | 是 | 是（`_goose/unstable/*` 未实测；调度需 `--enable-scheduler`，未启用时首次调用报错，入口不会隐藏，见 §3.1） | 是（同左） | 否 | 否 | 否 | 否 |
+| 上下文报告/诊断/建议问题 | 是 | 是（`_goose/unstable/*` 未实测） | 是（同左） | 否 | 否 | 否 | 否 |
 | 运行时配置 | 否（桌面桥只转发 `/acp`） | 否 | 否 | 否 | 否 | 否 | 否 |
 
-> Claude Code / Codex / Gemini CLI 三列的“按能力/否”是占位：EB T025/T033 的手工验证尚未回填实际能力，本文件不据此断言它们支持或不支持任何可选能力。内置 goose 三列来自 `.build/goose` 的阅读，见 §8 的未验证项。
+> goose 三列的证据强度不同：`goose acp`/`goose serve` 两列里标注“实测”的单元格来自 2026-12-10 本机 goose 1.61.1 的运行；这两列里没标注的“是”只来自 `initialize` 的能力声明与上述方法存在性，还没有跑出成功回合。内置 sidecar 列仍来自 `.build/goose` 的阅读（本轮没有启动 sidecar 二进制，只能按同一个 `serve` 入口类推）。Claude Code / Codex / Gemini CLI 三列的“按能力/否”是占位：EB T025/T033 的手工验证尚未回填它们的实际能力，本文件不据此断言它们支持或不支持任何可选能力。逐条未验证项见 §8。
 
 ### 4.1 必需的 `session/update` 通知
 
@@ -133,6 +155,8 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 | `session_info_update` | 会话标题/类型，goose 的 `_meta.goose.activeRunId` | `store` 更新会话信息与运行状态 | 标题不更新；steer 拿不到 `expectedRunId` |
 | `plan`、`available_commands_update` | 计划、斜杠命令 | 未消费（命令面板走 `_goose/unstable/slash-commands/list`） | 不影响核心对话 |
 | `_goose/unstable/session/update`（自定义通知，需 `clientCapabilities._meta.goose.customNotifications`） | `message_usage`、`subagent_task`、`status_message` | `store` 的自定义通知处理器 | 用量明细、子智能体事件、状态行不显示 |
+
+1.61.1 实测（一次失败的回合）只到达这些通知：`session_info_update`（`_meta.goose.activeRunId` 先给 `run_<uuid>`，回合失败后置 `null`）、`usage_update`（`session/update` 一份，`_goose/unstable/session/update` 另一份，带 `contextLimit` 与 `accumulatedInputTokens`/`accumulatedOutputTokens`）和会话级 `available_commands_update`（goose 内置的斜杠命令清单）。`user_message_chunk`、`agent_message_chunk`、`agent_thought_chunk`、`tool_call`、`tool_call_update` 一个都没有出现——回合在产出第一个 chunk 之前就以 `-32603` 结束，所以这几类通知的实际形状仍未核实（见 §8）。
 
 外部后端必须在 `initialize` 后至少发送前四类通知（`user_message_chunk`、`agent_message_chunk`、`tool_call`、`tool_call_update`）；否则即使方法矩阵通过，也不能视为核心可用。
 
@@ -173,11 +197,14 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 
 ## 8. 未验证项
 
-以下条目来自 `.build/goose`（本次核实环境里不存在该目录）、规划阶段的核对，或尚未执行的手工任务，保留原文但不作为已验证事实：
+以下条目来自 `.build/goose`（本次核实环境里不存在该目录）、规划阶段的核对，或尚未完成的手工任务，保留原文但不作为已验证事实：
 
-- §1 中 `.build/goose/crates/goose-cli/src/cli.rs` 的 `goose acp`、`goose serve` 入口与 `--dangerously-unauthenticated` 行为；§1 与 §5 中三个适配器的 npm/Gemini 版本号与认证说明（来自规划阶段的核对，本分支未重新核实、未联网复核）。
+- 回合级行为（goose 1.61.1）：本机 `session/prompt` 每次都返回 `-32603`，`message` 为 “Please check your account with your provider to add more credits, then resend your message to continue.”、`data.reason` 为 `credits_exhausted`。因此成功回合的 `stopReason`、各类 chunk 数据、`tool_call`/`tool_call_update`、`session/request_permission` 的请求与应答形状、`createElicitation` 的表单、图片/嵌入输入的回合全部未验证；没有可用的 provider 额度就无法推进，本轮没有换账号或密钥代跑。
+- `session/cancel`（goose 1.61.1）：没有进行中的回合时，以请求形式发送 `{ sessionId }` 返回 `-32601 Method not found`，stdio 与 serve 都一样；以通知形式（不带 `id`）发送则既无应答也无错误帧（通知形式本来就不回错误），连接继续可用——两种结果都无法区分“被忽略”和“有处理器”。回合进行中的取消语义未知，Zoder 的停止按钮依赖它，需要在有可用 provider 时重测。
+- 写操作的**生效**：`session/set_mode`（`approve` → 改回 `smart_approve`）两次都返回 `{}`，`session/set_config_option`（把 `provider` 设成它当前的值）返回更新后的完整 `configOptions`；这是本轮验证过的两个写操作，下一次回合是否真的按新模式/供应商执行没有验证。
+- §1 与 §5 中 Claude Code / Codex / Gemini CLI 三个适配器的 npm/Gemini 版本号与认证说明（来自规划阶段的核对，本分支未重新核实、未联网复核）；§5 的 goose 规划版本 `v1.62.0` 也没有在本机跑过（本机发行版是 1.61.1）。
 - §5 中列出的 Claude Code 替代适配器 `claude-code-acp`（Python）、`claudeacp`（Go）、`claude-pty-acp`（PTY/订阅计费变体）及其 PyPI/socket.dev 链接（本分支未核实，不作为事实使用）。
-- §2 中 `initialize` 应答的 `agentInfo`、`agentCapabilities`、`authMethods` 具体取值，以及 `.build/goose/crates/goose/src/acp/server.rs` 的引用行。
-- §4 中内置 goose 三列的全部支持状态（需在本机重跑 T025/T033 后回填）。
-- 外部后端的实时连接测试对 WebSocket/SSH 的覆盖（T018 已裁定延后）。
+- §2 的取值只在 1.61.1 上核实：`patches/goose` 指向的 v1.62.0（`.build/goose` 不在本机）没有复核，两版之间 `initialize` 能力与 `_goose/unstable/*` 方法是否有差异未知。文中已不再引用 `.build/goose` 的源码行号。
+- §4 里仍未实测的 goose 单元格：内置 sidecar 整列（本轮没有启动 sidecar 二进制，只有 §1 的 `goose serve` 入口实测可类推），`goose acp`/`goose serve` 两列的图片回合、权限请求、结构化提问，以及配方/技能/扩展/应用/调度与上下文报告/诊断/建议问题等 `_goose/unstable/*` 方法（按 T033/后续手工任务回填）。
+- 外部后端的实时连接测试对 WebSocket/SSH 的覆盖（T018 已裁定延后）。本轮的 WS 验证是 Node 客户端直连 `goose serve`，不涉及 Zoder 的 Rust 桥，也不改变 T018 的裁定。
 - §2.1 的 e2e 中继（`ui/e2e/fake-agent.mjs --bridge-stdio`）与桌面桥的子进程生命周期不同：中继每条 WS 连接都新起一个 `--stdio` 子进程、连接关闭即杀掉；Rust 桥（`acp_bridge.rs` 的 `relay_child_stdio` 及其归还管道的槽位）对一个桥只保留一个子进程，重连时重新挂上仍在运行的那个。因此 `external-backend.spec.ts` 的重连用例证明的是“断开后在一个新子进程上恢复”，不是“存活上游的重新初始化”；后者只由 Rust 侧测试覆盖。
