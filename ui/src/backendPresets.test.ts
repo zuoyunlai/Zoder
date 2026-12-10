@@ -16,6 +16,15 @@ const ALLOWED_DEPENDENCIES: readonly PresetDependency[] = [
 /** `@agentclientprotocol/<name>@<semver>`, the pin form the npx presets use. */
 const PINNED_PACKAGE = /^@agentclientprotocol\/[\w-]+@(\d+\.\d+\.\d+)$/;
 
+/**
+ * The package each npx preset must launch, written out here rather than
+ * derived from the table under test: swapping two package strings has to fail.
+ */
+const EXPECTED_NPX_PACKAGE: Readonly<Record<string, string | undefined>> = {
+  "claude-code": "@agentclientprotocol/claude-agent-acp",
+  codex: "@agentclientprotocol/codex-acp",
+};
+
 describe("BACKEND_PRESETS", () => {
   it("lists the four adapter presets exactly once", () => {
     const ids = BACKEND_PRESETS.map((preset) => preset.id);
@@ -47,11 +56,18 @@ describe("BACKEND_PRESETS", () => {
       (candidate) => candidate.command === "npx",
     )) {
       expect(preset.args[0]).toBe("-y");
-      const pinned = preset.args
-        .map((argument) => PINNED_PACKAGE.exec(argument)?.[1])
-        .filter((version): version is string => version !== undefined);
-      expect(pinned).toHaveLength(1);
-      expect(pinned[0]).toBe(preset.verifiedVersion);
+      const expectedPackage = EXPECTED_NPX_PACKAGE[preset.id];
+      // A new npx row has to declare its package here, not inherit one.
+      expect(
+        expectedPackage,
+        `${preset.id} needs an entry in EXPECTED_NPX_PACKAGE`,
+      ).toBeDefined();
+      const pinned = preset.args.filter((argument) =>
+        PINNED_PACKAGE.test(argument),
+      );
+      expect(pinned).toEqual([
+        `${expectedPackage}@${preset.verifiedVersion}`,
+      ]);
     }
   });
 

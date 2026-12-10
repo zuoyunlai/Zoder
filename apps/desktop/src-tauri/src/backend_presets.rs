@@ -20,7 +20,7 @@ pub const USER_INSTALLED_VERSION: &str = "user-installed";
 
 /// The dependencies a preset may name and `where.exe` is asked about on
 /// Windows (TECH.md §1.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Dependency {
     Goose,
     Gemini,
@@ -65,7 +65,7 @@ impl Dependency {
 
 /// Stable id for the authentication hint. The sentence itself belongs to the
 /// selector (EB T031), so the preset carries the key and the UI carries copy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum AuthHint {
     GooseProviderConfig,
     ClaudeLogin,
@@ -84,8 +84,9 @@ impl AuthHint {
     }
 }
 
-/// One read-only preset row. Field order matches the TS type.
-#[derive(Clone, Copy, Debug)]
+/// One read-only preset row. Field order matches the TS type. `Serialize` so
+/// the secret sweep can scan every field, including any added later.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct BackendPreset {
     pub id: &'static str,
     pub label: &'static str,
@@ -104,10 +105,11 @@ pub const BACKEND_PRESETS: [BackendPreset; 4] = [
         label: "Goose",
         command: "goose",
         args: &["acp"],
-        // Follows the in-repo patch pin `patches/goose/README.md` (v1.62.0).
+        // Pins the tag link below from the in-repo patch pin
+        // `patches/goose/README.md` (tag v1.62.0).
         verified_version: "v1.62.0",
         dependencies: &[Dependency::Goose],
-        source_url: "https://github.com/aaif-goose/goose",
+        source_url: "https://github.com/aaif-goose/goose/tree/v1.62.0",
         auth_hint: AuthHint::GooseProviderConfig,
     },
     BackendPreset {
@@ -153,31 +155,29 @@ mod tests {
 
     const TS_TABLE: &str = include_str!("../../../../ui/src/backendPresets.ts");
 
-    /// `@agentclientprotocol/<name>@<semver>` — the pin form npx presets use.
-    fn pinned_version(argument: &str) -> Option<&str> {
-        let (name, version) = argument.rsplit_once('@')?;
-        if !name.starts_with("@agentclientprotocol/") {
+    /// `@agentclientprotocol/<name>@<semver>` — the pin form npx presets use,
+    /// split into the package and the version it pins.
+    fn pinned_package(argument: &str) -> Option<(&str, &str)> {
+        let (package, version) = argument.rsplit_once('@')?;
+        if !package.starts_with("@agentclientprotocol/") {
             return None;
         }
         let numeric = version.split('.').count() == 3
             && version
                 .split('.')
                 .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()));
-        numeric.then_some(version)
+        numeric.then_some((package, version))
     }
 
-    /// Every user-facing string a preset carries; used by the secret sweep.
-    fn strings(preset: &BackendPreset) -> impl Iterator<Item = &'static str> {
-        [
-            preset.id,
-            preset.label,
-            preset.command,
-            preset.verified_version,
-            preset.source_url,
-        ]
-        .into_iter()
-        .chain(preset.args.iter().copied())
-        .chain(std::iter::once(preset.auth_hint.id()))
+    /// The package each npx preset must launch, written out here rather than
+    /// derived from the table under test: swapping two package strings has to
+    /// fail, and a new npx row has to declare its package.
+    fn expected_npx_package(id: &str) -> Option<&'static str> {
+        match id {
+            "claude-code" => Some("@agentclientprotocol/claude-agent-acp"),
+            "codex" => Some("@agentclientprotocol/codex-acp"),
+            _ => None,
+        }
     }
 
     #[test]
@@ -224,13 +224,16 @@ mod tests {
             .filter(|preset| preset.command == "npx")
         {
             assert_eq!(preset.args[0], "-y", "{}", preset.id);
+            let expected = expected_npx_package(preset.id)
+                .unwrap_or_else(|| panic!("{} needs an expected npx package", preset.id));
+            let pin = format!("{expected}@{}", preset.verified_version);
             let pinned: Vec<&str> = preset
                 .args
                 .iter()
-                .filter_map(|argument| pinned_version(argument))
+                .copied()
+                .filter(|argument| pinned_package(argument).is_some())
                 .collect();
-            assert_eq!(pinned.len(), 1, "{}", preset.id);
-            assert_eq!(pinned[0], preset.verified_version, "{}", preset.id);
+            assert_eq!(pinned.as_slice(), [pin.as_str()], "{}", preset.id);
         }
     }
 
@@ -287,15 +290,16 @@ mod tests {
     #[test]
     fn carries_no_credential_or_zoder_owned_field() {
         for preset in &BACKEND_PRESETS {
-            for text in strings(preset) {
-                let lower = text.to_ascii_lowercase();
-                for forbidden in ["zoder_", "secret", "token", "api_key", "apikey", "password"] {
-                    assert!(
-                        !lower.contains(forbidden),
-                        "{} carries {forbidden}",
-                        preset.id
-                    );
-                }
+            // Serializes the whole row, like the TS suite's `JSON.stringify`,
+            // so a field added later is swept without touching this test.
+            let serialized = serde_json::to_string(preset).expect("preset serializes");
+            let lower = serialized.to_ascii_lowercase();
+            for forbidden in ["zoder_", "secret", "token", "api_key", "apikey", "password"] {
+                assert!(
+                    !lower.contains(forbidden),
+                    "{} carries {forbidden}",
+                    preset.id
+                );
             }
         }
     }
@@ -333,15 +337,21 @@ mod tests {
         assert!(preset("bundled").is_none());
     }
 
-    /// The two tables are hand-mirrored; this is a presence check, not a
-    /// positional diff, so a value moved between two presets would still pass.
-    /// Keeping both tables this short is the real guard.
+    /// The two tables are hand-mirrored; this is a presence check over the
+    /// fields listed below, not a positional diff, so a value moved between two
+    /// presets would still pass. Keeping both tables this short is the real
+    /// guard.
     #[test]
     fn rust_rows_still_appear_in_the_typescript_table() {
         for preset in &BACKEND_PRESETS {
             assert!(
                 TS_TABLE.contains(&format!("id: \"{}\"", preset.id)),
                 "{} is missing from backendPresets.ts",
+                preset.id
+            );
+            assert!(
+                TS_TABLE.contains(&format!("label: \"{}\"", preset.label)),
+                "{} label drifted",
                 preset.id
             );
             assert!(
@@ -366,6 +376,11 @@ mod tests {
                     preset.id
                 );
             }
+            assert!(
+                TS_TABLE.contains(&format!("authHint: \"{}\"", preset.auth_hint.id())),
+                "{} auth hint drifted",
+                preset.id
+            );
         }
     }
 }

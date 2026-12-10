@@ -53,10 +53,11 @@ export const BACKEND_PRESETS: readonly BackendPreset[] = [
     label: "Goose",
     command: "goose",
     args: ["acp"],
-    // Follows the in-repo patch pin `patches/goose/README.md` (tag v1.62.0).
+    // Pins the tag link below from the in-repo patch pin
+    // `patches/goose/README.md` (tag v1.62.0).
     verifiedVersion: "v1.62.0",
     dependencies: ["goose"],
-    sourceUrl: "https://github.com/aaif-goose/goose",
+    sourceUrl: "https://github.com/aaif-goose/goose/tree/v1.62.0",
     authHint: "goose-provider-config",
   },
   {
