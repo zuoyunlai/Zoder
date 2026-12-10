@@ -14,6 +14,9 @@ export interface ShortcutBinding {
   alt?: boolean;
 }
 
+/** Per-command binding override; `null` means unbound, absent means default bindings. */
+export type BindingOverrides = Record<string, ShortcutBinding[] | null>;
+
 /** Static, serializable metadata for one command; contains no behaviour. */
 export interface ShortcutCommandMeta {
   /** kebab/dot id matching FR-001 (`^[a-z][a-z0-9.-]*$`); same value as the palette Command.id. */
