@@ -12,7 +12,12 @@ import {
   setModelStatusLineEnabled,
   setNextQuestionEnabled,
 } from "../preferences";
-import { branchParentId, createAppStore, nextBranchName } from "./store";
+import {
+  branchParentId,
+  createAppStore,
+  nextBranchName,
+  type AppState,
+} from "./store";
 
 const snapshotMocks = vi.hoisted(() => ({
   checkpointTurn: vi.fn(
@@ -2383,5 +2388,71 @@ describe("app store oauth prompts", () => {
 
     store.getState().dismissOAuth();
     expect(store.getState().oauth).toBeNull();
+  });
+});
+
+describe("app store active-session view patches", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("ignores view patches for an inactive session", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const before = store.getState();
+    expect(before.currentId).toBe("s2");
+    const itemsBefore = before.items;
+
+    before.patchActiveSession("s1", { status: "streaming" });
+    before.patchActiveSession("s1", { items: [] });
+    before.patchActiveSession("s1", () => ({ notice: "ignored" }));
+
+    expect(store.getState().status).toBe(before.status);
+    expect(store.getState().items).toBe(itemsBefore);
+    expect(store.getState().notice).toBe(before.notice);
+  });
+
+  it("applies view patches for the active session", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    const sessionId = store.getState().currentId as string;
+    const items = store.getState().items;
+
+    store.getState().patchActiveSession(sessionId, {
+      status: "streaming",
+      items: [...items, { kind: "notice", id: "notice-1", text: "排队" }],
+    });
+
+    expect(store.getState().status).toBe("streaming");
+    expect(store.getState().items).toHaveLength(items.length + 1);
+    expect(store.getState().items[items.length]).toMatchObject({
+      kind: "notice",
+      text: "排队",
+    });
+  });
+
+  it("gives the updater form the current state", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    const sessionId = store.getState().currentId as string;
+    const items = store.getState().items;
+    const seen: AppState[] = [];
+
+    store.getState().patchActiveSession(sessionId, (state) => {
+      seen.push(state);
+      return { notice: `${state.currentId}:${state.items.length}` };
+    });
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0].items).toBe(items);
+    expect(seen[0].currentId).toBe("s2");
+    expect(store.getState().notice).toBe(`s2:${items.length}`);
   });
 });

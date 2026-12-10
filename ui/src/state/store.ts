@@ -253,6 +253,7 @@ export interface AppState {
   cancel(): Promise<void>;
   answerPermission(optionId: string): void;
   answerPermissionForSession(sessionId: string, optionId: string): boolean;
+  patchActiveSession(sessionId: string, patch: ActiveSessionPatch): void;
   dictationAvailability(): Promise<{ ready: boolean; message: string }>;
   transcribeAudio(audio: string, mimeType: string): Promise<string>;
   checkSkillsLock(): Promise<SkillLockStatus[]>;
@@ -277,6 +278,18 @@ export interface AppState {
   setModel(modelId: string): Promise<void>;
   setThinkingEffort(value: string): Promise<void>;
 }
+
+/** Transcript view keys a session patch may touch. */
+export type ActiveSessionViewPatch = Partial<
+  Pick<
+    AppState,
+    "items" | "status" | "notice" | "suggestion" | "permission" | "error"
+  >
+>;
+
+type ActiveSessionPatch =
+  | ActiveSessionViewPatch
+  | ((state: AppState) => ActiveSessionViewPatch);
 
 type SetState = (
   partial: Partial<AppState> | ((state: AppState) => Partial<AppState>),
@@ -525,6 +538,17 @@ function createState(
     ) {
       set({ running });
     }
+  }
+
+  // Writes transcript view state only while `sessionId` is the active
+  // session; writes for any other session are dropped. Accepts `null` so the
+  // prompt error path can funnel its no-session case through the same guard.
+  function patchActiveSession(
+    sessionId: string | null,
+    patch: ActiveSessionPatch,
+  ): void {
+    if (get().currentId !== sessionId) return;
+    set(patch);
   }
 
   function isIdleSession(sessionId: string): boolean {
@@ -1243,16 +1267,16 @@ function createState(
                   usage,
                 ),
               },
-              items:
-                messageId && sessionId === state.currentId
-                  ? state.items.map((item) =>
-                      item.kind === "assistant" &&
-                      item.messageId === messageId
-                        ? { ...item, usage }
-                        : item,
-                    )
-                  : state.items,
             }));
+            if (messageId) {
+              patchActiveSession(sessionId, (state) => ({
+                items: state.items.map((item) =>
+                  item.kind === "assistant" && item.messageId === messageId
+                    ? { ...item, usage }
+                    : item,
+                ),
+              }));
+            }
             const compactions =
               get().usageBySession[sessionId]?.session.compactions ?? 0;
             if (
@@ -1266,7 +1290,7 @@ function createState(
                   transcriptArchiveContent(sessionId, items),
                 );
               }
-              set((state) => ({
+              patchActiveSession(sessionId, (state) => ({
                 items: [
                   ...state.items,
                   {
@@ -1296,11 +1320,9 @@ function createState(
                 );
                 if (item) addAttention(item);
               }
-              if (custom.sessionId === get().currentId) {
-                set((state) => ({
-                  items: applyNativeSubagent(state.items, toolCallId, event),
-                }));
-              }
+              patchActiveSession(custom.sessionId, (state) => ({
+                items: applyNativeSubagent(state.items, toolCallId, event),
+              }));
             }
             return;
           }
@@ -1601,12 +1623,8 @@ function createState(
             }
           | undefined
       )?._meta?.goose?.promptMessageId;
-      if (
-        typeof promptMessageId === "string" &&
-        promptMessageId &&
-        get().currentId === sessionId
-      ) {
-        set((state) => ({
+      if (typeof promptMessageId === "string" && promptMessageId) {
+        patchActiveSession(sessionId, (state) => ({
           items: state.items.map((item) =>
             item.id === localUserId && item.kind === "user"
               ? { ...item, messageId: item.messageId ?? promptMessageId }
@@ -1632,7 +1650,10 @@ function createState(
         failedSessions.add(sessionId);
       }
       if (get().currentId === sessionId) {
-        set({ status: "error", error: errorMessage(error) });
+        patchActiveSession(sessionId, {
+          status: "error",
+          error: errorMessage(error),
+        });
       } else if (
         sessionId &&
         get().sessions.some((session) => session.sessionId === sessionId)
@@ -1709,6 +1730,7 @@ function createState(
     activeTerminalId: null,
     elicitation: null,
     oauth: null,
+    patchActiveSession,
 
     async init() {
       cancelReconnect();
@@ -2900,15 +2922,13 @@ function createState(
         resolvePermissionsForSession(sessionId, {
           outcome: { outcome: "cancelled" },
         });
-        if (get().currentId === sessionId) {
-          set({
-            items: items.slice(0, lastUser + 1),
-            status: "streaming",
-            notice: null,
-            suggestion: null,
-            permission: null,
-          });
-        }
+        patchActiveSession(sessionId, {
+          items: items.slice(0, lastUser + 1),
+          status: "streaming",
+          notice: null,
+          suggestion: null,
+          permission: null,
+        });
         const response = await promptWithWatchdog(
           conn,
           sessionId,
@@ -2926,9 +2946,10 @@ function createState(
         void maybeSuggestQuestion(sessionId);
         }
       } catch (error) {
-        if (get().currentId === sessionId) {
-          set({ status: "error", error: errorMessage(error) });
-        }
+        patchActiveSession(sessionId, {
+          status: "error",
+          error: errorMessage(error),
+        });
       }
     },
 
