@@ -23,6 +23,7 @@ import { SessionBranchChip } from "./components/SessionBranchChip";
 import { ExtensionChip } from "./components/ExtensionChip";
 import { WorkspaceChip } from "./components/WorkspaceChip";
 import { ConnectionBanner } from "./components/ConnectionBanner";
+import { BackendStatusBanner } from "./components/BackendStatusBanner";
 import { WorkspaceTrustBannerGate } from "./components/WorkspaceTrustBannerGate";
 import { WorkspaceTrustDialog } from "./components/WorkspaceTrustDialog";
 import { AttentionCenter } from "./components/AttentionCenter";
@@ -126,7 +127,7 @@ import { sectionContext, type MarkdownSection } from "./markdownSections";
 import { searchMarkdownSectionMentions } from "./markdownMentions";
 import type { ComposerHandle } from "./components/Composer";
 import type { FileSelection } from "./components/FilePreview";
-import { useAppStore } from "./state/store";
+import { useAppStore, type BackendStatus } from "./state/store";
 import {
   hydrateDrafts,
   loadDrafts,
@@ -288,6 +289,7 @@ export default function App() {
   const replyStyle = useReplyStyle();
   const slashCommandsEnabled = useSlashCommandsEnabled();
   const status = useAppStore((state) => state.status);
+  const backendStatus = useAppStore((state) => state.backendStatus);
   const readOnly = useAppStore((state) => state.readOnly);
   const platform = usePlatformCapabilities();
   const attentionCenterEnabled = useFeature("AttentionCenter");
@@ -1250,6 +1252,31 @@ export default function App() {
   useEffect(() => {
     void init();
   }, [init]);
+
+  // External backend status (FR-015): the initial read seeds the banner, and
+  // every runtime change arrives on `backend://changed`. `applyBackendStatus`
+  // resets the store when a new generation means the runtime was replaced.
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void (async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      if (disposed) return;
+      unlisten = await listen<BackendStatus>("backend://changed", (event) => {
+        useAppStore.getState().applyBackendStatus(event.payload);
+      });
+    })();
+    void invoke<BackendStatus>("backend_status")
+      .then((status) => {
+        if (!disposed) useAppStore.getState().applyBackendStatus(status);
+      })
+      .catch((error) => logError("backend-status", error));
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -2276,6 +2303,14 @@ export default function App() {
               <PanelRight className="h-4 w-4" />
             </button>
           </header>
+
+          <BackendStatusBanner
+            status={backendStatus}
+            onRetry={() => void useAppStore.getState().retryBackend()}
+            onRestoreBundled={() =>
+              void useAppStore.getState().restoreBundledBackend()
+            }
+          />
 
           <ConnectionBanner
             status={status}

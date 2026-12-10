@@ -1370,6 +1370,9 @@ const EN: Record<string, string> = {
   "失败超时": "Failure timeout",
   "停止钩子阻止上限": "Stop hook block cap",
   "外部后端（ACP）": "External backend (ACP)",
+  "外部后端不可用": "External backend unavailable",
+  "重试后端": "Retry backend",
+  "恢复内置后端": "Restore bundled backend",
   "默认启动本地内置后端；连接外部 ACP 后端的能力尚未提供。":
     "The local backend is started by default; connecting to an external ACP backend is not available yet.",
   "使用外部后端": "Use an external backend",

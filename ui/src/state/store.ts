@@ -120,6 +120,19 @@ import {
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
+/**
+ * Runtime view of the desktop backend, mirroring Rust's `BackendStatusView`.
+ * `generation` changes whenever the runtime is replaced, so a new `ready`
+ * generation means the UI must clear and re-init (FR-009).
+ */
+export interface BackendStatus {
+  generation: number;
+  activeId: string;
+  kind: string; // "bundled" | "stdio" | "websocket" | "ssh"
+  state: "starting" | "ready" | "error";
+  reason?: string;
+}
+
 export interface Usage {
   used: number;
   size: number;
@@ -147,6 +160,7 @@ export interface SideChatState {
 
 export interface AppState {
   status: ConnectionStatus;
+  backendStatus: BackendStatus | null;
   readOnly: boolean;
   sessions: SessionInfo[];
   workspace: string;
@@ -179,6 +193,9 @@ export interface AppState {
   activeTerminalId: string | null;
   init(): Promise<void>;
   resetBackend(): Promise<void>;
+  applyBackendStatus(status: BackendStatus): void;
+  retryBackend(): Promise<void>;
+  restoreBundledBackend(): Promise<void>;
   newSession(recipeId?: string): Promise<void>;
   openSession(id: string): Promise<void>;
   openSideChat(): Promise<void>;
@@ -432,6 +449,10 @@ function createState(
   let reconnectInterrupted = false;
   const discardedConnections = new WeakSet<AcpConnection>();
   let initRetryActive = false;
+  // Last backend runtime the UI has seen, as `activeId:kind:generation`. A
+  // different value on a non-error status means the runtime was replaced and
+  // the cached UI state belongs to the old one (FR-009).
+  let runtimeKey: string | null = null;
   const activeRunBySession = new Map<string, string>();
   const hiddenSessionIds = new Set<string>();
   const SIDE_CHAT_KEY = "zoder.sideChat.session";
@@ -1782,6 +1803,7 @@ function createState(
 
   return {
     status: "connecting",
+    backendStatus: null,
     readOnly: false,
     sessions: [],
     workspace: "",
@@ -1916,6 +1938,45 @@ function createState(
         elicitation: null,
       });
       await get().init();
+    },
+
+    /**
+     * Single ingestion point for `backend_status` and `backend://changed`.
+     * An `error` status only surfaces the banner (FR-015); every other status
+     * with a new runtime key means the backend was replaced, so the cached
+     * connection, sessions and selection must be dropped (FR-009).
+     */
+    applyBackendStatus(status) {
+      set({ backendStatus: status });
+      if (status.state === "error") return;
+      const key = `${status.activeId}:${status.kind}:${status.generation}`;
+      if (runtimeKey === null) {
+        runtimeKey = key;
+        return;
+      }
+      if (runtimeKey === key) return;
+      runtimeKey = key;
+      void get().resetBackend();
+    },
+
+    async retryBackend() {
+      const core = await import("@tauri-apps/api/core");
+      if (!core.isTauri()) return;
+      try {
+        await core.invoke("restart_backend");
+      } catch (error) {
+        logError("backend-retry", error);
+      }
+    },
+
+    async restoreBundledBackend() {
+      const core = await import("@tauri-apps/api/core");
+      if (!core.isTauri()) return;
+      try {
+        await core.invoke("backend_select", { id: BUNDLED_BACKEND_ID });
+      } catch (error) {
+        logError("backend-restore-bundled", error);
+      }
     },
 
     async openSideChat() {
