@@ -5,6 +5,7 @@ import type {
   CreateElicitationResponse,
   InitializeResponse,
   ListSessionsResponse,
+  McpServer,
   PermissionOption,
   RequestPermissionRequest,
   RequestPermissionResponse,
@@ -71,7 +72,7 @@ import {
   type SkillLockStatus,
 } from "../skillsLock";
 import { logError } from "../log";
-import { loadMcpServers, toAcpMcpServers } from "../mcp";
+import { toAcpMcpServersForBackend } from "../mcp";
 import {
   loadLastModel,
   loadLastProvider,
@@ -861,7 +862,7 @@ function createState(
             await conn.loadSession(
               currentId,
               cwdForSession(currentId),
-              toAcpMcpServers(loadMcpServers()),
+              resolveMcpServers(),
             );
           } catch (error) {
             set({ error: errorMessage(error) });
@@ -1098,6 +1099,15 @@ function createState(
 
   function backendScope(): string {
     return bootstrap?.backendId || BUNDLED_BACKEND_ID;
+  }
+
+  /**
+   * MCP entries for `session/new`/`session/load`. `bootstrap` is authoritative
+   * once connected, so the current scope decides it; only the bundled backend
+   * inherits the local set (FR-017/AC-018).
+   */
+  function resolveMcpServers(backendId: string = backendScope()): McpServer[] {
+    return toAcpMcpServersForBackend(backendId);
   }
 
   async function ensureConnection(): Promise<AcpConnection> {
@@ -2301,7 +2311,7 @@ function createState(
         const conn = await ensureConnection();
         const created = await conn.newSession(
           get().workspace,
-          toAcpMcpServers(loadMcpServers()),
+          resolveMcpServers(),
           recipeId,
         );
         set({
@@ -2957,7 +2967,7 @@ function createState(
         await conn.loadSession(
           id,
           cwdForSession(id),
-          toAcpMcpServers(loadMcpServers()),
+          resolveMcpServers(),
         );
         return replayCaptures.get(id) ?? items;
       } finally {
@@ -3020,7 +3030,7 @@ function createState(
         const loaded = await conn.loadSession(
           id,
           cwd,
-          toAcpMcpServers(loadMcpServers()),
+          resolveMcpServers(),
         );
         set((state) => {
           const current = state.usageBySession[id];

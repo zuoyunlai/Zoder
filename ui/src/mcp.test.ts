@@ -7,6 +7,8 @@ import {
   parseMcpConfig,
   saveMcpServers,
   toAcpMcpServers,
+  toAcpMcpServersForBackend,
+  type McpServerConfig,
 } from "./mcp";
 
 describe("mcp settings", () => {
@@ -207,5 +209,75 @@ describe("mcp settings", () => {
 
     expect(parseArgs(line)).toEqual(args);
     expect(line).toContain('"C:\\Program Files\\tool"');
+  });
+});
+
+describe("per-backend MCP configuration (FR-017 / AC-018)", () => {
+  const LOCAL_SERVERS: McpServerConfig[] = [
+    {
+      name: "filesystem",
+      transport: "stdio",
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-filesystem", "C:\\work"],
+      url: "",
+      headers: {},
+      env: { GITHUB_TOKEN: "local-secret" },
+    },
+    {
+      name: "remote",
+      transport: "http",
+      command: "",
+      args: [],
+      url: "https://mcp.example.com/acp",
+      headers: { Authorization: "Bearer local-secret" },
+      env: {},
+    },
+  ];
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("bundled backend keeps the local servers it has today", () => {
+    expect(toAcpMcpServersForBackend("bundled", LOCAL_SERVERS)).toEqual(
+      toAcpMcpServers(LOCAL_SERVERS),
+    );
+    expect(
+      toAcpMcpServersForBackend("bundled", LOCAL_SERVERS).map(
+        (server) => server.name,
+      ),
+    ).toEqual(["filesystem", "remote"]);
+  });
+
+  it("external backend gets the empty list", () => {
+    expect(toAcpMcpServersForBackend("ext-stdio-1", LOCAL_SERVERS)).toEqual([]);
+    expect(toAcpMcpServersForBackend("ext-ssh-1", LOCAL_SERVERS)).toEqual([]);
+  });
+
+  it("leaks no command, env, argument, header or URL to an external backend", () => {
+    const wire = JSON.stringify(
+      toAcpMcpServersForBackend("ext-ssh-1", LOCAL_SERVERS),
+    );
+
+    expect(wire).not.toContain("npx");
+    expect(wire).not.toContain("local-secret");
+    expect(wire).not.toContain("GITHUB_TOKEN");
+    expect(wire).not.toContain("Authorization");
+    expect(wire).not.toContain("server-filesystem");
+    expect(wire).not.toContain("mcp.example.com");
+  });
+
+  it("reads the stored servers only for the bundled backend", () => {
+    saveMcpServers(LOCAL_SERVERS);
+
+    expect(
+      toAcpMcpServersForBackend("bundled").map((server) => server.name),
+    ).toEqual(["filesystem", "remote"]);
+    expect(toAcpMcpServersForBackend("ext-stdio-1")).toEqual([]);
+  });
+
+  it("treats a missing backend id as external rather than leaking", () => {
+    expect(toAcpMcpServersForBackend("", LOCAL_SERVERS)).toEqual([]);
+    expect(toAcpMcpServersForBackend("bundled-copy", LOCAL_SERVERS)).toEqual([]);
   });
 });

@@ -9,6 +9,7 @@ import type {
 import type { AcpConnection } from "../acp/connection";
 import { transcriptText } from "../acp/transcript";
 import { branchSeed } from "../branchSeeds";
+import { saveMcpServers, type McpServerConfig } from "../mcp";
 import {
   setModelStatusLineEnabled,
   setNextQuestionEnabled,
@@ -95,6 +96,7 @@ class FakeConnection implements AcpConnection {
   movedTo: string | null = null;
   recipeId: string | null = null;
   createdServers: unknown[] = [];
+  loadedServers: unknown[] = [];
   private updateHandler = (_notification: SessionNotification) => {};
   private customHandler = (_params: unknown) => {};
   private replay: SessionUpdate[] = [
@@ -174,7 +176,8 @@ class FakeConnection implements AcpConnection {
     } as never;
   }
 
-  async loadSession() {
+  async loadSession(_sessionId?: string, _cwd?: string, mcpServers?: unknown[]) {
+    this.loadedServers = mcpServers ?? [];
     this.loads += 1;
     if (this.holdLoads) {
       this.holdLoads = false;
@@ -381,6 +384,21 @@ function makeReconnectStore(first: FakeConnection, second: FakeConnection) {
     acpUrl: "ws://127.0.0.1:1/acp",
     token: "token",
     cwd: "C:\\",
+  });
+}
+
+/** A store bound to a named backend, as the desktop backend reports it. */
+function makeScopedStore(
+  connection: FakeConnection,
+  backendId: string,
+  backendKind = "stdio",
+) {
+  return createAppStore(async () => connection, {
+    acpUrl: "ws://127.0.0.1:1/acp",
+    token: "token",
+    cwd: "C:\\",
+    backendId,
+    backendKind,
   });
 }
 
@@ -2573,5 +2591,143 @@ describe("app store oauth prompts", () => {
 
     store.getState().dismissOAuth();
     expect(store.getState().oauth).toBeNull();
+  });
+});
+
+describe("app store per-backend MCP configuration", () => {
+  /** Local stdio + http entries: command, args, env and an HTTP header. */
+  const LOCAL_SERVERS: McpServerConfig[] = [
+    {
+      name: "filesystem",
+      transport: "stdio",
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-filesystem", "C:/work/secret-project"],
+      url: "",
+      headers: {},
+      env: { GITHUB_TOKEN: "local-secret" },
+    },
+    {
+      name: "remote",
+      transport: "http",
+      command: "",
+      args: [],
+      url: "https://mcp.example.com/acp",
+      headers: { Authorization: "Bearer local-secret" },
+      env: {},
+    },
+  ];
+
+  const BUNDLED_PAYLOAD = [
+    {
+      name: "filesystem",
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-filesystem", "C:/work/secret-project"],
+      env: [{ name: "GITHUB_TOKEN", value: "local-secret" }],
+    },
+    {
+      type: "http",
+      name: "remote",
+      url: "https://mcp.example.com/acp",
+      headers: [{ name: "Authorization", value: "Bearer local-secret" }],
+    },
+  ];
+
+  function expectNoLocalLeak(payload: unknown[]) {
+    expect(payload).toEqual([]);
+    const wire = JSON.stringify(payload);
+    expect(wire).not.toContain("npx");
+    expect(wire).not.toContain("local-secret");
+    expect(wire).not.toContain("Authorization");
+    expect(wire).not.toContain("secret-project");
+    expect(wire).not.toContain("mcp.example.com");
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    saveMcpServers(LOCAL_SERVERS);
+  });
+
+  it("keeps sending local servers to new sessions on the bundled backend", async () => {
+    const connection = new FakeConnection();
+    const store = makeScopedStore(connection, "bundled", "bundled");
+
+    await store.getState().init();
+    await store.getState().newSession();
+
+    expect(connection.createdServers).toEqual(BUNDLED_PAYLOAD);
+  });
+
+  it("keeps sending local servers when the bundled backend loads a session", async () => {
+    const connection = new FakeConnection();
+    const store = makeScopedStore(connection, "bundled", "bundled");
+
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    expect(connection.loadedServers).toEqual(BUNDLED_PAYLOAD);
+  });
+
+  it("sends no local servers when an external backend creates a session", async () => {
+    const connection = new FakeConnection();
+    const store = makeScopedStore(connection, "ext-stdio-1");
+
+    await store.getState().init();
+    await store.getState().newSession();
+
+    expectNoLocalLeak(connection.createdServers);
+  });
+
+  it("sends no local servers when an external backend opens a session", async () => {
+    const connection = new FakeConnection();
+    const store = makeScopedStore(connection, "ext-ssh-1", "ssh");
+
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    expect(connection.loads).toBe(1);
+    expectNoLocalLeak(connection.loadedServers);
+  });
+
+  it("sends no local servers when an external backend loads items", async () => {
+    const connection = new FakeConnection();
+    const store = makeScopedStore(connection, "ext-ws-1", "websocket");
+
+    await store.getState().init();
+    await store.getState().loadSessionItems("s1");
+
+    expect(connection.loads).toBe(1);
+    expectNoLocalLeak(connection.loadedServers);
+  });
+
+  it("sends no local servers when an external backend reloads after reconnect", async () => {
+    vi.useFakeTimers();
+    try {
+      const first = new FakeConnection();
+      const second = new FakeConnection();
+      let calls = 0;
+      const store = createAppStore(
+        async () => (calls++ === 0 ? first : second),
+        {
+          acpUrl: "ws://127.0.0.1:1/acp",
+          token: "token",
+          cwd: "C:\\",
+          backendId: "ext-stdio-2",
+          backendKind: "stdio",
+        },
+      );
+
+      await store.getState().init();
+      await store.getState().openSession("s2");
+      expect(second.loads).toBe(0);
+
+      first.emitClosed();
+      await vi.advanceTimersByTimeAsync(1100);
+
+      expect(store.getState().status).toBe("ready");
+      expect(second.loads).toBe(1);
+      expectNoLocalLeak(second.loadedServers);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
