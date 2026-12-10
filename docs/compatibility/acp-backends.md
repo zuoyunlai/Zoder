@@ -172,7 +172,7 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 
 预设表在本分支已经落地：数据表在 `ui/src/backendPresets.ts` 与 `apps/desktop/src-tauri/src/backend_presets.rs`（两张表逐值镜像，两侧测试断言同一组不变量），依赖探测是 `backend::probe_preset_dependencies`（Tauri 命令 `backend_probe_presets`，T029），`npx` 的 Windows 解析是 `backend::resolve_npx` 与 `backend::resolve_preset`（Tauri 命令 `backend_resolve_preset`，T030/T031），预设选择器在 `ui/src/components/settings/BackendSettings.tsx` 的后端表单里（只在新增 stdio 后端时出现，T031）。预设仍是**只读的表单模板**：选中它只填一份 `BackendProfile` 草稿，草稿照样要过 `backend::validate_profile` 与 FR-012 的命令确认；表里的命令名保持裸名（`goose`、`npx`、`gemini`），要能启动必须先经解析器换成真实路径。
 
-下表的命令与版本来自 2026-12-09 的规划核对，版本号也钉在预设里（`npx` 参数里的 `@<版本>`）。2026-12-10 21:30–21:33（本机时间，13:30–13:33 UTC）按这四个命令各跑了一轮 `initialize` → `session/new` → `session/prompt`（提示都是 `Reply with exactly: ok`）：goose 与 Claude Code 三段全通，两个回合都以 `stopReason: end_turn` 结束；Codex 只跑通 `initialize`，`session/new` 返回 `-32000 Authentication required`（没有登录、没有配密钥，回合未跑）；Gemini CLI 本机未安装，只记录到 `spawn gemini ENOENT`。所以“四个都跑通”不成立——Gemini 整条序列与 Codex 的会话级行为都没有验证。每个结论只以 §8.1 表格里指到的那份结果文件为依据。
+下表的命令与版本来自 2026-12-09 的规划核对，版本号也钉在预设里（`npx` 参数里的 `@<版本>`）。2026-12-10 21:30–21:33（本机时间，13:30–13:33 UTC）按这四个命令各尝试了一轮 `initialize` → `session/new` → `session/prompt`（提示都是 `Reply with exactly: ok`）：goose 与 Claude Code 三段全通，两个回合都以 `stopReason: end_turn` 结束；Codex 只跑通 `initialize`，`session/new` 返回 `-32000 Authentication required`（没有登录、没有配密钥，回合未跑）；Gemini CLI 本机未安装，只记录到 `spawn gemini ENOENT`。所以“四个都跑通”不成立——Gemini 整条序列与 Codex 的会话级行为都没有验证。每个结论只以 §8.1 表格里指到的那份结果文件为依据。
 
 | 预设 | 类型 | 命令 | 版本（规划核对） | 版本依据 | 来源 | 认证/注意 |
 | --- | --- | --- | --- | --- | --- | --- |
