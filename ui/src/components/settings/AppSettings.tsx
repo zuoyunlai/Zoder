@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { Download, Eye, LayoutGrid, Plus, RefreshCw, Search, Trash2, Upload, X } from "lucide-react";
+import { useCapability } from "../../backendCapabilities";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
 import type { GooseApp } from "../../apps";
@@ -11,6 +12,7 @@ import {
   recordInstallSource,
   removeInstallSource,
 } from "../../installSources";
+import { UnsupportedNotice } from "../UnsupportedNotice";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -23,6 +25,7 @@ export function AppSettings() {
   const exportApp = useAppStore((state) => state.exportApp);
   const deleteApp = useAppStore((state) => state.deleteApp);
   const workspace = useAppStore((state) => state.workspace);
+  const disabled = useCapability("apps") === "off";
 
   const [apps, setApps] = useState<GooseApp[]>([]);
   const [loading, setLoading] = useState(false);
@@ -63,8 +66,9 @@ export function AppSettings() {
   }
 
   useEffect(() => {
+    if (disabled) return;
     void refresh();
-  }, []);
+  }, [disabled]);
 
   async function runImport() {
     if (importHtml === null) return;
@@ -152,6 +156,23 @@ export function AppSettings() {
     } catch (deleteError) {
       setError(errorMessage(deleteError));
     }
+  }
+
+  if (disabled) {
+    return (
+      <div className="space-y-4">
+        <div>
+          <h3 className="flex items-center gap-2 text-sm font-medium">
+            <LayoutGrid className="h-4 w-4 text-muted-foreground" />
+            {t("应用")}
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t("应用由对话或导入创建，可预览、导出为 HTML 或删除。")}
+          </p>
+        </div>
+        <UnsupportedNotice capability="apps" />
+      </div>
+    );
   }
 
   if (importHtml !== null) {

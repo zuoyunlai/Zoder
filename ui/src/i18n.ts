@@ -1616,6 +1616,8 @@ const EN: Record<string, string> = {
   "右栏：内容": "Dock: Content",
   "右栏：符号": "Dock: Symbols",
   "右栏：预览": "Dock: Preview",
+  "当前后端不支持该功能": "This feature is not supported by the current backend",
+  "切换到内置后端后可用": "Switch to the built-in backend to use it",
 };
 
 export function hasEnglishTranslation(key: string): boolean {

@@ -15,6 +15,7 @@ import {
 import { useAppStore } from "../../state/store";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { BUILTIN_SKILL_COLLECTION } from "../../builtinSkillCollection";
+import { useCapability } from "../../backendCapabilities";
 import { useT } from "../../i18n";
 import { lintSkill, skillMeta, type SkillEntry } from "../../skills";
 import { missingToolNames } from "../../toolCoverage";
@@ -33,6 +34,7 @@ import {
   type SkillLockStatus,
 } from "../../skillsLock";
 import { SessionRenameDialog } from "../SessionRenameDialog";
+import { UnsupportedNotice } from "../UnsupportedNotice";
 import { runSkillProbe, type SkillProbeVerdict } from "../../skillProbe";
 
 const DEFAULT_PROBE_PROMPT =
@@ -155,6 +157,7 @@ export function SkillSettings() {
   const configOptions = useAppStore((state) => state.configOptions);
   const currentId = useAppStore((state) => state.currentId);
   const listTools = useAppStore((state) => state.listTools);
+  const disabled = useCapability("skills") === "off";
   const usageCounts = skillUsage(items);
   const [usageTotals, setUsageTotals] = useState(() => loadSkillUsage());
   const [toolNames, setToolNames] = useState<Set<string> | null>(null);
@@ -167,6 +170,7 @@ export function SkillSettings() {
   useEffect(() => {
     let cancelled = false;
     setToolNames(null);
+    if (disabled) return;
     if (!currentId) return;
     void listTools(currentId)
       .then((tools) => {
@@ -181,7 +185,7 @@ export function SkillSettings() {
     return () => {
       cancelled = true;
     };
-  }, [currentId, listTools]);
+  }, [currentId, listTools, disabled]);
 
   const [skills, setSkills] = useState<SkillEntry[]>([]);
   const [layers, setLayers] = useState<SkillEntry[]>([]);
@@ -361,8 +365,9 @@ export function SkillSettings() {
   }
 
   useEffect(() => {
+    if (disabled) return;
     void refresh();
-  }, []);
+  }, [disabled]);
 
   const projectSkillCount = skills.filter((skill) => !skill.global).length;
   const lockedCount = lockStatus.filter(
@@ -601,6 +606,28 @@ export function SkillSettings() {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (disabled) {
+    return (
+      <div className="space-y-4">
+        <div>
+          <h3 className="flex items-center gap-2 text-sm font-medium">
+            <GraduationCap className="h-4 w-4 text-muted-foreground" />
+            {t("技能")}
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t("技能会在相关任务中作为提示词加载，可保存到当前工作区或全局。")}
+          </p>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            {t(
+              "同名技能按 项目 → 插件 → 全局 → 内置 的优先级加载；列表只显示生效的一份。",
+            )}
+          </p>
+        </div>
+        <UnsupportedNotice capability="skills" />
+      </div>
+    );
   }
 
   if (importing) {

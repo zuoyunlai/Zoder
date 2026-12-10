@@ -6,6 +6,8 @@ import { logError } from "../../log";
 import { useAppStore } from "../../state/store";
 import { missingToolNames } from "../../toolCoverage";
 import { useT } from "../../i18n";
+import { useCapability } from "../../backendCapabilities";
+import { UnsupportedNotice } from "../UnsupportedNotice";
 
 interface ClaudeAgentInfo {
   name: string;
@@ -46,12 +48,14 @@ export function ClaudeAgentSettings() {
   const workspace = useAppStore((state) => state.workspace);
   const currentId = useAppStore((state) => state.currentId);
   const listTools = useAppStore((state) => state.listTools);
+  const disabled = useCapability("tools") === "off";
   const [agents, setAgents] = useState<ClaudeAgentInfo[]>([]);
   const [toolNames, setToolNames] = useState<Set<string> | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (disabled) return;
     if (!getPlatformCapabilities().desktop) {
       setLoaded(true);
       setError(null);
@@ -83,11 +87,12 @@ export function ClaudeAgentSettings() {
     return () => {
       cancelled = true;
     };
-  }, [workspace]);
+  }, [workspace, disabled]);
 
   useEffect(() => {
     let cancelled = false;
     setToolNames(null);
+    if (disabled) return;
     if (!currentId) return;
     void listTools(currentId)
       .then((tools) => {
@@ -102,7 +107,7 @@ export function ClaudeAgentSettings() {
     return () => {
       cancelled = true;
     };
-  }, [currentId, listTools]);
+  }, [currentId, listTools, disabled]);
 
   const missingByAgent = new Map(
     agents.map((agent) => [
@@ -110,6 +115,25 @@ export function ClaudeAgentSettings() {
       missingToolNames(agent.tools, toolNames),
     ]),
   );
+
+  if (disabled) {
+    return (
+      <div className="space-y-4">
+        <div>
+          <h3 className="flex items-center gap-2 text-sm font-medium">
+            <Bot className="h-4 w-4 text-muted-foreground" />
+            {t("子代理")}
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t(
+              "读取 .claude/agents/ 下的代理定义，只读展示；修改文件后重新打开设置即可刷新。",
+            )}
+          </p>
+        </div>
+        <UnsupportedNotice capability="tools" />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
