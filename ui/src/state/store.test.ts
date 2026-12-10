@@ -2633,13 +2633,15 @@ describe("app store per-backend MCP configuration", () => {
   ];
 
   function expectNoLocalLeak(payload: unknown[]) {
-    expect(payload).toEqual([]);
+    // Scan the captured payload first, so the check still discriminates if the
+    // emptiness assertion below ever stops covering the leak on its own.
     const wire = JSON.stringify(payload);
     expect(wire).not.toContain("npx");
     expect(wire).not.toContain("local-secret");
     expect(wire).not.toContain("Authorization");
     expect(wire).not.toContain("secret-project");
     expect(wire).not.toContain("mcp.example.com");
+    expect(payload).toEqual([]);
   }
 
   beforeEach(() => {

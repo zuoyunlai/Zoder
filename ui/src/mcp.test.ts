@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   formatArgs,
   loadMcpServers,
@@ -255,9 +255,8 @@ describe("per-backend MCP configuration (FR-017 / AC-018)", () => {
   });
 
   it("leaks no command, env, argument, header or URL to an external backend", () => {
-    const wire = JSON.stringify(
-      toAcpMcpServersForBackend("ext-ssh-1", LOCAL_SERVERS),
-    );
+    const payload = toAcpMcpServersForBackend("ext-ssh-1", LOCAL_SERVERS);
+    const wire = JSON.stringify(payload);
 
     expect(wire).not.toContain("npx");
     expect(wire).not.toContain("local-secret");
@@ -265,15 +264,25 @@ describe("per-backend MCP configuration (FR-017 / AC-018)", () => {
     expect(wire).not.toContain("Authorization");
     expect(wire).not.toContain("server-filesystem");
     expect(wire).not.toContain("mcp.example.com");
+    expect(payload).toEqual([]);
   });
 
   it("reads the stored servers only for the bundled backend", () => {
     saveMcpServers(LOCAL_SERVERS);
+    const getItem = vi.spyOn(Storage.prototype, "getItem");
 
-    expect(
-      toAcpMcpServersForBackend("bundled").map((server) => server.name),
-    ).toEqual(["filesystem", "remote"]);
-    expect(toAcpMcpServersForBackend("ext-stdio-1")).toEqual([]);
+    try {
+      expect(
+        toAcpMcpServersForBackend("bundled").map((server) => server.name),
+      ).toEqual(["filesystem", "remote"]);
+      expect(getItem).toHaveBeenCalled();
+
+      getItem.mockClear();
+      expect(toAcpMcpServersForBackend("ext-stdio-1")).toEqual([]);
+      expect(getItem).not.toHaveBeenCalled();
+    } finally {
+      getItem.mockRestore();
+    }
   });
 
   it("treats a missing backend id as external rather than leaking", () => {

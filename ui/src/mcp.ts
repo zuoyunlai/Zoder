@@ -101,10 +101,12 @@ export function toAcpMcpServers(servers: McpServerConfig[]): McpServer[] {
  */
 export function toAcpMcpServersForBackend(
   backendId: string,
-  servers: McpServerConfig[] = loadMcpServers(),
+  servers?: McpServerConfig[],
 ): McpServer[] {
+  // Read storage only on the bundled path: an external backend must not even
+  // touch the local set, not merely discard it.
   if (backendId !== BUNDLED_BACKEND_ID) return [];
-  return toAcpMcpServers(servers);
+  return toAcpMcpServers(servers ?? loadMcpServers());
 }
 
 export function parseArgs(value: string): string[] {
