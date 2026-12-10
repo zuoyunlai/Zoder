@@ -1,19 +1,26 @@
-//! Backend profiles and their versioned `backends.json` storage.
+//! Backend profiles, their versioned `backends.json` storage, and the stdio
+//! process supervisor.
 //!
-//! This module is storage only: spawning transports, Tauri commands and secret
-//! handling arrive in later tasks. Callers pass the app data root
-//! (`crate::data_root()?`), so the file lands next to the other Zoder stores in
-//! `%LOCALAPPDATA%\Zoder`.
+//! Storage callers pass the app data root (`crate::data_root()?`), so the file
+//! lands next to the other Zoder stores in `%LOCALAPPDATA%\Zoder`. The process
+//! layer spawns an external ACP backend from an argv array with a whitelisted
+//! environment and keeps it in a job object; the ACP pump (EB T004), the Tauri
+//! commands (EB T007) and the credential broker (EB T019) arrive in later tasks.
 
 // The Tauri commands that read and write this profile file land with EB T007;
 // until they exist nothing outside the tests references this module.
 #![allow(dead_code)]
 
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::fs;
 use std::io;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const BACKENDS_FILE: &str = "backends.json";
 pub const BACKENDS_VERSION: u32 = 1;
@@ -167,6 +174,443 @@ pub fn save(root: &Path, file: &BackendsFile) -> Result<(), String> {
         fs::create_dir_all(parent).map_err(|error| format!("无法创建数据目录：{error}"))?;
     }
     crate::fsutil::atomic_write(&path, &bytes).map_err(|error| format!("无法写入后端配置：{error}"))
+}
+
+/// The only variables a stdio backend inherits from Zoder itself. Anything else
+/// (`ZODER_*`, goose's secret key, provider API keys) is dropped by `env_clear`;
+/// a backend that needs more gets it through its profile's `env_names`, with the
+/// values coming from the credential broker rather than from this file.
+const ENV_ALLOWLIST: [&str; 10] = [
+    "PATH",
+    "PATHEXT",
+    "SystemRoot",
+    "ComSpec",
+    "USERPROFILE",
+    "HOME",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "TEMP",
+    "TMP",
+];
+
+/// Total start attempts, including the first one.
+pub const SPAWN_ATTEMPTS: usize = 3;
+/// Wait before attempt 2 and attempt 3.
+pub const SPAWN_BACKOFF_MS: [u64; 2] = [300, 600];
+/// How much stderr a supervisor keeps for diagnostics.
+pub const STDERR_TAIL_BYTES: usize = 64 * 1024;
+/// Returned when the user cancelled instead of the backend failing.
+pub const SPAWN_CANCELLED: &str = "backend start cancelled";
+
+/// True when `error` reports a user cancel rather than a real failure, so the
+/// caller can stay silent instead of showing a diagnosis.
+pub fn is_cancelled(error: &str) -> bool {
+    error == SPAWN_CANCELLED
+}
+
+fn contains_control_char(value: &str) -> bool {
+    value.chars().any(|character| character.is_control())
+}
+
+fn check_env_name(profile: &BackendProfile, name: &str) -> Result<(), String> {
+    if name.is_empty() || name.contains('=') || name.contains('\0') {
+        return Err(format!(
+            "backend {} has an invalid environment variable name {name:?}",
+            profile.id
+        ));
+    }
+    Ok(())
+}
+
+/// Builds the command line for a `Stdio` profile without ever going through a
+/// shell: the executable and every argument stay separate argv entries.
+///
+/// `env` carries the values of the profile's `env_names` (the credential broker
+/// supplies them in a later task); passing a value for a name the profile does
+/// not declare is rejected rather than silently injected. Errors name the
+/// offending field but never echo an environment value.
+pub fn build_stdio_command(
+    profile: &BackendProfile,
+    env: &[(String, String)],
+) -> Result<Command, String> {
+    let BackendTransport::Stdio {
+        command,
+        args,
+        cwd,
+        env_names,
+    } = &profile.transport
+    else {
+        return Err(format!(
+            "backend {} does not use a stdio transport",
+            profile.id
+        ));
+    };
+
+    if command.trim().is_empty() {
+        return Err(format!("backend {} has an empty command", profile.id));
+    }
+    if contains_control_char(command) {
+        return Err(format!(
+            "backend {} command contains a control character",
+            profile.id
+        ));
+    }
+    for (index, argument) in args.iter().enumerate() {
+        if contains_control_char(argument) {
+            return Err(format!(
+                "backend {} argument {} contains a control character",
+                profile.id,
+                index + 1
+            ));
+        }
+    }
+    if contains_control_char(cwd) {
+        return Err(format!(
+            "backend {} working directory contains a control character",
+            profile.id
+        ));
+    }
+    for name in env_names {
+        check_env_name(profile, name)?;
+    }
+    for (name, value) in env {
+        check_env_name(profile, name)?;
+        if value.contains('\0') {
+            return Err(format!(
+                "backend {} environment variable {name} contains a NUL character",
+                profile.id
+            ));
+        }
+        if !env_names
+            .iter()
+            .any(|declared| declared.eq_ignore_ascii_case(name))
+        {
+            return Err(format!(
+                "backend {} does not declare environment variable {name}",
+                profile.id
+            ));
+        }
+    }
+
+    let executable = Path::new(command);
+    match fs::metadata(executable) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => {
+            return Err(format!(
+                "backend {} command is not a file: {command}",
+                profile.id
+            ))
+        }
+        Err(_) => {
+            return Err(format!(
+                "backend {} command does not exist: {command}",
+                profile.id
+            ))
+        }
+    }
+    let directory = Path::new(cwd);
+    match fs::metadata(directory) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => {
+            return Err(format!(
+                "backend {} working directory is not a directory: {cwd}",
+                profile.id
+            ))
+        }
+        Err(_) => {
+            return Err(format!(
+                "backend {} working directory does not exist: {cwd}",
+                profile.id
+            ))
+        }
+    }
+
+    // `quiet_command` also suppresses the console window a GUI process would
+    // otherwise flash for a console backend.
+    let mut built = crate::platform::quiet_command(executable);
+    built.args(args).current_dir(directory);
+    // Nothing from Zoder's own environment may reach an external agent: drop the
+    // lot, then add back only what a CLI needs to start.
+    built.env_clear();
+    for name in ENV_ALLOWLIST {
+        if let Some(value) = std::env::var_os(name) {
+            built.env(name, value);
+        }
+    }
+    for (name, value) in env {
+        built.env(name, value);
+    }
+    Ok(built)
+}
+
+/// A bounded tail of a child's stderr: enough for a diagnosis, never enough to
+/// grow while a backend logs in a loop.
+#[derive(Debug, Default)]
+struct StderrTail {
+    bytes: VecDeque<u8>,
+}
+
+impl StderrTail {
+    fn clear(&mut self) {
+        self.bytes.clear();
+    }
+
+    fn push(&mut self, chunk: &[u8]) {
+        self.bytes.extend(chunk.iter().copied());
+        let excess = self.bytes.len().saturating_sub(STDERR_TAIL_BYTES);
+        if excess > 0 {
+            self.bytes.drain(..excess);
+        }
+    }
+
+    fn text(&self) -> String {
+        let bytes: Vec<u8> = self.bytes.iter().copied().collect();
+        // Trimming from the front can split a UTF-8 sequence; one replacement
+        // character is preferable to losing the whole tail.
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+}
+
+/// Drains the child's stderr so a chatty backend can never fill the pipe and
+/// block on its own writes.
+fn drain_stderr(mut stderr: ChildStderr, tail: Arc<Mutex<StderrTail>>) {
+    let mut buffer = [0u8; 8192];
+    loop {
+        match stderr.read(&mut buffer) {
+            Ok(0) => return,
+            Ok(read) => {
+                if let Ok(mut tail) = tail.lock() {
+                    tail.push(&buffer[..read]);
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
+}
+
+/// Owns the stdio child of one backend profile, plus the job object that ties its
+/// process tree to Zoder: dropping or stopping the supervisor terminates the
+/// whole tree.
+#[derive(Debug)]
+pub struct StdioSupervisor {
+    child: Option<Child>,
+    job: Option<usize>,
+    stdout: Option<ChildStdout>,
+    /// Never read here: holding the handle keeps the child's stdin open, which a
+    /// stdio backend would otherwise read as an immediate end of input.
+    stdin: Option<ChildStdin>,
+    stderr: Arc<Mutex<StderrTail>>,
+    stderr_reader: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Default for StdioSupervisor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StdioSupervisor {
+    pub fn new() -> Self {
+        Self {
+            child: None,
+            job: None,
+            stdout: None,
+            stdin: None,
+            stderr: Arc::new(Mutex::new(StderrTail::default())),
+            stderr_reader: None,
+        }
+    }
+
+    /// Starts `profile`, terminating the previous child first: one supervisor
+    /// never lets a profile end up with two processes. An invalid profile leaves
+    /// the running child alone.
+    pub fn start(
+        &mut self,
+        profile: &BackendProfile,
+        env: &[(String, String)],
+    ) -> Result<(), String> {
+        let mut command = build_stdio_command(profile, env)?;
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        self.terminate();
+
+        let mut child = command
+            .spawn()
+            .map_err(|error| format!("backend {} failed to start: {error}", profile.id))?;
+        let Some(stderr) = child.stderr.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "backend {} did not expose a stderr pipe",
+                profile.id
+            ));
+        };
+        if let Ok(mut tail) = self.stderr.lock() {
+            tail.clear();
+        }
+        let job = crate::platform::keep_child_alive_with_app(&child);
+        if job.is_none() {
+            crate::log_warn!(
+                "backend",
+                "backend {} is not attached to a job object; its process tree may outlive Zoder",
+                profile.id
+            );
+        }
+
+        let tail = Arc::clone(&self.stderr);
+        self.stderr_reader = Some(std::thread::spawn(move || drain_stderr(stderr, tail)));
+        self.stdout = child.stdout.take();
+        self.stdin = child.stdin.take();
+        self.child = Some(child);
+        self.job = job;
+        Ok(())
+    }
+
+    /// Stops the child and everything it spawned.
+    pub fn stop(&mut self) {
+        self.terminate();
+    }
+
+    /// True while the child is still alive. A child that exited on its own is
+    /// reaped here, which is why this needs `&mut self`.
+    pub fn is_running(&mut self) -> bool {
+        match self.child.as_mut() {
+            Some(child) => matches!(child.try_wait(), Ok(None)),
+            None => false,
+        }
+    }
+
+    /// The direct child's pid, for diagnostics and tests.
+    pub fn pid(&self) -> Option<u32> {
+        self.child.as_ref().map(Child::id)
+    }
+
+    /// Hands the stdout pipe to the ACP pump (EB T004); reading it anywhere else
+    /// would steal the agent's frames.
+    pub fn take_stdout(&mut self) -> Option<ChildStdout> {
+        self.stdout.take()
+    }
+
+    /// The last [`STDERR_TAIL_BYTES`] of stderr. Not redacted and not logged:
+    /// callers decide what may be shown.
+    pub fn stderr_tail(&self) -> String {
+        self.stderr
+            .lock()
+            .map(|tail| tail.text())
+            .unwrap_or_default()
+    }
+
+    fn terminate(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        // `KILL_ON_JOB_CLOSE` takes the grandchildren with it; killing only the
+        // direct child would orphan them.
+        crate::platform::close_child_job(self.job.take());
+        self.stdout = None;
+        self.stdin = None;
+        // The drain thread ends when the pipe closes. Joining it here could hang
+        // on a grandchild outside the job, so it is detached instead.
+        self.stderr_reader = None;
+    }
+}
+
+impl Drop for StdioSupervisor {
+    fn drop(&mut self) {
+        self.terminate();
+    }
+}
+
+/// How many times a start is retried and how long it waits in between. Tests
+/// inject a zero-delay policy so they never sleep for seconds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RetryPolicy {
+    pub attempts: usize,
+    pub backoffs: Vec<Duration>,
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        Self {
+            attempts: SPAWN_ATTEMPTS,
+            backoffs: SPAWN_BACKOFF_MS
+                .iter()
+                .map(|millis| Duration::from_millis(*millis))
+                .collect(),
+        }
+    }
+}
+
+impl RetryPolicy {
+    /// The last value repeats when there are more attempts than backoffs.
+    fn backoff_after(&self, attempt: usize) -> Duration {
+        self.backoffs
+            .get(attempt)
+            .or_else(|| self.backoffs.last())
+            .copied()
+            .unwrap_or_default()
+    }
+}
+
+/// Sleeps in slices so a cancel lands within one poll instead of after the whole
+/// backoff. Returns false when the cancel flag was raised.
+fn sleep_unless_cancelled(delay: Duration, cancel: &AtomicBool) -> bool {
+    const CANCEL_POLL: Duration = Duration::from_millis(25);
+    let deadline = Instant::now() + delay;
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            return false;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return true;
+        }
+        std::thread::sleep(CANCEL_POLL.min(deadline - now));
+    }
+}
+
+/// Starts a stdio backend with the documented retry budget; the connect flow
+/// (EB T007/T018) reuses this instead of hand-rolling its own loop.
+pub fn spawn_with_retry<F>(factory: F, cancel: &AtomicBool) -> Result<StdioSupervisor, String>
+where
+    F: FnMut() -> Result<StdioSupervisor, String>,
+{
+    spawn_with_policy(factory, cancel, &RetryPolicy::default())
+}
+
+fn spawn_with_policy<F>(
+    mut factory: F,
+    cancel: &AtomicBool,
+    policy: &RetryPolicy,
+) -> Result<StdioSupervisor, String>
+where
+    F: FnMut() -> Result<StdioSupervisor, String>,
+{
+    let attempts = policy.attempts.max(1);
+    let mut last_error = String::new();
+    for attempt in 0..attempts {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(SPAWN_CANCELLED.to_string());
+        }
+        match factory() {
+            Ok(supervisor) => return Ok(supervisor),
+            Err(error) => last_error = error,
+        }
+        // A cancel that arrived during the attempt must not be swallowed by the
+        // backoff that follows it.
+        if cancel.load(Ordering::SeqCst) {
+            return Err(SPAWN_CANCELLED.to_string());
+        }
+        if attempt + 1 < attempts && !sleep_unless_cancelled(policy.backoff_after(attempt), cancel)
+        {
+            return Err(SPAWN_CANCELLED.to_string());
+        }
+    }
+    Err(last_error)
 }
 
 #[cfg(test)]
@@ -473,5 +917,566 @@ mod tests {
         assert!(save(&root, &file).is_err());
         assert!(!backends_path(&root).exists());
         fs::remove_dir_all(root).ok();
+    }
+
+    /// The process layer needs a real Windows command interpreter, so its tests
+    /// stay on Windows.
+    #[cfg(windows)]
+    mod process {
+        use super::*;
+        use std::cell::Cell;
+        use std::ffi::OsStr;
+        use std::sync::mpsc::Receiver;
+
+        fn system32(name: &str) -> PathBuf {
+            PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string()))
+                .join("System32")
+                .join(name)
+        }
+
+        fn stdio_profile(
+            id: &str,
+            command: &Path,
+            args: &[&str],
+            cwd: &Path,
+            env_names: &[&str],
+        ) -> BackendProfile {
+            profile(
+                id,
+                BackendTransport::Stdio {
+                    command: command.to_string_lossy().into_owned(),
+                    args: args.iter().map(|arg| arg.to_string()).collect(),
+                    cwd: cwd.to_string_lossy().into_owned(),
+                    env_names: env_names.iter().map(|name| name.to_string()).collect(),
+                },
+            )
+        }
+
+        /// The shell is the direct child and the pinger is the grandchild that a
+        /// broken job object would orphan. `timeout.exe` cannot be used here: it
+        /// refuses to run with a redirected stdin, which a supervised backend
+        /// always has.
+        fn long_lived_profile(cwd: &Path) -> BackendProfile {
+            stdio_profile(
+                "long-lived",
+                &system32("cmd.exe"),
+                &["/d", "/c", "ping", "-n", "30", "127.0.0.1"],
+                cwd,
+                &[],
+            )
+        }
+
+        fn wait_until(mut condition: impl FnMut() -> bool) -> bool {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                if condition() {
+                    return true;
+                }
+                if Instant::now() >= deadline {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        /// Reads the pipe on its own thread. The first chunk proves that the
+        /// grandchild is really running, and the EOF proves that the whole tree
+        /// closed the write end: a survivor would keep it open.
+        fn watch_stdout(mut pipe: ChildStdout) -> (Receiver<()>, Receiver<()>) {
+            let (data_sender, data) = std::sync::mpsc::channel();
+            let (closed_sender, closed) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut buffer = [0u8; 1024];
+                let mut announced = false;
+                loop {
+                    match pipe.read(&mut buffer) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) if !announced => {
+                            announced = true;
+                            let _ = data_sender.send(());
+                        }
+                        Ok(_) => {}
+                    }
+                }
+                let _ = closed_sender.send(());
+            });
+            (data, closed)
+        }
+
+        /// Waits for the grandchild to start writing, so a tree test never passes
+        /// just because the shell died before it spawned anything.
+        fn wait_for_output(data: &Receiver<()>) {
+            assert!(
+                data.recv_timeout(Duration::from_secs(5)).is_ok(),
+                "the grandchild never wrote anything"
+            );
+        }
+
+        fn wait_for_eof(closed: &Receiver<()>, what: &str) {
+            assert!(
+                closed.recv_timeout(Duration::from_secs(5)).is_ok(),
+                "{what} kept the pipe open"
+            );
+        }
+
+        fn build(profile: &BackendProfile, env: &[(&str, &str)]) -> Result<Command, String> {
+            let env: Vec<(String, String)> = env
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect();
+            build_stdio_command(profile, &env)
+        }
+
+        #[test]
+        fn rejects_a_missing_command() {
+            let root = temp_root("missing-command");
+            let profile = stdio_profile("missing", &root.join("nope.exe"), &[], &root, &[]);
+
+            let error = build_stdio_command(&profile, &[]).unwrap_err();
+
+            assert!(error.contains("does not exist"), "{error}");
+            assert!(error.contains("missing"), "{error}");
+            fs::remove_dir_all(root).ok();
+        }
+
+        #[test]
+        fn rejects_a_directory_as_the_command() {
+            let root = temp_root("directory-command");
+            let profile = stdio_profile("directory", &root, &[], &root, &[]);
+
+            let error = build_stdio_command(&profile, &[]).unwrap_err();
+
+            assert!(error.contains("not a file"), "{error}");
+            fs::remove_dir_all(root).ok();
+        }
+
+        #[test]
+        fn rejects_a_missing_working_directory() {
+            let root = temp_root("missing-cwd");
+            let profile = stdio_profile(
+                "cwd",
+                &system32("cmd.exe"),
+                &["/d", "/c", "exit"],
+                &root.join("not-created"),
+                &[],
+            );
+
+            let error = build_stdio_command(&profile, &[]).unwrap_err();
+
+            assert!(
+                error.contains("working directory does not exist"),
+                "{error}"
+            );
+            fs::remove_dir_all(root).ok();
+        }
+
+        #[test]
+        fn rejects_a_file_as_the_working_directory() {
+            let root = temp_root("file-cwd");
+            let file = root.join("file.txt");
+            fs::write(&file, b"x").unwrap();
+            let profile = stdio_profile("cwd", &system32("cmd.exe"), &[], &file, &[]);
+
+            let error = build_stdio_command(&profile, &[]).unwrap_err();
+
+            assert!(error.contains("not a directory"), "{error}");
+            fs::remove_dir_all(root).ok();
+        }
+
+        #[test]
+        fn rejects_control_characters_in_the_command_argv_and_cwd() {
+            let root = temp_root("control-chars");
+            let exe = system32("cmd.exe");
+            let bad_path = root.join("cmd\u{1}.exe");
+            let bad_cwd = root.join("work\u{7}");
+
+            for profile in [
+                stdio_profile("command", &bad_path, &[], &root, &[]),
+                stdio_profile("argument", &exe, &["/d", "/c", "echo\u{0}hi"], &root, &[]),
+                stdio_profile("cwd", &exe, &[], &bad_cwd, &[]),
+            ] {
+                let error = build_stdio_command(&profile, &[]).unwrap_err();
+                assert!(error.contains("control character"), "{error}");
+            }
+            fs::remove_dir_all(root).ok();
+        }
+
+        #[test]
+        fn rejects_invalid_environment_names() {
+            let root = temp_root("env-names");
+            let exe = system32("cmd.exe");
+
+            for declared in [&[""][..], &["BAD=NAME"][..], &["A\u{0}B"][..]] {
+                let profile = stdio_profile("env", &exe, &[], &root, declared);
+                let error = build_stdio_command(&profile, &[]).unwrap_err();
+                assert!(
+                    error.contains("invalid environment variable name"),
+                    "{error}"
+                );
+            }
+
+            let profile = stdio_profile("env", &exe, &[], &root, &["GOOSE_MODE"]);
+            for (name, value, expected) in [
+                ("", "x", "invalid environment variable name"),
+                ("A=B", "x", "invalid environment variable name"),
+                ("GOOSE_MODE", "va\0lue", "NUL character"),
+                // A value the profile never declared must not be injected.
+                ("UNDECLARED_VAR", "x", "does not declare"),
+            ] {
+                let error = build_stdio_command(&profile, &[(name.to_string(), value.to_string())])
+                    .unwrap_err();
+                assert!(error.contains(expected), "{name}: {error}");
+            }
+            fs::remove_dir_all(root).ok();
+        }
+
+        #[test]
+        fn keeps_the_argv_an_array() {
+            let root = temp_root("argv");
+            let exe = system32("cmd.exe");
+            let profile = stdio_profile(
+                "argv",
+                &exe,
+                &["/d", "/c", "echo two  words", "--flag=a b"],
+                &root,
+                &[],
+            );
+
+            let command = build_stdio_command(&profile, &[]).unwrap();
+
+            assert_eq!(command.get_program(), exe.as_os_str());
+            assert_eq!(
+                command.get_args().collect::<Vec<_>>(),
+                vec![
+                    OsStr::new("/d"),
+                    OsStr::new("/c"),
+                    OsStr::new("echo two  words"),
+                    OsStr::new("--flag=a b"),
+                ]
+            );
+            fs::remove_dir_all(root).ok();
+        }
+
+        #[test]
+        fn drops_every_inherited_variable_outside_the_allowlist() {
+            let root = temp_root("env-allowlist");
+            std::env::set_var("ZODER_TEST_T003", "1");
+            std::env::set_var("GOOSE_SERVER__SECRET_KEY", "secret-value");
+            std::env::set_var("ANTHROPIC_API_KEY", "sk-test");
+            let profile = stdio_profile("env", &system32("cmd.exe"), &[], &root, &[]);
+
+            let command = build_stdio_command(&profile, &[]).unwrap();
+
+            let names: Vec<String> = command
+                .get_envs()
+                .map(|(name, _)| name.to_string_lossy().into_owned())
+                .collect();
+            assert!(
+                names.iter().any(|name| name.eq_ignore_ascii_case("PATH")),
+                "{names:?}"
+            );
+            for name in &names {
+                assert!(
+                    ENV_ALLOWLIST
+                        .iter()
+                        .any(|allowed| allowed.eq_ignore_ascii_case(name)),
+                    "{name} was inherited: {names:?}"
+                );
+            }
+            for forbidden in [
+                "ZODER_TEST_T003",
+                "GOOSE_SERVER__SECRET_KEY",
+                "ANTHROPIC_API_KEY",
+            ] {
+                assert!(
+                    !names
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case(forbidden)),
+                    "{forbidden} was inherited: {names:?}"
+                );
+            }
+            std::env::remove_var("ZODER_TEST_T003");
+            std::env::remove_var("GOOSE_SERVER__SECRET_KEY");
+            std::env::remove_var("ANTHROPIC_API_KEY");
+            fs::remove_dir_all(root).ok();
+        }
+
+        #[test]
+        fn injects_the_declared_environment_pairs() {
+            let root = temp_root("env-pairs");
+            let profile = stdio_profile(
+                "env",
+                &system32("cmd.exe"),
+                &[],
+                &root,
+                &["GOOSE_MODE", "PATH"],
+            );
+
+            let command = build(&profile, &[("GOOSE_MODE", "acp")]).unwrap();
+
+            let envs: Vec<(String, String)> = command
+                .get_envs()
+                .map(|(name, value)| {
+                    (
+                        name.to_string_lossy().into_owned(),
+                        value
+                            .map(|value| value.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    )
+                })
+                .collect();
+            assert!(
+                envs.contains(&("GOOSE_MODE".to_string(), "acp".to_string())),
+                "{envs:?}"
+            );
+            // Declaring a name the allowlist already provides must not duplicate it.
+            assert_eq!(
+                envs.iter().filter(|(name, _)| name == "PATH").count(),
+                1,
+                "{envs:?}"
+            );
+            fs::remove_dir_all(root).ok();
+        }
+
+        #[test]
+        fn a_supervised_child_sees_only_the_allowlisted_environment() {
+            let root = temp_root("spawn-env");
+            std::env::set_var("ZODER_TEST_T003", "1");
+            std::env::set_var("GOOSE_SERVER__SECRET_KEY", "secret-value");
+            std::env::set_var("OPENAI_API_KEY", "sk-test");
+            let profile = stdio_profile(
+                "env",
+                &system32("cmd.exe"),
+                &["/d", "/s", "/c", "set"],
+                &root,
+                &["GOOSE_MODE"],
+            );
+
+            let mut supervisor = StdioSupervisor::new();
+            supervisor
+                .start(&profile, &[("GOOSE_MODE".to_string(), "acp".to_string())])
+                .unwrap();
+            let mut stdout = supervisor.take_stdout().expect("stdout pipe");
+            let mut output = String::new();
+            stdout.read_to_string(&mut output).unwrap();
+            supervisor.stop();
+
+            for needle in ["PATH=", "GOOSE_MODE=acp"] {
+                assert!(output.contains(needle), "{needle} missing from {output}");
+            }
+            for forbidden in [
+                "ZODER_TEST_T003",
+                "GOOSE_SERVER__SECRET_KEY",
+                "OPENAI_API_KEY",
+                "secret-value",
+                "sk-test",
+            ] {
+                assert!(
+                    !output.contains(forbidden),
+                    "{forbidden} leaked into the child: {output}"
+                );
+            }
+            std::env::remove_var("ZODER_TEST_T003");
+            std::env::remove_var("GOOSE_SERVER__SECRET_KEY");
+            std::env::remove_var("OPENAI_API_KEY");
+            fs::remove_dir_all(root).ok();
+        }
+
+        #[test]
+        fn dropping_the_supervisor_kills_the_process_tree() {
+            let root = temp_root("drop-tree");
+            let profile = long_lived_profile(&root);
+            let mut supervisor = StdioSupervisor::new();
+            supervisor.start(&profile, &[]).unwrap();
+            assert!(supervisor.is_running());
+            assert!(supervisor.pid().is_some());
+            let (data, closed) = watch_stdout(supervisor.take_stdout().expect("stdout pipe"));
+            wait_for_output(&data);
+
+            drop(supervisor);
+
+            wait_for_eof(&closed, "the process tree outlived the supervisor");
+            fs::remove_dir_all(root).ok();
+        }
+
+        #[test]
+        fn stopping_the_supervisor_kills_the_process_tree() {
+            let root = temp_root("stop-tree");
+            let profile = long_lived_profile(&root);
+            let mut supervisor = StdioSupervisor::new();
+            supervisor.start(&profile, &[]).unwrap();
+            let (data, closed) = watch_stdout(supervisor.take_stdout().expect("stdout pipe"));
+            wait_for_output(&data);
+
+            supervisor.stop();
+
+            assert!(!supervisor.is_running());
+            assert!(supervisor.pid().is_none());
+            wait_for_eof(&closed, "the process tree outlived the stop");
+            fs::remove_dir_all(root).ok();
+        }
+
+        #[test]
+        fn starting_the_same_profile_again_replaces_the_first_child() {
+            let root = temp_root("replace-child");
+            let profile = long_lived_profile(&root);
+            let mut supervisor = StdioSupervisor::new();
+            supervisor.start(&profile, &[]).unwrap();
+            let first_pid = supervisor.pid().expect("pid");
+            let (data, closed) = watch_stdout(supervisor.take_stdout().expect("stdout pipe"));
+            wait_for_output(&data);
+
+            supervisor.start(&profile, &[]).unwrap();
+
+            assert_ne!(supervisor.pid().expect("pid"), first_pid);
+            assert!(supervisor.is_running());
+            wait_for_eof(&closed, "the first child survived the restart");
+            supervisor.stop();
+            fs::remove_dir_all(root).ok();
+        }
+
+        #[test]
+        fn keeps_a_bounded_tail_of_stderr() {
+            let root = temp_root("stderr-tail");
+            fs::write(root.join("noise.txt"), "x".repeat(STDERR_TAIL_BYTES * 2)).unwrap();
+            let profile = stdio_profile(
+                "noisy",
+                &system32("cmd.exe"),
+                &["/d", "/c", "type", "noise.txt", "1>&2"],
+                &root,
+                &[],
+            );
+            let mut supervisor = StdioSupervisor::new();
+            supervisor.start(&profile, &[]).unwrap();
+
+            assert!(
+                wait_until(|| supervisor.stderr_tail().len() == STDERR_TAIL_BYTES),
+                "stderr tail never filled: {}",
+                supervisor.stderr_tail().len()
+            );
+            // A child that writes more than the pipe buffer would deadlock here if
+            // stderr were not drained; it has to exit on its own.
+            assert!(
+                wait_until(|| !supervisor.is_running()),
+                "the noisy child never exited"
+            );
+
+            let tail = supervisor.stderr_tail();
+            assert_eq!(tail.len(), STDERR_TAIL_BYTES);
+            assert!(
+                tail.bytes().all(|byte| byte == b'x'),
+                "tail was not raw output"
+            );
+            supervisor.stop();
+            fs::remove_dir_all(root).ok();
+        }
+
+        fn fast_policy(attempts: usize) -> RetryPolicy {
+            RetryPolicy {
+                attempts,
+                backoffs: vec![Duration::ZERO, Duration::ZERO],
+            }
+        }
+
+        #[test]
+        fn the_default_policy_matches_the_documented_budget() {
+            let policy = RetryPolicy::default();
+
+            assert_eq!(SPAWN_ATTEMPTS, 3);
+            assert_eq!(SPAWN_BACKOFF_MS, [300, 600]);
+            assert_eq!(policy.attempts, SPAWN_ATTEMPTS);
+            assert_eq!(
+                policy.backoffs,
+                vec![Duration::from_millis(300), Duration::from_millis(600)]
+            );
+        }
+
+        #[test]
+        fn retries_twice_before_it_succeeds() {
+            let cancel = AtomicBool::new(false);
+            let calls = Cell::new(0);
+            let factory = || {
+                calls.set(calls.get() + 1);
+                if calls.get() < 3 {
+                    Err(format!("boom {}", calls.get()))
+                } else {
+                    Ok(StdioSupervisor::new())
+                }
+            };
+
+            let mut supervisor = spawn_with_policy(factory, &cancel, &fast_policy(3)).unwrap();
+
+            assert_eq!(calls.get(), 3);
+            // The successful attempt handed back an untouched supervisor.
+            assert!(!supervisor.is_running());
+        }
+
+        #[test]
+        fn gives_up_after_three_attempts() {
+            let cancel = AtomicBool::new(false);
+            let calls = Cell::new(0);
+            let factory = || -> Result<StdioSupervisor, String> {
+                calls.set(calls.get() + 1);
+                Err(format!("boom {}", calls.get()))
+            };
+
+            let error = spawn_with_policy(factory, &cancel, &fast_policy(3)).unwrap_err();
+
+            assert_eq!(calls.get(), 3);
+            assert_eq!(error, "boom 3");
+            assert!(!is_cancelled(&error), "{error}");
+        }
+
+        #[test]
+        fn a_cancel_before_the_first_attempt_starts_nothing() {
+            let cancel = AtomicBool::new(true);
+            let calls = Cell::new(0);
+            let factory = || {
+                calls.set(calls.get() + 1);
+                Ok(StdioSupervisor::new())
+            };
+
+            let error = spawn_with_policy(factory, &cancel, &fast_policy(3)).unwrap_err();
+
+            assert_eq!(calls.get(), 0);
+            assert!(is_cancelled(&error), "{error}");
+        }
+
+        #[test]
+        fn a_cancel_during_the_backoff_returns_immediately() {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let policy = RetryPolicy {
+                attempts: 3,
+                backoffs: vec![Duration::from_secs(30)],
+            };
+            let trigger = Arc::clone(&cancel);
+            let flagger = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(50));
+                trigger.store(true, Ordering::SeqCst);
+            });
+
+            let started = Instant::now();
+            let factory = || -> Result<StdioSupervisor, String> { Err("boom".to_string()) };
+            let error = spawn_with_policy(factory, &cancel, &policy).unwrap_err();
+            let waited = started.elapsed();
+
+            assert!(is_cancelled(&error), "{error}");
+            assert!(
+                waited < Duration::from_secs(5),
+                "the cancel waited {waited:?} for the backoff"
+            );
+            flagger.join().unwrap();
+        }
+
+        #[test]
+        fn spawn_with_retry_returns_the_first_supervisor() {
+            let cancel = AtomicBool::new(false);
+
+            let mut supervisor = spawn_with_retry(|| Ok(StdioSupervisor::new()), &cancel).unwrap();
+
+            assert!(!supervisor.is_running());
+            assert!(supervisor.pid().is_none());
+            assert!(supervisor.stderr_tail().is_empty());
+        }
     }
 }

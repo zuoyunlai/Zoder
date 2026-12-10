@@ -519,7 +519,9 @@ mod windows {
         let _ = fs::remove_file(pid_file);
     }
 
-    pub fn keep_sidecar_alive_with_app(child: &Child) -> Option<usize> {
+    /// Puts `child` in a job object with `KILL_ON_JOB_CLOSE`, so closing the
+    /// returned handle terminates the child and everything it spawned.
+    pub fn keep_child_alive_with_app(child: &Child) -> Option<usize> {
         // SAFETY: null name and security attributes select an anonymous job;
         // the returned handle is null-checked below.
         let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
@@ -559,11 +561,23 @@ mod windows {
         Some(job as usize)
     }
 
-    pub fn close_sidecar_job(job: Option<usize>) {
+    /// The bundled sidecar's name for [`keep_child_alive_with_app`]; it stays as
+    /// a delegate so existing callers keep working.
+    pub fn keep_sidecar_alive_with_app(child: &Child) -> Option<usize> {
+        keep_child_alive_with_app(child)
+    }
+
+    /// Closing the job handle kills its whole process tree.
+    pub fn close_child_job(job: Option<usize>) {
         if let Some(job) = job {
             // SAFETY: closing the single stored job handle; callers pass it once.
             unsafe { CloseHandle(job as HANDLE) };
         }
+    }
+
+    /// The bundled sidecar's name for [`close_child_job`].
+    pub fn close_sidecar_job(job: Option<usize>) {
+        close_child_job(job);
     }
 }
 
@@ -631,11 +645,19 @@ mod fallback {
         let _ = fs::remove_file(pid_file);
     }
 
-    pub fn keep_sidecar_alive_with_app(_child: &Child) -> Option<usize> {
+    pub fn keep_child_alive_with_app(_child: &Child) -> Option<usize> {
         None
     }
 
-    pub fn close_sidecar_job(_job: Option<usize>) {}
+    pub fn keep_sidecar_alive_with_app(child: &Child) -> Option<usize> {
+        keep_child_alive_with_app(child)
+    }
+
+    pub fn close_child_job(_job: Option<usize>) {}
+
+    pub fn close_sidecar_job(job: Option<usize>) {
+        close_child_job(job);
+    }
 }
 
 #[cfg(windows)]
