@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use crate::goose::BackendState;
+use crate::goose::{ActiveBackend, BackendState};
 
 const MAX_PAIRING_CONNECTIONS: usize = 64;
 const MAX_FAILED_PAIR_ATTEMPTS: u32 = 5;
@@ -307,6 +307,23 @@ struct Gateway {
     read_only: bool,
 }
 
+/// The gateway proxies `/acp` into the bundled sidecar's loopback port, so a
+/// pairing session only makes sense while that sidecar is the active backend.
+///
+/// With an external backend active the shared port is 0 and the proxy would dial
+/// a dead loopback address, so the request is refused (EB T011). Reworking the
+/// gateway for external upstreams is out of scope; the check runs before
+/// `pairing.stop()`, so a refused request changes nothing. A session that was
+/// started while bundled keeps running after a switch: its proxy then hits port 0
+/// and fails closed, and the user stops or restarts pairing (automatic
+/// stop-on-switch belongs to T021/T022).
+fn ensure_pairing_backend(active: &ActiveBackend) -> Result<(), String> {
+    if active.is_external() {
+        return Err("当前活动后端不是内置后端，无法开始配对".to_string());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn start_pairing(
     app: AppHandle,
@@ -314,6 +331,7 @@ pub fn start_pairing(
     pairing: tauri::State<'_, PairingState>,
     read_only: Option<bool>,
 ) -> Result<String, String> {
+    ensure_pairing_backend(&goose.active_backend())?;
     let read_only = read_only.unwrap_or(false);
     pairing.stop();
 
@@ -1745,6 +1763,25 @@ mod tests {
     #[test]
     fn pairing_state_starts_idle() {
         assert!(PairingState::new().status().is_none());
+    }
+
+    /// The gateway proxies into the bundled sidecar's port, so pairing must be
+    /// refused for every external transport instead of dialing port 0.
+    #[test]
+    fn pairing_is_only_allowed_on_the_bundled_backend() {
+        assert_eq!(ensure_pairing_backend(&ActiveBackend::Bundled), Ok(()));
+
+        for kind in ["stdio", "websocket", "ssh"] {
+            let active = ActiveBackend::External {
+                id: "remote".to_string(),
+                kind,
+            };
+            assert_eq!(
+                ensure_pairing_backend(&active),
+                Err("当前活动后端不是内置后端，无法开始配对".to_string()),
+                "{kind} must be refused"
+            );
+        }
     }
 
     #[test]
