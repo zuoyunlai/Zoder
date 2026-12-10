@@ -169,7 +169,14 @@ class FakeConnection implements AcpConnection {
     } as never;
   }
 
-  async loadSession() {
+  private sessionReplays = new Map<string, SessionUpdate[]>();
+
+  /** Scripts the transcript `session/load` replays for a single session. */
+  replayForSession(sessionId: string, updates: SessionUpdate[]) {
+    this.sessionReplays.set(sessionId, updates);
+  }
+
+  async loadSession(sessionId?: string) {
     this.loads += 1;
     if (this.holdLoads) {
       this.holdLoads = false;
@@ -178,8 +185,11 @@ class FakeConnection implements AcpConnection {
       });
     }
     if (this.failLoads) throw new Error("load failed");
-    for (const update of this.replay) {
-      this.updateHandler({ sessionId: "s2", update });
+    const scripted =
+      sessionId === undefined ? undefined : this.sessionReplays.get(sessionId);
+    const replayId = scripted === undefined ? "s2" : sessionId!;
+    for (const update of scripted ?? this.replay) {
+      this.updateHandler({ sessionId: replayId, update });
     }
     return {} as never;
   }
@@ -429,6 +439,84 @@ describe("app store sessions", () => {
 
     await store.getState().openSession("s2");
     expect(store.getState().items).toHaveLength(2);
+  });
+
+  it("restores a session view on switch-back without duplicating history", async () => {
+    const connection = new FakeConnection();
+    connection.replayForSession("s1", []);
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    await store.getState().openSession("s2");
+    store.setState({ notice: "当前提示" });
+    expect(store.getState().items).toHaveLength(2);
+
+    await store.getState().openSession("s1");
+    expect(store.getState().currentId).toBe("s1");
+    expect(store.getState().notice).toBeNull();
+    expect(store.getState().items).toHaveLength(0);
+
+    await store.getState().openSession("s2");
+
+    expect(store.getState().currentId).toBe("s2");
+    expect(
+      store.getState().items.filter((item) => item.kind === "user"),
+    ).toHaveLength(1);
+    expect(store.getState().items).toHaveLength(2);
+    expect(transcriptText(store.getState().items[1])).toBe("历史回答");
+    expect(store.getState().notice).toBe("当前提示");
+  });
+
+  it("previews a background transcript and reconciles the replay exactly once", async () => {
+    const connection = new FakeConnection();
+    connection.replayForSession("s1", []);
+    connection.replayForSession("s2", []);
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    await store.getState().openSession("s2");
+    await store.getState().openSession("s1");
+    expect(store.getState().currentId).toBe("s1");
+    expect(store.getState().items).toHaveLength(0);
+
+    const background: SessionUpdate[] = [
+      {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "后台问题" },
+      },
+      {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "后台回复" },
+      },
+    ];
+    for (const update of background) connection.emitUpdate("s2", update);
+
+    // The background turn only lands in the cache, never in the open view.
+    expect(store.getState().currentId).toBe("s1");
+    expect(store.getState().items).toHaveLength(0);
+
+    // By now the sidecar has the turn persisted and replays it on load.
+    connection.replayForSession("s2", background);
+    connection.holdLoads = true;
+    const switching = store.getState().openSession("s2");
+    await vi.waitFor(() => expect(connection.loads).toBe(3));
+
+    // Preview from the snapshot, before the replay is reconciled.
+    expect(store.getState().items).toHaveLength(2);
+    expect(transcriptText(store.getState().items[1])).toBe("后台回复");
+
+    connection.releasePendingLoad();
+    await switching;
+
+    expect(store.getState().items).toHaveLength(2);
+    expect(
+      store.getState().items.filter((item) => item.kind === "user"),
+    ).toHaveLength(1);
+    expect(
+      store
+        .getState()
+        .items.filter((item) => transcriptText(item) === "后台回复"),
+    ).toHaveLength(1);
   });
 
   it("loads another session's transcript for export without switching", async () => {

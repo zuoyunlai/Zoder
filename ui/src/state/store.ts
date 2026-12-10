@@ -116,6 +116,11 @@ import {
   transcriptArchiveContent,
   writeTranscriptArchive,
 } from "../transcripts";
+import {
+  saveSnapshot,
+  takeSnapshot,
+  type SessionSnapshot,
+} from "./sessionSnapshots";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
@@ -401,6 +406,15 @@ const SIDE_CHAT_ITEM_UPDATES = new Set([
   "tool_call",
   "tool_call_update",
 ]);
+/**
+ * Updates a captured replay leaves to normal handling: they carry live run
+ * and context state rather than transcript items.
+ */
+const OPEN_REPLAY_LIVE_UPDATES = new Set([
+  "session_info_update",
+  "usage_update",
+  "config_option_update",
+]);
 
 function toolMayWrite(kind: unknown): boolean {
   return typeof kind !== "string" || !READ_ONLY_TOOL_KINDS.has(kind);
@@ -466,6 +480,28 @@ function createState(
   if (staleSideSession) hiddenSessionIds.add(staleSideSession);
   const pendingSteerMessages = new Set<string>();
   const queuedBySession = loadQueued();
+  const sessionSnapshots = new Map<string, SessionSnapshot>();
+  /**
+   * Replays captured while `openSession` reloads a session whose view was
+   * restored from a snapshot: the restored items and the replayed history
+   * describe the same turns, so only the replay is kept once it lands.
+   */
+  const openReplayCaptures = new Map<string, TranscriptItem[]>();
+
+  /** Keeps the view being left so switching back can restore it at once. */
+  function saveLeavingSnapshot(targetId: string) {
+    const state = get();
+    const leaving = state.currentId;
+    if (!leaving || leaving === targetId) return;
+    saveSnapshot(sessionSnapshots, leaving, {
+      items: state.items,
+      status: state.status,
+      usage: state.usage,
+      notice: state.notice,
+      suggestion: state.suggestion,
+      permission: state.permission,
+    });
+  }
 
   function requestWorkspaceTrust(
     path: string,
@@ -1042,6 +1078,19 @@ function createState(
           ) {
             return;
           }
+          const openReplay = openReplayCaptures.get(notification.sessionId);
+          if (
+            openReplay &&
+            !OPEN_REPLAY_LIVE_UPDATES.has(notification.update.sessionUpdate)
+          ) {
+            openReplayCaptures.set(
+              notification.sessionId,
+              applyUpdate(openReplay, notification, {
+                forceNewUserMessage: false,
+              }),
+            );
+            return;
+          }
           const capture = replayCaptures.get(notification.sessionId);
           if (capture) {
             replayCaptures.set(
@@ -1200,7 +1249,31 @@ function createState(
             }
             return;
           }
-          if (notification.sessionId !== get().currentId) return;
+          if (notification.sessionId !== get().currentId) {
+            // A background turn keeps streaming into its snapshot, never into
+            // the open view.
+            const snapshot = takeSnapshot(
+              sessionSnapshots,
+              notification.sessionId,
+            );
+            const items = applyUpdate(snapshot?.items ?? [], notification, {
+              forceNewUserMessage:
+                notification.update.sessionUpdate === "user_message_chunk" &&
+                typeof notification.update.messageId === "string" &&
+                pendingSteerMessages.delete(notification.update.messageId),
+            });
+            if (snapshot && items === snapshot.items) return;
+            if (!snapshot && items.length === 0) return;
+            saveSnapshot(sessionSnapshots, notification.sessionId, {
+              items,
+              status: snapshot?.status ?? "ready",
+              usage: snapshot?.usage ?? null,
+              notice: snapshot?.notice ?? null,
+              suggestion: snapshot?.suggestion ?? null,
+              permission: snapshot?.permission ?? null,
+            });
+            return;
+          }
           if (
             notification.update.sessionUpdate === "tool_call" ||
             notification.update.sessionUpdate === "tool_call_update"
@@ -2598,6 +2671,9 @@ function createState(
       const inFlight = loadingSessions.get(id);
       if (inFlight) {
         if (get().currentId !== id) {
+          // Its own load is replaying right now, so the view stays empty and
+          // the replay the in-flight load already owns fills it.
+          saveLeavingSnapshot(id);
           set({
             currentId: id,
             items: [],
@@ -2627,20 +2703,29 @@ function createState(
         delete usageBySession[id];
         return { usageBySession };
       });
+      saveLeavingSnapshot(id);
+      const snapshot = takeSnapshot(sessionSnapshots, id);
       set({
         currentId: id,
-        items: [],
-        usage: null,
+        items: snapshot ? [...snapshot.items] : [],
+        usage: snapshot?.usage ?? null,
 
         contextReport: null,
         error: null,
-        notice: null,
-        suggestion: null,
+        notice: snapshot?.notice ?? null,
+        suggestion: snapshot?.suggestion ?? null,
         status: activeRunBySession.has(id) ? "streaming" : "ready",
       });
       syncQueued();
       syncPermissionState();
       markSessionAttentionRead(id);
+      // The reload replays the persisted transcript; keep it aside and swap it
+      // in once it is complete so the restored view is never duplicated.
+      let openCapture: TranscriptItem[] | null = null;
+      if (snapshot) {
+        openCapture = [];
+        openReplayCaptures.set(id, openCapture);
+      }
       try {
         const conn = await ensureConnection();
         const cwd = cwdForSession(id);
@@ -2649,6 +2734,12 @@ function createState(
           cwd,
           toAcpMcpServers(loadMcpServers()),
         );
+        if (openCapture) {
+          const capturedReplay = openReplayCaptures.get(id) ?? openCapture;
+          openReplayCaptures.delete(id);
+          openCapture = null;
+          if (get().currentId === id) set({ items: capturedReplay });
+        }
         set((state) => {
           const current = state.usageBySession[id];
           const reset = resetTurn(current);
@@ -2712,6 +2803,7 @@ function createState(
           set({ status: "error", error: errorMessage(error) });
         }
       } finally {
+        if (openCapture) openReplayCaptures.delete(id);
         const needsRefresh =
           resumedLoads.delete(id) && get().currentId === id;
         release();
