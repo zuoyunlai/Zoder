@@ -11,7 +11,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeMock,
 }));
 
-import { createAppStore } from "./store";
+import { createAppStore, type BackendStatus } from "./store";
 
 class ReconnectConnection implements AcpConnection {
   listCalls = 0;
@@ -71,9 +71,46 @@ function restartCalls(): unknown[][] {
   );
 }
 
+function invokedCommands(since: number): unknown[][] {
+  return invokeMock.mock.calls.slice(since);
+}
+
+function invokedCommandNames(since: number): string[] {
+  return invokedCommands(since).map(([command]) => String(command));
+}
+
+/**
+ * Commands that can (re)start a backend process: `restart_backend` dispatches
+ * by active kind, and the `backend_*` admin commands go through the switch
+ * path, which spawns the bundled sidecar when the target is bundled.
+ */
+function isBackendLifecycle(command: string): boolean {
+  return command === "restart_backend" || command.startsWith("backend_");
+}
+
+function backendLifecycleCommands(since: number): string[] {
+  return invokedCommandNames(since).filter(isBackendLifecycle);
+}
+
 function sessionIds(store: ReturnType<typeof createAppStore>): string[] {
   return store.getState().sessions.map((session) => session.sessionId);
 }
+
+/** Advances fake timers until `done()` holds, so a re-init that resolves
+ * through microtasks is observed without real time. */
+async function settleUntil(done: () => boolean): Promise<void> {
+  for (let pass = 0; pass < 50 && !done(); pass += 1) {
+    await vi.advanceTimersByTimeAsync(1);
+  }
+  expect(done()).toBe(true);
+}
+
+const OK_STATUS: BackendStatus = {
+  generation: 1,
+  activeId: "local",
+  kind: "stdio",
+  state: "ready",
+};
 
 const LOCAL_BOOT: Bootstrap = {
   acpUrl: "ws://127.0.0.1:1/acp",
@@ -83,6 +120,30 @@ const LOCAL_BOOT: Bootstrap = {
   backendKind: "stdio",
   generation: 1,
 };
+
+/**
+ * Boots an external stdio backend, kills its child and drains the reconnect
+ * budget, leaving the store in the FR-015 `error` state. Assumes fake timers.
+ */
+async function externalFailure() {
+  invokeMock.mockClear();
+  let calls = 0;
+  const first = new ReconnectConnection(["s1"]);
+  const store = createAppStore(
+    async () => {
+      calls += 1;
+      if (calls === 1) return first;
+      throw new Error("down");
+    },
+    async () => ({ ...LOCAL_BOOT }),
+  );
+  await store.getState().init();
+  expect(store.getState().status).toBe("ready");
+  first.drop();
+  await advanceReconnect();
+  expect(store.getState().status).toBe("error");
+  return store;
+}
 
 describe("backend-aware reconnect", () => {
   it("never restarts an external backend while reconnecting", async () => {
@@ -102,6 +163,7 @@ describe("backend-aware reconnect", () => {
 
       await store.getState().init();
       expect(store.getState().status).toBe("ready");
+      const afterInit = invokeMock.mock.calls.length;
 
       first.drop();
       await advanceReconnect();
@@ -111,6 +173,13 @@ describe("backend-aware reconnect", () => {
       expect(restartCalls()).toHaveLength(0);
       expect(store.getState().status).toBe("error");
       expect(store.getState().error).toBe("连接已断开，请重连");
+
+      // Whole-cycle audit: the failing cycle invokes nothing at all, so there
+      // is no second command that could start the bundled sidecar. `init`'s own
+      // calls are read-only (snapshot_warm, workspace_trust_status,
+      // read_workspace_file) and it issues no backend command either.
+      expect(invokedCommands(afterInit)).toEqual([]);
+      expect(backendLifecycleCommands(0)).toEqual([]);
     } finally {
       vi.useRealTimers();
     }
@@ -248,6 +317,179 @@ describe("backend-aware reconnect", () => {
       expect(store.getState().status).toBe("ready");
       expect(sessionIds(store)).toEqual(["s2"]);
       expect(second.listCalls).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries an external backend with exactly one restart command", async () => {
+    vi.useFakeTimers();
+    try {
+      const store = await externalFailure();
+
+      const beforeRetry = invokeMock.mock.calls.length;
+      await store.getState().retryBackend();
+
+      // FR-015: the user's retry redials the external upstream by kind and
+      // sends nothing else — no `backend_select`, no second restart.
+      expect(invokedCommands(beforeRetry)).toEqual([["restart_backend"]]);
+      // The action must not fake a recovery: the backend reports back through
+      // `backend_status`, so the banner stays until then.
+      expect(store.getState().status).toBe("error");
+      expect(store.getState().backendStatus).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("swallows a failed retry without touching the UI", async () => {
+    vi.useFakeTimers();
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const store = await externalFailure();
+      const statusBefore = store.getState().status;
+      const sessionsBefore = store.getState().sessions;
+
+      invokeMock.mockRejectedValueOnce(new Error("restart failed"));
+      const beforeRetry = invokeMock.mock.calls.length;
+      await expect(store.getState().retryBackend()).resolves.toBeUndefined();
+
+      expect(invokedCommands(beforeRetry)).toEqual([["restart_backend"]]);
+      expect(store.getState().status).toBe(statusBefore);
+      expect(store.getState().sessions).toBe(sessionsBefore);
+      // The failure is logged, not surfaced as a second error path.
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining("backend-retry"),
+      );
+    } finally {
+      errorSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("switches back to the bundled backend only through backend_select", async () => {
+    vi.useFakeTimers();
+    try {
+      const store = await externalFailure();
+
+      const beforeRestore = invokeMock.mock.calls.length;
+      await store.getState().restoreBundledBackend();
+
+      // FR-015: the explicit switch is one `backend_select` for the bundled
+      // profile; the store never restarts the sidecar behind the user's back.
+      expect(invokedCommands(beforeRestore)).toEqual([
+        ["backend_select", { id: "bundled" }],
+      ]);
+      // Rust owns the switch; the UI waits for `backend_status` to move on.
+      expect(store.getState().status).toBe("error");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("swallows a failed switch back to the bundled backend", async () => {
+    vi.useFakeTimers();
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const store = await externalFailure();
+      const statusBefore = store.getState().status;
+      const sessionsBefore = store.getState().sessions;
+
+      invokeMock.mockRejectedValueOnce(new Error("select failed"));
+      const beforeRestore = invokeMock.mock.calls.length;
+      await expect(
+        store.getState().restoreBundledBackend(),
+      ).resolves.toBeUndefined();
+
+      expect(invokedCommands(beforeRestore)).toEqual([
+        ["backend_select", { id: "bundled" }],
+      ]);
+      expect(store.getState().status).toBe(statusBefore);
+      expect(store.getState().sessions).toBe(sessionsBefore);
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining("backend-restore-bundled"),
+      );
+    } finally {
+      errorSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("resets the UI only when the retried external backend comes back ready", async () => {
+    vi.useFakeTimers();
+    try {
+      invokeMock.mockClear();
+      let dials = 0;
+      let upstreamDown = false;
+      const first = new ReconnectConnection(["s1"]);
+      const second = new ReconnectConnection(["s2"]);
+      const store = createAppStore(
+        async () => {
+          if (upstreamDown) throw new Error("down");
+          dials += 1;
+          return dials === 1 ? first : second;
+        },
+        async () => ({ ...LOCAL_BOOT }),
+      );
+
+      await store.getState().init();
+      // The first runtime key is latched without a reset (backendStatus.test.ts).
+      store.getState().applyBackendStatus(OK_STATUS);
+      store.setState({ currentId: "s1" });
+      const sessionsBefore = store.getState().sessions;
+      const afterInit = invokeMock.mock.calls.length;
+
+      upstreamDown = true;
+      first.drop();
+      // A crash reports the new runtime generation as errored; the generation
+      // change alone must not reset the UI (only a ready snapshot may).
+      store.getState().applyBackendStatus({
+        generation: 2,
+        activeId: "local",
+        kind: "stdio",
+        state: "error",
+        reason: "handshake failed",
+      });
+      await advanceReconnect();
+
+      // The error surfaces as banner + status, and nothing is reset: sessions,
+      // selection and the old connection object survive the failure.
+      expect(store.getState().status).toBe("error");
+      expect(store.getState().error).toBe("连接已断开，请重连");
+      expect(store.getState().backendStatus?.state).toBe("error");
+      expect(store.getState().backendStatus?.reason).toBe("handshake failed");
+      expect(store.getState().sessions).toBe(sessionsBefore);
+      expect(sessionIds(store)).toEqual(["s1"]);
+      expect(store.getState().currentId).toBe("s1");
+      expect(invokedCommands(afterInit)).toEqual([]);
+      expect(dials).toBe(1);
+
+      // The user retries, then the recovered upstream reports itself ready on a
+      // new generation.
+      upstreamDown = false;
+      const beforeRetry = invokeMock.mock.calls.length;
+      await store.getState().retryBackend();
+      store.getState().applyBackendStatus({ ...OK_STATUS, generation: 2 });
+      await settleUntil(() => store.getState().status === "ready");
+
+      // That ready snapshot is what resets the UI (FR-009): the old runtime's
+      // sessions and selection are dropped and re-read from the new one.
+      expect(store.getState().backendStatus?.generation).toBe(2);
+      expect(store.getState().sessions).not.toBe(sessionsBefore);
+      expect(sessionIds(store)).toEqual(["s2"]);
+      expect(store.getState().currentId).toBeNull();
+      expect(second.listCalls).toBe(1);
+      expect(dials).toBe(2);
+
+      // The whole retry + resync sequence issued one backend command — the
+      // user's retry — and nothing that could start the bundled sidecar.
+      expect(backendLifecycleCommands(beforeRetry)).toEqual(["restart_backend"]);
+      expect([...new Set(invokedCommandNames(beforeRetry))].sort()).toEqual([
+        "read_workspace_file",
+        "restart_backend",
+        "snapshot_warm",
+        "workspace_trust_status",
+      ]);
     } finally {
       vi.useRealTimers();
     }
