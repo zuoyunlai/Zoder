@@ -22,7 +22,10 @@ import { useAppStore } from "./state/store";
  *
  * A probe only ever refines an `unknown` row. Deterministic `on`/`off`
  * answers are never overridden, so a backend cannot widen its own gate by
- * claiming support for something the handshake already denied.
+ * claiming support for something the handshake already denied. Nothing here
+ * narrows a row either: `goose acp` without `--enable-scheduler` still reads
+ * `schedules` as `on`, so runtime degradation of such rows has to be recorded
+ * through `recordCapabilityProbe` from `safeRequest` (T015/T016).
  */
 
 export type CapabilityId =

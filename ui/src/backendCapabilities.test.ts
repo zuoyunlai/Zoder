@@ -22,6 +22,10 @@ const ALL_SESSION_CAPS: AgentCapabilities = {
 };
 const NO_SESSION_CAPS: AgentCapabilities = { sessionCapabilities: {} };
 const LIST_ONLY_CAPS: AgentCapabilities = { sessionCapabilities: { list: {} } };
+/** SDK: `null` and absence both mean "not advertised". */
+const NULL_SESSION_CAPS: AgentCapabilities = {
+  sessionCapabilities: { list: null, delete: null, fork: null },
+};
 
 const GOOSE_EXTENSIONS: CapabilityId[] = [
   "suggest",
@@ -105,6 +109,15 @@ describe("availability", () => {
     expect(availability("forkSession", GOOSE, LIST_ONLY_CAPS)).toBe("off");
   });
 
+  it("treats explicit null markers as unsupported", () => {
+    for (const id of STANDARD_ROWS) {
+      expect(availability(id, GOOSE, NULL_SESSION_CAPS)).toBe("off");
+      expect(availability(id, CLAUDE_CODE, NULL_SESSION_CAPS)).toBe("off");
+    }
+    // `{}` advertises support; `null` does not.
+    expect(availability("listSessions", GOOSE, ALL_SESSION_CAPS)).toBe("on");
+  });
+
   it("never derives modes or config options from initialize", () => {
     expect(availability("modes", GOOSE, ALL_SESSION_CAPS)).toBe("unknown");
     expect(availability("configOptions", GOOSE, ALL_SESSION_CAPS)).toBe(
@@ -112,6 +125,15 @@ describe("availability", () => {
     );
     expect(availability("modes", CLAUDE_CODE, null)).toBe("unknown");
     expect(availability("configOptions", null, null)).toBe("unknown");
+  });
+
+  it("stays pure after a probe records support", () => {
+    act(() => recordCapabilityProbe("modes", true));
+
+    expect(availability("modes", GOOSE, null)).toBe("unknown");
+    expect(availability("configOptions", GOOSE, ALL_SESSION_CAPS)).toBe(
+      "unknown",
+    );
   });
 
   it("gates the goose extension family on the agent name", () => {
