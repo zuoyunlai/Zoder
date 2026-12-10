@@ -2738,6 +2738,10 @@ function createState(
           const capturedReplay = openReplayCaptures.get(id) ?? openCapture;
           openReplayCaptures.delete(id);
           openCapture = null;
+          // Server-authoritative: the replay replaces the preview wholesale
+          // rather than being merged, because applyUpdate/appendText does not
+          // dedupe by messageId. Live chunks that arrive after the response are
+          // appended once to this already-reconciled view.
           if (get().currentId === id) set({ items: capturedReplay });
         }
         set((state) => {
