@@ -869,10 +869,174 @@ describe("BackendSettings", () => {
       expect(callsTo("backend_token_clear")).toHaveLength(1),
     );
     expect(argumentOf("backend_token_clear")).toEqual({ profileId: "remote" });
+    expect(callsTo("backend_token_set")).toHaveLength(0);
     const saved = argumentOf("backend_save").profile as BackendProfile;
     expect(
       saved.transport.kind === "webSocket" ? saved.transport.tokenRef : "x",
     ).toBeNull();
+  });
+
+  it("stores a token retyped after 删除 token instead of clearing it", async () => {
+    install({ profiles: [remoteProfile()], tokenPresent: true });
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑 Remote ACP" }),
+    );
+    expect(await screen.findByText("已保存 token")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "删除 token" }));
+    expect(screen.getByText("已标记删除 token")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("token"), {
+      target: { value: "tok-new" },
+    });
+    // A typed token supersedes the delete marker, so the status and the button
+    // agree with what the save will do.
+    expect(screen.queryByText("已标记删除 token")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "删除 token" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() =>
+      expect(callsTo("backend_token_set")).toHaveLength(1),
+    );
+    expect(argumentOf("backend_token_set")).toEqual({
+      profileId: "remote",
+      token: "tok-new",
+    });
+    expect(callsTo("backend_token_clear")).toHaveLength(0);
+    const saved = argumentOf("backend_save").profile as BackendProfile;
+    expect(
+      saved.transport.kind === "webSocket" ? saved.transport.tokenRef : null,
+    ).toBe("zoder.backend.remote.ws.token");
+  });
+
+  it("writes no token when the profile save is rejected", async () => {
+    install();
+    const fallback = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation((command: string, payload?: unknown) =>
+      command === "backend_save"
+        ? Promise.reject(new Error("disk full"))
+        : fallback(command, payload),
+    );
+    render(<BackendSettings />);
+    await waitFor(() => expect(callsTo("backend_list")).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
+    fireEvent.change(screen.getByLabelText("传输方式"), {
+      target: { value: "webSocket" },
+    });
+    fireEvent.change(screen.getByLabelText("后端名称"), {
+      target: { value: "Remote ACP" },
+    });
+    fireEvent.change(screen.getByLabelText("地址"), {
+      target: { value: "wss://agent.example.com/acp" },
+    });
+    fireEvent.change(screen.getByLabelText("token"), {
+      target: { value: "tok-123" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    expect(await screen.findByText("后端操作失败：disk full")).toBeInTheDocument();
+    expect(callsTo("backend_save")).toHaveLength(1);
+    // The profile never reached backends.json, so nothing may be in the vault.
+    expect(callsTo("backend_token_set")).toHaveLength(0);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("asks before an add overwrites an existing id and aborts on decline", async () => {
+    install({ profiles: [claudeProfile()] });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<BackendSettings />);
+    await waitFor(() => expect(callsTo("backend_list")).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
+    fireEvent.change(screen.getByLabelText("后端名称"), {
+      target: { value: "Claude Code" },
+    });
+    fireEvent.change(screen.getByLabelText("命令"), {
+      target: { value: "C:\\bin\\claude.exe" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    expect(confirm).toHaveBeenCalledWith(
+      "后端 id“claude-code”已存在，保存会覆盖该后端；确定继续吗？",
+    );
+    expect(callsTo("backend_save")).toHaveLength(0);
+    expect(callsTo("backend_test")).toHaveLength(0);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("saves the overwrite once the duplicate id is confirmed", async () => {
+    install({ profiles: [remoteProfile()] });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "新增后端" }),
+    );
+    fireEvent.change(screen.getByLabelText("传输方式"), {
+      target: { value: "webSocket" },
+    });
+    fireEvent.change(screen.getByLabelText("后端名称"), {
+      target: { value: "Remote" },
+    });
+    expect(screen.getByLabelText("后端 id")).toHaveValue("remote");
+    fireEvent.change(screen.getByLabelText("地址"), {
+      target: { value: "wss://other.example.com/acp" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    expect(confirm).toHaveBeenCalledWith(
+      "后端 id“remote”已存在，保存会覆盖该后端；确定继续吗？",
+    );
+    await waitFor(() => expect(callsTo("backend_save")).toHaveLength(1));
+    const saved = argumentOf("backend_save").profile as BackendProfile;
+    expect(saved.id).toBe("remote");
+    expect(saved.name).toBe("Remote");
+    expect(
+      saved.transport.kind === "webSocket" ? saved.transport.url : null,
+    ).toBe("wss://other.example.com/acp");
+  });
+
+  it("does not ask about a duplicate id when editing", async () => {
+    install({ profiles: [claudeProfile()] });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑 Claude Code" }),
+    );
+    fireEvent.change(screen.getByLabelText("后端名称"), {
+      target: { value: "Claude Code 2" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(callsTo("backend_save")).toHaveLength(1));
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("drops a stale test result after a save", async () => {
+    install({ profiles: [claudeProfile()] });
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "测试 Claude Code 的连接" }),
+    );
+    expect(await screen.findByText("连接正常")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑 Claude Code" }));
+    fireEvent.change(screen.getByLabelText("后端名称"), {
+      target: { value: "Claude Code 2" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(callsTo("backend_save")).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText("连接正常")).toBeNull());
+    expect(await screen.findByText("Claude Code 2")).toBeInTheDocument();
   });
 
   it("hints instead of probing an unconfirmed profile", async () => {
@@ -1049,5 +1213,28 @@ describe("BackendSettings", () => {
     render(<BackendSettings />);
 
     expect(await screen.findByText("后端操作失败：boom")).toBeInTheDocument();
+    cleanup();
+
+    install({ profiles: [claudeProfile()] });
+    const fallback = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation((command: string, payload?: unknown) =>
+      command === "backend_select"
+        ? Promise.reject(new Error("select boom"))
+        : fallback(command, payload),
+    );
+    const listsBefore = callsTo("backend_list").length;
+    invokeMock.mockClear();
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "启用 Claude Code" }),
+    );
+
+    expect(
+      await screen.findByText("后端操作失败：select boom"),
+    ).toBeInTheDocument();
+    // Nothing was re-read: the marker still sits where the list left it.
+    expect(listsBefore).toBe(1);
+    expect(callsTo("backend_list")).toHaveLength(1);
   });
 });

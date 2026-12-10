@@ -1696,6 +1696,8 @@ const EN: Record<string, string> = {
   "未保存 token": "No token saved",
   "已标记删除 token": "Token marked for deletion",
   "删除 token": "Delete token",
+  "后端 id“{id}”已存在，保存会覆盖该后端；确定继续吗？":
+    "A backend with id \"{id}\" already exists; saving overwrites it. Continue?",
 };
 
 export function hasEnglishTranslation(key: string): boolean {

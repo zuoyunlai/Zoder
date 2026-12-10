@@ -453,6 +453,11 @@ function BackendFormDialog({
     setEnvRows((rows) => rows.filter((row) => row.key !== key));
   }
 
+  // A non-empty token field always means "set": the delete marker only applies
+  // while the field is empty, so retyping a token after 删除 token cannot leave
+  // the profile pointing at a credential this same save clears.
+  const deletingToken = tokenCleared && token === "";
+
   function submit() {
     setLocalError(null);
     const trimmedName = name.trim();
@@ -477,7 +482,7 @@ function BackendFormDialog({
         .filter((row) => row.name.trim() !== "" && row.value !== "")
         .map((row) => ({ name: row.name.trim(), value: row.value })),
       token: token === "" ? null : token,
-      clearToken: tokenCleared,
+      clearToken: deletingToken,
     };
 
     let transport: BackendTransport;
@@ -495,7 +500,7 @@ function BackendFormDialog({
     } else {
       // A token reference is only a marker that the vault holds the value; the
       // Rust side refuses to dial without it, so it follows the stored token.
-      const usesToken = token !== "" || (tokenPresent && !tokenCleared);
+      const usesToken = token !== "" || (tokenPresent && !deletingToken);
       transport = {
         kind: "webSocket",
         url: url.trim(),
@@ -708,19 +713,25 @@ function BackendFormDialog({
                     type="password"
                     autoComplete="off"
                     value={token}
-                    onChange={(event) => setToken(event.target.value)}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setToken(next);
+                      // A typed token supersedes an earlier 删除 token: the save
+                      // then writes the new value instead of clearing the account.
+                      if (next !== "") setTokenCleared(false);
+                    }}
                     className="mt-1 w-full rounded-md border border-input bg-background p-2 font-mono text-xs"
                   />
                 </label>
                 <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
                   <span>
-                    {tokenCleared
+                    {deletingToken
                       ? t("已标记删除 token")
                       : tokenPresent
                         ? t("已保存 token")
                         : t("未保存 token")}
                   </span>
-                  {tokenPresent && !tokenCleared ? (
+                  {tokenPresent && !deletingToken ? (
                     <button
                       type="button"
                       onClick={() => setTokenCleared(true)}
@@ -837,6 +848,18 @@ export function BackendSettings(): ReactElement {
   const activeId = list?.activeId ?? BUNDLED_BACKEND_ID;
   const profiles = list?.profiles ?? [];
 
+  /** A result belongs to the target it was probed against; a save or a delete
+   *  makes it stale, and a stale 连接正常 is exactly what a transport change
+   *  must not keep showing. */
+  function forgetTest(id: string) {
+    setTests((current) => {
+      if (!(id in current)) return current;
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  }
+
   /** FR-009: switching while a reply streams needs an explicit confirmation. */
   function confirmStreamingSwitch(): boolean {
     if (status !== "streaming") return true;
@@ -868,11 +891,7 @@ export function BackendSettings(): ReactElement {
     setError(null);
     try {
       await deleteBackend(profile.id);
-      setTests((current) => {
-        const next = { ...current };
-        delete next[profile.id];
-        return next;
-      });
+      forgetTest(profile.id);
       refresh();
     } catch (deleteError) {
       logError("backend-delete", deleteError);
@@ -946,6 +965,19 @@ export function BackendSettings(): ReactElement {
     setFormError(null);
     setFormProblems([]);
     try {
+      // On add a repeated id silently replaces the stored profile; name the id
+      // and let the user call it off. An edit keeps its own id, so it never asks.
+      if (
+        !form?.editing &&
+        profiles.some((profile) => profile.id === draft.profile.id) &&
+        !window.confirm(
+          t("后端 id“{id}”已存在，保存会覆盖该后端；确定继续吗？", {
+            id: draft.profile.id,
+          }),
+        )
+      ) {
+        return;
+      }
       if (draft.profile.transport.kind === "stdio") {
         // Ruling 3: always the static check (`trustedHash: null`), never a live
         // probe, so saving cannot spawn a command the user has not confirmed.
@@ -957,18 +989,25 @@ export function BackendSettings(): ReactElement {
           setFormProblems(check.problems);
           return;
         }
-        if ((form?.editing?.trustedHash ?? null) !== check.hash) {
+        if (draft.profile.trustedHash !== check.hash) {
           setTrust({ profile: draft.profile, credentials: draft.credentials });
           return;
         }
       }
-      // Credentials first: saving an active profile bumps the runtime
-      // generation, and the start that follows must already see the new value
-      // (an empty vault entry makes a token-bearing profile refuse to start).
-      await applyCredentials(draft.profile.id, draft.credentials);
+      // Profile first, then credentials — the same order the trust path follows.
+      // A rejected save then leaves nothing in the vault under an id that never
+      // reached backends.json; a credential failure afterwards is reported
+      // without rolling the saved profile back.
       await saveBackend(draft.profile);
       setForm(null);
+      forgetTest(draft.profile.id);
       refresh();
+      try {
+        await applyCredentials(draft.profile.id, draft.credentials);
+      } catch (credentialError) {
+        logError("backend-credentials", credentialError);
+        setError(errorMessage(credentialError));
+      }
     } catch (saveError) {
       logError("backend-save", saveError);
       setFormError(errorMessage(saveError));
@@ -989,11 +1028,13 @@ export function BackendSettings(): ReactElement {
     try {
       await applyCredentials(pending.profile.id, pending.credentials);
       setForm(null);
+      forgetTest(pending.profile.id);
       refresh();
     } catch (credentialError) {
       logError("backend-credentials", credentialError);
       setError(errorMessage(credentialError));
       setForm(null);
+      forgetTest(pending.profile.id);
       refresh();
     }
   }

@@ -332,7 +332,7 @@ export function SettingsDialog({
                 onClick={() => chooseSection(id)}
                 aria-current={activeSection === id ? "page" : undefined}
                 className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors ${
-                  section === id
+                  activeSection === id
                     ? "bg-card text-foreground shadow-sm ring-1 ring-border/60"
                     : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground"
                 }`}
