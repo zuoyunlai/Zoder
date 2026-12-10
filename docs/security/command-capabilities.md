@@ -67,9 +67,9 @@
 
 真正的“少授权”要改界面流程：高风险命令背后的功能得先有替代实现（例如终端会话改由后端服务承载），才能把对应 `allow-*` 从 capability 里去掉；只删授权会直接打断对应界面。基线授权清单与 `GATED_COMMANDS` 的漂移由 Task 6 的 `scripts/check-capabilities.mjs` 守住。
 
-## 人工负向验证（未执行）
+## 人工负向验证
 
-本节是操作清单，**至今尚未执行**；执行后按第 6 步在本节末尾补记录。
+本节是每个 release candidate 跑一次的操作清单；2026-12-10 已首次执行，记录见文末。
 
 - 为什么只能人工：仓库里没有可自动化的 Tauri IPC 测试台。`npm --prefix ui run test:e2e`（Playwright）跑在普通浏览器里，`isTauri()` 为 false（`ui/src/bootstrap.ts:79`），走的是配对 / 浏览器后备路径，从不经过真实 IPC，因此观察不到 ACL 判定。
 - 能自动化的那部分已在门禁里：`scripts/check-capabilities.mjs` 比较 `main.rs` 注册表、`build.rs` 的 `GATED_COMMANDS`、capability 的 `allow-*` 与生成的 TOML 四方一致。它证明“清单一致”，不证明“运行期真的拒绝”；后者只能靠本节。
@@ -103,4 +103,6 @@
 
 | 日期 | 构建版本 | 执行人 | 结果 | 备注 |
 | --- | --- | --- | --- | --- |
-| （未执行） | — | — | — | 本清单尚未运行过 |
+| 2026-12-10 | `7216b08`（工作区 dirty：按第 1 步临时移除 `allow-open-path`） | Qoder（WebView2 远程调试端口直调 IPC，未经界面点击） | 通过 | 拒绝阶段：`open_path` 返回 `open_path not allowed. Permissions associated with this command: allow-open-path`，资源管理器未启动；正对照 `terminal_list` 正常返回。恢复授权并重建后，同一调用返回「路径不存在」——已过 ACL、进入参数校验。实际拒绝文案与本节预期措辞（`not allowed by ACL`）略有差异，以本记录为准。 |
+
+> 免点击执行方式（本次所用）：启动应用时设 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`，用 CDP 对 `http://127.0.0.1:9222/json/list` 中的页面执行 `Runtime.evaluate` 调用 `window.__TAURI_INTERNALS__.invoke(...)`；判定标准与第 4 步相同。capability 改动仍需重新 `cargo build`，`check-capabilities.mjs` 在临时删除期间报红属预期。
