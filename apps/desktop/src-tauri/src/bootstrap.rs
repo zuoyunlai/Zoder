@@ -76,6 +76,10 @@ pub(crate) fn run_restart(host: &mut impl RestartHost) -> Result<(), String> {
             last_error = format!("无法记录 Zoder 后端进程：{error}");
             continue;
         }
+        if host.exiting() {
+            host.cleanup_child();
+            return Err("应用正在退出".to_string());
+        }
         let Some(port) = host.wait_ready() else {
             host.cleanup_child();
             last_error = "Zoder 后端未在启动超时内就绪".to_string();
@@ -262,9 +266,11 @@ mod tests {
         spawn_results: Vec<Result<(), String>>,
         ready_results: Vec<Option<u16>>,
         exiting: bool,
+        exit_after_record: bool,
         commits: Vec<u16>,
         sleeps: Vec<Duration>,
         cleaned: usize,
+        ready_calls: usize,
     }
 
     impl RestartHost for FakeHost {
@@ -279,9 +285,13 @@ mod tests {
             self.spawn_results.remove(0)
         }
         fn record_pid(&mut self) -> Result<(), String> {
+            if self.exit_after_record {
+                self.exiting = true;
+            }
             Ok(())
         }
         fn wait_ready(&mut self) -> Option<u16> {
+            self.ready_calls += 1;
             self.ready_results.remove(0)
         }
         fn commit(&mut self, port: u16) -> Result<(), String> {
@@ -344,5 +354,19 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(run_restart(&mut host).unwrap_err(), "应用正在退出");
+    }
+
+    #[test]
+    fn restart_aborts_after_record_pid_when_exiting() {
+        let mut host = FakeHost {
+            spawn_results: vec![Ok(())],
+            ready_results: vec![Some(5199)],
+            exit_after_record: true,
+            ..Default::default()
+        };
+        assert_eq!(run_restart(&mut host).unwrap_err(), "应用正在退出");
+        assert_eq!(host.ready_calls, 0);
+        assert_eq!(host.cleaned, 1);
+        assert!(host.commits.is_empty());
     }
 }
