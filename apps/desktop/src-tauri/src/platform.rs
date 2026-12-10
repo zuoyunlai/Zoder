@@ -89,6 +89,8 @@ mod windows {
 
     pub fn find_listening_ports(pid: u32) -> Vec<u16> {
         let mut size = 0u32;
+        // SAFETY: a null table with a valid size out-param is the documented
+        // size-query form; the call only writes `size`.
         unsafe {
             GetExtendedTcpTable(
                 std::ptr::null_mut(),
@@ -103,6 +105,8 @@ mod windows {
             return Vec::new();
         }
         let mut buffer: Vec<u32> = vec![0; (size as usize).div_ceil(4)];
+        // SAFETY: the buffer is sized from the queried byte count, so the API
+        // writes at most `size` bytes and then reports the used length.
         let status = unsafe {
             GetExtendedTcpTable(
                 buffer.as_mut_ptr().cast(),
@@ -117,6 +121,8 @@ mod windows {
             return Vec::new();
         }
         let used = (size as usize).min(buffer.len() * 4);
+        // SAFETY: `used` is clamped to the live allocation, and the slice does
+        // not outlive `buffer`.
         let bytes = unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast(), used) };
         listening_ports_from_table(bytes, pid)
     }
@@ -137,12 +143,15 @@ mod windows {
 
     impl Drop for DirGuard {
         fn drop(&mut self) {
+            // SAFETY: DirGuard exclusively owns the handle and is dropped once.
             unsafe { CloseHandle(self.0) };
         }
     }
 
     pub fn open_dir_guard(path: &Path, root: &Path) -> io::Result<DirGuard> {
         let path = wide(path.to_string_lossy().as_ref());
+        // SAFETY: `path` is NUL-terminated and outlives the call; the remaining
+        // arguments follow the CreateFileW contract for opening a directory.
         let handle = unsafe {
             CreateFileW(
                 path.as_ptr(),
@@ -159,7 +168,11 @@ mod windows {
         }
         let guard = DirGuard(handle);
 
+        // SAFETY: FILE_ATTRIBUTE_TAG_INFO is plain-old-data; zeroing is a valid
+        // initial value for the out-param.
         let mut info: FILE_ATTRIBUTE_TAG_INFO = unsafe { zeroed() };
+        // SAFETY: `handle` is open and `info` matches the requested info class
+        // and exact size.
         let ok = unsafe {
             GetFileInformationByHandleEx(
                 handle,
@@ -179,6 +192,8 @@ mod windows {
         }
 
         let mut buffer = [0u16; 32768];
+        // SAFETY: the buffer is a live writable array and its capacity is passed
+        // as the length; the returned length is checked before slicing.
         let length = unsafe {
             GetFinalPathNameByHandleW(handle, buffer.as_mut_ptr(), buffer.len() as u32, 0)
         };
@@ -231,6 +246,8 @@ mod windows {
         }
 
         let source = wide(source.to_string_lossy().as_ref());
+        // SAFETY: `source` is NUL-terminated and outlives the call; the handle
+        // is opened with delete access for the rename below.
         let handle = unsafe {
             CreateFileW(
                 source.as_ptr(),
@@ -250,6 +267,8 @@ mod windows {
             .parent()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "路径为空"))?;
         let parent_path = wide(parent_path.to_string_lossy().as_ref());
+        // SAFETY: `parent_path` is NUL-terminated and outlives the call; the
+        // directory is opened with the access rights needed for the rename.
         let target_root = unsafe {
             CreateFileW(
                 parent_path.as_ptr(),
@@ -263,6 +282,8 @@ mod windows {
         };
         if target_root == INVALID_HANDLE_VALUE {
             let error = io::Error::last_os_error();
+            // SAFETY: `handle` was opened above and is closed exactly once on
+            // this error path.
             unsafe { CloseHandle(handle) };
             return Err(error);
         }
@@ -271,6 +292,9 @@ mod windows {
         let size = std::mem::offset_of!(RenameInfo, name) + name_bytes;
         let mut buffer = vec![0u64; size.div_ceil(std::mem::size_of::<u64>())];
         let base = buffer.as_mut_ptr().cast::<u8>();
+        // SAFETY: `buffer` is a u64-aligned allocation of `size` bytes; every
+        // unaligned write lands inside the RenameInfo layout, and the copied
+        // name fits before the end because `size` includes it.
         unsafe {
             (base.add(std::mem::offset_of!(RenameInfo, replace)) as *mut u32).write_unaligned(0);
             (base.add(std::mem::offset_of!(RenameInfo, root)) as *mut HANDLE)
@@ -283,6 +307,8 @@ mod windows {
                 name_bytes,
             );
         }
+        // SAFETY: `status_block` is writable, `base` points to `size`
+        // initialized bytes in a live buffer, and `handle` is open.
         let result = unsafe {
             let mut status_block: IO_STATUS_BLOCK = zeroed();
             NtSetInformationFile(
@@ -297,9 +323,12 @@ mod windows {
             None
         } else {
             Some(io::Error::from_raw_os_error(
+                // SAFETY: pure NTSTATUS-to-Win32 conversion with no pointers.
                 unsafe { RtlNtStatusToDosErrorNoTeb(result) } as i32,
             ))
         };
+        // SAFETY: both handles were opened in this function and are not used
+        // afterwards.
         unsafe {
             CloseHandle(target_root);
             CloseHandle(handle);
@@ -314,6 +343,8 @@ mod windows {
     /// its path, closing the final-component swap window.
     pub fn delete_object(path: &Path) -> io::Result<()> {
         let path = wide(path.to_string_lossy().as_ref());
+        // SAFETY: `path` is NUL-terminated and outlives the call; the handle is
+        // opened with delete access for the disposition request below.
         let handle = unsafe {
             CreateFileW(
                 path.as_ptr(),
@@ -329,6 +360,8 @@ mod windows {
             return Err(io::Error::last_os_error());
         }
         let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // SAFETY: `info` matches FileDispositionInfo, the pointer/size pair is
+        // valid, and `handle` is open.
         let result = unsafe {
             SetFileInformationByHandle(
                 handle,
@@ -338,6 +371,7 @@ mod windows {
             )
         };
         let error = io::Error::last_os_error();
+        // SAFETY: `handle` was opened above and is closed exactly once.
         unsafe { CloseHandle(handle) };
         if result == 0 {
             Err(error)
@@ -348,6 +382,8 @@ mod windows {
 
     pub fn ensure_single_instance() -> bool {
         let name = wide("Local\\Zoder.SingleInstance");
+        // SAFETY: `name` is NUL-terminated and outlives the call; null security
+        // attributes means the default DACL.
         let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
         if handle.is_null() {
             show_error_dialog(
@@ -356,7 +392,10 @@ mod windows {
             );
             return false;
         }
+        // SAFETY: GetLastError has no preconditions; it is read immediately
+        // after CreateMutexW so it reflects that call.
         if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            // SAFETY: `handle` is non-null and is closed once on this path.
             unsafe { CloseHandle(handle) };
             focus_existing_window();
             return false;
@@ -366,8 +405,11 @@ mod windows {
 
     fn focus_existing_window() {
         let title = wide("Zoder");
+        // SAFETY: `title` is NUL-terminated and only read by the call.
         let window = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
         if !window.is_null() {
+            // SAFETY: `window` came from FindWindowW and is non-null; both calls
+            // accept an arbitrary HWND.
             unsafe {
                 ShowWindow(window, SW_RESTORE);
                 SetForegroundWindow(window);
@@ -378,6 +420,7 @@ mod windows {
     pub fn show_error_dialog(title: &str, message: &str) {
         let title = wide(title);
         let message = wide(message);
+        // SAFETY: both strings are NUL-terminated and outlive the call.
         unsafe {
             MessageBoxW(
                 std::ptr::null_mut(),
@@ -391,6 +434,8 @@ mod windows {
     fn process_image_path(handle: HANDLE) -> Option<String> {
         let mut buffer = [0u16; 32768];
         let mut length = buffer.len() as u32;
+        // SAFETY: `handle` is a live process handle and `buffer`/`length`
+        // describe a valid writable region.
         let ok = unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut length) };
         if ok == 0 {
             return None;
@@ -415,6 +460,8 @@ mod windows {
             return;
         }
         let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE;
+        // SAFETY: OpenProcess takes plain values and returns null on failure,
+        // which is checked next.
         let handle = unsafe { OpenProcess(access, 0, pid) };
         if handle.is_null() {
             return;
@@ -424,11 +471,14 @@ mod windows {
             process_image_path(handle).is_some_and(|image| image_matches(&image, expected));
 
         if matches {
+            // SAFETY: `handle` was opened with PROCESS_TERMINATE|SYNCHRONIZE and
+            // is non-null.
             unsafe {
                 TerminateProcess(handle, 1);
                 WaitForSingleObject(handle, 2000);
             }
         }
+        // SAFETY: `handle` was opened above and is closed exactly once.
         unsafe { CloseHandle(handle) };
     }
 
@@ -470,13 +520,19 @@ mod windows {
     }
 
     pub fn keep_sidecar_alive_with_app(child: &Child) -> Option<usize> {
+        // SAFETY: null name and security attributes select an anonymous job;
+        // the returned handle is null-checked below.
         let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if job.is_null() {
             return None;
         }
 
+        // SAFETY: the limits struct is plain-old-data, so zeroing produces a
+        // valid value before the flags are set.
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { zeroed() };
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: `limits` matches JobObjectExtendedLimitInformation with its
+        // exact size, and `job` is a live handle.
         let configured = unsafe {
             SetInformationJobObject(
                 job,
@@ -486,12 +542,16 @@ mod windows {
             )
         };
         if configured == 0 {
+            // SAFETY: `job` is non-null and is closed once on this error path.
             unsafe { CloseHandle(job) };
             return None;
         }
 
+        // SAFETY: `job` is live and the std Child handle is valid for the
+        // duration of the call.
         let assigned = unsafe { AssignProcessToJobObject(job, child.as_raw_handle() as HANDLE) };
         if assigned == 0 {
+            // SAFETY: `job` is non-null and is closed once on this error path.
             unsafe { CloseHandle(job) };
             return None;
         }
@@ -501,6 +561,7 @@ mod windows {
 
     pub fn close_sidecar_job(job: Option<usize>) {
         if let Some(job) = job {
+            // SAFETY: closing the single stored job handle; callers pass it once.
             unsafe { CloseHandle(job as HANDLE) };
         }
     }

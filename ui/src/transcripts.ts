@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { TranscriptItem } from "./acp/transcript";
 import { logWarn } from "./log";
+import { redactText } from "./redaction";
 
 const MAX_STRING_CHARS = 16_000;
 const MAX_ITEMS = 2_000;
@@ -21,9 +22,9 @@ function cleanValue(
   if (typeof value === "string") {
     if (value.length > MAX_STRING_CHARS) {
       markTruncated();
-      return `${value.slice(0, MAX_STRING_CHARS)}…`;
+      return redactText(`${value.slice(0, MAX_STRING_CHARS)}…`);
     }
-    return value;
+    return redactText(value);
   }
   if (Array.isArray(value)) {
     if (depth >= MAX_DEPTH) {

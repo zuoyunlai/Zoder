@@ -360,12 +360,20 @@ fn sort_symbols(symbols: &mut Vec<Symbol>) {
     });
 }
 
+#[cfg(test)]
 pub fn build_index(root: &Path) -> io::Result<Vec<Symbol>> {
+    Ok(build_index_until(root, || false)?.unwrap_or_default())
+}
+
+fn build_index_until(root: &Path, cancelled: impl Fn() -> bool) -> io::Result<Option<Vec<Symbol>>> {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut symbols = Vec::new();
     let mut files = 0usize;
     let builder = crate::workspace::workspace_walker(&root);
     for result in builder.build() {
+        if cancelled() {
+            return Ok(None);
+        }
         let entry = match result {
             Ok(entry) => entry,
             Err(_) => continue,
@@ -400,8 +408,11 @@ pub fn build_index(root: &Path) -> io::Result<Vec<Symbol>> {
             break;
         }
     }
+    if cancelled() {
+        return Ok(None);
+    }
     sort_symbols(&mut symbols);
-    Ok(symbols)
+    Ok(Some(symbols))
 }
 
 pub fn update_file_symbols(
@@ -450,7 +461,7 @@ fn save_cached(root: &Path, symbols: &[Symbol]) -> io::Result<()> {
         fs::create_dir_all(parent)?;
     }
     let data = serde_json::to_vec(symbols).map_err(io::Error::other)?;
-    fs::write(path, data)
+    crate::fsutil::atomic_write(&path, &data)
 }
 
 fn cached_symbols(
@@ -476,8 +487,14 @@ fn cached_symbols(
     Ok(Vec::new())
 }
 
-#[tauri::command]
-pub fn index_workspace(
+static INDEX_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn epoch_is_current(epoch: u64) -> bool {
+    INDEX_EPOCH.load(std::sync::atomic::Ordering::SeqCst) == epoch
+}
+
+#[tauri::command(async)]
+pub async fn index_workspace(
     workspace: String,
     state: tauri::State<'_, SymbolIndexState>,
 ) -> Result<Vec<Symbol>, String> {
@@ -485,7 +502,20 @@ pub fn index_workspace(
     if !root.is_dir() {
         return Err("工作区不是目录".to_string());
     }
-    let symbols = build_index(&root).map_err(|error| error.to_string())?;
+    let epoch = INDEX_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let build_root = root.clone();
+    let built = tauri::async_runtime::spawn_blocking(move || {
+        build_index_until(&build_root, || !epoch_is_current(epoch))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())?;
+    let Some(symbols) = built else {
+        return Ok(Vec::new());
+    };
+    if !epoch_is_current(epoch) {
+        return Ok(Vec::new());
+    }
     if let Ok(mut guard) = state.indexes.lock() {
         guard.insert(workspace, symbols.clone());
     }
@@ -799,6 +829,22 @@ const Limit = 3
             .iter()
             .any(|symbol| symbol.name == "hello" && symbol.file == "src/lib.rs"));
         assert!(!symbols.iter().any(|symbol| symbol.name == "nope"));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn stops_indexing_when_the_epoch_is_superseded() {
+        let root = unique_temp_root();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/lib.rs"), "pub fn hello() {}\n").unwrap();
+
+        let stopped = build_index_until(&root, || true).unwrap();
+
+        assert!(stopped.is_none());
+        assert!(build_index(&root)
+            .unwrap()
+            .iter()
+            .any(|symbol| symbol.name == "hello"));
         std::fs::remove_dir_all(root).ok();
     }
 

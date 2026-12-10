@@ -162,22 +162,24 @@ fn backup_corrupt(path: &Path) {
     crate::log_warn!("drafts", "corrupt drafts file backed up to {:?}", backup);
 }
 
-fn load_file(path: &Path) -> DraftFile {
+fn load_file(path: &Path) -> Result<DraftFile, String> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return DraftFile::default(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(DraftFile::default())
+        }
         Err(error) => {
             crate::log_warn!("drafts", "read {:?}: {}", path, error);
-            return DraftFile::default();
+            return Err(error.to_string());
         }
     };
-    match serde_json::from_slice::<DraftFile>(&bytes) {
+    Ok(match serde_json::from_slice::<DraftFile>(&bytes) {
         Ok(file) if file.version == 1 => file,
         _ => {
             backup_corrupt(path);
             DraftFile::default()
         }
-    }
+    })
 }
 
 fn write_file(path: &Path, file: &DraftFile) -> Result<(), String> {
@@ -194,7 +196,7 @@ pub(crate) fn get(
     session_id: &str,
 ) -> Result<Option<DraftEntry>, String> {
     let _guard = state.lock.lock().map_err(|error| error.to_string())?;
-    let file = load_file(&drafts_path(root));
+    let file = load_file(&drafts_path(root))?;
     Ok(file
         .drafts
         .get(session_id)
@@ -203,7 +205,7 @@ pub(crate) fn get(
 
 pub(crate) fn list(state: &DraftsState, root: &Path) -> Result<Vec<DraftEntry>, String> {
     let _guard = state.lock.lock().map_err(|error| error.to_string())?;
-    let file = load_file(&drafts_path(root));
+    let file = load_file(&drafts_path(root))?;
     Ok(file
         .drafts
         .iter()
@@ -223,7 +225,7 @@ pub(crate) fn set(
     valid_session_id(session_id)?;
     validate_attachments(&attachments)?;
     let path = drafts_path(root);
-    let mut file = load_file(&path);
+    let mut file = load_file(&path)?;
     if let Some(existing) = file.drafts.get(session_id) {
         if existing.seq >= seq {
             return Ok(DraftSaveResult {
@@ -277,7 +279,7 @@ pub(crate) fn delete(state: &DraftsState, root: &Path, session_id: &str) -> Resu
     let _guard = state.lock.lock().map_err(|error| error.to_string())?;
     valid_session_id(session_id)?;
     let path = drafts_path(root);
-    let mut file = load_file(&path);
+    let mut file = load_file(&path)?;
     if file.drafts.remove(session_id).is_some() {
         write_file(&path, &file)?;
     }
@@ -352,6 +354,18 @@ mod tests {
         let all = list(&state, &root).unwrap();
         assert_eq!(all.len(), 1);
         assert!(drafts_path(&root).exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn read_errors_are_not_treated_as_an_empty_file() {
+        let root = temp_root();
+        let path = drafts_path(&root);
+        fs::create_dir(&path).unwrap();
+
+        assert!(load_file(&path).is_err());
+        assert!(path.is_dir());
 
         let _ = fs::remove_dir_all(&root);
     }

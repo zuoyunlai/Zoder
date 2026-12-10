@@ -367,6 +367,7 @@ function BrowserPanel({
         key={reloadKey}
         title={t("预览")}
         src={previewUrl}
+        sandbox="allow-scripts allow-forms allow-modals"
         referrerPolicy="no-referrer"
         className="h-full min-h-0 w-full flex-1 rounded border border-border bg-white"
       />

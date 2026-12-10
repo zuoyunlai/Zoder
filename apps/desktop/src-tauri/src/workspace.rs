@@ -1009,6 +1009,19 @@ mod tests {
     }
 
     #[test]
+    fn shell_targets_must_be_local_absolute_paths() {
+        assert!(shell_target(r"\\server\share\evil.lnk").is_err());
+        assert!(shell_target(r"\\.\pipe\zoder").is_err());
+        assert!(shell_target(r"relative\file.txt").is_err());
+
+        let root = temp_workspace();
+        let target = shell_target(root.join("README.md").to_str().unwrap()).unwrap();
+        assert!(target.is_absolute());
+        assert!(target.ends_with("README.md"));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn lists_directories_before_files() {
         let root = temp_workspace();
         let entries = list_dir(&root, "").unwrap();
@@ -2045,16 +2058,35 @@ pub fn search_workspace_contents(
     .map_err(|error| error.to_string())
 }
 
+fn shell_target(path: &str) -> Result<PathBuf, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
+        return Err("仅支持本地路径".into());
+    }
+    let target = PathBuf::from(trimmed);
+    if !target.is_absolute() {
+        return Err("仅支持绝对路径".into());
+    }
+    let canonical = target
+        .canonicalize()
+        .map_err(|_| "路径不存在".to_string())?;
+    if canonical
+        .to_string_lossy()
+        .to_uppercase()
+        .starts_with(r"\\?\UNC\")
+    {
+        return Err("仅支持本地路径".into());
+    }
+    Ok(canonical)
+}
+
 #[tauri::command]
 pub fn open_path(path: String) -> Result<(), String> {
-    let target = PathBuf::from(&path);
-    if !target.exists() {
-        return Err("路径不存在".into());
-    }
+    let target = shell_target(&path)?;
     #[cfg(windows)]
     {
         std::process::Command::new("explorer")
-            .arg(&path)
+            .arg(&target)
             .spawn()
             .map_err(|error| error.to_string())?;
         Ok(())
@@ -2067,14 +2099,11 @@ pub fn open_path(path: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn reveal_path(path: String) -> Result<(), String> {
-    let target = PathBuf::from(&path);
-    if !target.exists() {
-        return Err("路径不存在".into());
-    }
+    let target = shell_target(&path)?;
     #[cfg(windows)]
     {
         std::process::Command::new("explorer")
-            .arg(&path)
+            .arg(format!("/select,{}", target.display()))
             .spawn()
             .map_err(|error| error.to_string())?;
         Ok(())

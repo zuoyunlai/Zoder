@@ -57,19 +57,44 @@ export function evaluate(paths) {
   };
 }
 
-export function changedPaths(root = process.cwd()) {
-  const output = execFileSync("git", ["status", "--porcelain"], {
-    cwd: root,
-    encoding: "utf8",
-  });
-  return output
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((line) => {
-      const raw = line.slice(3).trim();
-      const arrow = raw.indexOf(" -> ");
-      return normalize(arrow >= 0 ? raw.slice(arrow + 4) : raw);
-    });
+function git(root, args) {
+  return execFileSync("git", args, { cwd: root, encoding: "utf8" });
+}
+
+function baseCandidates(root) {
+  const candidates = [];
+  if (process.env.MODEL_SURFACE_BASE) {
+    candidates.push(process.env.MODEL_SURFACE_BASE);
+  }
+  if (process.env.GITHUB_BASE_REF) {
+    candidates.push(`origin/${process.env.GITHUB_BASE_REF}`);
+  }
+  candidates.push("origin/main", "main");
+  return candidates;
+}
+
+export function changedPaths(root = process.cwd(), base) {
+  const paths = new Set();
+  const status = git(root, ["status", "--porcelain"]);
+  for (const line of status.split(/\r?\n/).filter(Boolean)) {
+    const raw = line.slice(3).trim();
+    const arrow = raw.indexOf(" -> ");
+    paths.add(normalize(arrow >= 0 ? raw.slice(arrow + 4) : raw));
+  }
+
+  // Working-tree status alone misses committed changes that are not pushed yet.
+  for (const ref of base ? [base] : baseCandidates(root)) {
+    try {
+      const diff = git(root, ["diff", "--name-only", `${ref}...HEAD`]);
+      for (const path of diff.split(/\r?\n/).filter(Boolean)) {
+        paths.add(normalize(path));
+      }
+      break;
+    } catch {
+      // Missing base (shallow clone, no remote) falls back to the working tree.
+    }
+  }
+  return [...paths];
 }
 
 const invokedDirectly =

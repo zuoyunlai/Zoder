@@ -36,6 +36,26 @@ afterEach(() => {
   setFeatureEnabled("Terminal", false);
 });
 
+describe("RightDock browser mode", () => {
+  it("sandboxes the preview frame", () => {
+    render(
+      <RightDock
+        {...props}
+        previewUrl="http://127.0.0.1:9999/t/"
+        mode="browser"
+        onModeChange={() => {}}
+      />,
+    );
+
+    const frame = screen.getByTitle("预览");
+    expect(frame).toHaveAttribute("src", "http://127.0.0.1:9999/t/");
+    expect(frame).toHaveAttribute(
+      "sandbox",
+      "allow-scripts allow-forms allow-modals",
+    );
+  });
+});
+
 describe("RightDock side chat mode", () => {
   afterEach(() => {
     useAppStore.setState({ currentId: null, sideChat: null });

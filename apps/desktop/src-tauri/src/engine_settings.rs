@@ -144,6 +144,9 @@ fn validate_setting_value(key: &str, value: &str) -> Result<(), String> {
         return Ok(());
     }
     let invalid = || format!("设置值无效：{key}={trimmed}");
+    if trimmed.chars().any(char::is_control) {
+        return Err(invalid());
+    }
     match def.kind.as_str() {
         "bool" => {
             if !matches!(trimmed, "true" | "false" | "1" | "0") {
@@ -247,7 +250,7 @@ pub fn save_prompt(
     }
     let dir = config_dir(&state).join("prompts");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join(name), content).map_err(|e| e.to_string())
+    crate::fsutil::atomic_write(&dir.join(name), content.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -312,6 +315,9 @@ mod tests {
             ("GOOSE_TOOL_CALL_CUTOFF", "1.5"),
             ("TYPESAFE_BASE_URL", "maas-api.antdigital.com"),
             ("TYPESAFE_API_STYLE", "other"),
+            ("TYPESAFE_MODEL", "qwen\nGOOSE_MODE: auto"),
+            ("TYPESAFE_MODEL", "qwen\r\nGOOSE_MODE: auto"),
+            ("TYPESAFE_BASE_URL", "https://example.com\nGOOSE_MODE: auto"),
         ] {
             assert!(validate_setting_value(key, value).is_err(), "{key}={value}");
         }

@@ -55,8 +55,11 @@ pub fn save_file_as(
         ..Default::default()
     };
 
+    // SAFETY: `options` and every buffer it points at (filter, file, title,
+    // extension) live in this function and outlive the modal call.
     let accepted = unsafe { GetSaveFileNameW(&mut options) };
     if accepted == 0 {
+        // SAFETY: CommDlgExtendedError takes no arguments and has no preconditions.
         let code = unsafe { CommDlgExtendedError() };
         if code == 0 {
             return Ok(None);
@@ -67,7 +70,8 @@ pub fn save_file_as(
     let path = selected_path(&file);
     // The path is chosen in the OS save dialog, not supplied by the
     // frontend, so it is intentionally outside workspace path validation.
-    std::fs::write(&path, content.as_bytes()).map_err(|error| error.to_string())?;
+    crate::fsutil::atomic_write(std::path::Path::new(&path), content.as_bytes())
+        .map_err(|error| error.to_string())?;
     Ok(Some(path))
 }
 

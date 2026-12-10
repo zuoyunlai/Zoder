@@ -13,6 +13,8 @@ if ($SkipBuild -and -not $SkipCopy) {
 
 $Root = Split-Path -Parent $PSScriptRoot
 $Tag = 'v1.62.0'
+# Pin the upstream commit; the tag is documentation and is cross-checked below.
+$Commit = '12226d47d49606fae384e3e212c68f08ef862454'
 $Clone = Join-Path $Root '.build\goose'
 $PatchDir = Join-Path $Root 'patches\goose'
 $Target = Join-Path $Root 'apps\desktop\src-tauri\binaries\zoder-engine-x86_64-pc-windows-msvc.exe'
@@ -61,8 +63,20 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "git fetch $Tag failed" }
     }
 
-    git -C $Clone reset --hard $Tag
-    if ($LASTEXITCODE -ne 0) { throw "git reset failed" }
+    # A moved or re-pointed tag must fail loudly instead of silently changing the build.
+    $tagCommit = "$(git -C $Clone rev-parse -q --verify "refs/tags/$Tag^{commit}")".Trim()
+    if ($LASTEXITCODE -ne 0 -or $tagCommit -ne $Commit) {
+        $found = if ($tagCommit) { $tagCommit } else { 'nothing' }
+        throw "upstream tag $Tag resolves to $found, expected pinned commit $Commit; refusing to build"
+    }
+
+    git -C $Clone reset --hard $Commit
+    if ($LASTEXITCODE -ne 0) { throw "git reset $Commit failed" }
+
+    $head = "$(git -C $Clone rev-parse HEAD)".Trim()
+    if ($LASTEXITCODE -ne 0 -or $head -ne $Commit) {
+        throw "goose checkout is at '$head', expected pinned commit $Commit"
+    }
 
     git -C $Clone clean -fd
     if ($LASTEXITCODE -ne 0) { throw "git clean failed" }

@@ -217,8 +217,22 @@ class FakeConnection implements AcpConnection {
     return { runId: expectedRunId, messageId: "steer_1" };
   }
 
+  holdTruncate = false;
+  private releaseTruncate: (() => void) | null = null;
+
   async truncateLastUser(sessionId: string) {
     this.truncated.push(sessionId);
+    if (this.holdTruncate) {
+      this.holdTruncate = false;
+      await new Promise<void>((resolve) => {
+        this.releaseTruncate = resolve;
+      });
+    }
+  }
+
+  releasePendingTruncate() {
+    this.releaseTruncate?.();
+    this.releaseTruncate = null;
   }
 
   async cancel(sessionId: string) {
@@ -1151,6 +1165,32 @@ describe("app store sessions", () => {
     });
   });
 
+  it("redacts secrets in permission details", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s1");
+
+    const pending = connection.requestPermission({
+      sessionId: store.getState().currentId as string,
+      toolCall: {
+        toolCallId: "t1",
+        title: "运行命令",
+        rawInput: {
+          command: "export KEY=sk-abcdefghijklmnopqrstuvwxyz012345",
+        },
+      },
+      options: [{ optionId: "allow", name: "允许", kind: "allow_once" }],
+    });
+
+    const details = store.getState().permission?.details ?? "";
+    expect(details).not.toContain("abcdefghijklmnopqrstuvwxyz");
+    expect(details).toContain("*".repeat(20));
+
+    store.getState().answerPermission("allow");
+    await pending;
+  });
+
   it("adds a done attention item when a background run ends", async () => {
     localStorage.clear();
     const connection = new FakeConnection();
@@ -1741,6 +1781,28 @@ describe("app store sessions", () => {
     });
   });
 
+  it("does not replace the active session view when regenerate finishes after a switch", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    connection.holdTruncate = true;
+
+    const pending = store.getState().regenerate();
+    await tick();
+    await store.getState().openSession("s1");
+    connection.releasePendingTruncate();
+    await pending;
+
+    expect(store.getState().currentId).toBe("s1");
+    expect(
+      store.getState().items.some(
+        (item) => item.kind === "user" && item.text === "历史问题",
+      ),
+    ).toBe(false);
+    expect(store.getState().status).not.toBe("streaming");
+  });
+
   it("reloads the current session on reconnect so pending approvals are replayed", async () => {
     const connection = new FakeConnection();
     const store = makeStore(connection);
@@ -2209,6 +2271,29 @@ describe("app store elicitations", () => {
     expect(
       store.getState().attention.some((item) => item.kind === "elicitation"),
     ).toBe(false);
+  });
+
+  it("cancels a pending elicitation when the turn is cancelled", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const pending = connection.emitElicitation({
+      mode: "form",
+      sessionId: "s2",
+      message: "Pick a name",
+      requestedSchema: { type: "object", properties: {} },
+    });
+    expect(store.getState().elicitation).not.toBeNull();
+
+    await store.getState().cancel();
+
+    expect(store.getState().elicitation).toBeNull();
+    expect(
+      store.getState().attention.some((item) => item.kind === "elicitation"),
+    ).toBe(false);
+    await expect(pending).resolves.toEqual({ action: "cancel" });
   });
 
   it("holds an elicitation for another session until it is opened", async () => {

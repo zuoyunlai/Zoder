@@ -212,7 +212,8 @@ fn write_review_package_at(
     let directory = workspace.join(".zoder").join("sdd").join("reviews");
     fs::create_dir_all(&directory).map_err(|error| format!("无法创建审查包目录：{error}"))?;
     let target = workspace.join(&package.relative);
-    fs::write(&target, &package.content).map_err(|error| format!("无法写入审查包：{error}"))?;
+    crate::fsutil::atomic_write(&target, package.content.as_bytes())
+        .map_err(|error| format!("无法写入审查包：{error}"))?;
     Ok(ReviewPackageResult {
         path: package.relative,
         bytes: package.content.len(),

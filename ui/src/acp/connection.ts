@@ -34,6 +34,7 @@ export interface ConnectOptions {
   token: string;
   WebSocketImpl?: typeof WebSocket;
   retryDelayMs?: number;
+  connectTimeoutMs?: number;
 }
 
 export type ToolPermissionLevel =
@@ -247,6 +248,7 @@ async function openSocket(
   url: string,
   protocols: string[] | undefined,
   retryDelayMs: number,
+  connectTimeoutMs: number,
 ): Promise<AcpSocket> {
   const attempts = 20;
   let lastError: unknown = new Error("websocket error");
@@ -257,16 +259,23 @@ async function openSocket(
       socket = new WebSocketCtor(url, protocols) as unknown as AcpSocket;
       await new Promise<void>((resolve, reject) => {
         let settled = false;
-        socket?.addEventListener("open", () => {
+        const timer = setTimeout(() => {
           if (settled) return;
           settled = true;
-          resolve();
-        });
-        socket?.addEventListener("error", () => {
+          reject(new Error("websocket handshake timeout"));
+        }, connectTimeoutMs);
+        const settle = (error?: Error) => {
           if (settled) return;
           settled = true;
-          reject(new Error("websocket error"));
-        });
+          clearTimeout(timer);
+          if (error) reject(error);
+          else resolve();
+        };
+        socket?.addEventListener("open", () => settle());
+        socket?.addEventListener("error", () => settle(new Error("websocket error")));
+        socket?.addEventListener("close", () =>
+          settle(new Error("websocket closed before open")),
+        );
       });
       return socket;
     } catch (error) {
@@ -291,7 +300,14 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     : undefined;
   const WebSocketCtor = options.WebSocketImpl ?? WebSocket;
   const retryDelay = options.retryDelayMs ?? 300;
-  const socket = await openSocket(WebSocketCtor, url, protocols, retryDelay);
+  const connectTimeout = options.connectTimeoutMs ?? 5_000;
+  const socket = await openSocket(
+    WebSocketCtor,
+    url,
+    protocols,
+    retryDelay,
+    connectTimeout,
+  );
 
   const stream = createWebSocketStream(socket);
 
@@ -348,7 +364,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
             },
           },
         },
-        clientInfo: { name: "Zoder", version: "0.1.1" },
+        clientInfo: { name: "Zoder", version: __APP_VERSION__ },
       }),
     listSessions: (cwd) => conn.listSessions({ cwd }),
     listAllSessions: () => conn.listSessions({}),

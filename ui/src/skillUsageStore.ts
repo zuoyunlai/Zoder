@@ -62,3 +62,35 @@ export function recordSkillUsage(
 export function totalFor(totals: SkillUsageTotals, name: string): number {
   return totals.counts[name] ?? 0;
 }
+
+interface TrackerOptions {
+  load?: () => SkillUsageTotals;
+  save?: (totals: SkillUsageTotals) => void;
+  schedule?: (callback: () => void) => void;
+}
+
+export function createSkillUsageTracker(options: TrackerOptions = {}) {
+  const load = options.load ?? loadSkillUsage;
+  const save = options.save ?? saveSkillUsage;
+  const schedule =
+    options.schedule ??
+    ((callback: () => void) => {
+      window.setTimeout(callback, 500);
+    });
+  let totals: SkillUsageTotals | null = null;
+  let pending: TranscriptItem[] | null = null;
+  let scheduled = false;
+
+  return (items: TranscriptItem[] | null | undefined) => {
+    pending = items ?? null;
+    if (scheduled) return;
+    scheduled = true;
+    schedule(() => {
+      scheduled = false;
+      const base = totals ?? load();
+      const result = recordSkillUsage(pending, base);
+      totals = result.totals;
+      if (result.changed) save(result.totals);
+    });
+  };
+}

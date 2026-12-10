@@ -47,18 +47,29 @@ pub fn safe_skill_dir(name: &str) -> String {
     out
 }
 
+fn frontmatter_value(label: &str, value: &str) -> Result<String, String> {
+    if value.contains(['\r', '\n']) {
+        return Err(format!("技能{label}不能包含换行"));
+    }
+    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+    Ok(format!("\"{escaped}\""))
+}
+
 pub fn write_probe_workspace(
     workspace: &Path,
     name: &str,
     description: &str,
     content: &str,
 ) -> Result<(), String> {
+    let name_value = frontmatter_value("名称", name)?;
+    let description_value = frontmatter_value("描述", description)?;
     let directory = workspace
         .join(".agents")
         .join("skills")
         .join(safe_skill_dir(name));
     fs::create_dir_all(&directory).map_err(|error| format!("无法创建探测技能目录：{error}"))?;
-    let text = format!("---\nname: {name}\ndescription: {description}\n---\n\n{content}\n");
+    let text =
+        format!("---\nname: {name_value}\ndescription: {description_value}\n---\n\n{content}\n");
     fs::write(directory.join("SKILL.md"), text)
         .map_err(|error| format!("无法写入探测技能：{error}"))
 }
@@ -119,12 +130,58 @@ pub fn sweep_stale_probes(base: &Path, max_age: Duration) {
 }
 
 struct Probe {
-    child: Child,
-    proxy: AcpProxy,
-    paths: ProbePaths,
+    child: Option<Child>,
+    proxy: Option<AcpProxy>,
+    paths: Option<ProbePaths>,
 }
 
 static PROBES: OnceLock<Mutex<HashMap<String, Probe>>> = OnceLock::new();
+
+fn reserve_probe(probe_id: &str) -> Result<(), String> {
+    let mut map = probes().lock().map_err(|_| "探测状态不可用".to_string())?;
+    if map.len() >= MAX_PROBES {
+        return Err("同时最多运行两个技能探测".to_string());
+    }
+    map.insert(
+        probe_id.to_string(),
+        Probe {
+            child: None,
+            proxy: None,
+            paths: None,
+        },
+    );
+    Ok(())
+}
+
+struct ProbeReservation {
+    probe_id: String,
+    committed: bool,
+}
+
+impl ProbeReservation {
+    fn new(probe_id: String) -> Result<Self, String> {
+        reserve_probe(&probe_id)?;
+        Ok(Self {
+            probe_id,
+            committed: false,
+        })
+    }
+
+    fn commit(mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for ProbeReservation {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        if let Ok(mut map) = probes().lock() {
+            map.remove(&self.probe_id);
+        }
+    }
+}
 
 fn cleanup_probe_root(paths: &ProbePaths) {
     let _ = fs::remove_dir_all(&paths.root);
@@ -190,12 +247,8 @@ pub fn start_skill_probe(
     state: State<'_, GooseState>,
     request: SkillProbeRequest,
 ) -> Result<SkillProbeSession, String> {
-    {
-        let map = probes().lock().map_err(|_| "探测状态不可用".to_string())?;
-        if map.len() >= MAX_PROBES {
-            return Err("同时最多运行两个技能探测".to_string());
-        }
-    }
+    let probe_id = generate_token();
+    let reservation = ProbeReservation::new(probe_id.clone())?;
 
     let base = state
         .home
@@ -204,7 +257,6 @@ pub fn start_skill_probe(
         .unwrap_or_else(|| state.home.clone());
     sweep_stale_probes(&base, STALE_AFTER);
 
-    let probe_id = generate_token();
     let paths = probe_paths(&base, &probe_id);
     prepare_probe(
         &paths,
@@ -275,11 +327,12 @@ pub fn start_skill_probe(
             map.insert(
                 probe_id,
                 Probe {
-                    child,
-                    proxy,
-                    paths,
+                    child: Some(child),
+                    proxy: Some(proxy),
+                    paths: Some(paths),
                 },
             );
+            reservation.commit();
         }
         Err(error) => {
             let _ = child.kill();
@@ -315,10 +368,14 @@ pub fn stop_all() {
 }
 
 fn stop_probe(mut probe: Probe) {
-    let _ = probe.child.kill();
-    let _ = probe.child.wait();
-    drop(probe.proxy);
-    let _ = fs::remove_dir_all(&probe.paths.root);
+    if let Some(mut child) = probe.child.take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    drop(probe.proxy.take());
+    if let Some(paths) = probe.paths.take() {
+        let _ = fs::remove_dir_all(&paths.root);
+    }
 }
 
 #[cfg(test)]
@@ -359,10 +416,57 @@ mod tests {
                 .join("SKILL.md"),
         )
         .unwrap();
-        assert!(text.contains("name: my skill"));
-        assert!(text.contains("description: 当用户要导出时使用"));
+        assert!(text.contains("name: \"my skill\""));
+        assert!(text.contains("description: \"当用户要导出时使用\""));
         assert!(text.contains("先确认格式。"));
         fs::remove_dir_all(base).ok();
+    }
+
+    #[test]
+    fn quotes_and_escapes_frontmatter_values() {
+        let base = unique_root();
+        let paths = probe_paths(&base, "p2");
+        write_probe_workspace(&paths.workspace, "a\"b\\c", "desc: injected", "body").unwrap();
+
+        let text = fs::read_to_string(
+            paths
+                .workspace
+                .join(".agents")
+                .join("skills")
+                .join("a-b-c")
+                .join("SKILL.md"),
+        )
+        .unwrap();
+        assert!(text.contains("name: \"a\\\"b\\\\c\""));
+        assert!(text.contains("description: \"desc: injected\""));
+        fs::remove_dir_all(base).ok();
+    }
+
+    #[test]
+    fn rejects_multiline_frontmatter_values() {
+        let base = unique_root();
+        let paths = probe_paths(&base, "p3");
+        let error =
+            write_probe_workspace(&paths.workspace, "skill", "line1\ninjected: true", "body")
+                .unwrap_err();
+        assert!(error.contains("换行"), "{error}");
+        assert!(!paths
+            .workspace
+            .join(".agents")
+            .join("skills")
+            .join("skill")
+            .join("SKILL.md")
+            .exists());
+        fs::remove_dir_all(base).ok();
+    }
+
+    #[test]
+    fn probe_slots_are_reserved_before_the_engine_starts() {
+        stop_all();
+        assert!(reserve_probe("p1").is_ok());
+        assert!(reserve_probe("p2").is_ok());
+        assert!(reserve_probe("p3").is_err());
+        stop_all();
     }
 
     #[test]

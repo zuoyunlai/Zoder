@@ -7,6 +7,7 @@ const STORAGE_KEY = "zoder.language";
 
 const EN: Record<string, string> = {
   "自动": "Auto",
+  "完全权限": "Full access",
   "审批": "Approve",
   "智能审批": "Smart approve",
   "会话": "Sessions",

@@ -51,6 +51,8 @@ fn enable_keepalive(stream: &TcpStream, idle_secs: u32, interval_secs: u32) {
         keepaliveinterval: interval_secs * 1000,
     };
     let mut returned = 0u32;
+    // SAFETY: the socket handle is live, `alive` matches tcp_keepalive with its
+    // exact size, and all out-pointers are valid for the call.
     unsafe {
         WSAIoctl(
             stream.as_raw_socket() as _,
@@ -667,13 +669,11 @@ fn handle_draft_request(
         .and_then(bearer_token)
         .filter(|token| gateway.tokens.contains(token))
     else {
-        drain_body(client, head);
         return write_response(client, 403, "text/plain", b"Forbidden");
     };
     if header_value(head, "origin").is_some()
         && !origin_allowed(head, &gateway.lan_ip, gateway.pair_port)
     {
-        drain_body(client, head);
         return write_response(client, 403, "text/plain", b"Forbidden");
     }
 
@@ -688,7 +688,6 @@ fn handle_draft_request(
         },
         ("POST", "/draft/set") => {
             if gateway.read_only || gateway.tokens.is_read_only(token) {
-                drain_body(client, head);
                 return write_response(client, 403, "text/plain", b"Forbidden");
             }
             client.set_read_timeout(Some(Duration::from_secs(30)))?;
@@ -717,7 +716,6 @@ fn handle_draft_request(
         }
         ("POST", "/draft/delete") => {
             if gateway.read_only || gateway.tokens.is_read_only(token) {
-                drain_body(client, head);
                 return write_response(client, 403, "text/plain", b"Forbidden");
             }
             client.set_read_timeout(Some(Duration::from_secs(30)))?;
@@ -744,19 +742,6 @@ fn write_json_error(stream: &mut TcpStream, status: u16, message: &str) -> std::
         status,
         &serde_json::to_vec(&body).unwrap_or_default(),
     )
-}
-
-fn drain_body(stream: &mut TcpStream, head: &str) {
-    let length = header_value(head, "content-length")
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(0)
-        .min(MAX_DRAFT_BODY);
-    if length == 0 {
-        return;
-    }
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let mut body = vec![0u8; length];
-    let _ = stream.read_exact(&mut body);
 }
 
 fn read_body(stream: &mut TcpStream, head: &str, max: usize) -> std::io::Result<Vec<u8>> {
@@ -1044,12 +1029,30 @@ pub(crate) fn message_method(payload: &[u8]) -> Option<String> {
 }
 
 const MAX_WS_FRAME: usize = 16 * 1024 * 1024;
+const MAX_WS_MESSAGE: usize = 16 * 1024 * 1024;
 
 struct WsFrame {
     fin: bool,
     opcode: u8,
     raw: Vec<u8>,
     payload: Vec<u8>,
+}
+
+fn push_fragment(
+    message: &mut Vec<u8>,
+    frames: &mut Vec<Vec<u8>>,
+    frame: WsFrame,
+    limit: usize,
+) -> std::io::Result<()> {
+    if message.len().saturating_add(frame.payload.len()) > limit {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "websocket message too large",
+        ));
+    }
+    message.extend_from_slice(&frame.payload);
+    frames.push(frame.raw);
+    Ok(())
 }
 
 fn read_ws_frame<R: Read>(reader: &mut R, expect_mask: bool) -> std::io::Result<Option<WsFrame>> {
@@ -1158,6 +1161,7 @@ fn filter_client_stream(
     let mut in_text = false;
 
     while let Some(frame) = read_ws_frame(client, true)? {
+        let fin = frame.fin;
         match frame.opcode {
             0x8 => {
                 upstream.write_all(&frame.raw)?;
@@ -1173,15 +1177,14 @@ fn filter_client_stream(
                 frames = vec![frame.raw];
             }
             0x0 if in_text => {
-                message.extend_from_slice(&frame.payload);
-                frames.push(frame.raw);
+                push_fragment(&mut message, &mut frames, frame, MAX_WS_MESSAGE)?;
             }
             _ => {
                 upstream.write_all(&frame.raw)?;
                 continue;
             }
         }
-        if !in_text || !frame.fin {
+        if !in_text || !fin {
             continue;
         }
 
@@ -1699,6 +1702,44 @@ mod tests {
 
         assert!(response.starts_with("HTTP/1.1 413"), "{response}");
         assert!(crate::drafts::list(&state, &root).unwrap().is_empty());
+    }
+
+    #[test]
+    fn unauthenticated_large_body_is_rejected_without_draining() {
+        let gateway = draft_gateway();
+        let state = crate::drafts::DraftsState::default();
+        let root = draft_root();
+        let started = Instant::now();
+        let response = draft_request(
+            &gateway,
+            &state,
+            &root,
+            format!("POST /draft/set HTTP/1.1\r\nContent-Length: {MAX_DRAFT_BODY}\r\n\r\n"),
+        );
+
+        assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "unauthenticated rejection took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn websocket_fragments_are_capped() {
+        let mut message = vec![0u8; 4];
+        let mut frames = Vec::new();
+        let frame = WsFrame {
+            fin: false,
+            opcode: 0,
+            raw: vec![0u8; 6],
+            payload: vec![0u8; 5],
+        };
+
+        let error = push_fragment(&mut message, &mut frames, frame, 8).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(message.len(), 4);
+        assert!(frames.is_empty());
     }
 
     #[test]

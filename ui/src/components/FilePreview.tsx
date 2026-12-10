@@ -621,6 +621,7 @@ export function FilePreview({
             <iframe
               title={path}
               src={url}
+              referrerPolicy="no-referrer"
               className="min-h-0 w-full flex-1 border-0 bg-white"
             />
           ) : meta.kind === "audio" ? (

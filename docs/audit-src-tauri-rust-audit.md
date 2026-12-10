@@ -1,5 +1,7 @@
 # 审计报告：apps/desktop/src-tauri/src（Rust 主进程）
 
+> **状态：已过期（2026-12-10 标注）。** 本报告记录的是 2026-12 初的代码快照，此后多项结论已不再成立：`tauri.conf.json` 已配置严格 CSP（不再是 `"csp": null`），ACP 已改用 `Sec-WebSocket-Protocol` ticket 鉴权，工作区路径与终端环境也新增了校验。行号与部分证据仅供历史参考，请以最新代码与 [`docs/audit/full-repo-audit-2026-12-09.md`](audit/full-repo-audit-2026-12-09.md) 为准。
+>
 > 范围：goose.rs、secrets.rs、main.rs、bootstrap.rs、engine_settings.rs、notify.rs，并交叉核对 platform.rs / capabilities / tauri.conf.json / Cargo.toml / ui/src/acp/connection.ts。
 > 方式：只读审计，逐行引用原文为证据。只报告有代码证据的问题。
 

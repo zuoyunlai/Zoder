@@ -24,8 +24,11 @@ impl Level {
 }
 
 const RETENTION_DAYS: u64 = 7;
+const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
+const MAX_LOG_PARTS: u32 = 3;
 static MIN_LEVEL: OnceLock<Level> = OnceLock::new();
 static LOG_DIR: OnceLock<PathBuf> = OnceLock::new();
+static LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub fn init(dir: PathBuf) {
     let _ = fs::create_dir_all(&dir);
@@ -105,14 +108,21 @@ fn parse_date(value: &str) -> Option<u64> {
 
 pub(crate) fn parse_log_day(name: &str) -> Option<u64> {
     let value = name.strip_prefix("zoder-")?.strip_suffix(".log")?;
-    parse_date(value).or_else(|| value.parse().ok())
+    let base = match value.rsplit_once('.') {
+        Some((base, part)) if !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()) => base,
+        _ => value,
+    };
+    parse_date(base).or_else(|| base.parse().ok())
 }
 
 fn local_date() -> String {
     #[cfg(windows)]
     {
         use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+        // SAFETY: SYSTEMTIME is plain-old-data, so zeroing is a valid value;
+        // GetLocalTime then fills it through a valid out-pointer.
         let mut time = unsafe { std::mem::zeroed::<windows_sys::Win32::Foundation::SYSTEMTIME>() };
+        // SAFETY: `time` is a live, correctly sized SYSTEMTIME.
         unsafe { GetLocalTime(&mut time) };
         format!("{:04}-{:02}-{:02}", time.wYear, time.wMonth, time.wDay)
     }
@@ -130,12 +140,31 @@ fn log_path(dir: &Path, date: &str) -> PathBuf {
     dir.join(format!("zoder-{date}.log"))
 }
 
+fn part_path(dir: &Path, date: &str, part: u32) -> PathBuf {
+    dir.join(format!("zoder-{date}.{part}.log"))
+}
+
+fn rotate_log(dir: &Path, date: &str) -> std::io::Result<()> {
+    let _ = fs::remove_file(part_path(dir, date, MAX_LOG_PARTS));
+    for part in (1..MAX_LOG_PARTS).rev() {
+        let from = part_path(dir, date, part);
+        if from.exists() {
+            let to = part_path(dir, date, part + 1);
+            let _ = fs::remove_file(&to);
+            fs::rename(&from, &to)?;
+        }
+    }
+    fs::rename(log_path(dir, date), part_path(dir, date, 1))
+}
+
 pub fn write_entry(dir: &Path, date: &str, entry: &str) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log_path(dir, date))?;
+    let path = log_path(dir, date);
+    if fs::metadata(&path).is_ok_and(|metadata| metadata.len() >= MAX_LOG_BYTES) {
+        // Never drop the entry because rotation failed; keep appending instead.
+        let _ = rotate_log(dir, date);
+    }
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
     writeln!(file, "{entry}")
 }
 
@@ -162,6 +191,9 @@ pub fn log(level: Level, scope: &str, message: &str) {
     eprintln!("{entry}");
     if let Some(dir) = LOG_DIR.get() {
         let date = local_date();
+        let _guard = LOG_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _ = write_entry(dir, &date, &entry);
     }
 }
@@ -214,7 +246,7 @@ macro_rules! log_error {
 mod tests {
     use super::{
         days_from_civil, format_entry, format_line, parse_level, parse_log_day, prune_logs,
-        write_entry, Level,
+        write_entry, Level, MAX_LOG_BYTES,
     };
     use std::path::PathBuf;
 
@@ -274,6 +306,12 @@ mod tests {
         assert_eq!(parse_log_day("zoder-2026-02-30.log"), None);
         assert_eq!(parse_log_day("zoder-2026-13-01.log"), None);
         assert_eq!(parse_log_day("../zoder-2026-12-07.log"), None);
+        assert_eq!(
+            parse_log_day("zoder-2026-12-07.1.log"),
+            Some(days_from_civil(2026, 12, 7))
+        );
+        assert_eq!(parse_log_day("zoder-10.2.log"), Some(10));
+        assert_eq!(parse_log_day("zoder-2026-12-07.x.log"), None);
     }
 
     #[test]
@@ -281,12 +319,33 @@ mod tests {
         let dir = temp_dir("rotate");
         write_entry(&dir, "1970-04-06", "first line").expect("write entry");
         std::fs::write(dir.join("zoder-1970-01-01.log"), "old").expect("seed old log");
+        std::fs::write(dir.join("zoder-1970-01-01.1.log"), "old part").expect("seed rotated log");
 
         prune_logs(&dir, 100).expect("prune");
 
         let current = std::fs::read_to_string(dir.join("zoder-1970-04-06.log")).expect("read log");
         assert_eq!(current, "first line\n");
         assert!(!dir.join("zoder-1970-01-01.log").exists());
+        assert!(!dir.join("zoder-1970-01-01.1.log").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rotates_a_daily_file_that_reaches_the_size_cap() {
+        let dir = temp_dir("size");
+        let path = dir.join("zoder-1970-04-06.log");
+        let file = std::fs::File::create(&path).expect("seed log");
+        file.set_len(MAX_LOG_BYTES).expect("grow log");
+        drop(file);
+
+        write_entry(&dir, "1970-04-06", "after rotation").expect("write entry");
+
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read current"),
+            "after rotation\n"
+        );
+        assert!(dir.join("zoder-1970-04-06.1.log").exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

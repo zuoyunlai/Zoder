@@ -1,4 +1,4 @@
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use url::Url;
@@ -43,11 +43,22 @@ fn is_blocked_ip(ip: IpAddr) -> bool {
                 || ip.is_unspecified()
                 || ip.is_broadcast()
                 || ip.is_documentation()
+                || octets[0] == 0
+                || octets[0] & 0xf0 == 0xe0
+                || octets[0] >= 0xf0
                 || (octets[0] == 100 && (64..=127).contains(&octets[1]))
+                || (octets[0] == 198 && octets[1] & 0xfe == 18)
+                || (octets[0] == 192 && octets[1] == 0 && octets[2] == 0)
         }
         IpAddr::V6(ip) => {
             if let Some(mapped) = ip.to_ipv4_mapped() {
                 return is_blocked_ip(IpAddr::V4(mapped));
+            }
+            let octets = ip.octets();
+            let nat64 = octets[..12] == [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0]
+                || (octets[..6] == [0, 0x64, 0xff, 0x9b, 0, 1]);
+            if nat64 {
+                return true;
             }
             ip.is_loopback()
                 || ip.is_unspecified()
@@ -58,33 +69,53 @@ fn is_blocked_ip(ip: IpAddr) -> bool {
 }
 
 /// DNS may resolve a public-looking name to a loopback or private address.
-async fn ensure_public_host(url: &Url) -> Result<(), String> {
+async fn ensure_public_host(url: &Url) -> Result<Option<SocketAddr>, String> {
     let host = url
         .host_str()
         .ok_or_else(|| "地址缺少主机名".to_string())?
         .trim_start_matches('[')
         .trim_end_matches(']')
         .to_string();
-    if host.parse::<IpAddr>().is_ok() {
-        return Ok(());
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if is_blocked_ip(ip) {
+            return Err("不允许从本机或内网地址导入".to_string());
+        }
+        return Ok(None);
     }
     let port = url.port_or_known_default().unwrap_or(80);
     let addrs = tauri::async_runtime::spawn_blocking(move || {
         use std::net::ToSocketAddrs;
         (host.as_str(), port)
             .to_socket_addrs()
-            .map(|items| items.map(|addr| addr.ip()).collect::<Vec<_>>())
+            .map(|items| items.collect::<Vec<_>>())
     })
     .await
     .map_err(|error| error.to_string())?
     .map_err(|error| format!("无法解析主机名：{error}"))?;
-    if addrs.is_empty() {
+    let Some(first) = addrs.first().copied() else {
         return Err("无法解析主机名".to_string());
-    }
-    if addrs.iter().any(|ip| is_blocked_ip(*ip)) {
+    };
+    if addrs.iter().any(|addr| is_blocked_ip(addr.ip())) {
         return Err("不允许从本机或内网地址导入".to_string());
     }
-    Ok(())
+    Ok(Some(first))
+}
+
+fn pinned_client(url: &Url, resolved: Option<SocketAddr>) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .timeout(Duration::from_secs(TIMEOUT_SECONDS))
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(addr) = resolved {
+        let host = url
+            .host_str()
+            .ok_or_else(|| "地址缺少主机名".to_string())?
+            .trim_start_matches('[')
+            .trim_end_matches(']');
+        builder = builder.resolve(host, addr);
+    }
+    builder
+        .build()
+        .map_err(|error| format!("无法创建请求：{error}"))
 }
 
 fn redirect_target(current: &Url, location: &str) -> Result<Url, String> {
@@ -95,14 +126,10 @@ fn redirect_target(current: &Url, location: &str) -> Result<Url, String> {
 }
 
 async fn fetch_text(raw: &str) -> Result<String, String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(TIMEOUT_SECONDS))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|error| format!("无法创建请求：{error}"))?;
     let mut url = validate_collection_url(raw)?;
     for _ in 0..=MAX_REDIRECTS {
-        ensure_public_host(&url).await?;
+        let resolved = ensure_public_host(&url).await?;
+        let client = pinned_client(&url, resolved)?;
         let mut response = client
             .get(url.clone())
             .send()
@@ -189,6 +216,24 @@ mod tests {
                 "{url} must be blocked"
             );
         }
+    }
+
+    #[test]
+    fn blocks_special_ip_ranges() {
+        for ip in [
+            "0.0.0.1",
+            "224.0.0.1",
+            "240.0.0.1",
+            "198.18.0.1",
+            "198.19.255.255",
+            "192.0.0.9",
+            "64:ff9b::7f00:1",
+            "64:ff9b::a00:1",
+            "64:ff9b:1::1",
+        ] {
+            assert!(is_blocked_ip(ip.parse().unwrap()), "{ip} must be blocked");
+        }
+        assert!(!is_blocked_ip("93.184.216.34".parse().unwrap()));
     }
 
     #[test]

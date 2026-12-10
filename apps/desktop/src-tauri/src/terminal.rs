@@ -79,28 +79,22 @@ impl SendHandle {
     }
 }
 
+// SAFETY: SendHandle only stores a plain integer handle that is owned uniquely;
+// Win32 handles are process-wide, so moving/sharing the wrapper cannot alias
+// memory. Thread-safety is enforced by the Mutex around TerminalState.
 unsafe impl Send for SendHandle {}
+// SAFETY: same reasoning as Send above; shared access is only through the
+// integer handle, and all mutation happens behind the TerminalState mutex.
 unsafe impl Sync for SendHandle {}
 
 impl Drop for SendHandle {
     fn drop(&mut self) {
+        // SAFETY: the wrapper owns the handle exclusively and drops it once.
         unsafe {
             CloseHandle(self.raw());
         }
     }
 }
-
-#[derive(Clone, Copy)]
-struct SharedHandle(usize);
-
-impl SharedHandle {
-    fn raw(&self) -> HANDLE {
-        self.0 as HANDLE
-    }
-}
-
-unsafe impl Send for SharedHandle {}
-unsafe impl Sync for SharedHandle {}
 
 struct Terminal {
     id: String,
@@ -115,8 +109,12 @@ struct Terminal {
     ring: Arc<Mutex<VecDeque<u8>>>,
     running: Arc<AtomicBool>,
     exit_code: Arc<Mutex<Option<i32>>>,
+    stop: Arc<AtomicBool>,
+    reader_done: Receiver<()>,
 }
 
+// SAFETY: Terminal owns its process/job handles through SendHandle and shares
+// only Arc/Mutex/Receiver state that is already Send; it contains no raw pointers.
 unsafe impl Send for Terminal {}
 
 impl Terminal {
@@ -138,6 +136,9 @@ impl Terminal {
 
 impl Drop for Terminal {
     fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        // SAFETY: the job and process handles are live for the lifetime of
+        // Terminal; terminating them only affects the child we spawned.
         unsafe {
             match &self.job {
                 Some(job) => {
@@ -147,6 +148,13 @@ impl Drop for Terminal {
                     TerminateProcess(self.process.raw(), 0);
                 }
             }
+        }
+        // The reader owns a duplicated process handle, so it stays valid even if
+        // we give up waiting. Give it a moment to flush before closing the pty.
+        let _ = self.reader_done.recv_timeout(Duration::from_secs(2));
+        // SAFETY: the pseudoconsole handle is owned by Terminal and is closed
+        // exactly once, after the reader had a chance to drain.
+        unsafe {
             ClosePseudoConsole(self.hpc);
         }
     }
@@ -277,6 +285,11 @@ where
         shell,
     } = config;
     let (cols, rows) = clamp_size(cols, rows);
+    // SAFETY: the whole block follows the documented ConPTY + CreateProcessW
+    // sequence: every pipe/attribute/handle is initialized before use, every
+    // failure path closes the handles it opened, and the attribute list and
+    // startup info outlive CreateProcessW. See the individual calls for the
+    // ownership of each handle.
     unsafe {
         let mut input_read: HANDLE = std::ptr::null_mut();
         let mut input_write: HANDLE = std::ptr::null_mut();
@@ -401,10 +414,32 @@ where
         let exit_code = Arc::new(Mutex::new(None));
         let (sender, receiver) = sync_channel::<ReaderMessage>(32);
         let process_raw = SendHandle::new(process_info.hProcess);
-        let reader_process = SharedHandle(process_raw.0);
+        let mut reader_handle: HANDLE = std::ptr::null_mut();
+        let duplicated = DuplicateHandle(
+            GetCurrentProcess(),
+            process_raw.raw(),
+            GetCurrentProcess(),
+            &mut reader_handle,
+            0,
+            0,
+            DUPLICATE_SAME_ACCESS,
+        );
+        if duplicated == 0 {
+            CloseHandle(output_read);
+            CloseHandle(input_write);
+            ClosePseudoConsole(hpc);
+            return Err(format!(
+                "无法复制终端进程句柄：{}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let reader_process = SendHandle::new(reader_handle);
         let reader_output = output_read as usize;
         let reader_ring = Arc::clone(&ring);
         let reader_sender = sender.clone();
+        let reader_stop = Arc::new(AtomicBool::new(false));
+        let reader_stop_flag = Arc::clone(&reader_stop);
+        let (reader_done_tx, reader_done) = std::sync::mpsc::channel::<()>();
         let reader = std::thread::Builder::new()
             .name("zoder-terminal-reader".to_string())
             .spawn(move || {
@@ -412,6 +447,9 @@ where
                 let mut buffer = vec![0u8; READ_CHUNK];
                 let mut exited_at: Option<Instant> = None;
                 loop {
+                    if reader_stop_flag.load(Ordering::SeqCst) {
+                        break;
+                    }
                     let mut available: u32 = 0;
                     let peeked = PeekNamedPipe(
                         output.raw(),
@@ -470,8 +508,11 @@ where
                     && GetExitCodeProcess(reader_process.raw(), &mut code) != 0;
                 let code = if exited { code as i32 } else { -1 };
                 let _ = reader_sender.send(ReaderMessage::Exit(code));
+                let _ = reader_done_tx.send(());
             })
             .map_err(|error| {
+                TerminateProcess(process_raw.raw(), 0);
+                CloseHandle(output_read);
                 CloseHandle(input_write);
                 ClosePseudoConsole(hpc);
                 format!("无法启动终端读取线程：{error}")
@@ -484,6 +525,8 @@ where
             .name("zoder-terminal-flusher".to_string())
             .spawn(move || flush_loop(receiver, on_output, on_exit, flusher_running, flusher_exit))
             .map_err(|error| {
+                reader_stop.store(true, Ordering::SeqCst);
+                TerminateProcess(process_raw.raw(), 0);
                 CloseHandle(input_write);
                 ClosePseudoConsole(hpc);
                 format!("无法启动终端输出线程：{error}")
@@ -502,6 +545,8 @@ where
             ring,
             running,
             exit_code,
+            stop: reader_stop,
+            reader_done,
         })
     }
 }
@@ -668,6 +713,8 @@ pub fn terminal_input(
         let mut guard = lock_state(&state)?;
         let terminal = terminal_by_id(&mut guard, &id)?;
         let mut duplicate: HANDLE = std::ptr::null_mut();
+        // SAFETY: the source handle is live while the state lock is held, and
+        // the duplicate is an independent handle that this thread owns.
         let duplicated = unsafe {
             DuplicateHandle(
                 GetCurrentProcess(),
@@ -684,6 +731,8 @@ pub fn terminal_input(
         }
         duplicate
     };
+    // SAFETY: `handle` is a live duplicate owned by this function; every slice
+    // passed to WriteFile is in bounds and the handle is closed once at the end.
     let failure = unsafe {
         let mut written: u32 = 0;
         let mut offset = 0usize;
@@ -722,6 +771,8 @@ pub fn terminal_resize(
     let mut guard = lock_state(&state)?;
     let terminal = terminal_by_id(&mut guard, &id)?;
     let (cols, rows) = clamp_size(cols, rows);
+    // SAFETY: `terminal.hpc` is a live pseudoconsole owned by the terminal held
+    // under the state lock; ResizePseudoConsole only reads it.
     let result = unsafe {
         ResizePseudoConsole(
             terminal.hpc,
@@ -895,6 +946,8 @@ mod tests {
         .unwrap();
 
         std::thread::sleep(Duration::from_millis(400));
+        // SAFETY: the terminal is alive and owns `input`; the byte slice is
+        // valid for the duration of the call.
         unsafe {
             let bytes = b"echo terminal-input\r\nexit\r\n";
             let mut written = 0u32;
@@ -928,9 +981,12 @@ mod tests {
         )
         .unwrap();
 
+        // SAFETY: the terminal is alive and `hpc` is its live pseudoconsole.
         let resized = unsafe { ResizePseudoConsole(terminal.hpc, COORD { X: 120, Y: 40 }) };
         assert!(resized >= 0);
         std::thread::sleep(Duration::from_millis(400));
+        // SAFETY: the terminal is alive and owns `input`; the byte slice is
+        // valid for the duration of the call.
         unsafe {
             let bytes = b"mode con\r\nexit\r\n";
             let mut written = 0u32;
@@ -984,6 +1040,49 @@ mod tests {
             done_rx.recv_timeout(Duration::from_secs(5)).is_ok(),
             "dropping an exited terminal hung"
         );
+    }
+
+    #[test]
+    fn reader_owns_its_own_process_handle() {
+        let (exited, exit_rx) = std::sync::mpsc::channel();
+        let mut terminal = spawn_test(
+            "cmd.exe /Q",
+            |_| {},
+            move |code| {
+                let _ = exited.send(code);
+            },
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+
+        // Simulate Drop closing the terminal's handle while the reader is still
+        // draining; the reader must keep working through its own duplicate.
+        let terminal_handle = std::mem::replace(&mut terminal.process, SendHandle(0)).0;
+        // SAFETY: we just took ownership of the original handle and close it
+        // once, simulating Terminal::drop while the reader keeps its duplicate.
+        unsafe {
+            CloseHandle(terminal_handle as HANDLE);
+        }
+
+        // SAFETY: the terminal is alive and owns `input`; the byte slice is
+        // valid for the duration of the call.
+        unsafe {
+            let bytes = b"echo alive\r\nexit\r\n";
+            let mut written = 0u32;
+            WriteFile(
+                terminal.input.raw(),
+                bytes.as_ptr(),
+                bytes.len() as u32,
+                &mut written,
+                std::ptr::null_mut(),
+            );
+        }
+
+        let code = exit_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("reader never observed the child exit after its handle was closed");
+        assert_eq!(code, 0);
+        drop(terminal);
     }
 
     #[test]

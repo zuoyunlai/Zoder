@@ -7,14 +7,7 @@ pub fn oauth_url_from_line(line: &str) -> Option<String> {
     if !line.contains("[OAuth:") {
         return None;
     }
-    let http = line.find("http://");
-    let https = line.find("https://");
-    let start = match (http, https) {
-        (Some(http), Some(https)) => http.min(https),
-        (Some(http), None) => http,
-        (None, Some(https)) => https,
-        (None, None) => return None,
-    };
+    let start = line.find("https://")?;
     let rest = &line[start..];
     let end = rest
         .find(|character: char| {
@@ -95,5 +88,13 @@ mod tests {
     #[test]
     fn ignores_oauth_lines_without_a_url() {
         assert_eq!(oauth_url_from_line("[OAuth: github] waiting"), None);
+    }
+
+    #[test]
+    fn ignores_plain_http_authorization_urls() {
+        assert_eq!(
+            oauth_url_from_line("[OAuth: github] authorize at http://github.com/login"),
+            None
+        );
     }
 }
