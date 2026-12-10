@@ -11,13 +11,17 @@ pub struct Bootstrap {
     pub cwd: String,
 }
 
+fn bootstrap_payload(port: u16, ticket: &str, cwd: &str) -> Bootstrap {
+    Bootstrap {
+        acp_url: format!("ws://127.0.0.1:{port}/acp#ticket-auth"),
+        token: ticket.to_string(),
+        cwd: cwd.to_string(),
+    }
+}
+
 #[tauri::command]
 pub fn bootstrap(state: State<'_, GooseState>) -> Bootstrap {
-    Bootstrap {
-        acp_url: format!("ws://127.0.0.1:{}/acp#ticket-auth", state.proxy.port),
-        token: state.proxy.ticket.clone(),
-        cwd: state.cwd.clone(),
-    }
+    bootstrap_payload(state.proxy.port, &state.proxy.ticket, &state.cwd)
 }
 
 #[tauri::command]
@@ -391,5 +395,13 @@ mod tests {
         assert!(gate.enter().is_none());
         drop(first);
         assert!(gate.enter().is_some());
+    }
+
+    #[test]
+    fn bootstrap_payload_uses_ticket_fragment() {
+        let payload = bootstrap_payload(5199, "ticket-1", r"C:\work");
+        assert_eq!(payload.acp_url, "ws://127.0.0.1:5199/acp#ticket-auth");
+        assert_eq!(payload.token, "ticket-1");
+        assert_eq!(payload.cwd, r"C:\work");
     }
 }
