@@ -119,12 +119,58 @@ pub fn sweep_stale_probes(base: &Path, max_age: Duration) {
 }
 
 struct Probe {
-    child: Child,
-    proxy: AcpProxy,
-    paths: ProbePaths,
+    child: Option<Child>,
+    proxy: Option<AcpProxy>,
+    paths: Option<ProbePaths>,
 }
 
 static PROBES: OnceLock<Mutex<HashMap<String, Probe>>> = OnceLock::new();
+
+fn reserve_probe(probe_id: &str) -> Result<(), String> {
+    let mut map = probes().lock().map_err(|_| "探测状态不可用".to_string())?;
+    if map.len() >= MAX_PROBES {
+        return Err("同时最多运行两个技能探测".to_string());
+    }
+    map.insert(
+        probe_id.to_string(),
+        Probe {
+            child: None,
+            proxy: None,
+            paths: None,
+        },
+    );
+    Ok(())
+}
+
+struct ProbeReservation {
+    probe_id: String,
+    committed: bool,
+}
+
+impl ProbeReservation {
+    fn new(probe_id: String) -> Result<Self, String> {
+        reserve_probe(&probe_id)?;
+        Ok(Self {
+            probe_id,
+            committed: false,
+        })
+    }
+
+    fn commit(mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for ProbeReservation {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        if let Ok(mut map) = probes().lock() {
+            map.remove(&self.probe_id);
+        }
+    }
+}
 
 fn cleanup_probe_root(paths: &ProbePaths) {
     let _ = fs::remove_dir_all(&paths.root);
@@ -190,12 +236,8 @@ pub fn start_skill_probe(
     state: State<'_, GooseState>,
     request: SkillProbeRequest,
 ) -> Result<SkillProbeSession, String> {
-    {
-        let map = probes().lock().map_err(|_| "探测状态不可用".to_string())?;
-        if map.len() >= MAX_PROBES {
-            return Err("同时最多运行两个技能探测".to_string());
-        }
-    }
+    let probe_id = generate_token();
+    let reservation = ProbeReservation::new(probe_id.clone())?;
 
     let base = state
         .home
@@ -204,7 +246,6 @@ pub fn start_skill_probe(
         .unwrap_or_else(|| state.home.clone());
     sweep_stale_probes(&base, STALE_AFTER);
 
-    let probe_id = generate_token();
     let paths = probe_paths(&base, &probe_id);
     prepare_probe(
         &paths,
@@ -275,11 +316,12 @@ pub fn start_skill_probe(
             map.insert(
                 probe_id,
                 Probe {
-                    child,
-                    proxy,
-                    paths,
+                    child: Some(child),
+                    proxy: Some(proxy),
+                    paths: Some(paths),
                 },
             );
+            reservation.commit();
         }
         Err(error) => {
             let _ = child.kill();
@@ -315,10 +357,14 @@ pub fn stop_all() {
 }
 
 fn stop_probe(mut probe: Probe) {
-    let _ = probe.child.kill();
-    let _ = probe.child.wait();
-    drop(probe.proxy);
-    let _ = fs::remove_dir_all(&probe.paths.root);
+    if let Some(mut child) = probe.child.take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    drop(probe.proxy.take());
+    if let Some(paths) = probe.paths.take() {
+        let _ = fs::remove_dir_all(&paths.root);
+    }
 }
 
 #[cfg(test)]

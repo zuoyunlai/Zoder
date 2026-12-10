@@ -72,6 +72,23 @@ describe("transcripts", () => {
     expect(parsed.items[0].attachments[0].dataUrl).toBeNull();
   });
 
+  it("redacts secrets before the archive is written", () => {
+    const item = {
+      kind: "tool",
+      id: "item-3",
+      title: "run",
+      detail: { output: "export KEY=sk-abcdefghijklmnopqrstuvwxyz012345" },
+    } as unknown as TranscriptItem;
+
+    const parsed = JSON.parse(
+      transcriptArchiveContent("session-1", [userItem("hello"), item]),
+    );
+
+    expect(parsed.items[0].text).toBe("hello");
+    expect(parsed.items[1].detail.output).not.toContain("abcdefghijklmnopqrstuvwxyz");
+    expect(parsed.items[1].detail.output).toContain("*".repeat(20));
+  });
+
   it("keeps the archive under the size budget", () => {
     const items = Array.from({ length: 1_000 }, (_, index) =>
       userItem(`${index}:${"y".repeat(5_000)}`),

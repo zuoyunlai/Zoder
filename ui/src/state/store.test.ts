@@ -217,8 +217,22 @@ class FakeConnection implements AcpConnection {
     return { runId: expectedRunId, messageId: "steer_1" };
   }
 
+  holdTruncate = false;
+  private releaseTruncate: (() => void) | null = null;
+
   async truncateLastUser(sessionId: string) {
     this.truncated.push(sessionId);
+    if (this.holdTruncate) {
+      this.holdTruncate = false;
+      await new Promise<void>((resolve) => {
+        this.releaseTruncate = resolve;
+      });
+    }
+  }
+
+  releasePendingTruncate() {
+    this.releaseTruncate?.();
+    this.releaseTruncate = null;
   }
 
   async cancel(sessionId: string) {
@@ -1739,6 +1753,28 @@ describe("app store sessions", () => {
       kind: "user",
       text: "历史问题",
     });
+  });
+
+  it("does not replace the active session view when regenerate finishes after a switch", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    connection.holdTruncate = true;
+
+    const pending = store.getState().regenerate();
+    await tick();
+    await store.getState().openSession("s1");
+    connection.releasePendingTruncate();
+    await pending;
+
+    expect(store.getState().currentId).toBe("s1");
+    expect(
+      store.getState().items.some(
+        (item) => item.kind === "user" && item.text === "历史问题",
+      ),
+    ).toBe(false);
+    expect(store.getState().status).not.toBe("streaming");
   });
 
   it("reloads the current session on reconnect so pending approvals are replayed", async () => {

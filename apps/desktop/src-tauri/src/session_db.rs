@@ -247,7 +247,10 @@ fn verify_sessions(goose_bin: &Path, home: &Path) -> Result<(), String> {
 
 fn is_malformed(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
-    message.contains("malformed") || message.contains("database disk image")
+    message.contains("database disk image is malformed")
+        || message.contains("file is not a database")
+        || message.contains("malformed database schema")
+        || message.contains("sqlite_corrupt")
 }
 
 fn page_size(data: &[u8]) -> Option<usize> {
@@ -346,7 +349,10 @@ mod tests {
     #[test]
     fn detects_malformed_messages() {
         assert!(is_malformed("Error: database disk image is malformed"));
+        assert!(is_malformed("file is not a database"));
+        assert!(is_malformed("SQLITE_CORRUPT: database corruption"));
         assert!(!is_malformed("No sessions found"));
+        assert!(!is_malformed("extension config: malformed yaml"));
     }
 
     #[test]
@@ -397,7 +403,9 @@ mod tests {
         let db = dir.join("sessions.db");
         fs::write(&db, fake_db(25, 25)).unwrap();
 
-        let outcome = ensure_readable_with(&db, || Err("malformed".to_string())).unwrap();
+        let outcome =
+            ensure_readable_with(&db, || Err("database disk image is malformed".to_string()))
+                .unwrap();
 
         assert!(matches!(outcome, SessionDbOutcome::Quarantined { .. }));
         assert!(!db.exists());
@@ -424,7 +432,9 @@ mod tests {
         let db = dir.join("sessions.db");
         fs::write(&db, fake_db(145, 25)).unwrap();
 
-        let outcome = ensure_readable_with(&db, || Err("malformed".to_string())).unwrap();
+        let outcome =
+            ensure_readable_with(&db, || Err("database disk image is malformed".to_string()))
+                .unwrap();
 
         assert!(matches!(outcome, SessionDbOutcome::Quarantined { .. }));
         let log = fs::read_to_string(dir.join("session-db.log")).unwrap();

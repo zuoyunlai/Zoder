@@ -2887,13 +2887,15 @@ function createState(
         resolvePermissionsForSession(sessionId, {
           outcome: { outcome: "cancelled" },
         });
-        set({
-          items: items.slice(0, lastUser + 1),
-          status: "streaming",
-          notice: null,
-          suggestion: null,
-          permission: null,
-        });
+        if (get().currentId === sessionId) {
+          set({
+            items: items.slice(0, lastUser + 1),
+            status: "streaming",
+            notice: null,
+            suggestion: null,
+            permission: null,
+          });
+        }
         const response = await promptWithWatchdog(
           conn,
           sessionId,
