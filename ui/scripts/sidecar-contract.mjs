@@ -2,7 +2,8 @@
 // Nightly smoke test for the sidecar ACP contract.
 //
 // Spawns a real engine binary, waits for its secret-key gated `/ready` probe,
-// then drives `initialize` and `session/new` over the ACP WebSocket. No prompt
+// then drives `initialize`, `session/new` and `session/load` over the ACP
+// WebSocket. No prompt
 // is ever sent, so the check needs no model credentials and no network.
 //
 // Usage: ZODER_ENGINE_BIN=<path to engine binary> npm --prefix ui run test:sidecar-contract
@@ -15,6 +16,14 @@ import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 
 const WAIT_MS = 30_000;
+// `session/load` is bounded more loosely than the other steps: loading
+// activates the session, and session activation is where SessionStart hooks
+// run. A developer machine with global Claude plugin hooks can spend minutes
+// there (measured ~2 min on the reference machine, in a hook that provisions a
+// Python venv per project directory), while the nightly runner has no such
+// plugins and answers in well under a second. Still finite, so a wedged engine
+// fails the run instead of hanging the job.
+const LOAD_WAIT_MS = 240_000;
 const POLL_MS = 250;
 const REDACTED = "***";
 
@@ -337,6 +346,26 @@ async function main() {
       throw new Error(`session/new returned no sessionId: ${JSON.stringify(session)}`);
     }
     console.log("session/new ok");
+
+    // 4) session/load for that session, same params shape the UI sends in
+    // connection.ts `loadSession`. This is the path the store's replay capture
+    // rides on, so a load that errors is a contract break the smoke must catch.
+    // The replay content itself is not asserted: an empty session legitimately
+    // replays nothing, and the ordering of replayed chunks is covered by unit
+    // tests rather than by this no-prompt smoke.
+    const loaded = await rpc(
+      socket,
+      3,
+      "session/load",
+      { sessionId: session.sessionId, cwd: home, mcpServers: [] },
+      LOAD_WAIT_MS,
+    );
+    if (!loaded || typeof loaded !== "object") {
+      throw new Error(
+        `session/load did not return an object: ${JSON.stringify(loaded)}`,
+      );
+    }
+    console.log("session/load ok");
   } catch (error) {
     fail(`failed: ${error instanceof Error ? error.message : String(error)}`, stderr.trim());
   } finally {
