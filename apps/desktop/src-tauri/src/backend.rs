@@ -396,6 +396,9 @@ fn drain_stderr(mut stderr: ChildStderr, tail: Arc<Mutex<StderrTail>>) {
 pub struct StdioSupervisor {
     child: Option<Child>,
     job: Option<usize>,
+    /// Whether the current child sits in a job object, i.e. whether stop/drop can
+    /// reach its whole tree.
+    tree_managed: bool,
     stdout: Option<ChildStdout>,
     /// Never read here: holding the handle keeps the child's stdin open, which a
     /// stdio backend would otherwise read as an immediate end of input.
@@ -415,6 +418,7 @@ impl StdioSupervisor {
         Self {
             child: None,
             job: None,
+            tree_managed: false,
             stdout: None,
             stdin: None,
             stderr: Arc::new(Mutex::new(StderrTail::default())),
@@ -465,6 +469,7 @@ impl StdioSupervisor {
         self.stdout = child.stdout.take();
         self.stdin = child.stdin.take();
         self.child = Some(child);
+        self.tree_managed = job.is_some();
         self.job = job;
         Ok(())
     }
@@ -486,6 +491,15 @@ impl StdioSupervisor {
     /// The direct child's pid, for diagnostics and tests.
     pub fn pid(&self) -> Option<u32> {
         self.child.as_ref().map(Child::id)
+    }
+
+    /// Whether the child was placed in a job object at start. When this is
+    /// `false` (for example because Zoder itself already runs inside a job that
+    /// forbids nesting), `stop` and `Drop` kill only the direct child, so
+    /// grandchildren the backend spawned may be left behind; the start path
+    /// still succeeds and logs the degraded cleanup so EB T007 can surface it.
+    pub fn tree_managed(&self) -> bool {
+        self.tree_managed
     }
 
     /// Hands the stdout pipe to the ACP pump (EB T004); reading it anywhere else
@@ -511,6 +525,7 @@ impl StdioSupervisor {
         // `KILL_ON_JOB_CLOSE` takes the grandchildren with it; killing only the
         // direct child would orphan them.
         crate::platform::close_child_job(self.job.take());
+        self.tree_managed = false;
         self.stdout = None;
         self.stdin = None;
         // The drain thread ends when the pipe closes. Joining it here could hang
@@ -597,7 +612,15 @@ where
             return Err(SPAWN_CANCELLED.to_string());
         }
         match factory() {
-            Ok(supervisor) => return Ok(supervisor),
+            Ok(supervisor) => {
+                // A cancel that landed while the factory was spawning must not
+                // hand back a live child: dropping the supervisor terminates it.
+                if cancel.load(Ordering::SeqCst) {
+                    drop(supervisor);
+                    return Err(SPAWN_CANCELLED.to_string());
+                }
+                return Ok(supervisor);
+            }
             Err(error) => last_error = error,
         }
         // A cancel that arrived during the attempt must not be swallowed by the
@@ -924,7 +947,7 @@ mod tests {
     #[cfg(windows)]
     mod process {
         use super::*;
-        use std::cell::Cell;
+        use std::cell::{Cell, RefCell};
         use std::ffi::OsStr;
         use std::sync::mpsc::Receiver;
 
@@ -1317,6 +1340,27 @@ mod tests {
         }
 
         #[test]
+        fn a_normally_spawned_child_is_tree_managed() {
+            let root = temp_root("tree-managed");
+            let profile = long_lived_profile(&root);
+            let mut supervisor = StdioSupervisor::new();
+            assert!(!supervisor.tree_managed());
+
+            supervisor.start(&profile, &[]).unwrap();
+
+            assert!(
+                supervisor.tree_managed(),
+                "the test environment could not attach the child to a job object"
+            );
+            supervisor.stop();
+            assert!(
+                !supervisor.tree_managed(),
+                "a stopped child still claims a managed tree"
+            );
+            fs::remove_dir_all(root).ok();
+        }
+
+        #[test]
         fn starting_the_same_profile_again_replaces_the_first_child() {
             let root = temp_root("replace-child");
             let profile = long_lived_profile(&root);
@@ -1440,6 +1484,32 @@ mod tests {
 
             assert_eq!(calls.get(), 0);
             assert!(is_cancelled(&error), "{error}");
+        }
+
+        #[test]
+        fn a_cancel_during_a_successful_attempt_terminates_the_child() {
+            let root = temp_root("cancel-after-spawn");
+            let profile = long_lived_profile(&root);
+            let cancel = AtomicBool::new(false);
+            let pipes: RefCell<Option<(Receiver<()>, Receiver<()>)>> = RefCell::new(None);
+
+            let factory = || {
+                let mut supervisor = StdioSupervisor::new();
+                supervisor.start(&profile, &[])?;
+                let (data, closed) = watch_stdout(supervisor.take_stdout().expect("stdout pipe"));
+                wait_for_output(&data);
+                *pipes.borrow_mut() = Some((data, closed));
+                // The user cancels while the factory is inside a successful attempt.
+                cancel.store(true, Ordering::SeqCst);
+                Ok(supervisor)
+            };
+
+            let error = spawn_with_policy(factory, &cancel, &fast_policy(3)).unwrap_err();
+
+            assert!(is_cancelled(&error), "{error}");
+            let (_, closed) = pipes.into_inner().expect("stdout pipe");
+            wait_for_eof(&closed, "the child outlived the cancelled spawn");
+            fs::remove_dir_all(root).ok();
         }
 
         #[test]
