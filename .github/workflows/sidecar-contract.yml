@@ -1,0 +1,61 @@
+name: sidecar contract
+
+# Nightly smoke of the ACP contract the UI depends on: build the real sidecar,
+# then drive `initialize` and `session/new` against it over the ACP socket.
+# Nightly only on purpose: it builds goose from source, so it must never enter
+# the PR gate (see ci.yml, which stubs the sidecar binary instead).
+on:
+  schedule:
+    # Daily at 05:11 UTC; the release channel ships new engine builds often.
+    - cron: '11 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sidecar-contract
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install UI dependencies
+        shell: pwsh
+        working-directory: ui
+        run: npm ci
+
+      - name: Build sidecar
+        shell: pwsh
+        run: ./scripts/build-goose.ps1
+
+      # The contract script removes its temp home (and the engine log inside it)
+      # in `finally`, so the output is teed to a file we can upload. `exit
+      # $LASTEXITCODE` keeps the pipeline from masking a failure.
+      - name: Contract smoke
+        shell: pwsh
+        env:
+          ZODER_ENGINE_BIN: apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe
+        run: |
+          npm --prefix ui run test:sidecar-contract 2>&1 | Tee-Object -FilePath sidecar-contract.log
+          exit $LASTEXITCODE
+
+      - name: Upload contract log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sidecar-contract-log
+          path: sidecar-contract.log
+          if-no-files-found: warn
