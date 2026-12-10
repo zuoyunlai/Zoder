@@ -1165,6 +1165,32 @@ describe("app store sessions", () => {
     });
   });
 
+  it("redacts secrets in permission details", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s1");
+
+    const pending = connection.requestPermission({
+      sessionId: store.getState().currentId as string,
+      toolCall: {
+        toolCallId: "t1",
+        title: "运行命令",
+        rawInput: {
+          command: "export KEY=sk-abcdefghijklmnopqrstuvwxyz012345",
+        },
+      },
+      options: [{ optionId: "allow", name: "允许", kind: "allow_once" }],
+    });
+
+    const details = store.getState().permission?.details ?? "";
+    expect(details).not.toContain("abcdefghijklmnopqrstuvwxyz");
+    expect(details).toContain("*".repeat(20));
+
+    store.getState().answerPermission("allow");
+    await pending;
+  });
+
   it("adds a done attention item when a background run ends", async () => {
     localStorage.clear();
     const connection = new FakeConnection();
@@ -2245,6 +2271,29 @@ describe("app store elicitations", () => {
     expect(
       store.getState().attention.some((item) => item.kind === "elicitation"),
     ).toBe(false);
+  });
+
+  it("cancels a pending elicitation when the turn is cancelled", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const pending = connection.emitElicitation({
+      mode: "form",
+      sessionId: "s2",
+      message: "Pick a name",
+      requestedSchema: { type: "object", properties: {} },
+    });
+    expect(store.getState().elicitation).not.toBeNull();
+
+    await store.getState().cancel();
+
+    expect(store.getState().elicitation).toBeNull();
+    expect(
+      store.getState().attention.some((item) => item.kind === "elicitation"),
+    ).toBe(false);
+    await expect(pending).resolves.toEqual({ action: "cancel" });
   });
 
   it("holds an elicitation for another session until it is opened", async () => {

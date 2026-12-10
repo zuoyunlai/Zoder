@@ -103,6 +103,64 @@ describe("connectAcp", () => {
     expect(socket.protocols).toEqual(["zoder-ticket.ticket-123"]);
   });
 
+  it("reports the bundled app version in clientInfo", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.initialize();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.params.clientInfo).toEqual({
+      name: "Zoder",
+      version: __APP_VERSION__,
+    });
+
+    socket.respond(frame, {
+      protocolVersion: 1,
+      agentCapabilities: {},
+      agentInfo: { name: "goose", version: "1.61.1" },
+      authMethods: [],
+    });
+    await pending;
+  });
+
+  it("rejects instead of hanging when the socket closes before opening", async () => {
+    class ClosingWebSocket extends FakeWebSocket {
+      constructor(url: string, protocols?: string[]) {
+        super(url, protocols, false);
+        queueMicrotask(() => this.close());
+      }
+    }
+
+    await expect(
+      connectAcp({
+        acpUrl: "ws://127.0.0.1:3284/acp",
+        token: "s3cret",
+        WebSocketImpl: ClosingWebSocket as unknown as typeof WebSocket,
+        retryDelayMs: 1,
+        connectTimeoutMs: 50,
+      }),
+    ).rejects.toThrow(/closed|websocket/i);
+  });
+
+  it("rejects instead of hanging when the handshake never completes", async () => {
+    class SilentWebSocket extends FakeWebSocket {
+      constructor(url: string, protocols?: string[]) {
+        super(url, protocols, false);
+      }
+    }
+
+    await expect(
+      connectAcp({
+        acpUrl: "ws://127.0.0.1:3284/acp",
+        token: "s3cret",
+        WebSocketImpl: SilentWebSocket as unknown as typeof WebSocket,
+        retryDelayMs: 1,
+        connectTimeoutMs: 20,
+      }),
+    ).rejects.toThrow(/timeout|websocket/i);
+  });
+
   it("sends initialize with protocol version 1", async () => {
     const { connection, socket } = await connect();
 

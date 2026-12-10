@@ -202,6 +202,8 @@ fn run_watch(
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
+    // SAFETY: `wide` is NUL-terminated and outlives the call; the directory is
+    // opened for overlapped change notifications.
     let handle = unsafe {
         CreateFileW(
             wide.as_ptr(),
@@ -216,8 +218,11 @@ fn run_watch(
     if handle == INVALID_HANDLE_VALUE {
         return;
     }
+    // SAFETY: null name and security attributes request an unnamed
+    // auto-reset event; the handle is null-checked next.
     let event = unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) };
     if event.is_null() {
+        // SAFETY: `handle` was opened above and is closed once on this path.
         unsafe { CloseHandle(handle) };
         return;
     }
@@ -233,8 +238,13 @@ fn run_watch(
         if stop.load(Ordering::Relaxed) {
             break;
         }
+        // SAFETY: OVERLAPPED is plain-old-data; zeroing yields a valid value,
+        // and `hEvent` is then set to the live event handle.
         let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
         overlapped.hEvent = event;
+        // SAFETY: `handle` is a live overlapped directory handle, `buffer` is a
+        // writable allocation of the given length, and `overlapped` outlives
+        // the pending I/O until completion is observed below.
         let started = unsafe {
             ReadDirectoryChangesW(
                 handle,
@@ -247,6 +257,8 @@ fn run_watch(
                 None,
             )
         };
+        // SAFETY: GetLastError has no preconditions and is read immediately
+        // after the failing call.
         if started == 0 && unsafe { GetLastError() } != ERROR_IO_PENDING {
             break;
         }
@@ -256,6 +268,7 @@ fn run_watch(
             if stop.load(Ordering::Relaxed) {
                 break;
             }
+            // SAFETY: `event` is a live event handle owned by this thread.
             let wait = unsafe { WaitForSingleObject(event, 250) };
             if wait == WAIT_OBJECT_0 {
                 completed = true;
@@ -267,6 +280,8 @@ fn run_watch(
         }
 
         if stop.load(Ordering::Relaxed) {
+            // SAFETY: cancelling and waiting on the overlapped operation before
+            // the buffers go out of scope keeps the kernel from touching them.
             unsafe {
                 CancelIoEx(handle, &overlapped);
                 WaitForSingleObject(event, 2000);
@@ -278,8 +293,11 @@ fn run_watch(
         }
 
         let mut transferred = 0u32;
+        // SAFETY: `overlapped` belongs to the completed ReadDirectoryChangesW
+        // call and `transferred` is a valid out-param.
         let read = unsafe { GetOverlappedResult(handle, &overlapped, &mut transferred, 0) };
         if read == 0 {
+            // SAFETY: GetLastError has no preconditions.
             if unsafe { GetLastError() } == ERROR_OPERATION_ABORTED {
                 break;
             }
@@ -298,6 +316,8 @@ fn run_watch(
         on_change(paths);
     }
 
+    // SAFETY: this is the final cleanup: cancel any outstanding I/O, wait for
+    // the kernel to release the buffers, then close the handles owned here.
     unsafe {
         CancelIoEx(handle, std::ptr::null());
         WaitForSingleObject(event, 2000);

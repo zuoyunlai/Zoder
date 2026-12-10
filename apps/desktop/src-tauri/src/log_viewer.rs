@@ -38,9 +38,14 @@ pub fn list_logs_in(dir: &Path) -> std::io::Result<Vec<LogFile>> {
 }
 
 pub fn read_tail_from(path: &Path, max_bytes: usize) -> std::io::Result<String> {
-    let bytes = std::fs::read(path)?;
-    let start = bytes.len().saturating_sub(max_bytes);
-    let slice = &bytes[start..];
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    let len = file.seek(SeekFrom::End(0))? as usize;
+    let start = len.saturating_sub(max_bytes);
+    file.seek(SeekFrom::Start(start as u64))?;
+    let mut bytes = Vec::with_capacity(len - start);
+    file.read_to_end(&mut bytes)?;
+    let slice = bytes.as_slice();
     // Keep the first complete line when the tail starts mid-line.
     let slice = if start > 0 {
         match slice.iter().position(|byte| *byte == b'\n') {

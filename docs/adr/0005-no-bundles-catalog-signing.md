@@ -2,7 +2,7 @@
 
 - 状态：已取代（bundle/catalog 部分由 ADR 0006 取代；签名仍暂缓）
 - 日期：2026-12-09
-- 关联：`参考/spec-kit-borrowing-report.md`、`docs/specs/install-import-safety/PRODUCT.md`、`docs/specs/bundles-catalog/PRODUCT.md`
+- 关联：`docs/specs/install-import-safety/PRODUCT.md`、`docs/specs/bundles-catalog/PRODUCT.md`（研究笔记 `参考/spec-kit-borrowing-report.md` 仅本地保留，不入库）
 
 ## 背景
 

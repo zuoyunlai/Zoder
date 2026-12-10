@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { TranscriptItem } from "./acp/transcript";
 import {
+  createSkillUsageTracker,
   loadSkillUsage,
   recordSkillUsage,
   saveSkillUsage,
@@ -59,5 +60,41 @@ describe("skillUsageStore", () => {
   it("ignores malformed storage", () => {
     window.localStorage.setItem("zoder.skillUsage.v1", "{not json");
     expect(loadSkillUsage()).toEqual({ counts: {}, seen: [] });
+  });
+
+  it("coalesces streaming bursts into one scan and save", () => {
+    const scheduled: Array<() => void> = [];
+    const saves: Array<Record<string, number>> = [];
+    let loads = 0;
+    const track = createSkillUsageTracker({
+      load: () => {
+        loads += 1;
+        return { counts: {}, seen: [] };
+      },
+      save: (totals) => {
+        saves.push(totals.counts);
+      },
+      schedule: (callback) => {
+        scheduled.push(callback);
+      },
+    });
+
+    track([tool("a", "Load Skill · verify")]);
+    track([
+      tool("a", "Load Skill · verify"),
+      tool("b", "Load Skill · verify"),
+    ]);
+
+    expect(scheduled).toHaveLength(1);
+    expect(loads).toBe(0);
+    scheduled[0]();
+    expect(loads).toBe(1);
+    expect(saves).toEqual([{ verify: 2 }]);
+
+    track([tool("a", "Load Skill · verify"), tool("b", "Load Skill · verify")]);
+    expect(scheduled).toHaveLength(2);
+    scheduled[1]();
+    expect(loads).toBe(1);
+    expect(saves).toHaveLength(1);
   });
 });

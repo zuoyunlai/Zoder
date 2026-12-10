@@ -250,7 +250,7 @@ pub fn save_prompt(
     }
     let dir = config_dir(&state).join("prompts");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join(name), content).map_err(|e| e.to_string())
+    crate::fsutil::atomic_write(&dir.join(name), content.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

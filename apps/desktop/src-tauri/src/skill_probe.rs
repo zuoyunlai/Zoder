@@ -47,18 +47,29 @@ pub fn safe_skill_dir(name: &str) -> String {
     out
 }
 
+fn frontmatter_value(label: &str, value: &str) -> Result<String, String> {
+    if value.contains(['\r', '\n']) {
+        return Err(format!("技能{label}不能包含换行"));
+    }
+    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+    Ok(format!("\"{escaped}\""))
+}
+
 pub fn write_probe_workspace(
     workspace: &Path,
     name: &str,
     description: &str,
     content: &str,
 ) -> Result<(), String> {
+    let name_value = frontmatter_value("名称", name)?;
+    let description_value = frontmatter_value("描述", description)?;
     let directory = workspace
         .join(".agents")
         .join("skills")
         .join(safe_skill_dir(name));
     fs::create_dir_all(&directory).map_err(|error| format!("无法创建探测技能目录：{error}"))?;
-    let text = format!("---\nname: {name}\ndescription: {description}\n---\n\n{content}\n");
+    let text =
+        format!("---\nname: {name_value}\ndescription: {description_value}\n---\n\n{content}\n");
     fs::write(directory.join("SKILL.md"), text)
         .map_err(|error| format!("无法写入探测技能：{error}"))
 }
@@ -405,10 +416,57 @@ mod tests {
                 .join("SKILL.md"),
         )
         .unwrap();
-        assert!(text.contains("name: my skill"));
-        assert!(text.contains("description: 当用户要导出时使用"));
+        assert!(text.contains("name: \"my skill\""));
+        assert!(text.contains("description: \"当用户要导出时使用\""));
         assert!(text.contains("先确认格式。"));
         fs::remove_dir_all(base).ok();
+    }
+
+    #[test]
+    fn quotes_and_escapes_frontmatter_values() {
+        let base = unique_root();
+        let paths = probe_paths(&base, "p2");
+        write_probe_workspace(&paths.workspace, "a\"b\\c", "desc: injected", "body").unwrap();
+
+        let text = fs::read_to_string(
+            paths
+                .workspace
+                .join(".agents")
+                .join("skills")
+                .join("a-b-c")
+                .join("SKILL.md"),
+        )
+        .unwrap();
+        assert!(text.contains("name: \"a\\\"b\\\\c\""));
+        assert!(text.contains("description: \"desc: injected\""));
+        fs::remove_dir_all(base).ok();
+    }
+
+    #[test]
+    fn rejects_multiline_frontmatter_values() {
+        let base = unique_root();
+        let paths = probe_paths(&base, "p3");
+        let error =
+            write_probe_workspace(&paths.workspace, "skill", "line1\ninjected: true", "body")
+                .unwrap_err();
+        assert!(error.contains("换行"), "{error}");
+        assert!(!paths
+            .workspace
+            .join(".agents")
+            .join("skills")
+            .join("skill")
+            .join("SKILL.md")
+            .exists());
+        fs::remove_dir_all(base).ok();
+    }
+
+    #[test]
+    fn probe_slots_are_reserved_before_the_engine_starts() {
+        stop_all();
+        assert!(reserve_probe("p1").is_ok());
+        assert!(reserve_probe("p2").is_ok());
+        assert!(reserve_probe("p3").is_err());
+        stop_all();
     }
 
     #[test]

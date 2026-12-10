@@ -18,6 +18,7 @@ import type {
   ToolPermissionLevel,
 } from "../acp/connection";
 import { parseOAuthUrl } from "../mcpAuth";
+import { redactText } from "../redaction";
 import { connectAcp } from "../acp/connection";
 import {
   applyNativeSubagent,
@@ -95,7 +96,7 @@ import {
   type SkillEntry,
   type SkillInput,
 } from "../skills";
-import { recordSkillUsage, saveSkillUsage } from "../skillUsageStore";
+import { createSkillUsageTracker } from "../skillUsageStore";
 import type { GooseApp } from "../apps";
 import type { SlashCommand } from "../slashCommands";
 import {
@@ -294,9 +295,11 @@ function formatDetails(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
   try {
     const text = JSON.stringify(value, null, 2);
-    return text.length > 2000 ? `${text.slice(0, 2000)}…` : text;
+    return text.length > 2000
+      ? `${redactText(text.slice(0, 2000))}…`
+      : redactText(text);
   } catch {
-    return String(value).slice(0, 2000);
+    return redactText(String(value).slice(0, 2000));
   }
 }
 
@@ -852,6 +855,26 @@ function createState(
     });
   }
 
+  function cancelPendingElicitations(sessionId?: string) {
+    const kept: typeof pendingElicitations = [];
+    for (const pending of pendingElicitations.splice(0)) {
+      if (sessionId && pending.sessionId !== sessionId) {
+        kept.push(pending);
+        continue;
+      }
+      pending.resolve({ action: "cancel" });
+      if (pending.attentionId) {
+        attentionItems = removeAttentionItem(
+          attentionItems,
+          pending.attentionId,
+        );
+      }
+    }
+    pendingElicitations.push(...kept);
+    publishAttention();
+    syncElicitation();
+  }
+
   function resolveElicitation(
     action: "accept" | "decline" | "cancel",
     content?: Record<string, unknown>,
@@ -1313,17 +1336,7 @@ function createState(
           }
           const wasStreaming = get().status === "streaming";
           resolveAllPermissions({ outcome: { outcome: "cancelled" } });
-          for (const pending of pendingElicitations.splice(0)) {
-            pending.resolve({ action: "cancel" });
-            if (pending.attentionId) {
-              attentionItems = removeAttentionItem(
-                attentionItems,
-                pending.attentionId,
-              );
-            }
-          }
-          publishAttention();
-          syncElicitation();
+          cancelPendingElicitations();
           if (wasStreaming) {
             publishLocalEvent("error", null, {
               message: "连接已断开",
@@ -2933,6 +2946,7 @@ function createState(
         resolvePermissionsForSession(sessionId, {
           outcome: { outcome: "cancelled" },
         });
+        cancelPendingElicitations(sessionId);
       }
       set({ status: "ready" });
       if (sessionId) notifyIdle(sessionId);
@@ -3282,8 +3296,9 @@ export const useAppStore = create<AppState>()((set, get) =>
   ),
 );
 
+const trackSkillUsage = createSkillUsageTracker();
+
 useAppStore.subscribe((state, previous) => {
   if (state.items === previous.items) return;
-  const { totals, changed } = recordSkillUsage(state.items);
-  if (changed) saveSkillUsage(totals);
+  trackSkillUsage(state.items);
 });

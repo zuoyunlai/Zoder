@@ -46,8 +46,9 @@ impl Drop for RestartGuard {
     }
 }
 
-#[tauri::command]
-pub async fn restart_backend(state: State<'_, GooseState>) -> Result<(), String> {
+// Blocking process control runs on Tauri's blocking pool, not an async worker.
+#[tauri::command(async)]
+pub fn restart_backend(state: State<'_, GooseState>) -> Result<(), String> {
     if RESTART_IN_PROGRESS
         .compare_exchange(
             false,

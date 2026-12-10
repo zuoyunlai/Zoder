@@ -51,6 +51,8 @@ fn enable_keepalive(stream: &TcpStream, idle_secs: u32, interval_secs: u32) {
         keepaliveinterval: interval_secs * 1000,
     };
     let mut returned = 0u32;
+    // SAFETY: the socket handle is live, `alive` matches tcp_keepalive with its
+    // exact size, and all out-pointers are valid for the call.
     unsafe {
         WSAIoctl(
             stream.as_raw_socket() as _,
