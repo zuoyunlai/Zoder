@@ -519,6 +519,109 @@ describe("app store sessions", () => {
     ).toHaveLength(1);
   });
 
+  it("clears the replay capture when a captured load fails", async () => {
+    const connection = new FakeConnection();
+    connection.replayForSession("s1", []);
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    await store.getState().openSession("s2");
+    expect(store.getState().items).toHaveLength(2);
+    await store.getState().openSession("s1");
+
+    // Switching back restores s2's snapshot, so its reload is captured.
+    connection.failLoads = true;
+    await store.getState().openSession("s2");
+
+    expect(store.getState().currentId).toBe("s2");
+    expect(store.getState().status).toBe("error");
+    expect(store.getState().error).toBe("load failed");
+    // The restored snapshot survives the failed reload instead of emptying.
+    expect(store.getState().items).toHaveLength(2);
+    expect(transcriptText(store.getState().items[1])).toBe("历史回答");
+
+    // A capture left behind by the failed load would swallow later updates
+    // into a buffer nothing ever reconciles.
+    connection.emitUpdate("s2", {
+      sessionUpdate: "user_message_chunk",
+      content: { type: "text", text: "失败后提问" },
+    });
+
+    expect(store.getState().items).toHaveLength(3);
+    expect(transcriptText(store.getState().items[2])).toBe("失败后提问");
+  });
+
+  it("does not restore a snapshot into the in-flight reload reset", async () => {
+    const connection = new FakeConnection();
+    connection.replayForSession("s1", [
+      {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "s1 历史问题" },
+      },
+      {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "s1 历史回答" },
+      },
+    ]);
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    await store.getState().openSession("s2");
+    await store.getState().openSession("s1");
+    expect(store.getState().items).toHaveLength(2);
+    // s2 now keeps a snapshot the in-flight reload will restore first.
+
+    const persisted: SessionUpdate[] = [
+      {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "历史问题" },
+      },
+      {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "历史回答" },
+      },
+      {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "追问" },
+      },
+      {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "追问回答" },
+      },
+    ];
+    connection.replayForSession("s2", persisted);
+    connection.holdLoads = true;
+    const held = store.getState().openSession("s2");
+    await vi.waitFor(() => expect(connection.loads).toBe(3));
+
+    // Preview from the snapshot while the reload is still in flight.
+    expect(store.getState().items).toHaveLength(2);
+
+    // Leave and come back while that reload is still running.
+    await store.getState().openSession("s1");
+    expect(store.getState().items).toHaveLength(2);
+    const reopened = store.getState().openSession("s2");
+
+    // The in-flight branch owns the view: empty, not the stale snapshot.
+    expect(store.getState().currentId).toBe("s2");
+    expect(store.getState().items).toHaveLength(0);
+    // Re-entering an in-flight session reuses its load instead of starting one.
+    expect(connection.loads).toBe(4);
+
+    connection.releasePendingLoad();
+    await Promise.all([held, reopened]);
+
+    // The replay fills the view exactly once; the snapshot never prepends.
+    const items = store.getState().items;
+    expect(items).toHaveLength(4);
+    expect(transcriptText(items[0])).toBe("历史问题");
+    expect(items.filter((item) => item.kind === "user")).toHaveLength(2);
+    expect(
+      items.filter((item) => transcriptText(item) === "追问回答"),
+    ).toHaveLength(1);
+    expect(connection.loads).toBe(4);
+  });
+
   it("loads another session's transcript for export without switching", async () => {
     const store = makeStore();
     await store.getState().init();
