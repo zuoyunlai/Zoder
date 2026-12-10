@@ -2,7 +2,7 @@
 
 - 代码核实日期：2026-12-09
 - 手工核实：2026-12-10 在本机跑了一轮 `goose acp`（stdio）与 `goose serve`（WS）的 ACP 序列，被测版本 **goose 1.61.1**（PATH 安装的发行版，不是 `.build/goose` 的 v1.62.0，也不是 §5 的规划版本）；结论回填在 §1、§2、§4、§8、§9。同日 21:30–21:33（本机时间）又按 §5 的预设命令逐条跑了四个内置适配器：goose 与 Claude Code 跑通 `initialize` → `session/new` → `session/prompt`，Codex 只到 `initialize`（`session/new` 被拒），Gemini CLI 未安装、只记到启动失败；记录见 §5 与 §8.1
-- 代码核实：`feat/external-backend` 分支，提交 `678b550` 为止的 T001–T022 与 T028–T033；T023（文档）、T024（e2e）见各节，T025–T027 为实测，T033 的四个预设手工运行见 §5 与 §8.1，T034–T035 未做；引用 Zoder 自身代码时只给文件与符号，不给行号（行号会漂移）
+- 代码核实：`feat/external-backend` 分支，提交 `de9959d` 为止的 T001–T022 与 T028–T033（T032、T033 为文档提交）；T023（文档）、T024（e2e）见各节，T025–T027 为实测，T033 的四个预设手工运行见 §5 与 §8.1，T034–T035 未做；引用 Zoder 自身代码时只给文件与符号，不给行号（行号会漂移）
 - 上游基线：goose `v1.62.0`（tag `v1.62.0`，commit `12226d4`，见 `patches/goose/README.md`；本地 `.build/goose` 不提交）
 - ACP SDK：`@agentclientprotocol/sdk` 1.5.0（`ui/package.json`），其常量 `PROTOCOL_VERSION = 1`
 - 许可证：Apache-2.0（见 `licenses/goose-LICENSE` 与 `THIRD_PARTY_NOTICES.md`）
@@ -168,7 +168,7 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 
 外部后端必须在 `initialize` 后至少发送前四类通知（`user_message_chunk`、`agent_message_chunk`、`tool_call`、`tool_call_update`）；否则即使方法矩阵通过，也不能视为核心可用。
 
-## 5. 内置适配器预设（FR-016；本分支已实现，四个预设已于 2026-12-10 在本机运行核实）
+## 5. 内置适配器预设（FR-016；本分支已实现；四个预设已于 2026-12-10 在本机逐条尝试：goose 与 Claude Code 跑通 `initialize`/`session/new`/`session/prompt`，Codex 止于 `initialize`，Gemini 未安装）
 
 预设表在本分支已经落地：数据表在 `ui/src/backendPresets.ts` 与 `apps/desktop/src-tauri/src/backend_presets.rs`（两张表逐值镜像，两侧测试断言同一组不变量），依赖探测是 `backend::probe_preset_dependencies`（Tauri 命令 `backend_probe_presets`，T029），`npx` 的 Windows 解析是 `backend::resolve_npx` 与 `backend::resolve_preset`（Tauri 命令 `backend_resolve_preset`，T030/T031），预设选择器在 `ui/src/components/settings/BackendSettings.tsx` 的后端表单里（只在新增 stdio 后端时出现，T031）。预设仍是**只读的表单模板**：选中它只填一份 `BackendProfile` 草稿，草稿照样要过 `backend::validate_profile` 与 FR-012 的命令确认；表里的命令名保持裸名（`goose`、`npx`、`gemini`），要能启动必须先经解析器换成真实路径。
 
@@ -181,14 +181,14 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 | Codex | stdio | `npx -y @agentclientprotocol/codex-acp@2.13.0` | npm 2.13.0 | 2026-12-09 规划核对；2026-12-10 本机实测 `initialize.agentInfo.version` 为 `2.13.0`，与钉住值一致，但同一轮 `session/new` 被 `-32000 Authentication required` 拒绝、会话未建成（`t033/codex.json`） | [codex-acp (npm)](https://www.npmjs.com/package/@agentclientprotocol/codex-acp) | 适配器启动并固定自己的 `codex app-server` 版本 |
 | Gemini CLI | stdio | `gemini --acp`（旧版 `--experimental-acp`） | 以用户安装版本为准（表里是 `user-installed`） | 2026-12-09 规划核对；本机未安装：`where.exe gemini` 退出码 1、无命中，任何 ACP 序列都没跑，保持未验证（`t033/where-decoded.json`、`t033/gemini.json`） | [Gemini CLI ACP Mode](https://geminicli.com/docs/cli/acp-mode) | 使用 Gemini CLI 自己的登录 |
 
-各适配器的 Windows 运行条件（2026-12-10 本机实测；脚本与结果在 `.superpowers/sdd/external-backend/t033/`，不入库）：
+各适配器的 Windows 运行条件（2026-12-10 本机实测与读代码结论混列，逐条已标注；脚本与结果在 `.superpowers/sdd/external-backend/t033/`，不入库）：
 
 - **实际启动链路**：两个 npx 适配器确实是用 `D:\Program Files\nodejs\node.exe` + 同目录 `node_modules\npm\bin\npx-cli.js` 起的，Zoder 侧没有 shell（`t033/host-verify.txt`、`t033/npx-cache-installed.txt`；同一条 `node.exe npx-cli.js --version` 在 1445 ms 内打印出 `11.20.0`，见 `t033/shim-spawn-test.json` 的 `node-npx-cli`）。npm 自己随后用 `cmd.exe /d /s /c claude-agent-acp`（Codex 是 `codex-acp`）启动 `.bin` 入口，再起 `node …\dist\index.js`，最后起适配器自带的原生二进制：Claude Code 是 `@anthropic-ai/claude-agent-sdk-win32-x64\claude.exe`，Codex 是 `@openai/codex-win32-x64\vendor\x86_64-pc-windows-msvc\codex.exe`（`t033/claude.json`、`t033/codex.json` 的 `steps.processesAtInit`）。这一层 `cmd.exe` 是 npm 的选择，与 Zoder 的 `raw_arg` 决策无关。
 - **起不来的形态（本机实测）**：无扩展名入口是 `#!/bin/sh`，`spawn` 得到 `ENOENT`；`.cmd` 得到 `EINVAL`；npm 的 `.bin` 目录里没有任何 `.exe`（`t033/shim-spawn-test.json`、`t033/where-decoded.json` 的 `binShapes`；对照组 `goose.exe` 首字节 `4d 5a`）。这正是选择器只认 `.exe` 的理由：`backend::resolve_npx` 带的 `cmd.exe /d /s /c` 兜底必须经 `raw_arg` 才不会被 Rust 的 argv 重引用破坏，而 stdio supervisor 不走这条路，所以 `backend::resolve_preset` 把这个兜底当错误返回（`CMD_SHIM_REJECTED`，读代码得出）。**两条拒绝分支本身只是间接确认**：本机 `npx` 同时解析出 `node.exe` + `npx-cli.js`，`CMD_SHIM_REJECTED` 那条路没有被真正触发；`where.exe gemini` 在本机什么都没返回，走的是“未找到”分支，`PRESET_SHIM_NOT_SPAWNABLE` 也没有被真正触发。
-- **首条应答耗时（都含 npx 启动）**：npx 缓存命中时 `initialize` 是 2315 ms（Claude Code）与 28485 ms（Codex）；同一台机器更早一轮含 npm 下载时是 47298 ms 与 75993 ms（`.superpowers/sdd/external-backend/t033/attempt1/*-run1-download.json`）。Codex 缓存命中仍要 28 s 的原因没有查清，所以 20 s 的直连超时只适用于 `.exe` 后端，npx 适配器必须按 240 s 预算对待。
-- **适配器会拉起用户自己的配置**：Claude Code 那一轮里 `claude.exe` 起了用户在设置里配的 MCP 服务器（`npx @playwright/mcp@latest`、`uvx … serena`、GitKraken `gk-alpha mcp`）和一个 `powershell.exe` 的 SessionStart hook；hook 的第一条 `agent_message_chunk` 是一段 Git Bash 未找到的警告（逐字见 §8.1）。这些子进程都在探针进程树下，随 `taskkill /T /F` 一起回收：三个适配器的 `snapshotAfterKill` 都为空，`t033/leftover-check.txt` 里 `goose.exe`/`claude.exe`/`codex.exe`/`gemini.exe` 四个映像名都是 0。
+- **首条应答耗时（都含 npx 启动）**：npx 缓存命中时 `initialize` 是 2315 ms（Claude Code）与 28485 ms（Codex）；同一台机器更早一轮含 npm 下载时是 47298 ms 与 75993 ms（`.superpowers/sdd/external-backend/t033/attempt1/*-run1-download.json`）。所以 npx 适配器的启动要按分钟级估计、不能按 `.exe` 后端的秒级预期（探针自己的预算是 `.exe` 20 s、npx 240 s，见 `t033/config-*.json`；这是探针参数，不是 Zoder 的超时）。Codex 缓存命中仍要 28 s 的原因没有查清。
+- **适配器会拉起用户自己的配置**：`claude.exe` 起了用户设置里配置的 MCP 服务器（进程树见 `t033/claude.json`）和一个 `powershell.exe` 的 SessionStart hook；hook 的第一条 `agent_message_chunk` 是一段 Git Bash 未找到的警告（逐字见 §8.1）。这些子进程都在探针进程树下，随 `taskkill /T /F` 一起回收：三个适配器的 `snapshotAfterKill` 都为空，`t033/leftover-check.txt` 里 `goose.exe`/`claude.exe`/`codex.exe`/`gemini.exe` 四个映像名都是 0。
 - **Gemini CLI**：本机没有 `gemini.exe`、`gemini.cmd` 或无扩展名的 `gemini` 中的任何一个（`t033/where-decoded.json`），`spawn gemini` 直接 `ENOENT`。标准 npm 安装只提供上一段那三种非 PE shim，因此这类安装上选择器会以 `PRESET_SHIM_NOT_SPAWNABLE` 拒绝预填，直到 PATH 上出现 `.exe` 构建——后半句仍是读代码得出，本机没有这样的安装可测。
-- **Goose**：要求 PATH 上一个 `.exe`（`.cmd`、`.bat`、`.ps1` 与无扩展名的 shim 都不算）；winget 安装满足这一条（`t033/host-verify.txt`：`goose` 命中 `…\WinGet\Links\goose.exe`，`initialize` 413 ms）。
+- **Goose**：要求 PATH 上一个 `.exe`（`.cmd`、`.bat`、`.ps1` 与无扩展名的 shim 都不算）；winget 安装满足这一条（`t033/host-verify.txt`：`goose` 命中 `…\WinGet\Links\goose.exe`；`initialize` 413 ms 见 `t033/goose.json`）。
 
 依赖探测与预设解析的事实（读代码得出）：
 
@@ -226,7 +226,7 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 
 ## 8. 未验证项
 
-以下条目来自 `.build/goose`（本次核实环境里不存在该目录）、规划阶段的核对，或尚未完成的手工任务，保留原文，默认不作为已验证事实；只有条目自身写明了实测（时间、脚本与结果文件）的段落例外，条目里的其余部分仍按未验证对待。本节末尾的 §8.1 反过来记录 T033 已经跑出来的部分（四个预设的握手与一条提示回合），与上面的未验证条目互补：
+以下条目来自 `.build/goose`（本次核实环境里不存在该目录）、规划阶段的核对，或尚未完成的手工任务，保留原文，默认不作为已验证事实；只有条目自身写明了实测（时间、脚本与结果文件）的段落例外，条目里的其余部分仍按未验证对待。本节末尾的 §8.1 反过来记录 T033 已经跑出来的部分（三个预设的握手、两条提示回合），与上面的未验证条目互补：
 
 - 回合级行为（goose 1.61.1）：本机 `session/prompt` 每次都返回 `-32603`，`message` 为 “Please check your account with your provider to add more credits, then resend your message to continue.”、`data.reason` 为 `credits_exhausted`。因此成功回合的 `stopReason`、各类 chunk 数据、`tool_call`/`tool_call_update`、`session/request_permission` 的请求与应答形状、`createElicitation` 的表单、图片/嵌入输入的回合全部未验证；没有可用的 provider 额度就无法推进，本轮没有换账号或密钥代跑。
 - `session/cancel`（goose 1.61.1）：没有进行中的回合时，以请求形式发送 `{ sessionId }` 返回 `-32601 Method not found`，stdio 与 serve 都一样；以通知形式（不带 `id`）发送则既无应答也无错误帧（通知形式本来就不回错误），连接继续可用——两种结果都无法区分“被忽略”和“有处理器”。Zoder 发的是通知形式：停止按钮（`ui/src/state/store.ts` 的 `cancel()`）和超时看门狗（同一文件的 `PROMPT_INACTIVITY_MS` 那段）都调 `connection.cancel`，`ui/src/acp/connection.ts` 的 `cancel` 转成 SDK 的 `conn.cancel({ sessionId })`，而 `@agentclientprotocol/sdk` 的 `acp.js` 里 `cancel(params)` 走的是 `sendNotification`。所以上面那条请求形式的 `-32601` 不在 Zoder 的路径上，也不该被当成“goose 没实现取消”。真正的风险方向是反的：通知被 agent 忽略时不会产生任何错误，停止按钮会悄悄失效而回合继续流式输出。回合进行中的取消语义已由 T027 补测（2026-12-10 20:21:57 起跑，本机时间；同一个 PATH 发行版 goose 1.61.1，应答里的 `agentInfo.version` 也是 1.61.1）：在 `goose acp` 上建会话后发一条长提示（`Write a 700-word essay about the history of tea. No preamble.`），首条 `agent_message_chunk` 在提示发出后 8406 ms 到达（长提示的首 token 时延，与 §9 的短提示计时不是同一口径），再等 250 ms，以通知形式发 `session/cancel`（不带 `id`，与 Zoder 停止按钮同形）；取消后 24 ms 就收到 `session/prompt` 的应答 `{ stopReason: "cancelled" }`，整个回合一共 82 个 `agent_message_chunk`，取消之后 0 个（最后一个 chunk 在发出取消前 10 ms 到达），stderr 为空。同一脚本在 20:12 还跑过一次同形序列（那次只打印在控制台、没有落盘），应答同样是 `{ stopReason: "cancelled" }`。所以本机 1.61.1 会执行通知形式的取消，Zoder 的停止按钮在这条路径上不是空操作。仍未覆盖：回合卡在工具执行中时的取消（这条提示没有触发工具）、`goose serve`（WS）上的同一行为，以及取消后同名会话的后续回合是否仍可用；脚本是 `.superpowers/sdd/external-backend/t027/cancel-probe.mjs`，本轮结果写在同一目录的 `cancel-result.json`（两者都不入库）。
