@@ -35,14 +35,37 @@ pub fn clear_provider_key(provider: String) -> Result<(), String> {
     secrets::clear_provider_key(&provider)
 }
 
-static RESTART_IN_PROGRESS: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static RESTART_GATE: RestartGate = RestartGate::new();
 
-struct RestartGuard;
+struct RestartGate(std::sync::atomic::AtomicBool);
 
-impl Drop for RestartGuard {
+impl RestartGate {
+    const fn new() -> Self {
+        RestartGate(std::sync::atomic::AtomicBool::new(false))
+    }
+
+    fn enter(&self) -> Option<RestartGuard<'_>> {
+        self.0
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+            )
+            .is_ok()
+            .then_some(RestartGuard { gate: self })
+    }
+}
+
+struct RestartGuard<'a> {
+    gate: &'a RestartGate,
+}
+
+impl Drop for RestartGuard<'_> {
     fn drop(&mut self) {
-        RESTART_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.gate
+            .0
+            .store(false, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -210,18 +233,9 @@ impl RestartHost for RealRestartHost<'_> {
 // Blocking process control runs on Tauri's blocking pool, not an async worker.
 #[tauri::command(async)]
 pub fn restart_backend(state: State<'_, GooseState>) -> Result<(), String> {
-    if RESTART_IN_PROGRESS
-        .compare_exchange(
-            false,
-            true,
-            std::sync::atomic::Ordering::SeqCst,
-            std::sync::atomic::Ordering::SeqCst,
-        )
-        .is_err()
-    {
+    let Some(_restart_guard) = RESTART_GATE.enter() else {
         return Err("后端正在重启，请稍候".to_string());
-    }
-    let _restart_guard = RestartGuard;
+    };
 
     let mut host = RealRestartHost::new(&state);
     if host.exiting() {
@@ -368,5 +382,14 @@ mod tests {
         assert_eq!(host.ready_calls, 0);
         assert_eq!(host.cleaned, 1);
         assert!(host.commits.is_empty());
+    }
+
+    #[test]
+    fn restart_gate_rejects_overlapping_restart() {
+        let gate = RestartGate::new();
+        let first = gate.enter().expect("first enter");
+        assert!(gate.enter().is_none());
+        drop(first);
+        assert!(gate.enter().is_some());
     }
 }
