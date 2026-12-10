@@ -82,7 +82,11 @@ function invokedCommandNames(since: number): string[] {
 /**
  * Commands that can (re)start a backend process: `restart_backend` dispatches
  * by active kind, and the `backend_*` admin commands go through the switch
- * path, which spawns the bundled sidecar when the target is bundled.
+ * path, which spawns the bundled sidecar when the target is bundled. This path
+ * currently issues none of them — not even the read-only `backend_*` probes
+ * (`backend_list`, `backend_status`, …) — so matching every `backend_*` is
+ * deliberately conservative: tripping on an unexpected command is the safe
+ * direction for FR-015.
  */
 function isBackendLifecycle(command: string): boolean {
   return command === "restart_backend" || command.startsWith("backend_");
