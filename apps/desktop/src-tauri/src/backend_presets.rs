@@ -13,11 +13,12 @@
 //! preference — is EB T030 (`backend::resolve_npx`). A preset is therefore never
 //! itself a runtime profile.
 //!
-//! Everything below is public for EB T029 (dependency probing) and EB T031
-//! (the selector); no runtime code reads the preset table yet. T029 reads
-//! `Dependency::ALL`, `token()` and `where_name()`, so each item that still has
-//! no non-test caller carries its own allow rather than the whole file, and
-//! those allows go away when T031 reads the table.
+//! Everything below is public for EB T029 (dependency probing), EB T030 (the
+//! `npx` preset resolution) and EB T031 (the selector); nothing else reads the
+//! table yet. T029 reads `Dependency::ALL`, `token()` and `where_name()`, and
+//! T030's `resolve_npx` reaches `Node` and `Npx` through the same accessors, so
+//! each item that still has no non-test caller carries its own allow rather
+//! than the whole file, and those allows go away when T031 reads the table.
 
 /// Sentinel: this preset runs whatever version the user installed.
 #[allow(dead_code)] // read by the preset table, which EB T031 consumes

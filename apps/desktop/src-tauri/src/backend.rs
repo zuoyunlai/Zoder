@@ -1403,6 +1403,9 @@ const WHERE_POLL: Duration = Duration::from_millis(10);
 const WHERE_MAX_BYTES: usize = 64 * 1024;
 /// How many resolved paths one probe keeps.
 const WHERE_MAX_ENTRIES: usize = 8;
+/// Code page 65001 (UTF-8): the retry when the OEM page rejects the bytes, and
+/// a legal answer from `GetOEMCP` itself.
+const UTF8_CODEPAGE: u32 = 65001;
 
 /// Probes every dependency the preset table names, in table order.
 ///
@@ -1504,18 +1507,108 @@ fn wait_bounded(child: &mut Child, deadline: Instant) -> bool {
     }
 }
 
+/// The console's OEM code page — the encoding `where.exe` writes through a pipe.
+///
+/// Read per call rather than cached in a `OnceLock`: the console code page can
+/// change (`chcp`) while the process lives, and a stale answer would decode the
+/// next probe with the previous page.
+#[cfg(windows)]
+fn oem_codepage() -> u32 {
+    // SAFETY: `GetOEMCP` takes no parameters, cannot fail and has no
+    // preconditions; it returns the current console output code page.
+    unsafe { windows_sys::Win32::Globalization::GetOEMCP() }
+}
+
+#[cfg(not(windows))]
+fn oem_codepage() -> u32 {
+    0
+}
+
+/// Decodes console output: OEM code page first (that is what pipes carry on
+/// Windows), then strict UTF-8, then lossy UTF-8 as the last resort.
+///
+/// `where.exe` encodes its stdout with the OEM code page when the handle is not
+/// a console, so a UTF-8 only decode mangles every non-ASCII path
+/// (`C:\Users\张三\...`) into replacement characters and the probe then reports
+/// nothing. 65001 is a legal OEM code page, and the strict UTF-8 retry covers
+/// it, so valid UTF-8 output is never double-mangled. A sequence the page
+/// rejects ends in the lossy UTF-8 fallback — one replacement character rather
+/// than a lost answer — and no branch panics.
+#[cfg(windows)]
+fn decode_console(bytes: &[u8], codepage: u32) -> String {
+    decode_with_codepage(bytes, codepage)
+        .or_else(|| decode_with_codepage(bytes, UTF8_CODEPAGE))
+        .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned())
+}
+
+#[cfg(not(windows))]
+fn decode_console(bytes: &[u8], _codepage: u32) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// Strict decode of `bytes` in `codepage`: `None` when the page rejects any of
+/// it, so the caller can fall through to the next candidate.
+#[cfg(windows)]
+fn decode_with_codepage(bytes: &[u8], codepage: u32) -> Option<String> {
+    if bytes.is_empty() {
+        return Some(String::new());
+    }
+    let length = i32::try_from(bytes.len()).ok()?;
+    // SAFETY: the pointer/length pair describes exactly `bytes`, the null
+    // output asks for the required size and writes nothing.
+    let needed = unsafe {
+        windows_sys::Win32::Globalization::MultiByteToWideChar(
+            codepage,
+            windows_sys::Win32::Globalization::MB_ERR_INVALID_CHARS,
+            bytes.as_ptr(),
+            length,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if needed <= 0 {
+        return None;
+    }
+    let mut buffer = vec![0u16; needed as usize];
+    // SAFETY: `buffer` holds exactly the `needed` units the first call asked
+    // for, `bytes` is unchanged and still `length` bytes long.
+    let written = unsafe {
+        windows_sys::Win32::Globalization::MultiByteToWideChar(
+            codepage,
+            windows_sys::Win32::Globalization::MB_ERR_INVALID_CHARS,
+            bytes.as_ptr(),
+            length,
+            buffer.as_mut_ptr(),
+            needed,
+        )
+    };
+    if written <= 0 {
+        return None;
+    }
+    buffer.truncate(written as usize);
+    Some(String::from_utf16_lossy(&buffer))
+}
+
 /// Turns `where.exe`'s stdout into at most [`WHERE_MAX_ENTRIES`] path lines.
 ///
 /// Pure, so the CRLF, blank-line and non-UTF8 cases are testable without a
-/// process. Decoding is lossy and the text is cut at [`WHERE_MAX_BYTES`] before
-/// splitting: a hit is a short absolute path, so a longer answer is a runaway
-/// worth ignoring rather than parsing. Empty lines (including the trailing one)
-/// are dropped; the order `where.exe` printed stays the order reported.
+/// process. The bytes are decoded with the console's OEM code page
+/// ([`decode_console`]) before anything else, and the text is then cut at
+/// [`WHERE_MAX_BYTES`] on a character boundary before splitting: a hit is a
+/// short absolute path, so a longer answer is a runaway worth ignoring rather
+/// than parsing. Empty lines (including the trailing one) are dropped; the
+/// order `where.exe` printed stays the order reported.
 fn parse_where_output(stdout: &[u8]) -> Vec<String> {
-    let decoded = String::from_utf8_lossy(stdout);
+    parse_where_output_with_codepage(stdout, oem_codepage())
+}
+
+/// [`parse_where_output`] with the code page named, so the decode is asserted
+/// against a fixed fixture instead of whatever page the host happens to use.
+fn parse_where_output_with_codepage(stdout: &[u8], codepage: u32) -> Vec<String> {
+    let decoded = decode_console(stdout, codepage);
     // `lines` handles both LF and CRLF; the trim below covers stray padding.
     let text = if decoded.len() <= WHERE_MAX_BYTES {
-        decoded.as_ref()
+        decoded.as_str()
     } else {
         // Cut on a character boundary, or the slice would panic.
         let cut = decoded
@@ -3750,6 +3843,68 @@ mod tests {
 
         assert_eq!(resolved.len(), 1, "{resolved:?}");
         assert!(resolved[0].len() <= WHERE_MAX_BYTES);
+    }
+
+    /// `where.exe` writes its stdout in the OEM code page once the handle is a
+    /// pipe, so the GBK bytes of a CJK user name have to come back as the
+    /// original path. The code page is named instead of read from the host, so
+    /// the assertion holds whichever page this machine uses.
+    #[cfg(windows)]
+    #[test]
+    fn decodes_console_output_with_the_oem_code_page() {
+        // 张 = D5 C5 and 三 = C8 FD in GBK (code page 936).
+        let mut bytes = b"C:\\Users\\".to_vec();
+        bytes.extend_from_slice(&[0xd5, 0xc5, 0xc8, 0xfd]);
+        bytes.extend_from_slice(b"\\npx.cmd\r\n");
+
+        assert_eq!(decode_console(&bytes, 936), "C:\\Users\\张三\\npx.cmd\r\n");
+        // ASCII decodes identically whatever the page, and an empty pipe is an
+        // empty string rather than a decode attempt.
+        assert_eq!(
+            decode_console(b"C:\\tools\\node.exe", 936),
+            "C:\\tools\\node.exe"
+        );
+        assert_eq!(decode_console(b"", 936), "");
+    }
+
+    /// 65001 is a legal OEM code page: the strict UTF-8 retry has to return
+    /// valid UTF-8 unchanged instead of mojibaking it through another page.
+    #[cfg(windows)]
+    #[test]
+    fn decodes_valid_utf8_under_the_utf8_code_page() {
+        let decoded = decode_console("C:\\工具\\node.exe".as_bytes(), 65001);
+
+        assert_eq!(decoded, "C:\\工具\\node.exe");
+        assert!(!decoded.contains('\u{fffd}'), "{decoded}");
+    }
+
+    /// Bytes no page accepts end in the lossy UTF-8 fallback: a replacement
+    /// character where the bad bytes were, never a panic and never a dropped
+    /// answer.
+    #[cfg(windows)]
+    #[test]
+    fn falls_back_to_lossy_decoding_for_invalid_bytes() {
+        // 0xFF is not a GBK lead byte and not a UTF-8 byte either.
+        let bytes = [0xff, 0xfe];
+
+        for codepage in [936, 65001] {
+            let decoded = decode_console(&bytes, codepage);
+            assert!(decoded.contains('\u{fffd}'), "{codepage}: {decoded}");
+        }
+    }
+
+    /// End to end through the seam `probe_dependency` uses: a CJK path in OEM
+    /// bytes has to survive the trim, the split and the cap as itself.
+    #[cfg(windows)]
+    #[test]
+    fn parses_cjk_paths_decoded_from_the_oem_code_page() {
+        let mut bytes = b"  C:\\Users\\".to_vec();
+        bytes.extend_from_slice(&[0xd5, 0xc5, 0xc8, 0xfd]);
+        bytes.extend_from_slice(b"\\npx.cmd  \r\nC:\\next\\npx.cmd\r\n");
+
+        let resolved = parse_where_output_with_codepage(&bytes, 936);
+
+        assert_eq!(resolved, ["C:\\Users\\张三\\npx.cmd", "C:\\next\\npx.cmd"]);
     }
 
     /// Availability is host-dependent, so only the shape is asserted here: one
