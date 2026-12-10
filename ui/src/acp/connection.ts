@@ -244,6 +244,44 @@ export interface AcpConnection {
   close(): void;
 }
 
+/** JSON-RPC error code for "The method does not exist / is not available". */
+const METHOD_NOT_FOUND_CODE = -32601;
+
+export type SafeRequestResult<T> =
+  | { supported: true; result: T }
+  | { supported: false };
+
+/**
+ * Runs a backend call that only some agents implement (FR-007).
+ *
+ * A rejection whose error carries JSON-RPC `code: -32601` resolves to
+ * `{ supported: false }`, so callers can hide the entry point instead of
+ * letting the failure bubble up as a global error. Anything else — server
+ * errors, cancels (`-32800`), plain throws — is rethrown untouched.
+ *
+ * `code` is duck-typed rather than checked with `instanceof RequestError`:
+ * the SDK class may be duplicated across module copies, and the check must
+ * also cover non-`Error` JSON-RPC payloads. A string `"-32601"` does not
+ * match. Recording the capability probe stays the caller's job (T016), since
+ * only the call site knows which `CapabilityId` the request belongs to.
+ */
+export async function safeRequest<T>(
+  run: () => Promise<T>,
+): Promise<SafeRequestResult<T>> {
+  try {
+    return { supported: true, result: await run() };
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      (error as { code?: unknown }).code === METHOD_NOT_FOUND_CODE
+    ) {
+      return { supported: false };
+    }
+    throw error;
+  }
+}
+
 async function openSocket(
   WebSocketCtor: typeof WebSocket,
   url: string,
