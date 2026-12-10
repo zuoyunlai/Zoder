@@ -38,6 +38,18 @@ describe("BackendStatusBanner", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("renders nothing while an external backend is starting", () => {
+    render(
+      <BackendStatusBanner
+        status={{ ...externalError, state: "starting", reason: undefined }}
+        onRetry={() => {}}
+        onRestoreBundled={() => {}}
+      />,
+    );
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("leaves bundled errors to the connection banner", () => {
     render(
       <BackendStatusBanner

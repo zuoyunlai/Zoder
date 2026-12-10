@@ -141,4 +141,53 @@ describe("backend runtime status", () => {
     expect(first.closed).toBe(true);
     expect(store.getState().currentId).toBeNull();
   });
+
+  it("resets once when an errored generation later becomes ready", async () => {
+    const { store, created } = statusHarness();
+    await store.getState().init();
+    store.getState().applyBackendStatus(READY_1);
+    const first = created[0];
+
+    store.getState().applyBackendStatus({
+      generation: 2,
+      activeId: "prod",
+      kind: "stdio",
+      state: "error",
+      reason: "handshake failed",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(created).toHaveLength(1);
+
+    store.getState().applyBackendStatus({ ...READY_1, generation: 2 });
+    await vi.waitFor(() => expect(ids(store)).toEqual(["conn2-s1"]));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // The error must not have consumed the generation, and the ready must not
+    // have reset twice.
+    expect(created).toHaveLength(2);
+    expect(first.closed).toBe(true);
+  });
+
+  it("ignores a mid-switch starting snapshot for another runtime", async () => {
+    const { store, created } = statusHarness();
+    await store.getState().init();
+    store.getState().applyBackendStatus(READY_1);
+    const loadedSessions = store.getState().sessions;
+    const first = created[0];
+
+    // `backend_save`/`backend_delete` can report the new target with the old
+    // generation while the switch is still dialing.
+    store.getState().applyBackendStatus({
+      generation: 1,
+      activeId: "dev",
+      kind: "websocket",
+      state: "starting",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(store.getState().backendStatus?.state).toBe("starting");
+    expect(created).toHaveLength(1);
+    expect(store.getState().sessions).toBe(loadedSessions);
+    expect(first.closed).toBe(false);
+  });
 });

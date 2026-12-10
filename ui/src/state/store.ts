@@ -1954,6 +1954,10 @@ function createState(
         runtimeKey = key;
         return;
       }
+      // A `starting` snapshot can still carry the old generation while the
+      // profile file already names the new target, so it is not evidence of a
+      // replacement: wait for the ready/error that ends the switch.
+      if (status.state === "starting") return;
       if (runtimeKey === key) return;
       runtimeKey = key;
       void get().resetBackend();

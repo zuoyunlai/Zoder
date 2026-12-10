@@ -1263,13 +1263,26 @@ export default function App() {
     void (async () => {
       const { listen } = await import("@tauri-apps/api/event");
       if (disposed) return;
-      unlisten = await listen<BackendStatus>("backend://changed", (event) => {
-        useAppStore.getState().applyBackendStatus(event.payload);
-      });
+      const dispose = await listen<BackendStatus>(
+        "backend://changed",
+        (event) => {
+          useAppStore.getState().applyBackendStatus(event.payload);
+        },
+      );
+      // The effect may have been disposed while `listen` was in flight.
+      if (disposed) {
+        dispose();
+        return;
+      }
+      unlisten = dispose;
     })();
     void invoke<BackendStatus>("backend_status")
       .then((status) => {
-        if (!disposed) useAppStore.getState().applyBackendStatus(status);
+        if (disposed) return;
+        const current = useAppStore.getState().backendStatus;
+        // The seed may land after a newer event: never regress the runtime.
+        if (current && current.generation >= status.generation) return;
+        useAppStore.getState().applyBackendStatus(status);
       })
       .catch((error) => logError("backend-status", error));
     return () => {
