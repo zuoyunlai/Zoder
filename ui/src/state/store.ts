@@ -2549,7 +2549,9 @@ function createState(
 
     async exportSession(id, format) {
       const conn = await ensureConnection();
-      if (!conn.exportSession) {
+      // Static `off` short-circuits before the idle wait: the user should not
+      // sit through 15s of awaitIdle to learn the backend cannot export.
+      if (!conn.exportSession || backendAvailability("sessionOps") === "off") {
         throw new Error("当前后端不支持导出会话");
       }
       const idle = await awaitIdle(id, 15000);
@@ -3441,9 +3443,15 @@ function createState(
         if (!lock) return [];
         const conn = await ensureConnection();
         if (!conn.listSkills) return [];
-        const skills = await gooseOptional<SkillEntry[]>("skills", [], () =>
-          conn.listSkills!(workspace),
+        // `null` fallback: a backend without the skills family must skip the
+        // compare entirely. Comparing `[]` would report every locked skill as
+        // missing and raise a drift notice on every connect.
+        const skills = await gooseOptional<SkillEntry[] | null>(
+          "skills",
+          null,
+          () => conn.listSkills!(workspace),
         );
+        if (!skills) return [];
         const statuses = await compareSkillsLock(skills, lock);
         const drift = statuses.filter((status) => status.state !== "locked");
         if (drift.length > 0) {

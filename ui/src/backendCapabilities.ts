@@ -186,6 +186,20 @@ function applyProbe(
 }
 
 /**
+ * Single composition both entry points share: the static row for the given
+ * handshake with that generation's probe applied. Not a hook, so imperative
+ * callers and the subscribed hook answer identically by construction.
+ */
+function capabilityAnswer(
+  id: CapabilityId,
+  agent: Implementation | null,
+  caps: AgentCapabilities | null,
+  generation: number,
+): Availability {
+  return applyProbe(id, generation, availability(id, agent, caps));
+}
+
+/**
  * Plain-call answer for imperative callers (store actions): the static row with
  * the probe recorded for the current generation applied. Same answer as
  * {@link useCapability} without a subscription — the caller passes the
@@ -198,7 +212,7 @@ export function effectiveAvailability(
   agent: Implementation | null,
   caps: AgentCapabilities | null,
 ): Availability {
-  return applyProbe(id, currentGeneration(), availability(id, agent, caps));
+  return capabilityAnswer(id, agent, caps, currentGeneration());
 }
 
 /**
@@ -213,10 +227,10 @@ export function useCapability(id: CapabilityId): Availability {
     (state) => state.backendStatus?.generation ?? 0,
   );
   useSyncExternalStore(subscribe, getRegistryVersion, getRegistryVersion);
-  const base = availability(
+  return capabilityAnswer(
     id,
     info?.agentInfo ?? null,
     info?.agentCapabilities ?? null,
+    generation,
   );
-  return applyProbe(id, generation, base);
 }

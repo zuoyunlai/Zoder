@@ -1047,6 +1047,42 @@ describe("app store sessions", () => {
     expect(connection.exported).toEqual(["s2:markdown"]);
   });
 
+  it("refuses export before waiting when the backend cannot export", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    // Non-goose handshake: `sessionOps` is deterministically off.
+    store.setState({
+      backendInfo: {
+        protocolVersion: 1,
+        agentInfo: { name: "claude", version: "1.0.0" },
+        agentCapabilities: {},
+      },
+    });
+
+    const first = store.getState().send("first");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+
+    const outcome = await Promise.race([
+      store
+        .getState()
+        .exportSession("s2", "markdown")
+        .then(
+          () => "exported",
+          (error: Error) => error.message,
+        ),
+      new Promise((resolve) => setTimeout(() => resolve("still waiting"), 50)),
+    ]);
+    // The static `off` answer must short-circuit the 15s idle wait.
+    expect(outcome).toBe("当前后端不支持导出会话");
+    expect(connection.exported).toHaveLength(0);
+
+    connection.releasePendingPrompt();
+    await first;
+  });
+
   it("restores queued follow-ups when the store is recreated", async () => {
     const firstConnection = new FakeConnection();
     firstConnection.holdNext = true;
