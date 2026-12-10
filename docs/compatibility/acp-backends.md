@@ -137,7 +137,7 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 | 上下文报告/诊断/建议问题 | 是 | 是（`_goose/unstable/*` 未实测） | 是（同左） | 否 | 否 | 否 | 否 |
 | 运行时配置 | 否（桌面桥只转发 `/acp`） | 否 | 否 | 否 | 否 | 否 | 否 |
 
-> goose 三列的证据强度不同，逐格说明依据：`goose acp`/`goose serve` 两列里标注“实测”的单元格来自 2026-12-10 本机 goose 1.61.1 的运行；图片/嵌入上下文两行来自 1.61.1 `initialize` 的 `promptCapabilities` 声明（真正带图片的回合仍未跑通）；权限请求、结构化提问，以及配方/技能/扩展/应用/调度、上下文报告/诊断/建议问题这些 `_goose/unstable/*` 行，来自 `.build/goose`（v1.62.0 基线）的源码阅读，1.61.1 上没有实测；内置 sidecar 列同样来自源码阅读（本轮没有启动 sidecar 二进制，只能按同一个 `serve` 入口类推）。Claude Code / Codex / Gemini CLI 三列的“按能力/否”是占位：EB T025/T033 的手工验证尚未回填它们的实际能力，本文件不据此断言它们支持或不支持任何可选能力。逐条未验证项见 §8。
+> goose 三列的证据强度不同，逐格说明依据：`goose acp`/`goose serve` 两列里标注“实测”的单元格来自 2026-12-10 本机 goose 1.61.1 的运行；图片/嵌入上下文两行来自 1.61.1 `initialize` 的 `promptCapabilities` 声明（真正带图片的回合仍未跑通）；权限请求、结构化提问，以及配方/技能/扩展/应用/调度、上下文报告/诊断/建议问题这些 `_goose/unstable/*` 行，来自 `.build/goose`（v1.62.0 基线）的源码阅读，1.61.1 上没有实测；内置 sidecar 列同样来自源码阅读（本轮没有启动 sidecar 二进制，只能按同一个 `serve` 入口类推）。Claude Code / Codex / Gemini CLI 三列的“按能力/否”是占位：EB T033 的手工验证待回填它们的实际能力，本文件不据此断言它们支持或不支持任何可选能力。逐条未验证项见 §8。
 
 ### 4.1 必需的 `session/update` 通知
 
@@ -160,17 +160,31 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 
 外部后端必须在 `initialize` 后至少发送前四类通知（`user_message_chunk`、`agent_message_chunk`、`tool_call`、`tool_call_update`）；否则即使方法矩阵通过，也不能视为核心可用。
 
-## 5. 内置适配器预设（FR-016；版本来自规划核对，未在本分支复核）
+## 5. 内置适配器预设（FR-016；本分支已实现，版本仍是规划核对值）
 
-预设表是规划中的模板，**当前分支尚未实现**：`ui/`、`apps/` 里没有预设表、预设按钮，也没有 `claude-agent-acp`/`codex-acp` 之类的命令字符串，用户只能手工填写 profile。下表的命令与版本来自规划阶段的核对，**本分支没有重新核实**（未验证项见 §8），实现预设时必须重新核对，并把结果回填到 §4。
+预设表在本分支已经落地：数据表在 `ui/src/backendPresets.ts` 与 `apps/desktop/src-tauri/src/backend_presets.rs`（两张表逐值镜像，两侧测试断言同一组不变量），依赖探测是 `backend::probe_preset_dependencies`（Tauri 命令 `backend_probe_presets`，T029），`npx` 的 Windows 解析是 `backend::resolve_npx` 与 `backend::resolve_preset`（Tauri 命令 `backend_resolve_preset`，T030/T031），预设选择器在 `ui/src/components/settings/BackendSettings.tsx` 的后端表单里（只在新增 stdio 后端时出现，T031）。预设仍是**只读的表单模板**：选中它只填一份 `BackendProfile` 草稿，草稿照样要过 `backend::validate_profile` 与 FR-012 的命令确认；表里的命令名保持裸名（`goose`、`npx`、`gemini`），要能启动必须先经解析器换成真实路径。
 
-| 预设 | 类型 | 命令 | 版本（规划核对） | 认证/注意 |
-| --- | --- | --- | --- | --- |
-| Goose | stdio | `goose acp` | goose v1.62.0 | 使用 goose 自己的 provider 配置 |
-| Claude Code | stdio | `npx -y @agentclientprotocol/claude-agent-acp@0.116.0` | npm 0.116.0 | Claude CLI / Agent SDK 登录；订阅额度与 SDK 计费可能不同 |
-| Codex | stdio | `npx -y @agentclientprotocol/codex-acp@2.13.0` | npm 2.13.0 | 适配器启动并固定自己的 `codex app-server` 版本 |
-| Gemini CLI | stdio | `gemini --acp`（旧版 `--experimental-acp`） | 以用户安装版本为准 | 使用 Gemini CLI 自己的登录 |
+下表的命令与版本来自 2026-12-09 的规划核对，版本号也钉在预设里（`npx` 参数里的 `@<版本>`）；但四个适配器**都还没有在本机跑过 ACP 序列**，运行核实属于 T033（未验证项见 §8）。
 
+| 预设 | 类型 | 命令 | 版本（规划核对） | 版本依据 | 来源 | 认证/注意 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Goose | stdio | `goose acp` | goose v1.62.0 | 2026-12-09 规划核对；本机运行核实待 T033 | 见 §1 上游基线（`patches/goose/README.md` 的 tag） | 使用 goose 自己的 provider 配置 |
+| Claude Code | stdio | `npx -y @agentclientprotocol/claude-agent-acp@0.116.0` | npm 0.116.0 | 2026-12-09 规划核对；本机运行核实待 T033 | [claude-agent-acp (npm)](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp) | Claude CLI / Agent SDK 登录；订阅额度与 SDK 计费可能不同 |
+| Codex | stdio | `npx -y @agentclientprotocol/codex-acp@2.13.0` | npm 2.13.0 | 2026-12-09 规划核对；本机运行核实待 T033 | [codex-acp (npm)](https://www.npmjs.com/package/@agentclientprotocol/codex-acp) | 适配器启动并固定自己的 `codex app-server` 版本 |
+| Gemini CLI | stdio | `gemini --acp`（旧版 `--experimental-acp`） | 以用户安装版本为准（表里是 `user-installed`） | 2026-12-09 规划核对；本机运行核实待 T033 | [Gemini CLI ACP Mode](https://geminicli.com/docs/cli/acp-mode) | 使用 Gemini CLI 自己的登录 |
+
+各适配器的 Windows 运行条件（读代码得出，不是实测结论）：
+
+- Claude Code / Codex：需要 Node.js + npm（`npx`）。解析器（`backend::resolve_npx`）优先用 `where.exe` 找到的 `node.exe` 跑与 `npx` 同目录的 `npx-cli.js`（全局安装时是 `<dir>\node_modules\npm\bin\npx-cli.js`），不经过 shell；它也带一个 `cmd.exe /d /s /c` 的复合命令行兜底，但那条路必须经 `raw_arg` 才不会被 Rust 的 argv 重引用破坏，而 stdio supervisor 不走这条路——所以 `backend::resolve_preset` 把这个兜底当错误返回（`CMD_SHIM_REJECTED`），选择器显示安装提示、命令与参数留空，而不是预填一个起不来的命令。
+- Gemini CLI：需要 PATH 上一个 `gemini.exe`。标准 npm 安装只提供 `gemini.cmd` 与无扩展名的 `gemini` shim，两者都不是 PE 映像，`CreateProcess` 起不来，所以这类安装上选择器会以 `PRESET_SHIM_NOT_SPAWNABLE` 拒绝预填，直到 PATH 上出现 `.exe` 构建（与上一条同一个原因）。
+- Goose：同样要求 PATH 上一个 `.exe`；winget 安装满足这一条。
+
+依赖探测与预设解析的事实（读代码得出）：
+
+- `backend_probe_presets` 不接受任何参数：要查的 token 只来自预设表的 `Dependency::ALL`（`goose`、`gemini`、`node`、`npx`，按表序），IPC 调用方选不了查什么。
+- 每个 token 跑一次固定的 `%SystemRoot%\System32\where.exe`（不是 PATH 上的 `where`），单次最多等 5 秒（四个 token 各自计时，超时就杀子进程并判为未安装）；查的是裸 token，PATHEXT 由 `where.exe` 自己追加。stdout 先按控制台 OEM 代码页解码，失败再试严格 UTF-8，最后才退到有损 UTF-8——所以 CJK 用户名下的路径（`C:\Users\张三\...`）能正常解析出来，只按 UTF-8 解码会把它变成替换字符。
+- 探测结果是**仅供参考**的：只报 `available` 与路径列表，新增对话框只跑一次；探测失败只显示一行提示，不阻止手填，最终仍是 FR-012 的信任对话框把关。
+- `backend_resolve_preset` 只返回 stdio supervisor 能直接启动的答案（`goose`/`gemini` 只接受 `.exe` 命中，`npx` 见上）。预填完成后保存下来的是普通 stdio profile：`trusted_hash` 与手工填写的 profile 没有区别。
 - Claude Code 的替代适配器：`claude-code-acp`（Python）、`claudeacp`（Go）、`claude-pty-acp`（PTY/订阅计费变体）；三者均未在本分支核实（见 §8），不作为事实使用。首版只内置 ACP 项目维护的 `claude-agent-acp`。
 - 预设只预填配置，不自动安装、不自动升级、不跳过命令确认；升级适配器版本后必须重新确认 `trusted_hash`。
 - 预设不保证 goose 扩展能力；配方、技能、应用、调度等仍按能力门禁隐藏。
@@ -193,6 +207,7 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 - 升级 goose 或接入新 ACP agent 时，重新核对 `initialize` 能力与方法清单，并把结果回填到 §4。
 - 新增 `_goose/unstable/*` 调用点必须同时更新本文件与 `ui/src/backendCapabilities.ts`；新增或拆分 `CapabilityId` 必须同步 §3.1。
 - 修改 `safeRequest` 或探针语义（generation、`unknown` 仍尝试、只隐藏 `off`）必须同步 §6。
+- T033 的四个适配器手工运行落地后，必须回填 §4 的 Claude Code / Codex / Gemini CLI 三列、§5 表里的版本与 Windows 运行条件，以及 §8 对应的未验证条目。
 - 本文件只记录事实与降级约定，不复制上游源码。
 
 ## 8. 未验证项
@@ -202,7 +217,8 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 - 回合级行为（goose 1.61.1）：本机 `session/prompt` 每次都返回 `-32603`，`message` 为 “Please check your account with your provider to add more credits, then resend your message to continue.”、`data.reason` 为 `credits_exhausted`。因此成功回合的 `stopReason`、各类 chunk 数据、`tool_call`/`tool_call_update`、`session/request_permission` 的请求与应答形状、`createElicitation` 的表单、图片/嵌入输入的回合全部未验证；没有可用的 provider 额度就无法推进，本轮没有换账号或密钥代跑。
 - `session/cancel`（goose 1.61.1）：没有进行中的回合时，以请求形式发送 `{ sessionId }` 返回 `-32601 Method not found`，stdio 与 serve 都一样；以通知形式（不带 `id`）发送则既无应答也无错误帧（通知形式本来就不回错误），连接继续可用——两种结果都无法区分“被忽略”和“有处理器”。Zoder 发的是通知形式：停止按钮（`ui/src/state/store.ts` 的 `cancel()`）和超时看门狗（同一文件的 `PROMPT_INACTIVITY_MS` 那段）都调 `connection.cancel`，`ui/src/acp/connection.ts` 的 `cancel` 转成 SDK 的 `conn.cancel({ sessionId })`，而 `@agentclientprotocol/sdk` 的 `acp.js` 里 `cancel(params)` 走的是 `sendNotification`。所以上面那条请求形式的 `-32601` 不在 Zoder 的路径上，也不该被当成“goose 没实现取消”。真正的风险方向是反的：通知被 agent 忽略时不会产生任何错误，停止按钮会悄悄失效而回合继续流式输出。回合进行中的取消语义已由 T027 补测（2026-12-10 20:21:57 起跑，本机时间；同一个 PATH 发行版 goose 1.61.1，应答里的 `agentInfo.version` 也是 1.61.1）：在 `goose acp` 上建会话后发一条长提示（`Write a 700-word essay about the history of tea. No preamble.`），首条 `agent_message_chunk` 在提示发出后 8406 ms 到达（长提示的首 token 时延，与 §9 的短提示计时不是同一口径），再等 250 ms，以通知形式发 `session/cancel`（不带 `id`，与 Zoder 停止按钮同形）；取消后 24 ms 就收到 `session/prompt` 的应答 `{ stopReason: "cancelled" }`，整个回合一共 82 个 `agent_message_chunk`，取消之后 0 个（最后一个 chunk 在发出取消前 10 ms 到达），stderr 为空。同一脚本在 20:12 还跑过一次同形序列（那次只打印在控制台、没有落盘），应答同样是 `{ stopReason: "cancelled" }`。所以本机 1.61.1 会执行通知形式的取消，Zoder 的停止按钮在这条路径上不是空操作。仍未覆盖：回合卡在工具执行中时的取消（这条提示没有触发工具）、`goose serve`（WS）上的同一行为，以及取消后同名会话的后续回合是否仍可用；脚本是 `.superpowers/sdd/external-backend/t027/cancel-probe.mjs`，本轮结果写在同一目录的 `cancel-result.json`（两者都不入库）。
 - 写操作的**生效**：`session/set_mode`（`approve` → 改回 `smart_approve`）两次都返回 `{}`，`session/set_config_option`（把 `provider` 设成它当前的值）返回更新后的完整 `configOptions`；这是本轮验证过的两个写操作，下一次回合是否真的按新模式/供应商执行没有验证。
-- §1 与 §5 中 Claude Code / Codex / Gemini CLI 三个适配器的 npm/Gemini 版本号与认证说明（来自规划阶段的核对，本分支未重新核实、未联网复核）；§5 的 goose 规划版本 `v1.62.0` 也没有在本机跑过（本机发行版是 1.61.1）。
+- §1 与 §5 中 Claude Code / Codex / Gemini CLI 三个适配器的版本号与认证说明：版本仍来自 2026-12-09 的规划核对（`0.116.0`、`2.13.0`，Gemini 以用户安装版本为准），这些值已写进预设表并钉在 `npx` 参数里，但没有在本机跑过，也未联网复核；四个适配器的 ACP 序列（能力、真实版本、成功回合）都要等 T033 的手工运行回填。§5 的 goose 规划版本 `v1.62.0` 同样没有在本机跑过（本机发行版是 1.61.1）。
+- Windows 上的两条**已知限制**（读代码得出，不是待核实项）：(1) `backend::resolve_npx` 带一个 `cmd.exe /d /s /c` 兜底，但它要经 `raw_arg` 交给子进程，而 stdio supervisor 不走这条路，所以 `backend::resolve_preset` 把它当错误返回——只装了 npm shim、找不到 `node.exe` + `npx-cli.js` 的机器上，Claude Code / Codex 预设不会被预填，选择器只给安装提示；(2) 标准 npm 安装的 Gemini CLI 只暴露 `gemini.cmd` 与无扩展名的 shim，两者都不是 PE 映像，`Command` 起不来，所以 Gemini 预设要求 PATH 上有 `gemini.exe`，否则同样只给安装提示。两条都是解析器的现有行为，T033 要在这些条件下确认能否真正建连。
 - §5 中列出的 Claude Code 替代适配器 `claude-code-acp`（Python）、`claudeacp`（Go）、`claude-pty-acp`（PTY/订阅计费变体）及其 PyPI/socket.dev 链接（本分支未核实，不作为事实使用）。
 - §2 的取值只在 1.61.1 上核实：`patches/goose` 指向的 v1.62.0（`.build/goose` 不在本机）没有复核，两版之间 `initialize` 能力与 `_goose/unstable/*` 方法是否有差异未知。文中已不再引用 `.build/goose` 的源码行号。
 - §4 里仍未实测的 goose 单元格：内置 sidecar 整列（本轮没有启动 sidecar 二进制，只有 §1 的 `goose serve` 入口实测可类推），`goose acp`/`goose serve` 两列的图片回合、权限请求、结构化提问，以及配方/技能/扩展/应用/调度与上下文报告/诊断/建议问题等 `_goose/unstable/*` 方法（按 T033/后续手工任务回填）。
