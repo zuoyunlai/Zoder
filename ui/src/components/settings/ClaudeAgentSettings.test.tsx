@@ -114,6 +114,7 @@ describe("ClaudeAgentSettings", () => {
       workspace: "G:\\work",
     });
     expect(storeState.listTools).toHaveBeenCalledWith("s1");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("keeps the local agent list on a backend without tool coverage", async () => {
