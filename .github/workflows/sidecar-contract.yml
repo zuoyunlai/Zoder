@@ -43,12 +43,17 @@ jobs:
 
       # The contract script removes its temp home (and the engine log inside it)
       # in `finally`, so the output is teed to a file we can upload. `exit
-      # $LASTEXITCODE` keeps the pipeline from masking a failure.
+      # $LASTEXITCODE` keeps the pipeline from masking a failure. The runner's
+      # pwsh preamble sets `$ErrorActionPreference='Stop'`, under which a
+      # redirected stderr line from a native command becomes terminating and
+      # would truncate the log on the failing run; keep it Continue so the
+      # pipeline survives and the exit code still comes from npm.
       - name: Contract smoke
         shell: pwsh
         env:
           ZODER_ENGINE_BIN: apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe
         run: |
+          $ErrorActionPreference = 'Continue'
           npm --prefix ui run test:sidecar-contract 2>&1 | Tee-Object -FilePath sidecar-contract.log
           exit $LASTEXITCODE
 
