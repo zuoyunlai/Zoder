@@ -816,6 +816,12 @@ fn relay_remote_ws(
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
 ) -> io::Result<()> {
+    // Response splitting: a bare CR inside a client line would reach the remote
+    // as a line of its own — a forged `Authorization` ahead of the injected one
+    // — so the request is refused before the dial and before any byte is written.
+    if !forwarded_head_is_control_free(head) {
+        return respond(client, 400, "Bad Request", b"");
+    }
     // Without a usable key the remote cannot compute the client's accept, and a
     // dial would only produce a confusing answer.
     if header_value(head, "sec-websocket-key")
@@ -1295,12 +1301,28 @@ fn pump_raw<R: Read, W: Write>(
     }
 }
 
+/// Whether the client's header lines can be forwarded as written. `lines()`
+/// already removes the CRLF that ends each line, so a control byte still left in
+/// a line is a bare one: written upstream it would begin a line the client never
+/// sent, which is response splitting. Every control is refused, tab included —
+/// the bridge cannot tell RFC-valid whitespace from a smuggle, and no client of
+/// this loopback bridge needs a raw tab in a head.
+fn forwarded_head_is_control_free(head: &str) -> bool {
+    head.lines()
+        .skip(1)
+        .all(|line| !line.chars().any(char::is_control))
+}
+
 /// Builds the downstream upgrade from the client's own head. The client's
 /// `Sec-WebSocket-Key` has to survive, because the remote's accept is computed
 /// for it; the bridge's authority replaces the loopback one; and the token is
 /// the only thing added. The ticket never leaves the loopback bridge, so every
 /// `zoder-ticket.*` protocol item is dropped, and a client-supplied
 /// `Authorization` is replaced rather than duplicated.
+///
+/// Lines are copied verbatim here, so the caller has already refused a head that
+/// is not control free: no copy can add a line, and the single `Authorization`
+/// written below stays the first and only one.
 fn build_remote_head(head: &str, target: &RemoteWsTarget, token: Option<&str>) -> String {
     const TICKET_PREFIX: &str = "zoder-ticket.";
     let mut request = String::with_capacity(head.len() + 64);
@@ -3676,7 +3698,7 @@ mod tests {
         client
             .write_all(
                 format!(
-                    "GET /acp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {protocol}\r\n\r\n",
+                    "GET /acp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {protocol}\r\nAuthorization: Bearer client-secret\r\nX-Zoder-Test: keep-me\r\n\r\n",
                     proxy.port
                 )
                 .as_bytes(),
@@ -3711,6 +3733,26 @@ mod tests {
             "{}",
             redacted(&head)
         );
+        // The client's own Authorization is replaced, not added to: exactly one
+        // travels upstream. And its other headers survive unchanged.
+        assert_eq!(
+            head.matches("Authorization:").count(),
+            1,
+            "{}",
+            redacted(&head)
+        );
+        assert!(!head.contains("client-secret"), "{}", redacted(&head));
+        assert!(
+            head.contains("\r\nX-Zoder-Test: keep-me\r\n"),
+            "{}",
+            redacted(&head)
+        );
+        // Nothing is a line break except the CRLFs the bridge itself wrote.
+        assert!(
+            head.lines().all(|line| !line.contains('\r')),
+            "{}",
+            redacted(&head)
+        );
         assert!(
             !head.to_ascii_lowercase().contains("zoder-ticket"),
             "{}",
@@ -3718,6 +3760,45 @@ mod tests {
         );
         assert!(!head.contains(&proxy.ticket), "{}", redacted(&head));
         assert!(!head.contains("token="), "{}", redacted(&head));
+    }
+
+    #[test]
+    fn rejects_a_bare_cr_in_a_forwarded_line_without_dialling() {
+        // A live listener, so a dial would succeed and show up here: the point is
+        // that no connection is ever attempted.
+        let remote = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        remote.set_nonblocking(true).unwrap();
+        let remote_port = remote.local_addr().unwrap().port();
+        let proxy = AcpBridge::start_remote_ws(
+            &format!("ws://127.0.0.1:{remote_port}"),
+            Some("resolved-token".to_string()),
+        )
+        .unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let protocol = format!("zoder-ticket.{}", proxy.ticket);
+        // The bare CR would split this line upstream, forging a second
+        // Authorization ahead of the one the bridge injects.
+        client
+            .write_all(
+                format!(
+                    "GET /acp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {protocol}\r\nX-Ignore: a\rAuthorization: Bearer evil\r\n\r\n",
+                    proxy.port
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+
+        // Long enough that a dial, were there one, would have landed.
+        thread::sleep(Duration::from_millis(300));
+        match remote.accept() {
+            Err(error) => assert_eq!(error.kind(), io::ErrorKind::WouldBlock, "{error}"),
+            Ok(_) => panic!("the bridge dialled the remote for a rejected head"),
+        }
     }
 
     #[test]
