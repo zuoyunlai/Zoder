@@ -547,7 +547,8 @@ pub fn resolved_description(profile: &BackendProfile) -> String {
 /// Separates the hashed components. U+001F is a control character, which
 /// `validate_profile` refuses in every stdio argument and in the working
 /// directory, so one value cannot be shifted across a boundary to forge a
-/// second profile with the same canonical string.
+/// second profile with the same canonical string — see the precondition on
+/// [`profile_fingerprint`].
 const FINGERPRINT_SEPARATOR: char = '\u{1f}';
 
 /// Lowercase hex SHA-256, the form `trusted_hash` is stored in.
@@ -569,6 +570,16 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// are credential references, not what the user is asked to trust. The profile
 /// id and name are excluded for the same reason — renaming a backend does not
 /// change what it would start. Nothing here spawns or dials.
+///
+/// # Precondition
+///
+/// No component may contain [`FINGERPRINT_SEPARATOR`] (`U+001F`), because it is
+/// what joins them: a value carrying it could be shifted across a boundary to
+/// forge a different profile with the same hash. [`validate_profile`] rejects
+/// control characters in the fields user text enters (the stdio command line,
+/// the working directory), so callers must validate the profile first — that is
+/// the only gate. This function neither rejects nor escapes such a character,
+/// so hashing an unvalidated profile is the caller's bug.
 pub fn profile_fingerprint(profile: &BackendProfile) -> String {
     let mut components: Vec<String> = Vec::new();
     match &profile.transport {
@@ -1048,7 +1059,8 @@ const PROBE_MAX_BYTES: usize = 1024 * 1024;
 const PROBE_POLL: Duration = Duration::from_millis(50);
 const PROBE_CLOSED: &str = "外部后端在握手前关闭了连接";
 const PROBE_TOO_MUCH: &str = "外部后端输出过多";
-const PROBE_NO_PIPE: &str = "无法与外部后端建立管道";
+const PROBE_NO_PIPE: &str = "外部后端未提供标准输入输出管道";
+const PROBE_BAD_RESPONSE: &str = "无法解析初始化响应";
 
 /// What an upstream reported about itself in its `initialize` response. Every
 /// field is optional: a pre-spec agent may omit any of them.
@@ -1112,6 +1124,9 @@ enum ProbeLine {
 fn read_probe_line<R: BufRead>(reader: &mut R, budget: usize) -> io::Result<ProbeLine> {
     let mut bytes: Vec<u8> = Vec::new();
     loop {
+        // One borrow decides the length and copies the bytes: a second `fill_buf`
+        // could hand back a different (shorter) buffer, and slicing it with the
+        // first borrow's length would panic.
         let (take, terminated) = {
             let available = reader.fill_buf()?;
             if available.is_empty() {
@@ -1121,18 +1136,16 @@ fn read_probe_line<R: BufRead>(reader: &mut R, budget: usize) -> io::Result<Prob
                     ProbeLine::Line(String::from_utf8_lossy(&bytes).into_owned())
                 });
             }
-            match available.iter().position(|byte| *byte == b'\n') {
+            let (take, terminated) = match available.iter().position(|byte| *byte == b'\n') {
                 Some(index) => (index + 1, true),
                 None => (available.len(), false),
+            };
+            if bytes.len() + take > budget {
+                return Ok(ProbeLine::Runaway);
             }
-        };
-        if bytes.len() + take > budget {
-            return Ok(ProbeLine::Runaway);
-        }
-        {
-            let available = reader.fill_buf()?;
             bytes.extend_from_slice(&available[..take]);
-        }
+            (take, terminated)
+        };
         reader.consume(take);
         if terminated {
             return Ok(ProbeLine::Line(
@@ -1198,7 +1211,12 @@ fn response_outcome(line: &str) -> Option<ProbeOutcome> {
         ));
     }
 
-    let result = value.get("result")?;
+    let Some(result) = value.get("result") else {
+        // Our id, but neither a `result` nor an object `error`: the upstream
+        // answered with something the probe cannot use. Falling through would
+        // report a timeout for a frame that did arrive.
+        return Some(ProbeOutcome::Failed(PROBE_BAD_RESPONSE.to_string()));
+    };
     let agent = result.get("agentInfo");
     let field = |name: &str| {
         agent
@@ -1308,7 +1326,9 @@ pub fn probe_stdio(
     ) {
         Ok(supervisor) => supervisor,
         Err(error) if is_cancelled(&error) => return ProbeOutcome::Cancelled,
-        Err(error) => return ProbeOutcome::Failed(error),
+        // Same product phrasing `apply_external_stdio` uses: the tail is the
+        // spawn diagnostic, which names fields but never an argv or env value.
+        Err(error) => return ProbeOutcome::Failed(format!("外部后端启动失败：{error}")),
     };
 
     let (Some(mut stdin), Some(stdout)) = (supervisor.take_stdin(), supervisor.take_stdout())
@@ -2373,9 +2393,66 @@ mod tests {
     fn an_empty_pipe_fails_without_waiting_for_the_deadline() {
         let started = Instant::now();
         let (outcome, _) = run_protocol(Vec::new(), Duration::from_secs(5));
+        let waited = started.elapsed();
 
         assert_eq!(outcome, ProbeOutcome::Failed(PROBE_CLOSED.to_string()));
-        assert!(started.elapsed() < Duration::from_secs(5));
+        // An EOF must end the probe at once, not consume the timeout budget.
+        assert!(waited < Duration::from_secs(1), "the EOF took {waited:?}");
+    }
+
+    /// The in-loop cancel check, which the pre-set variant cannot reach: the peer
+    /// stays silent, so only the poll during the wait can end the probe before the
+    /// deadline.
+    #[test]
+    fn a_cancel_during_the_wait_returns_at_once() {
+        let (reader, peer) = std::io::pipe().unwrap();
+        let mut request = Vec::new();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let trigger = Arc::clone(&cancel);
+        let flagger = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            trigger.store(true, Ordering::SeqCst);
+        });
+
+        let started = Instant::now();
+        let outcome = await_initialize(
+            BufReader::new(reader),
+            &mut request,
+            started + Duration::from_secs(5),
+            &cancel,
+        );
+        let waited = started.elapsed();
+        drop(peer);
+        flagger.join().unwrap();
+
+        assert_eq!(outcome, ProbeOutcome::Cancelled);
+        assert!(
+            waited < Duration::from_secs(2),
+            "the cancel waited {waited:?} of a 5 s budget"
+        );
+        // The cancel landed after the frame went out, so the loop was really the
+        // thing that noticed it.
+        assert!(!request.is_empty(), "the probe wrote no request frame");
+    }
+
+    /// Our id but no usable body: the frame arrived, so it is a parse failure
+    /// rather than the timeout an unanswered upstream would produce.
+    #[test]
+    fn a_malformed_response_fails_instead_of_timing_out() {
+        for line in [
+            r#"{"jsonrpc":"2.0","id":1}"#,
+            r#"{"jsonrpc":"2.0","id":1,"error":"not an object"}"#,
+        ] {
+            let started = Instant::now();
+            let (outcome, _) = run_protocol(vec![line.to_string()], Duration::from_secs(5));
+
+            assert_eq!(
+                outcome,
+                ProbeOutcome::Failed(PROBE_BAD_RESPONSE.to_string()),
+                "{line}"
+            );
+            assert!(started.elapsed() < Duration::from_secs(1), "{line}");
+        }
     }
 
     #[test]
@@ -3074,6 +3151,41 @@ mod tests {
             assert!(
                 !marker.exists(),
                 "a cancelled probe spawned the profile command"
+            );
+            fs::remove_dir_all(root).ok();
+        }
+
+        /// The user cancels while a real child is mid-handshake: the probe must
+        /// report it long before the deadline instead of eating the whole budget.
+        ///
+        /// The child cannot be watched for death from here — `probe_stdio` owns
+        /// the stdout handle, and an image-name `tasklist` probe would race the
+        /// other `ping` tests running in parallel. The tree kill on drop is
+        /// pinned by `dropping_the_supervisor_kills_the_process_tree`.
+        #[test]
+        fn a_cancel_during_the_wait_stops_a_live_child() {
+            let root = temp_root("probe-cancel-live");
+            let cancel = Arc::new(AtomicBool::new(false));
+            let trigger = Arc::clone(&cancel);
+            let flagger = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                trigger.store(true, Ordering::SeqCst);
+            });
+
+            let started = Instant::now();
+            let outcome = probe_stdio(
+                &long_lived_profile(&root),
+                &[],
+                Duration::from_secs(30),
+                &cancel,
+            );
+            let waited = started.elapsed();
+            flagger.join().unwrap();
+
+            assert_eq!(outcome, ProbeOutcome::Cancelled);
+            assert!(
+                waited < Duration::from_secs(5),
+                "the cancel waited {waited:?} of a 30 s budget"
             );
             fs::remove_dir_all(root).ok();
         }
