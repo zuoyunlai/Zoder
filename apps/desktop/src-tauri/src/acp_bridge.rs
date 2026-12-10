@@ -1,13 +1,17 @@
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
+use rustls::pki_types::ServerName;
+use rustls::{ClientConnection, StreamOwned};
+use rustls_platform_verifier::BuilderVerifierExt;
 use serde_json::{json, Value};
 use std::io::{self, BufReader, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::process::{ChildStdin, ChildStdout};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use url::Url;
 
 const MAX_CONNECTIONS: usize = 32;
 const MAX_HEAD: usize = 64 * 1024;
@@ -25,6 +29,17 @@ const STDIN_HAND_BACK: Duration = Duration::from_secs(2);
 /// Readiness poll for the child's stdout: an OS pipe has no read timeout, and
 /// the pump must stay interruptible while the child is quiet.
 const PIPE_POLL: Duration = Duration::from_millis(10);
+/// How long dialing, or the TLS handshake with, a remote upstream may take.
+const REMOTE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// A `rustls` stream cannot be cloned, so one pump thread owns it; this short
+/// read timeout is what brings that thread back to flush whatever the client
+/// queued while the remote was quiet.
+const REMOTE_PUMP_POLL: Duration = Duration::from_millis(100);
+/// How far a client may run ahead of a remote upstream that stopped reading.
+const MAX_REMOTE_QUEUE: usize = 4 * 1024 * 1024;
+/// A non-101 answer from the remote is relayed to the client, but only this
+/// much of its body is.
+const MAX_REMOTE_BODY: usize = 1024 * 1024;
 
 /// Where the bridge sends authorized ACP traffic.
 #[derive(Clone)]
@@ -41,6 +56,13 @@ enum Upstream {
     /// second connection while it runs finds `None` and is refused.
     ChildStdio {
         pipes: Arc<Mutex<Option<ChildStdioPipes>>>,
+    },
+    /// An external ACP agent reached over a WebSocket: the bridge dials it and
+    /// performs the upgrade itself, so the WebView never learns the remote URL
+    /// and the token stays in Rust.
+    RemoteWs {
+        target: RemoteWsTarget,
+        token: Option<String>,
     },
 }
 
@@ -84,6 +106,32 @@ impl AcpBridge {
             Upstream::ChildStdio {
                 pipes: Arc::new(Mutex::new(Some(pipes))),
             },
+            HEARTBEAT_INTERVAL,
+            HEARTBEAT_TIMEOUT,
+        )
+    }
+
+    /// Serves an external ACP agent reachable over `ws://` or `wss://`. The URL
+    /// policy is applied here, once, so no connection can be opened to an
+    /// endpoint the user never could have configured. EB T007 supplies the
+    /// resolved token; until then only the tests construct this.
+    #[allow(dead_code)]
+    pub(crate) fn start_remote_ws(url: &str, token: Option<String>) -> io::Result<Self> {
+        let target = validate_remote_ws(url)
+            .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
+        let token = token.filter(|token| !token.is_empty());
+        if let Some(token) = token.as_deref() {
+            // The token is written into a header; a line break in it would be an
+            // injection, and a credential never needs one.
+            if token.contains(['\r', '\n']) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "backend token contains a control character",
+                ));
+            }
+        }
+        Self::start_with(
+            Upstream::RemoteWs { target, token },
             HEARTBEAT_INTERVAL,
             HEARTBEAT_TIMEOUT,
         )
@@ -236,6 +284,14 @@ fn handle_client(
             heartbeat_interval,
             heartbeat_timeout,
         ),
+        Upstream::RemoteWs { target, token } => relay_remote_ws(
+            client,
+            target,
+            token.as_deref(),
+            &head,
+            heartbeat_interval,
+            heartbeat_timeout,
+        ),
     }
 }
 
@@ -341,6 +397,7 @@ fn relay_sidecar(
         Arc::clone(&activity),
         Arc::clone(&done),
         vec![client.try_clone()?, sidecar.try_clone()?],
+        None,
         heartbeat_interval,
         heartbeat_timeout,
     );
@@ -546,6 +603,7 @@ fn relay_child_stdio(
         Arc::clone(&activity),
         Arc::clone(&done),
         vec![watchdog_client],
+        None,
         heartbeat_interval,
         heartbeat_timeout,
     );
@@ -585,6 +643,756 @@ fn relay_child_stdio(
         }),
         TunnelStop::Client => outcome,
     }
+}
+
+/// A remote ACP endpoint, validated once where the bridge is created so the
+/// per-connection path never re-parses a user-supplied URL. It deliberately has
+/// no `Debug`: it carries nothing secret, but the URL it came from sits next to
+/// a token and must not be printable either.
+#[derive(Clone)]
+struct RemoteWsTarget {
+    /// `wss://` when TLS is required.
+    tls: bool,
+    /// Host as dialing and the TLS server name want it: no IPv6 brackets.
+    connect_host: String,
+    /// Host as the `Host:` header spells it: an IPv6 address keeps its brackets.
+    header_host: String,
+    port: u16,
+    /// Path and query, always starting with `/`.
+    path_and_query: String,
+}
+
+impl RemoteWsTarget {
+    fn default_port(&self) -> u16 {
+        if self.tls {
+            443
+        } else {
+            80
+        }
+    }
+
+    fn host_header(&self) -> String {
+        if self.port == self.default_port() {
+            self.header_host.clone()
+        } else {
+            format!("{}:{}", self.header_host, self.port)
+        }
+    }
+
+    /// Scheme and authority only. A query string is never logged, and the token
+    /// never appears in either.
+    fn describe(&self) -> String {
+        format!(
+            "{}://{}:{}",
+            if self.tls { "wss" } else { "ws" },
+            self.header_host,
+            self.port
+        )
+    }
+
+    fn server_name(&self) -> io::Result<ServerName<'static>> {
+        ServerName::try_from(self.connect_host.clone()).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "remote upstream host is not a valid TLS server name",
+            )
+        })
+    }
+}
+
+/// The URL policy for a remote backend: `wss://` anywhere, `ws://` on loopback
+/// only. There is no confirmation or override: a plaintext connection to a
+/// remote host would put the token on the wire, so it is refused outright.
+fn validate_remote_ws(url: &str) -> Result<RemoteWsTarget, String> {
+    let parsed = Url::parse(url).map_err(|error| format!("invalid WebSocket URL: {error}"))?;
+    let tls = match parsed.scheme() {
+        "ws" => false,
+        "wss" => true,
+        scheme => {
+            return Err(format!(
+                "unsupported backend URL scheme '{scheme}'; use ws:// or wss://"
+            ))
+        }
+    };
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("backend URL must not contain a username or password".to_string());
+    }
+    if parsed.fragment().is_some() {
+        return Err("backend URL must not contain a fragment".to_string());
+    }
+    let host = parsed
+        .host_str()
+        .filter(|host| !host.is_empty())
+        .ok_or_else(|| "backend URL has no host".to_string())?;
+    // Parsed hosts are lowercase already; the bracket trimming is what turns an
+    // IPv6 literal back into the `::1` the loopback policy and dialing expect.
+    let connect_host = host.trim_start_matches('[').trim_end_matches(']');
+    if parsed.query_pairs().any(|(key, _)| {
+        matches!(
+            key.to_ascii_lowercase().as_str(),
+            "token" | "access_token" | "secret"
+        )
+    }) {
+        return Err(
+            "backend URL must not carry the token in a query parameter; the token is stored as a credential"
+                .to_string(),
+        );
+    }
+    if !tls && !matches!(connect_host, "127.0.0.1" | "localhost" | "::1") {
+        return Err(
+            "plaintext WebSocket is only allowed on loopback; use wss:// for remote hosts"
+                .to_string(),
+        );
+    }
+    let port = parsed
+        .port_or_known_default()
+        .ok_or_else(|| "backend URL has no port".to_string())?;
+    let path = match parsed.path() {
+        "" | "/" => "/acp",
+        path => path,
+    };
+    let path_and_query = match parsed.query() {
+        Some(query) => format!("{path}?{query}"),
+        None => path.to_string(),
+    };
+    Ok(RemoteWsTarget {
+        tls,
+        connect_host: connect_host.to_string(),
+        header_host: host.to_string(),
+        port,
+        path_and_query,
+    })
+}
+
+/// Resolves and dials the remote, trying every address the name yields so a
+/// host with an unreachable AAAA record still connects over IPv4.
+fn dial_remote(target: &RemoteWsTarget) -> io::Result<TcpStream> {
+    let address = (target.connect_host.as_str(), target.port).to_socket_addrs()?;
+    let mut last = io::Error::new(
+        io::ErrorKind::NotFound,
+        "remote upstream host did not resolve to an address",
+    );
+    for candidate in address {
+        match TcpStream::connect_timeout(&candidate, REMOTE_CONNECT_TIMEOUT) {
+            Ok(stream) => {
+                stream.set_nodelay(true)?;
+                stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+                stream.set_write_timeout(Some(Duration::from_secs(30)))?;
+                enable_keepalive(&stream, 60, 10);
+                return Ok(stream);
+            }
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
+/// TLS for a remote upstream trusts the OS store, so an enterprise TLS
+/// interception proxy the machine already trusts works without a second bundle.
+///
+/// The crypto provider is explicit: this tree compiles both `aws-lc-rs` (what
+/// `reqwest`'s rustls path uses) and `ring` (kept by the updater plugin), and
+/// `rustls`'s implicit default would then be ambiguous. `aws-lc-rs` is chosen as
+/// the provider that path already exercises; no feature flag removes the other.
+fn remote_tls_config() -> io::Result<Arc<rustls::ClientConfig>> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let builder = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|error| io::Error::other(format!("TLS configuration failed: {error}")))?
+        .with_platform_verifier()
+        .map_err(|error| io::Error::other(format!("OS trust store unavailable: {error}")))?;
+    Ok(Arc::new(builder.with_no_client_auth()))
+}
+
+/// Relay for an external ACP server reached over a WebSocket. The WebView only
+/// ever speaks to the loopback bridge, so the bridge dials the remote itself and
+/// builds the upgrade from the client's own head: same key, remote authority,
+/// resolved token. Nothing here logs a header or a payload.
+fn relay_remote_ws(
+    client: TcpStream,
+    target: &RemoteWsTarget,
+    token: Option<&str>,
+    head: &str,
+    heartbeat_interval: Duration,
+    heartbeat_timeout: Duration,
+) -> io::Result<()> {
+    // Without a usable key the remote cannot compute the client's accept, and a
+    // dial would only produce a confusing answer.
+    if header_value(head, "sec-websocket-key")
+        .filter(|key| is_valid_ws_key(key))
+        .is_none()
+    {
+        return respond(client, 400, "Bad Request", b"");
+    }
+    let socket = match dial_remote(target) {
+        Ok(socket) => socket,
+        Err(error) => return remote_failure(client, target, "connect", &error),
+    };
+    if target.tls {
+        relay_remote_tls(
+            client,
+            socket,
+            target,
+            token,
+            head,
+            heartbeat_interval,
+            heartbeat_timeout,
+        )
+    } else {
+        relay_remote_plain(
+            client,
+            socket,
+            target,
+            token,
+            head,
+            heartbeat_interval,
+            heartbeat_timeout,
+        )
+    }
+}
+
+/// A remote that never completed its upgrade produces one sanitized diagnostic
+/// and a 502. The target is described by scheme and authority only, and no
+/// header — least of all the token — is part of the message.
+fn remote_failure(
+    client: TcpStream,
+    target: &RemoteWsTarget,
+    stage: &str,
+    error: &io::Error,
+) -> io::Result<()> {
+    crate::log_error!(
+        "acp-proxy",
+        "remote acp upstream {stage} failed at {}: {error}",
+        target.describe()
+    );
+    respond(client, 502, "Bad Gateway", b"")
+}
+
+/// A plaintext (`ws://` loopback) upstream is an ordinary socket, so both
+/// directions keep their own thread, exactly like the sidecar tunnel. The bytes
+/// are forwarded verbatim: client frames are already masked for a server and
+/// remote frames already unmasked for a client.
+fn relay_remote_plain(
+    mut client: TcpStream,
+    mut remote: TcpStream,
+    target: &RemoteWsTarget,
+    token: Option<&str>,
+    head: &str,
+    heartbeat_interval: Duration,
+    heartbeat_timeout: Duration,
+) -> io::Result<()> {
+    match remote_upgrade(&mut client, &mut remote, target, token, head) {
+        Ok(true) => {}
+        Ok(false) => return Ok(()),
+        Err(error) => return remote_failure(client, target, "handshake", &error),
+    }
+    client.set_read_timeout(Some(TUNNEL_IDLE_TIMEOUT))?;
+    remote.set_read_timeout(None)?;
+
+    let done = Arc::new(AtomicBool::new(false));
+    let activity = Arc::new(Mutex::new(Instant::now()));
+    let client_writer = Arc::new(Mutex::new(client.try_clone()?));
+    let boundary = Arc::new(Mutex::new(FrameBoundary::default()));
+    let (done_tx, done_rx) = mpsc::channel();
+
+    let mut client_reader = client.try_clone()?;
+    let mut remote_writer = remote.try_clone()?;
+    let upstream_done = done_tx.clone();
+    let upstream_activity = Arc::clone(&activity);
+    let upstream_done_flag = Arc::clone(&done);
+    let to_remote = thread::spawn(move || {
+        let mut buffer = [0u8; 8192];
+        loop {
+            match client_reader.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => {
+                    if remote_writer.write_all(&buffer[..read]).is_err() {
+                        break;
+                    }
+                    if let Ok(mut last) = upstream_activity.lock() {
+                        *last = Instant::now();
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = remote_writer.shutdown(Shutdown::Write);
+        upstream_done_flag.store(true, Ordering::SeqCst);
+        let _ = upstream_done.send(());
+    });
+
+    let mut remote_reader = remote.try_clone()?;
+    let client_done = done_tx.clone();
+    let client_done_flag = Arc::clone(&done);
+    let relay_writer = Arc::clone(&client_writer);
+    let relay_activity = Arc::clone(&activity);
+    let relay_boundary = Arc::clone(&boundary);
+    let to_client = thread::spawn(move || {
+        // A broken remote ends the tunnel; there is no second side to report it
+        // to, so the result only decides nothing here, as in the sidecar path.
+        let _ = pump_raw(
+            &mut remote_reader,
+            &relay_writer,
+            &relay_boundary,
+            &relay_activity,
+            &client_done_flag,
+        );
+        client_done_flag.store(true, Ordering::SeqCst);
+        let _ = client_done.send(());
+    });
+
+    spawn_keepalive(
+        Arc::clone(&client_writer),
+        Arc::clone(&activity),
+        Arc::clone(&done),
+        vec![client.try_clone()?, remote.try_clone()?],
+        Some(Arc::clone(&boundary)),
+        heartbeat_interval,
+        heartbeat_timeout,
+    );
+
+    drop(done_tx);
+    let _ = done_rx.recv();
+    done.store(true, Ordering::SeqCst);
+    let _ = client.shutdown(Shutdown::Both);
+    let _ = remote.shutdown(Shutdown::Both);
+    let _ = to_remote.join();
+    let _ = to_client.join();
+    Ok(())
+}
+
+/// A `rustls` stream cannot be cloned, so one downstream pump thread owns it and
+/// every write to the remote. The client's bytes wait in a bounded queue, and
+/// the pump's short read timeout is what brings it back to flush them while the
+/// remote is quiet.
+fn relay_remote_tls(
+    mut client: TcpStream,
+    socket: TcpStream,
+    target: &RemoteWsTarget,
+    token: Option<&str>,
+    head: &str,
+    heartbeat_interval: Duration,
+    heartbeat_timeout: Duration,
+) -> io::Result<()> {
+    // A second handle on the same socket, so the watchdog can close it even
+    // though the socket itself now belongs to the pump thread.
+    let watchdog_socket = match socket.try_clone() {
+        Ok(socket) => socket,
+        Err(error) => return remote_failure(client, target, "setup", &error),
+    };
+    let config = match remote_tls_config() {
+        Ok(config) => config,
+        Err(error) => return remote_failure(client, target, "setup", &error),
+    };
+    let server_name = match target.server_name() {
+        Ok(server_name) => server_name,
+        Err(error) => return remote_failure(client, target, "setup", &error),
+    };
+    let conn = match ClientConnection::new(config, server_name) {
+        Ok(conn) => conn,
+        Err(error) => {
+            let error = io::Error::other(format!("TLS setup failed: {error}"));
+            return remote_failure(client, target, "setup", &error);
+        }
+    };
+    let mut stream = StreamOwned::new(conn, socket);
+
+    match remote_upgrade(&mut client, &mut stream, target, token, head) {
+        Ok(true) => {}
+        Ok(false) => return Ok(()),
+        Err(error) => return remote_failure(client, target, "handshake", &error),
+    }
+    client.set_read_timeout(Some(TUNNEL_IDLE_TIMEOUT))?;
+    stream.sock.set_read_timeout(Some(REMOTE_PUMP_POLL))?;
+
+    let done = Arc::new(AtomicBool::new(false));
+    let activity = Arc::new(Mutex::new(Instant::now()));
+    let client_writer = Arc::new(Mutex::new(client.try_clone()?));
+    let queue = Arc::new(ByteQueue::default());
+    let boundary = Arc::new(Mutex::new(FrameBoundary::default()));
+    let (stop_tx, stop_rx) = mpsc::channel::<io::Result<()>>();
+
+    let mut client_reader = client.try_clone()?;
+    let reader_queue = Arc::clone(&queue);
+    let reader_activity = Arc::clone(&activity);
+    let reader_done = Arc::clone(&done);
+    let client_pump = thread::spawn(move || {
+        let result = pump_remote_client(
+            &mut client_reader,
+            &reader_queue,
+            &reader_activity,
+            &reader_done,
+        );
+        let _ = stop_tx.send(result);
+    });
+
+    spawn_keepalive(
+        Arc::clone(&client_writer),
+        Arc::clone(&activity),
+        Arc::clone(&done),
+        vec![client.try_clone()?, watchdog_socket],
+        Some(Arc::clone(&boundary)),
+        heartbeat_interval,
+        heartbeat_timeout,
+    );
+
+    let outcome = pump_tls_downstream(
+        &mut stream,
+        &client_writer,
+        &queue,
+        &boundary,
+        &activity,
+        &done,
+        &stop_rx,
+    );
+    // However the tunnel ends, the client pump's read has to come back: closing
+    // the client socket is what wakes it.
+    done.store(true, Ordering::SeqCst);
+    let _ = client.shutdown(Shutdown::Both);
+    let _ = client_pump.join();
+    outcome
+}
+
+/// Client → queue pump for the TLS tunnel. Pushing is bounded, so a remote that
+/// stopped reading ends the tunnel instead of making this buffer grow.
+fn pump_remote_client(
+    reader: &mut TcpStream,
+    queue: &ByteQueue,
+    activity: &Mutex<Instant>,
+    stop: &AtomicBool,
+) -> io::Result<()> {
+    let mut buffer = [0u8; 8192];
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let read = match reader.read(&mut buffer) {
+            Ok(read) => read,
+            // A client that vanished, or a socket the watchdog closed, is a
+            // clean end rather than a connection failure.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::UnexpectedEof
+                        | io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Ok(())
+            }
+            Err(_) if stop.load(Ordering::SeqCst) => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if read == 0 {
+            return Ok(());
+        }
+        queue.push(&buffer[..read])?;
+        if let Ok(mut last) = activity.lock() {
+            *last = Instant::now();
+        }
+    }
+}
+
+/// The single thread that owns the TLS stream: it flushes what the client
+/// queued, forwards what the remote sent, and reports the first real failure.
+fn pump_tls_downstream(
+    stream: &mut (impl Read + Write),
+    client_writer: &Mutex<TcpStream>,
+    queue: &ByteQueue,
+    boundary: &Mutex<FrameBoundary>,
+    activity: &Mutex<Instant>,
+    stop: &AtomicBool,
+    client_stop: &mpsc::Receiver<io::Result<()>>,
+) -> io::Result<()> {
+    let mut buffer = [0u8; 8192];
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        // Whatever the client queued goes out before the read that may block:
+        // the short read timeout is what keeps this loop turning.
+        let pending = queue.take();
+        if !pending.is_empty() {
+            stream.write_all(&pending).and_then(|()| stream.flush())?;
+            queue.written(pending.len());
+            if let Ok(mut last) = activity.lock() {
+                *last = Instant::now();
+            }
+        }
+        match client_stop.try_recv() {
+            // The client is gone, or its queue overflowed: nothing more to send.
+            Ok(result) => return result,
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
+        }
+        match stream.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(read) => {
+                let mut guard = client_writer
+                    .lock()
+                    .map_err(|_| io::Error::other("client writer poisoned"))?;
+                guard.write_all(&buffer[..read])?;
+                guard.flush()?;
+                // Tracked under the writer's lock, which the ping thread also
+                // holds before it writes: a heartbeat never lands inside this
+                // frame, however the remote split it across reads.
+                if let Ok(mut boundary) = boundary.lock() {
+                    boundary.feed(&buffer[..read]);
+                }
+                drop(guard);
+                if let Ok(mut last) = activity.lock() {
+                    *last = Instant::now();
+                }
+            }
+            // A quiet remote is not an error: the read timeout is the poll.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) => {}
+            Err(_) if stop.load(Ordering::SeqCst) => return Ok(()),
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Where one remote frame ends, for a relay that forwards raw bytes rather than
+/// whole frames. A WebSocket control frame may be injected between frames, but
+/// never inside one, so the heartbeat ping consults this before writing; the
+/// relay updates it while it holds the client writer's lock.
+#[derive(Default)]
+struct FrameBoundary {
+    /// Payload bytes of the current frame that have not been relayed yet.
+    remaining: u64,
+    /// Accumulates a frame header: two bytes, plus two or eight for a long
+    /// length. Remote frames are unmasked, so there is no mask here.
+    header: [u8; 10],
+    header_len: usize,
+}
+
+impl FrameBoundary {
+    fn between_frames(&self) -> bool {
+        self.remaining == 0 && self.header_len == 0
+    }
+
+    /// Accounts for `data` as it was written to the client.
+    fn feed(&mut self, data: &[u8]) {
+        let mut index = 0;
+        while index < data.len() {
+            if self.remaining > 0 {
+                let available = (data.len() - index) as u64;
+                let take = self.remaining.min(available);
+                self.remaining -= take;
+                index += take as usize;
+                continue;
+            }
+            self.header[self.header_len] = data[index];
+            self.header_len += 1;
+            index += 1;
+            let length_code = if self.header_len >= 2 {
+                self.header[1] & 0x7f
+            } else {
+                continue;
+            };
+            let complete = match self.header_len {
+                2 => length_code < 126,
+                4 => length_code == 126,
+                10 => length_code == 127,
+                _ => false,
+            };
+            if complete {
+                self.remaining = match length_code {
+                    126 => u16::from_be_bytes([self.header[2], self.header[3]]) as u64,
+                    // A set top bit is a protocol error the client will report;
+                    // until then the stream is simply never between frames.
+                    127 => u64::from_be_bytes(
+                        self.header[2..10].try_into().expect("eight length bytes"),
+                    ),
+                    short => short as u64,
+                };
+                self.header_len = 0;
+            }
+        }
+    }
+}
+
+/// Bounded client → remote buffer for the TLS tunnel. Only the client pump
+/// pushes and only the downstream pump takes, so the check-and-add is exact
+/// without holding the lock across both steps — the same reasoning the stdio
+/// queue uses.
+#[derive(Default)]
+struct ByteQueue {
+    bytes: Mutex<Vec<u8>>,
+    queued: AtomicUsize,
+}
+
+impl ByteQueue {
+    fn push(&self, data: &[u8]) -> io::Result<()> {
+        let previous = self.queued.load(Ordering::SeqCst);
+        if previous.saturating_add(data.len()) > MAX_REMOTE_QUEUE {
+            return Err(invalid_data("remote upstream write queue exceeded 4 MiB"));
+        }
+        self.queued.fetch_add(data.len(), Ordering::SeqCst);
+        match self.bytes.lock() {
+            Ok(mut bytes) => {
+                bytes.extend_from_slice(data);
+                Ok(())
+            }
+            Err(_) => {
+                self.queued.fetch_sub(data.len(), Ordering::SeqCst);
+                Err(io::Error::other("remote upstream write queue poisoned"))
+            }
+        }
+    }
+
+    fn take(&self) -> Vec<u8> {
+        match self.bytes.lock() {
+            Ok(mut bytes) => std::mem::take(&mut *bytes),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// Returns the room of bytes that actually reached the remote.
+    fn written(&self, len: usize) {
+        self.queued.fetch_sub(len, Ordering::SeqCst);
+    }
+}
+
+/// Raw byte relay of one direction of a plaintext tunnel, under the client
+/// writer's lock because the heartbeat pings share it.
+fn pump_raw<R: Read, W: Write>(
+    reader: &mut R,
+    writer: &Mutex<W>,
+    boundary: &Mutex<FrameBoundary>,
+    activity: &Mutex<Instant>,
+    stop: &AtomicBool,
+) -> io::Result<()> {
+    let mut buffer = [0u8; 8192];
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            return Ok(());
+        }
+        let mut guard = writer
+            .lock()
+            .map_err(|_| io::Error::other("client writer poisoned"))?;
+        guard.write_all(&buffer[..read])?;
+        guard.flush()?;
+        // Tracked under the writer's lock, which the ping thread also holds
+        // before it writes: a heartbeat never lands inside this frame.
+        if let Ok(mut boundary) = boundary.lock() {
+            boundary.feed(&buffer[..read]);
+        }
+        drop(guard);
+        if let Ok(mut last) = activity.lock() {
+            *last = Instant::now();
+        }
+    }
+}
+
+/// Builds the downstream upgrade from the client's own head. The client's
+/// `Sec-WebSocket-Key` has to survive, because the remote's accept is computed
+/// for it; the bridge's authority replaces the loopback one; and the token is
+/// the only thing added. The ticket never leaves the loopback bridge, so every
+/// `zoder-ticket.*` protocol item is dropped, and a client-supplied
+/// `Authorization` is replaced rather than duplicated.
+fn build_remote_head(head: &str, target: &RemoteWsTarget, token: Option<&str>) -> String {
+    const TICKET_PREFIX: &str = "zoder-ticket.";
+    let mut request = String::with_capacity(head.len() + 64);
+    request.push_str("GET ");
+    request.push_str(&target.path_and_query);
+    request.push_str(" HTTP/1.1\r\n");
+    for line in head.lines().skip(1) {
+        if line.is_empty() {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        if lower.starts_with("host:") {
+            request.push_str(&format!("Host: {}\r\n", target.host_header()));
+        } else if lower.starts_with("authorization:") {
+            continue;
+        } else if lower.starts_with("sec-websocket-protocol:") {
+            let (_, value) = line.split_once(':').unwrap_or_default();
+            let kept: Vec<&str> = value
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty() && !item.starts_with(TICKET_PREFIX))
+                .collect();
+            if !kept.is_empty() {
+                request.push_str(&format!("Sec-WebSocket-Protocol: {}\r\n", kept.join(", ")));
+            }
+        } else {
+            request.push_str(line);
+            request.push_str("\r\n");
+        }
+    }
+    if let Some(token) = token {
+        request.push_str("Authorization: Bearer ");
+        request.push_str(token);
+        request.push_str("\r\n");
+    }
+    request.push_str("\r\n");
+    request
+}
+
+/// Sends the downstream upgrade and reads the answer. `Ok(true)` means the
+/// remote switched protocols and the caller owns the tunnel; `Ok(false)` means a
+/// non-101 answer was relayed to the client and the connection is over.
+fn remote_upgrade<S: Read + Write>(
+    client: &mut TcpStream,
+    stream: &mut S,
+    target: &RemoteWsTarget,
+    token: Option<&str>,
+    head: &str,
+) -> io::Result<bool> {
+    let request = build_remote_head(head, target, token);
+    stream.write_all(request.as_bytes())?;
+    stream.flush()?;
+    let response = read_head_stream(stream)?;
+    if head_status(&response) == Some(101) {
+        // Verbatim: the accept was computed for the client's key, so nothing
+        // here needs rewriting.
+        client.write_all(&response)?;
+        client.flush()?;
+        return Ok(true);
+    }
+    client.write_all(&response)?;
+    let mut body = (&mut *stream).take(MAX_REMOTE_BODY as u64);
+    let _ = io::copy(&mut body, client);
+    let _ = client.flush();
+    Ok(false)
+}
+
+/// Reads one HTTP head from a stream that cannot be peeked — a `rustls` stream
+/// in particular — one byte at a time, so the tunnel that follows loses nothing
+/// to a buffered over-read. Heads are small and this runs once per connection.
+fn read_head_stream<R: Read>(stream: &mut R) -> io::Result<Vec<u8>> {
+    let mut head = Vec::with_capacity(512);
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if stream.read(&mut byte)? == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "remote upstream closed during the handshake",
+            ));
+        }
+        head.push(byte[0]);
+        if head.len() > MAX_HEAD {
+            return Err(invalid_data("remote upstream response head too large"));
+        }
+    }
+    Ok(head)
+}
+
+/// The status code of a response head, or `None` when it is not an HTTP one.
+fn head_status(head: &[u8]) -> Option<u16> {
+    let text = String::from_utf8_lossy(head);
+    text.lines().next()?.split_whitespace().nth(1)?.parse().ok()
 }
 
 /// Move task_execution tool-notification data into a goose session update so
@@ -750,11 +1558,17 @@ fn relay_server_frames(
 /// ping thread keeps the connection warm, and the watchdog closes it when
 /// neither side has moved anything for `heartbeat_timeout`. Both threads are
 /// detached, exactly as the sidecar tunnel always ran them.
+///
+/// `ping_gate` is for the upstreams that forward raw bytes: a ping may not cut
+/// into a frame the remote is still streaming, so the ping is only written
+/// between frames. The sidecar and stdio paths write whole frames while holding
+/// the writer's lock and pass `None`.
 fn spawn_keepalive(
     writer: Arc<Mutex<TcpStream>>,
     activity: Arc<Mutex<Instant>>,
     done: Arc<AtomicBool>,
     idle_sockets: Vec<TcpStream>,
+    ping_gate: Option<Arc<Mutex<FrameBoundary>>>,
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
 ) {
@@ -767,6 +1581,17 @@ fn spawn_keepalive(
         let Ok(mut writer) = writer.lock() else {
             return;
         };
+        // Read under the writer's lock, so the state matches the bytes already
+        // on the wire: the relay updates it inside the same critical section.
+        if let Some(gate) = &ping_gate {
+            let between = gate
+                .lock()
+                .map(|gate| gate.between_frames())
+                .unwrap_or(false);
+            if !between {
+                continue;
+            }
+        }
         if writer.write_all(&[0x89, 0x00]).is_err() || writer.flush().is_err() {
             return;
         }
@@ -2522,6 +3347,393 @@ mod tests {
 
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    fn accepted(url: &str) -> RemoteWsTarget {
+        validate_remote_ws(url)
+            .unwrap_or_else(|error| panic!("an acceptable URL was rejected: {error}"))
+    }
+
+    /// The rejection message for a URL the policy must refuse. The target has no
+    /// `Debug` on purpose, and a failing assertion prints the reason rather than
+    /// the URL, so no fixture credential can end up in a test message.
+    fn rejection(url: &str) -> String {
+        match validate_remote_ws(url) {
+            Ok(_) => panic!("a URL the policy must refuse was accepted"),
+            Err(error) => error,
+        }
+    }
+
+    /// A head with its Authorization value removed: even a fake token is not
+    /// worth printing in a failure message.
+    fn redacted(head: &str) -> String {
+        head.lines()
+            .map(|line| {
+                if line.to_ascii_lowercase().starts_with("authorization:") {
+                    "Authorization: <redacted>".to_string()
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\r\n")
+    }
+
+    /// A client upgrade whose ticket arrived as a query parameter; `extra` is
+    /// appended as further header lines.
+    fn remote_client_head(extra: &str) -> String {
+        format!(
+            "GET /acp?token=ticket-value HTTP/1.1\r\nHost: 127.0.0.1:1234\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{extra}\r\n"
+        )
+    }
+
+    #[test]
+    fn accepts_loopback_plaintext_and_remote_tls() {
+        let local = accepted("ws://127.0.0.1:8080");
+        assert!(!local.tls);
+        assert_eq!(local.port, 8080);
+        assert_eq!(local.host_header(), "127.0.0.1:8080");
+        assert_eq!(local.path_and_query, "/acp");
+
+        let named = accepted("ws://localhost/acp");
+        assert_eq!(named.port, 80);
+        assert_eq!(named.host_header(), "localhost");
+
+        let v6 = accepted("ws://[::1]:9000");
+        assert_eq!(v6.connect_host, "::1");
+        assert_eq!(v6.header_host, "[::1]");
+        assert_eq!(v6.host_header(), "[::1]:9000");
+
+        let remote = accepted("wss://example.com/acp");
+        assert!(remote.tls);
+        assert_eq!(remote.port, 443);
+        assert_eq!(remote.path_and_query, "/acp");
+        assert_eq!(remote.host_header(), "example.com");
+        // An empty path defaults to the ACP endpoint.
+        assert_eq!(accepted("wss://example.com").path_and_query, "/acp");
+        assert_eq!(
+            accepted("wss://example.com:8443/x?y=1").path_and_query,
+            "/x?y=1"
+        );
+        assert_eq!(
+            accepted("wss://example.com:8443/x?y=1").host_header(),
+            "example.com:8443"
+        );
+    }
+
+    #[test]
+    fn rejects_plaintext_to_a_remote_host() {
+        for url in [
+            "ws://example.com",
+            "ws://192.168.1.10:1234",
+            "ws://10.0.0.2",
+        ] {
+            let error = rejection(url);
+            assert!(
+                error.contains("plaintext WebSocket is only allowed on loopback"),
+                "{error}"
+            );
+            assert!(error.contains("use wss://"), "{error}");
+        }
+    }
+
+    #[test]
+    fn rejects_other_schemes_and_credentials() {
+        for url in ["https://example.com", "ftp://x", "http://127.0.0.1:8080"] {
+            let error = rejection(url);
+            assert!(error.contains("unsupported backend URL scheme"), "{error}");
+        }
+        let error = rejection("ws://user:s3cret@127.0.0.1");
+        assert!(error.contains("username or password"), "{error}");
+        assert!(!error.contains("s3cret"), "{error}");
+    }
+
+    #[test]
+    fn rejects_a_token_in_the_query_a_fragment_and_an_empty_host() {
+        for url in [
+            "wss://example.com/acp?token=abc",
+            "wss://example.com/acp?access_token=abc",
+            "wss://example.com/acp?secret=abc",
+            "wss://example.com/acp?TOKEN=abc",
+        ] {
+            let error = rejection(url);
+            assert!(error.contains("query parameter"), "{error}");
+            assert!(!error.contains("abc"), "{error}");
+        }
+        let error = rejection("wss://example.com/acp#frag");
+        assert!(error.contains("fragment"), "{error}");
+        // An authority with no host at all does not even parse.
+        for url in ["ws://", "wss://", "ws://:8080/acp"] {
+            let error = rejection(url);
+            assert!(error.contains("invalid WebSocket URL"), "{error}");
+        }
+    }
+
+    #[test]
+    fn builds_a_remote_head_with_the_token_and_the_clients_key() {
+        let target = accepted("wss://example.com/acp");
+        let head = remote_client_head("Authorization: Bearer stale\r\n");
+        let built = build_remote_head(&head, &target, Some("resolved-token"));
+
+        assert!(
+            built.starts_with("GET /acp HTTP/1.1\r\n"),
+            "{}",
+            redacted(&built)
+        );
+        assert!(
+            built.contains("\r\nHost: example.com\r\n"),
+            "{}",
+            redacted(&built)
+        );
+        assert!(
+            built.contains("\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"),
+            "{}",
+            redacted(&built)
+        );
+        assert!(
+            built.contains("\r\nSec-WebSocket-Version: 13\r\n"),
+            "{}",
+            redacted(&built)
+        );
+        // The client's own Authorization is replaced, never duplicated.
+        assert_eq!(
+            built.matches("Authorization:").count(),
+            1,
+            "{}",
+            redacted(&built)
+        );
+        assert!(
+            built.contains("Authorization: Bearer resolved-token\r\n"),
+            "{}",
+            redacted(&built)
+        );
+        assert!(!built.contains("stale"), "{}", redacted(&built));
+        // The token is only ever in that header: the request line is the
+        // target's path, and the bridge ticket stays behind.
+        let request_line = built.lines().next().unwrap();
+        assert_eq!(request_line, "GET /acp HTTP/1.1");
+        assert!(!request_line.contains("resolved-token"), "{request_line}");
+        assert!(!built.contains("ticket-value"), "{}", redacted(&built));
+    }
+
+    #[test]
+    fn strips_the_ticket_protocol_and_keeps_the_others() {
+        let target = accepted("wss://example.com/acp");
+        let head =
+            remote_client_head("Sec-WebSocket-Protocol: zoder-ticket.ticket-value, acp.v1\r\n");
+        let built = build_remote_head(&head, &target, None);
+        assert!(
+            built.contains("\r\nSec-WebSocket-Protocol: acp.v1\r\n"),
+            "{}",
+            redacted(&built)
+        );
+        assert!(
+            !built.to_ascii_lowercase().contains("zoder-ticket"),
+            "{}",
+            redacted(&built)
+        );
+        assert!(!built.contains("ticket-value"), "{}", redacted(&built));
+
+        let only_ticket =
+            remote_client_head("Sec-WebSocket-Protocol: zoder-ticket.ticket-value\r\n");
+        let built = build_remote_head(&only_ticket, &target, None);
+        assert!(
+            !built
+                .to_ascii_lowercase()
+                .contains("sec-websocket-protocol"),
+            "{}",
+            redacted(&built)
+        );
+    }
+
+    #[test]
+    fn omits_authorization_without_a_token() {
+        let target = accepted("wss://example.com/acp");
+        let head = remote_client_head("Authorization: Basic bG9jYWw=\r\n");
+        let built = build_remote_head(&head, &target, None);
+        assert!(
+            !built.to_ascii_lowercase().contains("authorization:"),
+            "{}",
+            redacted(&built)
+        );
+        assert!(!built.contains("bG9jYWw="), "{}", redacted(&built));
+    }
+
+    #[test]
+    fn builds_the_host_header_for_default_and_custom_ports() {
+        for (url, expected) in [
+            ("wss://example.com/acp", "example.com"),
+            ("wss://example.com:8443/acp", "example.com:8443"),
+            ("ws://127.0.0.1:8080", "127.0.0.1:8080"),
+            ("ws://localhost/acp", "localhost"),
+        ] {
+            let built = build_remote_head(&remote_client_head(""), &accepted(url), None);
+            assert!(
+                built.contains(&format!("\r\nHost: {expected}\r\n")),
+                "{url}: {built}"
+            );
+        }
+    }
+
+    #[test]
+    fn builds_a_tls_config_on_the_platform_trust_store() {
+        // No network here: this only proves the crypto provider choice is
+        // unambiguous and the OS trust store loads. The wss round trip is manual.
+        assert!(remote_tls_config().is_ok());
+    }
+
+    #[test]
+    fn rejects_a_remote_queue_over_the_cap() {
+        let queue = ByteQueue::default();
+        let chunk = vec![b'x'; MAX_REMOTE_QUEUE / 2];
+        queue.push(&chunk).unwrap();
+        queue.push(&chunk).unwrap();
+
+        let error = queue.push(b"x").unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("4 MiB"), "{error}");
+        // Taking the bytes gives that room back to the queue.
+        assert_eq!(queue.take().len(), MAX_REMOTE_QUEUE);
+        queue.written(MAX_REMOTE_QUEUE);
+        queue.push(&chunk).unwrap();
+    }
+
+    #[test]
+    fn tracks_where_a_remote_frame_ends() {
+        let mut boundary = FrameBoundary::default();
+        assert!(boundary.between_frames());
+
+        // A whole frame delivered one byte at a time: only its last byte leaves
+        // the stream between frames.
+        let frame = server_frame(b"hi!");
+        for (index, byte) in frame.iter().enumerate() {
+            boundary.feed(&[*byte]);
+            assert_eq!(
+                boundary.between_frames(),
+                index + 1 == frame.len(),
+                "byte {index}"
+            );
+        }
+
+        // A 16-bit length header and its payload in one chunk.
+        let mut long = vec![0x82, 126, 0x01, 0x00];
+        long.extend(std::iter::repeat_n(0u8, 256));
+        boundary.feed(&long);
+        assert!(boundary.between_frames());
+
+        // Two frames in one chunk still end between frames.
+        let mut pair = server_frame(b"a");
+        pair.extend(server_frame(b"b"));
+        boundary.feed(&pair);
+        assert!(boundary.between_frames());
+
+        // Half a payload: a heartbeat must not be written here.
+        let mut split = vec![0x81, 126, 0x00, 0x82];
+        split.extend(std::iter::repeat_n(b'x', 100));
+        boundary.feed(&split);
+        assert!(!boundary.between_frames());
+    }
+
+    #[test]
+    fn relays_a_plain_remote_upgrade_and_one_frame() {
+        let remote = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let remote_port = remote.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(String::new()));
+        let seen_in_thread = Arc::clone(&seen);
+        let line = br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        let server = thread::spawn(move || {
+            let (mut conn, _) = remote.accept().unwrap();
+            let head = read_test_head(&mut conn);
+            *seen_in_thread.lock().unwrap() = head;
+            let response = format!(
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+                accept_key("dGhlIHNhbXBsZSBub25jZQ==")
+            );
+            conn.write_all(response.as_bytes()).unwrap();
+            // The client's frame arrives masked for a server, verbatim.
+            let expected = client_frame(0x1, true, line);
+            let mut received = vec![0u8; expected.len()];
+            conn.read_exact(&mut received).unwrap();
+            assert_eq!(received, expected);
+            conn.write_all(&server_frame(line)).unwrap();
+            conn.flush().unwrap();
+            // Stay open long enough that the echo is not raced by the teardown
+            // the dropped socket would cause.
+            thread::sleep(Duration::from_millis(200));
+        });
+
+        let proxy = AcpBridge::start_remote_ws(
+            &format!("ws://127.0.0.1:{remote_port}"),
+            Some("resolved-token".to_string()),
+        )
+        .unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let protocol = format!("zoder-ticket.{}, acp.v1", proxy.ticket);
+        client
+            .write_all(
+                format!(
+                    "GET /acp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {protocol}\r\n\r\n",
+                    proxy.port
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+        assert!(
+            response.contains(&format!(
+                "Sec-WebSocket-Accept: {}",
+                accept_key("dGhlIHNhbXBsZSBub25jZQ==")
+            )),
+            "{response}"
+        );
+        // The token is a Rust-side secret: it never reaches the WebView, not in
+        // the head and not in the frames it will read.
+        assert!(!response.contains("resolved-token"), "{response}");
+
+        client.write_all(&client_frame(0x1, true, line)).unwrap();
+        assert_eq!(read_server_frame(&mut client), line);
+        server.join().unwrap();
+
+        let head = seen.lock().unwrap().clone();
+        assert!(head.starts_with("GET /acp HTTP/1.1"), "{}", redacted(&head));
+        assert!(
+            head.contains(&format!("Host: 127.0.0.1:{remote_port}")),
+            "{}",
+            redacted(&head)
+        );
+        assert!(
+            head.contains("Authorization: Bearer resolved-token"),
+            "{}",
+            redacted(&head)
+        );
+        assert!(
+            !head.to_ascii_lowercase().contains("zoder-ticket"),
+            "{}",
+            redacted(&head)
+        );
+        assert!(!head.contains(&proxy.ticket), "{}", redacted(&head));
+        assert!(!head.contains("token="), "{}", redacted(&head));
+    }
+
+    #[test]
+    fn answers_502_when_the_remote_refuses_the_connection() {
+        // Bind and drop: the port is closed, so the dial is refused.
+        let closed = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+
+        let proxy = AcpBridge::start_remote_ws(&format!("ws://127.0.0.1:{port}"), None).unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .write_all(handshake(proxy.port, &proxy.ticket).as_bytes())
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 502"), "{response}");
     }
 
     #[cfg(windows)]
