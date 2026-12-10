@@ -24,8 +24,10 @@ import { useAppStore } from "./state/store";
  * answers are never overridden, so a backend cannot widen its own gate by
  * claiming support for something the handshake already denied. Nothing here
  * narrows a row either: `goose acp` without `--enable-scheduler` still reads
- * `schedules` as `on`, so runtime degradation of such rows has to be recorded
- * through `recordCapabilityProbe` from `safeRequest` (T015/T016).
+ * `schedules` as `on`, so runtime degradation of such rows is recorded by the
+ * call site through `recordCapabilityProbe` (T016). `safeRequest` stays
+ * probe-free on purpose: only the call site knows which `CapabilityId` the
+ * request belongs to.
  */
 
 export type CapabilityId =
@@ -142,9 +144,10 @@ function notify(): void {
 }
 
 /**
- * Records what an actual call proved (T015/T016 call this from `safeRequest`
- * and from session responses). Applies only to rows whose static answer is
- * `unknown`.
+ * Records what an actual call proved. Called by the call site once the
+ * request settles — the `_goose/unstable/*` wrapper (T016) or the session
+ * response handler — never by `safeRequest` itself. Applies only to rows
+ * whose static answer is `unknown`.
  */
 export function recordCapabilityProbe(
   id: CapabilityId,

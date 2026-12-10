@@ -86,6 +86,26 @@ describe("safeRequest", () => {
     ).rejects.toBe(thrown);
   });
 
+  it("rethrows a null rejection as-is", async () => {
+    // `typeof null === "object"`, so the null guard — not the typeof guard — is
+    // what keeps the property read below from turning this into a TypeError.
+    await expect(
+      safeRequest(async () => {
+        throw null;
+      }),
+    ).rejects.toBe(null);
+  });
+
+  it("rethrows an object without a code unchanged", async () => {
+    const thrown = { code: undefined, message: "no rpc code" };
+
+    await expect(
+      safeRequest(async () => {
+        throw thrown;
+      }),
+    ).rejects.toBe(thrown);
+  });
+
   it("does not treat a string code \"-32601\" as method not found", async () => {
     const error = Object.assign(new Error("Method not found"), {
       code: "-32601",
