@@ -392,6 +392,31 @@ pub struct BackendTestView {
     pub ok: bool,
     pub problems: Vec<String>,
     pub resolved: Option<String>,
+    /// `backend::profile_fingerprint` of the profile as sent, always present: the
+    /// dialog compares it with the stored `trusted_hash` (FR-012).
+    pub hash: String,
+    /// Whether `trusted_hash` vouched for exactly this target.
+    pub confirmed: bool,
+    /// What a live stdio probe reported; absent when nothing ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<BackendLiveTestView>,
+    /// Why the live test did not complete (timeout, cancel, failure, transport
+    /// without a probe). Never carries argv, an environment value or a stderr
+    /// tail.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u64>,
+}
+
+/// The agent information a completed `initialize` handshake returned (FR-008).
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendLiveTestView {
+    pub agent_name: Option<String>,
+    pub agent_version: Option<String>,
+    pub protocol_version: Option<u64>,
+    pub capabilities: Option<serde_json::Value>,
 }
 
 fn load_backends() -> Result<backend::BackendsFile, String> {
@@ -991,21 +1016,124 @@ pub fn backend_status(state: State<'_, BackendState>) -> Result<BackendStatusVie
     Ok(status_view(&state))
 }
 
-/// Static validation only (FR-012): it never spawns, dials or reads a secret, so
-/// it is safe to run before the user has confirmed anything. A live connection
-/// test is EB T018.
+/// The in-flight test's cancel flag. One slot is enough: the dialog runs one test
+/// at a time. A new test replaces the slot without touching the flag the previous
+/// run still holds — that run's outcome is already decided.
+static TEST_CANCEL: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> =
+    std::sync::Mutex::new(None);
+
+/// A panic while holding the slot must not disable cancel for the rest of the
+/// session, so poisoning is recovered rather than ignored.
+fn test_cancel_slot(
+) -> std::sync::MutexGuard<'static, Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> {
+    TEST_CANCEL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Registers a fresh flag for the run that is about to start and hands it back.
+fn register_test_cancel() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    *test_cancel_slot() = Some(std::sync::Arc::clone(&flag));
+    flag
+}
+
+/// Cancel the running "test connection" (NFR-003). The flag is taken out of the
+/// slot, so a cancel that arrives after the run finished is a no-op instead of
+/// pre-cancelling the next one.
 #[tauri::command]
+pub fn backend_test_cancel() {
+    if let Some(flag) = test_cancel_slot().take() {
+        flag.store(true, Ordering::SeqCst);
+    }
+}
+
+/// "Test connection" (FR-008) behind the same command confirmation the first
+/// connect uses (FR-012): a profile whose `trusted_hash` does not match its
+/// current fingerprint gets static validation only — no process, no connection,
+/// no credential read. A confirmed stdio profile gets one live `initialize` round
+/// trip and reports the agent, protocol version, capabilities and elapsed time.
+///
+/// `async` because the probe may take up to [`backend::TEST_TIMEOUT`]; a blocking
+/// command would freeze the window. Nothing is persisted, and the probe's
+/// supervisor is dropped on every path, so a timeout, a cancel and a failure all
+/// leave no process behind (AC-008).
+#[tauri::command(async)]
 pub fn backend_test(profile: backend::BackendProfile) -> BackendTestView {
     let problems = backend::validate_profile(&profile);
+    let hash = backend::profile_fingerprint(&profile);
+    let confirmed = profile.trusted_hash.as_deref() == Some(hash.as_str());
     let resolved = if problems.is_empty() {
         Some(backend::resolved_description(&profile))
     } else {
         None
     };
+
+    // Unconfirmed, or unusable even though confirmed: static validation only.
+    if !confirmed || !problems.is_empty() {
+        return BackendTestView {
+            ok: problems.is_empty(),
+            problems,
+            resolved,
+            hash,
+            confirmed,
+            live: None,
+            reason: None,
+            elapsed_ms: None,
+        };
+    }
+
+    let (live, reason, elapsed_ms) = match &profile.transport {
+        backend::BackendTransport::Stdio { .. } => {
+            let cancel = register_test_cancel();
+            let started = std::time::Instant::now();
+            let outcome = backend::probe_stdio(&profile, &[], backend::TEST_TIMEOUT, &cancel);
+            let elapsed = Some(started.elapsed().as_millis() as u64);
+            match outcome {
+                backend::ProbeOutcome::Completed(summary) => (
+                    Some(BackendLiveTestView {
+                        agent_name: summary.agent_name,
+                        agent_version: summary.agent_version,
+                        protocol_version: summary.protocol_version,
+                        capabilities: summary.capabilities,
+                    }),
+                    None,
+                    elapsed,
+                ),
+                backend::ProbeOutcome::Timeout => {
+                    (None, Some("测试连接超时（5 秒）".to_string()), elapsed)
+                }
+                backend::ProbeOutcome::Cancelled => (None, Some("测试已取消".to_string()), elapsed),
+                backend::ProbeOutcome::Failed(message) => (None, Some(message), elapsed),
+            }
+        }
+        // Ruling (T018): a WebSocket probe needs an ACP WebSocket client on the
+        // Rust side, which the credential work (T019) and the remote spec own;
+        // SSH dialing arrives with remote-workspace. Neither dials here.
+        backend::BackendTransport::WebSocket { .. } => (
+            None,
+            Some("测试连接暂不支持该传输（WebSocket 凭据接入后启用）".to_string()),
+            None,
+        ),
+        backend::BackendTransport::Ssh { .. } => (
+            None,
+            Some("测试连接暂不支持该传输（SSH 在 remote-workspace 规格中启用）".to_string()),
+            None,
+        ),
+        backend::BackendTransport::Bundled => {
+            (None, Some("内置后端无需测试连接".to_string()), None)
+        }
+    };
+
     BackendTestView {
-        ok: problems.is_empty(),
+        ok: live.is_some(),
         problems,
         resolved,
+        hash,
+        confirmed,
+        live,
+        reason,
+        elapsed_ms,
     }
 }
 
@@ -1014,7 +1142,7 @@ mod tests {
     use super::*;
     use crate::backend::{BackendProfile, BackendTransport};
     use crate::goose::BackendRunStatus;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_root(name: &str) -> PathBuf {
@@ -1122,6 +1250,190 @@ mod tests {
         for problem in &report.problems {
             assert!(!problem.contains("supersecretvalue"), "{problem}");
         }
+    }
+
+    // ---- EB T018: the live test behind the confirmation gate ----------------
+
+    /// The cancel slot is process-wide, so the tests that register a flag take
+    /// this gate; otherwise one test's cancel could land on another test's probe.
+    static TEST_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn test_gate() -> std::sync::MutexGuard<'static, ()> {
+        TEST_GATE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// `cmd.exe` whose argument would create `marker` if anything started it, so
+    /// the marker's presence is real evidence that a process ran.
+    fn marker_profile(id: &str, root: &Path, marker: &Path) -> BackendProfile {
+        BackendProfile {
+            id: id.to_string(),
+            name: "测试连接".to_string(),
+            transport: BackendTransport::Stdio {
+                command: system32("cmd.exe").to_string_lossy().into_owned(),
+                args: vec![
+                    "/d".to_string(),
+                    "/c".to_string(),
+                    format!("echo ran> {}", marker.display()),
+                ],
+                cwd: root.to_string_lossy().into_owned(),
+                env_names: Vec::new(),
+            },
+            trusted_hash: None,
+        }
+    }
+
+    /// AC-008: without a `trusted_hash` the command may report the fingerprint but
+    /// must not start a process.
+    #[test]
+    fn an_unconfirmed_profile_reports_the_hash_and_starts_nothing() {
+        let root = temp_root("t018-unconfirmed");
+        let marker = root.join("spawned.txt");
+        let profile = marker_profile("unconfirmed", &root, &marker);
+
+        let report = backend_test(profile.clone());
+
+        assert!(report.problems.is_empty(), "{:?}", report.problems);
+        assert!(report.ok);
+        assert!(!report.confirmed);
+        assert!(!report.hash.is_empty());
+        assert_eq!(report.hash, backend::profile_fingerprint(&profile));
+        assert!(report.resolved.is_some());
+        assert!(report.live.is_none());
+        assert!(report.reason.is_none());
+        assert!(report.elapsed_ms.is_none());
+        assert!(
+            !marker.exists(),
+            "an unconfirmed profile was spawned: {} appeared",
+            marker.display()
+        );
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// FR-012: a hash that belongs to another argv means the command changed and
+    /// must be confirmed again.
+    #[test]
+    fn a_changed_command_needs_a_new_confirmation() {
+        let root = temp_root("t018-stale");
+        let marker = root.join("spawned.txt");
+        let mut profile = marker_profile("stale", &root, &marker);
+        let mut trusted = profile.clone();
+        if let BackendTransport::Stdio { args, .. } = &mut trusted.transport {
+            args.push("--extra".to_string());
+        }
+        profile.trusted_hash = Some(backend::profile_fingerprint(&trusted));
+        let current = backend::profile_fingerprint(&profile);
+        assert_ne!(profile.trusted_hash.as_deref(), Some(current.as_str()));
+
+        let report = backend_test(profile);
+
+        assert!(!report.confirmed);
+        assert_eq!(report.hash, current);
+        assert!(report.live.is_none());
+        assert!(report.elapsed_ms.is_none());
+        assert!(
+            !marker.exists(),
+            "a stale hash still spawned the command: {} appeared",
+            marker.display()
+        );
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// The confirmed path is the only one that starts anything. The child exits
+    /// before answering, so the probe must report a reason instead of a summary —
+    /// and the marker proves the spawn really happened.
+    #[test]
+    fn a_confirmed_profile_runs_one_live_probe() {
+        let _gate = test_gate();
+        let root = temp_root("t018-confirmed");
+        let marker = root.join("spawned.txt");
+        let mut profile = marker_profile("confirmed", &root, &marker);
+        profile.trusted_hash = Some(backend::profile_fingerprint(&profile));
+
+        let report = backend_test(profile);
+
+        assert!(report.confirmed);
+        assert!(report.problems.is_empty(), "{:?}", report.problems);
+        assert!(
+            !report.ok,
+            "a child that never answered cannot be a success"
+        );
+        assert!(report.live.is_none());
+        let reason = report.reason.expect("a failed probe explains itself");
+        assert!(!reason.is_empty());
+        assert!(!reason.contains("echo"), "the reason echoed argv: {reason}");
+        assert!(
+            report.elapsed_ms.is_some(),
+            "the stdio probe reports its duration"
+        );
+        assert!(
+            marker.exists(),
+            "a confirmed profile was never spawned: {} is missing",
+            marker.display()
+        );
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// Nothing to dial for these transports in T018 (WebSocket needs the
+    /// credential work, SSH the remote-workspace spec): the view says so instead
+    /// of pretending to have tested anything.
+    #[test]
+    fn a_confirmed_target_without_a_probe_explains_itself() {
+        let targets = [
+            ("bundled", "local", BackendTransport::Bundled),
+            (
+                "websocket",
+                "remote",
+                BackendTransport::WebSocket {
+                    url: "wss://agent.example.com/acp".to_string(),
+                    token_ref: Some("zoder.backend.ws.token".to_string()),
+                },
+            ),
+            (
+                "ssh",
+                "ssh-dev",
+                BackendTransport::Ssh {
+                    host: "dev.example.com".to_string(),
+                    user: "zoder".to_string(),
+                    port: 2222,
+                    identity_file: None,
+                    remote_command: "goose acp".to_string(),
+                    remote_workspace: "/srv/app".to_string(),
+                    connect_timeout_ms: 10_000,
+                },
+            ),
+        ];
+
+        for (label, id, transport) in targets {
+            let mut candidate = profile(id, transport);
+            candidate.trusted_hash = Some(backend::profile_fingerprint(&candidate));
+
+            let report = backend_test(candidate);
+
+            assert!(report.confirmed, "{label}");
+            assert!(report.problems.is_empty(), "{label}: {:?}", report.problems);
+            assert!(!report.ok, "{label}");
+            assert!(report.live.is_none(), "{label}");
+            assert!(report.reason.is_some(), "{label}");
+            assert!(report.elapsed_ms.is_none(), "{label}");
+        }
+    }
+
+    #[test]
+    fn the_cancel_command_raises_the_registered_flag() {
+        let _gate = test_gate();
+        let flag = register_test_cancel();
+        assert!(!flag.load(Ordering::SeqCst));
+
+        backend_test_cancel();
+
+        assert!(flag.load(Ordering::SeqCst), "cancel never reached the flag");
+        // The slot is single-shot: a second cancel has nothing left to raise.
+        backend_test_cancel();
     }
 
     // ---- EB T007 fix round 1: the effective backend identity ----------------

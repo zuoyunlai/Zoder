@@ -16,14 +16,15 @@
 #![allow(dead_code)]
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::fs;
 use std::io;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use url::Url;
 
@@ -510,6 +511,20 @@ fn display_url(url: &str) -> String {
     parsed.to_string()
 }
 
+/// The executable a `Stdio` profile would start: its absolute path when the file
+/// exists, the raw string otherwise (the existence check belongs to the spawn
+/// path). Shared by [`resolved_description`] and [`profile_fingerprint`] so the
+/// path the dialog shows and the path that was trusted into the hash can never
+/// disagree.
+fn resolve_stdio_executable(command: &str) -> String {
+    match fs::metadata(Path::new(command)) {
+        Ok(metadata) if metadata.is_file() => std::path::absolute(command)
+            .map(|absolute| absolute.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| command.to_string()),
+        _ => command.to_string(),
+    }
+}
+
 /// A human-readable description of what the profile would connect to, for the
 /// confirmation dialog and the static test result. Pure over the profile apart
 /// from the executable existence check: it starts nothing, dials nothing and
@@ -521,17 +536,84 @@ pub fn resolved_description(profile: &BackendProfile) -> String {
         // Only the executable is resolved. Arguments come from the profile
         // itself in the dialog, and copying them into a diagnostic string would
         // reproduce a token someone pasted into an argument.
-        BackendTransport::Stdio { command, .. } => match fs::metadata(Path::new(command)) {
-            Ok(metadata) if metadata.is_file() => std::path::absolute(command)
-                .map(|absolute| absolute.to_string_lossy().into_owned())
-                .unwrap_or_else(|_| command.clone()),
-            _ => command.clone(),
-        },
+        BackendTransport::Stdio { command, .. } => resolve_stdio_executable(command),
         BackendTransport::WebSocket { url, .. } => display_url(url),
         BackendTransport::Ssh {
             host, user, port, ..
         } => format!("{user}@{host}:{port}"),
     }
+}
+
+/// Separates the hashed components. U+001F is a control character, which
+/// `validate_profile` refuses in every stdio argument and in the working
+/// directory, so one value cannot be shifted across a boundary to forge a
+/// second profile with the same canonical string.
+const FINGERPRINT_SEPARATOR: char = '\u{1f}';
+
+/// Lowercase hex SHA-256, the form `trusted_hash` is stored in.
+fn sha256_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let digest = Sha256::digest(bytes);
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest.iter() {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
+}
+
+/// The SHA-256 (lowercase hex) of the normalized target, per TECH.md:65:
+/// stdio = resolved executable + args + cwd; websocket = `display_url(url)`;
+/// ssh = user@host:port + identity file + remote command + remote workspace.
+///
+/// It excludes env names/values, `token_ref` and token query parameters: they
+/// are credential references, not what the user is asked to trust. The profile
+/// id and name are excluded for the same reason — renaming a backend does not
+/// change what it would start. Nothing here spawns or dials.
+pub fn profile_fingerprint(profile: &BackendProfile) -> String {
+    let mut components: Vec<String> = Vec::new();
+    match &profile.transport {
+        BackendTransport::Bundled => {
+            components.push(transport_kind(&profile.transport).to_string())
+        }
+        BackendTransport::Stdio {
+            command, args, cwd, ..
+        } => {
+            components.push(transport_kind(&profile.transport).to_string());
+            components.push(resolve_stdio_executable(command));
+            components.extend(args.iter().cloned());
+            components.push(cwd.clone());
+        }
+        BackendTransport::WebSocket { url, .. } => {
+            components.push(transport_kind(&profile.transport).to_string());
+            components.push(display_url(url));
+        }
+        BackendTransport::Ssh {
+            host,
+            user,
+            port,
+            identity_file,
+            remote_command,
+            remote_workspace,
+            ..
+        } => {
+            components.push(transport_kind(&profile.transport).to_string());
+            components.push(user.clone());
+            components.push(host.clone());
+            components.push(port.to_string());
+            components.push(identity_file.clone().unwrap_or_default());
+            components.push(remote_command.clone());
+            components.push(remote_workspace.clone());
+        }
+    }
+
+    let mut canonical = String::new();
+    for (index, component) in components.iter().enumerate() {
+        if index > 0 {
+            canonical.push(FINGERPRINT_SEPARATOR);
+        }
+        canonical.push_str(component);
+    }
+    sha256_hex(canonical.as_bytes())
 }
 
 /// Builds the command line for a `Stdio` profile without ever going through a
@@ -952,6 +1034,299 @@ where
         }
     }
     Err(last_error)
+}
+
+// ---- EB T018: the live "test connection" probe -----------------------------
+
+/// The "test connection" budget (NFR-003); the SSH transport gets the longer one
+/// once it dials (remote-workspace spec).
+pub const TEST_TIMEOUT: Duration = Duration::from_secs(5);
+pub const SSH_TEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Cumulative stdout a probe accepts before it calls the upstream runaway.
+const PROBE_MAX_BYTES: usize = 1024 * 1024;
+/// How often the probe looks at the cancel flag while it waits for the answer.
+const PROBE_POLL: Duration = Duration::from_millis(50);
+const PROBE_CLOSED: &str = "外部后端在握手前关闭了连接";
+const PROBE_TOO_MUCH: &str = "外部后端输出过多";
+const PROBE_NO_PIPE: &str = "无法与外部后端建立管道";
+
+/// What an upstream reported about itself in its `initialize` response. Every
+/// field is optional: a pre-spec agent may omit any of them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AgentSummary {
+    pub agent_name: Option<String>,
+    pub agent_version: Option<String>,
+    pub protocol_version: Option<u64>,
+    pub capabilities: Option<serde_json::Value>,
+}
+
+/// The outcome of one live probe. `Failed` carries a concise reason for the
+/// dialog; it never contains argv, an environment value or a stderr tail (any of
+/// those can hold a token).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ProbeOutcome {
+    Completed(AgentSummary),
+    Timeout,
+    Cancelled,
+    Failed(String),
+}
+
+/// The `initialize` frame, with exactly the params `ui/src/acp/connection.ts`
+/// sends, so the test exercises the handshake the app performs. Label enrichment
+/// is irrelevant for a probe and is hardcoded off.
+fn initialize_request() -> serde_json::Value {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": 1,
+            "clientCapabilities": {
+                "fs": { "readTextFile": false, "writeTextFile": false },
+                "terminal": false,
+                "elicitation": { "form": {} },
+                "_meta": {
+                    "goose": {
+                        "customNotifications": true,
+                        "toolCallLabelEnrichment": false
+                    }
+                }
+            },
+            "clientInfo": { "name": "Zoder", "version": env!("CARGO_PKG_VERSION") }
+        }
+    })
+}
+
+/// What the stdout reader hands the probe loop.
+enum ProbeLine {
+    Line(String),
+    /// The upstream wrote more than [`PROBE_MAX_BYTES`].
+    Runaway,
+    /// End of the pipe: the child closed stdout or exited.
+    Closed,
+}
+
+/// Reads one newline-terminated line, refusing to buffer more than `budget`
+/// bytes: an upstream that never writes a newline must not grow the probe's
+/// memory.
+fn read_probe_line<R: BufRead>(reader: &mut R, budget: usize) -> io::Result<ProbeLine> {
+    let mut bytes: Vec<u8> = Vec::new();
+    loop {
+        let (take, terminated) = {
+            let available = reader.fill_buf()?;
+            if available.is_empty() {
+                return Ok(if bytes.is_empty() {
+                    ProbeLine::Closed
+                } else {
+                    ProbeLine::Line(String::from_utf8_lossy(&bytes).into_owned())
+                });
+            }
+            match available.iter().position(|byte| *byte == b'\n') {
+                Some(index) => (index + 1, true),
+                None => (available.len(), false),
+            }
+        };
+        if bytes.len() + take > budget {
+            return Ok(ProbeLine::Runaway);
+        }
+        {
+            let available = reader.fill_buf()?;
+            bytes.extend_from_slice(&available[..take]);
+        }
+        reader.consume(take);
+        if terminated {
+            return Ok(ProbeLine::Line(
+                String::from_utf8_lossy(&bytes).into_owned(),
+            ));
+        }
+    }
+}
+
+/// Drains the upstream's stdout on its own thread so the probe's main loop can
+/// poll the deadline and the cancel flag instead of blocking in `read`. The
+/// thread ends with the pipe; a probe that returns early simply leaves it to
+/// finish against the closed handle.
+fn spawn_probe_reader<R>(mut reader: R) -> mpsc::Receiver<ProbeLine>
+where
+    R: BufRead + Send + 'static,
+{
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut total = 0usize;
+        loop {
+            let event =
+                match read_probe_line(&mut reader, PROBE_MAX_BYTES - total.min(PROBE_MAX_BYTES)) {
+                    Ok(ProbeLine::Line(line)) => {
+                        total += line.len();
+                        ProbeLine::Line(line)
+                    }
+                    Ok(other) => other,
+                    // A read error means the pipe is gone, exactly like EOF.
+                    Err(_) => ProbeLine::Closed,
+                };
+            let last = matches!(event, ProbeLine::Runaway | ProbeLine::Closed);
+            if sender.send(event).is_err() || last {
+                return;
+            }
+        }
+    });
+    receiver
+}
+
+/// Interprets one stdout line. `None` means "not the answer yet": a blank line,
+/// log noise, a notification or a response to another id are all skipped rather
+/// than treated as a failure.
+fn response_outcome(line: &str) -> Option<ProbeOutcome> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+    if value.get("id").and_then(serde_json::Value::as_u64) != Some(1) {
+        return None;
+    }
+    if let Some(error) = value.get("error").filter(|error| error.is_object()) {
+        let message = error
+            .get("message")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("未知错误");
+        return Some(ProbeOutcome::Failed(
+            match error.get("code").and_then(serde_json::Value::as_i64) {
+                Some(code) => format!("{message}（code {code}）"),
+                None => message.to_string(),
+            },
+        ));
+    }
+
+    let result = value.get("result")?;
+    let agent = result.get("agentInfo");
+    let field = |name: &str| {
+        agent
+            .and_then(|agent| agent.get(name))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    };
+    Some(ProbeOutcome::Completed(AgentSummary {
+        agent_name: field("name"),
+        agent_version: field("version"),
+        protocol_version: result
+            .get("protocolVersion")
+            .and_then(serde_json::Value::as_u64),
+        capabilities: result
+            .get("agentCapabilities")
+            .filter(|capabilities| !capabilities.is_null())
+            .cloned(),
+    }))
+}
+
+/// Writes the `initialize` frame and waits for its response. Factored out of
+/// [`probe_stdio`] so tests can drive the protocol through `std::io::pipe()`
+/// without a child process.
+fn await_initialize<R, W>(
+    reader: R,
+    writer: &mut W,
+    deadline: Instant,
+    cancel: &AtomicBool,
+) -> ProbeOutcome
+where
+    R: BufRead + Send + 'static,
+    W: Write,
+{
+    if cancel.load(Ordering::SeqCst) {
+        return ProbeOutcome::Cancelled;
+    }
+    let mut frame = match serde_json::to_vec(&initialize_request()) {
+        Ok(frame) => frame,
+        Err(_) => return ProbeOutcome::Failed("无法编码初始化请求".to_string()),
+    };
+    frame.push(b'\n');
+    if writer
+        .write_all(&frame)
+        .and_then(|()| writer.flush())
+        .is_err()
+    {
+        // The upstream is already gone; waiting for an answer would be a timeout
+        // with a misleading reason.
+        return ProbeOutcome::Failed(PROBE_CLOSED.to_string());
+    }
+
+    let events = spawn_probe_reader(reader);
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            return ProbeOutcome::Cancelled;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return ProbeOutcome::Timeout;
+        }
+        match events.recv_timeout(PROBE_POLL.min(deadline - now)) {
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            // The reader disconnects only after it reported the pipe's end.
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return ProbeOutcome::Failed(PROBE_CLOSED.to_string())
+            }
+            Ok(ProbeLine::Closed) => return ProbeOutcome::Failed(PROBE_CLOSED.to_string()),
+            Ok(ProbeLine::Runaway) => return ProbeOutcome::Failed(PROBE_TOO_MUCH.to_string()),
+            Ok(ProbeLine::Line(line)) => {
+                if let Some(outcome) = response_outcome(&line) {
+                    return outcome;
+                }
+            }
+        }
+    }
+}
+
+/// Runs one live "test connection" against a `Stdio` profile (FR-008): start the
+/// upstream, complete the ACP `initialize` handshake, and hand back what it
+/// reported. The supervisor is dropped on every path, so a timeout, a cancel and
+/// a failure all leave no process behind; nothing is persisted.
+///
+/// `env` carries the credential broker's values for the profile's `env_names`
+/// (`[]` until EB T019 supplies them). The upstream is spawned through the same
+/// retry budget and job object the real start uses, and the caller must have
+/// confirmed the profile: an unconfirmed fingerprint never reaches this function
+/// from the command layer (FR-012).
+pub fn probe_stdio(
+    profile: &BackendProfile,
+    env: &[(String, String)],
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> ProbeOutcome {
+    // A cancel that arrived before the spawn must start nothing at all.
+    if cancel.load(Ordering::SeqCst) {
+        return ProbeOutcome::Cancelled;
+    }
+    let started = Instant::now();
+
+    let mut supervisor = match spawn_with_retry(
+        || {
+            let mut supervisor = StdioSupervisor::new();
+            supervisor.start(profile, env)?;
+            Ok(supervisor)
+        },
+        cancel,
+    ) {
+        Ok(supervisor) => supervisor,
+        Err(error) if is_cancelled(&error) => return ProbeOutcome::Cancelled,
+        Err(error) => return ProbeOutcome::Failed(error),
+    };
+
+    let (Some(mut stdin), Some(stdout)) = (supervisor.take_stdin(), supervisor.take_stdout())
+    else {
+        return ProbeOutcome::Failed(PROBE_NO_PIPE.to_string());
+    };
+
+    let outcome = await_initialize(
+        BufReader::new(stdout),
+        &mut stdin,
+        started + timeout,
+        cancel,
+    );
+    // Closing stdin before the kill lets a well-behaved agent exit on its own;
+    // the supervisor's Drop reaps the tree either way.
+    drop(stdin);
+    drop(supervisor);
+    outcome
 }
 
 #[cfg(test)]
@@ -1778,12 +2153,266 @@ mod tests {
         assert!(validate_profile(&profile).is_empty());
         let resolved = resolved_description(&profile);
         assert!(resolved.to_lowercase().ends_with("cmd.exe"), "{resolved}");
+        assert_eq!(profile_fingerprint(&profile).len(), 64);
         assert!(
             !marker.exists(),
             "the static helpers spawned the profile command"
         );
 
         fs::remove_dir_all(root).ok();
+    }
+
+    // ---- EB T018: the fingerprint (FR-012) and the initialize loop ----------
+
+    fn stdio_command(command: &str) -> BackendProfile {
+        profile("stdio", stdio_transport(command))
+    }
+
+    #[test]
+    fn the_fingerprint_is_deterministic_and_ignores_credentials() {
+        let base = stdio_command("C:\\tools\\goose.exe");
+        assert_eq!(
+            profile_fingerprint(&base),
+            profile_fingerprint(&base.clone())
+        );
+        assert_eq!(profile_fingerprint(&base).len(), 64);
+        assert!(profile_fingerprint(&base)
+            .chars()
+            .all(|character| character.is_ascii_hexdigit() && !character.is_ascii_uppercase()));
+
+        // Renaming a profile (or giving it another id) does not change what it
+        // would start, so it must not demand a new confirmation.
+        let mut renamed = base.clone();
+        renamed.id = "another-id".to_string();
+        renamed.name = "改名的后端".to_string();
+        assert_eq!(profile_fingerprint(&base), profile_fingerprint(&renamed));
+
+        // Environment names are credential references, not the trusted command.
+        let mut more_env = base.clone();
+        if let BackendTransport::Stdio { env_names, .. } = &mut more_env.transport {
+            env_names.push("GOOSE_DEBUG".to_string());
+        }
+        assert_eq!(profile_fingerprint(&base), profile_fingerprint(&more_env));
+
+        // Neither a token in the URL query nor the credential reference is part
+        // of the target.
+        let ws = profile("ws", ws_transport("wss://agent.example.com/acp?mode=fast"));
+        let mut with_credentials = ws.clone();
+        if let BackendTransport::WebSocket { url, token_ref } = &mut with_credentials.transport {
+            url.push_str("&token=topsecret");
+            *token_ref = Some("another.token.reference".to_string());
+        }
+        assert_eq!(
+            profile_fingerprint(&ws),
+            profile_fingerprint(&with_credentials)
+        );
+    }
+
+    #[test]
+    fn the_fingerprint_changes_with_the_target() {
+        let base = stdio_command("C:\\tools\\goose.exe");
+
+        let mut extra_arg = base.clone();
+        if let BackendTransport::Stdio { args, .. } = &mut extra_arg.transport {
+            args.push("--verbose".to_string());
+        }
+        let mut other_cwd = base.clone();
+        if let BackendTransport::Stdio { cwd, .. } = &mut other_cwd.transport {
+            cwd.push_str("\\elsewhere");
+        }
+        assert_ne!(profile_fingerprint(&base), profile_fingerprint(&extra_arg));
+        assert_ne!(profile_fingerprint(&base), profile_fingerprint(&other_cwd));
+
+        for (left, right) in [
+            (
+                ws_transport("wss://agent.example.com/acp"),
+                ws_transport("wss://agent.example.com/other"),
+            ),
+            (
+                ws_transport("wss://agent.example.com/acp?mode=fast"),
+                ws_transport("wss://agent.example.com/acp?mode=slow"),
+            ),
+        ] {
+            assert_ne!(
+                profile_fingerprint(&profile("ws", left)),
+                profile_fingerprint(&profile("ws", right))
+            );
+        }
+
+        let mut other_port = ssh_transport();
+        if let BackendTransport::Ssh { port, .. } = &mut other_port {
+            *port = 2223;
+        }
+        assert_ne!(
+            profile_fingerprint(&profile("ssh", ssh_transport())),
+            profile_fingerprint(&profile("ssh", other_port))
+        );
+
+        // The transport kind separates profiles that share their values.
+        assert_ne!(
+            profile_fingerprint(&profile("kind", BackendTransport::Bundled)),
+            profile_fingerprint(&stdio_command("bundled"))
+        );
+    }
+
+    /// The hash covers what the executable resolves to, not how the user typed
+    /// it: an existing file hashes the same through a relative and an absolute
+    /// path. `Cargo.toml` is used because it is relative to the test's working
+    /// directory (the crate root) and always exists.
+    #[test]
+    fn an_existing_executable_hashes_the_same_relative_or_absolute() {
+        let absolute = std::env::current_dir().unwrap().join("Cargo.toml");
+        assert!(absolute.is_file(), "{} is missing", absolute.display());
+
+        let relative = stdio_command("Cargo.toml");
+        let resolved = stdio_command(&absolute.to_string_lossy());
+
+        assert_eq!(
+            profile_fingerprint(&relative),
+            profile_fingerprint(&resolved)
+        );
+        // A command that does not exist stays as written and therefore differs.
+        assert_ne!(
+            profile_fingerprint(&relative),
+            profile_fingerprint(&stdio_command("Cargo.toml.missing"))
+        );
+    }
+
+    /// Runs [`await_initialize`] against a pipe that writes `lines`, and returns
+    /// the outcome together with the request frame the loop wrote.
+    fn run_protocol(lines: Vec<String>, timeout: Duration) -> (ProbeOutcome, String) {
+        let (reader, mut peer) = std::io::pipe().unwrap();
+        let writer = std::thread::spawn(move || {
+            for line in lines {
+                if peer.write_all(format!("{line}\n").as_bytes()).is_err() {
+                    return;
+                }
+            }
+            // Dropping `peer` closes the pipe: EOF unless the probe stopped first.
+        });
+        let mut request = Vec::new();
+        let outcome = await_initialize(
+            BufReader::new(reader),
+            &mut request,
+            Instant::now() + timeout,
+            &AtomicBool::new(false),
+        );
+        let _ = writer.join();
+        (outcome, String::from_utf8_lossy(&request).into_owned())
+    }
+
+    #[test]
+    fn reads_the_response_past_log_noise_and_notifications() {
+        let response = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"goose","version":"1.2.3"},"agentCapabilities":{"loadSession":true}}}"#;
+        let (outcome, request) = run_protocol(
+            vec![
+                "goose starting up".to_string(),
+                String::new(),
+                r#"{"jsonrpc":"2.0","method":"session/update","params":{}}"#.to_string(),
+                r#"{"jsonrpc":"2.0","id":7,"result":{}}"#.to_string(),
+                "{not json".to_string(),
+                response.to_string(),
+            ],
+            Duration::from_secs(5),
+        );
+
+        let ProbeOutcome::Completed(summary) = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(summary.agent_name.as_deref(), Some("goose"));
+        assert_eq!(summary.agent_version.as_deref(), Some("1.2.3"));
+        assert_eq!(summary.protocol_version, Some(1));
+        assert_eq!(
+            summary.capabilities,
+            Some(serde_json::json!({ "loadSession": true }))
+        );
+
+        // The frame is the one `ui/src/acp/connection.ts` sends, newline-framed.
+        assert!(request.ends_with('\n'), "{request:?}");
+        let sent: serde_json::Value = serde_json::from_str(request.trim()).unwrap();
+        assert_eq!(sent, initialize_request());
+    }
+
+    #[test]
+    fn a_minimal_result_leaves_the_missing_parts_empty() {
+        let (outcome, _) = run_protocol(
+            vec![r#"{"jsonrpc":"2.0","id":1,"result":{}}"#.to_string()],
+            Duration::from_secs(5),
+        );
+
+        assert_eq!(outcome, ProbeOutcome::Completed(AgentSummary::default()));
+    }
+
+    #[test]
+    fn an_error_response_fails_with_its_code() {
+        let (outcome, _) = run_protocol(
+            vec![
+                r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found"}}"#
+                    .to_string(),
+            ],
+            Duration::from_secs(5),
+        );
+
+        assert_eq!(
+            outcome,
+            ProbeOutcome::Failed("Method not found（code -32601）".to_string())
+        );
+    }
+
+    #[test]
+    fn an_upstream_that_exits_before_answering_fails() {
+        let (outcome, _) = run_protocol(
+            vec![r#"{"jsonrpc":"2.0","method":"session/update"}"#.to_string()],
+            Duration::from_secs(5),
+        );
+
+        assert_eq!(outcome, ProbeOutcome::Failed(PROBE_CLOSED.to_string()));
+    }
+
+    #[test]
+    fn an_empty_pipe_fails_without_waiting_for_the_deadline() {
+        let started = Instant::now();
+        let (outcome, _) = run_protocol(Vec::new(), Duration::from_secs(5));
+
+        assert_eq!(outcome, ProbeOutcome::Failed(PROBE_CLOSED.to_string()));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_zero_timeout_is_a_timeout() {
+        let (outcome, request) =
+            run_protocol(vec!["still starting".to_string()], Duration::from_millis(0));
+
+        assert_eq!(outcome, ProbeOutcome::Timeout);
+        // The request is still written: the probe reports where it got to.
+        assert!(!request.is_empty());
+    }
+
+    #[test]
+    fn a_cancel_before_the_handshake_writes_nothing() {
+        let (reader, peer) = std::io::pipe().unwrap();
+        let mut request = Vec::new();
+
+        let outcome = await_initialize(
+            BufReader::new(reader),
+            &mut request,
+            Instant::now() + Duration::from_secs(5),
+            &AtomicBool::new(true),
+        );
+        drop(peer);
+
+        assert_eq!(outcome, ProbeOutcome::Cancelled);
+        assert!(request.is_empty(), "a cancelled probe wrote a frame");
+    }
+
+    #[test]
+    fn runaway_output_fails() {
+        let (outcome, _) = run_protocol(
+            vec!["x".repeat(PROBE_MAX_BYTES + 1)],
+            Duration::from_secs(5),
+        );
+
+        assert_eq!(outcome, ProbeOutcome::Failed(PROBE_TOO_MUCH.to_string()));
     }
 
     /// The process layer needs a real Windows command interpreter, so its tests
@@ -2391,6 +3020,80 @@ mod tests {
             assert!(!supervisor.is_running());
             assert!(supervisor.pid().is_none());
             assert!(supervisor.stderr_tail().is_empty());
+        }
+
+        // ---- EB T018: the probe against a real child ------------------------
+
+        #[test]
+        fn an_upstream_that_never_answers_times_out() {
+            let root = temp_root("probe-timeout");
+            let cancel = AtomicBool::new(false);
+
+            let started = Instant::now();
+            let outcome = probe_stdio(
+                &long_lived_profile(&root),
+                &[],
+                Duration::from_millis(300),
+                &cancel,
+            );
+            let waited = started.elapsed();
+
+            assert_eq!(outcome, ProbeOutcome::Timeout);
+            assert!(
+                waited < Duration::from_secs(5),
+                "the probe waited {waited:?} for a 300 ms timeout"
+            );
+            fs::remove_dir_all(root).ok();
+        }
+
+        /// A cancel set before the call must return at once and start nothing:
+        /// the marker only appears if the profile's command really ran.
+        #[test]
+        fn a_cancelled_probe_starts_nothing() {
+            let root = temp_root("probe-cancelled");
+            let marker = root.join("spawned.txt");
+            let echo = format!("echo ran> {}", marker.display());
+            let profile = stdio_profile(
+                "cancelled",
+                &system32("cmd.exe"),
+                &["/d", "/c", echo.as_str()],
+                &root,
+                &[],
+            );
+            let cancel = AtomicBool::new(true);
+
+            let started = Instant::now();
+            let outcome = probe_stdio(&profile, &[], Duration::from_secs(30), &cancel);
+            let waited = started.elapsed();
+
+            assert_eq!(outcome, ProbeOutcome::Cancelled);
+            assert!(
+                waited < Duration::from_secs(5),
+                "a cancelled probe waited {waited:?}"
+            );
+            assert!(
+                !marker.exists(),
+                "a cancelled probe spawned the profile command"
+            );
+            fs::remove_dir_all(root).ok();
+        }
+
+        #[test]
+        fn a_child_that_exits_before_answering_fails() {
+            let root = temp_root("probe-exits");
+            let profile = stdio_profile(
+                "exits",
+                &system32("cmd.exe"),
+                &["/d", "/c", "echo hi"],
+                &root,
+                &[],
+            );
+            let cancel = AtomicBool::new(false);
+
+            let outcome = probe_stdio(&profile, &[], Duration::from_secs(30), &cancel);
+
+            assert_eq!(outcome, ProbeOutcome::Failed(PROBE_CLOSED.to_string()));
+            fs::remove_dir_all(root).ok();
         }
     }
 }

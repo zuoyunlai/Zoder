@@ -354,6 +354,7 @@ fn main() {
             bootstrap::backend_select,
             bootstrap::backend_status,
             bootstrap::backend_test,
+            bootstrap::backend_test_cancel,
             redaction_settings::get_redaction_rules,
             redaction_settings::save_redaction_rules,
             redaction_settings::preview_redaction,
