@@ -722,6 +722,7 @@ function createState(
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       const epoch = actionEpoch;
+      const sessionEpoch = connectEpoch;
       void (async () => {
         let conn: AcpConnection;
         try {
@@ -749,7 +750,7 @@ function createState(
         backendRestartAttempted = false;
         set({ status: "ready", error: null });
 
-        await loadSessions(conn);
+        await loadSessions(conn, sessionEpoch);
         if (epoch !== actionEpoch) return;
         const currentId = get().currentId;
         if (!currentId) return;
@@ -1517,10 +1518,7 @@ function createState(
     }
   }
 
-  async function loadSessions(
-    conn: AcpConnection,
-    epoch: number = connectEpoch,
-  ) {
+  async function loadSessions(conn: AcpConnection, epoch: number) {
     const stale = () => epoch !== connectEpoch;
     try {
       if (conn.listAllSessions) {
@@ -1553,6 +1551,7 @@ function createState(
     attachments: PromptAttachment[] = [],
   ) {
     cancelReconnect();
+    const sessionEpoch = connectEpoch;
     const startWorkspace = get().workspace;
     let sessionId: string | null = get().currentId;
     let checkpoint: Promise<string | null> | null = null;
@@ -1650,7 +1649,7 @@ function createState(
           ),
         }));
       }
-      await loadSessions(conn);
+      await loadSessions(conn, sessionEpoch);
       activeRunBySession.delete(sessionId);
       if (get().currentId === sessionId) {
         if (get().status === "streaming") {
@@ -1781,12 +1780,34 @@ function createState(
 
     async resetBackend() {
       cancelReconnect();
-      // Close the side chat while the outgoing connection is still up, so its
-      // fork is deleted on the backend that owns it.
-      try {
-        await get().closeSideChat();
-      } catch {
-        // Best effort; the stored session id is cleared below regardless.
+      // Tear the side chat down on the outgoing connection itself. Going
+      // through closeSideChat would await ensureConnection, which can sit in
+      // the reconnect retry budget and stall the switch on the old backend.
+      const old = connection;
+      const side = get().sideChat;
+      if (side) {
+        // Bump first: in-flight side chat work must not write after an await.
+        sideChatEpoch += 1;
+        resolvePermissionsForSession(side.sessionId, {
+          outcome: { outcome: "cancelled" },
+        });
+        rememberSideSession(null);
+        set({ sideChat: null });
+        if (old && side.sessionId) {
+          try {
+            await old.cancel(side.sessionId);
+          } catch {
+            // The run may already be finished.
+          }
+          if (old.deleteSession) {
+            try {
+              await old.deleteSession(side.sessionId);
+            } catch {
+              // Best effort: the child is being torn down and the stored id is
+              // already cleared, so a failed delete is not worth keeping.
+            }
+          }
+        }
       }
       rememberSideSession(null);
       const abandonedTrust = trustResolver;
@@ -1838,6 +1859,7 @@ function createState(
       const currentId = get().currentId;
       if (!currentId || !get().workspace) return;
       const epoch = ++sideChatEpoch;
+      const sessionEpoch = connectEpoch;
       set({
         sideChat: {
           sessionId: "",
@@ -1886,7 +1908,7 @@ function createState(
             permission: null,
           },
         });
-        await loadSessions(conn);
+        await loadSessions(conn, sessionEpoch);
       } catch (error) {
         if (epoch !== sideChatEpoch) return;
         set({
@@ -1903,6 +1925,7 @@ function createState(
 
     async closeSideChat() {
       const side = get().sideChat;
+      const sessionEpoch = connectEpoch;
       sideChatEpoch += 1;
       set({ sideChat: null });
       if (!side || !side.sessionId) return;
@@ -1926,7 +1949,7 @@ function createState(
         }
         try {
           await conn.deleteSession(id);
-          await loadSessions(conn);
+          await loadSessions(conn, sessionEpoch);
         } catch {
           hiddenSessionIds.add(id);
           rememberSideSession(id);
@@ -2134,13 +2157,14 @@ function createState(
     },
 
     async renameSession(id, title) {
+      const sessionEpoch = connectEpoch;
       try {
         const conn = await ensureConnection();
         if (!conn.renameSession) {
           throw new Error("当前后端不支持重命名会话");
         }
         await conn.renameSession(id, title);
-        await loadSessions(conn);
+        await loadSessions(conn, sessionEpoch);
       } catch (error) {
         set({ error: errorMessage(error) });
         throw error;
@@ -2148,6 +2172,7 @@ function createState(
     },
 
     async forkFromMessage(itemId) {
+      const sessionEpoch = connectEpoch;
       const item = get().items.find((entry) => entry.id === itemId);
       if (
         !item ||
@@ -2174,7 +2199,7 @@ function createState(
         if (seedCount > 0) {
           recordBranchSeed(forked.sessionId, seedCount);
         }
-        await loadSessions(conn);
+        await loadSessions(conn, sessionEpoch);
         const source = get().sessions.find(
           (session) => session.sessionId === currentId,
         );
@@ -2187,7 +2212,7 @@ function createState(
         if (conn.renameSession) {
           await conn.renameSession(forked.sessionId, name);
         }
-        await loadSessions(conn);
+        await loadSessions(conn, sessionEpoch);
         await get().openSession(forked.sessionId);
         set({ notice: "已创建分支" });
       } catch (error) {
@@ -2196,6 +2221,7 @@ function createState(
     },
 
     async moveSession(id, workingDir) {
+      const sessionEpoch = connectEpoch;
       try {
         const conn = await ensureConnection();
         if (!conn.updateSessionWorkingDir) {
@@ -2203,7 +2229,7 @@ function createState(
         }
         await conn.updateSessionWorkingDir(id, workingDir);
         forgetLastSession(id, backendScope());
-        await loadSessions(conn);
+        await loadSessions(conn, sessionEpoch);
       } catch (error) {
         set({ error: errorMessage(error) });
         throw error;
@@ -2211,6 +2237,7 @@ function createState(
     },
 
     async deleteSession(id) {
+      const sessionEpoch = connectEpoch;
       try {
         const conn = await ensureConnection();
         if (!conn.deleteSession) {
@@ -2226,7 +2253,7 @@ function createState(
         forgetLastSession(id, backendScope());
         forgetBranchSeed(id);
         const removingCurrent = get().currentId === id;
-        await loadSessions(conn);
+        await loadSessions(conn, sessionEpoch);
         if (removingCurrent) {
           queuedBySession.delete(id);
           activeRunBySession.delete(id);
@@ -2250,6 +2277,7 @@ function createState(
     },
 
     async archiveSession(id) {
+      const sessionEpoch = connectEpoch;
       try {
         const conn = await ensureConnection();
         if (!conn.archiveSession) {
@@ -2264,7 +2292,7 @@ function createState(
         publishAttention();
         forgetLastSession(id, backendScope());
         const archivingCurrent = get().currentId === id;
-        await loadSessions(conn);
+        await loadSessions(conn, sessionEpoch);
         if (archivingCurrent) {
           queuedBySession.delete(id);
           activeRunBySession.delete(id);
@@ -2288,13 +2316,14 @@ function createState(
     },
 
     async unarchiveSession(id) {
+      const sessionEpoch = connectEpoch;
       try {
         const conn = await ensureConnection();
         if (!conn.unarchiveSession) {
           throw new Error("当前后端不支持恢复会话");
         }
         await conn.unarchiveSession(id);
-        await loadSessions(conn);
+        await loadSessions(conn, sessionEpoch);
       } catch (error) {
         set({ error: errorMessage(error) });
       }
@@ -2970,6 +2999,7 @@ function createState(
     async regenerate() {
       if (get().status === "streaming") return;
       cancelReconnect();
+      const sessionEpoch = connectEpoch;
       const items = get().items;
       let lastUser = -1;
       for (let index = items.length - 1; index >= 0; index -= 1) {
@@ -3010,7 +3040,7 @@ function createState(
         );
         if (get().currentId === sessionId) {
           if (get().status === "streaming") {
-            await loadSessions(conn);
+            await loadSessions(conn, sessionEpoch);
             set({ status: "ready" });
           }
           activeRunBySession.delete(sessionId);
