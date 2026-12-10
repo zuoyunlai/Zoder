@@ -227,7 +227,7 @@ new file mode 100644
 index 0000000..2f2e5bb
 --- /dev/null
 +++ b/crates/goose/src/permission/command_policy.rs
-@@ -0,0 +1,549 @@
+@@ -0,0 +1,558 @@
 +//! Prefix-based command policy used before tool approval.
 +//!
 +//! Decision strength is the enum variant order: Allow < Prompt < Forbidden.
@@ -389,9 +389,9 @@ index 0000000..2f2e5bb
 +fn program_name(value: &str) -> &str {
 +    let base = basename(value);
 +    if cfg!(windows) && base.len() >= 4 {
-+        let (stem, extension) = base.split_at(base.len() - 4);
-+        if extension.eq_ignore_ascii_case(".exe") {
-+            return stem;
++        let bytes = base.as_bytes();
++        if bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".exe") {
++            return &base[..base.len() - 4];
 +        }
 +    }
 +    base
@@ -775,6 +775,15 @@ index 0000000..2f2e5bb
 +                .decision,
 +            CommandDecision::Forbidden
 +        );
++    }
++
++    #[test]
++    fn program_name_handles_non_ascii_stems() {
++        assert_eq!(program_name("C:\\工具\\原型"), "原型");
++        if cfg!(windows) {
++            assert_eq!(program_name("calc.exe"), "calc");
++            assert_eq!(program_name("原型.EXE"), "原型");
++        }
 +    }
 +}
 diff --git a/crates/goose/src/permission/command_policy_manager.rs b/crates/goose/src/permission/command_policy_manager.rs
