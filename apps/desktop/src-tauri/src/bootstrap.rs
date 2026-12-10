@@ -530,6 +530,20 @@ pub fn backend_save(
     Ok(list_view(file))
 }
 
+/// What a removed profile leaves behind in the credential broker: its declared
+/// environment names (`backends.json` stores only names) and whether it stored a
+/// WebSocket token. Pure, so the no-credential path stays testable without ever
+/// touching the vault.
+fn credential_cleanup_plan(profile: &backend::BackendProfile) -> (Vec<String>, bool) {
+    match &profile.transport {
+        backend::BackendTransport::Stdio { env_names, .. } => (env_names.clone(), false),
+        backend::BackendTransport::WebSocket { token_ref, .. } => (Vec::new(), token_ref.is_some()),
+        backend::BackendTransport::Bundled | backend::BackendTransport::Ssh { .. } => {
+            (Vec::new(), false)
+        }
+    }
+}
+
 /// Deleting the active profile falls back to the bundled backend inside
 /// [`backend::delete_profile`]; the event tells the UI to rebuild.
 ///
@@ -540,18 +554,117 @@ pub fn backend_save(
 ///
 /// The running backend is untouched (the same rule as a failed select: FR-015
 /// never tears down implicitly); EB T011 dispatches the restart by kind.
+///
+/// The profile's credential accounts are cleared after the file entry is gone
+/// (FR-011/NFR-004: a deleted backend leaves no secret behind). The profile is
+/// read *before* the removal, and clearing is best-effort: a vault failure is
+/// logged, never reported, because the file no longer lists the profile and an
+/// error would leave the UI out of step with the disk.
 #[tauri::command]
 pub fn backend_delete(
     id: String,
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
 ) -> Result<BackendListView, String> {
-    let (file, changed) = mutate_backends(|file| backend::delete_profile(file, &id))?;
+    let mut removed: Option<backend::BackendProfile> = None;
+    let (file, changed) = mutate_backends(|file| {
+        removed = file
+            .profiles
+            .iter()
+            .find(|profile| profile.id == id)
+            .cloned();
+        backend::delete_profile(file, &id)
+    })?;
+    if let Some(profile) = removed {
+        let (env_names, has_token) = credential_cleanup_plan(&profile);
+        if let Err(error) = secrets::clear_backend_credentials(&profile.id, &env_names) {
+            crate::log_error!(
+                "secrets",
+                "failed to clear the credentials of backend {}: {error}",
+                profile.id
+            );
+        }
+        if has_token {
+            if let Err(error) = secrets::clear_backend_token(&profile.id) {
+                crate::log_error!(
+                    "secrets",
+                    "failed to clear the token of backend {}: {error}",
+                    profile.id
+                );
+            }
+        }
+    }
     if changed {
         state.backend_generation.fetch_add(1, Ordering::SeqCst);
     }
     emit_backend_changed(&app, &state);
     Ok(list_view(file))
+}
+
+// ---- EB T019: backend credentials over IPC ------------------------------
+
+/// The character rules the credential commands share with the profile validation:
+/// an id or name a profile could never carry cannot own a broker account either.
+fn check_credential_profile_id(profile_id: &str) -> Result<(), String> {
+    if backend::valid_profile_id(profile_id) {
+        Ok(())
+    } else {
+        Err("后端 id 只能使用小写字母、数字、点、下划线和连字符，以字母或数字开头，不超过 64 个字符"
+            .to_string())
+    }
+}
+
+fn check_credential_env_name(name: &str) -> Result<(), String> {
+    if backend::valid_env_name(name) {
+        Ok(())
+    } else {
+        Err(format!(
+            "环境变量名 {name:?} 不合法：不能为空，也不能包含 = 或 NUL"
+        ))
+    }
+}
+
+/// Stores one environment value for a backend profile (FR-011, NFR-004). The value
+/// travels from the WebView into the vault and nowhere else: it is never logged,
+/// never echoed in an error, and never returned by a later read.
+#[tauri::command]
+pub fn backend_env_set(profile_id: String, name: String, value: String) -> Result<(), String> {
+    check_credential_profile_id(&profile_id)?;
+    check_credential_env_name(&name)?;
+    secrets::set_backend_env(&profile_id, &name, &value)
+}
+
+#[tauri::command]
+pub fn backend_env_clear(profile_id: String, name: String) -> Result<(), String> {
+    check_credential_profile_id(&profile_id)?;
+    check_credential_env_name(&name)?;
+    secrets::clear_backend_env(&profile_id, &name)
+}
+
+/// Presence only: the value never crosses the IPC boundary.
+#[tauri::command]
+pub fn backend_env_present(profile_id: String, name: String) -> bool {
+    check_credential_profile_id(&profile_id).is_ok()
+        && check_credential_env_name(&name).is_ok()
+        && secrets::has_backend_env(&profile_id, &name)
+}
+
+#[tauri::command]
+pub fn backend_token_set(profile_id: String, token: String) -> Result<(), String> {
+    check_credential_profile_id(&profile_id)?;
+    secrets::set_backend_token(&profile_id, &token)
+}
+
+#[tauri::command]
+pub fn backend_token_clear(profile_id: String) -> Result<(), String> {
+    check_credential_profile_id(&profile_id)?;
+    secrets::clear_backend_token(&profile_id)
+}
+
+/// Presence only: the token never crosses the IPC boundary.
+#[tauri::command]
+pub fn backend_token_present(profile_id: String) -> bool {
+    check_credential_profile_id(&profile_id).is_ok() && secrets::has_backend_token(&profile_id)
 }
 
 /// What a select switches the runtime to, resolved from the file before anything
@@ -784,16 +897,24 @@ fn apply_external_locked(
             apply_external_stdio(state, profile, expected_apply_epoch)
         }
         backend::BackendTransport::WebSocket { url, token_ref } => {
-            if token_ref.is_some() {
-                // The credential broker path arrives in EB T019; dialing without
-                // the token would only fail at the remote.
-                return Err(fail_start(
-                    state,
-                    expected_apply_epoch,
-                    "WebSocket 后端凭据引用尚未接入（EB T019）".to_string(),
-                ));
-            }
-            match AcpBridge::start_remote_ws(url, None) {
+            // A profile that references a token dials only with the stored value:
+            // dialing without it would fail at the remote with no explanation the
+            // user could act on. The token itself is never logged or emitted.
+            let token = if token_ref.is_some() {
+                match secrets::get_backend_token(&profile.id) {
+                    Some(token) => Some(token),
+                    None => {
+                        return Err(fail_start(
+                            state,
+                            expected_apply_epoch,
+                            "WebSocket 后端缺少凭据：请先在设置中保存 token".to_string(),
+                        ))
+                    }
+                }
+            } else {
+                None
+            };
+            match AcpBridge::start_remote_ws(url, token) {
                 Ok(bridge) => {
                     // A superseded start drops the bridge, which closes its
                     // listener; nothing is stored and no status is written.
@@ -831,12 +952,15 @@ fn apply_external_stdio(
     profile: &backend::BackendProfile,
     expected_apply_epoch: u64,
 ) -> Result<(), String> {
-    // The T003 retry budget; the credential values arrive in EB T019, so the
-    // child gets only the whitelisted environment for now.
+    // The T003 retry budget. The environment values are read once from the
+    // credential broker, before the loop: every attempt gets what the user saved,
+    // and a name without a stored value simply does not reach the child.
+    let env =
+        backend::backend_env_values(profile, |name| secrets::get_backend_env(&profile.id, name));
     let spawned = backend::spawn_with_retry(
         || {
             let mut supervisor = backend::StdioSupervisor::new();
-            supervisor.start(profile, &[])?;
+            supervisor.start(profile, &env)?;
             Ok(supervisor)
         },
         &state.exiting,
@@ -1086,8 +1210,13 @@ pub fn backend_test(profile: backend::BackendProfile) -> BackendTestView {
     let (live, reason, elapsed_ms) = match &profile.transport {
         backend::BackendTransport::Stdio { .. } => {
             let cancel = register_test_cancel();
+            // The confirmed probe gets the same broker-backed environment the real
+            // start uses, so it tests what the user would actually run.
+            let env = backend::backend_env_values(&profile, |name| {
+                secrets::get_backend_env(&profile.id, name)
+            });
             let started = std::time::Instant::now();
-            let outcome = backend::probe_stdio(&profile, &[], backend::TEST_TIMEOUT, &cancel);
+            let outcome = backend::probe_stdio(&profile, &env, backend::TEST_TIMEOUT, &cancel);
             let elapsed = Some(started.elapsed().as_millis() as u64);
             match outcome {
                 backend::ProbeOutcome::Completed(summary) => (
@@ -1434,6 +1563,119 @@ mod tests {
         assert!(flag.load(Ordering::SeqCst), "cancel never reached the flag");
         // The slot is single-shot: a second cancel has nothing left to raise.
         backend_test_cancel();
+    }
+
+    // ---- EB T019: the credential broker ------------------------------------
+
+    /// FR-011: a WebSocket profile that references a token but has nothing stored
+    /// must report the missing credential instead of dialing. The id is unique to
+    /// this run, so the broker read is guaranteed to find nothing; nothing here
+    /// writes to the real vault.
+    #[test]
+    fn a_websocket_profile_without_a_stored_token_reports_it_without_dialing() {
+        let root = temp_root("t019-missing-token");
+        let state = test_state(&root);
+        let id = format!("t019-ws-missing-{}", std::process::id());
+        let candidate = profile(
+            &id,
+            BackendTransport::WebSocket {
+                url: "wss://agent.example.com/acp".to_string(),
+                token_ref: Some("zoder.backend.ws.token".to_string()),
+            },
+        );
+
+        let error = apply_external(&state, &candidate, 0)
+            .expect_err("a profile without a stored token must not dial");
+
+        assert_eq!(error, "WebSocket 后端缺少凭据：请先在设置中保存 token");
+        assert_eq!(state.run_status().name(), "error");
+        assert_eq!(
+            state.run_status().reason(),
+            Some("WebSocket 后端缺少凭据：请先在设置中保存 token")
+        );
+        assert!(
+            state.proxy_port().is_none(),
+            "a bridge was started without a token"
+        );
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// FR-011/NFR-004: deleting a profile clears only the accounts it could own.
+    /// A profile without declarations or a token reference has nothing to clear,
+    /// so the delete path is unchanged for it; the actual vault deletion is
+    /// covered by the `#[ignore]` keyring tests, not here.
+    #[test]
+    fn a_profile_without_credentials_leaves_nothing_to_clear() {
+        let plain = profile("plain", stdio("goose.exe"));
+        assert_eq!(credential_cleanup_plan(&plain), (Vec::new(), false));
+
+        // The file entry still goes away exactly as before.
+        let mut file = backends_file("plain", vec![plain.clone()]);
+        backend::delete_profile(&mut file, "plain").expect("a plain profile must delete");
+        assert!(file.profiles.is_empty());
+
+        let with_env = profile(
+            "with-env",
+            BackendTransport::Stdio {
+                command: "goose.exe".to_string(),
+                args: Vec::new(),
+                cwd: "C:\\work".to_string(),
+                env_names: vec!["OPENAI_API_KEY".to_string(), "GOOSE_MODE".to_string()],
+            },
+        );
+        assert_eq!(
+            credential_cleanup_plan(&with_env),
+            (
+                vec!["OPENAI_API_KEY".to_string(), "GOOSE_MODE".to_string()],
+                false
+            )
+        );
+
+        let remote = profile(
+            "remote",
+            BackendTransport::WebSocket {
+                url: "wss://agent.example.com/acp".to_string(),
+                token_ref: Some("zoder.backend.remote.ws.token".to_string()),
+            },
+        );
+        assert_eq!(credential_cleanup_plan(&remote), (Vec::new(), true));
+
+        let open = profile(
+            "open",
+            BackendTransport::WebSocket {
+                url: "wss://agent.example.com/acp".to_string(),
+                token_ref: None,
+            },
+        );
+        assert_eq!(credential_cleanup_plan(&open), (Vec::new(), false));
+    }
+
+    /// The IPC commands refuse arguments the profile validation would refuse,
+    /// before the keyring is ever touched.
+    #[test]
+    fn credential_commands_refuse_unusable_arguments() {
+        assert!(backend_env_set(String::new(), "TOKEN".to_string(), "value".to_string()).is_err());
+        assert!(backend_env_set(
+            "Local".to_string(),
+            "TOKEN".to_string(),
+            "value".to_string()
+        )
+        .is_err());
+        assert!(backend_env_set(
+            "local".to_string(),
+            "BAD=NAME".to_string(),
+            "value".to_string()
+        )
+        .is_err());
+        assert!(backend_env_clear("local".to_string(), String::new()).is_err());
+        assert!(backend_env_clear("..".to_string(), "TOKEN".to_string()).is_err());
+        assert!(!backend_env_present("local".to_string(), String::new()));
+        assert!(!backend_env_present(String::new(), "TOKEN".to_string()));
+
+        assert!(backend_token_set(String::new(), "value".to_string()).is_err());
+        assert!(backend_token_clear("Bad Id".to_string()).is_err());
+        assert!(!backend_token_present(String::new()));
     }
 
     // ---- EB T007 fix round 1: the effective backend identity ----------------

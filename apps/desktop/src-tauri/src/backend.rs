@@ -218,8 +218,14 @@ fn contains_control_char(value: &str) -> bool {
     value.chars().any(|character| character.is_control())
 }
 
+/// The environment-name rule the spawner, the profile validation and the
+/// credential commands all share: non-empty, no `=`, no NUL.
+pub(crate) fn valid_env_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains('=') && !name.contains('\0')
+}
+
 fn check_env_name(profile: &BackendProfile, name: &str) -> Result<(), String> {
-    if name.is_empty() || name.contains('=') || name.contains('\0') {
+    if !valid_env_name(name) {
         return Err(format!(
             "backend {} has an invalid environment variable name {name:?}",
             profile.id
@@ -243,7 +249,9 @@ const TOKEN_QUERY_KEYS: [&str; 3] = ["token", "access_token", "secret"];
 /// The hosts `acp_bridge` accepts for a plaintext `ws://` upstream.
 const LOOPBACK_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "::1"];
 
-fn valid_profile_id(id: &str) -> bool {
+/// The id rule the profile validation and the credential commands share: it ends
+/// up in credential account names, so it must be stable and separator-free.
+pub(crate) fn valid_profile_id(id: &str) -> bool {
     let mut characters = id.chars();
     let Some(first) = characters.next() else {
         return false;
@@ -630,10 +638,10 @@ pub fn profile_fingerprint(profile: &BackendProfile) -> String {
 /// Builds the command line for a `Stdio` profile without ever going through a
 /// shell: the executable and every argument stay separate argv entries.
 ///
-/// `env` carries the values of the profile's `env_names` (the credential broker
-/// supplies them in a later task); passing a value for a name the profile does
-/// not declare is rejected rather than silently injected. Errors name the
-/// offending field but never echo an environment value.
+/// `env` carries the values of the profile's `env_names`, read from the
+/// credential broker by the caller (`backend_env_values`); passing a value for a
+/// name the profile does not declare is rejected rather than silently injected.
+/// Errors name the offending field but never echo an environment value.
 pub fn build_stdio_command(
     profile: &BackendProfile,
     env: &[(String, String)],
@@ -746,6 +754,27 @@ pub fn build_stdio_command(
         built.env(name, value);
     }
     Ok(built)
+}
+
+/// The values for a stdio profile's declared `env_names`, in declaration order.
+///
+/// These are the only environment values an external backend ever sees, and they
+/// come from the credential broker rather than the file. A name without a stored
+/// value is skipped (the child simply does not see it); a name the spawner would
+/// reject is skipped too rather than silently handed over. `lookup` is injected so
+/// this stays pure and testable without the real keyring.
+pub fn backend_env_values(
+    profile: &BackendProfile,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Vec<(String, String)> {
+    let BackendTransport::Stdio { env_names, .. } = &profile.transport else {
+        return Vec::new();
+    };
+    env_names
+        .iter()
+        .filter(|name| check_env_name(profile, name).is_ok())
+        .filter_map(|name| lookup(name).map(|value| (name.clone(), value)))
+        .collect()
 }
 
 /// A bounded tail of a child's stderr: enough for a diagnosis, never enough to
@@ -1300,7 +1329,7 @@ where
 /// a failure all leave no process behind; nothing is persisted.
 ///
 /// `env` carries the credential broker's values for the profile's `env_names`
-/// (`[]` until EB T019 supplies them). The upstream is spawned through the same
+/// (see [`backend_env_values`]). The upstream is spawned through the same
 /// retry budget and job object the real start uses, and the caller must have
 /// confirmed the profile: an unconfirmed fingerprint never reaches this function
 /// from the command layer (FR-012).
@@ -2490,6 +2519,98 @@ mod tests {
         );
 
         assert_eq!(outcome, ProbeOutcome::Failed(PROBE_TOO_MUCH.to_string()));
+    }
+
+    // ---- EB T019: credential values for a stdio profile --------------------
+
+    fn stdio_with_env_names(id: &str, names: &[&str]) -> BackendProfile {
+        profile(
+            id,
+            BackendTransport::Stdio {
+                command: "goose.exe".to_string(),
+                args: vec!["acp".to_string()],
+                cwd: "C:\\work".to_string(),
+                env_names: names.iter().map(|name| name.to_string()).collect(),
+            },
+        )
+    }
+
+    /// Declaration order is kept, missing credentials are skipped and the values
+    /// travel verbatim — and the lookup sees exactly the declared names.
+    #[test]
+    fn backend_env_values_keep_order_and_skip_missing_credentials() {
+        let profile = stdio_with_env_names("env-values", &["FIRST", "SECOND", "THIRD"]);
+        let asked = std::cell::RefCell::new(Vec::new());
+
+        let values = backend_env_values(&profile, |name| {
+            asked.borrow_mut().push(name.to_string());
+            match name {
+                "FIRST" => Some("one".to_string()),
+                "THIRD" => Some("  three ".to_string()),
+                _ => None,
+            }
+        });
+
+        assert_eq!(*asked.borrow(), vec!["FIRST", "SECOND", "THIRD"]);
+        assert_eq!(
+            values,
+            vec![
+                ("FIRST".to_string(), "one".to_string()),
+                ("THIRD".to_string(), "  three ".to_string()),
+            ]
+        );
+    }
+
+    /// A name the spawner would reject is never handed over and never looked up.
+    #[test]
+    fn backend_env_values_drop_invalid_declared_names() {
+        let profile = stdio_with_env_names("env-invalid", &["GOOD", "BAD=NAME", ""]);
+        let asked = std::cell::RefCell::new(Vec::new());
+
+        let values = backend_env_values(&profile, |name| {
+            asked.borrow_mut().push(name.to_string());
+            Some("value".to_string())
+        });
+
+        assert_eq!(*asked.borrow(), vec!["GOOD"]);
+        assert_eq!(values, vec![("GOOD".to_string(), "value".to_string())]);
+    }
+
+    /// Only a stdio profile has environment values at all, and an empty
+    /// declaration list never reaches the broker.
+    #[test]
+    fn backend_env_values_are_empty_off_stdio_and_without_declarations() {
+        let transports = [
+            BackendTransport::Bundled,
+            BackendTransport::WebSocket {
+                url: "wss://agent.example.com/acp".to_string(),
+                token_ref: Some("zoder.backend.remote.ws.token".to_string()),
+            },
+            BackendTransport::Ssh {
+                host: "dev.example.com".to_string(),
+                user: "zoder".to_string(),
+                port: 2222,
+                identity_file: None,
+                remote_command: "goose acp".to_string(),
+                remote_workspace: "/srv/app".to_string(),
+                connect_timeout_ms: 10_000,
+            },
+            stdio_with_env_names("env-none", &[]).transport,
+        ];
+
+        for transport in transports {
+            let asked = std::cell::Cell::new(0);
+            let values = backend_env_values(&profile("env-empty", transport), |_| {
+                asked.set(asked.get() + 1);
+                Some("value".to_string())
+            });
+            assert!(values.is_empty(), "{values:?}");
+            assert_eq!(
+                asked.get(),
+                0,
+                "the broker was read for a profile without names"
+            );
+        }
     }
 
     /// The process layer needs a real Windows command interpreter, so its tests
