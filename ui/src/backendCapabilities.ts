@@ -47,6 +47,7 @@ export type CapabilityId =
   | "schedules"
   | "diagnostics"
   | "dictation"
+  | "sessionOps"
   | "runtimeConfig";
 
 export type Availability = "on" | "off" | "unknown";
@@ -86,6 +87,7 @@ const CAPABILITY_MATRIX: Record<CapabilityId, MatrixRule> = {
   schedules: { kind: "gooseExtension" },
   diagnostics: { kind: "gooseExtension" },
   dictation: { kind: "gooseExtension" },
+  sessionOps: { kind: "gooseExtension" },
   runtimeConfig: { kind: "unsupported" },
 };
 
@@ -181,6 +183,22 @@ function applyProbe(
 ): Availability {
   if (fallback !== "unknown") return fallback;
   return probes.get(probeKey(generation, id)) ?? "unknown";
+}
+
+/**
+ * Plain-call answer for imperative callers (store actions): the static row with
+ * the probe recorded for the current generation applied. Same answer as
+ * {@link useCapability} without a subscription — the caller passes the
+ * handshake it already holds, so a store created by `createAppStore` can gate
+ * on its own `backendInfo`. Generation and the probe registry are shared with
+ * the running app store.
+ */
+export function effectiveAvailability(
+  id: CapabilityId,
+  agent: Implementation | null,
+  caps: AgentCapabilities | null,
+): Availability {
+  return applyProbe(id, currentGeneration(), availability(id, agent, caps));
 }
 
 /**

@@ -20,7 +20,13 @@ import type {
 } from "../acp/connection";
 import { parseOAuthUrl } from "../mcpAuth";
 import { redactText } from "../redaction";
-import { connectAcp } from "../acp/connection";
+import { connectAcp, safeRequest } from "../acp/connection";
+import {
+  effectiveAvailability,
+  recordCapabilityProbe,
+  type Availability,
+  type CapabilityId,
+} from "../backendCapabilities";
 import {
   applyNativeSubagent,
   applyUpdate,
@@ -693,7 +699,9 @@ function createState(
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const suggestion = await Promise.race([
-        conn.suggestQuestion(sessionId, context),
+        gooseOptional<string | null>("suggest", null, () =>
+          conn.suggestQuestion!(sessionId, context),
+        ),
         new Promise<null>((resolve) => {
           timer = setTimeout(() => resolve(null), 15_000);
         }),
@@ -1564,6 +1572,59 @@ function createState(
     return connecting;
   }
 
+  /**
+   * Effective capability of the tracked handshake plus the probe the last call
+   * recorded (TECH.md §5, compat §3/§6). `unknown` still attempts: only a
+   * deterministic `off` or a failed probe stops the request.
+   */
+  function backendAvailability(family: CapabilityId): Availability {
+    const info = get().backendInfo;
+    return effectiveAvailability(
+      family,
+      info?.agentInfo ?? null,
+      info?.agentCapabilities ?? null,
+    );
+  }
+
+  /**
+   * User-initiated goose action: unsupported means the same localized error the
+   * absent-method branch already throws, so callers keep their catch behavior.
+   * `family: null` covers methods with no capability row yet.
+   */
+  async function gooseAction<T>(
+    family: CapabilityId | null,
+    label: string,
+    call: () => Promise<T>,
+  ): Promise<T> {
+    if (family && backendAvailability(family) === "off") {
+      throw new Error(`当前后端不支持${label}`);
+    }
+    const result = await safeRequest(call);
+    if (!result.supported) {
+      if (family) recordCapabilityProbe(family, false);
+      throw new Error(`当前后端不支持${label}`);
+    }
+    return result.result;
+  }
+
+  /**
+   * Passive goose fetch: unsupported means the caller's fallback, with no error
+   * banner — the semantics the optional features already had.
+   */
+  async function gooseOptional<T>(
+    family: CapabilityId | null,
+    fallback: T,
+    call: () => Promise<T>,
+  ): Promise<T> {
+    if (family && backendAvailability(family) === "off") return fallback;
+    const result = await safeRequest(call);
+    if (!result.supported) {
+      if (family) recordCapabilityProbe(family, false);
+      return fallback;
+    }
+    return result.result;
+  }
+
   function discardConnection(conn: AcpConnection) {
     discardedConnections.add(conn);
     if (connection === conn) connection = null;
@@ -2310,7 +2371,9 @@ function createState(
         if (!conn.renameSession) {
           throw new Error("当前后端不支持重命名会话");
         }
-        await conn.renameSession(id, title);
+        await gooseAction("sessionOps", "重命名会话", () =>
+          conn.renameSession!(id, title),
+        );
         await loadSessions(conn, sessionEpoch);
       } catch (error) {
         set({ error: errorMessage(error) });
@@ -2357,7 +2420,9 @@ function createState(
           forked.sessionId,
         );
         if (conn.renameSession) {
-          await conn.renameSession(forked.sessionId, name);
+          await gooseOptional("sessionOps", undefined, () =>
+            conn.renameSession!(forked.sessionId, name),
+          );
         }
         await loadSessions(conn, sessionEpoch);
         await get().openSession(forked.sessionId);
@@ -2374,7 +2439,9 @@ function createState(
         if (!conn.updateSessionWorkingDir) {
           throw new Error("当前后端不支持移动会话");
         }
-        await conn.updateSessionWorkingDir(id, workingDir);
+        await gooseAction("sessionOps", "移动会话", () =>
+          conn.updateSessionWorkingDir!(id, workingDir),
+        );
         forgetLastSession(id, backendScope());
         await loadSessions(conn, sessionEpoch);
       } catch (error) {
@@ -2431,7 +2498,9 @@ function createState(
           throw new Error("当前后端不支持归档会话");
         }
         await quiesceSession(id);
-        await conn.archiveSession(id);
+        await gooseAction("sessionOps", "归档会话", () =>
+          conn.archiveSession!(id),
+        );
         resolvePermissionsForSession(id, {
           outcome: { outcome: "cancelled" },
         });
@@ -2469,7 +2538,9 @@ function createState(
         if (!conn.unarchiveSession) {
           throw new Error("当前后端不支持恢复会话");
         }
-        await conn.unarchiveSession(id);
+        await gooseAction("sessionOps", "恢复会话", () =>
+          conn.unarchiveSession!(id),
+        );
         await loadSessions(conn, sessionEpoch);
       } catch (error) {
         set({ error: errorMessage(error) });
@@ -2486,7 +2557,9 @@ function createState(
         set({ notice: "导出时回复仍在生成，内容可能不完整" });
       }
       try {
-        return await conn.exportSession(id, format);
+        return await gooseAction("sessionOps", "导出会话", () =>
+          conn.exportSession!(id, format),
+        );
       } catch (error) {
         set({ error: errorMessage(error) });
         throw error;
@@ -2511,7 +2584,7 @@ function createState(
       if (!conn.listSchedules) {
         throw new Error("当前后端不支持定时计划");
       }
-      return conn.listSchedules();
+      return gooseAction("schedules", "定时计划", () => conn.listSchedules!());
     },
 
     async createSchedule(input) {
@@ -2519,7 +2592,9 @@ function createState(
       if (!conn.createSchedule) {
         throw new Error("当前后端不支持定时计划");
       }
-      await conn.createSchedule(input);
+      await gooseAction("schedules", "定时计划", () =>
+        conn.createSchedule!(input),
+      );
     },
 
     async updateSchedule(id, cron) {
@@ -2527,7 +2602,9 @@ function createState(
       if (!conn.updateSchedule) {
         throw new Error("当前后端不支持定时计划");
       }
-      await conn.updateSchedule(id, cron);
+      await gooseAction("schedules", "定时计划", () =>
+        conn.updateSchedule!(id, cron),
+      );
     },
 
     async deleteSchedule(id) {
@@ -2535,7 +2612,9 @@ function createState(
       if (!conn.deleteSchedule) {
         throw new Error("当前后端不支持定时计划");
       }
-      await conn.deleteSchedule(id);
+      await gooseAction("schedules", "定时计划", () =>
+        conn.deleteSchedule!(id),
+      );
     },
 
     async pauseSchedule(id) {
@@ -2543,7 +2622,7 @@ function createState(
       if (!conn.pauseSchedule) {
         throw new Error("当前后端不支持定时计划");
       }
-      await conn.pauseSchedule(id);
+      await gooseAction("schedules", "定时计划", () => conn.pauseSchedule!(id));
     },
 
     async unpauseSchedule(id) {
@@ -2551,7 +2630,9 @@ function createState(
       if (!conn.unpauseSchedule) {
         throw new Error("当前后端不支持定时计划");
       }
-      await conn.unpauseSchedule(id);
+      await gooseAction("schedules", "定时计划", () =>
+        conn.unpauseSchedule!(id),
+      );
     },
 
     async runScheduleNow(id) {
@@ -2559,7 +2640,9 @@ function createState(
       if (!conn.runScheduleNow) {
         throw new Error("当前后端不支持定时计划");
       }
-      return conn.runScheduleNow(id);
+      return gooseAction("schedules", "定时计划", () =>
+        conn.runScheduleNow!(id),
+      );
     },
 
     async listScheduleSessions(id, limit = 5) {
@@ -2567,10 +2650,12 @@ function createState(
       if (!conn.listScheduleSessions) {
         return [];
       }
-      const result = (await conn.listScheduleSessions(
-        id,
-        limit,
-      )) as ListSessionsResponse;
+      const result = await gooseOptional<ListSessionsResponse>(
+        "schedules",
+        { sessions: [] },
+        async () =>
+          (await conn.listScheduleSessions!(id, limit)) as ListSessionsResponse,
+      );
       return result.sessions ?? [];
     },
 
@@ -2579,7 +2664,7 @@ function createState(
       if (!conn.listRecipes) {
         throw new Error("当前后端不支持配方");
       }
-      return conn.listRecipes();
+      return gooseAction("recipes", "配方", () => conn.listRecipes!());
     },
 
     async saveRecipe(recipe, id) {
@@ -2587,7 +2672,9 @@ function createState(
       if (!conn.saveRecipe) {
         throw new Error("当前后端不支持配方");
       }
-      const saved = await conn.saveRecipe(recipe, id);
+      const saved = await gooseAction("recipes", "配方", () =>
+        conn.saveRecipe!(recipe, id),
+      );
       return saved.id;
     },
 
@@ -2596,7 +2683,9 @@ function createState(
       if (!conn.decodeRecipe) {
         throw new Error("当前后端不支持配方");
       }
-      return conn.decodeRecipe(deeplink);
+      return gooseAction("recipes", "配方", () =>
+        conn.decodeRecipe!(deeplink),
+      );
     },
 
     async parseRecipe(content) {
@@ -2604,7 +2693,7 @@ function createState(
       if (!conn.parseRecipe) {
         throw new Error("当前后端不支持配方");
       }
-      return conn.parseRecipe(content);
+      return gooseAction("recipes", "配方", () => conn.parseRecipe!(content));
     },
 
     async encodeRecipe(recipe) {
@@ -2612,7 +2701,7 @@ function createState(
       if (!conn.encodeRecipe) {
         throw new Error("当前后端不支持配方");
       }
-      return conn.encodeRecipe(recipe);
+      return gooseAction("recipes", "配方", () => conn.encodeRecipe!(recipe));
     },
 
     async recipeToYaml(recipe) {
@@ -2620,7 +2709,7 @@ function createState(
       if (!conn.recipeToYaml) {
         throw new Error("当前后端不支持配方");
       }
-      return conn.recipeToYaml(recipe);
+      return gooseAction("recipes", "配方", () => conn.recipeToYaml!(recipe));
     },
 
     async deleteRecipe(id) {
@@ -2628,7 +2717,7 @@ function createState(
       if (!conn.deleteRecipe) {
         throw new Error("当前后端不支持配方");
       }
-      await conn.deleteRecipe(id);
+      await gooseAction("recipes", "配方", () => conn.deleteRecipe!(id));
     },
 
     async listExtensions() {
@@ -2636,7 +2725,7 @@ function createState(
       if (!conn.listExtensions) {
         throw new Error("当前后端不支持扩展管理");
       }
-      return conn.listExtensions();
+      return gooseAction("extensions", "扩展管理", () => conn.listExtensions!());
     },
 
     async setExtensionEnabled(configKey, enabled) {
@@ -2644,7 +2733,9 @@ function createState(
       if (!conn.setExtensionEnabled) {
         throw new Error("当前后端不支持扩展管理");
       }
-      await conn.setExtensionEnabled(configKey, enabled);
+      await gooseAction("extensions", "扩展管理", () =>
+        conn.setExtensionEnabled!(configKey, enabled),
+      );
     },
 
     async addExtension(extension, enabled) {
@@ -2652,7 +2743,9 @@ function createState(
       if (!conn.addExtension) {
         throw new Error("当前后端不支持扩展管理");
       }
-      await conn.addExtension(extension, enabled);
+      await gooseAction("extensions", "扩展管理", () =>
+        conn.addExtension!(extension, enabled),
+      );
     },
 
     async removeExtension(configKey) {
@@ -2660,7 +2753,9 @@ function createState(
       if (!conn.removeExtension) {
         throw new Error("当前后端不支持扩展管理");
       }
-      await conn.removeExtension(configKey);
+      await gooseAction("extensions", "扩展管理", () =>
+        conn.removeExtension!(configKey),
+      );
     },
 
     async listSkills() {
@@ -2668,18 +2763,23 @@ function createState(
       if (!conn.listSkills) {
         throw new Error("当前后端不支持技能");
       }
-      return conn.listSkills(get().workspace);
+      return gooseAction("skills", "技能", () =>
+        conn.listSkills!(get().workspace),
+      );
     },
 
     async listSkillLayers() {
       const conn = await ensureConnection();
-      if (conn.listSkillLayers) {
-        return conn.listSkillLayers(get().workspace);
-      }
-      if (conn.listSkills) {
-        return conn.listSkills(get().workspace);
-      }
-      throw new Error("当前后端不支持技能");
+      // One request: layered list preferred, plain list as the older fallback.
+      return gooseAction("skills", "技能", async () => {
+        if (conn.listSkillLayers) {
+          return conn.listSkillLayers(get().workspace);
+        }
+        if (conn.listSkills) {
+          return conn.listSkills(get().workspace);
+        }
+        throw new Error("当前后端不支持技能");
+      });
     },
 
     async createSkill(input) {
@@ -2687,7 +2787,9 @@ function createState(
       if (!conn.createSkill) {
         throw new Error("当前后端不支持技能");
       }
-      await conn.createSkill(input, get().workspace);
+      await gooseAction("skills", "技能", () =>
+        conn.createSkill!(input, get().workspace),
+      );
     },
 
     async updateSkill(entry, input) {
@@ -2695,7 +2797,7 @@ function createState(
       if (!conn.updateSkill) {
         throw new Error("当前后端不支持技能");
       }
-      await conn.updateSkill(entry, input);
+      await gooseAction("skills", "技能", () => conn.updateSkill!(entry, input));
     },
 
     async deleteSkill(entry) {
@@ -2703,7 +2805,7 @@ function createState(
       if (!conn.deleteSkill) {
         throw new Error("当前后端不支持技能");
       }
-      await conn.deleteSkill(entry);
+      await gooseAction("skills", "技能", () => conn.deleteSkill!(entry));
     },
 
     async exportSkill(entry) {
@@ -2711,7 +2813,7 @@ function createState(
       if (!conn.exportSkill) {
         throw new Error("当前后端不支持技能");
       }
-      return conn.exportSkill(entry);
+      return gooseAction("skills", "技能", () => conn.exportSkill!(entry));
     },
 
     async importSkill(data, global) {
@@ -2719,7 +2821,9 @@ function createState(
       if (!conn.importSkill) {
         throw new Error("当前后端不支持技能");
       }
-      const imported = await conn.importSkill(data, get().workspace, global);
+      const imported = await gooseAction("skills", "技能", () =>
+        conn.importSkill!(data, get().workspace, global),
+      );
       return imported;
     },
 
@@ -2728,7 +2832,7 @@ function createState(
       if (!conn.listApps) {
         throw new Error("当前后端不支持应用");
       }
-      return conn.listApps();
+      return gooseAction("apps", "应用", () => conn.listApps!());
     },
 
     async importApp(html) {
@@ -2736,7 +2840,9 @@ function createState(
       if (!conn.importApp) {
         throw new Error("当前后端不支持应用");
       }
-      const result = await conn.importApp(html);
+      const result = await gooseAction("apps", "应用", () =>
+        conn.importApp!(html),
+      );
       return result.name;
     },
 
@@ -2745,7 +2851,7 @@ function createState(
       if (!conn.exportApp) {
         throw new Error("当前后端不支持应用");
       }
-      return conn.exportApp(name);
+      return gooseAction("apps", "应用", () => conn.exportApp!(name));
     },
 
     async deleteApp(name) {
@@ -2753,7 +2859,7 @@ function createState(
       if (!conn.deleteApp) {
         throw new Error("当前后端不支持应用");
       }
-      await conn.deleteApp(name);
+      await gooseAction("apps", "应用", () => conn.deleteApp!(name));
     },
 
     async listSlashCommands() {
@@ -2762,13 +2868,17 @@ function createState(
         return [];
       }
       try {
-        const commands = await conn.listSlashCommands(
-          get().workspace,
-          get().currentId ?? undefined,
+        const commands = await gooseOptional<SlashCommand[]>(null, [], () =>
+          conn.listSlashCommands!(get().workspace, get().currentId ?? undefined),
         );
         if (!conn.listSkills) return commands;
         try {
-          const skills = await conn.listSkills(get().workspace);
+          const skills = await gooseOptional<SkillEntry[] | null>(
+            "skills",
+            null,
+            () => conn.listSkills!(get().workspace),
+          );
+          if (!skills) return commands;
           return filterUserInvocableCommands(commands, skills);
         } catch {
           return commands;
@@ -2782,7 +2892,9 @@ function createState(
       try {
         const conn = await ensureConnection();
         if (!conn.listTools) return [];
-        return await conn.listTools(sessionId);
+        return await gooseOptional<ToolListItem[]>("tools", [], () =>
+          conn.listTools!(sessionId),
+        );
       } catch (error) {
         set({ error: errorMessage(error) });
         return [];
@@ -2793,7 +2905,9 @@ function createState(
       try {
         const conn = await ensureConnection();
         if (!conn.listAgentMentions) return [];
-        return await conn.listAgentMentions(options);
+        return await gooseOptional<AgentMention[]>(null, [], () =>
+          conn.listAgentMentions!(options),
+        );
       } catch {
         return [];
       }
@@ -2805,7 +2919,12 @@ function createState(
       try {
         const conn = await ensureConnection();
         if (!conn.getContextReport) return;
-        const report = await conn.getContextReport(id);
+        const report = await gooseOptional<ContextReport | undefined>(
+          "contextReport",
+          undefined,
+          () => conn.getContextReport!(id),
+        );
+        if (!report) return;
         if (get().currentId === id) set({ contextReport: report });
       } catch {
         // The status bar keeps showing the usage number when the report fails.
@@ -2816,7 +2935,11 @@ function createState(
       try {
         const conn = await ensureConnection();
         if (!conn.setToolPermissions) return;
-        await conn.setToolPermissions(entries);
+        const applied = await gooseOptional<boolean>("tools", false, async () => {
+          await conn.setToolPermissions!(entries);
+          return true;
+        });
+        if (!applied) return;
         set({ notice: "工具权限已更新" });
       } catch (error) {
         set({ error: errorMessage(error) });
@@ -3132,7 +3255,9 @@ function createState(
             )
           : null;
         if (statusLine) blocks.unshift({ type: "text", text: statusLine });
-        await conn.steer(sessionId, blocks, runId);
+        await gooseAction("sessionOps", "插话", () =>
+          conn.steer!(sessionId, blocks, runId),
+        );
         set({ notice: "已插话，将在下一步生效" });
       } catch {
         // The run may have finished between the update and this request.
@@ -3167,7 +3292,9 @@ function createState(
         const conn = await ensureConnection();
         // Drop the stored user message and the reply after it; the prompt
         // below writes the message again exactly once.
-        await conn.truncateLastUser?.(sessionId);
+        await gooseAction("sessionOps", "重试上一条", async () => {
+          await conn.truncateLastUser?.(sessionId);
+        });
         resolvePermissionsForSession(sessionId, {
           outcome: { outcome: "cancelled" },
         });
@@ -3269,7 +3396,12 @@ function createState(
         }
         const provider =
           getDictationProvider() === "model" ? "model" : "openai";
-        const config = await conn.dictationConfig();
+        const config = await gooseOptional("dictation", null, () =>
+          conn.dictationConfig!(),
+        );
+        if (!config) {
+          return { ready: false, message: "当前后端不支持语音输入" };
+        }
         if (config.providers[provider]?.configured) {
           return { ready: true, message: "" };
         }
@@ -3295,7 +3427,9 @@ function createState(
       }
       const provider =
         getDictationProvider() === "model" ? "model" : "openai";
-      return conn.transcribeDictation(audio, mimeType, provider);
+      return gooseAction("dictation", "语音输入", () =>
+        conn.transcribeDictation!(audio, mimeType, provider),
+      );
     },
 
     async checkSkillsLock() {
@@ -3307,7 +3441,9 @@ function createState(
         if (!lock) return [];
         const conn = await ensureConnection();
         if (!conn.listSkills) return [];
-        const skills = await conn.listSkills(workspace);
+        const skills = await gooseOptional<SkillEntry[]>("skills", [], () =>
+          conn.listSkills!(workspace),
+        );
         const statuses = await compareSkillsLock(skills, lock);
         const drift = statuses.filter((status) => status.state !== "locked");
         if (drift.length > 0) {
@@ -3327,7 +3463,9 @@ function createState(
       if (!conn.getDiagnostics) {
         throw new Error("当前后端不支持诊断");
       }
-      return conn.getDiagnostics(sessionId, level);
+      return gooseAction("diagnostics", "诊断", () =>
+        conn.getDiagnostics!(sessionId, level),
+      );
     },
 
     rejectPermission() {

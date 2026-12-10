@@ -38,6 +38,7 @@ const GOOSE_EXTENSIONS: CapabilityId[] = [
   "schedules",
   "diagnostics",
   "dictation",
+  "sessionOps",
 ];
 
 const STANDARD_ROWS: CapabilityId[] = [
@@ -143,6 +144,12 @@ describe("availability", () => {
       expect(availability(id, null, ALL_SESSION_CAPS)).toBe("unknown");
       expect(availability(id, null, null)).toBe("unknown");
     }
+  });
+
+  it("keeps session operations inside the goose extension family", () => {
+    expect(availability("sessionOps", GOOSE, ALL_SESSION_CAPS)).toBe("on");
+    expect(availability("sessionOps", CLAUDE_CODE, null)).toBe("off");
+    expect(availability("sessionOps", null, null)).toBe("unknown");
   });
 
   it("keeps runtime config off for every backend", () => {
