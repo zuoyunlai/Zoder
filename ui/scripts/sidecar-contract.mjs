@@ -45,14 +45,47 @@ function resolveBinary(raw) {
  * would open the real goose config and session store, so a smoke run would
  * leave rows and logs behind in the developer's profile. This is the same
  * isolation `spawn_goose` in apps/desktop/src-tauri/src/goose.rs applies.
+ *
+ * `GOOSE_PATH_ROOT` is set by the caller after these: the engine resolves
+ * config/data/state/plugins/agents from it ahead of the per-OS defaults, so
+ * redirecting APPDATA/HOME alone is not enough when the developer's shell has
+ * it exported.
  */
 function homeEnv(home) {
-  if (process.platform === "win32") return { APPDATA: home };
+  if (process.platform === "win32") {
+    // APPDATA is the profile directory the engine reads and writes.
+    // LOCALAPPDATA and USERPROFILE are best effort: Windows resolves the real
+    // profile through the shell API rather than these variables, but anything
+    // that does consult them stays inside the throwaway home.
+    return { APPDATA: home, LOCALAPPDATA: home, USERPROFILE: home };
+  }
   return {
     HOME: home,
     XDG_CONFIG_HOME: join(home, ".config"),
     XDG_DATA_HOME: join(home, ".local", "share"),
   };
+}
+
+/** Last socket-table failure, surfaced if the run times out waiting for /ready. */
+let tableError = "";
+
+/**
+ * Run the OS socket-table command with a bounded runtime and output. A wedged
+ * or missing command reports no ports, which the caller retries until the
+ * overall deadline instead of stalling or throwing out of the poll loop.
+ */
+function readSocketTable(command, args) {
+  try {
+    return execFileSync(command, args, {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 5_000,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+  } catch (error) {
+    tableError = error instanceof Error ? error.message : String(error);
+    return "";
+  }
 }
 
 /** Listening TCP ports owned by `pid`, read from the OS socket table. */
@@ -65,10 +98,7 @@ function listeningPorts(pid) {
 
   if (process.platform === "win32") {
     // netstat -ano rows: TCP <local> <remote> LISTENING <pid>
-    const table = execFileSync("netstat", ["-ano"], {
-      encoding: "utf8",
-      windowsHide: true,
-    });
+    const table = readSocketTable("netstat", ["-ano"]);
     for (const line of table.split(/\r?\n/)) {
       const match = /^\s*TCP\s+\S*:(\d+)\s+\S+\s+LISTENING\s+(\d+)\s*$/i.exec(line);
       if (!match) continue;
@@ -78,9 +108,7 @@ function listeningPorts(pid) {
     return ports;
   }
 
-  const table = execFileSync("lsof", ["-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-p", String(pid)], {
-    encoding: "utf8",
-  });
+  const table = readSocketTable("lsof", ["-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-p", String(pid)]);
   for (const line of table.split(/\r?\n/)) {
     const match = /\s(\d+)\s+\(LISTEN\)\s*$/.exec(line);
     if (match) add(match[1]);
@@ -102,8 +130,15 @@ async function readyPort(port) {
 }
 
 function openSocket(url, limitMs) {
+  const socket = new WebSocket(url);
+  // A listener stays attached for the socket's whole life. `ws` treats an
+  // `error` with no listener as an uncaught exception, and errors after the
+  // handshake (ECONNRESET while the peer closes, a broken pipe on terminate)
+  // are routine. Uncaught, that would unwind past the `finally` in `main()`
+  // and leak both the child process and the temp home.
+  socket.addEventListener("error", () => {});
+
   return new Promise((resolveOpen, rejectOpen) => {
-    const socket = new WebSocket(url);
     const timer = setTimeout(() => {
       socket.terminate();
       rejectOpen(new Error("websocket handshake timed out"));
@@ -111,24 +146,29 @@ function openSocket(url, limitMs) {
     const settle = (error) => {
       clearTimeout(timer);
       socket.removeEventListener("open", onOpen);
-      socket.removeEventListener("error", onError);
+      socket.removeEventListener("error", onHandshakeError);
       if (error) rejectOpen(error);
       else resolveOpen(socket);
     };
     const onOpen = () => settle();
-    const onError = () => settle(new Error("websocket handshake failed"));
+    const onHandshakeError = () => settle(new Error("websocket handshake failed"));
     socket.addEventListener("open", onOpen);
-    socket.addEventListener("error", onError);
+    socket.addEventListener("error", onHandshakeError);
   });
 }
 
 /** Minimal JSON-RPC 2.0 request/response over the ACP socket. */
 function rpc(socket, id, method, params, limitMs) {
   return new Promise((resolveRpc, rejectRpc) => {
-    const timer = setTimeout(() => {
+    // Bounded like everything else, and cut short the moment the socket dies:
+    // waiting out the full deadline for a response that can no longer arrive
+    // only delays cleanup.
+    const cleanup = () => {
+      clearTimeout(timer);
       socket.removeEventListener("message", onMessage);
-      rejectRpc(new Error(`${method} timed out`));
-    }, limitMs);
+      socket.removeEventListener("error", onSocketGone);
+      socket.removeEventListener("close", onSocketGone);
+    };
     const onMessage = (event) => {
       let message;
       try {
@@ -137,8 +177,7 @@ function rpc(socket, id, method, params, limitMs) {
         return;
       }
       if (message.id !== id) return;
-      clearTimeout(timer);
-      socket.removeEventListener("message", onMessage);
+      cleanup();
       if (message.error) {
         const error = message.error;
         rejectRpc(new Error(`${method} failed: ${error.message ?? JSON.stringify(error)}`));
@@ -146,7 +185,17 @@ function rpc(socket, id, method, params, limitMs) {
       }
       resolveRpc(message.result);
     };
+    const onSocketGone = () => {
+      cleanup();
+      rejectRpc(new Error(`${method} failed: the socket closed before its response`));
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      rejectRpc(new Error(`${method} timed out`));
+    }, limitMs);
     socket.addEventListener("message", onMessage);
+    socket.addEventListener("error", onSocketGone);
+    socket.addEventListener("close", onSocketGone);
     socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
   });
 }
@@ -182,6 +231,11 @@ async function main() {
         env: {
           ...process.env,
           ...homeEnv(home),
+          // Set last, and absolutely: the engine resolves config/data/state/
+          // plugins/agents from GOOSE_PATH_ROOT ahead of APPDATA/HOME, so an
+          // inherited value would send the run to that root instead of the
+          // temp home.
+          GOOSE_PATH_ROOT: home,
           GOOSE_DISABLE_TELEMETRY: "1",
           GOOSE_SERVER__SECRET_KEY: token,
           // `session/new` resolves a provider and a model before returning, and
@@ -231,7 +285,7 @@ async function main() {
         throw new Error(
           `timed out after ${WAIT_MS} ms waiting for /ready; listening ports: [${
             candidates.join(", ") || "none"
-          }]`,
+          }]${tableError ? `; last socket-table error: ${tableError}` : ""}`,
         );
       }
       await new Promise((wait) => setTimeout(wait, POLL_MS));
