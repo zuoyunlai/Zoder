@@ -1,9 +1,9 @@
 name: sidecar contract
 
 # Nightly smoke of the ACP contract the UI depends on: build the real sidecar,
-# then drive `initialize` and `session/new` against it over the ACP socket.
-# Nightly only on purpose: it builds goose from source, so it must never enter
-# the PR gate (see ci.yml, which stubs the sidecar binary instead).
+# then drive `initialize`, `session/new` and `session/load` against it over the
+# ACP socket. Nightly only on purpose: it builds goose from source, so it must
+# never enter the PR gate (see ci.yml, which stubs the sidecar binary instead).
 on:
   schedule:
     # Daily at 05:11 UTC; the release channel ships new engine builds often.
@@ -36,6 +36,23 @@ jobs:
         shell: pwsh
         working-directory: ui
         run: npm ci
+
+      # Building goose from source dominates this job. The key covers the only
+      # inputs that change the output (the pinned upstream commit and features
+      # live in the script, plus the patch set); restore-keys keeps a previous
+      # target/ warm after a patch edit, leaving cargo to rebuild just the
+      # affected crates. build-goose.ps1 already re-inits the clone when a
+      # restored target/ arrives without .git.
+      - name: Cache the goose build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            .build/goose/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: goose-${{ runner.os }}-${{ hashFiles('patches/goose/**', 'scripts/build-goose.ps1') }}
+          restore-keys: |
+            goose-${{ runner.os }}-
 
       - name: Build sidecar
         shell: pwsh
