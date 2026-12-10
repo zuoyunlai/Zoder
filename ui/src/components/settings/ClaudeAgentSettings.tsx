@@ -54,8 +54,10 @@ export function ClaudeAgentSettings() {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // `.claude/agents/` is read through a local Tauri command, so the agent list
+  // stays available on every backend; only the tool-coverage column below
+  // depends on the active session (`listTools`, goose extension).
   useEffect(() => {
-    if (disabled) return;
     if (!getPlatformCapabilities().desktop) {
       setLoaded(true);
       setError(null);
@@ -87,7 +89,7 @@ export function ClaudeAgentSettings() {
     return () => {
       cancelled = true;
     };
-  }, [workspace, disabled]);
+  }, [workspace]);
 
   useEffect(() => {
     let cancelled = false;
@@ -116,25 +118,6 @@ export function ClaudeAgentSettings() {
     ]),
   );
 
-  if (disabled) {
-    return (
-      <div className="space-y-4">
-        <div>
-          <h3 className="flex items-center gap-2 text-sm font-medium">
-            <Bot className="h-4 w-4 text-muted-foreground" />
-            {t("子代理")}
-          </h3>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {t(
-              "读取 .claude/agents/ 下的代理定义，只读展示；修改文件后重新打开设置即可刷新。",
-            )}
-          </p>
-        </div>
-        <UnsupportedNotice capability="tools" />
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-4">
       <div>
@@ -148,6 +131,8 @@ export function ClaudeAgentSettings() {
           )}
         </p>
       </div>
+
+      {disabled ? <UnsupportedNotice capability="tools" /> : null}
 
       {!getPlatformCapabilities().desktop ? (
         <p className="text-sm text-muted-foreground">

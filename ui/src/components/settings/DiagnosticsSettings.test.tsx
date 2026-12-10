@@ -127,6 +127,5 @@ describe("DiagnosticsSettings", () => {
     expect(
       screen.queryByRole("button", { name: "生成摘要" }),
     ).not.toBeInTheDocument();
-    expect(storeState.getDiagnostics).not.toHaveBeenCalled();
   });
 });

@@ -476,12 +476,11 @@ describe("SessionList", () => {
     const menu = screen.getByTestId("session-menu");
     expect(within(menu).queryByText("重命名")).not.toBeInTheDocument();
     expect(within(menu).queryByText("导出 Markdown")).not.toBeInTheDocument();
-    expect(within(menu).queryByText("导出 HTML")).not.toBeInTheDocument();
-    expect(
-      within(menu).queryByText("导出为 HTML 到…"),
-    ).not.toBeInTheDocument();
     expect(within(menu).queryByText("移动到工作区")).not.toBeInTheDocument();
     expect(within(menu).queryByText("归档会话")).not.toBeInTheDocument();
+    // HTML exports only read the loaded session, so they stay on any backend.
+    expect(within(menu).getByText("导出 HTML")).toBeInTheDocument();
+    expect(within(menu).getByText("导出为 HTML 到…")).toBeInTheDocument();
     // Local-only items stay.
     expect(within(menu).getByText("置顶会话")).toBeInTheDocument();
     expect(within(menu).getByText("复制 Session ID")).toBeInTheDocument();

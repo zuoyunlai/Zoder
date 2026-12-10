@@ -812,40 +812,44 @@ export function SessionList({
             {t("复制 Session ID")}
           </button>
           {sessionOpsOff ? null : (
+            <button
+              type="button"
+              onClick={() => {
+                setSessionMenu(null);
+                onExport(sessionMenu.session);
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {t("导出 Markdown")}
+            </button>
+          )}
+          {/* HTML exports render the loaded session locally, so they work on
+              every backend; only the Markdown export is a goose extension. */}
+          <button
+            type="button"
+            onClick={() => {
+              setSessionMenu(null);
+              onExportHtml(sessionMenu.session);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+          >
+            <FileCode className="h-3.5 w-3.5" />
+            {t("导出 HTML")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSessionMenu(null);
+              onExportHtmlAs(sessionMenu.session);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {t("导出为 HTML 到…")}
+          </button>
+          {sessionOpsOff ? null : (
             <>
-              <button
-                type="button"
-                onClick={() => {
-                  setSessionMenu(null);
-                  onExport(sessionMenu.session);
-                }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
-              >
-                <Download className="h-3.5 w-3.5" />
-                {t("导出 Markdown")}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSessionMenu(null);
-                  onExportHtml(sessionMenu.session);
-                }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
-              >
-                <FileCode className="h-3.5 w-3.5" />
-                {t("导出 HTML")}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSessionMenu(null);
-                  onExportHtmlAs(sessionMenu.session);
-                }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
-              >
-                <Save className="h-3.5 w-3.5" />
-                {t("导出为 HTML 到…")}
-              </button>
               <button
                 type="button"
                 onClick={() => setMoveMenuOpen((open) => !open)}
