@@ -187,6 +187,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         child: Mutex::new(Some(child)),
         exiting: std::sync::atomic::AtomicBool::new(false),
         job: Mutex::new(job),
+        backend_generation: std::sync::atomic::AtomicU64::new(0),
     });
     app.manage(broker);
 
@@ -250,6 +251,12 @@ fn main() {
             bootstrap::clear_provider_key,
             bootstrap::restart_backend,
             bootstrap::app_diagnostics,
+            bootstrap::backend_list,
+            bootstrap::backend_save,
+            bootstrap::backend_delete,
+            bootstrap::backend_select,
+            bootstrap::backend_status,
+            bootstrap::backend_test,
             redaction_settings::get_redaction_rules,
             redaction_settings::save_redaction_rules,
             redaction_settings::preview_redaction,

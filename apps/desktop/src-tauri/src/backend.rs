@@ -4,11 +4,20 @@
 //! Storage callers pass the app data root (`crate::data_root()?`), so the file
 //! lands next to the other Zoder stores in `%LOCALAPPDATA%\Zoder`. The process
 //! layer spawns an external ACP backend from an argv array with a whitelisted
-//! environment and keeps it in a job object; the ACP pump (EB T004), the Tauri
-//! commands (EB T007) and the credential broker (EB T019) arrive in later tasks.
+//! environment and keeps it in a job object; the ACP pump is EB T004 and the
+//! credential broker is EB T019.
+//!
+//! EB T007 added the profile validation and persistence helpers plus the Tauri
+//! commands in `bootstrap.rs`; nothing in that surface is dead code. The process
+//! layer below stays unused until EB T008 (startup flow) and EB T009 (switching)
+//! call it: `ENV_ALLOWLIST`, `SPAWN_ATTEMPTS`, `SPAWN_BACKOFF_MS`,
+//! `STDERR_TAIL_BYTES`, `SPAWN_CANCELLED`, `is_cancelled`, `build_stdio_command`,
+//! `StderrTail`, `drain_stderr`, `StdioSupervisor`, `RetryPolicy`,
+//! `sleep_unless_cancelled`, `spawn_with_retry` and `spawn_with_policy`.
 
-// The Tauri commands that read and write this profile file land with EB T007;
-// until they exist nothing outside the tests references this module.
+// The Tauri commands now cover the profile half of this module; the supervisor
+// half is only referenced from this module's tests until EB T008/T009 call it, so
+// the module keeps a file-wide allow instead of per-item attributes.
 #![allow(dead_code)]
 
 use serde::{Deserialize, Serialize};
@@ -21,6 +30,7 @@ use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use url::Url;
 
 pub const BACKENDS_FILE: &str = "backends.json";
 pub const BACKENDS_VERSION: u32 = 1;
@@ -220,6 +230,313 @@ fn check_env_name(profile: &BackendProfile, name: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// A profile id ends up in credential names (`zoder.backend.<id>.env.<name>`) and
+/// in every event payload, so the window is deliberately narrow: lowercase
+/// letters, digits, `.`, `_`, `-`, at most 64 characters.
+const MAX_ID_CHARS: usize = 64;
+const MAX_NAME_CHARS: usize = 64;
+/// A credential *reference* is a name, not the secret, so only the length window
+/// and the character class can be checked.
+const MAX_TOKEN_REF_CHARS: usize = 128;
+/// `acp_bridge` owns the dial-time policy; these are the query keys it refuses to
+/// dial (EB T004/T005). A profile carrying one is rejected here rather than
+/// displayed without it.
+const TOKEN_QUERY_KEYS: [&str; 3] = ["token", "access_token", "secret"];
+/// The hosts `acp_bridge` accepts for a plaintext `ws://` upstream.
+const LOOPBACK_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "::1"];
+
+fn valid_profile_id(id: &str) -> bool {
+    let mut characters = id.chars();
+    let Some(first) = characters.next() else {
+        return false;
+    };
+    if !first.is_ascii_lowercase() && !first.is_ascii_digit() {
+        return false;
+    }
+    id.chars().count() <= MAX_ID_CHARS
+        && characters.all(|character| {
+            character.is_ascii_lowercase()
+                || character.is_ascii_digit()
+                || matches!(character, '.' | '_' | '-')
+        })
+}
+
+fn valid_token_ref(reference: &str) -> bool {
+    !reference.is_empty()
+        && reference.chars().count() <= MAX_TOKEN_REF_CHARS
+        && reference.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | ':' | '-')
+        })
+}
+
+fn is_token_query_key(key: &str) -> bool {
+    TOKEN_QUERY_KEYS
+        .iter()
+        .any(|forbidden| key.eq_ignore_ascii_case(forbidden))
+}
+
+/// Every reason a profile may not be saved, as user-facing sentences (the UI
+/// renders them verbatim in the confirmation dialog). Empty means valid.
+///
+/// Messages never echo a value that could be a secret: a pasted token in
+/// `token_ref` or a token in the URL query is reported without the value itself.
+pub fn validate_profile(profile: &BackendProfile) -> Vec<String> {
+    let mut problems = Vec::new();
+
+    if !valid_profile_id(&profile.id) {
+        problems.push(format!(
+            "后端 id 只能使用小写字母、数字、点、下划线和连字符，以字母或数字开头，不超过 {MAX_ID_CHARS} 个字符"
+        ));
+    } else if profile.id == BUNDLED_ID {
+        problems.push(format!(
+            "「{BUNDLED_ID}」是内置后端的保留 id，不能用作自定义后端"
+        ));
+    }
+
+    if profile.name.trim().is_empty() {
+        problems.push("后端名称不能为空".to_string());
+    } else {
+        if profile.name.chars().count() > MAX_NAME_CHARS {
+            problems.push(format!("后端名称不能超过 {MAX_NAME_CHARS} 个字符"));
+        }
+        if contains_control_char(&profile.name) {
+            problems.push("后端名称包含控制字符".to_string());
+        }
+    }
+
+    match &profile.transport {
+        BackendTransport::Bundled => {}
+        BackendTransport::Stdio {
+            command,
+            args,
+            cwd,
+            env_names,
+        } => {
+            if command.trim().is_empty() {
+                problems.push("stdio 后端的命令不能为空".to_string());
+            }
+            if contains_control_char(command) {
+                problems.push("stdio 后端的命令包含控制字符".to_string());
+            }
+            for (index, argument) in args.iter().enumerate() {
+                if contains_control_char(argument) {
+                    problems.push(format!("stdio 后端的第 {} 个参数包含控制字符", index + 1));
+                }
+            }
+            if contains_control_char(cwd) {
+                problems.push("stdio 后端的工作目录包含控制字符".to_string());
+            }
+            for name in env_names {
+                // Reuse the process layer's rule so a profile cannot be saved
+                // with an environment name the spawner would reject.
+                if check_env_name(profile, name).is_err() {
+                    problems.push(format!(
+                        "环境变量名 {name:?} 不合法：不能为空，也不能包含 = 或 NUL"
+                    ));
+                }
+            }
+        }
+        BackendTransport::WebSocket { url, token_ref } => {
+            match Url::parse(url) {
+                Ok(parsed) => {
+                    match parsed.scheme() {
+                        "ws" | "wss" => {}
+                        scheme => problems.push(format!(
+                            "WebSocket 后端只支持 ws:// 或 wss://，当前是 {scheme}://"
+                        )),
+                    }
+                    if !parsed.username().is_empty() || parsed.password().is_some() {
+                        problems.push("WebSocket URL 不能包含用户名或密码".to_string());
+                    }
+                    if parsed.fragment().is_some() {
+                        problems.push("WebSocket URL 不能包含片段（#）".to_string());
+                    }
+                    let host = parsed
+                        .host_str()
+                        .map(|host| host.trim_start_matches('[').trim_end_matches(']'))
+                        .filter(|host| !host.is_empty());
+                    if host.is_none() {
+                        problems.push("WebSocket URL 缺少主机名".to_string());
+                    }
+                    if parsed
+                        .query_pairs()
+                        .any(|(key, _)| is_token_query_key(&key))
+                    {
+                        problems.push(
+                            "WebSocket URL 不能在查询参数里携带 token；token 应保存在凭据里，这里只填引用名"
+                                .to_string(),
+                        );
+                    }
+                    if parsed.scheme() == "ws"
+                        && host.is_some_and(|host| !LOOPBACK_HOSTS.contains(&host))
+                    {
+                        problems.push(
+                            "明文 ws:// 只允许本机回环地址；远程后端请使用 wss://".to_string(),
+                        );
+                    }
+                }
+                Err(_) => problems.push("WebSocket URL 无法解析".to_string()),
+            }
+            if let Some(reference) = token_ref {
+                if !valid_token_ref(reference) {
+                    problems.push(format!(
+                        "token 引用不是合法的凭据名：只允许字母、数字和 . _ - :，长度 1–{MAX_TOKEN_REF_CHARS}；这里只能填引用名，不能填 token 明文"
+                    ));
+                }
+            }
+        }
+        BackendTransport::Ssh {
+            host,
+            user,
+            port,
+            identity_file,
+            remote_command,
+            remote_workspace,
+            ..
+        } => {
+            if host.trim().is_empty() {
+                problems.push("SSH 后端的主机不能为空".to_string());
+            }
+            if user.trim().is_empty() {
+                problems.push("SSH 后端的用户名不能为空".to_string());
+            }
+            if *port == 0 {
+                problems.push("SSH 后端的端口必须在 1–65535 之间".to_string());
+            }
+            if remote_command.trim().is_empty() {
+                problems.push("SSH 后端的远程命令不能为空".to_string());
+            }
+            for (label, value) in [
+                ("主机名", host.as_str()),
+                ("用户名", user.as_str()),
+                ("远程命令", remote_command.as_str()),
+                ("远程工作目录", remote_workspace.as_str()),
+            ] {
+                if contains_control_char(value) {
+                    problems.push(format!("SSH 后端的{label}包含控制字符"));
+                }
+            }
+            if let Some(identity) = identity_file {
+                if contains_control_char(identity) {
+                    problems.push("SSH 后端的私钥路径包含控制字符".to_string());
+                }
+            }
+        }
+    }
+
+    problems
+}
+
+/// Replaces the profile with the same id or appends it; the active backend is
+/// never changed here (that is `select_profile`).
+pub fn upsert_profile(file: &mut BackendsFile, profile: BackendProfile) -> Result<(), String> {
+    let problems = validate_profile(&profile);
+    if !problems.is_empty() {
+        return Err(problems.join("；"));
+    }
+    match file
+        .profiles
+        .iter_mut()
+        .find(|existing| existing.id == profile.id)
+    {
+        Some(existing) => *existing = profile,
+        None => file.profiles.push(profile),
+    }
+    Ok(())
+}
+
+/// Removing an id that is not in the file is an error rather than a silent
+/// no-op: the caller's list is stale, and a change event for a deletion that
+/// never happened would make the UI drop a row that is still on disk.
+pub fn delete_profile(file: &mut BackendsFile, id: &str) -> Result<(), String> {
+    if id == BUNDLED_ID {
+        return Err(format!("「{BUNDLED_ID}」是内置后端，不能删除"));
+    }
+    let Some(index) = file.profiles.iter().position(|profile| profile.id == id) else {
+        return Err(format!("不存在的后端配置 id：{id}"));
+    };
+    file.profiles.remove(index);
+    if file.active_id == id {
+        file.active_id = BUNDLED_ID.to_string();
+    }
+    Ok(())
+}
+
+/// `bundled` is always selectable and needs no profile entry.
+pub fn select_profile(file: &mut BackendsFile, id: &str) -> Result<(), String> {
+    if id != BUNDLED_ID && !file.profiles.iter().any(|profile| profile.id == id) {
+        return Err(format!("不存在的后端配置 id：{id}"));
+    }
+    file.active_id = id.to_string();
+    Ok(())
+}
+
+pub fn transport_kind(transport: &BackendTransport) -> &'static str {
+    match transport {
+        BackendTransport::Bundled => "bundled",
+        BackendTransport::Stdio { .. } => "stdio",
+        BackendTransport::WebSocket { .. } => "websocket",
+        BackendTransport::Ssh { .. } => "ssh",
+    }
+}
+
+/// The active transport kind; a missing or unknown `active_id` means the bundled
+/// sidecar is (and stays) in charge.
+pub fn active_kind(file: &BackendsFile) -> &'static str {
+    file.profiles
+        .iter()
+        .find(|profile| profile.id == file.active_id)
+        .map(|profile| transport_kind(&profile.transport))
+        .unwrap_or("bundled")
+}
+
+/// A URL safe to show: no userinfo, no fragment, no token-carrying query key.
+fn display_url(url: &str) -> String {
+    let Ok(mut parsed) = Url::parse(url) else {
+        // An unparseable URL cannot be sanitized field by field; keep only the
+        // part before the query and fragment so a token hidden there is dropped.
+        return url.split(['?', '#']).next().unwrap_or_default().to_string();
+    };
+    let _ = parsed.set_username("");
+    let _ = parsed.set_password(None);
+    let kept: Vec<(String, String)> = parsed
+        .query_pairs()
+        .filter(|(key, _)| !is_token_query_key(key))
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    if kept.is_empty() {
+        parsed.set_query(None);
+    } else {
+        parsed.query_pairs_mut().clear().extend_pairs(kept);
+    }
+    parsed.set_fragment(None);
+    parsed.to_string()
+}
+
+/// A human-readable description of what the profile would connect to, for the
+/// confirmation dialog and the static test result. Pure over the profile apart
+/// from the executable existence check: it starts nothing, dials nothing and
+/// never reads the credential broker, so no environment value or token can reach
+/// it.
+pub fn resolved_description(profile: &BackendProfile) -> String {
+    match &profile.transport {
+        BackendTransport::Bundled => BUNDLED_ID.to_string(),
+        // Only the executable is resolved. Arguments come from the profile
+        // itself in the dialog, and copying them into a diagnostic string would
+        // reproduce a token someone pasted into an argument.
+        BackendTransport::Stdio { command, .. } => match fs::metadata(Path::new(command)) {
+            Ok(metadata) if metadata.is_file() => std::path::absolute(command)
+                .map(|absolute| absolute.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| command.clone()),
+            _ => command.clone(),
+        },
+        BackendTransport::WebSocket { url, .. } => display_url(url),
+        BackendTransport::Ssh {
+            host, user, port, ..
+        } => format!("{user}@{host}:{port}"),
+    }
 }
 
 /// Builds the command line for a `Stdio` profile without ever going through a
@@ -945,6 +1262,532 @@ mod tests {
 
         assert!(save(&root, &file).is_err());
         assert!(!backends_path(&root).exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    // ---- EB T007: profile validation and persistence ------------------------
+
+    fn stdio_transport(command: &str) -> BackendTransport {
+        BackendTransport::Stdio {
+            command: command.to_string(),
+            args: vec!["acp".to_string()],
+            cwd: "C:\\work".to_string(),
+            env_names: vec!["GOOSE_MODE".to_string()],
+        }
+    }
+
+    fn ws_transport(url: &str) -> BackendTransport {
+        BackendTransport::WebSocket {
+            url: url.to_string(),
+            token_ref: Some("zoder.backend.ws.token".to_string()),
+        }
+    }
+
+    fn ssh_transport() -> BackendTransport {
+        BackendTransport::Ssh {
+            host: "dev.example.com".to_string(),
+            user: "zoder".to_string(),
+            port: 2222,
+            identity_file: Some("C:\\Users\\demo\\.ssh\\id_ed25519".to_string()),
+            remote_command: "goose acp".to_string(),
+            remote_workspace: "/srv/app".to_string(),
+            connect_timeout_ms: 10_000,
+        }
+    }
+
+    fn ws_with_token_ref(url: &str, token_ref: Option<&str>) -> BackendTransport {
+        BackendTransport::WebSocket {
+            url: url.to_string(),
+            token_ref: token_ref.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn accepts_every_valid_transport() {
+        for (id, transport) in [
+            ("local-goose", BackendTransport::Bundled),
+            ("stdio-a", stdio_transport("C:\\tools\\goose.exe")),
+            ("ws-loopback", ws_transport("ws://127.0.0.1:8123/acp")),
+            ("ws-localhost", ws_transport("ws://localhost:8123/acp")),
+            ("ws-remote", ws_transport("wss://agent.example.com/acp")),
+            ("ssh-dev", ssh_transport()),
+        ] {
+            let problems = validate_profile(&profile(id, transport.clone()));
+            assert!(problems.is_empty(), "{id} {transport:?}: {problems:?}");
+        }
+
+        // An empty working directory and an omitted token reference are allowed.
+        let mut transport = stdio_transport("goose");
+        if let BackendTransport::Stdio { cwd, .. } = &mut transport {
+            cwd.clear();
+        }
+        assert!(validate_profile(&profile("no-cwd", transport)).is_empty());
+        assert!(validate_profile(&profile(
+            "no-ref",
+            ws_with_token_ref("wss://agent.example.com/acp", None)
+        ))
+        .is_empty());
+    }
+
+    #[test]
+    fn rejects_invalid_and_reserved_ids() {
+        for id in [
+            "",
+            "Upper",
+            "-leading",
+            ".leading",
+            "with space",
+            "has/slash",
+            "中文 id",
+            "trailing ",
+        ] {
+            let problems = validate_profile(&profile(id, BackendTransport::Bundled));
+            assert!(
+                problems.iter().any(|problem| problem.contains("后端 id")),
+                "{id:?} was accepted: {problems:?}"
+            );
+        }
+
+        let too_long = "a".repeat(MAX_ID_CHARS + 1);
+        let problems = validate_profile(&profile(&too_long, BackendTransport::Bundled));
+        assert!(
+            !problems.is_empty(),
+            "a {MAX_ID_CHARS}-plus id was accepted"
+        );
+
+        // Exactly at the cap, and every allowed separator, is fine.
+        let longest = "a".repeat(MAX_ID_CHARS);
+        let mut at_the_cap = profile(&longest, BackendTransport::Bundled);
+        at_the_cap.name = "cap".to_string();
+        assert!(validate_profile(&at_the_cap).is_empty());
+        assert!(validate_profile(&profile("a0.b_c-d", BackendTransport::Bundled)).is_empty());
+
+        let problems = validate_profile(&profile(BUNDLED_ID, BackendTransport::Bundled));
+        assert!(
+            problems.iter().any(|problem| problem.contains("保留")),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_an_unusable_name() {
+        for name in ["", "   ", "na\u{0}me", "line\nbreak"] {
+            let mut candidate = profile("named", BackendTransport::Bundled);
+            candidate.name = name.to_string();
+            assert!(
+                !validate_profile(&candidate).is_empty(),
+                "{name:?} was accepted"
+            );
+        }
+
+        let mut candidate = profile("named", BackendTransport::Bundled);
+        candidate.name = "名".repeat(MAX_NAME_CHARS + 1);
+        assert!(!validate_profile(&candidate).is_empty());
+
+        candidate.name = "名".repeat(MAX_NAME_CHARS);
+        assert!(validate_profile(&candidate).is_empty());
+    }
+
+    #[test]
+    fn rejects_control_characters_and_an_empty_stdio_command() {
+        let mut argument = stdio_transport("C:\\tools\\goose.exe");
+        if let BackendTransport::Stdio { args, .. } = &mut argument {
+            args.push("--flag=a\u{7}b".to_string());
+        }
+
+        let mut cwd = stdio_transport("C:\\tools\\goose.exe");
+        if let BackendTransport::Stdio { cwd: directory, .. } = &mut cwd {
+            directory.push('\n');
+        }
+
+        for (label, transport) in [
+            ("empty", stdio_transport("   ")),
+            ("command", stdio_transport("C:\\tools\\go\u{0}ose.exe")),
+            ("argument", argument),
+            ("cwd", cwd),
+        ] {
+            let problems = validate_profile(&profile("stdio", transport));
+            assert!(!problems.is_empty(), "{label} was accepted");
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_environment_names() {
+        for name in ["", "BAD=NAME", "A\u{0}B"] {
+            let mut transport = stdio_transport("C:\\tools\\goose.exe");
+            if let BackendTransport::Stdio { env_names, .. } = &mut transport {
+                env_names.push(name.to_string());
+            }
+            let problems = validate_profile(&profile("env", transport));
+            assert!(
+                problems
+                    .iter()
+                    .any(|problem| problem.contains("环境变量名")),
+                "{name:?} was accepted: {problems:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_websocket_targets_the_bridge_would_refuse() {
+        for (label, url) in [
+            ("unparseable", "not a url"),
+            ("scheme", "http://agent.example.com/acp"),
+            ("no-host", "wss://"),
+            ("userinfo", "wss://user:pass@agent.example.com/acp"),
+            ("fragment", "wss://agent.example.com/acp#ticket"),
+            ("token-query", "wss://agent.example.com/acp?token=abc"),
+            (
+                "access-token",
+                "wss://agent.example.com/acp?Access_Token=abc",
+            ),
+            ("secret-query", "wss://agent.example.com/acp?x=1&secret=abc"),
+            ("plaintext-remote", "ws://agent.example.com/acp"),
+        ] {
+            let problems = validate_profile(&profile("remote", ws_transport(url)));
+            assert!(!problems.is_empty(), "{label} ({url}) was accepted");
+        }
+
+        // A non-token query survives untouched.
+        assert!(validate_profile(&profile(
+            "remote",
+            ws_transport("wss://agent.example.com/acp?mode=fast")
+        ))
+        .is_empty());
+    }
+
+    #[test]
+    fn treats_token_ref_as_a_name_only() {
+        // A pasted token is a secret, not a reference: rejected, never echoed.
+        let secret = "a1b2c3d4".repeat(MAX_TOKEN_REF_CHARS / 4);
+        let problems = validate_profile(&profile(
+            "remote",
+            ws_with_token_ref("wss://agent.example.com/acp", Some(&secret)),
+        ));
+        assert!(
+            problems.iter().any(|problem| problem.contains("凭据名")),
+            "{problems:?}"
+        );
+        for problem in &problems {
+            assert!(
+                !problem.contains("a1b2c3d4"),
+                "the problem echoed the token"
+            );
+        }
+
+        for reference in ["", "has space", "token/with/slash", "token=value"] {
+            let problems = validate_profile(&profile(
+                "remote",
+                ws_with_token_ref("wss://agent.example.com/acp", Some(reference)),
+            ));
+            assert!(!problems.is_empty(), "{reference:?} was accepted");
+        }
+
+        let longest = "z".repeat(MAX_TOKEN_REF_CHARS);
+        assert!(validate_profile(&profile(
+            "remote",
+            ws_with_token_ref("wss://agent.example.com/acp", Some(&longest))
+        ))
+        .is_empty());
+    }
+
+    #[test]
+    fn rejects_ssh_that_could_not_connect() {
+        let mut host = ssh_transport();
+        if let BackendTransport::Ssh {
+            host: host_name, ..
+        } = &mut host
+        {
+            host_name.clear();
+        }
+
+        let mut user = ssh_transport();
+        if let BackendTransport::Ssh { user: name, .. } = &mut user {
+            *name = "  ".to_string();
+        }
+
+        let mut port = ssh_transport();
+        if let BackendTransport::Ssh { port: number, .. } = &mut port {
+            *number = 0;
+        }
+
+        let mut command = ssh_transport();
+        if let BackendTransport::Ssh { remote_command, .. } = &mut command {
+            remote_command.clear();
+        }
+
+        for (label, transport) in [
+            ("host", host),
+            ("user", user),
+            ("port", port),
+            ("command", command),
+        ] {
+            let problems = validate_profile(&profile("ssh", transport));
+            assert!(!problems.is_empty(), "{label} was accepted");
+        }
+
+        let mut controls = ssh_transport();
+        if let BackendTransport::Ssh {
+            host,
+            identity_file,
+            remote_workspace,
+            ..
+        } = &mut controls
+        {
+            host.push('\u{1}');
+            *identity_file = Some("C:\\keys\\id\u{7}".to_string());
+            remote_workspace.push('\n');
+        }
+        let problems = validate_profile(&profile("ssh", controls));
+        assert_eq!(
+            problems
+                .iter()
+                .filter(|problem| problem.contains("控制字符"))
+                .count(),
+            3,
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn upsert_appends_and_replaces_by_id() {
+        let mut file = BackendsFile::default();
+
+        upsert_profile(&mut file, profile("first", BackendTransport::Bundled)).unwrap();
+        upsert_profile(&mut file, profile("second", stdio_transport("goose"))).unwrap();
+        assert_eq!(file.profiles.len(), 2);
+        assert_eq!(file.active_id, BUNDLED_ID);
+
+        let mut replacement = profile("second", ws_transport("wss://agent.example.com/acp"));
+        replacement.name = "改名的后端".to_string();
+        upsert_profile(&mut file, replacement).unwrap();
+        assert_eq!(file.profiles.len(), 2);
+        assert_eq!(file.profiles[1].name, "改名的后端");
+        assert!(matches!(
+            file.profiles[1].transport,
+            BackendTransport::WebSocket { .. }
+        ));
+
+        // An upsert never switches the active backend, not even its own.
+        select_profile(&mut file, "first").unwrap();
+        upsert_profile(&mut file, profile("first", ssh_transport())).unwrap();
+        assert_eq!(file.active_id, "first");
+    }
+
+    #[test]
+    fn upsert_rejects_an_invalid_profile_without_touching_the_file() {
+        let mut file = sample_file();
+        let before = file.clone();
+
+        let error = upsert_profile(&mut file, profile("Bad Id", BackendTransport::Bundled))
+            .expect_err("an invalid id must be refused");
+
+        assert!(error.contains("后端 id"), "{error}");
+        assert_eq!(file, before);
+    }
+
+    #[test]
+    fn delete_refuses_the_bundled_profile_and_unknown_ids() {
+        let mut file = sample_file();
+        let before = file.clone();
+
+        let error = delete_profile(&mut file, BUNDLED_ID).unwrap_err();
+        assert!(error.contains("不能删除"), "{error}");
+        let error = delete_profile(&mut file, "ghost").unwrap_err();
+        assert!(error.contains("不存在"), "{error}");
+        assert_eq!(file, before);
+    }
+
+    #[test]
+    fn deleting_the_active_profile_falls_back_to_bundled() {
+        let mut file = sample_file();
+        assert_eq!(file.active_id, "ssh-dev");
+
+        delete_profile(&mut file, "ssh-dev").unwrap();
+
+        assert_eq!(file.active_id, BUNDLED_ID);
+        assert_eq!(file.profiles.len(), 1);
+        assert_eq!(active_kind(&file), "bundled");
+    }
+
+    #[test]
+    fn deleting_another_profile_keeps_the_active_one() {
+        let mut file = BackendsFile::default();
+        upsert_profile(&mut file, profile("keep", ssh_transport())).unwrap();
+        upsert_profile(&mut file, profile("drop", BackendTransport::Bundled)).unwrap();
+        select_profile(&mut file, "keep").unwrap();
+
+        delete_profile(&mut file, "drop").unwrap();
+
+        assert_eq!(file.active_id, "keep");
+        assert_eq!(file.profiles.len(), 1);
+    }
+
+    #[test]
+    fn select_requires_an_existing_id_but_always_allows_bundled() {
+        let mut file = sample_file();
+        let error = select_profile(&mut file, "ghost").unwrap_err();
+        assert!(error.contains("不存在"), "{error}");
+        assert_eq!(file.active_id, "ssh-dev");
+
+        select_profile(&mut file, "ssh-dev").unwrap();
+        assert_eq!(file.active_id, "ssh-dev");
+
+        // `bundled` needs no profile entry of its own.
+        let mut empty = BackendsFile::default();
+        select_profile(&mut empty, BUNDLED_ID).unwrap();
+        assert_eq!(empty.active_id, BUNDLED_ID);
+    }
+
+    #[test]
+    fn helpers_round_trip_through_the_file() {
+        let root = temp_root("helpers-round-trip");
+
+        let mut file = load(&root).unwrap();
+        assert_eq!(file, BackendsFile::default());
+        upsert_profile(&mut file, profile("stdio-a", stdio_transport("goose"))).unwrap();
+        upsert_profile(&mut file, profile("ssh-dev", ssh_transport())).unwrap();
+        select_profile(&mut file, "ssh-dev").unwrap();
+        save(&root, &file).unwrap();
+
+        let reloaded = load(&root).unwrap();
+        assert_eq!(reloaded, file);
+        assert_eq!(active_kind(&reloaded), "ssh");
+
+        // The helpers accept what they themselves wrote.
+        for existing in &reloaded.profiles {
+            assert!(
+                validate_profile(existing).is_empty(),
+                "{} no longer validates",
+                existing.id
+            );
+        }
+
+        let mut reloaded = reloaded;
+        delete_profile(&mut reloaded, "ssh-dev").unwrap();
+        save(&root, &reloaded).unwrap();
+        let after_delete = load(&root).unwrap();
+        // Deleting the active profile falls back to the bundled backend.
+        assert_eq!(after_delete.active_id, BUNDLED_ID);
+        assert_eq!(after_delete.profiles.len(), 1);
+        assert_eq!(active_kind(&after_delete), "bundled");
+        assert_eq!(transport_kind(&after_delete.profiles[0].transport), "stdio");
+
+        delete_profile(&mut reloaded, "stdio-a").unwrap();
+        save(&root, &reloaded).unwrap();
+        assert_eq!(load(&root).unwrap(), BackendsFile::default());
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn active_kind_follows_the_active_profile() {
+        let mut file = BackendsFile::default();
+        assert_eq!(active_kind(&file), "bundled");
+        assert_eq!(transport_kind(&BackendTransport::Bundled), "bundled");
+
+        for (id, transport, kind) in [
+            ("kind-bundled", BackendTransport::Bundled, "bundled"),
+            ("kind-stdio", stdio_transport("goose"), "stdio"),
+            (
+                "kind-ws",
+                ws_transport("wss://agent.example.com/acp"),
+                "websocket",
+            ),
+            ("kind-ssh", ssh_transport(), "ssh"),
+        ] {
+            upsert_profile(&mut file, profile(id, transport)).unwrap();
+            select_profile(&mut file, id).unwrap();
+            assert_eq!(active_kind(&file), kind);
+        }
+
+        // A deleted or hand-edited active id degrades to the bundled backend.
+        file.active_id = "ghost".to_string();
+        assert_eq!(active_kind(&file), "bundled");
+        assert_eq!(file.active_id, "ghost");
+    }
+
+    #[test]
+    fn resolved_description_names_the_target_without_secrets() {
+        let root = temp_root("resolved");
+
+        // Stdio: an existing executable resolves to its absolute path, a missing
+        // one stays as written (the existence check belongs to the spawn path).
+        let executable = root.join("goose.exe");
+        fs::write(&executable, b"x").unwrap();
+        let resolved = resolved_description(&profile(
+            "stdio",
+            stdio_transport(&executable.to_string_lossy()),
+        ));
+        assert!(resolved.ends_with("goose.exe"), "{resolved}");
+        assert!(Path::new(&resolved).is_absolute(), "{resolved}");
+        let missing = "/opt/nowhere/goose";
+        assert_eq!(
+            resolved_description(&profile("stdio", stdio_transport(missing))),
+            missing
+        );
+
+        // WebSocket: no userinfo, no fragment, no token query key.
+        let resolved = resolved_description(&profile(
+            "remote",
+            ws_transport("wss://user:pass@agent.example.com/acp?token=topsecret&mode=fast"),
+        ));
+        for forbidden in ["topsecret", "pass", "user:"] {
+            assert!(!resolved.contains(forbidden), "{forbidden} in {resolved}");
+        }
+        assert!(resolved.contains("agent.example.com"), "{resolved}");
+        assert!(resolved.contains("mode=fast"), "{resolved}");
+        // An unparseable URL keeps only the part before its query.
+        assert_eq!(
+            resolved_description(&profile("remote", ws_transport("goose acp?token=x"))),
+            "goose acp"
+        );
+
+        assert_eq!(
+            resolved_description(&profile("ssh", ssh_transport())),
+            "zoder@dev.example.com:2222"
+        );
+        assert_eq!(
+            resolved_description(&profile("local", BackendTransport::Bundled)),
+            BUNDLED_ID
+        );
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    /// The static helpers must never start the command they describe: the
+    /// arguments would create a marker file if anything spawned them.
+    #[test]
+    fn validation_and_resolution_spawn_nothing() {
+        let root = temp_root("no-spawn");
+        let marker = root.join("spawned.txt");
+        let command = PathBuf::from(
+            std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string()),
+        )
+        .join("System32")
+        .join("cmd.exe");
+        let profile = profile(
+            "no-spawn",
+            BackendTransport::Stdio {
+                command: command.to_string_lossy().into_owned(),
+                args: vec![
+                    "/d".to_string(),
+                    "/c".to_string(),
+                    format!("echo ran> {}", marker.display()),
+                ],
+                cwd: root.to_string_lossy().into_owned(),
+                env_names: vec!["GOOSE_MODE".to_string()],
+            },
+        );
+
+        assert!(validate_profile(&profile).is_empty());
+        let resolved = resolved_description(&profile);
+        assert!(resolved.to_lowercase().ends_with("cmd.exe"), "{resolved}");
+        assert!(
+            !marker.exists(),
+            "the static helpers spawned the profile command"
+        );
+
         fs::remove_dir_all(root).ok();
     }
 

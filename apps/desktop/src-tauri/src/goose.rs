@@ -27,6 +27,9 @@ pub struct GooseState {
     pub exiting: std::sync::atomic::AtomicBool,
     /// Keeps the Job Object handle alive so the sidecar dies with the app.
     pub job: Mutex<Option<usize>>,
+    /// Bumped on every acknowledged backend switch so a reconnect that started
+    /// against an older backend can be dropped instead of applied.
+    pub backend_generation: std::sync::atomic::AtomicU64,
 }
 
 use rand::TryRngCore;
