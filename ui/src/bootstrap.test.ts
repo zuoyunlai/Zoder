@@ -5,7 +5,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
 }));
 
-import { resolveBootstrap } from "./bootstrap";
+import { resolveBootstrap, storedBootstrap } from "./bootstrap";
 import { isFeatureEnabled, setFeatureEnabled } from "./features";
 
 describe("browser bootstrap", () => {
@@ -144,5 +144,24 @@ describe("browser bootstrap", () => {
     );
 
     await expect(resolveBootstrap()).rejects.toThrow("配对失败");
+  });
+
+  it("round-trips the backend id of a stored payload", () => {
+    sessionStorage.setItem(
+      "zoder.bootstrap",
+      JSON.stringify({
+        acpUrl: "ws://192.168.0.5:51789/acp",
+        token: "client-token",
+        cwd: "C:\\work",
+        backendId: "alpha",
+      }),
+    );
+
+    expect(storedBootstrap()).toEqual({
+      acpUrl: "ws://192.168.0.5:51789/acp",
+      token: "client-token",
+      cwd: "C:\\work",
+      backendId: "alpha",
+    });
   });
 });

@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { AcpConnection } from "../acp/connection";
+import type { Bootstrap } from "../bootstrap";
+import { saveLastSession, saveWorkspace } from "../workspace";
 import { createAppStore } from "./store";
 
 class SwitchConnection implements AcpConnection {
@@ -93,5 +95,176 @@ describe("mode and model switching", () => {
       }>
     ).find((option) => option.id === "model");
     expect(model?.currentValue).toBe("b");
+  });
+});
+
+class BackendConnection implements AcpConnection {
+  closed = false;
+  newSessionCalls = 0;
+
+  constructor(
+    readonly backendId: string,
+    private sessionList: Array<Record<string, unknown>>,
+  ) {}
+
+  async initialize() {
+    return { protocolVersion: 1 };
+  }
+  async listSessions() {
+    return { sessions: this.sessionList } as never;
+  }
+  async loadSession() {
+    return {} as never;
+  }
+  async newSession() {
+    this.newSessionCalls += 1;
+    return { sessionId: `${this.backendId}-new` } as never;
+  }
+  async prompt() {
+    return { stopReason: "end_turn" } as never;
+  }
+  async cancel() {}
+  async setMode() {
+    return {};
+  }
+  async setConfigOption() {
+    return { configOptions: [] };
+  }
+  onSessionUpdate() {}
+  onPermissionRequest() {}
+  onClosed() {}
+  close() {
+    this.closed = true;
+  }
+}
+
+const SESSIONS: Record<string, Array<Record<string, unknown>>> = {
+  alpha: [
+    { sessionId: "a1", cwd: "C:\\alpha", title: "Alpha one" },
+    { sessionId: "a2", cwd: "C:\\alpha", title: "Alpha two" },
+  ],
+  beta: [{ sessionId: "b1", cwd: "C:\\beta", title: "Beta one" }],
+};
+
+const BOOTSTRAPS: Record<string, Bootstrap> = {
+  alpha: {
+    acpUrl: "ws://alpha/acp",
+    token: "alpha-token",
+    cwd: "C:\\alpha",
+    backendId: "alpha",
+  },
+  beta: {
+    acpUrl: "ws://beta/acp",
+    token: "beta-token",
+    cwd: "C:\\beta",
+    backendId: "beta",
+  },
+};
+
+function switchHarness() {
+  let current = "alpha";
+  let holdBackend: string | null = null;
+  let heldResolve: (() => void) | null = null;
+  let releaseResolve: (() => void) | null = null;
+  const created: BackendConnection[] = [];
+
+  const store = createAppStore(
+    async () => {
+      const backendId = current;
+      if (holdBackend === backendId) {
+        holdBackend = null;
+        heldResolve?.();
+        await new Promise<void>((resolve) => {
+          releaseResolve = resolve;
+        });
+      }
+      const connection = new BackendConnection(backendId, SESSIONS[backendId]);
+      created.push(connection);
+      return connection;
+    },
+    async () => BOOTSTRAPS[current],
+  );
+
+  return {
+    store,
+    useBackend(id: string) {
+      current = id;
+    },
+    holdNextConnection(id: string) {
+      holdBackend = id;
+      return new Promise<void>((resolve) => {
+        heldResolve = resolve;
+      });
+    },
+    releaseHeldConnection() {
+      releaseResolve?.();
+      releaseResolve = null;
+    },
+    createdFor(id: string) {
+      return created.filter((connection) => connection.backendId === id);
+    },
+  };
+}
+
+const ids = (store: ReturnType<typeof switchHarness>["store"]) =>
+  store.getState().sessions.map((session) => session.sessionId);
+
+describe("backend switch namespaces", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("keeps sessions, workspace and last session apart per backend", async () => {
+    saveWorkspace("D:\\alpha-proj", "alpha");
+    saveLastSession("D:\\alpha-proj", "a2", "alpha");
+    saveWorkspace("D:\\beta-proj", "beta");
+
+    const harness = switchHarness();
+    await harness.store.getState().init();
+
+    expect(harness.store.getState().workspace).toBe("D:\\alpha-proj");
+    expect(ids(harness.store)).toEqual(["a1", "a2"]);
+    expect(harness.store.getState().currentId).toBe("a2");
+    const alphaConnection = harness.createdFor("alpha")[0];
+
+    harness.useBackend("beta");
+    await harness.store.getState().resetBackend();
+
+    expect(alphaConnection.closed).toBe(true);
+    expect(ids(harness.store)).toEqual(["b1"]);
+    expect(harness.store.getState().workspace).toBe("D:\\beta-proj");
+    expect(harness.store.getState().currentId).toBeNull();
+    expect(harness.store.getState().items).toHaveLength(0);
+    expect(harness.store.getState().status).toBe("ready");
+
+    harness.useBackend("alpha");
+    await harness.store.getState().resetBackend();
+
+    expect(ids(harness.store)).toEqual(["a1", "a2"]);
+    expect(harness.store.getState().workspace).toBe("D:\\alpha-proj");
+    expect(harness.store.getState().currentId).toBe("a2");
+  });
+
+  it("discards a connection that resolves after a reset", async () => {
+    const harness = switchHarness();
+    const held = harness.holdNextConnection("alpha");
+    const staleInit = harness.store.getState().init();
+    await held;
+
+    harness.useBackend("beta");
+    await harness.store.getState().resetBackend();
+
+    harness.releaseHeldConnection();
+    await staleInit;
+
+    const staleConnection = harness.createdFor("alpha")[0];
+    expect(staleConnection.closed).toBe(true);
+    expect(ids(harness.store)).toEqual(["b1"]);
+    expect(harness.store.getState().status).toBe("ready");
+    expect(harness.store.getState().currentId).toBeNull();
+
+    await harness.store.getState().newSession();
+    expect(harness.createdFor("beta")[0].newSessionCalls).toBe(1);
+    expect(staleConnection.newSessionCalls).toBe(0);
   });
 });

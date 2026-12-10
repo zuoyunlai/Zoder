@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   archivedWorkspaceKeys,
   canonicalWorkspaceKey,
+  forgetLastSession,
   loadLastSession,
   loadWorkspace,
   normalizeWorkspacePath,
@@ -64,5 +65,55 @@ describe("workspace storage", () => {
     expect(normalizeWorkspacePath("\\\\?\\UNC\\server\\share")).toBe(
       "\\\\server\\share",
     );
+  });
+});
+
+describe("per-backend workspace storage", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("keeps bundled and external workspaces apart", () => {
+    saveWorkspace("D:\\alpha-project", "alpha");
+
+    expect(loadWorkspace("C:\\fallback")).toBe("C:\\fallback");
+    expect(loadWorkspace("C:\\fallback", "alpha")).toBe("D:\\alpha-project");
+    expect(window.localStorage.getItem("zoder.workspace:alpha")).not.toBeNull();
+    expect(window.localStorage.getItem("zoder.workspace")).toBeNull();
+
+    saveWorkspace("E:\\bundled-project");
+
+    expect(loadWorkspace("C:\\fallback")).toBe("E:\\bundled-project");
+    expect(loadWorkspace("C:\\fallback", "alpha")).toBe("D:\\alpha-project");
+    expect(loadWorkspace("C:\\fallback", "bundled")).toBe("E:\\bundled-project");
+  });
+
+  it("keeps last sessions per backend and forgets only its own", () => {
+    saveLastSession("C:\\work", "shared", "alpha");
+    saveLastSession("D:\\other", "alpha-other", "alpha");
+    saveLastSession("C:\\work", "bundled-session");
+
+    expect(loadLastSession("C:\\work", "alpha")).toBe("shared");
+    expect(loadLastSession("D:\\other", "alpha")).toBe("alpha-other");
+    expect(loadLastSession("C:\\work")).toBe("bundled-session");
+    expect(loadLastSession("D:\\other")).toBeNull();
+    expect(loadLastSession("C:\\work", "beta")).toBeNull();
+
+    forgetLastSession("shared", "alpha");
+
+    expect(loadLastSession("C:\\work", "alpha")).toBeNull();
+    expect(loadLastSession("D:\\other", "alpha")).toBe("alpha-other");
+    expect(loadLastSession("C:\\work")).toBe("bundled-session");
+  });
+
+  it("resolves a legacy unscoped last-session map for bundled only", () => {
+    window.localStorage.setItem(
+      "zoder.lastSessions",
+      JSON.stringify({ version: 1, value: { "C:\\Work": "s1" } }),
+    );
+
+    expect(loadLastSession("c:\\work")).toBe("s1");
+    expect(loadLastSession("c:\\work", "bundled")).toBe("s1");
+    expect(loadLastSession("c:\\work", "alpha")).toBeNull();
   });
 });

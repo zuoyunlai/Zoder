@@ -6,9 +6,19 @@ export interface DirEntry {
   isDir: boolean;
 }
 
+/** Unscoped legacy keys are the bundled backend's namespace (FR-010). */
+export const BUNDLED_BACKEND_ID = "bundled";
+
 const STORAGE_KEY = "zoder.workspace";
 const ARCHIVED_KEY = "zoder.archivedWorkspaces";
 const LAST_SESSIONS_KEY = "zoder.lastSessions";
+
+function scopedKey(key: string, backendId?: string): string {
+  const scope = backendId || BUNDLED_BACKEND_ID;
+  // Backend ids are `[a-z0-9._-]` and never "bundled", so a suffixed key can
+  // never collide with the bundled namespace.
+  return scope === BUNDLED_BACKEND_ID ? key : `${key}:${scope}`;
+}
 
 export function normalizeWorkspacePath(path: string): string {
   if (path.startsWith("\\\\?\\UNC\\")) {
@@ -39,37 +49,44 @@ function parseStringArray(value: unknown): string[] | undefined {
   return value.filter((path): path is string => typeof path === "string");
 }
 
-const archivedStorage = createVersionedStorage({
-  key: ARCHIVED_KEY,
-  version: 1,
-  empty: () => [],
-  parse: parseStringArray,
-});
+function archivedStorage(backendId?: string) {
+  return createVersionedStorage({
+    key: scopedKey(ARCHIVED_KEY, backendId),
+    version: 1,
+    empty: (): string[] => [],
+    parse: parseStringArray,
+  });
+}
 
-const workspaceStorage = createVersionedStorage({
-  key: STORAGE_KEY,
-  version: 1,
-  empty: () => "",
-  parse: (value) => (typeof value === "string" ? value : undefined),
-});
+function workspaceStorage(backendId?: string) {
+  return createVersionedStorage({
+    key: scopedKey(STORAGE_KEY, backendId),
+    version: 1,
+    empty: () => "",
+    parse: (value) => (typeof value === "string" ? value : undefined),
+  });
+}
 
-export function loadArchivedWorkspaces(): string[] {
-  return archivedStorage
+export function loadArchivedWorkspaces(backendId?: string): string[] {
+  return archivedStorage(backendId)
     .load()
     .filter((path) => typeof path === "string")
     .map(normalizeWorkspacePath);
 }
 
-export function saveArchivedWorkspaces(paths: string[]): void {
-  archivedStorage.save(paths);
+export function saveArchivedWorkspaces(
+  paths: string[],
+  backendId?: string,
+): void {
+  archivedStorage(backendId).save(paths);
 }
 
-export function loadWorkspace(fallback: string): string {
-  return normalizeWorkspacePath(workspaceStorage.load() || fallback);
+export function loadWorkspace(fallback: string, backendId?: string): string {
+  return normalizeWorkspacePath(workspaceStorage(backendId).load() || fallback);
 }
 
-export function saveWorkspace(path: string): void {
-  workspaceStorage.save(normalizeWorkspacePath(path));
+export function saveWorkspace(path: string, backendId?: string): void {
+  workspaceStorage(backendId).save(normalizeWorkspacePath(path));
 }
 
 export function workspaceName(path: string): string {
@@ -90,23 +107,31 @@ function parseLastSessions(
   return result;
 }
 
-const lastSessionsStorage = createVersionedStorage({
-  key: LAST_SESSIONS_KEY,
-  version: 1,
-  empty: () => ({}),
-  parse: parseLastSessions,
-});
-
-function loadLastSessions(): Record<string, string> {
-  return lastSessionsStorage.load();
+function lastSessionsStorage(backendId?: string) {
+  return createVersionedStorage({
+    key: scopedKey(LAST_SESSIONS_KEY, backendId),
+    version: 1,
+    empty: (): Record<string, string> => ({}),
+    parse: parseLastSessions,
+  });
 }
 
-function saveLastSessions(map: Record<string, string>): void {
-  lastSessionsStorage.save(map);
+function loadLastSessions(backendId?: string): Record<string, string> {
+  return lastSessionsStorage(backendId).load();
 }
 
-export function loadLastSession(workspace: string): string | null {
-  const map = loadLastSessions();
+function saveLastSessions(
+  map: Record<string, string>,
+  backendId?: string,
+): void {
+  lastSessionsStorage(backendId).save(map);
+}
+
+export function loadLastSession(
+  workspace: string,
+  backendId?: string,
+): string | null {
+  const map = loadLastSessions(backendId);
   const key = canonicalWorkspaceKey(workspace);
   if (map[key]) return map[key];
   const legacy = Object.keys(map).find(
@@ -115,18 +140,22 @@ export function loadLastSession(workspace: string): string | null {
   if (!legacy) return null;
   map[key] = map[legacy];
   delete map[legacy];
-  saveLastSessions(map);
+  saveLastSessions(map, backendId);
   return map[key];
 }
 
-export function saveLastSession(workspace: string, sessionId: string): void {
-  const map = loadLastSessions();
+export function saveLastSession(
+  workspace: string,
+  sessionId: string,
+  backendId?: string,
+): void {
+  const map = loadLastSessions(backendId);
   map[canonicalWorkspaceKey(workspace)] = sessionId;
-  saveLastSessions(map);
+  saveLastSessions(map, backendId);
 }
 
-export function forgetLastSession(sessionId: string): void {
-  const map = loadLastSessions();
+export function forgetLastSession(sessionId: string, backendId?: string): void {
+  const map = loadLastSessions(backendId);
   let changed = false;
   for (const key of Object.keys(map)) {
     if (map[key] === sessionId) {
@@ -134,5 +163,5 @@ export function forgetLastSession(sessionId: string): void {
       changed = true;
     }
   }
-  if (changed) saveLastSessions(map);
+  if (changed) saveLastSessions(map, backendId);
 }

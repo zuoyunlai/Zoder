@@ -72,6 +72,7 @@ import {
   saveLastProvider,
 } from "../providers";
 import {
+  BUNDLED_BACKEND_ID,
   forgetLastSession,
   loadLastSession,
   loadWorkspace,
@@ -177,6 +178,7 @@ export interface AppState {
   terminalTabs: TerminalTab[];
   activeTerminalId: string | null;
   init(): Promise<void>;
+  resetBackend(): Promise<void>;
   newSession(recipeId?: string): Promise<void>;
   openSession(id: string): Promise<void>;
   openSideChat(): Promise<void>;
@@ -424,6 +426,9 @@ function createState(
   let reconnectAttempt = 0;
   let backendRestartAttempted = false;
   let actionEpoch = 0;
+  // Bumped by resetBackend: attempts started before a backend switch must not
+  // publish their connection, bootstrap, sessions or status afterwards.
+  let connectEpoch = 0;
   let reconnectInterrupted = false;
   const discardedConnections = new WeakSet<AcpConnection>();
   let initRetryActive = false;
@@ -989,19 +994,40 @@ function createState(
     return pending;
   }
 
+  function backendScope(): string {
+    return bootstrap?.backendId || BUNDLED_BACKEND_ID;
+  }
+
   async function ensureConnection(): Promise<AcpConnection> {
     if (connection) return connection;
     if (!connecting) {
+      const epoch = connectEpoch;
       connecting = (async () => {
-        bootstrap = await bootstrapProvider();
-        if (bootstrap.readOnly) set({ readOnly: true });
+        const resolved = await bootstrapProvider();
+        if (epoch !== connectEpoch) throw new Error("后端已切换，连接已取消");
+        bootstrap = resolved;
+        if (resolved.readOnly) set({ readOnly: true });
         if (!get().workspace) {
-          const workspace = loadWorkspace(bootstrap.cwd);
+          const workspace = loadWorkspace(
+            resolved.cwd,
+            resolved.backendId || BUNDLED_BACKEND_ID,
+          );
           set({ workspace });
           void warmSnapshots(workspace);
           if (isTauri()) void get().refreshWorkspaceTrust();
         }
         const conn = await connectionFactory();
+        if (epoch !== connectEpoch) {
+          // The reset owns this epoch's connection; close ours without touching
+          // the newer `connecting` promise, and fail the abandoned attempt.
+          discardedConnections.add(conn);
+          try {
+            conn.close();
+          } catch {
+            // The socket may already be closed.
+          }
+          throw new Error("后端已切换，连接已取消");
+        }
         let rejectClosed: ((error: Error) => void) | null = null;
         const closed = new Promise<never>((_, reject) => {
           rejectClosed = reject;
@@ -1436,7 +1462,7 @@ function createState(
         void cleanupStaleSideSession(conn);
         return conn;
       })().catch((error) => {
-        connecting = null;
+        if (epoch === connectEpoch) connecting = null;
         throw error;
       });
     }
@@ -1459,6 +1485,7 @@ function createState(
 
   async function connectWithRetry(): Promise<AcpConnection> {
     initRetryActive = true;
+    const epoch = connectEpoch;
     try {
       let lastError: unknown = null;
       for (
@@ -1473,6 +1500,8 @@ function createState(
           return conn;
         } catch (error) {
           lastError = error;
+          // A reset owns the retry now; do not redial the abandoned backend.
+          if (epoch !== connectEpoch) break;
           if (conn) discardConnection(conn);
           if (attempt === CONNECT_RETRY_DELAYS_MS.length) break;
           await new Promise((resolve) =>
@@ -1488,10 +1517,15 @@ function createState(
     }
   }
 
-  async function loadSessions(conn: AcpConnection) {
+  async function loadSessions(
+    conn: AcpConnection,
+    epoch: number = connectEpoch,
+  ) {
+    const stale = () => epoch !== connectEpoch;
     try {
       if (conn.listAllSessions) {
         const result = (await conn.listAllSessions()) as ListSessionsResponse;
+        if (stale()) return;
         set({
           sessions: (result.sessions ?? []).filter(
             (session) => !hiddenSessionIds.has(session.sessionId),
@@ -1501,6 +1535,7 @@ function createState(
         const result = (await conn.listSessions(
           get().workspace,
         )) as ListSessionsResponse;
+        if (stale()) return;
         set({
           sessions: (result.sessions ?? []).filter(
             (session) => !hiddenSessionIds.has(session.sessionId),
@@ -1508,6 +1543,7 @@ function createState(
         });
       }
     } catch (error) {
+      if (stale()) return;
       set({ error: errorMessage(error) });
     }
   }
@@ -1712,13 +1748,16 @@ function createState(
 
     async init() {
       cancelReconnect();
+      const epoch = connectEpoch;
       set({ status: "connecting", error: null });
       try {
         const conn = await connectWithRetry();
-        await loadSessions(conn);
+        if (epoch !== connectEpoch) return;
+        await loadSessions(conn, epoch);
+        if (epoch !== connectEpoch) return;
         let currentId = get().currentId;
         if (!currentId) {
-          const saved = loadLastSession(get().workspace);
+          const saved = loadLastSession(get().workspace, backendScope());
           const session = get().sessions.find(
             (item) => item.sessionId === saved,
           ) as { _meta?: { archivedAt?: string } } | undefined;
@@ -1729,13 +1768,68 @@ function createState(
         if (currentId) {
           await get().openSession(currentId);
         }
+        if (epoch !== connectEpoch) return;
         if (get().status !== "error") {
           set({ status: "ready" });
           void get().checkSkillsLock();
         }
       } catch (error) {
+        if (epoch !== connectEpoch) return;
         set({ status: "error", error: errorMessage(error) });
       }
+    },
+
+    async resetBackend() {
+      cancelReconnect();
+      // Close the side chat while the outgoing connection is still up, so its
+      // fork is deleted on the backend that owns it.
+      try {
+        await get().closeSideChat();
+      } catch {
+        // Best effort; the stored session id is cleared below regardless.
+      }
+      rememberSideSession(null);
+      const abandonedTrust = trustResolver;
+      trustResolver = null;
+      abandonedTrust?.("cancelled");
+      connectEpoch += 1;
+      sideChatEpoch += 1;
+      resolveAllPermissions({ outcome: { outcome: "cancelled" } });
+      cancelPendingElicitations();
+      if (connection) discardConnection(connection);
+      connecting = null;
+      closedSignal = null;
+      activeRunBySession.clear();
+      runningSessions.clear();
+      pendingSteerMessages.clear();
+      hiddenSessionIds.clear();
+      queuedBySession.clear();
+      saveQueued(queuedBySession);
+      set({
+        status: "connecting",
+        sessions: [],
+        workspace: "",
+        workspaceTrust: "unknown",
+        workspaceTrustLoaded: false,
+        workspaceTrustPrompt: null,
+        workspaceTrustError: null,
+        currentId: null,
+        items: [],
+        usage: null,
+        usageBySession: {},
+        contextReport: null,
+        queued: 0,
+        running: [],
+        permission: null,
+        sideChat: null,
+        modes: null,
+        configOptions: null,
+        error: null,
+        notice: null,
+        suggestion: null,
+        elicitation: null,
+      });
+      await get().init();
     },
 
     async openSideChat() {
@@ -2108,7 +2202,7 @@ function createState(
           throw new Error("当前后端不支持移动会话");
         }
         await conn.updateSessionWorkingDir(id, workingDir);
-        forgetLastSession(id);
+        forgetLastSession(id, backendScope());
         await loadSessions(conn);
       } catch (error) {
         set({ error: errorMessage(error) });
@@ -2129,7 +2223,7 @@ function createState(
         });
         attentionItems = removeAttentionForSession(attentionItems, id);
         publishAttention();
-        forgetLastSession(id);
+        forgetLastSession(id, backendScope());
         forgetBranchSeed(id);
         const removingCurrent = get().currentId === id;
         await loadSessions(conn);
@@ -2168,7 +2262,7 @@ function createState(
         });
         attentionItems = removeAttentionForSession(attentionItems, id);
         publishAttention();
-        forgetLastSession(id);
+        forgetLastSession(id, backendScope());
         const archivingCurrent = get().currentId === id;
         await loadSessions(conn);
         if (archivingCurrent) {
@@ -2666,7 +2760,7 @@ function createState(
           modes: loaded.modes ?? get().modes,
           configOptions,
         });
-        saveLastSession(cwd, id);
+        saveLastSession(cwd, id, backendScope());
         if (
           !resumed &&
           get().currentId === id &&
@@ -2723,7 +2817,7 @@ function createState(
         }
       }
 
-      saveWorkspace(path);
+      saveWorkspace(path, backendScope());
       resolveAllPermissions({ outcome: { outcome: "cancelled" } });
       if (connection) {
         for (const sessionId of activeRunBySession.keys()) {
@@ -3277,10 +3371,12 @@ export function nextBranchName(
 
 export function createAppStore(
   connectionFactory: () => Promise<AcpConnection>,
-  bootstrap: Bootstrap,
+  bootstrap: Bootstrap | (() => Promise<Bootstrap>),
 ) {
+  const provider =
+    typeof bootstrap === "function" ? bootstrap : async () => bootstrap;
   return create<AppState>()((set, get) =>
-    createState(set, get, connectionFactory, async () => bootstrap),
+    createState(set, get, connectionFactory, provider),
   );
 }
 

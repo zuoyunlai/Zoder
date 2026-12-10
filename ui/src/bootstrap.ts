@@ -9,6 +9,8 @@ export interface Bootstrap {
   acpUrl: string;
   token: string;
   cwd: string;
+  /** Absent on the web pairing path; treated as the bundled backend. */
+  backendId?: string;
   readOnly?: boolean;
 }
 
@@ -68,6 +70,9 @@ export function storedBootstrap(): Bootstrap | null {
       acpUrl: parsed.acpUrl,
       token: parsed.token,
       cwd: typeof parsed.cwd === "string" ? parsed.cwd : "",
+      ...(typeof parsed.backendId === "string"
+        ? { backendId: parsed.backendId }
+        : {}),
       ...(parsed.readOnly ? { readOnly: true } : {}),
     };
   } catch {
