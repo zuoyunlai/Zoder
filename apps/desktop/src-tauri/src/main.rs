@@ -6,6 +6,7 @@ compile_error!("Zoder desktop currently supports Windows only");
 mod acp_bridge;
 mod app_store;
 mod backend;
+mod backend_presets;
 mod bootstrap;
 mod claude_agents;
 mod drafts;
