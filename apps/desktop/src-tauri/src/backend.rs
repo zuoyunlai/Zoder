@@ -116,12 +116,14 @@ pub fn load(root: &Path) -> Result<BackendsFile, String> {
     load_file(&backends_path(root))
 }
 
+/// `fs::read` pre-allocates the whole file, so the cap has to be enforced from
+/// metadata before the read: a post-read length check alone would not bound the
+/// allocation.
+fn exceeds_cap(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|metadata| metadata.len() > MAX_BYTES as u64)
+}
+
 fn load_file(path: &Path) -> Result<BackendsFile, String> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BackendsFile::default()),
-        Err(error) => return Err(format!("无法读取后端配置：{error}")),
-    };
     let corrupt = |reason: &str| {
         crate::log_warn!(
             "backend",
@@ -131,6 +133,15 @@ fn load_file(path: &Path) -> Result<BackendsFile, String> {
         backup_corrupt(path);
         BackendsFile::default()
     };
+    if exceeds_cap(path) {
+        return Ok(corrupt("exceeds 64 KiB"));
+    }
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BackendsFile::default()),
+        Err(error) => return Err(format!("无法读取后端配置：{error}")),
+    };
+    // Belt and braces: the file may have grown between `metadata` and `read`.
     if bytes.len() > MAX_BYTES {
         return Ok(corrupt("exceeds 64 KiB"));
     }
@@ -384,6 +395,36 @@ mod tests {
         assert!(path.exists());
         assert_eq!(corrupt_backups(&root).len(), 1);
 
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn oversized_file_is_quarantined_from_metadata_alone() {
+        let root = temp_root("oversize-metadata");
+        let path = backends_path(&root);
+
+        // Missing and small files are under the cap.
+        assert!(!exceeds_cap(&path));
+        fs::write(&path, b"{}").unwrap();
+        assert!(!exceeds_cap(&path));
+        fs::remove_file(&path).unwrap();
+
+        // A sparse file: its length is known from metadata, so the cap applies
+        // before anything is read into memory.
+        let file = fs::File::create(&path).unwrap();
+        file.set_len(MAX_BYTES as u64 + 1).unwrap();
+        drop(file);
+        assert!(exceeds_cap(&path));
+
+        assert_eq!(load(&root).unwrap(), BackendsFile::default());
+
+        let backups = corrupt_backups(&root);
+        assert_eq!(backups.len(), 1, "{backups:?}");
+        assert_eq!(
+            fs::metadata(&backups[0]).unwrap().len(),
+            MAX_BYTES as u64 + 1
+        );
+        assert!(!path.exists());
         fs::remove_dir_all(root).ok();
     }
 
