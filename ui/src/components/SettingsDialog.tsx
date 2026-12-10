@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../platform/policy";
-import { BookOpen, Bot, CalendarClock, Check, Copy, Cpu, FileText, FolderLock, FolderOpen, GraduationCap, History, Info, Languages, LayoutGrid, ListChecks, Lock, MessageSquare, Package, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Users, Webhook, X } from "lucide-react";
+import { BookOpen, Bot, Cable, CalendarClock, Check, Copy, Cpu, FileText, FolderLock, FolderOpen, GraduationCap, History, Info, Languages, LayoutGrid, ListChecks, Lock, MessageSquare, Package, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Users, Webhook, X } from "lucide-react";
 import { Activity } from "lucide-react";
 import { useT } from "../i18n";
 import { createVersionedStorage } from "../settings/schema";
 import { logError } from "../log";
+import { useFeature } from "../features";
 import {
   getUpdateChannel,
   setUpdateChannel,
@@ -19,6 +20,7 @@ import {
 } from "../update";
 import { AgentSettings } from "./settings/AgentSettings";
 import { AppSettings } from "./settings/AppSettings";
+import { BackendSettings } from "./settings/BackendSettings";
 import { BundleSettings } from "./settings/BundleSettings";
 import { AutonomySettings } from "./settings/AutonomySettings";
 import { ChatSettings } from "./settings/ChatSettings";
@@ -65,6 +67,7 @@ export type Section =
   | "autonomy"
   | "prompts"
   | "models"
+  | "backends"
   | "schedules"
   | "recipes"
   | "skills"
@@ -97,6 +100,12 @@ const SECTIONS = [
     label: "模型",
     icon: Cpu,
     keywords: ["模型", "供应商", "API", "密钥", "推理", "上下文"],
+  },
+  {
+    id: "backends",
+    label: "后端",
+    icon: Cable,
+    keywords: ["后端", "ACP", "外部", "Claude", "Codex", "stdio", "WebSocket"],
   },
   {
     id: "workspace",
@@ -246,6 +255,7 @@ export function SettingsDialog({
   initialSection,
 }: SettingsDialogProps) {
   const t = useT();
+  const externalBackends = useFeature("ExternalBackend");
   const [section, setSection] = useState<Section>("models");
   const [navQuery, setNavQuery] = useState("");
   const contentRef = useRef<HTMLDivElement>(null);
@@ -268,13 +278,21 @@ export function SettingsDialog({
 
   if (!open) return null;
 
-  const active = SECTIONS.find((item) => item.id === section);
+  // NFR-007: with the flag off the section does not exist. A stored selection of
+  // it (from a session where it was on) falls back to the flags page, where the
+  // user can turn it back on instead of facing an empty pane.
+  const sections = externalBackends
+    ? SECTIONS
+    : SECTIONS.filter((item) => item.id !== "backends");
+  const activeSection: Section =
+    !externalBackends && section === "backends" ? "features" : section;
+  const active = sections.find((item) => item.id === activeSection);
   const needle = navQuery.trim().toLowerCase();
   const visibleSections = needle
-    ? SECTIONS.filter(({ label, keywords }) =>
+    ? sections.filter(({ label, keywords }) =>
         `${t(label)} ${keywords.join(" ")}`.toLowerCase().includes(needle),
       )
-    : SECTIONS;
+    : sections;
 
   return (
     <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-4 md:p-8">
@@ -312,7 +330,7 @@ export function SettingsDialog({
                 key={id}
                 type="button"
                 onClick={() => chooseSection(id)}
-                aria-current={section === id ? "page" : undefined}
+                aria-current={activeSection === id ? "page" : undefined}
                 className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors ${
                   section === id
                     ? "bg-card text-foreground shadow-sm ring-1 ring-border/60"
@@ -345,40 +363,43 @@ export function SettingsDialog({
             </button>
           </header>
           <div ref={contentRef} className="app-scroll min-h-0 flex-1 overflow-y-auto bg-background/30 p-5">
-            {section === "general" ? <GeneralSettings /> : null}
-            {section === "features" ? <FeatureSettings /> : null}
-            {section === "privacy" ? <PrivacySettings /> : null}
-            {section === "logs" ? <LogSettings /> : null}
-            {section === "diagnostics" ? <DiagnosticsSettings /> : null}
-            {section === "snapshots" ? <SnapshotSettings /> : null}
-            {section === "workspace" ? <WorkspaceTrustSettings /> : null}
-            {section === "chat" ? (
+            {activeSection === "general" ? <GeneralSettings /> : null}
+            {activeSection === "features" ? <FeatureSettings /> : null}
+            {activeSection === "privacy" ? <PrivacySettings /> : null}
+            {activeSection === "logs" ? <LogSettings /> : null}
+            {activeSection === "diagnostics" ? <DiagnosticsSettings /> : null}
+            {activeSection === "snapshots" ? <SnapshotSettings /> : null}
+            {activeSection === "workspace" ? <WorkspaceTrustSettings /> : null}
+            {activeSection === "chat" ? (
               <ChatSettings
                 workspace={workspace}
                 onConfigureHints={onConfigureHints}
               />
             ) : null}
-            {section === "agent" ? <AgentSettings /> : null}
-            {section === "autonomy" ? <AutonomySettings /> : null}
-            {section === "prompts" ? <PromptSettings /> : null}
-            {section === "models" ? <ModelSettings /> : null}
-            {section === "schedules" ? (
+            {activeSection === "agent" ? <AgentSettings /> : null}
+            {activeSection === "autonomy" ? <AutonomySettings /> : null}
+            {activeSection === "prompts" ? <PromptSettings /> : null}
+            {activeSection === "models" ? <ModelSettings /> : null}
+            {activeSection === "backends" && externalBackends ? (
+              <BackendSettings />
+            ) : null}
+            {activeSection === "schedules" ? (
               <ScheduleSettings onOpenSession={onOpenSession} />
             ) : null}
-            {section === "recipes" ? (
+            {activeSection === "recipes" ? (
               <RecipeSettings onStart={onStartRecipe} />
             ) : null}
-            {section === "skills" ? <SkillSettings /> : null}
-            {section === "workflows" ? <WorkflowSettings /> : null}
-            {section === "bundles" ? <BundleSettings /> : null}
-            {section === "subagents" ? <ClaudeAgentSettings /> : null}
-            {section === "extensions" ? <ExtensionSettings /> : null}
-            {section === "apps" ? <AppSettings /> : null}
-            {section === "mcp" ? <McpSettings /> : null}
-            {section === "hooks" ? <HooksSettings /> : null}
-            {section === "theme" ? <ThemeSettings /> : null}
-            {section === "pairing" ? <PairingSettings /> : null}
-            {section === "about" ? <AboutSettings /> : null}
+            {activeSection === "skills" ? <SkillSettings /> : null}
+            {activeSection === "workflows" ? <WorkflowSettings /> : null}
+            {activeSection === "bundles" ? <BundleSettings /> : null}
+            {activeSection === "subagents" ? <ClaudeAgentSettings /> : null}
+            {activeSection === "extensions" ? <ExtensionSettings /> : null}
+            {activeSection === "apps" ? <AppSettings /> : null}
+            {activeSection === "mcp" ? <McpSettings /> : null}
+            {activeSection === "hooks" ? <HooksSettings /> : null}
+            {activeSection === "theme" ? <ThemeSettings /> : null}
+            {activeSection === "pairing" ? <PairingSettings /> : null}
+            {activeSection === "about" ? <AboutSettings /> : null}
           </div>
         </div>
       </section>

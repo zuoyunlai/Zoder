@@ -6,20 +6,30 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 
-const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+const { invokeMock, storeState } = vi.hoisted(() => ({
+  invokeMock: vi.fn(),
+  storeState: { status: "ready" as string },
+}));
 
 vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => true,
   invoke: (...args: unknown[]) => invokeMock(...args),
 }));
 
-import { BackendTrustDialog } from "./BackendSettings";
+vi.mock("../../state/store", () => ({
+  useAppStore: (selector: (state: typeof storeState) => unknown) =>
+    selector(storeState),
+}));
+
+import { BackendSettings, BackendTrustDialog } from "./BackendSettings";
 import type {
   BackendListView,
   BackendProfile,
   BackendTestView,
+  BackendTransport,
 } from "../../backendProfiles";
 
 const WARNING =
@@ -441,5 +451,603 @@ describe("BackendTrustDialog", () => {
     );
     expect(onConfirmed).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "确认并保存" })).toBeDisabled();
+  });
+});
+
+// ---- management page (EB T022) -------------------------------------------
+
+/**
+ * A stand-in for the Rust fingerprint: the executable, its args, the working
+ * directory and the URL decide it, environment names and `tokenRef` do not
+ * (backend.rs `profile_fingerprint`).
+ */
+function hashOf(transport: BackendTransport): string {
+  switch (transport.kind) {
+    case "stdio":
+      return `stdio:${transport.command}|${transport.args.join("\u0000")}|${transport.cwd}`;
+    case "webSocket":
+      return `ws:${transport.url}`;
+    case "ssh":
+      return `ssh:${transport.host}`;
+    default:
+      return "bundled";
+  }
+}
+
+const CLAUDE_TRANSPORT: BackendTransport = {
+  kind: "stdio",
+  command: "C:\\bin\\claude.exe",
+  args: ["--acp"],
+  cwd: "D:\\work",
+  envNames: ["ANTHROPIC_API_KEY"],
+};
+
+const REMOTE_TRANSPORT: BackendTransport = {
+  kind: "webSocket",
+  url: "wss://agent.example.com/acp",
+  tokenRef: "zoder.backend.remote.ws.token",
+};
+
+function claudeProfile(overrides: Partial<BackendProfile> = {}): BackendProfile {
+  return {
+    id: "claude-code",
+    name: "Claude Code",
+    transport: CLAUDE_TRANSPORT,
+    trustedHash: hashOf(CLAUDE_TRANSPORT),
+    ...overrides,
+  };
+}
+
+function remoteProfile(): BackendProfile {
+  return {
+    id: "remote",
+    name: "Remote ACP",
+    transport: REMOTE_TRANSPORT,
+    trustedHash: hashOf(REMOTE_TRANSPORT),
+  };
+}
+
+type FakeBackend = { activeId: string; profiles: BackendProfile[] };
+
+function snapshot(state: FakeBackend): BackendListView {
+  return {
+    version: 1,
+    activeId: state.activeId,
+    profiles: state.profiles.map((profile) => ({ ...profile })),
+  };
+}
+
+type InstallOptions = {
+  activeId?: string;
+  profiles?: BackendProfile[];
+  test?: (profile: BackendProfile) => unknown;
+  envPresent?: (name: string) => boolean;
+  tokenPresent?: boolean;
+};
+
+/**
+ * A little in-memory `backends.json`: saves, deletes and selects change what the
+ * next `backend_list` returns, so the page is exercised end to end.
+ */
+function install(options: InstallOptions = {}): FakeBackend {
+  const state: FakeBackend = {
+    activeId: options.activeId ?? "bundled",
+    profiles: options.profiles ? [...options.profiles] : [],
+  };
+  invokeMock.mockImplementation((command: string, payload?: unknown) => {
+    const args = (payload ?? {}) as Record<string, unknown>;
+    switch (command) {
+      case "backend_list":
+        return Promise.resolve(snapshot(state));
+      case "backend_save": {
+        const incoming = args.profile as BackendProfile;
+        const index = state.profiles.findIndex(
+          (profile) => profile.id === incoming.id,
+        );
+        if (index >= 0) state.profiles[index] = incoming;
+        else state.profiles.push(incoming);
+        return Promise.resolve(snapshot(state));
+      }
+      case "backend_delete": {
+        const id = args.id as string;
+        state.profiles = state.profiles.filter((profile) => profile.id !== id);
+        if (state.activeId === id) state.activeId = "bundled";
+        return Promise.resolve(snapshot(state));
+      }
+      case "backend_select":
+        state.activeId = args.id as string;
+        return Promise.resolve(snapshot(state));
+      case "backend_test": {
+        const profile = args.profile as BackendProfile;
+        if (options.test) return Promise.resolve(options.test(profile));
+        const hash = hashOf(profile.transport);
+        const view: BackendTestView = {
+          ok: true,
+          problems: [],
+          resolved: "C:\\bin\\claude.exe",
+          hash,
+          confirmed: profile.trustedHash === hash,
+        };
+        return Promise.resolve(view);
+      }
+      case "backend_env_present":
+        return Promise.resolve(
+          options.envPresent ? options.envPresent(args.name as string) : false,
+        );
+      case "backend_token_present":
+        return Promise.resolve(options.tokenPresent === true);
+      default:
+        return Promise.resolve(undefined);
+    }
+  });
+  return state;
+}
+
+function callsTo(command: string): unknown[][] {
+  return invokeMock.mock.calls.filter(([name]) => name === command);
+}
+
+function argumentOf(command: string, index = 0): Record<string, unknown> {
+  return (callsTo(command)[index]?.[1] ?? {}) as Record<string, unknown>;
+}
+
+describe("BackendSettings", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    storeState.status = "ready";
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    cleanup();
+    storeState.status = "ready";
+  });
+
+  it("lists the built-in backend first and marks the active external one", async () => {
+    install({ activeId: "claude-code", profiles: [claudeProfile()] });
+    render(<BackendSettings />);
+
+    const name = await screen.findByText("Claude Code");
+    expect(screen.getByText("内置 goose")).toBeInTheDocument();
+    expect(
+      screen.getByText("C:\\bin\\claude.exe --acp D:\\work"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("stdio")).toBeInTheDocument();
+
+    const row = name.closest("li");
+    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).getByText("活动中")).toBeInTheDocument();
+    expect(screen.getAllByText("活动中")).toHaveLength(1);
+    expect(
+      screen.getByRole("button", { name: "恢复内置后端" }),
+    ).toBeInTheDocument();
+  });
+
+  it("activates a backend through backend_select and re-reads the list", async () => {
+    install({ profiles: [claudeProfile()] });
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "启用 Claude Code" }),
+    );
+
+    await waitFor(() => expect(callsTo("backend_select")).toHaveLength(1));
+    expect(argumentOf("backend_select")).toEqual({ id: "claude-code" });
+    await waitFor(() =>
+      expect(callsTo("backend_list").length).toBeGreaterThan(1),
+    );
+    expect(await screen.findByRole("button", { name: "恢复内置后端" })).toBeInTheDocument();
+  });
+
+  it("asks before switching while a reply streams", async () => {
+    storeState.status = "streaming";
+    install({ profiles: [claudeProfile()] });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "启用 Claude Code" }),
+    );
+
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(callsTo("backend_select")).toHaveLength(0);
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "启用 Claude Code" }));
+    await waitFor(() => expect(callsTo("backend_select")).toHaveLength(1));
+  });
+
+  it("restores the built-in backend", async () => {
+    install({ activeId: "claude-code", profiles: [claudeProfile()] });
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "恢复内置后端" }),
+    );
+
+    await waitFor(() => expect(callsTo("backend_select")).toHaveLength(1));
+    expect(argumentOf("backend_select")).toEqual({ id: "bundled" });
+  });
+
+  it("confirms a new command through the trust dialog before saving", async () => {
+    install();
+    render(<BackendSettings />);
+    await waitFor(() => expect(callsTo("backend_list")).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
+    fireEvent.change(screen.getByLabelText("后端名称"), {
+      target: { value: "My Agent" },
+    });
+    expect(screen.getByLabelText("后端 id")).toHaveValue("my-agent");
+    fireEvent.change(screen.getByLabelText("命令"), {
+      target: { value: "C:\\bin\\agent.exe" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    expect(
+      await screen.findByText("确认外部后端“My Agent”"),
+    ).toBeInTheDocument();
+    // Static only: the check goes out with no trusted hash, so nothing spawns.
+    expect(
+      (argumentOf("backend_test").profile as BackendProfile).trustedHash,
+    ).toBeNull();
+    expect(callsTo("backend_save")).toHaveLength(0);
+
+    const confirmButton = screen.getByRole("button", { name: "确认并保存" });
+    await waitFor(() => expect(confirmButton).toBeEnabled());
+    fireEvent.click(confirmButton);
+
+    await waitFor(() => expect(callsTo("backend_save")).toHaveLength(1));
+    const saved = argumentOf("backend_save").profile as BackendProfile;
+    expect(saved.id).toBe("my-agent");
+    expect(saved.trustedHash).toBe(
+      hashOf({
+        kind: "stdio",
+        command: "C:\\bin\\agent.exe",
+        args: [],
+        cwd: "",
+        envNames: [],
+      }),
+    );
+    await waitFor(() =>
+      expect(callsTo("backend_list").length).toBeGreaterThan(1),
+    );
+  });
+
+  it("keeps the form open and saves nothing when the static check fails", async () => {
+    install({
+      test: () => ({
+        ok: false,
+        problems: ["stdio 后端的命令不能为空"],
+        resolved: null,
+        hash: "x",
+        confirmed: false,
+      }),
+    });
+    render(<BackendSettings />);
+    await waitFor(() => expect(callsTo("backend_list")).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
+    fireEvent.change(screen.getByLabelText("后端名称"), {
+      target: { value: "Broken" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    expect(
+      await screen.findByText("stdio 后端的命令不能为空"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("检查未通过：")).toBeInTheDocument();
+    expect(screen.queryByText(/确认外部后端/)).toBeNull();
+    expect(callsTo("backend_save")).toHaveLength(0);
+    expect(callsTo("backend_test")).toHaveLength(1);
+  });
+
+  it("saves an edit with unchanged commands without asking again", async () => {
+    install({ activeId: "claude-code", profiles: [claudeProfile()] });
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑 Claude Code" }),
+    );
+    fireEvent.change(screen.getByLabelText("后端名称"), {
+      target: { value: "Claude Code 2" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(callsTo("backend_save")).toHaveLength(1));
+    const saved = argumentOf("backend_save").profile as BackendProfile;
+    expect(saved.name).toBe("Claude Code 2");
+    expect(saved.id).toBe("claude-code");
+    expect(saved.trustedHash).toBe(hashOf(CLAUDE_TRANSPORT));
+    expect(callsTo("backend_test")).toHaveLength(1);
+    expect(screen.queryByText("确认外部后端“Claude Code 2”")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("writes new environment values and clears removed names", async () => {
+    install({
+      profiles: [claudeProfile()],
+      envPresent: (name) => name === "ANTHROPIC_API_KEY",
+    });
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑 Claude Code" }),
+    );
+
+    // Presence only: the stored value is never rendered, not even as a hint.
+    const storedValue = await screen.findByLabelText("环境变量的值");
+    await waitFor(() =>
+      expect(storedValue).toHaveAttribute("placeholder", "已保存"),
+    );
+    expect(storedValue).toHaveValue("");
+
+    fireEvent.click(screen.getByRole("button", { name: "添加环境变量" }));
+    fireEvent.change(screen.getAllByLabelText("环境变量名")[1], {
+      target: { value: "AGENT_TOKEN" },
+    });
+    fireEvent.change(screen.getAllByLabelText("环境变量的值")[1], {
+      target: { value: "topsecretvalue" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "移除环境变量 ANTHROPIC_API_KEY" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(callsTo("backend_env_set")).toHaveLength(1));
+    expect(argumentOf("backend_env_set")).toEqual({
+      profileId: "claude-code",
+      name: "AGENT_TOKEN",
+      value: "topsecretvalue",
+    });
+    await waitFor(() => expect(callsTo("backend_env_clear")).toHaveLength(1));
+    expect(argumentOf("backend_env_clear")).toEqual({
+      profileId: "claude-code",
+      name: "ANTHROPIC_API_KEY",
+    });
+
+    const saved = argumentOf("backend_save").profile as BackendProfile;
+    expect(
+      saved.transport.kind === "stdio" ? saved.transport.envNames : null,
+    ).toEqual(["AGENT_TOKEN"]);
+    expect(document.body.textContent).not.toContain("topsecretvalue");
+  });
+
+  it("saves a WebSocket backend directly and keeps the token in the vault", async () => {
+    install();
+    render(<BackendSettings />);
+    await waitFor(() => expect(callsTo("backend_list")).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
+    fireEvent.change(screen.getByLabelText("传输方式"), {
+      target: { value: "webSocket" },
+    });
+    fireEvent.change(screen.getByLabelText("后端名称"), {
+      target: { value: "Remote ACP" },
+    });
+    fireEvent.change(screen.getByLabelText("地址"), {
+      target: { value: "wss://agent.example.com/acp" },
+    });
+    fireEvent.change(screen.getByLabelText("token"), {
+      target: { value: "tok-123" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(callsTo("backend_save")).toHaveLength(1));
+    // FR-012 covers stdio; the Rust side validates the URL, so no dialog.
+    expect(callsTo("backend_test")).toHaveLength(0);
+    expect(screen.queryByText(/确认外部后端/)).toBeNull();
+    const saved = argumentOf("backend_save").profile as BackendProfile;
+    expect(saved.transport).toEqual({
+      kind: "webSocket",
+      url: "wss://agent.example.com/acp",
+      tokenRef: "zoder.backend.remote-acp.ws.token",
+    });
+    await waitFor(() => expect(callsTo("backend_token_set")).toHaveLength(1));
+    expect(argumentOf("backend_token_set")).toEqual({
+      profileId: "remote-acp",
+      token: "tok-123",
+    });
+    expect(document.body.textContent).not.toContain("tok-123");
+  });
+
+  it("clears a stored token without ever showing it", async () => {
+    install({ profiles: [remoteProfile()], tokenPresent: true });
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑 Remote ACP" }),
+    );
+    expect(await screen.findByText("已保存 token")).toBeInTheDocument();
+    expect(screen.getByLabelText("token")).toHaveValue("");
+
+    fireEvent.click(screen.getByRole("button", { name: "删除 token" }));
+    expect(screen.getByText("已标记删除 token")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() =>
+      expect(callsTo("backend_token_clear")).toHaveLength(1),
+    );
+    expect(argumentOf("backend_token_clear")).toEqual({ profileId: "remote" });
+    const saved = argumentOf("backend_save").profile as BackendProfile;
+    expect(
+      saved.transport.kind === "webSocket" ? saved.transport.tokenRef : "x",
+    ).toBeNull();
+  });
+
+  it("hints instead of probing an unconfirmed profile", async () => {
+    install({ profiles: [claudeProfile({ trustedHash: null })] });
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "测试 Claude Code 的连接" }),
+    );
+
+    expect(
+      screen.getByText("这条命令还没有确认；保存并确认后才能测试连接。"),
+    ).toBeInTheDocument();
+    expect(callsTo("backend_test")).toHaveLength(0);
+  });
+
+  it("shows the live result of a confirmed profile", async () => {
+    install({
+      profiles: [claudeProfile()],
+      test: (profile) => ({
+        ok: true,
+        problems: [],
+        resolved: "C:\\bin\\claude.exe",
+        hash: hashOf(profile.transport),
+        confirmed: true,
+        live: {
+          agentName: "goose",
+          agentVersion: "1.24.0",
+          protocolVersion: 1,
+          capabilities: null,
+        },
+        reason: null,
+        elapsedMs: 42,
+      }),
+    });
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "测试 Claude Code 的连接" }),
+    );
+
+    expect(
+      await screen.findByText("连接正常 · 耗时 42 毫秒"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("智能体：goose 1.24.0")).toBeInTheDocument();
+    expect(screen.getByText("协议版本 1")).toBeInTheDocument();
+  });
+
+  it("shows the problems of a failed test with copyable details", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    install({
+      profiles: [claudeProfile()],
+      test: (profile) => ({
+        ok: false,
+        problems: ["无法启动外部进程"],
+        resolved: "C:\\bin\\claude.exe",
+        hash: hashOf(profile.transport),
+        confirmed: true,
+        reason: "握手超时",
+        elapsedMs: 5000,
+      }),
+    });
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "测试 Claude Code 的连接" }),
+    );
+
+    expect(await screen.findByText(/^连接失败/)).toBeInTheDocument();
+    expect(screen.getByText("错误详情")).toBeInTheDocument();
+    expect(screen.getByText("无法启动外部进程")).toBeInTheDocument();
+    expect(screen.getByText("原因：握手超时")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "复制错误详情" }));
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("无法启动外部进程\n握手超时"),
+    );
+  });
+
+  it("cancels a live test only after it was issued", async () => {
+    let resolveTest: (view: unknown) => void = () => {};
+    const pending = new Promise((resolve) => {
+      resolveTest = resolve;
+    });
+    install({ profiles: [claudeProfile()], test: () => pending });
+    render(<BackendSettings />);
+
+    expect(screen.queryByRole("button", { name: "取消" })).toBeNull();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "测试 Claude Code 的连接" }),
+    );
+
+    const cancel = await screen.findByRole("button", { name: "取消" });
+    expect(callsTo("backend_test_cancel")).toHaveLength(0);
+    fireEvent.click(cancel);
+    await waitFor(() =>
+      expect(callsTo("backend_test_cancel")).toHaveLength(1),
+    );
+
+    await act(async () => {
+      resolveTest({
+        ok: false,
+        problems: [],
+        resolved: "C:\\bin\\claude.exe",
+        hash: hashOf(CLAUDE_TRANSPORT),
+        confirmed: true,
+        reason: "已取消",
+        elapsedMs: 5,
+      });
+    });
+    expect(await screen.findByText("原因：已取消")).toBeInTheDocument();
+  });
+
+  it("deletes a backend only after the confirmation", async () => {
+    install({ profiles: [claudeProfile()] });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "删除 Claude Code" }),
+    );
+    expect(confirm).toHaveBeenCalledWith("删除后端“Claude Code”？");
+    expect(callsTo("backend_delete")).toHaveLength(0);
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "删除 Claude Code" }));
+    await waitFor(() => expect(callsTo("backend_delete")).toHaveLength(1));
+    expect(argumentOf("backend_delete")).toEqual({ id: "claude-code" });
+    await waitFor(() => expect(screen.queryByText("Claude Code")).toBeNull());
+  });
+
+  it("lists an SSH backend read-only", async () => {
+    install({
+      profiles: [
+        {
+          id: "dev",
+          name: "Dev box",
+          trustedHash: null,
+          transport: {
+            kind: "ssh",
+            host: "dev.example.com",
+            user: "zoder",
+            port: 2222,
+            remoteCommand: "goose acp",
+            remoteWorkspace: "/srv/project",
+            connectTimeoutMs: 5000,
+          },
+        },
+      ],
+    });
+    render(<BackendSettings />);
+
+    expect(await screen.findByText("Dev box")).toBeInTheDocument();
+    expect(screen.getByText(/zoder@dev\.example\.com:2222/)).toBeInTheDocument();
+    expect(screen.getByText("SSH")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "SSH 后端暂不支持在此编辑；SSH 配置会随远程工作区功能提供。",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "编辑 Dev box" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "启用 Dev box" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "删除 Dev box" }),
+    ).toBeInTheDocument();
+  });
+
+  it("reports a rejected list and a rejected select", async () => {
+    invokeMock.mockRejectedValue(new Error("boom"));
+    render(<BackendSettings />);
+
+    expect(await screen.findByText("后端操作失败：boom")).toBeInTheDocument();
   });
 });

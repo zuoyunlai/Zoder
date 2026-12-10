@@ -9,12 +9,14 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import { SettingsDialog } from "./SettingsDialog";
 import { setUpdateChannel } from "../preferences";
+import { setFeatureEnabled } from "../features";
 
 describe("SettingsDialog", () => {
   beforeEach(() => {
     window.localStorage.removeItem("zoder.settingsSection");
     window.localStorage.removeItem("zoder.updateChannel");
     setUpdateChannel("stable");
+    setFeatureEnabled("ExternalBackend", false);
     invoke.mockReset();
     invoke.mockImplementation((command: string) => {
       if (command === "list_model_providers") {
@@ -287,5 +289,30 @@ describe("SettingsDialog", () => {
       await screen.findByText("https://example.com/mcp"),
     ).toBeInTheDocument();
     expect(screen.getByText(/headers: Authorization/)).toBeInTheDocument();
+  });
+
+  it("hides the backend section while the external backend flag is off", () => {
+    render(<SettingsDialog open onClose={() => {}} />);
+
+    expect(
+      screen.queryByRole("button", { name: "后端" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the backend section when the external backend flag is on", async () => {
+    setFeatureEnabled("ExternalBackend", true);
+    invoke.mockImplementation((command: string) => {
+      if (command === "backend_list") {
+        return Promise.resolve({ version: 1, activeId: "bundled", profiles: [] });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    render(<SettingsDialog open onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "后端" }));
+
+    expect(await screen.findByText("内置 goose")).toBeInTheDocument();
+    expect(screen.getAllByText("活动中")).toHaveLength(1);
+    setFeatureEnabled("ExternalBackend", false);
   });
 });

@@ -1647,6 +1647,55 @@ const EN: Record<string, string> = {
     "Add third-party ACP agents (a local process or a WebSocket service) in settings and switch which backend Zoder uses.",
   "无法切回内置后端：{message}；外部后端开关保持开启。":
     "Could not switch back to the built-in backend: {message}. The external backend flag stays on.",
+  "外部后端以你的身份运行；保存命令前需要确认，环境变量值与 token 只保存在系统凭据库。":
+    "External backends run as you; a command is confirmed before it is saved, and environment values and tokens live only in the system credential store.",
+  "内置 goose": "Built-in goose",
+  "随 Zoder 一起提供的本地后端，无需确认。":
+    "The local backend that ships with Zoder; no confirmation needed.",
+  "活动中": "Active",
+  "新增后端": "Add backend",
+  "编辑后端“{name}”": "Edit backend \"{name}\"",
+  "还没有添加外部后端。": "No external backend added yet.",
+  "启用": "Activate",
+  "删除后端“{name}”？": "Delete backend \"{name}\"?",
+  "当前正在生成回复，切换后端会中断它；确定继续吗？":
+    "A reply is streaming; switching the backend interrupts it. Continue?",
+  "SSH 后端暂不支持在此编辑；SSH 配置会随远程工作区功能提供。":
+    "SSH backends cannot be edited here yet; SSH configuration arrives with the remote workspace feature.",
+  "这条命令还没有确认；保存并确认后才能测试连接。":
+    "This command is not confirmed yet; save and confirm it before testing the connection.",
+  "正在测试连接…": "Testing the connection…",
+  "连接正常": "Connection OK",
+  "连接失败": "Connection failed",
+  "耗时 {ms} 毫秒": "{ms} ms",
+  "智能体：{value}": "Agent: {value}",
+  "协议版本 {version}": "Protocol version {version}",
+  "错误详情": "Error details",
+  "复制错误详情": "Copy error details",
+  "正在加载…": "Loading…",
+  "后端名称": "Backend name",
+  "后端 id": "Backend id",
+  "后端名称和 id 不能为空。": "Backend name and id are required.",
+  "后端 id 只允许小写字母、数字、点、下划线和连字符，并以字母或数字开头。":
+    "A backend id may only contain lower-case letters, digits, dots, underscores and hyphens, and must start with a letter or digit.",
+  "只允许小写字母、数字、点、下划线和连字符，以字母或数字开头，不超过 64 个字符。":
+    "Lower-case letters, digits, dots, underscores and hyphens only, starting with a letter or digit, at most 64 characters.",
+  "命令（绝对路径）": "Command (absolute path)",
+  "参数（每行一个）": "Arguments (one per line)",
+  "工作目录（可选）": "Working directory (optional)",
+  "环境变量的值": "Environment variable value",
+  "这里只保存变量名；变量值保存在系统凭据库，保存后无法再读回。":
+    "Only the names are saved here; values live in the system credential store and cannot be read back.",
+  "添加环境变量": "Add environment variable",
+  "移除环境变量 {name}": "Remove environment variable {name}",
+  "地址（ws:// 或 wss://）": "URL (ws:// or wss://)",
+  "token": "token",
+  "token（可选，只保存在系统凭据库）":
+    "token (optional, stored only in the system credential store)",
+  "已保存 token": "Token saved",
+  "未保存 token": "No token saved",
+  "已标记删除 token": "Token marked for deletion",
+  "删除 token": "Delete token",
 };
 
 export function hasEnglishTranslation(key: string): boolean {
