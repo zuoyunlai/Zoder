@@ -1,0 +1,180 @@
+# ACP 后端兼容性基线
+
+- 核实日期：2026-12-09
+- 代码核实：`feat/external-backend` 分支，提交 `e77d2c6` 为止的 T001–T022；引用 Zoder 自身代码时只给文件与符号，不给行号（行号会漂移）
+- 上游基线：goose `v1.62.0`（tag `v1.62.0`，commit `12226d4`，见 `patches/goose/README.md`；本地 `.build/goose` 不提交）
+- ACP SDK：`@agentclientprotocol/sdk` 1.5.0（`ui/package.json`），其常量 `PROTOCOL_VERSION = 1`
+- 许可证：Apache-2.0（见 `licenses/goose-LICENSE` 与 `THIRD_PARTY_NOTICES.md`）
+- 适用规格：`docs/specs/external-backend/`、`docs/specs/remote-workspace/`
+
+本文件记录 Zoder 依赖的 ACP 事实与各后端的支持状态。上游协议会变化；升级 goose 或接入新 agent 时先核对本文件，再改能力门禁。整个外部后端路径由特性开关 `ExternalBackend`（`ui/src/features.ts`，默认关闭）控制。
+
+## 1. 传输形态
+
+| 形态 | 命令/入口 | 认证 | 事实来源 |
+| --- | --- | --- | --- |
+| stdio ACP agent | `goose acp` | 由父进程的 stdin/stdout 通道承载，无独立 token | `.build/goose/crates/goose-cli/src/cli.rs:850` |
+| Claude Code ACP 适配器 | `npx -y @agentclientprotocol/claude-agent-acp` | Claude CLI / Agent SDK 登录 | npm `@agentclientprotocol/claude-agent-acp` 0.116.0（2026-12-09） |
+| Codex ACP 适配器 | `npx -y @agentclientprotocol/codex-acp` | Codex app-server 认证 | npm `@agentclientprotocol/codex-acp` 2.13.0（2026-12-09） |
+| Gemini CLI | `gemini --acp`（旧版 `--experimental-acp`） | Gemini CLI 自己的登录 | [Gemini CLI ACP Mode](https://geminicli.com/docs/cli/acp-mode)（2026-12-09 核实） |
+| HTTP/WebSocket ACP 服务 | `goose serve --host 127.0.0.1 --port 3284` | `GOOSE_SERVER__SECRET_KEY`；`--dangerously-unauthenticated` 仅限本地测试 | `.build/goose/crates/goose-cli/src/cli.rs:874`、`:50` |
+| SSH stdio | `ssh -T host -- goose acp` | SSH 密钥/agent；远端无需监听 ACP 端口 | Zoder `remote-workspace` 规格 |
+| 内置 sidecar | `zoder-engine.exe`（回退 `goose.exe`）`serve --host 127.0.0.1 --port 0 --enable-scheduler` | 一次性票据 + `GOOSE_SERVER__SECRET_KEY` | `apps/desktop/src-tauri/src/goose.rs`（`configure_goose_command`）、`acp_bridge.rs`（`Upstream::Sidecar`） |
+
+- Zoder 的 `BackendProfile` 把这几种形态记录为 `bundled`、`stdio`、`webSocket`、`ssh`（`apps/desktop/src-tauri/src/backend.rs`）。`webSocket` 上游只接受 `wss://` 或回环 `ws://`；token 由桥以 `Authorization: Bearer` 注入，URL 中的 `token`/`access_token`/`secret` 查询键在保存时即被拒绝（`backend.rs` 的 `validate_profile`、`acp_bridge.rs` 的 URL 策略）。
+- 所有形态最终都汇入本机桥的 `/acp`；桥不代理其他 HTTP 路由（因此 `/config.json` 对外部后端不可用）。
+
+## 2. 初始化与能力
+
+`initialize` 返回：
+
+- `protocolVersion`：goose 当前实现为协议最新版（`agent_client_protocol::schema::ProtocolVersion::LATEST`）。
+- `agentInfo`：`{ name: "goose", version: "<cargo version>" }`。
+- `agentCapabilities`：至少包含 `loadSession`、会话列表/删除/关闭、图片与嵌入上下文、MCP HTTP。
+- `authMethods`：goose 返回 `goose-provider` 的说明性方法，Zoder 不使用它做弹窗认证。
+
+事实来源：`.build/goose/crates/goose/src/acp/server.rs:1825`。
+
+Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVersion: 1`；`clientCapabilities` 为 `fs.readTextFile = false`、`fs.writeTextFile = false`、`terminal = false`、`elicitation.form = {}`，并带 `_meta.goose.customNotifications = true` 与 `toolCallLabelEnrichment`；`clientInfo` 为 `{ name: "Zoder", version: <应用版本> }`。外部 agent 不能指望 Zoder 提供文件读写或终端能力。
+
+### 2.1 协议版本（FR-014 的最低版本）
+
+- Zoder 唯一实现并发送的是 `protocolVersion: 1`（SDK `PROTOCOL_VERSION`）。
+- 代码里没有显式的最低版本校验：`backend_test` 只把上游应答的 `protocolVersion` 原样记录并显示在“测试连接”里（`apps/desktop/src-tauri/src/backend.rs` 的 `response_outcome`），`store` 保存的 `backendInfo` 也不再比较版本。应答其他版本的后端不会被主动拒绝，但同样没有验证，风险由用户承担。
+- 因此当前可接受基线就是 **1**：只有应答 `protocolVersion: 1`、且在 5 秒内完成 `initialize` 的后端属于受测目标（超时见 `backend::TEST_TIMEOUT`）。
+- 受测的最小外部 agent 是 `ui/e2e/fake-agent.mjs`：`protocolVersion: 1`、`agentInfo.name` 不为 `goose`、`loadSession: true`、`sessionCapabilities.list`，`promptCapabilities` 全为 `false`。
+
+## 3. Zoder 调用的方法清单
+
+来自 `ui/src/acp/connection.ts`；外部后端不一定实现全部。
+
+| 方法/能力 | 类别 | 判定依据 | 降级行为 |
+| --- | --- | --- | --- |
+| `initialize` | 核心 | 协议必需 | 失败即后端不可用 |
+| `session/new`、`session/load`、`session/prompt`、`session/cancel` | 核心 | 协议必需 | 缺失则不支持该后端 |
+| 权限请求回调（`session/request_permission`） | 核心 | 客户端回调，agent 发起 | 无请求时不展示审批 |
+| 结构化提问回调（`createElicitation`） | 标准 | Zoder 声明 `clientCapabilities.elicitation.form`；agent 发起 | agent 不发请求时不展示表单 |
+| `session/set_mode`、`session/set_config_option` | 标准 | 会话响应中的 `modes`/`configOptions`（能力桶恒 `unknown`，靠数据出现） | 没有 `availableModes`/`configOptions` 时不显示选择器 |
+| 会话列表 | 标准 | `sessionCapabilities.list`（能力桶已定义，暂无读取方，见 §3.1） | 列表请求失败只显示错误，不隐藏入口 |
+| 删除会话 | 标准 | `sessionCapabilities.delete`（`close` 无独立门禁） | `conn.deleteSession` 缺失时静默跳过删除 |
+| fork 会话 | 标准（unstable） | `sessionCapabilities.fork` + `session/fork`（SDK `unstable_forkSession`） | `conn.forkSession` 缺失时侧聊报“当前后端不支持分叉会话” |
+| 截断最后一条用户消息 | goose 扩展 | `_goose/unstable/session/conversation/truncate_last_user` | 隐藏编辑/重发入口 |
+| steer | goose 扩展 | `_goose/unstable/session/steer`（需要 `_meta.goose.activeRunId` 提供的 `expectedRunId`） | 隐藏插入消息入口 |
+| 归档/取消归档/重命名/工作目录 | goose 扩展 | `_goose/unstable/session/archive`、`/unarchive`、`/rename`、`/working-dir/update` | 隐藏对应操作 |
+| 导出、建议问题 | goose 扩展 | `_goose/unstable/session/export`、`/suggest` | 隐藏导出/建议 |
+| 工具列表与工具权限 | goose 扩展 | `_goose/unstable/tools/list`、`/tools/permissions/set` | 隐藏工具面板与权限设置 |
+| @ 提及 | goose 扩展 | `_goose/unstable/agent-mentions/list`；没有能力桶（`gooseOptional(null, …)`） | 首次 `-32601` 后回退为空列表，入口不出现 |
+| 斜杠命令 | goose 扩展 | `_goose/unstable/slash-commands/list`；没有能力桶（`gooseOptional(null, …)`）；`available_commands_update` 通知未被消费 | 回退为空列表，命令面板不显示后端命令 |
+| 上下文报告 | goose 扩展 | `_goose/unstable/context/report` | 隐藏上下文检查器 |
+| 技能/来源层 | goose 扩展 | `_goose/unstable/sources/*` | 隐藏技能管理 |
+| 配方 | goose 扩展 | `_goose/unstable/recipes/*` | 隐藏配方 |
+| 扩展/MCP | goose 扩展 | `_goose/unstable/config/extensions/*` | 隐藏扩展设置 |
+| 应用 | goose 扩展 | `_goose/unstable/apps/*` | 隐藏应用 |
+| 调度 | goose 扩展 | `_goose/unstable/schedules/*`（内置 sidecar 带 `--enable-scheduler`；`goose acp` 不带时首次调用失败后置 `off`） | 隐藏定时任务 |
+| 诊断 | goose 扩展 | `_goose/unstable/diagnostics/get` | 隐藏诊断报告 |
+| 听写 | goose 扩展 | `_goose/unstable/dictation/config`、`/transcribe` | 隐藏语音听写 |
+| 运行时配置 | HTTP 可选 | 桌面桥只转发 `/acp`；`/config.json` 只由 `pairing.rs` 的 web 配对服务提供 | 忽略，使用本地设置 |
+
+### 3.1 能力桶与门禁（`ui/src/backendCapabilities.ts`）
+
+`CapabilityId` 共 18 个，每个对应 `CAPABILITY_MATRIX` 中的一条规则。“判定”列是 `availability()` 的答案，“读取方”列是本分支真正读这个 id 的位置；没有读取方的行只表达契约，不会隐藏任何入口。
+
+| `CapabilityId` | 覆盖方法/能力 | 判定 | 读取方与降级 |
+| --- | --- | --- | --- |
+| `core` | `initialize`、`session/new`、`session/load`、`session/prompt`、`session/cancel`、权限回调 | 握手成功即 `on`，未握手 `unknown` | 暂无读取方；核心方法缺失表现为连接失败，不进入会话 |
+| `listSessions` | `session/list` | `agentCapabilities.sessionCapabilities.list` 存在则 `on`，否则 `off` | 暂无读取方；`loadSessions` 失败只写 `error`，会话列表不隐藏 |
+| `deleteSession` | `session/delete` | `sessionCapabilities.delete` | 暂无读取方；`conn.deleteSession` 缺失时删除静默跳过 |
+| `forkSession` | `session/fork` | `sessionCapabilities.fork` | 暂无读取方；`conn.forkSession` 缺失时侧聊报“当前后端不支持分叉会话” |
+| `modes` | `session/set_mode` + 会话响应的 `modes` | 初始化无法判定，恒 `unknown` | 暂无读取方；模式选择器靠会话响应含 `availableModes` 才出现 |
+| `configOptions` | `session/set_config_option` + 会话响应的 `configOptions` | 恒 `unknown` | 暂无读取方；模型/供应商选择器靠响应或 `config_option_update` 的数据出现 |
+| `suggest` | `_goose/unstable/session/suggest` | `agentInfo.name === "goose"` | 建议问题按钮隐藏（`gooseOptional("suggest", …)`） |
+| `tools` | `_goose/unstable/tools/*` | 同上 | 工具面板、自主性/Claude/MCP 设置页显示“当前后端不支持” |
+| `contextReport` | `_goose/unstable/context/report` | 同上 | 上下文检查器隐藏 |
+| `skills` | `_goose/unstable/sources/*`（`type: "skill"`） | 同上 | 技能设置与技能列表隐藏 |
+| `recipes` | `_goose/unstable/recipes/*` | 同上 | 配方设置隐藏 |
+| `extensions` | `_goose/unstable/config/extensions/*` | 同上 | 扩展设置隐藏 |
+| `apps` | `_goose/unstable/apps/*` | 同上 | 应用设置隐藏 |
+| `schedules` | `_goose/unstable/schedules/*` | 同上 | 定时计划设置隐藏；未开调度器的 goose 由失败探针在首次调用后置 `off` |
+| `diagnostics` | `_goose/unstable/diagnostics/*` | 同上 | 诊断页显示“当前后端不支持” |
+| `dictation` | `_goose/unstable/dictation/*` | 同上 | 听写入口隐藏 |
+| `sessionOps` | `_goose/unstable/session/{archive,unarchive,rename,working-dir/update,export}`、`session/conversation/truncate_last_user`、`session/steer` | 同上 | 重命名、移动、归档/恢复、导出、插话、重试上一条一起隐藏（会话列表、归档管理器、命令面板、输入框菜单） |
+| `runtimeConfig` | HTTP `/config.json` | 恒 `off` | 忽略 `runtimeConfig`，使用本地设置 |
+
+## 4. 后端支持矩阵
+
+| 能力 | 内置 goose | `goose acp` | `goose serve` | Claude Code | Codex | Gemini CLI | 其他 ACP agent |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 核心对话 | 是 | 是 | 是 | 是 | 是 | 是 | 按实现 |
+| 会话列表 | 是 | 是 | 是 | 按能力 | 按能力 | 按能力 | 按能力 |
+| 删除/关闭会话 | 是 | 是 | 是 | 按能力 | 按能力 | 按能力 | 按能力 |
+| 图片/嵌入上下文 | 是 | 是 | 是 | 按能力 | 按能力 | 按能力 | 按能力 |
+| 权限请求 | 是 | 是 | 是 | 按实现 | 按实现 | 按实现 | 按实现 |
+| 结构化提问 | 是 | 是 | 是 | 按能力 | 按能力 | 按能力 | 按能力 |
+| 配方/技能/扩展/应用/调度 | 是 | 是 | 是 | 否 | 否 | 否 | 否 |
+| 上下文报告/诊断/建议问题 | 是 | 是 | 是 | 否 | 否 | 否 | 否 |
+| 运行时配置 | 否（桌面桥只转发 `/acp`） | 否 | 否 | 否 | 否 | 否 | 否 |
+
+> Claude Code / Codex / Gemini CLI 三列的“按能力/否”是占位：EB T025/T033 的手工验证尚未回填实际能力，本文件不据此断言它们支持或不支持任何可选能力。内置 goose 三列来自 `.build/goose` 的阅读，见 §8 的未验证项。
+
+### 4.1 必需的 `session/update` 通知
+
+核心聊天渲染不只依赖请求方法；以下通知缺失时会出现“请求成功但界面空白”。处理位置见 `ui/src/state/store.ts` 与 `ui/src/acp/transcript.ts` 的 `applyUpdate`。
+
+| 通知 | 用途 | Zoder 的处理 | 缺失时 |
+| --- | --- | --- | --- |
+| `user_message_chunk` | 回显用户消息 | `applyUpdate` | 用户消息不显示 |
+| `agent_message_chunk` | 流式回复 | `applyUpdate` | 回复不显示 |
+| `tool_call` | 工具调用开始 | `applyUpdate` | 工具卡不出现 |
+| `tool_call_update` | 工具状态/输出/审批 | `applyUpdate`；`completed`/`failed` 另发本地 `tool.end` 事件 | 工具卡不更新或无法审批 |
+| `agent_thought_chunk` | 思考过程 | `applyUpdate` | 思考区为空 |
+| `config_option_update` | 会话中途的模型/供应商选项 | `store` 覆盖 `configOptions` | 选择器停留在 `session/new` 时的值 |
+| `usage_update` | 上下文用量 | `store` 写入 `usage` | 用量条不更新 |
+| `session_info_update` | 会话标题/类型，goose 的 `_meta.goose.activeRunId` | `store` 更新会话信息与运行状态 | 标题不更新；steer 拿不到 `expectedRunId` |
+| `plan`、`available_commands_update` | 计划、斜杠命令 | 未消费（命令面板走 `_goose/unstable/slash-commands/list`） | 不影响核心对话 |
+| `_goose/unstable/session/update`（自定义通知，需 `clientCapabilities._meta.goose.customNotifications`） | `message_usage`、`subagent_task`、`status_message` | `store` 的自定义通知处理器 | 用量明细、子智能体事件、状态行不显示 |
+
+外部后端必须在 `initialize` 后至少发送前四类通知（`user_message_chunk`、`agent_message_chunk`、`tool_call`、`tool_call_update`）；否则即使方法矩阵通过，也不能视为核心可用。
+
+## 5. 内置适配器预设（FR-016；核实日期 2026-12-09）
+
+预设表是规划中的模板，**当前分支尚未实现**：`ui/`、`apps/` 里没有预设表、预设按钮，也没有 `claude-agent-acp`/`codex-acp` 之类的命令字符串，用户只能手工填写 profile。下表的命令与版本是撰写时核实的 upstream 事实，实现预设时必须重新核对，并把结果回填到 §4。
+
+| 预设 | 类型 | 命令 | 核实版本 | 认证/注意 |
+| --- | --- | --- | --- | --- |
+| Goose | stdio | `goose acp` | goose v1.62.0 | 使用 goose 自己的 provider 配置 |
+| Claude Code | stdio | `npx -y @agentclientprotocol/claude-agent-acp@0.116.0` | npm 0.116.0 | Claude CLI / Agent SDK 登录；订阅额度与 SDK 计费可能不同 |
+| Codex | stdio | `npx -y @agentclientprotocol/codex-acp@2.13.0` | npm 2.13.0 | 适配器启动并固定自己的 `codex app-server` 版本 |
+| Gemini CLI | stdio | `gemini --acp`（旧版 `--experimental-acp`） | 以用户安装版本为准 | 使用 Gemini CLI 自己的登录 |
+
+- Claude Code 的替代适配器：`claude-code-acp`（Python）、`claudeacp`（Go）、`claude-pty-acp`（PTY/订阅计费变体）。首版只内置 ACP 项目维护的 `claude-agent-acp`。
+- 预设只预填配置，不自动安装、不自动升级、不跳过命令确认；升级适配器版本后必须重新确认 `trusted_hash`。
+- 预设不保证 goose 扩展能力；配方、技能、应用、调度等仍按能力门禁隐藏。
+- 来源：[claude-agent-acp (npm)](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp)、[codex-acp (npm)](https://www.npmjs.com/package/@agentclientprotocol/codex-acp)、[Gemini CLI ACP Mode](https://geminicli.com/docs/cli/acp-mode)、[claude-code-acp (PyPI)](https://pypi.org/project/claude-code-acp/)、[claude-pty-acp](https://socket.dev/npm/package/claude-pty-acp)。
+
+## 6. 降级规则
+
+- 核心方法缺失：该后端不可用，UI 显示连接错误，不进入会话。
+- 标准能力缺失：隐藏对应入口，核心对话继续。
+- 能力探针按 runtime generation 生效（`backendCapabilities.ts`）：探针键是 `${backend_generation}:${id}`，切换后端（generation bump）后旧结果自动失配，所有行重新回到 `unknown`。`unknown` 照旧尝试，只有确定性 `off` 或失败探针会阻止请求。
+- `safeRequest` 是 thunk：`safeRequest<T>(run: () => Promise<T>)`（`ui/src/acp/connection.ts`）。`-32601` 解析为 `{ supported: false }`，其他错误（含 `-32800` 取消与普通 throw）原样抛出；`safeRequest` 本身不记录探针——由调用点 `gooseAction`/`gooseOptional`（`ui/src/state/store.ts`）在 `{ supported: false }` 时调用 `recordCapabilityProbe`。探针只能细化 `unknown` 行，不会覆盖握手得出的 `on`/`off`。
+- 测试连接覆盖（T018 裁定）：只有已确认 `trusted_hash` 的 stdio profile 会做一次真实 `initialize` 往返（`backend::TEST_TIMEOUT` 5 秒、可取消、失败不留进程）；未确认的 profile 只做不启动进程的静态校验；WebSocket 与 SSH 明确返回“测试连接暂不支持该传输”，内置后端显示无需测试。**未验证项**：WebSocket 的实时探测需要 Rust 侧 ACP WebSocket 客户端，SSH 的连通性探测随 `remote-workspace` 规格交付。
+- 凭据存储（T019）：环境变量值与 WebSocket token 只存 Windows 凭据管理器，账户名为 `zoder.backend.<id>.env.<name>` 与 `zoder.backend.<id>.ws.token`（`apps/desktop/src-tauri/src/secrets.rs`）；`backends.json` 只存变量名与 `token_ref`；IPC 面只有 `backend_env_set/clear/present` 与 `backend_token_set/clear/present`，没有读取值的命令。凭据管理器写入失败直接报错，不降级到明文文件。
+- 运行时配置缺失：忽略 `runtimeConfig`，不阻塞 bootstrap。
+- 外部后端不继承 Zoder 的 goose 补丁行为（工作区信任、命令策略、脱敏、hooks）；UI 必须提示。
+- 外部子进程使用白名单环境（`PATH`、`PATHEXT`、`SystemRoot`、`ComSpec`、`USERPROFILE`、`HOME`、`APPDATA`、`LOCALAPPDATA`、`TEMP`、`TMP`，加用户显式配置项），不继承 `ZODER_*`、`GOOSE_SERVER__SECRET_KEY` 与 provider key（`backend.rs` 的 `ENV_ALLOWLIST`）。
+
+## 7. 维护
+
+- 升级 goose 或接入新 ACP agent 时，重新核对 `initialize` 能力与方法清单，并把结果回填到 §4。
+- 新增 `_goose/unstable/*` 调用点必须同时更新本文件与 `ui/src/backendCapabilities.ts`；新增或拆分 `CapabilityId` 必须同步 §3.1。
+- 修改 `safeRequest` 或探针语义（generation、`unknown` 仍尝试、只隐藏 `off`）必须同步 §6。
+- 本文件只记录事实与降级约定，不复制上游源码。
+
+## 8. 未验证项
+
+以下条目来自 `.build/goose`（本次核实环境里不存在该目录）或尚未执行的手工任务，保留原文但不作为已验证事实：
+
+- §1 中 `.build/goose/crates/goose-cli/src/cli.rs` 的 `goose acp`、`goose serve` 入口与 `--dangerously-unauthenticated` 行为；§1 与 §5 中三个适配器的 npm/Gemini 版本号与认证说明（本次未联网复核）。
+- §2 中 `initialize` 应答的 `agentInfo`、`agentCapabilities`、`authMethods` 具体取值，以及 `.build/goose/crates/goose/src/acp/server.rs` 的引用行。
+- §4 中内置 goose 三列的全部支持状态（需在本机重跑 T025/T033 后回填）。
+- 外部后端的实时连接测试对 WebSocket/SSH 的覆盖（T018 已裁定延后）。
