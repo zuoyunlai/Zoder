@@ -1,6 +1,9 @@
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
 use serde_json::{json, Value};
 use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::process::{ChildStdin, ChildStdout};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -13,6 +16,15 @@ const MAX_HEAD: usize = 64 * 1024;
 const TUNNEL_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(90);
+/// One NDJSON line, and one reassembled client message, may not exceed this.
+const MAX_STDIO_MESSAGE: usize = 8 * 1024 * 1024;
+/// How far a client may run ahead of a child that stopped reading its stdin.
+const MAX_STDIO_QUEUE: usize = 4 * 1024 * 1024;
+/// Bound on handing the stdin pipe back when a tunnel ends.
+const STDIN_HAND_BACK: Duration = Duration::from_secs(2);
+/// Readiness poll for the child's stdout: an OS pipe has no read timeout, and
+/// the pump must stay interruptible while the child is quiet.
+const PIPE_POLL: Duration = Duration::from_millis(10);
 
 /// Where the bridge sends authorized ACP traffic.
 #[derive(Clone)]
@@ -23,6 +35,20 @@ enum Upstream {
         port: Arc<AtomicU16>,
         secret: String,
     },
+    /// An external ACP agent running as a child process: NDJSON in and out of
+    /// its pipes, with the bridge answering the WebSocket handshake itself.
+    /// The slot is the single-tunnel lock: a tunnel takes the pipes out, and a
+    /// second connection while it runs finds `None` and is refused.
+    ChildStdio {
+        pipes: Arc<Mutex<Option<ChildStdioPipes>>>,
+    },
+}
+
+/// The pipe handles of one stdio child. The supervisor keeps owning the child
+/// process, its job object and its stderr; only these two handles move here.
+pub(crate) struct ChildStdioPipes {
+    pub(crate) stdin: ChildStdin,
+    pub(crate) stdout: BufReader<ChildStdout>,
 }
 
 /// Loopback WebSocket bridge for the desktop WebView. The UI holds a per-run
@@ -44,6 +70,20 @@ impl AcpBridge {
     pub fn start(port: Arc<AtomicU16>, secret: String) -> io::Result<Self> {
         Self::start_with(
             Upstream::Sidecar { port, secret },
+            HEARTBEAT_INTERVAL,
+            HEARTBEAT_TIMEOUT,
+        )
+    }
+
+    /// Serves an external ACP agent that speaks NDJSON over the given child
+    /// pipes. EB T007 wires this to `backend::StdioSupervisor`; until then only
+    /// the tests construct it.
+    #[allow(dead_code)]
+    pub(crate) fn start_child_stdio(pipes: ChildStdioPipes) -> io::Result<Self> {
+        Self::start_with(
+            Upstream::ChildStdio {
+                pipes: Arc::new(Mutex::new(Some(pipes))),
+            },
             HEARTBEAT_INTERVAL,
             HEARTBEAT_TIMEOUT,
         )
@@ -178,14 +218,43 @@ fn handle_client(
         return respond(client, 403, "Forbidden", b"");
     }
 
-    let (upstream_port, secret) = match upstream {
-        Upstream::Sidecar { port, secret } => (port, secret),
-    };
+    match upstream {
+        Upstream::Sidecar { port, secret } => relay_sidecar(
+            client,
+            port,
+            secret,
+            &head,
+            strip_protocol,
+            heartbeat_interval,
+            heartbeat_timeout,
+        ),
+        Upstream::ChildStdio { pipes } => relay_child_stdio(
+            client,
+            pipes,
+            &head,
+            strip_protocol,
+            heartbeat_interval,
+            heartbeat_timeout,
+        ),
+    }
+}
+
+/// Relay for the bundled sidecar, which is itself a WebSocket server: the bridge
+/// forwards the (rewritten) handshake and then tunnels bytes in both directions.
+fn relay_sidecar(
+    mut client: TcpStream,
+    upstream_port: &Arc<AtomicU16>,
+    secret: &str,
+    head: &str,
+    strip_protocol: Option<&str>,
+    heartbeat_interval: Duration,
+    heartbeat_timeout: Duration,
+) -> io::Result<()> {
     let port = upstream_port.load(Ordering::SeqCst);
     if port == 0 {
         return respond(client, 503, "Service Unavailable", b"");
     }
-    let mut upstream = match TcpStream::connect_timeout(
+    let mut sidecar = match TcpStream::connect_timeout(
         &SocketAddr::from(([127, 0, 0, 1], port)),
         Duration::from_secs(5),
     ) {
@@ -195,18 +264,18 @@ fn handle_client(
     // A restart may have swapped the sidecar while we were connecting; never
     // hand the secret to a port that is no longer the current backend.
     if upstream_port.load(Ordering::SeqCst) != port {
-        let _ = upstream.shutdown(Shutdown::Both);
+        let _ = sidecar.shutdown(Shutdown::Both);
         return respond(client, 503, "Service Unavailable", b"");
     }
-    upstream.set_write_timeout(Some(Duration::from_secs(30)))?;
-    upstream.set_read_timeout(Some(Duration::from_secs(10)))?;
-    enable_keepalive(&upstream, 60, 10);
+    sidecar.set_write_timeout(Some(Duration::from_secs(30)))?;
+    sidecar.set_read_timeout(Some(Duration::from_secs(10)))?;
+    enable_keepalive(&sidecar, 60, 10);
 
-    let rewritten = rewrite_head(&head, port, secret, strip_protocol);
-    upstream.write_all(rewritten.as_bytes())?;
-    upstream.flush()?;
+    let rewritten = rewrite_head(head, port, secret, strip_protocol);
+    sidecar.write_all(rewritten.as_bytes())?;
+    sidecar.flush()?;
 
-    let response = read_head(&mut upstream)?;
+    let response = read_head(&mut sidecar)?;
     if response.is_empty() {
         return Ok(());
     }
@@ -219,11 +288,11 @@ fn handle_client(
     client.write_all(response.as_bytes())?;
     client.flush()?;
     if !response.starts_with("HTTP/1.1 101") {
-        let _ = io::copy(&mut upstream, &mut client);
+        let _ = io::copy(&mut sidecar, &mut client);
         return Ok(());
     }
     client.set_read_timeout(Some(TUNNEL_IDLE_TIMEOUT))?;
-    upstream.set_read_timeout(None)?;
+    sidecar.set_read_timeout(None)?;
 
     let done = Arc::new(AtomicBool::new(false));
     let activity = Arc::new(Mutex::new(Instant::now()));
@@ -231,7 +300,7 @@ fn handle_client(
     let (done_tx, done_rx) = mpsc::channel();
 
     let mut client_reader = client.try_clone()?;
-    let mut upstream_writer = upstream.try_clone()?;
+    let mut sidecar_writer = sidecar.try_clone()?;
     let upstream_done = done_tx.clone();
     let upstream_activity = Arc::clone(&activity);
     let upstream_done_flag = Arc::clone(&done);
@@ -241,7 +310,7 @@ fn handle_client(
             match client_reader.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(read) => {
-                    if upstream_writer.write_all(&buffer[..read]).is_err() {
+                    if sidecar_writer.write_all(&buffer[..read]).is_err() {
                         break;
                     }
                     if let Ok(mut last) = upstream_activity.lock() {
@@ -251,12 +320,12 @@ fn handle_client(
                 Err(_) => break,
             }
         }
-        let _ = upstream_writer.shutdown(Shutdown::Write);
+        let _ = sidecar_writer.shutdown(Shutdown::Write);
         upstream_done_flag.store(true, Ordering::SeqCst);
         let _ = upstream_done.send(());
     });
 
-    let upstream_reader = BufReader::new(upstream.try_clone()?);
+    let upstream_reader = BufReader::new(sidecar.try_clone()?);
     let client_done = done_tx.clone();
     let client_done_flag = Arc::clone(&done);
     let relay_writer = Arc::clone(&client_writer);
@@ -267,44 +336,14 @@ fn handle_client(
         let _ = client_done.send(());
     });
 
-    let ping_writer = Arc::clone(&client_writer);
-    let ping_done = Arc::clone(&done);
-    thread::spawn(move || loop {
-        thread::sleep(heartbeat_interval);
-        if ping_done.load(Ordering::SeqCst) {
-            return;
-        }
-        let Ok(mut writer) = ping_writer.lock() else {
-            return;
-        };
-        if writer.write_all(&[0x89, 0x00]).is_err() || writer.flush().is_err() {
-            return;
-        }
-    });
-
-    let watchdog_client = client.try_clone()?;
-    let watchdog_upstream = upstream.try_clone()?;
-    let watchdog_done = Arc::clone(&done);
-    let watchdog_activity = Arc::clone(&activity);
-    thread::spawn(move || {
-        let check = (heartbeat_timeout / 3).max(Duration::from_millis(20));
-        loop {
-            thread::sleep(check);
-            if watchdog_done.load(Ordering::SeqCst) {
-                return;
-            }
-            let idle = watchdog_activity
-                .lock()
-                .map(|last| last.elapsed())
-                .unwrap_or_default();
-            if idle >= heartbeat_timeout {
-                let _ = watchdog_client.shutdown(Shutdown::Both);
-                let _ = watchdog_upstream.shutdown(Shutdown::Both);
-                watchdog_done.store(true, Ordering::SeqCst);
-                return;
-            }
-        }
-    });
+    spawn_keepalive(
+        Arc::clone(&client_writer),
+        Arc::clone(&activity),
+        Arc::clone(&done),
+        vec![client.try_clone()?, sidecar.try_clone()?],
+        heartbeat_interval,
+        heartbeat_timeout,
+    );
 
     drop(done_tx);
     // Whichever side stops first, tear down both directions so the other
@@ -312,10 +351,213 @@ fn handle_client(
     let _ = done_rx.recv();
     done.store(true, Ordering::SeqCst);
     let _ = client.shutdown(Shutdown::Both);
-    let _ = upstream.shutdown(Shutdown::Both);
+    let _ = sidecar.shutdown(Shutdown::Both);
     let _ = to_upstream.join();
     let _ = to_client.join();
     Ok(())
+}
+
+/// Which side ended a stdio tunnel first, so only a real upstream exit is
+/// reported as one.
+enum TunnelStop {
+    Client,
+    Upstream,
+}
+
+/// Keeps the child's pipes recoverable: however this tunnel ends, the handles it
+/// still owns go back into the slot, so the next connection can re-attach to a
+/// child that is still running. Killing the child is the supervisor's job.
+struct PipeReservation {
+    slot: Arc<Mutex<Option<ChildStdioPipes>>>,
+    pipes: Option<ChildStdioPipes>,
+}
+
+impl PipeReservation {
+    fn take(&mut self) -> Option<ChildStdioPipes> {
+        self.pipes.take()
+    }
+
+    fn restore(&mut self, pipes: ChildStdioPipes) {
+        self.pipes = Some(pipes);
+    }
+}
+
+impl Drop for PipeReservation {
+    fn drop(&mut self) {
+        let Some(pipes) = self.pipes.take() else {
+            return;
+        };
+        match self.slot.lock() {
+            Ok(mut slot) if slot.is_none() => *slot = Some(pipes),
+            Ok(_) => crate::log_warn!("acp-proxy", "stdio upstream pipes were already restored"),
+            Err(_) => crate::log_warn!("acp-proxy", "stdio upstream pipe slot was poisoned"),
+        }
+    }
+}
+
+/// Relay for an external stdio agent. A pipe has no HTTP server, so the bridge
+/// terminates the WebSocket handshake itself and then pumps one NDJSON line per
+/// WebSocket text message in both directions. Nothing here logs payloads: an
+/// NDJSON line carries session and prompt content, so diagnostics stay counts
+/// and reasons.
+fn relay_child_stdio(
+    mut client: TcpStream,
+    pipes: &Arc<Mutex<Option<ChildStdioPipes>>>,
+    head: &str,
+    strip_protocol: Option<&str>,
+    heartbeat_interval: Duration,
+    heartbeat_timeout: Duration,
+) -> io::Result<()> {
+    let Some(key) = header_value(head, "sec-websocket-key").filter(|key| is_valid_ws_key(key))
+    else {
+        return respond(client, 400, "Bad Request", b"");
+    };
+    // Single tunnel: a second client would steal half of the child's lines.
+    let Some(taken) = pipes.lock().ok().and_then(|mut slot| slot.take()) else {
+        return respond(client, 503, "Service Unavailable", b"");
+    };
+    let mut reservation = PipeReservation {
+        slot: Arc::clone(pipes),
+        pipes: Some(taken),
+    };
+
+    let mut response = String::with_capacity(192);
+    response.push_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ");
+    response.push_str(&accept_key(key));
+    response.push_str("\r\n");
+    // Mirrors `with_subprotocol`: a ticket that arrived as a protocol item is
+    // echoed back so the WebView knows it was understood.
+    if let Some(protocol) = strip_protocol {
+        response.push_str("Sec-WebSocket-Protocol: ");
+        response.push_str(protocol);
+        response.push_str("\r\n");
+    }
+    response.push_str("\r\n");
+    client.write_all(response.as_bytes())?;
+    client.flush()?;
+    client.set_read_timeout(Some(TUNNEL_IDLE_TIMEOUT))?;
+
+    // Fallible setup happens while the reservation still holds the pipes.
+    let client_writer = Arc::new(Mutex::new(client.try_clone()?));
+    let client_reader = client.try_clone()?;
+    let watchdog_client = client.try_clone()?;
+    let ChildStdioPipes { stdin, stdout } = reservation.take().expect("pipes were reserved above");
+
+    let done = Arc::new(AtomicBool::new(false));
+    let activity = Arc::new(Mutex::new(Instant::now()));
+    let (stop_tx, stop_rx) = mpsc::channel::<(TunnelStop, io::Result<()>)>();
+
+    // Child stdin writer: one NDJSON line per queued message, and the pipe goes
+    // back to the tunnel when the queue closes so a later client can reuse it.
+    let (queue_tx, queue_rx) = mpsc::channel::<Vec<u8>>();
+    let queued = Arc::new(AtomicUsize::new(0));
+    let (stdin_tx, stdin_rx) = mpsc::channel::<ChildStdin>();
+    let writer_queued = Arc::clone(&queued);
+    let writer_finish = stop_tx.clone();
+    let stdin_writer = thread::spawn(move || {
+        let (stdin, result) = write_child_stdin(stdin, queue_rx, writer_queued);
+        if result.is_err() {
+            let _ = writer_finish.send((TunnelStop::Upstream, result));
+        }
+        let _ = stdin_tx.send(stdin);
+    });
+
+    // Child stdout pump: `pipe_has_data` keeps the read interruptible, and the
+    // pump hands the pipe back as its join value.
+    let stdout_writer = Arc::clone(&client_writer);
+    let stdout_activity = Arc::clone(&activity);
+    let stdout_done = Arc::clone(&done);
+    let stdout_finish = stop_tx.clone();
+    let stdout_pump = thread::spawn(move || {
+        let mut stdout = stdout;
+        let result = pump_child_lines(
+            &mut stdout,
+            &stdout_writer,
+            &stdout_done,
+            &stdout_activity,
+            pipe_has_data,
+        );
+        let _ = stdout_finish.send((TunnelStop::Upstream, result));
+        stdout
+    });
+
+    let reader_writer = Arc::clone(&client_writer);
+    let reader_activity = Arc::clone(&activity);
+    let reader_done = Arc::clone(&done);
+    let reader_finish = stop_tx.clone();
+    let queue = WriteQueue {
+        sender: queue_tx.clone(),
+        queued: Arc::clone(&queued),
+    };
+    let client_reader_thread = thread::spawn(move || {
+        let mut frames = ClientFrames::new(client_reader);
+        let result = pump_client_frames(
+            &mut frames,
+            &reader_writer,
+            &queue,
+            &reader_activity,
+            &reader_done,
+        );
+        // A queue overflow or a closed stdin is the child's failure, not the
+        // client's: it has to be reported as an upstream exit.
+        let stop = match &result {
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::BrokenPipe
+                ) =>
+            {
+                TunnelStop::Upstream
+            }
+            _ => TunnelStop::Client,
+        };
+        let _ = reader_finish.send((stop, result));
+    });
+
+    spawn_keepalive(
+        Arc::clone(&client_writer),
+        Arc::clone(&activity),
+        Arc::clone(&done),
+        vec![watchdog_client],
+        heartbeat_interval,
+        heartbeat_timeout,
+    );
+
+    drop(stop_tx);
+    let (stop, outcome) = stop_rx.recv().unwrap_or((TunnelStop::Client, Ok(())));
+    done.store(true, Ordering::SeqCst);
+    if matches!(stop, TunnelStop::Upstream) {
+        // Say goodbye before the socket closes, so the WebView sees a clean
+        // close instead of a reset.
+        if let Ok(mut guard) = client_writer.lock() {
+            let _ = guard.write_all(&[0x88, 0x00]).and_then(|()| guard.flush());
+        }
+    }
+    let _ = client.shutdown(Shutdown::Both);
+    drop(queue_tx);
+    let _ = client_reader_thread.join();
+    let stdin = stdin_rx.recv_timeout(STDIN_HAND_BACK).ok();
+    let stdout = stdout_pump.join().ok();
+    match (stdin, stdout) {
+        (Some(stdin), Some(stdout)) => {
+            let _ = stdin_writer.join();
+            reservation.restore(ChildStdioPipes { stdin, stdout });
+        }
+        // A child that stopped reading its stdin keeps the writer blocked in a
+        // pipe write; the handles are then gone and the tunnel is not reusable.
+        _ => crate::log_warn!(
+            "acp-proxy",
+            "stdio upstream pipes were not returned; the child cannot be re-attached"
+        ),
+    }
+
+    match stop {
+        TunnelStop::Upstream => Err(match outcome {
+            Ok(()) => io::Error::new(io::ErrorKind::BrokenPipe, "stdio upstream exited"),
+            Err(error) => io::Error::new(error.kind(), format!("stdio upstream exited: {error}")),
+        }),
+        TunnelStop::Client => outcome,
+    }
 }
 
 /// Move task_execution tool-notification data into a goose session update so
@@ -376,6 +618,18 @@ fn write_server_text_frame(writer: &mut impl Write, payload: &[u8]) -> io::Resul
         writer.write_all(&[0x81, 127])?;
         writer.write_all(&(length as u64).to_be_bytes())?;
     }
+    writer.write_all(payload)
+}
+
+fn write_server_control_frame(
+    writer: &mut impl Write,
+    opcode: u8,
+    payload: &[u8],
+) -> io::Result<()> {
+    if payload.len() > 125 {
+        return Err(invalid_data("control frame payload exceeds 125 bytes"));
+    }
+    writer.write_all(&[0x80 | opcode, payload.len() as u8])?;
     writer.write_all(payload)
 }
 
@@ -463,6 +717,524 @@ fn relay_server_frames(
             *last = Instant::now();
         }
     }
+}
+
+/// One client heartbeat plus idle watchdog, shared by every upstream kind: the
+/// ping thread keeps the connection warm, and the watchdog closes it when
+/// neither side has moved anything for `heartbeat_timeout`. Both threads are
+/// detached, exactly as the sidecar tunnel always ran them.
+fn spawn_keepalive(
+    writer: Arc<Mutex<TcpStream>>,
+    activity: Arc<Mutex<Instant>>,
+    done: Arc<AtomicBool>,
+    idle_sockets: Vec<TcpStream>,
+    heartbeat_interval: Duration,
+    heartbeat_timeout: Duration,
+) {
+    let ping_done = Arc::clone(&done);
+    thread::spawn(move || loop {
+        thread::sleep(heartbeat_interval);
+        if ping_done.load(Ordering::SeqCst) {
+            return;
+        }
+        let Ok(mut writer) = writer.lock() else {
+            return;
+        };
+        if writer.write_all(&[0x89, 0x00]).is_err() || writer.flush().is_err() {
+            return;
+        }
+    });
+
+    thread::spawn(move || {
+        let check = (heartbeat_timeout / 3).max(Duration::from_millis(20));
+        loop {
+            thread::sleep(check);
+            if done.load(Ordering::SeqCst) {
+                return;
+            }
+            let idle = activity
+                .lock()
+                .map(|last| last.elapsed())
+                .unwrap_or_default();
+            if idle >= heartbeat_timeout {
+                for socket in &idle_sockets {
+                    let _ = socket.shutdown(Shutdown::Both);
+                }
+                done.store(true, Ordering::SeqCst);
+                return;
+            }
+        }
+    });
+}
+
+/// A frame decoded from the WebView. Text frames are reassembled inside
+/// [`ClientFrames`], so a caller only ever sees a whole message.
+#[derive(Debug, PartialEq, Eq)]
+enum ClientFrame {
+    Text(Vec<u8>),
+    Ping(Vec<u8>),
+    Pong,
+    Close(Vec<u8>),
+}
+
+/// Decodes masked client frames. The WebView is the only client, so everything a
+/// browser could not send anyway (an unmasked frame, a binary payload, reserved
+/// bits) is a protocol error instead of something to tolerate.
+struct ClientFrames<R> {
+    reader: R,
+    /// Accumulates a text message that arrives in several fragments.
+    message: Vec<u8>,
+    fragmented: bool,
+}
+
+impl<R: Read> ClientFrames<R> {
+    fn new(reader: R) -> Self {
+        Self {
+            reader,
+            message: Vec::new(),
+            fragmented: false,
+        }
+    }
+
+    /// The next complete message, or the next control frame. Fragments are
+    /// consumed here; control frames may arrive in the middle of a message.
+    fn next_frame(&mut self) -> io::Result<ClientFrame> {
+        loop {
+            let mut header = [0u8; 2];
+            self.reader.read_exact(&mut header)?;
+            if header[0] & 0x70 != 0 {
+                return Err(invalid_data("client frame sets reserved bits"));
+            }
+            let fin = header[0] & 0x80 != 0;
+            let opcode = header[0] & 0x0f;
+            if header[1] & 0x80 == 0 {
+                return Err(invalid_data("client frame is not masked"));
+            }
+            let length = match (header[1] & 0x7f) as u64 {
+                126 => {
+                    let mut extended = [0u8; 2];
+                    self.reader.read_exact(&mut extended)?;
+                    u16::from_be_bytes(extended) as u64
+                }
+                127 => {
+                    let mut extended = [0u8; 8];
+                    self.reader.read_exact(&mut extended)?;
+                    u64::from_be_bytes(extended)
+                }
+                short => short,
+            };
+            let mut mask = [0u8; 4];
+            self.reader.read_exact(&mut mask)?;
+
+            if opcode >= 0x8 {
+                if !fin || length > 125 {
+                    return Err(invalid_data(
+                        "client control frame is fragmented or oversized",
+                    ));
+                }
+                let mut payload = Vec::new();
+                read_masked(&mut self.reader, length, &mask, &mut payload)?;
+                return match opcode {
+                    0x8 => Ok(ClientFrame::Close(payload)),
+                    0x9 => Ok(ClientFrame::Ping(payload)),
+                    0xa => Ok(ClientFrame::Pong),
+                    _ => Err(invalid_data("client sent an unknown control frame")),
+                };
+            }
+
+            match opcode {
+                0x1 if !self.fragmented => self.message.clear(),
+                0x1 => {
+                    return Err(invalid_data(
+                        "client started a message before finishing the previous one",
+                    ))
+                }
+                0x0 if self.fragmented => {}
+                0x0 => return Err(invalid_data("client sent a continuation without a message")),
+                0x2 => return Err(invalid_data("client sent a binary frame")),
+                _ => return Err(invalid_data("client sent an unknown frame")),
+            }
+            // The cap is on the whole message and applies before the payload is
+            // read, so an oversized frame is never allocated.
+            if self.message.len() as u64 + length > MAX_STDIO_MESSAGE as u64 {
+                return Err(invalid_data("client message exceeds 8 MiB"));
+            }
+            read_masked(&mut self.reader, length, &mask, &mut self.message)?;
+            if fin {
+                self.fragmented = false;
+                return Ok(ClientFrame::Text(std::mem::take(&mut self.message)));
+            }
+            self.fragmented = true;
+        }
+    }
+}
+
+/// Reads `length` masked payload bytes of one frame into `sink`, unmasking them
+/// in place. The mask index restarts at every frame, as RFC 6455 requires.
+fn read_masked(
+    reader: &mut impl Read,
+    length: u64,
+    mask: &[u8; 4],
+    sink: &mut Vec<u8>,
+) -> io::Result<()> {
+    let start = sink.len();
+    sink.resize(start + length as usize, 0);
+    let mut position = 0usize;
+    while position < length as usize {
+        let read = reader.read(&mut sink[start + position..])?;
+        if read == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "client frame is truncated",
+            ));
+        }
+        for (offset, byte) in sink[start + position..start + position + read]
+            .iter_mut()
+            .enumerate()
+        {
+            *byte ^= mask[(position + offset) % 4];
+        }
+        position += read;
+    }
+    Ok(())
+}
+
+/// One WebSocket text message must be exactly one NDJSON line: a single trailing
+/// newline is tolerated, an embedded line break is a framing error because the
+/// child would read it as a second JSON-RPC message.
+fn ndjson_line(mut payload: Vec<u8>) -> io::Result<Vec<u8>> {
+    if payload.last() == Some(&b'\n') {
+        payload.pop();
+        if payload.last() == Some(&b'\r') {
+            payload.pop();
+        }
+    }
+    if payload.iter().any(|byte| *byte == b'\n' || *byte == b'\r') {
+        return Err(invalid_data("client message is not a single NDJSON line"));
+    }
+    Ok(payload)
+}
+
+/// Bounded hand-off between the client reader and the child-stdin writer. The
+/// cap is what a child that stopped reading can make the tunnel buffer; beyond
+/// it the tunnel ends instead of growing.
+struct WriteQueue {
+    sender: mpsc::Sender<Vec<u8>>,
+    queued: Arc<AtomicUsize>,
+}
+
+impl WriteQueue {
+    /// Only the client reader thread pushes, so the read-modify-write is exact
+    /// without a lock.
+    fn push(&self, mut line: Vec<u8>) -> io::Result<()> {
+        line.push(b'\n');
+        let length = line.len();
+        if self.queued.fetch_add(length, Ordering::SeqCst) + length > MAX_STDIO_QUEUE {
+            self.queued.fetch_sub(length, Ordering::SeqCst);
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "stdio upstream write queue exceeded 4 MiB",
+            ));
+        }
+        if self.sender.send(line).is_err() {
+            self.queued.fetch_sub(length, Ordering::SeqCst);
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "stdio upstream stdin writer stopped",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Drains queued NDJSON lines into the child's stdin. Returns the pipe so the
+/// tunnel can put it back; the error is only set when the child stopped reading,
+/// because a closed queue just means the tunnel is ending.
+fn write_child_stdin<W: Write>(
+    mut stdin: W,
+    queue: mpsc::Receiver<Vec<u8>>,
+    queued: Arc<AtomicUsize>,
+) -> (W, io::Result<()>) {
+    while let Ok(line) = queue.recv() {
+        let written = stdin.write_all(&line).and_then(|()| stdin.flush());
+        queued.fetch_sub(line.len(), Ordering::SeqCst);
+        if let Err(error) = written {
+            return (stdin, Err(error));
+        }
+    }
+    (stdin, Ok(()))
+}
+
+/// Decodes client frames until the client closes, the tunnel is torn down, or a
+/// frame violates the protocol.
+fn pump_client_frames<R: Read, W: Write>(
+    frames: &mut ClientFrames<R>,
+    writer: &Mutex<W>,
+    queue: &WriteQueue,
+    activity: &Mutex<Instant>,
+    stop: &AtomicBool,
+) -> io::Result<()> {
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let frame = match frames.next_frame() {
+            Ok(frame) => frame,
+            // A client that vanished without a close frame is still gone.
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        // Any frame from the client counts as activity, the same way every byte
+        // of the sidecar tunnel does.
+        if let Ok(mut last) = activity.lock() {
+            *last = Instant::now();
+        }
+        match frame {
+            ClientFrame::Text(payload) => queue.push(ndjson_line(payload)?)?,
+            ClientFrame::Ping(payload) => {
+                let mut guard = writer
+                    .lock()
+                    .map_err(|_| io::Error::other("client writer poisoned"))?;
+                write_server_control_frame(&mut *guard, 0xa, &payload)?;
+                guard.flush()?;
+            }
+            ClientFrame::Pong => {}
+            ClientFrame::Close(payload) => {
+                if let Ok(mut guard) = writer.lock() {
+                    // Echo the peer's close so both sides agree on the reason.
+                    let _ = write_server_control_frame(&mut *guard, 0x8, &payload);
+                    let _ = guard.flush();
+                }
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// Turns the child's NDJSON lines into unmasked text frames. `goose`'s
+/// `lift_subagent_task` rewrite is deliberately not applied: it munges goose
+/// metadata, and an external child agent is not goose.
+///
+/// `wait_for_data` is what makes the blocking pipe read interruptible while the
+/// child is quiet; tests pass a closure that is always ready.
+fn pump_child_lines<R: Read, W: Write>(
+    reader: &mut R,
+    writer: &Mutex<W>,
+    stop: &AtomicBool,
+    activity: &Mutex<Instant>,
+    wait_for_data: impl Fn(&R) -> io::Result<bool>,
+) -> io::Result<()> {
+    let mut pending: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        if !wait_for_data(reader)? {
+            thread::sleep(PIPE_POLL);
+            continue;
+        }
+        let read = reader.read(&mut chunk)?;
+        if read == 0 {
+            // A last line without its terminator is a half line: dropped, the
+            // same rule a truncated JSON-RPC message gets.
+            return Ok(());
+        }
+        pending.extend_from_slice(&chunk[..read]);
+        let mut start = 0;
+        let mut lines: Vec<Vec<u8>> = Vec::new();
+        while let Some(offset) = pending[start..].iter().position(|byte| *byte == b'\n') {
+            let end = start + offset;
+            let mut line = pending[start..end].to_vec();
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            start = end + 1;
+            if !line.is_empty() {
+                lines.push(line);
+            }
+        }
+        pending.drain(..start);
+        for line in lines {
+            let mut guard = writer
+                .lock()
+                .map_err(|_| io::Error::other("client writer poisoned"))?;
+            write_server_text_frame(&mut *guard, &line)?;
+            guard.flush()?;
+            drop(guard);
+            if let Ok(mut last) = activity.lock() {
+                *last = Instant::now();
+            }
+        }
+        // A line that never terminates may still not grow past the cap.
+        if pending.len() > MAX_STDIO_MESSAGE {
+            return Err(invalid_data("stdio upstream line exceeds 8 MiB"));
+        }
+    }
+}
+
+/// Whether the child's stdout has bytes waiting. A pipe has no read timeout, so
+/// the child → client pump polls readiness instead of blocking inside a read:
+/// that is what lets a client disconnect end the pump while the child is quiet.
+#[cfg(windows)]
+fn pipe_has_data(stdout: &BufReader<ChildStdout>) -> io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{ERROR_BROKEN_PIPE, ERROR_PIPE_NOT_CONNECTED};
+    use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+
+    let mut available = 0u32;
+    // SAFETY: the pipe handle outlives the call and every out-pointer is valid.
+    let peeked = unsafe {
+        PeekNamedPipe(
+            stdout.get_ref().as_raw_handle() as _,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            &mut available,
+            std::ptr::null_mut(),
+        )
+    };
+    if peeked != 0 {
+        return Ok(available > 0);
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error().map(|code| code as u32) {
+        // The child closed its stdout: report ready so the read sees the end.
+        Some(ERROR_BROKEN_PIPE) | Some(ERROR_PIPE_NOT_CONNECTED) => Ok(true),
+        _ => Err(error),
+    }
+}
+
+#[cfg(not(windows))]
+fn pipe_has_data(_stdout: &BufReader<ChildStdout>) -> io::Result<bool> {
+    Ok(true)
+}
+
+fn invalid_data(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.to_string())
+}
+
+/// The RFC 6455 §4.2.2 handshake answer for a client key.
+fn accept_key(key: &str) -> String {
+    const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    let mut input = String::with_capacity(key.len() + GUID.len());
+    input.push_str(key);
+    input.push_str(GUID);
+    BASE64.encode(sha1(input.as_bytes()))
+}
+
+/// RFC 6455 §4.1: the key is base64 for exactly 16 random bytes.
+fn is_valid_ws_key(key: &str) -> bool {
+    BASE64
+        .decode(key.trim())
+        .is_ok_and(|bytes| bytes.len() == 16)
+}
+
+/// SHA-1, needed only for the WebSocket accept key. This is protocol plumbing,
+/// not a security boundary: the run ticket stays the thing that authorizes a
+/// connection, and no new dependency is worth pulling in for one handshake.
+struct Sha1 {
+    state: [u32; 5],
+    length: u64,
+    buffer: [u8; 64],
+    buffered: usize,
+}
+
+impl Sha1 {
+    fn new() -> Self {
+        Self {
+            state: [
+                0x6745_2301,
+                0xefcd_ab89,
+                0x98ba_dcfe,
+                0x1032_5476,
+                0xc3d2_e1f0,
+            ],
+            length: 0,
+            buffer: [0u8; 64],
+            buffered: 0,
+        }
+    }
+
+    fn update(&mut self, mut data: &[u8]) {
+        self.length = self.length.wrapping_add(data.len() as u64);
+        if self.buffered > 0 {
+            let take = (64 - self.buffered).min(data.len());
+            self.buffer[self.buffered..self.buffered + take].copy_from_slice(&data[..take]);
+            self.buffered += take;
+            data = &data[take..];
+            if self.buffered == 64 {
+                let block = self.buffer;
+                self.compress(&block);
+                self.buffered = 0;
+            }
+        }
+        while data.len() >= 64 {
+            let (block, rest) = data.split_at(64);
+            self.compress(block.try_into().expect("64-byte block"));
+            data = rest;
+        }
+        if !data.is_empty() {
+            self.buffer[..data.len()].copy_from_slice(data);
+            self.buffered = data.len();
+        }
+    }
+
+    fn finish(mut self) -> [u8; 20] {
+        // The bit count is read before the padding changes the length.
+        let bits = self.length.wrapping_mul(8);
+        self.update(&[0x80]);
+        while self.buffered != 56 {
+            self.update(&[0x00]);
+        }
+        self.update(&bits.to_be_bytes());
+        let mut digest = [0u8; 20];
+        for (index, word) in self.state.iter().enumerate() {
+            digest[index * 4..index * 4 + 4].copy_from_slice(&word.to_be_bytes());
+        }
+        digest
+    }
+
+    fn compress(&mut self, block: &[u8; 64]) {
+        let mut words = [0u32; 80];
+        for (index, chunk) in block.as_chunks::<4>().0.iter().enumerate() {
+            words[index] = u32::from_be_bytes(*chunk);
+        }
+        for index in 16..80 {
+            words[index] =
+                (words[index - 3] ^ words[index - 8] ^ words[index - 14] ^ words[index - 16])
+                    .rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = self.state;
+        for (index, word) in words.iter().enumerate() {
+            let (f, k) = match index {
+                0..=19 => ((b & c) | (!b & d), 0x5a82_7999),
+                20..=39 => (b ^ c ^ d, 0x6ed9_eba1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8f1b_bcdc),
+                _ => (b ^ c ^ d, 0xca62_c1d6),
+            };
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(*word);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        for (state, value) in self.state.iter_mut().zip([a, b, c, d, e]) {
+            *state = state.wrapping_add(value);
+        }
+    }
+}
+
+fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut hasher = Sha1::new();
+    hasher.update(data);
+    hasher.finish()
 }
 
 fn rewrite_head(
@@ -1014,5 +1786,497 @@ mod tests {
         .to_string();
 
         assert!(lift_subagent_task(&payload).is_none());
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        use std::fmt::Write as _;
+        let mut text = String::with_capacity(bytes.len() * 2);
+        for byte in bytes {
+            let _ = write!(text, "{byte:02x}");
+        }
+        text
+    }
+
+    #[test]
+    fn sha1_matches_the_public_vectors() {
+        assert_eq!(hex(&sha1(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+        assert_eq!(
+            hex(&sha1(b"abc")),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
+        assert_eq!(
+            hex(&sha1(
+                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+            )),
+            "84983e441c3bd26ebaae4aa1f95129e5e54670f1"
+        );
+
+        let mut hasher = Sha1::new();
+        let chunk = vec![b'a'; 1000];
+        for _ in 0..1000 {
+            hasher.update(&chunk);
+        }
+        assert_eq!(
+            hex(&hasher.finish()),
+            "34aa973cd4c4daa4f61eeb2bdbad27316534016f"
+        );
+    }
+
+    #[test]
+    fn sha1_matches_across_split_updates() {
+        let input = b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+        let mut hasher = Sha1::new();
+        for chunk in input.chunks(7) {
+            hasher.update(chunk);
+        }
+        assert_eq!(hasher.finish(), sha1(input));
+    }
+
+    #[test]
+    fn accept_key_matches_the_rfc_6455_vector() {
+        assert_eq!(
+            accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        );
+        assert!(is_valid_ws_key("dGhlIHNhbXBsZSBub25jZQ=="));
+        // Not base64, and not 16 bytes once decoded.
+        assert!(!is_valid_ws_key("not base64!"));
+        assert!(!is_valid_ws_key("YWJj"));
+    }
+
+    const TEST_MASK: [u8; 4] = [0x37, 0xfa, 0x21, 0x3d];
+
+    fn client_frame(opcode: u8, fin: bool, payload: &[u8]) -> Vec<u8> {
+        let mut frame = vec![(if fin { 0x80 } else { 0x00 }) | opcode];
+        match payload.len() {
+            length if length < 126 => frame.push(0x80 | length as u8),
+            length if length <= u16::MAX as usize => {
+                frame.push(0x80 | 126);
+                frame.extend_from_slice(&(length as u16).to_be_bytes());
+            }
+            length => {
+                frame.push(0x80 | 127);
+                frame.extend_from_slice(&(length as u64).to_be_bytes());
+            }
+        }
+        frame.extend_from_slice(&TEST_MASK);
+        frame.extend(
+            payload
+                .iter()
+                .enumerate()
+                .map(|(index, byte)| byte ^ TEST_MASK[index % 4]),
+        );
+        frame
+    }
+
+    fn decode_frames(bytes: &[u8]) -> io::Result<Vec<ClientFrame>> {
+        let mut frames = ClientFrames::new(std::io::Cursor::new(bytes.to_vec()));
+        let mut decoded = Vec::new();
+        loop {
+            match frames.next_frame() {
+                Ok(frame) => decoded.push(frame),
+                Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(decoded),
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn run_client_pump(bytes: &[u8]) -> (io::Result<()>, Vec<u8>, mpsc::Receiver<Vec<u8>>) {
+        let mut frames = ClientFrames::new(std::io::Cursor::new(bytes.to_vec()));
+        let writer = Mutex::new(Vec::new());
+        let (sender, receiver) = mpsc::channel();
+        let queue = WriteQueue {
+            sender,
+            queued: Arc::new(AtomicUsize::new(0)),
+        };
+        let result = pump_client_frames(
+            &mut frames,
+            &writer,
+            &queue,
+            &Mutex::new(Instant::now()),
+            &AtomicBool::new(false),
+        );
+        (result, writer.into_inner().unwrap(), receiver)
+    }
+
+    fn run_child_pump(bytes: &[u8]) -> (io::Result<()>, Vec<u8>) {
+        let mut reader = std::io::Cursor::new(bytes.to_vec());
+        let writer = Mutex::new(Vec::new());
+        let result = pump_child_lines(
+            &mut reader,
+            &writer,
+            &AtomicBool::new(false),
+            &Mutex::new(Instant::now()),
+            |_| Ok(true),
+        );
+        (result, writer.into_inner().unwrap())
+    }
+
+    #[test]
+    fn decodes_a_masked_text_frame() {
+        let decoded = decode_frames(&client_frame(0x1, true, br#"{"id":1}"#)).unwrap();
+
+        assert_eq!(decoded, vec![ClientFrame::Text(br#"{"id":1}"#.to_vec())]);
+    }
+
+    #[test]
+    fn reassembles_a_fragmented_message() {
+        let mut bytes = client_frame(0x1, false, b"{\"id\"");
+        // A control frame may cut into a fragmented message.
+        bytes.extend(client_frame(0x9, true, b"keep"));
+        bytes.extend(client_frame(0x0, false, b":1,"));
+        bytes.extend(client_frame(0x0, true, b"\"x\":2}"));
+
+        let decoded = decode_frames(&bytes).unwrap();
+
+        assert_eq!(
+            decoded,
+            vec![
+                ClientFrame::Ping(b"keep".to_vec()),
+                ClientFrame::Text(b"{\"id\":1,\"x\":2}".to_vec()),
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_binary_frames() {
+        let error = decode_frames(&client_frame(0x2, true, b"x")).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("binary"), "{error}");
+    }
+
+    #[test]
+    fn rejects_reserved_bits() {
+        let mut bytes = client_frame(0x1, true, b"x");
+        bytes[0] |= 0x40;
+
+        let error = decode_frames(&bytes).unwrap_err();
+
+        assert!(error.to_string().contains("reserved bits"), "{error}");
+    }
+
+    #[test]
+    fn rejects_unmasked_client_frames() {
+        // A client frame without the mask bit, as an HTTP client would send it.
+        let error = decode_frames(&[0x81, 0x02, b'h', b'i']).unwrap_err();
+
+        assert!(error.to_string().contains("not masked"), "{error}");
+    }
+
+    #[test]
+    fn rejects_an_orphan_continuation() {
+        let error = decode_frames(&client_frame(0x0, true, b"x")).unwrap_err();
+
+        assert!(error.to_string().contains("continuation"), "{error}");
+    }
+
+    #[test]
+    fn rejects_a_message_over_the_cap_without_reading_it() {
+        // Header only: the cap has to be enforced from the length field, before
+        // the 8 MiB payload would be allocated.
+        let mut bytes = vec![0x81, 0x80 | 127];
+        bytes.extend_from_slice(&(MAX_STDIO_MESSAGE as u64 + 1).to_be_bytes());
+        bytes.extend_from_slice(&TEST_MASK);
+
+        let error = decode_frames(&bytes).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("8 MiB"), "{error}");
+    }
+
+    #[test]
+    fn answers_a_ping_and_echoes_the_close() {
+        let mut bytes = client_frame(0x9, true, b"hi");
+        bytes.extend(client_frame(0x8, true, b"\x03\xe8"));
+
+        let (result, written, queue) = run_client_pump(&bytes);
+
+        result.unwrap();
+        assert_eq!(
+            written,
+            vec![0x8a, 0x02, b'h', b'i', 0x88, 0x02, 0x03, 0xe8]
+        );
+        assert!(queue.try_recv().is_err(), "a control frame queued a line");
+    }
+
+    #[test]
+    fn queues_one_line_per_message() {
+        let mut bytes = client_frame(0x1, true, br#"{"jsonrpc":"2.0"}"#);
+        // One trailing newline is tolerated on the wire.
+        bytes.extend(client_frame(0x1, true, b"{\"id\":1}\r\n"));
+
+        let (result, _, queue) = run_client_pump(&bytes);
+
+        result.unwrap();
+        // Queued lines carry their terminator, ready for the stdin writer.
+        assert_eq!(
+            queue.try_recv().unwrap(),
+            b"{\"jsonrpc\":\"2.0\"}\n".to_vec()
+        );
+        assert_eq!(queue.try_recv().unwrap(), b"{\"id\":1}\n".to_vec());
+        assert!(queue.try_recv().is_err());
+    }
+
+    #[test]
+    fn rejects_a_message_that_is_several_lines() {
+        let (result, _, _) = run_client_pump(&client_frame(0x1, true, b"{\"a\":1}\n{\"b\":2}\n"));
+
+        let error = result.unwrap_err();
+
+        assert!(error.to_string().contains("single NDJSON line"), "{error}");
+    }
+
+    #[test]
+    fn writes_one_line_per_message_to_the_child() {
+        let mut bytes = client_frame(0x1, true, br#"{"jsonrpc":"2.0"}"#);
+        bytes.extend(client_frame(0x1, true, b"{\"id\":1}"));
+        let mut frames = ClientFrames::new(std::io::Cursor::new(bytes));
+        let writer = Mutex::new(Vec::new());
+        let (sender, receiver) = mpsc::channel();
+        let queued = Arc::new(AtomicUsize::new(0));
+        let queue = WriteQueue {
+            sender,
+            queued: Arc::clone(&queued),
+        };
+        pump_client_frames(
+            &mut frames,
+            &writer,
+            &queue,
+            &Mutex::new(Instant::now()),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        drop(queue);
+
+        let (stdin, result) = write_child_stdin(Vec::new(), receiver, Arc::clone(&queued));
+
+        result.unwrap();
+        assert_eq!(stdin, b"{\"jsonrpc\":\"2.0\"}\n{\"id\":1}\n");
+        assert_eq!(queued.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn rejects_a_write_queue_over_the_cap() {
+        let (sender, _receiver) = mpsc::channel();
+        let queue = WriteQueue {
+            sender,
+            queued: Arc::new(AtomicUsize::new(0)),
+        };
+        // Each queued line also carries its newline, so three quarters fit and
+        // the fourth does not.
+        let chunk = vec![b'x'; MAX_STDIO_QUEUE / 4];
+        for _ in 0..3 {
+            queue.push(chunk.clone()).unwrap();
+        }
+
+        let error = queue.push(chunk).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert!(error.to_string().contains("4 MiB"), "{error}");
+    }
+
+    #[test]
+    fn forwards_lines_and_skips_the_noise() {
+        let (result, written) = run_child_pump(b"one\r\n\n two\n");
+
+        result.unwrap();
+        assert_eq!(
+            written,
+            [0x81, 3, b'o', b'n', b'e', 0x81, 4, b' ', b't', b'w', b'o']
+        );
+    }
+
+    #[test]
+    fn drops_a_half_line_at_eof() {
+        let (result, written) = run_child_pump(b"done\n{\"partial\"");
+
+        result.unwrap();
+        assert_eq!(written, [0x81, 4, b'd', b'o', b'n', b'e']);
+    }
+
+    #[test]
+    fn rejects_a_line_over_the_cap() {
+        let bytes = vec![b'x'; MAX_STDIO_MESSAGE + 1];
+
+        let (result, _) = run_child_pump(&bytes);
+
+        let error = result.unwrap_err();
+        assert!(error.to_string().contains("8 MiB"), "{error}");
+    }
+
+    /// The stdio tests need a real Windows child; `cmd.exe` built-ins write
+    /// their output straight to the pipe, without the line buffering `findstr`
+    /// and friends add when their stdout is redirected.
+    #[cfg(windows)]
+    fn spawn_child(arguments: &[&str]) -> (std::process::Child, ChildStdioPipes) {
+        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        let mut child = std::process::Command::new(format!(r"{system_root}\System32\cmd.exe"))
+            .args(arguments)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("cmd.exe");
+        let pipes = ChildStdioPipes {
+            stdin: child.stdin.take().expect("stdin pipe"),
+            stdout: BufReader::new(child.stdout.take().expect("stdout pipe")),
+        };
+        (child, pipes)
+    }
+
+    /// Reads one line from stdin and echoes it, then exits.
+    #[cfg(windows)]
+    fn echo_child() -> (std::process::Child, ChildStdioPipes) {
+        spawn_child(&["/v:on", "/d", "/c", "set /p line=& echo(!line!"])
+    }
+
+    /// Stays alive without ever writing to the child's stdin.
+    #[cfg(windows)]
+    fn quiet_child() -> (std::process::Child, ChildStdioPipes) {
+        spawn_child(&["/d", "/c", "ping", "-n", "30", "127.0.0.1"])
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn answers_the_handshake_and_pumps_a_line_each_way() {
+        let (mut child, pipes) = echo_child();
+        let proxy = AcpBridge::start_child_stdio(pipes).unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        client
+            .write_all(handshake(proxy.port, &proxy.ticket).as_bytes())
+            .unwrap();
+
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+        assert!(
+            response.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="),
+            "{response}"
+        );
+
+        // The tunnel owns the child: a second authorized client is refused.
+        let mut second = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        second
+            .write_all(handshake(proxy.port, &proxy.ticket).as_bytes())
+            .unwrap();
+        let refused = read_test_head(&mut second);
+        assert!(refused.starts_with("HTTP/1.1 503"), "{refused}");
+
+        let line = br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        client.write_all(&client_frame(0x1, true, line)).unwrap();
+        assert_eq!(read_server_frame(&mut client), line);
+
+        // The child exits right after echoing, so the bridge owes the client a
+        // close frame instead of a reset.
+        let mut goodbye = [0u8; 2];
+        client.read_exact(&mut goodbye).unwrap();
+        assert_eq!(goodbye, [0x88, 0x00]);
+
+        let _ = child.wait();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_a_child_stdio_handshake_without_a_key() {
+        let (mut child, pipes) = echo_child();
+        let proxy = AcpBridge::start_child_stdio(pipes).unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .write_all(
+                format!(
+                    "GET /acp?token={} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\r\n",
+                    proxy.ticket, proxy.port
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .write_all(
+                format!(
+                    "GET /acp?token={} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: not-a-key\r\nSec-WebSocket-Version: 13\r\n\r\n",
+                    proxy.ticket, proxy.port
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn echoes_the_ticket_subprotocol_on_a_child_stdio_handshake() {
+        let (mut child, pipes) = echo_child();
+        let proxy = AcpBridge::start_child_stdio(pipes).unwrap();
+        let protocol = format!("zoder-ticket.{}", proxy.ticket);
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .write_all(
+                format!(
+                    "GET /acp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {protocol}\r\n\r\n",
+                    proxy.port
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+
+        let response = read_test_head(&mut client);
+
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+        assert!(
+            response.contains(&format!("Sec-WebSocket-Protocol: {protocol}")),
+            "{response}"
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_reconnecting_client_finds_the_same_child() {
+        let (mut child, pipes) = quiet_child();
+        let proxy = AcpBridge::start_child_stdio(pipes).unwrap();
+        let mut first = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        first
+            .write_all(handshake(proxy.port, &proxy.ticket).as_bytes())
+            .unwrap();
+        assert!(read_test_head(&mut first).starts_with("HTTP/1.1 101"));
+        drop(first);
+
+        // The tunnel has to notice the disconnect and put the pipes back before
+        // the next client can attach to the child that is still running.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            client
+                .write_all(handshake(proxy.port, &proxy.ticket).as_bytes())
+                .unwrap();
+            let response = read_test_head(&mut client);
+            if response.starts_with("HTTP/1.1 101") {
+                break;
+            }
+            assert!(response.starts_with("HTTP/1.1 503"), "{response}");
+            assert!(
+                Instant::now() < deadline,
+                "the child's pipes were never handed back"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }

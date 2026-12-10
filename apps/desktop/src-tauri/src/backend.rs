@@ -508,6 +508,12 @@ impl StdioSupervisor {
         self.stdout.take()
     }
 
+    /// Hands the stdin pipe to the ACP pump (EB T004). Holding it elsewhere
+    /// would keep the child from ever seeing the end of its input.
+    pub fn take_stdin(&mut self) -> Option<ChildStdin> {
+        self.stdin.take()
+    }
+
     /// The last [`STDERR_TAIL_BYTES`] of stderr. Not redacted and not logged:
     /// callers decide what may be shown.
     pub fn stderr_tail(&self) -> String {
