@@ -1534,6 +1534,210 @@ fn parse_where_output(stdout: &[u8]) -> Vec<String> {
         .collect()
 }
 
+/// A preset command turned into something a `BackendProfile` can spawn
+/// (FR-016, AC-017) — EB T030.
+///
+/// The preferred form is ordinary argv — `node.exe`, `npx-cli.js`, the preset
+/// arguments — so [`build_stdio_command`] can spawn it unchanged. The fallback's
+/// last argument is a `cmd.exe` composite command line instead, and that one has
+/// to reach the child through [`std::os::windows::process::CommandExt::raw_arg`]
+/// (see [`cmd_wrapper_command`]): Rust re-quotes argv, `cmd.exe` does not
+/// unescape the backslashes that produces, and the wrapper then fails before the
+/// program runs. Handing the fallback to a plain argv entry is a bug, not a
+/// style choice.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ResolvedPresetCommand {
+    /// An existing file: `node.exe` in the preferred form, `cmd.exe` otherwise.
+    pub command: String,
+    /// `npx-cli.js` plus the preset arguments, or the `/d /s /c` wrapper.
+    pub args: Vec<String>,
+}
+
+/// Resolves the `npx` preset command into something [`build_stdio_command`] can
+/// spawn. Errors carry no environment values.
+///
+/// Preferred form: `where.exe`'s `node` plus the `npx-cli.js` that ships beside
+/// the `npx` shim, so nothing goes through a shell. Fallback: the fixed
+/// `%SystemRoot%\System32\cmd.exe` running the shim with `/d /s /c`, whose
+/// composite argument quotes every token and rejects the ones `cmd.exe` cannot
+/// quote (see [`quote_cmd_token`]). Only Windows is supported; elsewhere this
+/// returns `Err` (the product is Windows-only).
+pub fn resolve_npx(args: &[String]) -> Result<ResolvedPresetCommand, String> {
+    if !cfg!(windows) {
+        return Err("resolving the npx preset is only implemented on Windows".to_string());
+    }
+    let shim = resolve_npx_shim()?;
+
+    if let Some(node) = first_existing_file(crate::backend_presets::Dependency::Node.where_name()) {
+        if let Some(cli) = npx_cli_candidates(&shim).into_iter().next() {
+            let mut resolved = Vec::with_capacity(args.len() + 1);
+            resolved.push(path_text(&cli, "the npx script path")?);
+            resolved.extend(args.iter().cloned());
+            return Ok(ResolvedPresetCommand {
+                command: path_text(&node, "the node path")?,
+                args: resolved,
+            });
+        }
+    }
+
+    let (interpreter, argv) = cmd_wrapper_argv(&shim, args)?;
+    Ok(ResolvedPresetCommand {
+        command: path_text(&interpreter, "the command interpreter path")?,
+        args: argv,
+    })
+}
+
+/// The `npx` shim `where.exe` reported, preferring a runnable `.cmd`/`.exe`.
+///
+/// `where.exe` appends PATHEXT, so the answer usually holds the extension-less
+/// shell script first; the extension-less entry cannot be spawned, hence the
+/// preference. No hit at all means the preset is unusable.
+fn resolve_npx_shim() -> Result<PathBuf, String> {
+    let probe = probe_dependency(crate::backend_presets::Dependency::Npx.where_name());
+    let runnable = probe.resolved.iter().find(|path| {
+        Path::new(path)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("exe")
+            })
+    });
+    runnable
+        .or_else(|| probe.resolved.first())
+        .map(PathBuf::from)
+        .ok_or_else(|| "npx was not found".to_string())
+}
+
+/// The first path `where.exe` listed for `token` that is a real file.
+fn first_existing_file(token: &str) -> Option<PathBuf> {
+    probe_dependency(token)
+        .resolved
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|path| path.is_file())
+}
+
+/// `npx-cli.js` candidates beside the `npx` shim, in precedence order, keeping
+/// only the ones that exist.
+///
+/// The npm bundle puts the script one level up from its own `bin` directory, so
+/// a global install answers through `<dir>\node_modules\npm\bin\npx-cli.js`
+/// while a copied-in shim may keep it as a sibling.
+fn npx_cli_candidates(shim: &Path) -> Vec<PathBuf> {
+    let Some(directory) = shim.parent() else {
+        return Vec::new();
+    };
+    let candidates = [
+        directory.join("npx-cli.js"),
+        directory
+            .join("node_modules")
+            .join("npm")
+            .join("bin")
+            .join("npx-cli.js"),
+    ];
+    candidates
+        .into_iter()
+        .filter(|path| path.is_file())
+        .collect()
+}
+
+/// `%SystemRoot%\System32\cmd.exe`, the only interpreter the fallback uses.
+///
+/// The path is fixed rather than searched for, exactly like `where.exe` above.
+/// The error names this system path, which is no secret.
+fn cmd_interpreter() -> Result<PathBuf, String> {
+    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    let interpreter = Path::new(&system_root).join("System32").join("cmd.exe");
+    if !interpreter.is_file() {
+        return Err(format!(
+            "cmd.exe was not found at {}",
+            interpreter.display()
+        ));
+    }
+    Ok(interpreter)
+}
+
+/// The fallback argv: `["/d", "/s", "/c", composite]`.
+fn cmd_wrapper_argv(program: &Path, args: &[String]) -> Result<(PathBuf, Vec<String>), String> {
+    let interpreter = cmd_interpreter()?;
+    let composite = cmd_composite(program, args)?;
+    Ok((
+        interpreter,
+        vec![
+            "/d".to_string(),
+            "/s".to_string(),
+            "/c".to_string(),
+            composite,
+        ],
+    ))
+}
+
+/// A ready fallback command for `program`.
+///
+/// The composite is appended with `raw_arg` so Rust's argv re-quoting cannot
+/// inject backslashes before the quotes `cmd.exe` has to strip itself.
+#[cfg(windows)]
+fn cmd_wrapper_command(program: &Path, args: &[String]) -> Result<Command, String> {
+    use std::os::windows::process::CommandExt;
+
+    let (interpreter, argv) = cmd_wrapper_argv(program, args)?;
+    let Some((composite, switches)) = argv.split_last() else {
+        return Err("the cmd.exe wrapper produced no arguments".to_string());
+    };
+    let mut command = crate::platform::quiet_command(&interpreter);
+    command.args(switches).raw_arg(composite);
+    Ok(command)
+}
+
+/// The `/c` composite: every token quoted, the program and all arguments joined
+/// with single spaces, then one outer pair of double quotes.
+///
+/// `/s` strips exactly that outer pair, so `cmd.exe` is left with the quoted
+/// tokens and nothing unquoted. No shell fragment is ever concatenated outside
+/// the quotes, and [`quote_cmd_token`] rejects the values that could break out
+/// of them.
+fn cmd_composite(program: &Path, args: &[String]) -> Result<String, String> {
+    let program = path_text(program, "the command path")?;
+    let mut quoted = Vec::with_capacity(args.len() + 1);
+    quoted.push(quote_cmd_token(&program, 0)?);
+    for (index, argument) in args.iter().enumerate() {
+        quoted.push(quote_cmd_token(argument, index + 1)?);
+    }
+    Ok(format!("\"{}\"", quoted.join(" ")))
+}
+
+/// One `cmd.exe` token, double-quoted unconditionally.
+///
+/// Spaces and the metacharacters `& | < > ^ ( )` are literal inside quotes, so
+/// quoting everything costs nothing. The characters that cannot be made literal
+/// are rejected instead: `"` cannot be escaped reliably by `cmd.exe`, `%` would
+/// expand an environment variable, `!` is the delayed-expansion trigger, and a
+/// control character (CR, LF, BEL, ...) would split or garble the line. The
+/// error names the 1-based argument index and never the value; index 0 is the
+/// program path.
+fn quote_cmd_token(token: &str, position: usize) -> Result<String, String> {
+    let unquotable =
+        |character: char| matches!(character, '"' | '%' | '!') || character.is_control();
+    if token.chars().any(unquotable) {
+        return Err(if position == 0 {
+            "the command path contains a character cmd.exe cannot quote".to_string()
+        } else {
+            format!("argument {position} contains a character cmd.exe cannot quote")
+        });
+    }
+    if token.is_empty() {
+        return Ok("\"\"".to_string());
+    }
+    Ok(format!("\"{token}\""))
+}
+
+/// A path as UTF-8 text for argv, without echoing the path on failure.
+fn path_text(path: &Path, label: &str) -> Result<String, String> {
+    path.to_str()
+        .map(str::to_string)
+        .ok_or_else(|| format!("{label} is not valid UTF-8"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3528,7 +3732,9 @@ mod tests {
 
         let resolved = parse_where_output(output.as_bytes());
 
-        assert_eq!(resolved.len(), WHERE_MAX_ENTRIES);
+        // A literal, not `WHERE_MAX_ENTRIES`: a drifted constant has to fail
+        // this test rather than move the bound along with it.
+        assert_eq!(resolved.len(), 8);
         assert_eq!(resolved[0], "C:\\tools\\0\\node.exe");
         assert_eq!(resolved[7], "C:\\tools\\7\\node.exe");
     }
@@ -3593,6 +3799,209 @@ mod tests {
                     "{path} is not cmd.exe"
                 );
                 assert!(Path::new(path).is_absolute(), "{path} is not absolute");
+            }
+        }
+    }
+
+    /// `quote_cmd_token` is pure, so the interesting tokens are covered without
+    /// a process: everything `cmd.exe` treats literally inside quotes survives
+    /// with its quotes, everything that would break out is rejected.
+    #[test]
+    fn quotes_cmd_tokens_and_keeps_literals_inside_the_quotes() {
+        assert_eq!(quote_cmd_token("token", 1).unwrap(), "\"token\"");
+        assert_eq!(quote_cmd_token("a b", 1).unwrap(), "\"a b\"");
+        assert_eq!(quote_cmd_token("", 2).unwrap(), "\"\"");
+        for token in ["&", "|", "<", ">", "^", "(", ")", "a&b|c", "<x>", "(y)"] {
+            assert_eq!(
+                quote_cmd_token(token, 1).unwrap(),
+                format!("\"{token}\""),
+                "{token} was not kept literal"
+            );
+        }
+    }
+
+    /// The four classes `cmd.exe` cannot take literally, and a control character
+    /// beyond CR/LF. The error names the position and never the value.
+    #[test]
+    fn rejects_the_tokens_cmd_exe_cannot_quote() {
+        for token in ["\"", "%", "!", "%PATH%", "a!b", "line\n", "line\r", "\u{7}"] {
+            let error = quote_cmd_token(token, 3).unwrap_err();
+            assert!(error.contains('3'), "{error} does not name the position");
+            assert!(
+                !error.contains('%') && !error.contains('!'),
+                "{error} echoes the value"
+            );
+        }
+        // The program path is position 0 and gets its own wording.
+        let error = quote_cmd_token("50%", 0).unwrap_err();
+        assert!(error.contains("command path"), "{error}");
+    }
+
+    /// `/s` strips exactly one outer pair of quotes, so the composite has to be
+    /// one outer pair around quoted tokens, joined by single spaces, and must
+    /// carry no backslash escaping of its own.
+    #[test]
+    fn builds_one_outer_quote_pair_around_the_quoted_tokens() {
+        let composite = cmd_composite(
+            Path::new("tools/npx.cmd"),
+            &["a".to_string(), "b c".to_string()],
+        )
+        .unwrap();
+
+        assert_eq!(
+            composite,
+            format!(
+                "\"{}\"",
+                ["\"tools/npx.cmd\"", "\"a\"", "\"b c\""].join(" ")
+            )
+        );
+        assert_eq!(composite.matches('"').count(), 8);
+        assert!(composite.starts_with('"') && composite.ends_with('"'));
+        // The outer pair sits flush against the first and last token quotes:
+        // `""<program>" "<a>""` is the shape `/s` is designed to unwrap.
+        assert!(composite.starts_with("\"\"") && composite.ends_with("\"\""));
+        assert!(!composite.contains('\\'), "{composite}");
+    }
+
+    /// The rejected classes reach the composite through the argument index, so a
+    /// preset argument can never become shell syntax.
+    #[test]
+    fn composite_rejects_an_argument_it_cannot_quote() {
+        let error = cmd_composite(
+            Path::new("tools/npx.cmd"),
+            &["ok".to_string(), "50%".to_string()],
+        )
+        .unwrap_err();
+
+        assert!(error.contains('2'), "{error}");
+        assert!(!error.contains('%'), "{error}");
+    }
+
+    /// Both scripts on disk: the sibling wins and the bundle copy stays second.
+    #[test]
+    fn finds_the_npx_script_next_to_the_shim_first() {
+        let root = temp_root("npx-cli-sibling");
+        let shim = root.join("npx.cmd");
+        fs::write(&shim, "").unwrap();
+        let sibling = root.join("npx-cli.js");
+        fs::write(&sibling, "").unwrap();
+        let nested = root
+            .join("node_modules")
+            .join("npm")
+            .join("bin")
+            .join("npx-cli.js");
+        fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        fs::write(&nested, "").unwrap();
+
+        // Both exist, so the precedence order itself is what is asserted.
+        assert_eq!(npx_cli_candidates(&shim), vec![sibling, nested]);
+        fs::remove_dir_all(root).ok();
+    }
+
+    /// A global npm install keeps only the bundle copy, which is a valid answer.
+    #[test]
+    fn finds_the_npx_script_in_the_npm_bundle() {
+        let root = temp_root("npx-cli-nested");
+        let shim = root.join("npx.cmd");
+        fs::write(&shim, "").unwrap();
+        let nested = root
+            .join("node_modules")
+            .join("npm")
+            .join("bin")
+            .join("npx-cli.js");
+        fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        fs::write(&nested, "").unwrap();
+
+        assert_eq!(npx_cli_candidates(&shim), vec![nested]);
+        fs::remove_dir_all(root).ok();
+    }
+
+    /// Neither exists: an empty list, which pushes `resolve_npx` onto the
+    /// `cmd.exe` wrapper.
+    #[test]
+    fn finds_no_npx_script_without_one_on_disk() {
+        let root = temp_root("npx-cli-absent");
+        let shim = root.join("npx.cmd");
+        fs::write(&shim, "").unwrap();
+
+        assert!(npx_cli_candidates(&shim).is_empty());
+        fs::remove_dir_all(root).ok();
+    }
+
+    /// The wrapper has to survive a real spawn, not just a string comparison:
+    /// the temp directory name carries a space, the program path is therefore
+    /// spaced, one argument is spaced and one carries an unquoted `&`. All three
+    /// have to arrive at the program literally.
+    #[cfg(windows)]
+    mod cmd_wrapper {
+        use super::*;
+
+        /// Reports its first two arguments between brackets. `set` with quotes
+        /// keeps the `&` out of the parse, and delayed expansion prints the value
+        /// without re-parsing it.
+        const PROBE: &str = "@echo off\r\n\
+setlocal enabledelayedexpansion\r\n\
+set \"ARG1=%~1\"\r\n\
+set \"ARG2=%~2\"\r\n\
+echo ARG1=[!ARG1!]\r\n\
+echo ARG2=[!ARG2!]\r\n";
+
+        #[test]
+        fn delivers_spaces_a_spaced_program_and_a_metacharacter_literally() {
+            let root = temp_root("npx wrapper");
+            let program = root.join("probe.cmd");
+            fs::write(&program, PROBE).unwrap();
+
+            let child = cmd_wrapper_command(&program, &["a b".to_string(), "c&d".to_string()])
+                .unwrap()
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let output = child.wait_with_output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+
+            assert!(output.status.success(), "{stdout:?} {stderr:?}");
+            assert!(stdout.contains("ARG1=[a b]"), "{stdout:?}");
+            assert!(stdout.contains("ARG2=[c&d]"), "{stdout:?}");
+            fs::remove_dir_all(root).ok();
+        }
+
+        /// Availability is host-dependent, so only the shape is asserted: the
+        /// command is an existing file and, in the preferred form, the first
+        /// argument is the `npx-cli.js` that sits beside it.
+        #[test]
+        fn resolves_the_npx_preset_on_this_host() {
+            let resolved = resolve_npx(&["-y".to_string(), "@x@1.0.0".to_string()]).unwrap();
+
+            assert!(
+                Path::new(&resolved.command).is_file(),
+                "{} is not a file",
+                resolved.command
+            );
+            let preferred = Path::new(&resolved.command)
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("node.exe"));
+            if preferred {
+                assert!(
+                    resolved.args[0]
+                        .to_ascii_lowercase()
+                        .ends_with("npx-cli.js"),
+                    "{}",
+                    resolved.args[0]
+                );
+                assert!(Path::new(&resolved.args[0]).is_file());
+                assert_eq!(resolved.args.len(), 3);
+                assert_eq!(resolved.args[1], "-y");
+                assert_eq!(resolved.args[2], "@x@1.0.0");
+            } else {
+                assert_eq!(resolved.args[0], "/d");
+                assert_eq!(resolved.args[1], "/s");
+                assert_eq!(resolved.args[2], "/c");
+                assert!(resolved.args[3].starts_with('"'));
+                assert!(resolved.args[3].ends_with('"'));
             }
         }
     }

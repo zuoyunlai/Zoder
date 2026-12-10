@@ -7,9 +7,11 @@
 //! starts a backend, and nothing here spawns a process.
 //!
 //! Command names stay bare (`goose`, `npx`, `gemini`). `build_stdio_command`
-//! only accepts a command that names an existing file, and resolving these
-//! names — including the Windows `npx.cmd` wrapper — is EB T029/T030, so a
-//! preset is never a runtime profile.
+//! only accepts a command that names an existing file. `where.exe` probing is
+//! EB T029 (`backend::probe_preset_dependencies`); turning the `npx` shim into a
+//! spawnable command — the Windows `npx.cmd` wrapper and its `npx-cli.js`
+//! preference — is EB T030 (`backend::resolve_npx`). A preset is therefore never
+//! itself a runtime profile.
 //!
 //! Everything below is public for EB T029 (dependency probing) and EB T031
 //! (the selector); no runtime code reads the preset table yet. T029 reads
