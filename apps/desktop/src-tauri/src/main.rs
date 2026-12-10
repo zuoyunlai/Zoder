@@ -164,6 +164,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         exiting: std::sync::atomic::AtomicBool::new(false),
         job: Mutex::new(None),
         backend_generation: std::sync::atomic::AtomicU64::new(0),
+        apply_epoch: std::sync::atomic::AtomicU64::new(0),
         active: std::sync::RwLock::new(active),
         status: std::sync::RwLock::new(status),
         external: Mutex::new(None),
@@ -202,15 +203,16 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
             start_preview_proxy(app)?;
             let handle = app.handle().clone();
             let profile = profile.clone();
-            // Captured before the thread does any work: a select that switches
-            // while this start is spawning supersedes it, and the late store is
-            // refused instead of clobbering the switched-to backend.
-            let expected_generation = state
-                .backend_generation
-                .load(std::sync::atomic::Ordering::SeqCst);
+            // Captured before the thread does any work: a switch bumps
+            // `apply_epoch` while this start is spawning and thereby supersedes
+            // it, and the late store is refused instead of clobbering the
+            // switched-to backend. A `backend_save`/`backend_delete`/death-monitor
+            // bump of the public generation deliberately does not, because it
+            // leaves this start as the owner of the runtime.
+            let expected_apply_epoch = state.apply_epoch.load(std::sync::atomic::Ordering::SeqCst);
             std::thread::spawn(move || {
                 let state = handle.state::<BackendState>();
-                match crate::bootstrap::apply_external(&state, &profile, expected_generation) {
+                match crate::bootstrap::apply_external(&state, &profile, expected_apply_epoch) {
                     // A cancel during exit and a start that already lost the
                     // runtime to a switch are not failures: stay silent.
                     Err(error) if crate::backend::is_cancelled(&error) => {}
@@ -253,8 +255,9 @@ fn start_preview_proxy(app: &tauri::App) -> Result<(), String> {
 /// The `Ready` gate keeps a switch from being mistaken for a crash — a switch
 /// sets `Starting` before it stops the old child. The generation bump drops a
 /// reconnect that started against the backend that just died (TECH.md:107), so it
-/// cannot be applied to a dead upstream. A WebSocket upstream's disconnect status
-/// stays with EB T011/T035.
+/// cannot be applied to a dead upstream; it deliberately leaves `apply_epoch`
+/// alone, so it never supersedes an in-flight start. A WebSocket upstream's
+/// disconnect status stays with EB T011/T035.
 fn spawn_external_backend_monitor(app: &tauri::App) {
     let handle = app.handle().clone();
     std::thread::spawn(move || loop {

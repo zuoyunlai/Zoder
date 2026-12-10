@@ -103,8 +103,18 @@ pub struct BackendState {
     /// active profile's transport): a select, a delete of the active profile that
     /// falls back to bundled, and a save that replaces the active profile's
     /// transport. A reconnect that started against an older backend is dropped
-    /// instead of applied.
+    /// instead of applied. This is the *public* epoch; runtime ownership is
+    /// tracked separately by `apply_epoch` below, so a file-level bump never
+    /// invalidates an in-flight start.
     pub backend_generation: std::sync::atomic::AtomicU64,
+    /// The private runtime-ownership epoch. Bumped **only** by
+    /// `bootstrap::switch_runtime`, under `RUNTIME_APPLY`, at the start of every
+    /// switch; read only by that module's apply guard. It exists to invalidate a
+    /// startup apply that began before a switch took the runtime over, so a
+    /// file-level change to `backends.json` cannot poison an in-flight start.
+    /// Never exposed to the UI: `backend_generation` stays the public reconnect
+    /// epoch. Initialized to 0.
+    pub apply_epoch: std::sync::atomic::AtomicU64,
     /// The backend this process intends to run; initialized from `backends.json`
     /// by startup and changed only by a switch.
     pub active: std::sync::RwLock<ActiveBackend>,

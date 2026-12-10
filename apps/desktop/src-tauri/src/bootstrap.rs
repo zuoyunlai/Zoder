@@ -418,7 +418,9 @@ pub fn backend_list() -> Result<BackendListView, String> {
 ///
 /// Saving a new transport for the *active* profile changes the effective backend,
 /// so it bumps `backend_generation` before the event: a reconnect still in flight
-/// against the replaced transport is dropped instead of applied.
+/// against the replaced transport is dropped instead of applied. It deliberately
+/// leaves `apply_epoch` alone — a save does not take the runtime over, so a start
+/// that is already running stays its owner.
 #[tauri::command]
 pub fn backend_save(
     profile: backend::BackendProfile,
@@ -438,7 +440,8 @@ pub fn backend_save(
 ///
 /// That fallback changes the effective backend, so it bumps `backend_generation`
 /// before the event, exactly like a select: a reconnect that started against the
-/// deleted backend must not be applied to the bundled one.
+/// deleted backend must not be applied to the bundled one. Like a save it leaves
+/// `apply_epoch` alone: the deletion does not take the runtime over.
 ///
 /// The running backend is untouched (the same rule as a failed select: FR-015
 /// never tears down implicitly); EB T011 dispatches the restart by kind.
@@ -554,6 +557,12 @@ fn resolve_switch_target(file: &backend::BackendsFile, id: &str) -> Result<Switc
 /// Returned when a start finished after the runtime it was meant for had already
 /// been replaced. The startup path treats it exactly like a cancel: silent, no
 /// event, no status write.
+///
+/// Supersession is decided solely by [`BackendState::apply_epoch`], the private
+/// runtime-ownership epoch that only [`switch_runtime`] bumps. A change to
+/// `backends.json` (`backend_save`, `backend_delete`, the external death monitor)
+/// bumps only the public `backend_generation` and therefore never supersedes a
+/// start that still owns the runtime.
 pub const START_SUPERSEDED: &str = "backend start superseded";
 
 /// True when `error` reports a superseded start rather than a real failure, so a
@@ -563,9 +572,14 @@ pub fn is_superseded(error: &str) -> bool {
 }
 
 /// Serializes "start the runtime" against "switch the runtime": a switch holds it
-/// from `Starting` through the final status, and every startup store happens
+/// around claiming the runtime and its teardown, and every startup store happens
 /// under it, so a multi-second external spawn cannot land between a switch's
 /// teardown and its start.
+///
+/// It is deliberately **not** held across the slow start itself (neither the
+/// sidecar spawn nor an external spawn/dial): the ownership check on
+/// [`BackendState::apply_epoch`] is what keeps a late startup store out, so a
+/// select blocked behind a startup apply waits only for the short teardown.
 static RUNTIME_APPLY: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn lock_runtime() -> std::sync::MutexGuard<'static, ()> {
@@ -575,17 +589,18 @@ fn lock_runtime() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// True once the runtime no longer belongs to the start that captured
-/// `expected_generation`: something bumped the epoch, or the app is exiting.
-fn superseded(state: &BackendState, expected_generation: u64) -> bool {
-    state.backend_generation.load(Ordering::SeqCst) != expected_generation
+/// `expected_apply_epoch`: a switch bumped [`BackendState::apply_epoch`], or the
+/// app is exiting.
+fn superseded(state: &BackendState, expected_apply_epoch: u64) -> bool {
+    state.apply_epoch.load(Ordering::SeqCst) != expected_apply_epoch
         || state.exiting.load(Ordering::SeqCst)
 }
 
 /// Records a failed start as `error` — unless the runtime was superseded
 /// meanwhile, in which case nothing is written: a stale start must not overwrite
 /// the status the newer owner already published.
-fn fail_start(state: &BackendState, expected_generation: u64, reason: String) -> String {
-    if superseded(state, expected_generation) {
+fn fail_start(state: &BackendState, expected_apply_epoch: u64, reason: String) -> String {
+    if superseded(state, expected_apply_epoch) {
         return START_SUPERSEDED.to_string();
     }
     state.set_status(BackendRunStatus::error(reason.clone()));
@@ -654,31 +669,34 @@ fn stop_running(state: &BackendState) {
 ///   nothing is stored and no status is written.
 /// - `Err(reason)` — `status = Error(reason)` and no bridge is left behind.
 ///
-/// Guard: the whole apply runs under [`RUNTIME_APPLY`] and every store also
-/// checks that `expected_generation` — captured by the caller before the work
-/// began — still describes the runtime. A late startup apply therefore can never
-/// replace a backend a select switched to (FR-015).
+/// Guard: the apply's state stores run under [`RUNTIME_APPLY`] and every one of
+/// them also checks that `expected_apply_epoch` — the private runtime epoch the
+/// caller captured before the work began — still describes the runtime. A late
+/// startup apply therefore can never replace a backend a select switched to
+/// (FR-015). Only [`switch_runtime`] bumps that epoch; a `backend_save`,
+/// `backend_delete` or death-monitor bump of the public `backend_generation`
+/// leaves this start as the runtime owner, so it still stores its result.
 ///
 /// Reasons stay user-facing and never carry a URL or a token: the URL policy
 /// messages from the bridge describe the rule, not the address.
 pub fn apply_external(
     state: &BackendState,
     profile: &backend::BackendProfile,
-    expected_generation: u64,
+    expected_apply_epoch: u64,
 ) -> Result<(), String> {
     let _guard = lock_runtime();
-    apply_external_locked(state, profile, expected_generation)
+    apply_external_locked(state, profile, expected_apply_epoch)
 }
 
 /// [`apply_external`] with [`RUNTIME_APPLY`] already held by the caller.
 fn apply_external_locked(
     state: &BackendState,
     profile: &backend::BackendProfile,
-    expected_generation: u64,
+    expected_apply_epoch: u64,
 ) -> Result<(), String> {
     match &profile.transport {
         backend::BackendTransport::Stdio { .. } => {
-            apply_external_stdio(state, profile, expected_generation)
+            apply_external_stdio(state, profile, expected_apply_epoch)
         }
         backend::BackendTransport::WebSocket { url, token_ref } => {
             if token_ref.is_some() {
@@ -686,7 +704,7 @@ fn apply_external_locked(
                 // the token would only fail at the remote.
                 return Err(fail_start(
                     state,
-                    expected_generation,
+                    expected_apply_epoch,
                     "WebSocket 后端凭据引用尚未接入（EB T019）".to_string(),
                 ));
             }
@@ -694,7 +712,7 @@ fn apply_external_locked(
                 Ok(bridge) => {
                     // A superseded start drops the bridge, which closes its
                     // listener; nothing is stored and no status is written.
-                    if superseded(state, expected_generation) {
+                    if superseded(state, expected_apply_epoch) {
                         return Err(START_SUPERSEDED.to_string());
                     }
                     state.set_proxy(Some(bridge));
@@ -703,21 +721,21 @@ fn apply_external_locked(
                 }
                 Err(error) => Err(fail_start(
                     state,
-                    expected_generation,
+                    expected_apply_epoch,
                     format!("无法连接 WebSocket 后端：{error}"),
                 )),
             }
         }
         backend::BackendTransport::Ssh { .. } => Err(fail_start(
             state,
-            expected_generation,
+            expected_apply_epoch,
             "SSH 后端将在 remote-workspace 规格中启用".to_string(),
         )),
         // Startup and select both map a bundled transport to the bundled target,
         // so this arm is unreachable; refusing loudly beats a silent mismatch.
         backend::BackendTransport::Bundled => Err(fail_start(
             state,
-            expected_generation,
+            expected_apply_epoch,
             "内置后端不经过外部启动路径".to_string(),
         )),
     }
@@ -726,7 +744,7 @@ fn apply_external_locked(
 fn apply_external_stdio(
     state: &BackendState,
     profile: &backend::BackendProfile,
-    expected_generation: u64,
+    expected_apply_epoch: u64,
 ) -> Result<(), String> {
     // The T003 retry budget; the credential values arrive in EB T019, so the
     // child gets only the whitelisted environment for now.
@@ -745,7 +763,7 @@ fn apply_external_stdio(
         Err(error) => {
             return Err(fail_start(
                 state,
-                expected_generation,
+                expected_apply_epoch,
                 format!("外部后端启动失败：{error}"),
             ))
         }
@@ -755,7 +773,7 @@ fn apply_external_stdio(
         supervisor.stop();
         return Err(fail_start(
             state,
-            expected_generation,
+            expected_apply_epoch,
             "外部后端未提供标准输入输出管道".to_string(),
         ));
     };
@@ -769,27 +787,27 @@ fn apply_external_stdio(
             supervisor.stop();
             return Err(fail_start(
                 state,
-                expected_generation,
+                expected_apply_epoch,
                 format!("无法启动 ACP 票据代理：{error}"),
             ));
         }
     };
 
-    store_external_stdio(state, expected_generation, supervisor, bridge)
+    store_external_stdio(state, expected_apply_epoch, supervisor, bridge)
 }
 
 /// Records a fully started stdio backend as the live one — but only while the
-/// runtime still belongs to `expected_generation`. A switch that finished during
+/// runtime still belongs to `expected_apply_epoch`. A switch that finished during
 /// the spawn owns the runtime now, so the new child is stopped and nothing is
 /// stored: keeping it would leave an external child behind a bundled bridge
 /// (FR-015). The caller holds [`RUNTIME_APPLY`].
 fn store_external_stdio(
     state: &BackendState,
-    expected_generation: u64,
+    expected_apply_epoch: u64,
     mut supervisor: backend::StdioSupervisor,
     bridge: AcpBridge,
 ) -> Result<(), String> {
-    if superseded(state, expected_generation) {
+    if superseded(state, expected_apply_epoch) {
         supervisor.stop();
         return Err(START_SUPERSEDED.to_string());
     }
@@ -807,19 +825,30 @@ fn store_external_stdio(
 /// mistaken for a crash), then the stop, then the start. Pure of file IO and
 /// events: the command persists the selection and emits.
 ///
-/// The whole switch runs under [`RUNTIME_APPLY`], and this is the only place that
-/// bumps `backend_generation`: the new epoch starts once the final status is
-/// recorded, so a select bumps exactly once and a startup apply that captured an
-/// older epoch is refused instead of clobbering the switch.
-fn switch_runtime(
-    state: &BackendState,
-    target: &SwitchTarget,
-    expected_generation: u64,
-) -> Result<(), String> {
-    let _guard = lock_runtime();
+/// This is the only runtime owner, so it owns both epochs:
+/// - `apply_epoch` is bumped in phase A, under [`RUNTIME_APPLY`], so a startup
+///   apply that began earlier is refused instead of clobbering this switch;
+/// - `backend_generation` is bumped in phase C, after the start recorded the
+///   final status, so a select bumps exactly once and the public reconnect epoch
+///   moves with the runtime it describes.
+///
+/// [`RUNTIME_APPLY`] is **not** held across the slow start: a select queueing
+/// behind an in-flight start waits only for phase A's teardown, not for a
+/// multi-second spawn.
+fn switch_runtime(state: &BackendState, target: &SwitchTarget) -> Result<(), String> {
+    // Phase A: claim the runtime, then tear the old one down. The epoch is bumped
+    // before `Starting` is published, so a startup apply that observes either of
+    // them sees a switch rather than a free runtime.
+    let apply_epoch = {
+        let _guard = lock_runtime();
+        let apply_epoch = state.apply_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        state.set_status(BackendRunStatus::Starting);
+        stop_running(state);
+        apply_epoch
+    };
 
-    state.set_status(BackendRunStatus::Starting);
-    stop_running(state);
+    // Phase B: start the target without the lock. The apply guard, not the lock,
+    // is what keeps a late startup store out.
     let outcome = match target {
         SwitchTarget::Bundled => {
             // Record the intent before starting, exactly like the external arm: a
@@ -833,10 +862,20 @@ fn switch_runtime(
                 id: profile.id.clone(),
                 kind: backend::transport_kind(&profile.transport),
             });
-            apply_external_locked(state, profile, expected_generation)
+            // The epoch this switch just bumped: its own store can never
+            // supersede itself, while a startup apply still can be refused.
+            apply_external(state, profile, apply_epoch)
         }
     };
-    state.backend_generation.fetch_add(1, Ordering::SeqCst);
+
+    // Phase C: publish the new public epoch once the final status is recorded.
+    // Single-outcome shape: there is no early return between A and C, so exactly
+    // one bump happens per switch, failed or not.
+    {
+        let _guard = lock_runtime();
+        state.backend_generation.fetch_add(1, Ordering::SeqCst);
+    }
+
     outcome
 }
 
@@ -854,6 +893,11 @@ fn switch_runtime(
 /// The generation bump (inside [`switch_runtime`], after the final status)
 /// invalidates reconnects and cached UI state that belong to the previous
 /// backend (the UI side lands in EB T010/T022).
+///
+/// The runtime epoch is owned by [`switch_runtime`]: a select never captures or
+/// passes one, so a file-level change racing the switch (a `backend_save` of the
+/// active transport, a delete, the death monitor) cannot supersede the switch's
+/// own start.
 #[tauri::command(async)]
 pub fn backend_select(
     id: String,
@@ -874,10 +918,6 @@ pub fn backend_select(
         return Err("后端正在重启，请稍候".to_string());
     }
 
-    // The epoch this switch starts from, captured before any work: a start that
-    // still carries it after a newer switch is refused as superseded.
-    let expected_generation = state.backend_generation.load(Ordering::SeqCst);
-
     // Validate against a fresh read before anything is written or stopped.
     let target = resolve_switch_target(&load_backends()?, &id)?;
 
@@ -886,7 +926,7 @@ pub fn backend_select(
 
     // Ruling: the outcome is conveyed by the status/event, not by the result.
     // The one bump per select happens at the end of `switch_runtime`.
-    let _ = switch_runtime(&state, &target, expected_generation);
+    let _ = switch_runtime(&state, &target);
 
     emit_backend_changed(&app, &state);
     Ok(list_view(file))
@@ -1229,6 +1269,7 @@ mod tests {
             exiting: std::sync::atomic::AtomicBool::new(false),
             job: std::sync::Mutex::new(None),
             backend_generation: std::sync::atomic::AtomicU64::new(0),
+            apply_epoch: std::sync::atomic::AtomicU64::new(0),
             active: std::sync::RwLock::new(ActiveBackend::Bundled),
             status: std::sync::RwLock::new(BackendRunStatus::Starting),
             external: std::sync::Mutex::new(None),
@@ -1357,13 +1398,20 @@ mod tests {
         let target = SwitchTarget::External(Box::new(long_lived_profile("long-lived", &root)));
 
         let generation = state.backend_generation.load(Ordering::SeqCst);
-        switch_runtime(&state, &target, generation).expect("the dummy backend must start");
+        let apply_epoch = state.apply_epoch.load(Ordering::SeqCst);
+        switch_runtime(&state, &target).expect("the dummy backend must start");
         // Exactly one bump per switch, and it happens inside `switch_runtime`
         // (the command no longer adds a second one).
         assert_eq!(
             state.backend_generation.load(Ordering::SeqCst),
             generation + 1,
             "one switch must bump the epoch exactly once"
+        );
+        // The private runtime epoch moves in lockstep: one claim per switch.
+        assert_eq!(
+            state.apply_epoch.load(Ordering::SeqCst),
+            apply_epoch + 1,
+            "one switch must claim the runtime exactly once"
         );
         assert_eq!(state.run_status(), BackendRunStatus::Ready);
         assert_eq!(
@@ -1405,7 +1453,6 @@ mod tests {
                     connect_timeout_ms: 10_000,
                 },
             ))),
-            generation,
         );
         assert!(outcome.is_err(), "SSH is not available yet");
         // A failed switch still bumps: it replaced the runtime all the same.
@@ -1436,6 +1483,9 @@ mod tests {
     /// A start whose runtime was replaced while it was spawning must leave
     /// nothing behind: no supervisor, no bridge, and the status the winning
     /// switch published (FR-015).
+    ///
+    /// A switch is simulated the way `switch_runtime` does it: it bumps the
+    /// private `apply_epoch`, which is the only thing the store guard tracks.
     #[cfg(windows)]
     #[test]
     fn a_superseded_start_stores_nothing_and_kills_the_child() {
@@ -1456,13 +1506,13 @@ mod tests {
         })
         .expect("a bridge over the dummy child");
 
-        // A select finished while this start was spawning: the epoch it captured
-        // is stale, and `Ready` is the status that select published.
-        let stale_generation = state.backend_generation.load(Ordering::SeqCst);
-        state.backend_generation.fetch_add(1, Ordering::SeqCst);
+        // A switch finished while this start was spawning: it claimed the runtime
+        // (the captured epoch is stale) and published `Ready` as the status.
+        let stale_apply_epoch = state.apply_epoch.load(Ordering::SeqCst);
+        state.apply_epoch.fetch_add(1, Ordering::SeqCst);
         state.set_status(BackendRunStatus::Ready);
 
-        let error = store_external_stdio(&state, stale_generation, supervisor, bridge)
+        let error = store_external_stdio(&state, stale_apply_epoch, supervisor, bridge)
             .expect_err("a superseded store must be refused");
 
         assert!(is_superseded(&error), "{error}");
@@ -1477,6 +1527,71 @@ mod tests {
             "the superseded child {pid} outlived the refused store"
         );
 
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// The reviewer's regression: a file-level bump of the public generation
+    /// (`backend_save`, `backend_delete`, the external death monitor) must not
+    /// supersede a start that still owns the runtime — otherwise that start is
+    /// refused, its child killed, and the status stranded on `Starting`.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_level_generation_bump_does_not_supersede_a_start() {
+        let root = temp_root("generation-bump");
+        let state = test_state(&root);
+        let profile = long_lived_profile("racing", &root);
+
+        // The startup thread captures the runtime epoch before spawning the child.
+        let expected_apply_epoch = state.apply_epoch.load(Ordering::SeqCst);
+        // Mid-flight, a save/delete/death-monitor bumps only the public epoch.
+        state.backend_generation.fetch_add(1, Ordering::SeqCst);
+
+        let mut supervisor = backend::StdioSupervisor::new();
+        supervisor.start(&profile, &[]).expect("the dummy child");
+        let pid = supervisor.pid().expect("pid");
+        let (Some(stdin), Some(stdout)) = (supervisor.take_stdin(), supervisor.take_stdout())
+        else {
+            panic!("the dummy child must expose both pipes");
+        };
+        let bridge = AcpBridge::start_child_stdio(ChildStdioPipes {
+            stdin,
+            stdout: std::io::BufReader::new(stdout),
+        })
+        .expect("a bridge over the dummy child");
+
+        store_external_stdio(&state, expected_apply_epoch, supervisor, bridge)
+            .expect("a file-level bump must not supersede the start that owns the runtime");
+
+        assert_eq!(
+            state.run_status(),
+            BackendRunStatus::Ready,
+            "the start must publish Ready"
+        );
+        let port = {
+            let mut guard = state.external.lock().unwrap();
+            let supervisor = guard.as_mut().expect("the supervisor must be recorded");
+            assert!(supervisor.is_running(), "the child must still be running");
+            assert_eq!(supervisor.pid(), Some(pid));
+            state.proxy_port().expect("a bridge must be up")
+        };
+        // The bridge is live, not merely stored: the ticket handshake upgrades.
+        let ticket = state.acp_target().expect("bridge target").1;
+        let accepted = handshake_response(port, Some(&ticket));
+        assert!(accepted.starts_with("HTTP/1.1 101"), "{accepted}");
+        assert!(
+            process_alive(pid),
+            "the child {pid} must outlive the accepted store"
+        );
+
+        // The stored runtime is the real one: the guard compares `apply_epoch`,
+        // which the file-level bump did not touch.
+        assert_eq!(
+            state.apply_epoch.load(Ordering::SeqCst),
+            expected_apply_epoch
+        );
+
+        // Cleanup: the supervisor's drop kills the child tree.
+        drop(state.external.lock().unwrap().take());
         std::fs::remove_dir_all(root).ok();
     }
 
