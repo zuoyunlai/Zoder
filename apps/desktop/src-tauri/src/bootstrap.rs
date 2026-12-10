@@ -240,25 +240,46 @@ fn emit_changed(app: &tauri::AppHandle, status: &BackendStatusView) {
     }
 }
 
+/// The runtime identity of the active backend. Any change invalidates a
+/// reconnect that started against the previous one.
+fn effective_backend(file: &backend::BackendsFile) -> (String, Option<backend::BackendTransport>) {
+    // The bundled sidecar has no profile entry, and an unknown id falls back to
+    // it, so both resolve to "no transport".
+    let transport = if file.active_id == backend::BUNDLED_ID {
+        None
+    } else {
+        file.profiles
+            .iter()
+            .find(|profile| profile.id == file.active_id)
+            .map(|profile| profile.transport.clone())
+    };
+    (file.active_id.clone(), transport)
+}
+
 /// Every mutation reads the whole file and writes it back, so two invokes racing
 /// would lose one of the two edits; serialize them in this process (the same
 /// pattern the workspace-trust registry uses).
 static BACKENDS_MUTATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Applies `edit` to the file on disk under the mutation lock and hands back what
-/// was written. The lock is released before the caller emits, so a webview
-/// listener can never block the next mutation.
+/// was written plus whether the effective backend changed (see
+/// [`effective_backend`]). Both identities are taken inside the lock, so the flag
+/// can never describe a state another mutation already replaced; the lock is
+/// released before the caller emits, so a webview listener can never block the
+/// next mutation.
 fn mutate_backends(
     edit: impl FnOnce(&mut backend::BackendsFile) -> Result<(), String>,
-) -> Result<backend::BackendsFile, String> {
+) -> Result<(backend::BackendsFile, bool), String> {
     let _guard = BACKENDS_MUTATE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let root = crate::data_root()?;
     let mut file = backend::load(&root)?;
+    let before = effective_backend(&file);
     edit(&mut file)?;
+    let changed = before != effective_backend(&file);
     backend::save(&root, &file)?;
-    Ok(file)
+    Ok((file, changed))
 }
 
 /// Reads the profile file from disk on every call: the file stays the single
@@ -271,26 +292,44 @@ pub fn backend_list() -> Result<BackendListView, String> {
 /// Validates, then replaces the profile with the same id or appends it. Nothing
 /// in memory is updated before the file is written, so a rejected profile leaves
 /// both the file and the running backend untouched.
+///
+/// Saving a new transport for the *active* profile changes the effective backend,
+/// so it bumps `backend_generation` before the event: a reconnect still in flight
+/// against the replaced transport is dropped instead of applied.
 #[tauri::command]
 pub fn backend_save(
     profile: backend::BackendProfile,
     app: tauri::AppHandle,
     state: State<'_, GooseState>,
 ) -> Result<BackendListView, String> {
-    let file = mutate_backends(|file| backend::upsert_profile(file, profile))?;
+    let (file, changed) = mutate_backends(|file| backend::upsert_profile(file, profile))?;
+    if changed {
+        state
+            .backend_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
     emit_changed(&app, &status_view(&state, &file));
     Ok(list_view(file))
 }
 
 /// Deleting the active profile falls back to the bundled backend inside
 /// [`backend::delete_profile`]; the event tells the UI to rebuild.
+///
+/// That fallback changes the effective backend, so it bumps `backend_generation`
+/// before the event, exactly like a select: a reconnect that started against the
+/// deleted backend must not be applied to the bundled one.
 #[tauri::command]
 pub fn backend_delete(
     id: String,
     app: tauri::AppHandle,
     state: State<'_, GooseState>,
 ) -> Result<BackendListView, String> {
-    let file = mutate_backends(|file| backend::delete_profile(file, &id))?;
+    let (file, changed) = mutate_backends(|file| backend::delete_profile(file, &id))?;
+    if changed {
+        state
+            .backend_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
     emit_changed(&app, &status_view(&state, &file));
     Ok(list_view(file))
 }
@@ -301,13 +340,17 @@ pub fn backend_delete(
 /// It deliberately starts and stops nothing: the safe switch (confirmation,
 /// stopping the old upstream, terminating the child, creating the new bridge
 /// upstream) lands in EB T009, so until then a select only records the intent.
+/// The bump here stays unconditional, and T009 owns the switch itself: it must
+/// keep exactly one bump on this path and not add a second one for the same
+/// switch.
 #[tauri::command]
 pub fn backend_select(
     id: String,
     app: tauri::AppHandle,
     state: State<'_, GooseState>,
 ) -> Result<BackendListView, String> {
-    let file = mutate_backends(|file| backend::select_profile(file, &id))?;
+    // The `changed` flag is ignored on purpose: a select always bumps.
+    let (file, _) = mutate_backends(|file| backend::select_profile(file, &id))?;
     state
         .backend_generation
         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -451,5 +494,94 @@ mod tests {
         for problem in &report.problems {
             assert!(!problem.contains("supersecretvalue"), "{problem}");
         }
+    }
+
+    // ---- EB T007 fix round 1: the effective backend identity ----------------
+
+    fn backends_file(active_id: &str, profiles: Vec<BackendProfile>) -> backend::BackendsFile {
+        backend::BackendsFile {
+            version: backend::BACKENDS_VERSION,
+            active_id: active_id.to_string(),
+            profiles,
+        }
+    }
+
+    fn stdio(command: &str) -> BackendTransport {
+        BackendTransport::Stdio {
+            command: command.to_string(),
+            args: vec!["acp".to_string()],
+            cwd: "C:\\work".to_string(),
+            env_names: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn deleting_the_active_profile_changes_the_effective_backend() {
+        let mut file = backends_file(
+            "local",
+            vec![
+                profile("local", stdio("goose.exe")),
+                profile("other", stdio("other.exe")),
+            ],
+        );
+        assert_eq!(
+            effective_backend(&file),
+            ("local".to_string(), Some(stdio("goose.exe")))
+        );
+
+        backend::delete_profile(&mut file, "local").unwrap();
+
+        assert_eq!(
+            effective_backend(&file),
+            (backend::BUNDLED_ID.to_string(), None)
+        );
+    }
+
+    #[test]
+    fn deleting_another_profile_keeps_the_effective_backend() {
+        let mut file = backends_file(
+            "local",
+            vec![
+                profile("local", stdio("goose.exe")),
+                profile("other", stdio("other.exe")),
+            ],
+        );
+        let before = effective_backend(&file);
+
+        backend::delete_profile(&mut file, "other").unwrap();
+
+        assert_eq!(effective_backend(&file), before);
+    }
+
+    #[test]
+    fn saving_the_active_profile_with_a_new_transport_changes_the_effective_backend() {
+        let mut file = backends_file("local", vec![profile("local", stdio("goose.exe"))]);
+        let before = effective_backend(&file);
+
+        backend::upsert_profile(&mut file, profile("local", stdio("goose2.exe"))).unwrap();
+        assert_ne!(effective_backend(&file), before);
+
+        // Re-saving the transport the profile already has changes nothing.
+        let current = effective_backend(&file);
+        backend::upsert_profile(&mut file, profile("local", stdio("goose2.exe"))).unwrap();
+        assert_eq!(effective_backend(&file), current);
+    }
+
+    #[test]
+    fn saving_a_non_active_profile_keeps_the_effective_backend() {
+        let mut file = backends_file("local", vec![profile("local", stdio("goose.exe"))]);
+        let before = effective_backend(&file);
+
+        backend::upsert_profile(&mut file, profile("other", stdio("other.exe"))).unwrap();
+        assert_eq!(effective_backend(&file), before);
+
+        // Neither the bundled id nor an unknown one carries a transport.
+        file.active_id = backend::BUNDLED_ID.to_string();
+        assert_eq!(
+            effective_backend(&file),
+            (backend::BUNDLED_ID.to_string(), None)
+        );
+        file.active_id = "ghost".to_string();
+        assert_eq!(effective_backend(&file), ("ghost".to_string(), None));
     }
 }

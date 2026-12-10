@@ -27,8 +27,11 @@ pub struct GooseState {
     pub exiting: std::sync::atomic::AtomicBool,
     /// Keeps the Job Object handle alive so the sidecar dies with the app.
     pub job: Mutex<Option<usize>>,
-    /// Bumped on every acknowledged backend switch so a reconnect that started
-    /// against an older backend can be dropped instead of applied.
+    /// Bumped on every change of the effective backend (the active id plus the
+    /// active profile's transport): a select, a delete of the active profile that
+    /// falls back to bundled, and a save that replaces the active profile's
+    /// transport. A reconnect that started against an older backend is dropped
+    /// instead of applied.
     pub backend_generation: std::sync::atomic::AtomicU64,
 }
 
