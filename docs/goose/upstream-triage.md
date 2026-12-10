@@ -61,7 +61,7 @@ env/端口/技能包/协议扩展；**灰色**＝上游或许有收益但属 fea
 | 0040 | `0040-authenticated-ready-endpoint.patch` | `acp/transport/mod.rs` | 灰色 | unknown | 中 | 可提：复用既有 ACP token 中间件的 `/ready` 探针，9 行改动 |
 | 0041 | `0041-shell-secret-env-scrub.patch` | `agents/platform_extensions/developer/shell.rs` | 私有 | unknown | 低 | 不外提：依赖 `ZODER_SECRET_ENV_NAMES` 约定 |
 | 0042 | `0042-mcp-secret-env-scrub.patch` | `mcp/stdio.rs` | 私有 | unknown | 低 | 不外提：同上，`ZODER_SECRET_ENV_NAMES` |
-| 0043 | `0043-windows-image-path-detection.patch` | `images.rs` | 通用 | unknown | 高 | 可提：`detect_image_path` 识别盘符/UNC/反斜杠，并修正 `clean_path` 对 `\.` 的过度转义；补丁未新增测试，只给既有 Unix 专属字面反斜杠测试加 `#[cfg(unix)]`，上游提案需自带 Windows 平台测试 |
+| 0043 | `0043-windows-image-path-detection.patch` | `images.rs` | 通用 | unknown | 高 | 可提：`detect_image_path` 识别盘符/UNC/反斜杠，并修正 `clean_path` 把 `\.` 当作转义、吞掉分隔符反斜杠（`\.tmp` 变 `.tmp`）的缺陷；补丁未新增测试，只给既有 Unix 专属字面反斜杠测试加 `#[cfg(unix)]`，上游提案需自带 Windows 平台测试 |
 | 0044 | `0044-rustfmt-test-assertions.patch` | `plugins/mcp_servers.rs`、`sources.rs` | 通用 | unknown | 低 | 低优先：纯格式化；随相关补丁顺手提 |
 | 0045 | `0045-env-lock-tests.patch` | `acp/server/apps.rs`、`goose_apps/cache.rs`、`hints/load_hints.rs` | 通用 | unknown | 低 | 低优先：测试环境变量加锁，消除并行竞争 |
 | 0046 | `0046-logging-env-lock.patch` | `logging.rs` | 通用 | unknown | 低 | 低优先：logging 测试用临时根 + env_lock |
@@ -73,7 +73,7 @@ env/端口/技能包/协议扩展；**灰色**＝上游或许有收益但属 fea
 | 0052 | `0052-workspace-trust.patch` | `acp/server.rs`、`agents/services.rs`、`sources.rs` 等 32 个文件 | 私有 | unknown | 低 | 不外提：工作区信任门，含 `ZODER_WORKSPACE_TRUST_FILE` 与逐会话过滤 |
 | 0053 | `0053-skill-frontmatter-execution.patch` | `agents/platform_extensions/summon.rs`、`skills/mod.rs`、`skills/operation.rs`（+2） | 灰色 | unknown | 中 | 与 0027/0061 一起提（frontmatter 执行语义） |
 | 0054 | `0054-builtin-skill-pack.patch` | `skills/builtins/brainstorm.md`、`debug.md`、`plan.md` | 私有 | unknown | 低 | 不外提：内置技能内容包，属产品文案 |
-| 0055 | `0055-auto-effort-test-expectations.patch` | `agents/state_machine/tests/mod.rs` | 通用 | unknown | 低 | 随 0050 提：断言只在新语义下成立（上游 `Unspecified` 返回空列表），不能单独上游化 |
+| 0055 | `0055-auto-effort-test-expectations.patch` | `agents/state_machine/tests/mod.rs` | 灰色 | unknown | 低 | 不外提：整个补丁只是把上游既有断言 `available_auto_efforts(.., Unspecified).is_empty()` 改成 `.len() == 5`（0055:9–14 删 5 增 10），而 `Unspecified` 返回全集正是 0050 的改动（0050:11 `AUTO_EFFORTS.into_iter().collect()`）；无新增测试、无独立修复，脱离 0050 应用后必挂，故随 0050 提 |
 | 0056 | `0056-methodology-skills.patch` | `skills/builtins/tdd.md`、`verify.md` | 私有 | unknown | 低 | 不外提：方法论技能内容 |
 | 0057 | `0057-read-section-tool.patch` | `agents/platform_extensions/developer/mod.rs`、`agents/platform_extensions/developer/section.rs` | 灰色 | unknown | 中 | 可提：`read_section` 新工具 427 行；上游是否接受新内置工具待议 |
 | 0058 | `0058-sdd-ledger-skill.patch` | `skills/builtins/sdd.md` | 私有 | unknown | 低 | 不外提：`.zoder/sdd/ledger.json` 约定 |
@@ -97,8 +97,8 @@ env/端口/技能包/协议扩展；**灰色**＝上游或许有收益但属 fea
 
 | 分类 | 数量 | 编号 |
 |---|---|---|
-| 通用 | 18 | 0001, 0002, 0003, 0010, 0011, 0016, 0025, 0033, 0035, 0036, 0038, 0043, 0044, 0045, 0046, 0055, 0068, 0070 |
-| 灰色 | 44 | 0004–0009, 0012–0015, 0017–0024, 0026–0032, 0034, 0037, 0039, 0040, 0047, 0048, 0049, 0050, 0053, 0057, 0060–0063, 0065, 0066, 0069, 0071, 0072 |
+| 通用 | 17 | 0001, 0002, 0003, 0010, 0011, 0016, 0025, 0033, 0035, 0036, 0038, 0043, 0044, 0045, 0046, 0068, 0070 |
+| 灰色 | 45 | 0004–0009, 0012–0015, 0017–0024, 0026–0032, 0034, 0037, 0039, 0040, 0047, 0048, 0049, 0050, 0053, 0055, 0057, 0060–0063, 0065, 0066, 0069, 0071, 0072 |
 | 私有 | 11 | 0041, 0042, 0051, 0052, 0054, 0056, 0058, 0059, 0064, 0067, 0073 |
 | 合计 | 73 | — |
 
@@ -151,7 +151,8 @@ env/端口/技能包/协议扩展；**灰色**＝上游或许有收益但属 fea
   提问建议绑定我方 UI，分别记灰色与私有。
 - **0050**：补丁把 `ThinkingEffortSupport::Unspecified` 从返回空列表改为返回 `AUTO_EFFORTS`
   全集（3 删 2 增），属语义变更；上游是否认可无任何证据，且 0055 必须改上游既有断言才能
-  配合，故记灰色。若日后取得上游立场，可连同 0055 一起重判。
+  配合，故记灰色。若日后取得上游立场，可连同 0055 一起重判。0055 自身只是这条语义变更的
+  测试面（把上游既有 `is_empty()` 断言改为 `len() == 5`），同样记灰色。
 - **0072**：整包记灰色，无法整体上游化：`additional_context_from_run` 是 0022 新增的函数
   （`0022-...patch:29`），故“纯文本 stdout 进上下文”那半段脱离 0022 无法应用或测试；同时
   两半的 diff 上下文（`output.exit_code`、`classify_output(output: &HookRun)`）都建立在
