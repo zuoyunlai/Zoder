@@ -331,6 +331,16 @@ describe("KeyboardSettings in English", () => {
       expect(within(row).getByText(label), command.labelKey).toBeInTheDocument();
       expect(within(row).getByText(category), command.categoryKey).toBeInTheDocument();
     }
+
+    // Literal spot-checks: the loop above compares against translate(), the same
+    // dictionary the component reads, so a present-but-wrong English value would
+    // pass there. These strings are spelled out on purpose.
+    expect(within(rowOf("session.new")).getByText("New chat")).toBeInTheDocument();
+    expect(within(rowOf("session.new")).getByText("Sessions")).toBeInTheDocument();
+    expect(
+      within(rowOf("palette.open")).getByText("Command palette"),
+    ).toBeInTheDocument();
+    expect(within(rowOf("palette.open")).getByText("General")).toBeInTheDocument();
   });
 
   it("speaks English for status chips, conflicts and cross-scope duplicates", () => {

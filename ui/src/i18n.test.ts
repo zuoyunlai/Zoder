@@ -68,10 +68,10 @@ describe("i18n", () => {
   it("has English entries for every shortcut scope name passed through t()", () => {
     const settings =
       sources["./components/settings/KeyboardSettings.tsx"] ?? "";
+    // Tolerant on the declaration's type annotation so a signature change fails
+    // with a useful message instead of a confusing "expected length 6".
     const block =
-      settings.match(
-        /const SCOPE_LABELS: Record<ShortcutScope, string> = \{([\s\S]*?)\};/,
-      )?.[1] ?? "";
+      settings.match(/const SCOPE_LABELS[^=]*= \{([\s\S]*?)\};/)?.[1] ?? "";
     const values = [...block.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
     expect(values).toHaveLength(6);
     for (const value of values) {
