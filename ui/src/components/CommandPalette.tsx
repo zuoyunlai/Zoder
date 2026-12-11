@@ -113,7 +113,6 @@ export function CommandPalette({
           `${command.title} ${t(command.title)} ${command.section} ${t(command.section)} ${(command.keywords ?? []).join(" ")} ${command.shortcut ?? ""} ${command.shortcutSearch ?? ""}`.toLowerCase();
         return haystack.includes(needle);
       })
-      .slice()
       .sort(
         (left, right) =>
           recentRank(recent, left.id) - recentRank(recent, right.id),
@@ -123,6 +122,12 @@ export function CommandPalette({
   useEffect(() => {
     setActive(0);
   }, [query]);
+
+  // A gate flip can shrink the list without a query change; clamp so Enter still
+  // targets a visible row instead of waiting for the next arrow key.
+  useEffect(() => {
+    setActive((index) => (index < filtered.length ? index : 0));
+  }, [filtered.length]);
 
   if (!open) {
     return null;

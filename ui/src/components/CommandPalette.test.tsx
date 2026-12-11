@@ -302,6 +302,42 @@ describe("CommandPalette availability gate", () => {
 
     expect(screen.getByText("终端")).toBeInTheDocument();
   });
+
+  it("clamps the selection when a gate flip shrinks the list", () => {
+    const terminalRun = vi.fn();
+    const sidebarRun = vi.fn();
+    let enabled = true;
+    const rows: Command[] = [
+      {
+        id: "dock.terminal",
+        title: "终端",
+        section: "视图",
+        isEnabled: () => enabled,
+        run: terminalRun,
+      },
+      {
+        id: "sidebar.toggle",
+        title: "切换左侧栏",
+        section: "视图",
+        run: sidebarRun,
+      },
+    ];
+    const { rerender } = render(
+      <CommandPalette open commands={rows} onClose={onClose} />,
+    );
+
+    const input = screen.getByLabelText("搜索命令");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    enabled = false;
+    rerender(<CommandPalette open commands={rows} onClose={onClose} />);
+
+    // The old index 1 is now past the end: Enter must target the only visible row.
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(sidebarRun).toHaveBeenCalledTimes(1);
+    expect(terminalRun).not.toHaveBeenCalled();
+  });
 });
 
 describe("CommandPalette capability gate", () => {
