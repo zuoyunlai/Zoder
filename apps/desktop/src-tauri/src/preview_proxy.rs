@@ -132,6 +132,8 @@ pub fn preview_open(
 ) -> Result<PreviewTarget, String> {
     use tauri::Manager;
 
+    crate::workspace_scope::require_local_scope(&state)?;
+
     // The ACP bridge port is blocked whenever a bridge is up: a preview page
     // must never be able to reach the agent endpoint.
     let mut blocked: Vec<u16> = state.proxy_port().into_iter().collect();
@@ -153,16 +155,25 @@ pub fn preview_open(
 }
 
 #[tauri::command]
-pub fn preview_status(preview: tauri::State<'_, PreviewState>) -> Option<PreviewTarget> {
-    preview.last.lock().ok().and_then(|last| last.clone())
+pub fn preview_status(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    preview: tauri::State<'_, PreviewState>,
+) -> Result<Option<PreviewTarget>, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    Ok(preview.last.lock().ok().and_then(|last| last.clone()))
 }
 
 #[tauri::command]
-pub fn preview_close(preview: tauri::State<'_, PreviewState>) {
+pub fn preview_close(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    preview: tauri::State<'_, PreviewState>,
+) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     preview.proxy.clear();
     if let Ok(mut last) = preview.last.lock() {
         *last = None;
     }
+    Ok(())
 }
 
 fn handle_client(

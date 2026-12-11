@@ -39,9 +39,11 @@ fn watch(
 #[tauri::command]
 pub fn watch_workspace(
     app: tauri::AppHandle,
+    backend: tauri::State<'_, crate::goose::BackendState>,
     state: tauri::State<'_, WatchState>,
     workspace: String,
 ) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&backend)?;
     let root = PathBuf::from(&workspace)
         .canonicalize()
         .map_err(|error| error.to_string())?;
@@ -62,8 +64,13 @@ pub fn watch_workspace(
 }
 
 #[tauri::command]
-pub fn unwatch_workspace(state: tauri::State<'_, WatchState>) {
+pub fn unwatch_workspace(
+    backend: tauri::State<'_, crate::goose::BackendState>,
+    state: tauri::State<'_, WatchState>,
+) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&backend)?;
     state.stop_current();
+    Ok(())
 }
 
 #[cfg(not(windows))]

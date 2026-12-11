@@ -527,24 +527,27 @@ fn mark_raced_store(store: &Store, session_id: &str, checkpoint_id: &str) -> Res
 }
 
 #[tauri::command]
-pub fn snapshot_status(state: State<'_, BackendState>, workspace: String) -> SnapshotStatus {
+pub fn snapshot_status(
+    state: State<'_, BackendState>,
+    workspace: String,
+) -> Result<SnapshotStatus, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     if workspace.trim().is_empty() {
-        return SnapshotStatus {
+        return Ok(SnapshotStatus {
             available: false,
             reason: Some("未选择工作区".to_string()),
-        };
+        });
     }
     if !git_available() {
-        return SnapshotStatus {
+        return Ok(SnapshotStatus {
             available: false,
             reason: Some("未找到 git".to_string()),
-        };
+        });
     }
-    let _ = state;
-    SnapshotStatus {
+    Ok(SnapshotStatus {
         available: true,
         reason: None,
-    }
+    })
 }
 
 #[tauri::command]
@@ -553,6 +556,7 @@ pub async fn snapshot_checkpoint(
     workspace: String,
     session_id: String,
 ) -> Result<Option<String>, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
@@ -571,6 +575,7 @@ pub async fn snapshot_finish(
     session_id: String,
     checkpoint_id: String,
 ) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
@@ -589,6 +594,7 @@ pub async fn snapshot_mark_raced(
     session_id: String,
     checkpoint_id: String,
 ) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
@@ -607,6 +613,7 @@ pub async fn snapshot_warm(
     state: State<'_, BackendState>,
     workspace: String,
 ) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
@@ -1029,6 +1036,7 @@ pub async fn snapshot_plan_undo(
     session_id: String,
     checkpoint_id: Option<String>,
 ) -> Result<SnapshotPlan, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
@@ -1155,6 +1163,7 @@ pub async fn snapshot_undo(
     checkpoint_id: Option<String>,
     force: bool,
 ) -> Result<UndoResult, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
@@ -1209,6 +1218,7 @@ pub async fn snapshot_restore_overwritten(
     workspace: String,
     checkpoint_id: String,
 ) -> Result<u32, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;

@@ -495,9 +495,11 @@ fn epoch_is_current(epoch: u64) -> bool {
 
 #[tauri::command(async)]
 pub async fn index_workspace(
+    backend: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     state: tauri::State<'_, SymbolIndexState>,
 ) -> Result<Vec<Symbol>, String> {
+    crate::workspace_scope::require_local_scope(&backend)?;
     let root = PathBuf::from(&workspace);
     if !root.is_dir() {
         return Err("工作区不是目录".to_string());
@@ -525,11 +527,13 @@ pub async fn index_workspace(
 
 #[tauri::command]
 pub fn search_symbols(
+    backend: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     query: String,
     limit: Option<usize>,
     state: tauri::State<'_, SymbolIndexState>,
 ) -> Result<Vec<Symbol>, String> {
+    crate::workspace_scope::require_local_scope(&backend)?;
     let symbols = cached_symbols(&workspace, &state)?;
     Ok(rank_symbols(&symbols, &query, limit.unwrap_or(50)))
 }
@@ -573,7 +577,12 @@ pub fn rank_symbols(symbols: &[Symbol], query: &str, limit: usize) -> Vec<Symbol
 }
 
 #[tauri::command]
-pub fn file_outline(workspace: String, relative: String) -> Result<Vec<Symbol>, String> {
+pub fn file_outline(
+    backend: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+    relative: String,
+) -> Result<Vec<Symbol>, String> {
+    crate::workspace_scope::require_local_scope(&backend)?;
     let root = PathBuf::from(&workspace);
     let language = language_for_path(&relative).ok_or_else(|| "不支持的文件类型".to_string())?;
     let source =
@@ -583,10 +592,12 @@ pub fn file_outline(workspace: String, relative: String) -> Result<Vec<Symbol>, 
 
 #[tauri::command]
 pub fn update_workspace_file(
+    backend: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     relative: String,
     state: tauri::State<'_, SymbolIndexState>,
 ) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&backend)?;
     let root = PathBuf::from(&workspace);
     let Some(language) = language_for_path(&relative) else {
         return Ok(());

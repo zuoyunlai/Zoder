@@ -50,6 +50,7 @@ mod transcript_archive;
 mod updater;
 mod voice;
 mod workspace;
+mod workspace_scope;
 mod workspace_trust;
 mod workspace_watch;
 

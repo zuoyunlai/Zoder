@@ -651,8 +651,13 @@ fn clear_cache(state: &LspState) {
 }
 
 #[tauri::command]
-pub fn lsp_invalidate_cache(state: tauri::State<'_, LspState>) {
+pub fn lsp_invalidate_cache(
+    backend: tauri::State<'_, crate::goose::BackendState>,
+    state: tauri::State<'_, LspState>,
+) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&backend)?;
     clear_cache(state.inner());
+    Ok(())
 }
 
 fn diagnose(
@@ -720,11 +725,13 @@ fn diagnose(
 #[tauri::command]
 pub async fn lsp_diagnostics(
     app: tauri::AppHandle,
+    backend: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     path: String,
     timeout_ms: Option<u64>,
     force: Option<bool>,
 ) -> Result<DiagnosticsResult, String> {
+    crate::workspace_scope::require_local_scope(&backend)?;
     use tauri::Manager;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<LspState>();
