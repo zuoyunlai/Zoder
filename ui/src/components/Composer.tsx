@@ -49,6 +49,11 @@ import { DEFAULT_SHORTCUT_COMMANDS } from "../shortcuts/defaults";
 import { ariaBinding, labeledBindingHint } from "../shortcuts/format";
 import { useShortcutBindings } from "../shortcuts/store";
 
+/** Resolved once: the stop button's hint is read on every render while streaming. */
+const STOP_COMMAND = DEFAULT_SHORTCUT_COMMANDS.find(
+  (command) => command.id === "session.stop",
+);
+
 export interface ComposerOption {
   value: string;
   label: string;
@@ -161,13 +166,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 ) {
   const t = useT();
   const shortcutBindings = useShortcutBindings();
-  // The stop button only renders while streaming; the hint is cheap enough to compute
-  // once here instead of inside the streaming branch (FR-008).
-  const stopMeta = DEFAULT_SHORTCUT_COMMANDS.find(
-    (command) => command.id === "session.stop",
-  );
-  const stopBindings = stopMeta
-    ? effectiveBindings(stopMeta, shortcutBindings)
+  const stopBindings = STOP_COMMAND
+    ? effectiveBindings(STOP_COMMAND, shortcutBindings)
     : [];
   const language = useLanguage();
   const spellCheck = useSpellCheckEnabled();

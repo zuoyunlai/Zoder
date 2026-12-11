@@ -175,7 +175,13 @@ export function RightDock({
           <HomeItem
             icon={<Terminal className="h-4 w-4" />}
             label={t("终端")}
-            hint={shortcutHint("dock.terminal", t("终端"))}
+            // The key does nothing while the feature is off (FR-012), so advertise
+            // nothing either.
+            hint={
+              terminalEnabled
+                ? shortcutHint("dock.terminal", t("终端"))
+                : undefined
+            }
             description={
               terminalEnabled
                 ? t("应用内 shell，输出不会发送给模型")

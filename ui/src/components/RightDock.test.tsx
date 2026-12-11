@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 const { invokeMock, isTauriMock } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
@@ -81,6 +81,31 @@ describe("RightDock shortcut hints", () => {
     const filesTab = screen.getByRole("button", { name: "文件" });
     expect(filesTab).toHaveAttribute("title", "文件 (未绑定)");
     expect(filesTab).not.toHaveAttribute("aria-keyshortcuts");
+  });
+
+  it("advertises no key on the terminal entry while the feature is off", () => {
+    render(<RightDock {...props} mode="home" onModeChange={() => {}} />);
+
+    const terminal = screen.getByRole("button", { name: /^终端/ });
+    expect(terminal).toBeDisabled();
+    expect(terminal).not.toHaveAttribute("title");
+    expect(terminal).not.toHaveAttribute("aria-keyshortcuts");
+  });
+
+  it("updates the hint when a binding changes after mount", () => {
+    setFeatureEnabled("Terminal", true);
+
+    render(<RightDock {...props} mode="home" onModeChange={() => {}} />);
+
+    const terminal = screen.getByRole("button", { name: /^终端/ });
+    expect(terminal).toHaveAttribute("title", "终端 (Ctrl+J)");
+
+    // The store subscription rerenders the row; no remount, same DOM node.
+    act(() => setBinding("dock.terminal", [{ key: "j", ctrl: true, alt: true }]));
+
+    expect(
+      screen.getByRole("button", { name: /^终端/ }),
+    ).toHaveAttribute("title", "终端 (Ctrl+Alt+J)");
   });
 });
 

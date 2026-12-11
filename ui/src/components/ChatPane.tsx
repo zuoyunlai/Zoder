@@ -138,7 +138,7 @@ export function ChatPane({
 }: ChatPaneProps) {
   const t = useT();
   const shortcutBindings = useShortcutBindings();
-  // One registry row feeds both the scope contribution above and this hint.
+  // One registry row feeds both this hint and the scope contribution further down.
   const findBindings = CHAT_FIND_META
     ? effectiveBindings(CHAT_FIND_META, shortcutBindings)
     : [];
