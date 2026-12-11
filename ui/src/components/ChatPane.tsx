@@ -12,6 +12,8 @@ import type { SlashCommand } from "../slashCommands";
 import type { PromptAttachment } from "../attachments";
 import { transcriptText, type TranscriptItem } from "../acp/transcript";
 import { turnDiffs } from "../acp/turnDiff";
+import { DEFAULT_SHORTCUT_COMMANDS } from "../shortcuts/defaults";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 import { Composer } from "./Composer";
 import { SubagentPanel } from "./SubagentPanel";
 import { TaskLedger } from "./TaskLedger";
@@ -27,8 +29,6 @@ import type {
 import { DiffView } from "./DiffView";
 import { MessageBubble } from "./MessageBubble";
 import { ToolCallCard } from "./ToolCallCard";
-import { DEFAULT_SHORTCUT_COMMANDS } from "../shortcuts/defaults";
-import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 export interface ChatPaneProps {
   items?: TranscriptItem[];

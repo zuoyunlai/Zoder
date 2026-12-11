@@ -181,8 +181,9 @@ describe("app default bindings at the root provider", () => {
     const actions = createActions();
     render(<AppRoot actions={actions} />);
 
-    // R22/R25: dock.files, session.prev/next, session.stop, session.rename and
-    // chat.find stay metadata-only, and chat.find needs a chat scope anyway.
+    // R22/R25: dock.files, session.prev/next, session.stop and session.rename
+    // stay metadata-only. chat.find is wired by ChatPane's chat scope (T008),
+    // so it cannot fire from the app-level provider alone.
     const combos: KeyboardEventInit[] = [
       { key: "e", ctrlKey: true, shiftKey: true },
       { key: "ArrowUp", altKey: true },
