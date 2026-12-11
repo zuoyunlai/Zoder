@@ -2733,3 +2733,58 @@ describe("app store per-backend MCP configuration", () => {
     }
   });
 });
+
+describe("app store workspace scope", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("tracks backend fields from bootstrap", async () => {
+    const connection = new FakeConnection();
+    const store = createAppStore(async () => connection, {
+      acpUrl: "ws://127.0.0.1:1/acp",
+      token: "token",
+      cwd: "C:\\",
+      backendId: "ssh-dev",
+      backendKind: "ssh",
+      workspaceScope: "remote",
+    });
+
+    await store.getState().init();
+
+    expect(store.getState().workspaceScope).toBe("remote");
+  });
+
+  it("defaults workspaceScope to local when absent", async () => {
+    const connection = new FakeConnection();
+    const store = createAppStore(async () => connection, {
+      acpUrl: "ws://127.0.0.1:1/acp",
+      token: "token",
+      cwd: "C:\\",
+    });
+
+    await store.getState().init();
+
+    expect(store.getState().workspaceScope).toBe("local");
+  });
+
+  it("enterScope updates workspace and scope", async () => {
+    const connection = new FakeConnection();
+    const store = createAppStore(async () => connection, {
+      acpUrl: "ws://127.0.0.1:1/acp",
+      token: "token",
+      cwd: "C:\\",
+    });
+
+    await store.getState().init();
+    expect(store.getState().workspace).toBe("C:\\");
+    expect(store.getState().workspaceScope).toBe("local");
+
+    await store.getState().enterScope("remote", "/srv/app");
+
+    expect(store.getState().workspace).toBe("/srv/app");
+    expect(store.getState().workspaceScope).toBe("remote");
+    expect(store.getState().currentId).toBeNull();
+    expect(store.getState().items).toEqual([]);
+  });
+});

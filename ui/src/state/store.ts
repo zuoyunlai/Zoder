@@ -178,6 +178,7 @@ export interface AppState {
   readOnly: boolean;
   sessions: SessionInfo[];
   workspace: string;
+  workspaceScope: "local" | "remote";
   workspaceTrust: WorkspaceTrust | "unknown";
   workspaceTrustLoaded: boolean;
   workspaceTrustPrompt: { path: string } | null;
@@ -276,6 +277,7 @@ export interface AppState {
     entries: Array<{ toolName: string; permission: ToolPermissionLevel }>,
   ): Promise<void>;
   setWorkspace(path: string): Promise<void>;
+  enterScope(scope: "local" | "remote", cwd: string): Promise<void>;
   answerWorkspaceTrust(
     decision: "trusted" | "untrusted" | "cancelled",
   ): Promise<void>;
@@ -1120,6 +1122,7 @@ function createState(
         bootstrap = resolved;
         rememberBackendScope(resolved);
         if (resolved.readOnly) set({ readOnly: true });
+        set({ workspaceScope: resolved.workspaceScope || "local" });
         if (!get().workspace) {
           const workspace = loadWorkspace(
             resolved.cwd,
@@ -1890,6 +1893,7 @@ function createState(
     readOnly: false,
     sessions: [],
     workspace: "",
+    workspaceScope: "local",
     workspaceTrust: "unknown",
     workspaceTrustLoaded: false,
     workspaceTrustPrompt: null,
@@ -3167,6 +3171,36 @@ function createState(
       } catch (error) {
         set({ status: "error", error: errorMessage(error) });
       }
+    },
+
+    async enterScope(scope: "local" | "remote", cwd: string) {
+      cancelReconnect();
+      if (connection) discardConnection(connection);
+      connecting = null;
+      closedSignal = null;
+      activeRunBySession.clear();
+      runningSessions.clear();
+      pendingSteerMessages.clear();
+      hiddenSessionIds.clear();
+      queuedBySession.clear();
+      syncRunning();
+      set({
+        workspaceScope: scope,
+        workspace: cwd,
+        workspaceTrust: "unknown",
+        workspaceTrustLoaded: false,
+        workspaceTrustPrompt: null,
+        workspaceTrustError: null,
+        currentId: null,
+        items: [],
+        usage: null,
+        contextReport: null,
+        queued: 0,
+        permission: null,
+        error: null,
+        notice: null,
+      });
+      saveWorkspace(cwd, backendScope());
     },
 
     async answerWorkspaceTrust(decision) {

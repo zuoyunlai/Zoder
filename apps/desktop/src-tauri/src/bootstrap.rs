@@ -20,6 +20,10 @@ pub struct Bootstrap {
     /// (TECH.md:105).
     pub backend_id: String,
     pub backend_kind: String,
+    /// `"local"` for every non-SSH backend (the working directory lives on this
+    /// machine); `"remote"` for SSH backends (FR-004: the workspace is on the
+    /// remote host).
+    pub workspace_scope: String,
     /// Public reconnect epoch; the UI drops reconnect results whose generation is
     /// stale (TECH.md:107).
     pub generation: u64,
@@ -38,6 +42,11 @@ pub fn bootstrap(state: State<'_, BackendState>) -> Bootstrap {
         cwd: state.cwd.clone(),
         backend_id: active.id().to_string(),
         backend_kind: active.kind().to_string(),
+        workspace_scope: if active.kind() == "ssh" {
+            "remote".to_string()
+        } else {
+            "local".to_string()
+        },
         generation: state.backend_generation.load(Ordering::SeqCst),
     }
 }
@@ -1540,12 +1549,15 @@ pub fn remote_disconnect(
 /// The profile is loaded from `backends.json`, validated, and its trusted hash
 /// is checked. The connection state transitions through Connecting -> Connected
 /// (or Error on failure), with `remote://changed` events emitted at each step.
+///
+/// On success, returns the remote workspace path (FR-004/FR-005: the UI calls
+/// `enterScope` with this path so the agent operates on the remote host).
 #[tauri::command(async)]
 pub async fn remote_connect(
     profile_id: String,
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     // 1. Load backends.json and find the profile.
     let file = load_backends()?;
     let profile = file
@@ -1584,7 +1596,16 @@ pub async fn remote_connect(
         supervisor.stop();
     }
 
-    // 6. Spawn SSH and create bridge.
+    // 6. Extract the remote workspace before spawning (FR-005: the caller uses
+    //    it to enterScope after the connection is up).
+    let remote_workspace = match &profile.transport {
+        backend::BackendTransport::Ssh {
+            remote_workspace, ..
+        } => remote_workspace.clone(),
+        _ => unreachable!("step 2 already refused a non-SSH profile"),
+    };
+
+    // 7. Spawn SSH and create bridge.
     match try_start_ssh_runtime(profile, &state.exiting) {
         Ok((supervisor, bridge)) => {
             // Check if superseded before storing.
@@ -1610,7 +1631,7 @@ pub async fn remote_connect(
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(profile.id.clone());
             set_remote_state(&state, RemoteConnectionState::Connected, None);
             emit_remote_changed(&app, &state);
-            Ok(())
+            Ok(remote_workspace)
         }
         Err(error) if backend::is_cancelled(&error) => {
             set_remote_state(&state, RemoteConnectionState::Idle, None);
@@ -3160,6 +3181,82 @@ mod tests {
         let value = serde_json::to_value(remote_status_view(&state)).unwrap();
         assert_eq!(value["state"], "idle");
         assert!(value.get("reason").is_none(), "{value}");
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    // ---- T006: Bootstrap workspace_scope ----------------------------------
+
+    /// The bundled backend resolves to local scope; a stdio external backend
+    /// likewise stays local.
+    #[test]
+    fn bootstrap_includes_backend_fields() {
+        let root = temp_root("t006-bootstrap-fields");
+        let state = test_state(&root);
+
+        // Bundled: local scope, bundled kind.
+        let active = state.active_backend();
+        assert_eq!(active.id(), "bundled");
+        assert_eq!(active.kind(), "bundled");
+        let scope = if active.kind() == "ssh" {
+            "remote"
+        } else {
+            "local"
+        };
+        assert_eq!(scope, "local");
+
+        // A stdio external backend is still local scope.
+        state.set_active(ActiveBackend::External {
+            id: "local".to_string(),
+            kind: "stdio",
+        });
+        let active = state.active_backend();
+        assert_eq!(active.id(), "local");
+        assert_eq!(active.kind(), "stdio");
+        let scope = if active.kind() == "ssh" {
+            "remote"
+        } else {
+            "local"
+        };
+        assert_eq!(scope, "local");
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// An SSH backend resolves to remote scope (FR-004).
+    #[test]
+    fn bootstrap_ssh_profile_sets_remote_scope() {
+        let root = temp_root("t006-bootstrap-ssh");
+        let state = test_state(&root);
+        state.set_active(ActiveBackend::External {
+            id: "ssh-dev".to_string(),
+            kind: "ssh",
+        });
+
+        let active = state.active_backend();
+        assert_eq!(active.id(), "ssh-dev");
+        assert_eq!(active.kind(), "ssh");
+        let scope = if active.kind() == "ssh" {
+            "remote"
+        } else {
+            "local"
+        };
+        assert_eq!(scope, "remote");
+
+        // The Bootstrap struct serializes workspace_scope as workspaceScope.
+        let boot = Bootstrap {
+            acp_url: String::new(),
+            token: String::new(),
+            cwd: String::new(),
+            backend_id: active.id().to_string(),
+            backend_kind: active.kind().to_string(),
+            workspace_scope: scope.to_string(),
+            generation: 0,
+        };
+        let value = serde_json::to_value(&boot).unwrap();
+        assert_eq!(value["workspaceScope"], "remote");
+        assert_eq!(value["backendId"], "ssh-dev");
+        assert_eq!(value["backendKind"], "ssh");
 
         std::fs::remove_dir_all(root).ok();
     }

@@ -17,6 +17,12 @@ export interface Bootstrap {
    */
   backendKind?: string;
   /**
+   * `"local"` for every non-SSH backend (the working directory lives on this
+   * machine); `"remote"` for SSH backends (FR-004). Absent on the web pairing
+   * path and in legacy stored payloads; treated as `"local"` there.
+   */
+  workspaceScope?: "local" | "remote";
+  /**
    * Public reconnect epoch carried from the desktop backend. A reconnect whose
    * generation no longer matches is dropped (TECH.md:107). Absent off desktop.
    */
@@ -85,6 +91,9 @@ export function storedBootstrap(): Bootstrap | null {
         : {}),
       ...(typeof parsed.backendKind === "string"
         ? { backendKind: parsed.backendKind }
+        : {}),
+      ...(parsed.workspaceScope === "local" || parsed.workspaceScope === "remote"
+        ? { workspaceScope: parsed.workspaceScope }
         : {}),
       ...(typeof parsed.generation === "number"
         ? { generation: parsed.generation }
