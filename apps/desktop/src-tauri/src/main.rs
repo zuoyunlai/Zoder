@@ -170,6 +170,9 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         active: std::sync::RwLock::new(active),
         status: std::sync::RwLock::new(status),
         external: Mutex::new(None),
+        remote_state: std::sync::RwLock::new(crate::bootstrap::RemoteConnectionState::Idle),
+        remote_reason: std::sync::RwLock::new(None),
+        remote_ssh_child: Mutex::new(None),
     });
     app.manage(broker);
 
@@ -365,6 +368,10 @@ fn main() {
             bootstrap::backend_token_set,
             bootstrap::backend_token_clear,
             bootstrap::backend_token_present,
+            bootstrap::remote_test,
+            bootstrap::remote_connect,
+            bootstrap::remote_disconnect,
+            bootstrap::remote_status,
             redaction_settings::get_redaction_rules,
             redaction_settings::save_redaction_rules,
             redaction_settings::preview_redaction,
@@ -517,6 +524,16 @@ fn main() {
                     .and_then(|mut guard| guard.take())
                 {
                     supervisor.stop();
+                }
+                // An SSH remote connection owns its own process tree (T004);
+                // stopping the supervisor kills the tree, not just the child.
+                if let Some(mut ssh_child) = state
+                    .remote_ssh_child
+                    .lock()
+                    .ok()
+                    .and_then(|mut guard| guard.take())
+                {
+                    ssh_child.stop();
                 }
                 // Dropping the bridge closes its loopback listener.
                 drop(state.take_proxy());

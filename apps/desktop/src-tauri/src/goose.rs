@@ -123,6 +123,12 @@ pub struct BackendState {
     /// The running stdio backend, if any. Stopping or dropping the supervisor
     /// terminates its process tree (EB T003).
     pub external: Mutex<Option<crate::backend::StdioSupervisor>>,
+    /// Remote connection state for the `remote://changed` event (T004).
+    pub remote_state: std::sync::RwLock<crate::bootstrap::RemoteConnectionState>,
+    /// Human-readable reason for the current remote state (T004).
+    pub remote_reason: std::sync::RwLock<Option<String>>,
+    /// The running SSH child for remote connections (T004).
+    pub remote_ssh_child: Mutex<Option<crate::remote_ssh::SshSupervisor>>,
 }
 
 impl BackendState {
