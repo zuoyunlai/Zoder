@@ -34,7 +34,10 @@ async function startApp(): Promise<StartedApp> {
   return { KeyboardSettings, DEFAULT_SHORTCUT_COMMANDS, store };
 }
 
-/** The persisted shape is `{ version: 1, value: { overrides } }` (TECH.md §4). */
+/**
+ * The state shape `{ overrides }` is TECH.md §4; the `{ version, value }`
+ * wrapper is written by `settings/schema.ts:128`.
+ */
 function writeStoredOverrides(overrides: unknown): void {
   localStorage.setItem(
     STORAGE_KEY,
@@ -81,6 +84,10 @@ function press(init: KeyboardEventInit): KeyboardEvent {
 /** Clicks 录制 on a row and commits the combination through the real UI path. */
 function record(commandId: string, init: KeyboardEventInit): void {
   fireEvent.click(within(rowOf(commandId)).getByRole("button", { name: "录制" }));
+  // Fail at the cause if the click never entered recording mode.
+  expect(
+    within(rowOf(commandId)).getByRole("button", { name: "正在录制…" }),
+  ).toBeInTheDocument();
   press(init);
 }
 
@@ -139,6 +146,8 @@ describe("KeyboardSettings across a restart", () => {
     render(<KeyboardSettings />);
 
     // The stale id never reaches the page and never disturbs the valid override.
+    // Row absence is structural (the page maps the registry); the snapshot below
+    // is what actually tests load-time filtering.
     expect(
       document.querySelector('[data-command-id="ghost.command"]'),
     ).toBeNull();
@@ -152,6 +161,9 @@ describe("KeyboardSettings across a restart", () => {
 
     record("chat.find", { key: "g", ctrlKey: true });
 
+    // End-to-end stamp. It cannot fail on a write-filter regression alone (the
+    // load filter already emptied the snapshot); setBinding-level write
+    // filtering stays covered by store.test.ts:304.
     const written = readStoredOverrides();
     expect(written).toEqual({
       "session.new": [{ key: "q", ctrl: true }],
@@ -172,7 +184,9 @@ describe("KeyboardSettings across a restart", () => {
       expect(() => render(<KeyboardSettings />)).not.toThrow();
 
       expect(store.getShortcutBindings()).toEqual({});
-      // The first-release registry has 13 rows; a corrupt config must not lose one.
+      // The first-release registry has 13 rows; a corrupt config must not lose
+      // one. The literal is a deliberate staleness alarm for registry growth —
+      // the length assertion below encodes the same registry fact.
       const rows = screen.getAllByRole("listitem");
       expect(rows).toHaveLength(13);
       expect(rows).toHaveLength(DEFAULT_SHORTCUT_COMMANDS.length);
