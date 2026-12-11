@@ -136,6 +136,7 @@ import {
   scheduleRemoteDraftSave,
 } from "./drafts";
 import { setWorkspaceTrust } from "./workspaceTrust";
+import { ShortcutProvider } from "./shortcuts/ShortcutProvider";
 import { toPaletteCommand, useAppCommands } from "./shortcuts/useAppCommands";
 import { useShortcutBindings } from "./shortcuts/store";
 
@@ -1313,41 +1314,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const handler = (event: KeyboardEvent) => {
-      if (event.isComposing || event.altKey) return;
-      if (!(event.ctrlKey || event.metaKey)) return;
-      if (event.key === ",") {
-        event.preventDefault();
-        setSettingsOpen((open) => !open);
-        return;
-      }
-      if (!event.shiftKey && event.key.toLowerCase() === "n") {
-        event.preventDefault();
-        void newSession();
-        return;
-      }
-      if (!event.shiftKey && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setPaletteOpen((open) => !open);
-        return;
-      }
-      if (!event.shiftKey && event.key.toLowerCase() === "j") {
-        if (!terminalEnabled) return;
-        event.preventDefault();
-        setRightOpen(true);
-        setRightMode("terminal");
-        try {
-          window.localStorage.setItem(RIGHT_MODE_KEY, "terminal");
-        } catch {
-          // ignore
-        }
-      }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [newSession, terminalEnabled]);
-
-  useEffect(() => {
     if (terminalEnabled || rightMode !== "terminal") return;
     setRightMode("home");
     try {
@@ -2147,11 +2113,12 @@ export default function App() {
   // row's title, section and key hint cannot drift between the two surfaces (R22/R23).
   const shortcutBindings = useShortcutBindings();
   const appCommands = useAppCommands({
-    openSettings: () => setSettingsOpen(true),
+    // Toggle, so the palette row, Ctrl+, and the dispatcher all match (FR-007/AC-008).
+    openSettings: () => setSettingsOpen((open) => !open),
     newSession,
     togglePalette: () => setPaletteOpen((open) => !open),
     toggleSidebar: toggleLeft,
-    // Same effect as the Ctrl+J branch of the window keydown listener below.
+    // Guards the Terminal feature, then opens the dock and remembers the mode.
     openTerminalDock: () => {
       if (!terminalEnabled) return;
       setRightOpen(true);
@@ -2253,417 +2220,419 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {isDesktop && leftOpen ? (
-          <>
-            <aside
-              style={{ width: leftWidth }}
-              className="flex shrink-0 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground"
-            >
-              {leftPanel}
-            </aside>
-            <ResizeHandle
-              side="left"
-              width={leftWidth}
-              min={200}
-              max={420}
-              label={t("调整左侧栏宽度")}
-              onChange={(value) => {
-                setLeftWidth(value);
-                saveWidth(LEFT_WIDTH_KEY, value);
-              }}
-            />
-          </>
-        ) : null}
-        {!isDesktop && leftOpen ? (
-          <>
-            <div
-              className="app-overlay fixed inset-0 z-30"
-              onClick={() => setLeftOpen(false)}
-            />
-            <aside className="fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground shadow-2xl">
-              {leftPanel}
-            </aside>
-          </>
-        ) : null}
+    <ShortcutProvider commands={appCommands}>
+      <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          {isDesktop && leftOpen ? (
+            <>
+              <aside
+                style={{ width: leftWidth }}
+                className="flex shrink-0 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground"
+              >
+                {leftPanel}
+              </aside>
+              <ResizeHandle
+                side="left"
+                width={leftWidth}
+                min={200}
+                max={420}
+                label={t("调整左侧栏宽度")}
+                onChange={(value) => {
+                  setLeftWidth(value);
+                  saveWidth(LEFT_WIDTH_KEY, value);
+                }}
+              />
+            </>
+          ) : null}
+          {!isDesktop && leftOpen ? (
+            <>
+              <div
+                className="app-overlay fixed inset-0 z-30"
+                onClick={() => setLeftOpen(false)}
+              />
+              <aside className="fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground shadow-2xl">
+                {leftPanel}
+              </aside>
+            </>
+          ) : null}
 
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <header className="relative z-20 flex items-center gap-2 border-b border-border/70 bg-background/80 px-4 py-2.5 backdrop-blur-sm">
-            <button
-              type="button"
-              onClick={toggleLeft}
-              aria-label={leftOpen ? t("收起左侧栏") : t("打开左侧栏")}
-              title={leftOpen ? t("收起左侧栏") : t("打开左侧栏")}
-              className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            >
-              <PanelLeft className="h-4 w-4" />
-            </button>
-            <h1
-              className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-tight"
-              title={currentTitle}
-            >
-              {currentTitle}
-            </h1>
-            {attentionCenterEnabled ? (
-              <AttentionCenter
-                items={attention}
-                sessions={sessions}
-                onActivate={(id) => void activateAttention(id)}
-                onMarkAllRead={markAllAttentionRead}
-                onClearRead={clearReadAttention}
-                onDismiss={dismissAttention}
-              />
-            ) : null}
-            {currentSession ? (
-              <SessionBranchChip
-                session={currentSession}
-                sessions={sessions}
-                onOpen={(id) => void openSession(id)}
-              />
-            ) : null}
-            {availableRelease ? (
+          <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <header className="relative z-20 flex items-center gap-2 border-b border-border/70 bg-background/80 px-4 py-2.5 backdrop-blur-sm">
               <button
                 type="button"
-                onClick={() => {
-                  setSettingsSection("about");
-                  setSettingsOpen(true);
-                }}
-                className="shrink-0 rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[11px] text-sky-700 dark:text-sky-300"
+                onClick={toggleLeft}
+                aria-label={leftOpen ? t("收起左侧栏") : t("打开左侧栏")}
+                title={leftOpen ? t("收起左侧栏") : t("打开左侧栏")}
+                className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               >
-                {t("新版本 {version}", {
-                  version: availableRelease.version,
-                })}
+                <PanelLeft className="h-4 w-4" />
               </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={toggleRight}
-              aria-label={rightOpen ? t("收起右侧栏") : t("打开右侧栏")}
-              title={rightOpen ? t("收起右侧栏") : t("打开右侧栏")}
-              className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            >
-              <PanelRight className="h-4 w-4" />
-            </button>
-          </header>
+              <h1
+                className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-tight"
+                title={currentTitle}
+              >
+                {currentTitle}
+              </h1>
+              {attentionCenterEnabled ? (
+                <AttentionCenter
+                  items={attention}
+                  sessions={sessions}
+                  onActivate={(id) => void activateAttention(id)}
+                  onMarkAllRead={markAllAttentionRead}
+                  onClearRead={clearReadAttention}
+                  onDismiss={dismissAttention}
+                />
+              ) : null}
+              {currentSession ? (
+                <SessionBranchChip
+                  session={currentSession}
+                  sessions={sessions}
+                  onOpen={(id) => void openSession(id)}
+                />
+              ) : null}
+              {availableRelease ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsSection("about");
+                    setSettingsOpen(true);
+                  }}
+                  className="shrink-0 rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[11px] text-sky-700 dark:text-sky-300"
+                >
+                  {t("新版本 {version}", {
+                    version: availableRelease.version,
+                  })}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={toggleRight}
+                aria-label={rightOpen ? t("收起右侧栏") : t("打开右侧栏")}
+                title={rightOpen ? t("收起右侧栏") : t("打开右侧栏")}
+                className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                <PanelRight className="h-4 w-4" />
+              </button>
+            </header>
 
-          <BackendStatusBanner
-            status={backendStatus}
-            onRetry={() => void useAppStore.getState().retryBackend()}
-            onRestoreBundled={() =>
-              void useAppStore.getState().restoreBundledBackend()
-            }
-          />
-
-          <ConnectionBanner
-            status={status}
-            error={error}
-            onReconnect={() => void init()}
-          />
-
-          <WorkspaceTrustBannerGate
-            onTrust={() => void trustWorkspaceFromBanner()}
-            onExplain={() => setTrustExplainOpen(true)}
-          />
-
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            {visibleGuardrails.length > 0 ? (
-              <GuardrailBanner
-                warnings={visibleGuardrails}
-                contextPercent={contextPercentValue}
-                sessionCostUsd={sessionCostUsd}
-                turnCostUsd={turnCostUsd}
-                sessionBudgetUsd={sessionBudgetUsd}
-                turnBudgetUsd={turnBudgetUsd}
-                estimated={guardrailEstimated}
-                onCompact={() => appendCommand("compact")}
-                onNewSession={() => void newSession()}
-                onDismiss={() => setDismissedGuardrailKey(guardrailKey)}
-              />
-            ) : null}
-            {handoff ? (
-              <HandoffBar
-                sourceTitle={handoff.sourceTitle}
-                items={handoff.items}
-                onRun={runHandoff}
-                onDismiss={() => setHandoff(null)}
-              />
-            ) : null}
-            {currentId ? (
-              <ChatPane
-                key={currentId ?? "no-session"}
-                notice={notice}
-                streaming={status === "streaming"}
-                readOnly={readOnly}
-                queued={queued}
-                draft={drafts[currentId] ?? ""}
-                attachments={
-                  currentId ? attachmentsBySession[currentId] ?? [] : []
-                }
-                onAttachmentsChange={updateSessionAttachments}
-                chips={contextChipsEnabled ? composerChips : undefined}
-                mode={composerMode}
-                model={composerModel}
-                menuActions={visibleComposerMenuActions}
-                composerRef={composerRef}
-                contentWidth={chatWidth}
-                showThinking={showThinking}
-                commands={composerSlashCommands}
-                commandsDisabled={!slashCommandsEnabled}
-                onSideChat={(question) => void openSideQuestion(question)}
-                onNewSession={() => void newSession()}
-                detailedTools={replyStyle === "detailed"}
-                onQuote={quoteMessage}
-                searchMentions={
-                  platform.workspaceFiles ? searchMentions : undefined
-                }
-                attachMention={
-                  platform.workspaceFiles ? attachMention : undefined
-                }
-                onOpenAttachment={openAttachment}
-                dictation={dictationOff ? undefined : dictation}
-                onToggleDictation={
-                  dictationOff ? undefined : () => void toggleDictation()
-                }
-                onDraftChange={(text) =>
-                  setDrafts((previous) => ({
-                    ...previous,
-                    [currentId]: text,
-                  }))
-                }
-                onSend={(text, attachments) =>
-                  void send(text, attachments)
-                }
-                onSteer={(text, attachments) =>
-                  void steer(text, attachments)
-                }
-                onCancel={() => void cancel()}
-                onBranch={
-                  status === "streaming" ||
-                  (currentId !== null && running.includes(currentId))
-                    ? undefined
-                    : handleBranch
-                }
-                onRegenerate={sessionOpsOff ? undefined : regenerateLast}
-                onAlwaysAllowTool={(toolName) =>
-                  void setToolPermissions([
-                    { toolName, permission: "always_allow" },
-                  ])
-                }
-                onPreviewTool={(port) => void startPreview(port)}
-                onUndoFiles={
-                  isTauri() ? () => void undoLastTurnFiles() : undefined
-                }
-                onSwitchToApprove={
-                  modeState?.availableModes?.some(
-                    (mode) => mode.id === "approve",
-                  )
-                    ? switchToApprove
-                    : undefined
-                }
-              />
-            ) : (
-              <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
-                <span className="grid h-14 w-14 place-items-center rounded-2xl border border-border/70 bg-card shadow-[var(--shadow-raised)]">
-                  <MessageSquare className="h-6 w-6 text-primary/70" />
-                </span>
-                <span className="font-medium text-foreground">
-                  {t("选择或新建会话开始")}
-                </span>
-                <span className="text-xs">{t("在左侧选择工作区并新建会话")}</span>
-              </div>
-            )}
-          </div>
-        </main>
-
-        {isDesktop && rightOpen ? (
-          <>
-            <ResizeHandle
-              side="right"
-              width={rightWidth}
-              min={220}
-              max={Number.POSITIVE_INFINITY}
-              label={t("调整右侧栏宽度")}
-              onChange={(value) => {
-                setRightWidth(value);
-                saveWidth(RIGHT_WIDTH_KEY, value);
-              }}
+            <BackendStatusBanner
+              status={backendStatus}
+              onRetry={() => void useAppStore.getState().retryBackend()}
+              onRestoreBundled={() =>
+                void useAppStore.getState().restoreBundledBackend()
+              }
             />
-            <aside
-              style={{ width: rightWidth }}
-              className="flex shrink-0 flex-col overflow-hidden border-l border-sidebar-border bg-sidebar text-sidebar-foreground"
-            >
-              {rightPanel}
-            </aside>
-          </>
-        ) : null}
-        {!isDesktop && rightOpen ? (
-          <>
-            <div
-              className="app-overlay fixed inset-0 z-30"
-              onClick={closeRightPanel}
+
+            <ConnectionBanner
+              status={status}
+              error={error}
+              onReconnect={() => void init()}
             />
-            <aside className="fixed inset-y-0 right-0 z-40 flex w-80 max-w-[85vw] flex-col overflow-hidden border-l border-sidebar-border bg-sidebar text-sidebar-foreground shadow-2xl">
-              {rightPanel}
-            </aside>
-          </>
-        ) : null}
-      </div>
 
-      <StatusBar
-        status={status}
-        provider={
-          providerOptions.find(
-            (option) => option.value === providerState?.currentValue,
-          )?.name ?? providerState?.currentValue
-        }
-        model={modelState?.current}
-        usage={usage}
-        sessionUsage={
-          currentId ? (usageBySession[currentId] ?? null) : null
-        }
-        contextReport={contextReport}
-        onLoadContextReport={() => void loadContextReport()}
-        sessionId={currentId}
-        indexing={symbolIndexing}
-        onUndoFiles={
-          isTauri() ? () => void undoLastTurnFiles() : undefined
-        }
-      />
+            <WorkspaceTrustBannerGate
+              onTrust={() => void trustWorkspaceFromBanner()}
+              onExplain={() => setTrustExplainOpen(true)}
+            />
 
-      <SettingsDialog
-        open={settingsOpen}
-        initialSection={settingsSection}
-        workspace={workspace}
-        onConfigureHints={() => void configureHints()}
-        onClose={() => {
-          setSettingsOpen(false);
-          setSettingsSection(undefined);
-        }}
-        onStartRecipe={(recipeId) => {
-          setSettingsOpen(false);
-          void newSession(recipeId);
-        }}
-        onOpenSession={(sessionId) => {
-          setSettingsOpen(false);
-          void openSession(sessionId);
-        }}
-      />
-      <CommandPalette
-        open={paletteOpen}
-        commands={paletteCommands}
-        onClose={() => setPaletteOpen(false)}
-        onCommandRun={(command) => {
-          setHandoff(
-            command.handoffs?.length
-              ? { sourceTitle: command.title, items: command.handoffs }
-              : null,
-          );
-        }}
-      />
-      <NewProjectDialog
-        open={newProjectOpen}
-        onClose={() => setNewProjectOpen(false)}
-        onSubmit={submitNewProject}
-      />
-      <ArchiveManager
-        open={archiveManagerOpen}
-        onClose={() => setArchiveManagerOpen(false)}
-        sessions={sessions}
-        projects={projects}
-        archivedWorkspaces={archivedWorkspaces}
-        onOpenSession={(session) => void openSessionInProject(session)}
-        onUnarchiveSession={(session) => void unarchiveSession(session.sessionId)}
-        onDeleteSession={(session) => void confirmDelete(session)}
-        onUnarchiveWorkspace={unarchiveWorkspace}
-      />
-      <WorkspaceTrustDialog
-        open={workspaceTrustPrompt !== null}
-        path={workspaceTrustPrompt?.path ?? ""}
-        error={workspaceTrustError}
-        onDecide={(decision) => void answerWorkspaceTrust(decision)}
-        onCancel={() => void answerWorkspaceTrust("cancelled")}
-      />
-      <WorkspaceTrustDialog
-        open={trustExplainOpen && workspaceTrustPrompt === null}
-        path={workspace}
-        onDecide={(decision) => void decideWorkspaceTrust(decision)}
-        onCancel={() => setTrustExplainOpen(false)}
-      />
-      <SessionRenameDialog
-        open={renameTarget !== null}
-        initialTitle={renameTarget?.title ?? ""}
-        onClose={() => setRenameTarget(null)}
-        onSubmit={submitRename}
-      />
-      <SessionRenameDialog
-        open={workspaceRenameTarget !== null}
-        initialTitle={workspaceRenameTarget?.name ?? ""}
-        heading={t("重命名工作区")}
-        label={t("工作区名称")}
-        emptyError={t("请输入工作区名称")}
-        onClose={() => setWorkspaceRenameTarget(null)}
-        onSubmit={submitWorkspaceRename}
-      />
-      {toast ? (
-        <div
-          role="status"
-          className="app-popover fixed bottom-10 left-1/2 z-50 -translate-x-1/2 rounded-lg px-3.5 py-2 text-sm"
-        >
-          {toast}
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              {visibleGuardrails.length > 0 ? (
+                <GuardrailBanner
+                  warnings={visibleGuardrails}
+                  contextPercent={contextPercentValue}
+                  sessionCostUsd={sessionCostUsd}
+                  turnCostUsd={turnCostUsd}
+                  sessionBudgetUsd={sessionBudgetUsd}
+                  turnBudgetUsd={turnBudgetUsd}
+                  estimated={guardrailEstimated}
+                  onCompact={() => appendCommand("compact")}
+                  onNewSession={() => void newSession()}
+                  onDismiss={() => setDismissedGuardrailKey(guardrailKey)}
+                />
+              ) : null}
+              {handoff ? (
+                <HandoffBar
+                  sourceTitle={handoff.sourceTitle}
+                  items={handoff.items}
+                  onRun={runHandoff}
+                  onDismiss={() => setHandoff(null)}
+                />
+              ) : null}
+              {currentId ? (
+                <ChatPane
+                  key={currentId ?? "no-session"}
+                  notice={notice}
+                  streaming={status === "streaming"}
+                  readOnly={readOnly}
+                  queued={queued}
+                  draft={drafts[currentId] ?? ""}
+                  attachments={
+                    currentId ? attachmentsBySession[currentId] ?? [] : []
+                  }
+                  onAttachmentsChange={updateSessionAttachments}
+                  chips={contextChipsEnabled ? composerChips : undefined}
+                  mode={composerMode}
+                  model={composerModel}
+                  menuActions={visibleComposerMenuActions}
+                  composerRef={composerRef}
+                  contentWidth={chatWidth}
+                  showThinking={showThinking}
+                  commands={composerSlashCommands}
+                  commandsDisabled={!slashCommandsEnabled}
+                  onSideChat={(question) => void openSideQuestion(question)}
+                  onNewSession={() => void newSession()}
+                  detailedTools={replyStyle === "detailed"}
+                  onQuote={quoteMessage}
+                  searchMentions={
+                    platform.workspaceFiles ? searchMentions : undefined
+                  }
+                  attachMention={
+                    platform.workspaceFiles ? attachMention : undefined
+                  }
+                  onOpenAttachment={openAttachment}
+                  dictation={dictationOff ? undefined : dictation}
+                  onToggleDictation={
+                    dictationOff ? undefined : () => void toggleDictation()
+                  }
+                  onDraftChange={(text) =>
+                    setDrafts((previous) => ({
+                      ...previous,
+                      [currentId]: text,
+                    }))
+                  }
+                  onSend={(text, attachments) =>
+                    void send(text, attachments)
+                  }
+                  onSteer={(text, attachments) =>
+                    void steer(text, attachments)
+                  }
+                  onCancel={() => void cancel()}
+                  onBranch={
+                    status === "streaming" ||
+                    (currentId !== null && running.includes(currentId))
+                      ? undefined
+                      : handleBranch
+                  }
+                  onRegenerate={sessionOpsOff ? undefined : regenerateLast}
+                  onAlwaysAllowTool={(toolName) =>
+                    void setToolPermissions([
+                      { toolName, permission: "always_allow" },
+                    ])
+                  }
+                  onPreviewTool={(port) => void startPreview(port)}
+                  onUndoFiles={
+                    isTauri() ? () => void undoLastTurnFiles() : undefined
+                  }
+                  onSwitchToApprove={
+                    modeState?.availableModes?.some(
+                      (mode) => mode.id === "approve",
+                    )
+                      ? switchToApprove
+                      : undefined
+                  }
+                />
+              ) : (
+                <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
+                  <span className="grid h-14 w-14 place-items-center rounded-2xl border border-border/70 bg-card shadow-[var(--shadow-raised)]">
+                    <MessageSquare className="h-6 w-6 text-primary/70" />
+                  </span>
+                  <span className="font-medium text-foreground">
+                    {t("选择或新建会话开始")}
+                  </span>
+                  <span className="text-xs">{t("在左侧选择工作区并新建会话")}</span>
+                </div>
+              )}
+            </div>
+          </main>
+
+          {isDesktop && rightOpen ? (
+            <>
+              <ResizeHandle
+                side="right"
+                width={rightWidth}
+                min={220}
+                max={Number.POSITIVE_INFINITY}
+                label={t("调整右侧栏宽度")}
+                onChange={(value) => {
+                  setRightWidth(value);
+                  saveWidth(RIGHT_WIDTH_KEY, value);
+                }}
+              />
+              <aside
+                style={{ width: rightWidth }}
+                className="flex shrink-0 flex-col overflow-hidden border-l border-sidebar-border bg-sidebar text-sidebar-foreground"
+              >
+                {rightPanel}
+              </aside>
+            </>
+          ) : null}
+          {!isDesktop && rightOpen ? (
+            <>
+              <div
+                className="app-overlay fixed inset-0 z-30"
+                onClick={closeRightPanel}
+              />
+              <aside className="fixed inset-y-0 right-0 z-40 flex w-80 max-w-[85vw] flex-col overflow-hidden border-l border-sidebar-border bg-sidebar text-sidebar-foreground shadow-2xl">
+                {rightPanel}
+              </aside>
+            </>
+          ) : null}
         </div>
-      ) : null}
-      {permission ? (
-        <PermissionDialog
-          permission={permission}
-          onAllow={answerPermission}
-          onReject={rejectPermission}
+
+        <StatusBar
+          status={status}
+          provider={
+            providerOptions.find(
+              (option) => option.value === providerState?.currentValue,
+            )?.name ?? providerState?.currentValue
+          }
+          model={modelState?.current}
+          usage={usage}
+          sessionUsage={
+            currentId ? (usageBySession[currentId] ?? null) : null
+          }
+          contextReport={contextReport}
+          onLoadContextReport={() => void loadContextReport()}
+          sessionId={currentId}
+          indexing={symbolIndexing}
+          onUndoFiles={
+            isTauri() ? () => void undoLastTurnFiles() : undefined
+          }
         />
-      ) : null}
-      {elicitationEnabled && elicitation ? (
-        <ElicitationDialog
-          request={elicitation.request}
-          onSubmit={(content) => void answerElicitation(content)}
-          onDecline={() => void declineElicitation()}
-          onCancel={() => void cancelElicitation()}
+
+        <SettingsDialog
+          open={settingsOpen}
+          initialSection={settingsSection}
+          workspace={workspace}
+          onConfigureHints={() => void configureHints()}
+          onClose={() => {
+            setSettingsOpen(false);
+            setSettingsSection(undefined);
+          }}
+          onStartRecipe={(recipeId) => {
+            setSettingsOpen(false);
+            void newSession(recipeId);
+          }}
+          onOpenSession={(sessionId) => {
+            setSettingsOpen(false);
+            void openSession(sessionId);
+          }}
         />
-      ) : null}
-      {oauth ? (
-        <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-4">
+        <CommandPalette
+          open={paletteOpen}
+          commands={paletteCommands}
+          onClose={() => setPaletteOpen(false)}
+          onCommandRun={(command) => {
+            setHandoff(
+              command.handoffs?.length
+                ? { sourceTitle: command.title, items: command.handoffs }
+                : null,
+            );
+          }}
+        />
+        <NewProjectDialog
+          open={newProjectOpen}
+          onClose={() => setNewProjectOpen(false)}
+          onSubmit={submitNewProject}
+        />
+        <ArchiveManager
+          open={archiveManagerOpen}
+          onClose={() => setArchiveManagerOpen(false)}
+          sessions={sessions}
+          projects={projects}
+          archivedWorkspaces={archivedWorkspaces}
+          onOpenSession={(session) => void openSessionInProject(session)}
+          onUnarchiveSession={(session) => void unarchiveSession(session.sessionId)}
+          onDeleteSession={(session) => void confirmDelete(session)}
+          onUnarchiveWorkspace={unarchiveWorkspace}
+        />
+        <WorkspaceTrustDialog
+          open={workspaceTrustPrompt !== null}
+          path={workspaceTrustPrompt?.path ?? ""}
+          error={workspaceTrustError}
+          onDecide={(decision) => void answerWorkspaceTrust(decision)}
+          onCancel={() => void answerWorkspaceTrust("cancelled")}
+        />
+        <WorkspaceTrustDialog
+          open={trustExplainOpen && workspaceTrustPrompt === null}
+          path={workspace}
+          onDecide={(decision) => void decideWorkspaceTrust(decision)}
+          onCancel={() => setTrustExplainOpen(false)}
+        />
+        <SessionRenameDialog
+          open={renameTarget !== null}
+          initialTitle={renameTarget?.title ?? ""}
+          onClose={() => setRenameTarget(null)}
+          onSubmit={submitRename}
+        />
+        <SessionRenameDialog
+          open={workspaceRenameTarget !== null}
+          initialTitle={workspaceRenameTarget?.name ?? ""}
+          heading={t("重命名工作区")}
+          label={t("工作区名称")}
+          emptyError={t("请输入工作区名称")}
+          onClose={() => setWorkspaceRenameTarget(null)}
+          onSubmit={submitWorkspaceRename}
+        />
+        {toast ? (
           <div
-            role="dialog"
-            aria-label={t("需要完成 MCP 授权")}
-            className="app-dialog w-[30rem] max-w-full rounded-xl p-4"
+            role="status"
+            className="app-popover fixed bottom-10 left-1/2 z-50 -translate-x-1/2 rounded-lg px-3.5 py-2 text-sm"
           >
-            <h2 className="text-sm font-medium">
-              {t("需要完成 MCP 授权")}
-            </h2>
-            <p className="mt-2 text-xs break-all text-muted-foreground">
-              {oauth.url}
-            </p>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  void navigator.clipboard
-                    ?.writeText(oauth.url)
-                    .catch(() => {});
-                }}
-                className="rounded-md border border-border px-3 py-1 text-xs"
-              >
-                {t("复制链接")}
-              </button>
-              <button
-                type="button"
-                onClick={dismissOAuth}
-                className="rounded-md bg-primary px-3 py-1 text-xs text-primary-foreground"
-              >
-                {t("关闭")}
-              </button>
+            {toast}
+          </div>
+        ) : null}
+        {permission ? (
+          <PermissionDialog
+            permission={permission}
+            onAllow={answerPermission}
+            onReject={rejectPermission}
+          />
+        ) : null}
+        {elicitationEnabled && elicitation ? (
+          <ElicitationDialog
+            request={elicitation.request}
+            onSubmit={(content) => void answerElicitation(content)}
+            onDecline={() => void declineElicitation()}
+            onCancel={() => void cancelElicitation()}
+          />
+        ) : null}
+        {oauth ? (
+          <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div
+              role="dialog"
+              aria-label={t("需要完成 MCP 授权")}
+              className="app-dialog w-[30rem] max-w-full rounded-xl p-4"
+            >
+              <h2 className="text-sm font-medium">
+                {t("需要完成 MCP 授权")}
+              </h2>
+              <p className="mt-2 text-xs break-all text-muted-foreground">
+                {oauth.url}
+              </p>
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard
+                      ?.writeText(oauth.url)
+                      .catch(() => {});
+                  }}
+                  className="rounded-md border border-border px-3 py-1 text-xs"
+                >
+                  {t("复制链接")}
+                </button>
+                <button
+                  type="button"
+                  onClick={dismissOAuth}
+                  className="rounded-md bg-primary px-3 py-1 text-xs text-primary-foreground"
+                >
+                  {t("关闭")}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      ) : null}
-    </div>
+        ) : null}
+      </div>
+    </ShortcutProvider>
   );
 }
