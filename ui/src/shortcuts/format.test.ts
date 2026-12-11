@@ -104,8 +104,18 @@ describe("default bindings", () => {
     expect(bindings).toHaveLength(13);
 
     for (const binding of bindings) {
-      for (const label of [formatBinding(binding), ariaBinding(binding)]) {
-        expect(label, binding.key).not.toMatch(/Meta|Cmd/);
+      // Windows-first labels: no Meta, no ⌘, no "Cmd"/"Command" spelling (FR-006).
+      expect(formatBinding(binding), binding.key).not.toMatch(
+        /Cmd|⌘|Meta|Command/,
+      );
+
+      const aria = ariaBinding(binding);
+      expect(aria, binding.key).not.toMatch(/Meta/);
+      expect(aria, binding.key).not.toMatch(/⌘|Cmd|Command/);
+      // The ARIA modifier vocabulary is Control/Alt/Shift only.
+      if (binding.ctrl === true) {
+        expect(aria, binding.key).toMatch(/^Control(\+|$)/);
+        expect(aria, binding.key).not.toContain("Ctrl");
       }
     }
   });

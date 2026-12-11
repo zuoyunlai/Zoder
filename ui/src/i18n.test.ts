@@ -6,6 +6,7 @@ import {
   translate,
 } from "./i18n";
 import { localizedExtensionDescription } from "./extensions";
+import { DEFAULT_SHORTCUT_COMMANDS } from "./shortcuts/defaults";
 
 const sources = import.meta.glob(["./**/*.ts", "./**/*.tsx"], {
   eager: true,
@@ -45,6 +46,34 @@ describe("i18n", () => {
       app.match(/const MODE_LABELS: Record<string, string> = \{([\s\S]*?)\};/)?.[1] ?? "";
     const values = [...block.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
     expect(values.length).toBeGreaterThan(0);
+    for (const value of values) {
+      expect(hasEnglishTranslation(value), value).toBe(true);
+    }
+  });
+
+  it("has English entries for every shortcut label and category passed through t()", () => {
+    expect(DEFAULT_SHORTCUT_COMMANDS).toHaveLength(13);
+    for (const command of DEFAULT_SHORTCUT_COMMANDS) {
+      expect(
+        hasEnglishTranslation(command.labelKey),
+        `${command.id} label ${command.labelKey}`,
+      ).toBe(true);
+      expect(
+        hasEnglishTranslation(command.categoryKey),
+        `${command.id} category ${command.categoryKey}`,
+      ).toBe(true);
+    }
+  });
+
+  it("has English entries for every shortcut scope name passed through t()", () => {
+    const settings =
+      sources["./components/settings/KeyboardSettings.tsx"] ?? "";
+    const block =
+      settings.match(
+        /const SCOPE_LABELS: Record<ShortcutScope, string> = \{([\s\S]*?)\};/,
+      )?.[1] ?? "";
+    const values = [...block.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+    expect(values).toHaveLength(6);
     for (const value of values) {
       expect(hasEnglishTranslation(value), value).toBe(true);
     }

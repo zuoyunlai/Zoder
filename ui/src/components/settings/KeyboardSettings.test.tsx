@@ -7,7 +7,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { setLanguage } from "../../i18n";
+import { setLanguage, translate } from "../../i18n";
 import { DEFAULT_SHORTCUT_COMMANDS } from "../../shortcuts/defaults";
 import { formatBinding } from "../../shortcuts/format";
 import { getShortcutBindings, resetAll, setBinding } from "../../shortcuts/store";
@@ -298,5 +298,88 @@ describe("KeyboardSettings", () => {
     expect(getShortcutBindings()).toEqual({
       "session.new": [{ key: "q", ctrl: true }],
     });
+  });
+});
+
+describe("KeyboardSettings in English", () => {
+  it("renders the English chrome and translates every command label and category", () => {
+    setLanguage("en");
+    render(<KeyboardSettings />);
+
+    expect(screen.getByText("Shortcuts")).toBeInTheDocument();
+    const search = screen.getByLabelText("Search shortcuts");
+    expect(search).toHaveAttribute("placeholder", "Search shortcuts");
+    expect(
+      screen.getByRole("button", { name: "Reset all to default" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Record" })).toHaveLength(
+      DEFAULT_SHORTCUT_COMMANDS.length,
+    );
+    expect(screen.getAllByRole("listitem")).toHaveLength(
+      DEFAULT_SHORTCUT_COMMANDS.length,
+    );
+
+    // The registry passes labelKey/categoryKey as variables, so this runtime
+    // assertion is what proves both keys resolve to English (NFR-003): a missing
+    // pair would fall back to the Chinese source string and fail here.
+    for (const command of DEFAULT_SHORTCUT_COMMANDS) {
+      const row = rowOf(command.id);
+      const label = translate(command.labelKey);
+      const category = translate(command.categoryKey);
+      expect(label, command.labelKey).not.toBe(command.labelKey);
+      expect(category, command.categoryKey).not.toBe(command.categoryKey);
+      expect(within(row).getByText(label), command.labelKey).toBeInTheDocument();
+      expect(within(row).getByText(category), command.categoryKey).toBeInTheDocument();
+    }
+  });
+
+  it("speaks English for status chips, conflicts and cross-scope duplicates", () => {
+    setBinding("session.prev", null);
+    setLanguage("en");
+    render(<KeyboardSettings />);
+
+    expect(within(rowOf("session.prev")).getByText("Unbound")).toBeInTheDocument();
+    expect(within(rowOf("session.new")).getByText("Default")).toBeInTheDocument();
+
+    // Ctrl+B belongs to sidebar.toggle in the global scope: a real conflict.
+    fireEvent.click(
+      within(rowOf("session.new")).getByRole("button", { name: "Record" }),
+    );
+    press({ key: "b", ctrlKey: true });
+
+    expect(
+      within(rowOf("session.new")).getByText(
+        "Conflicts with Toggle sidebar. Replace it?",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(rowOf("session.new")).getByRole("button", { name: "Replace" }),
+    );
+
+    expect(within(rowOf("session.new")).getByText("Modified")).toBeInTheDocument();
+    expect(within(rowOf("sidebar.toggle")).getByText("Unbound")).toBeInTheDocument();
+
+    // Ctrl+F belongs to chat.find (chat scope): allowed in the global scope but
+    // flagged, and the hint names both scopes in English.
+    fireEvent.click(
+      within(rowOf("session.new")).getByRole("button", { name: "Record" }),
+    );
+    press({ key: "f", ctrlKey: true });
+
+    expect(getShortcutBindings()).toEqual({
+      "session.new": [{ key: "f", ctrl: true }],
+      "sidebar.toggle": null,
+      "session.prev": null,
+    });
+    expect(
+      within(rowOf("session.new")).getByText(
+        "Also bound in another scope: Sessions; the inner scope wins.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(rowOf("chat.find")).getByText(
+        "Also bound in another scope: Global; the inner scope wins.",
+      ),
+    ).toBeInTheDocument();
   });
 });
