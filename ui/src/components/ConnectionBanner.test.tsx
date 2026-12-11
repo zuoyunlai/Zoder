@@ -81,4 +81,97 @@ describe("ConnectionBanner", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByText("正在连接…")).not.toBeInTheDocument();
   });
+
+  // ---- T011: SSH error type tests -----------------------------------------
+
+  it("renders auth_failed error with localized message", () => {
+    render(
+      <ConnectionBanner
+        status="error"
+        error={null}
+        errorType="auth_failed"
+        onReconnect={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("认证失败");
+  });
+
+  it("renders timeout error with localized message", () => {
+    render(
+      <ConnectionBanner
+        status="error"
+        error={null}
+        errorType="timeout"
+        onReconnect={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("连接超时");
+  });
+
+  it("renders unreachable error with localized message", () => {
+    render(
+      <ConnectionBanner
+        status="error"
+        error={null}
+        errorType="unreachable"
+        onReconnect={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("主机不可达");
+  });
+
+  it("renders unknown error with errorDetails when available", () => {
+    render(
+      <ConnectionBanner
+        status="error"
+        error={null}
+        errorType="unknown"
+        errorDetails="Some unexpected SSH error"
+        onReconnect={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Some unexpected SSH error",
+    );
+  });
+
+  it("falls back to generic error when errorType is unknown without details", () => {
+    render(
+      <ConnectionBanner
+        status="error"
+        error={null}
+        errorType="unknown"
+        onReconnect={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("未知错误");
+  });
+
+  it("copies errorDetails when available", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(
+      <ConnectionBanner
+        status="error"
+        error="generic"
+        errorType="auth_failed"
+        errorDetails="Permission denied (publickey)"
+        onReconnect={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "复制" }));
+
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("Permission denied (publickey)"),
+    );
+  });
 });

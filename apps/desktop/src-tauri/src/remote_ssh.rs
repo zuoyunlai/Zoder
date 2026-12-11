@@ -5,9 +5,13 @@
 //! Object (mirroring `StdioSupervisor`), and retries on transient failure with
 //! cancel awareness. The NDJSON pump (T003) and Tauri commands (T004) are not
 //! implemented here.
+//!
+//! T011 adds stderr collection, sanitization, and error classification for
+//! display in the UI (FR-008, NFR-005).
 #![allow(dead_code)]
 
 use crate::backend::BackendTransport;
+use std::io::Read;
 use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -85,6 +89,113 @@ pub fn filter_env_vars(env: &[(String, String)]) -> Vec<(String, String)> {
         .filter(|(name, _)| SSH_ENV_WHITELIST.contains(&name.as_str()))
         .cloned()
         .collect()
+}
+
+/// Classified SSH errors for UI display (NFR-005). The variant names are
+/// serialized as `error_type` in `RemoteStatusView` so the frontend can
+/// pick the right localized message.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SshError {
+    /// Authentication failed: wrong key, missing agent, etc.
+    AuthFailed,
+    /// Connection timed out before the handshake completed.
+    ConnectionTimeout,
+    /// The remote host is unreachable (no route, DNS failure, etc.).
+    HostUnreachable,
+    /// Anything else; the sanitized stderr text is preserved for display.
+    Unknown(String),
+}
+
+impl SshError {
+    /// The wire string the UI matches on.
+    pub fn type_tag(&self) -> &'static str {
+        match self {
+            SshError::AuthFailed => "auth_failed",
+            SshError::ConnectionTimeout => "timeout",
+            SshError::HostUnreachable => "unreachable",
+            SshError::Unknown(_) => "unknown",
+        }
+    }
+}
+
+/// Classifies raw stderr output into one of the four UI error categories.
+///
+/// The classification is pattern-based, matching the most common OpenSSH
+/// diagnostic strings. Order matters: authentication patterns are checked
+/// first because a timeout during key exchange can also produce "timeout"
+/// in the output, but the user-facing action ("check your key") is more
+/// useful than "check the network".
+pub fn classify_ssh_error(stderr: &str) -> SshError {
+    let lower = stderr.to_lowercase();
+    if lower.contains("authentication failed")
+        || lower.contains("permission denied")
+        || lower.contains("publickey")
+        || lower.contains("no mutual authentication")
+    {
+        return SshError::AuthFailed;
+    }
+    if lower.contains("connection timed out") || lower.contains("connection timeout") {
+        return SshError::ConnectionTimeout;
+    }
+    if lower.contains("no route to host")
+        || lower.contains("network is unreachable")
+        || lower.contains("name or service not known")
+        || lower.contains("could not resolve hostname")
+        || lower.contains("connection refused")
+    {
+        return SshError::HostUnreachable;
+    }
+    SshError::Unknown(stderr.to_string())
+}
+
+/// Removes sensitive information from stderr output before it reaches the UI
+/// or any log (FR-008).
+///
+/// Stripped lines:
+/// - Lines containing `password` (case-insensitive) — may echo a prompt.
+/// - Lines containing `identity` — may reveal key file paths.
+/// - Lines containing `passphrase` — passphrase prompts.
+/// - Lines containing `agent` — may reveal socket paths.
+///
+/// Remaining lines are joined back with newlines. A trailing newline in the
+/// input is preserved if the input was non-empty.
+pub fn sanitize_stderr(stderr: &str) -> String {
+    let sensitive_keywords = ["password", "identity", "passphrase", "agent"];
+    let kept: Vec<&str> = stderr
+        .lines()
+        .filter(|line| {
+            let lower = line.to_lowercase();
+            !sensitive_keywords.iter().any(|kw| lower.contains(kw))
+        })
+        .collect();
+    let mut result = kept.join("\n");
+    // Preserve a trailing newline if the original had one and produced output.
+    if !result.is_empty() && stderr.ends_with('\n') {
+        result.push('\n');
+    }
+    result
+}
+
+/// Reads the full content of a `ChildStderr` pipe into a `String`.
+///
+/// Reads up to 64 KiB; anything beyond that is truncated with a marker line.
+/// This prevents an extremely verbose SSH from consuming unbounded memory.
+pub fn read_stderr(stderr: &mut ChildStderr) -> String {
+    const MAX_BYTES: usize = 64 * 1024;
+    let mut buf = vec![0u8; 4096];
+    let mut collected = Vec::new();
+    loop {
+        if collected.len() >= MAX_BYTES {
+            collected.extend_from_slice(b"\n[stderr truncated at 64 KiB]\n");
+            break;
+        }
+        match stderr.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => collected.extend_from_slice(&buf[..n]),
+            Err(_) => break,
+        }
+    }
+    String::from_utf8_lossy(&collected).into_owned()
 }
 
 /// Builds the full `Command` for the SSH child: hardened argv, cleared
@@ -446,5 +557,116 @@ mod tests {
         assert!(supervisor.child.is_none());
         assert!(supervisor.job.is_none());
         assert!(!supervisor.tree_managed);
+    }
+
+    // ---- T011: error classification tests --------------------------------
+
+    #[test]
+    fn classify_auth_failed() {
+        let err = classify_ssh_error("deploy@example.com: Permission denied (publickey).");
+        assert_eq!(err, SshError::AuthFailed);
+        assert_eq!(err.type_tag(), "auth_failed");
+    }
+
+    #[test]
+    fn classify_auth_failed_authentication_failed() {
+        let err = classify_ssh_error("Authentication failed for user deploy");
+        assert_eq!(err, SshError::AuthFailed);
+    }
+
+    #[test]
+    fn classify_connection_timeout() {
+        let err =
+            classify_ssh_error("ssh: connect to host example.com port 22: Connection timed out");
+        assert_eq!(err, SshError::ConnectionTimeout);
+        assert_eq!(err.type_tag(), "timeout");
+    }
+
+    #[test]
+    fn classify_host_unreachable_no_route() {
+        let err = classify_ssh_error("ssh: connect to host 10.0.0.1: No route to host");
+        assert_eq!(err, SshError::HostUnreachable);
+        assert_eq!(err.type_tag(), "unreachable");
+    }
+
+    #[test]
+    fn classify_host_unreachable_network_unreachable() {
+        let err = classify_ssh_error("Network is unreachable");
+        assert_eq!(err, SshError::HostUnreachable);
+    }
+
+    #[test]
+    fn classify_host_unreachable_dns() {
+        let err = classify_ssh_error("ssh: Could not resolve hostname nonexistent.example.com");
+        assert_eq!(err, SshError::HostUnreachable);
+    }
+
+    #[test]
+    fn classify_unknown_error() {
+        let err = classify_ssh_error("Some unexpected SSH error occurred");
+        assert!(matches!(err, SshError::Unknown(_)));
+        assert_eq!(err.type_tag(), "unknown");
+    }
+
+    #[test]
+    fn classify_empty_stderr_is_unknown() {
+        let err = classify_ssh_error("");
+        assert!(matches!(err, SshError::Unknown(_)));
+    }
+
+    // ---- T011: sanitization tests ----------------------------------------
+
+    #[test]
+    fn sanitize_removes_password_lines() {
+        let input = "Connecting to host...\nPassword: ****\nConnection established.";
+        let sanitized = sanitize_stderr(input);
+        assert!(!sanitized.to_lowercase().contains("password"));
+        assert!(sanitized.contains("Connecting to host..."));
+        assert!(sanitized.contains("Connection established."));
+    }
+
+    #[test]
+    fn sanitize_removes_identity_lines() {
+        let input = "Trying identity file /home/user/.ssh/id_rsa...\nPermission denied.";
+        let sanitized = sanitize_stderr(input);
+        assert!(!sanitized.to_lowercase().contains("identity"));
+        assert!(sanitized.contains("Permission denied."));
+    }
+
+    #[test]
+    fn sanitize_removes_passphrase_lines() {
+        let input = "Enter passphrase for key: \nAuthenticated.";
+        let sanitized = sanitize_stderr(input);
+        assert!(!sanitized.to_lowercase().contains("passphrase"));
+        assert!(sanitized.contains("Authenticated."));
+    }
+
+    #[test]
+    fn sanitize_removes_agent_lines() {
+        let input = "Connecting to agent socket...\nConnected.";
+        let sanitized = sanitize_stderr(input);
+        assert!(!sanitized.to_lowercase().contains("agent"));
+        assert!(sanitized.contains("Connected."));
+    }
+
+    #[test]
+    fn sanitize_preserves_trailing_newline() {
+        let input = "line one\nline two\n";
+        let sanitized = sanitize_stderr(input);
+        assert!(sanitized.ends_with('\n'));
+    }
+
+    #[test]
+    fn sanitize_empty_input() {
+        let sanitized = sanitize_stderr("");
+        assert_eq!(sanitized, "");
+    }
+
+    #[test]
+    fn sanitize_case_insensitive() {
+        let input = "PASSWORD prompt here\nSafe line";
+        let sanitized = sanitize_stderr(input);
+        assert!(!sanitized.contains("PASSWORD"));
+        assert!(sanitized.contains("Safe line"));
     }
 }

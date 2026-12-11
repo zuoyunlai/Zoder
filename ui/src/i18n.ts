@@ -1755,6 +1755,13 @@ const EN: Record<string, string> = {
     "Configure SSH connections to remote backends",
   "远程工作区功能即将推出，届时可在此处管理连接配置。":
     "Remote workspace is coming soon. You will be able to manage connection profiles here.",
+  "SSH 认证失败，请检查密钥文件。":
+    "SSH authentication failed. Check your identity file.",
+  "连接超时，请检查网络和目标主机是否可达。":
+    "Connection timed out. Check network and host availability.",
+  "主机不可达，请检查网络连接。":
+    "Host unreachable. Check network connection.",
+  "发生了未知错误。": "An unknown error occurred.",
 };
 
 export function hasEnglishTranslation(key: string): boolean {

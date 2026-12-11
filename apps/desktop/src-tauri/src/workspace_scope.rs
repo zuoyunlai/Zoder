@@ -44,6 +44,8 @@ mod tests {
             remote_reason: std::sync::RwLock::new(None),
             remote_ssh_child: std::sync::Mutex::new(None),
             remote_profile_id: std::sync::RwLock::new(None),
+            remote_error_type: std::sync::RwLock::new(None),
+            remote_error_details: std::sync::RwLock::new(None),
         }
     }
 

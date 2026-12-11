@@ -132,6 +132,12 @@ pub struct BackendState {
     /// The profile id of the active remote connection (T004). Set by
     /// `remote_connect` on success, cleared by `remote_disconnect`.
     pub remote_profile_id: std::sync::RwLock<Option<String>>,
+    /// Classified SSH error type for UI display (T011). Only meaningful when
+    /// `remote_state` is `Error`.
+    pub remote_error_type: std::sync::RwLock<Option<String>>,
+    /// Sanitized SSH stderr for UI display (T011). Only meaningful when
+    /// `remote_state` is `Error`.
+    pub remote_error_details: std::sync::RwLock<Option<String>>,
 }
 
 impl BackendState {

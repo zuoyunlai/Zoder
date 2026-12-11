@@ -3,24 +3,37 @@ import { AlertTriangle, Check, Copy } from "lucide-react";
 import { useT } from "../i18n";
 import type { ConnectionStatus } from "../state/store";
 
+export type SshErrorType =
+  | "auth_failed"
+  | "timeout"
+  | "unreachable"
+  | "unknown";
+
 export interface ConnectionBannerProps {
   status: ConnectionStatus;
   error: string | null;
   onReconnect: () => void;
+  /** Classified SSH error type (T011). Only meaningful when status is "error". */
+  errorType?: SshErrorType | null;
+  /** Sanitized SSH stderr details (T011). */
+  errorDetails?: string | null;
 }
 
 export function ConnectionBanner({
   status,
   error,
   onReconnect,
+  errorType,
+  errorDetails,
 }: ConnectionBannerProps) {
   const t = useT();
   const [copied, setCopied] = useState(false);
 
   async function copyError() {
-    if (!error) return;
+    const text = errorDetails || error;
+    if (!text) return;
     try {
-      await navigator.clipboard.writeText(error);
+      await navigator.clipboard.writeText(text);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     } catch {
@@ -36,27 +49,36 @@ export function ConnectionBanner({
     );
   }
 
-  if (error) {
+  if (error || errorType) {
+    const displayMessage = resolveErrorMessage(
+      t,
+      errorType,
+      errorDetails,
+      error,
+    );
+
     return (
       <div
         role="alert"
         className="flex items-center gap-3 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive"
       >
         <AlertTriangle className="h-4 w-4 shrink-0" />
-        <span className="flex-1">{error}</span>
-        <button
-          type="button"
-          aria-label={copied ? t("已复制") : t("复制")}
-          title={copied ? t("已复制") : t("复制")}
-          onClick={() => void copyError()}
-          className="shrink-0 rounded-md border border-destructive/40 p-1"
-        >
-          {copied ? (
-            <Check className="h-3.5 w-3.5" />
-          ) : (
-            <Copy className="h-3.5 w-3.5" />
-          )}
-        </button>
+        <span className="flex-1">{displayMessage}</span>
+        {(errorDetails || error) && (
+          <button
+            type="button"
+            aria-label={copied ? t("已复制") : t("复制")}
+            title={copied ? t("已复制") : t("复制")}
+            onClick={() => void copyError()}
+            className="shrink-0 rounded-md border border-destructive/40 p-1"
+          >
+            {copied ? (
+              <Check className="h-3.5 w-3.5" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
+          </button>
+        )}
         {status === "error" ? (
           <button
             type="button"
@@ -71,4 +93,24 @@ export function ConnectionBanner({
   }
 
   return null;
+}
+
+function resolveErrorMessage(
+  t: (key: string) => string,
+  errorType: SshErrorType | null | undefined,
+  errorDetails: string | null | undefined,
+  fallback: string | null,
+): string {
+  switch (errorType) {
+    case "auth_failed":
+      return t("SSH 认证失败，请检查密钥文件。");
+    case "timeout":
+      return t("连接超时，请检查网络和目标主机是否可达。");
+    case "unreachable":
+      return t("主机不可达，请检查网络连接。");
+    case "unknown":
+      return errorDetails || t("发生了未知错误。");
+    default:
+      return fallback || t("发生了未知错误。");
+  }
 }

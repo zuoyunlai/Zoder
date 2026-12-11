@@ -406,6 +406,15 @@ pub struct RemoteStatusView {
     pub profile_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Classified error type for UI display (T011): `"auth_failed"` |
+    /// `"timeout"` | `"unreachable"` | `"unknown"`. Only present when the
+    /// state is `error`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_type: Option<String>,
+    /// Sanitized stderr content for UI display (T011). Only present when the
+    /// state is `error`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_details: Option<String>,
 }
 
 /// The result of a `remote_test` command (T004).
@@ -1392,14 +1401,27 @@ fn remote_status_view(state: &BackendState) -> RemoteStatusView {
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
+    let error_type = state
+        .remote_error_type
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let error_details = state
+        .remote_error_details
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
     RemoteStatusView {
         state: remote_state.as_str().to_string(),
         profile_id,
         reason: remote_reason,
+        error_type,
+        error_details,
     }
 }
 
 /// Sets the remote connection state and optional reason, without emitting.
+/// Clears error_type and error_details unless the state is Error.
 fn set_remote_state(
     state: &BackendState,
     new_state: RemoteConnectionState,
@@ -1413,6 +1435,31 @@ fn set_remote_state(
         .remote_reason
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = reason;
+    // Clear classified error info when leaving the error state so stale data
+    // does not leak into the next connection attempt.
+    if new_state != RemoteConnectionState::Error {
+        *state
+            .remote_error_type
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        *state
+            .remote_error_details
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
+}
+
+/// Sets the classified SSH error fields on the state (T011). Called after
+/// stderr has been collected, sanitized, and classified.
+fn set_remote_ssh_error(state: &BackendState, error_type: String, error_details: String) {
+    *state
+        .remote_error_type
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error_type);
+    *state
+        .remote_error_details
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error_details);
 }
 
 /// Emits the current remote status view on the `remote://changed` channel.
@@ -1639,7 +1686,11 @@ pub async fn remote_connect(
             Err(error)
         }
         Err(error) => {
+            // Classify the SSH error for UI display (T011).
+            let classified = crate::remote_ssh::classify_ssh_error(&error);
+            let sanitized = crate::remote_ssh::sanitize_stderr(&error);
             set_remote_state(&state, RemoteConnectionState::Error, Some(error.clone()));
+            set_remote_ssh_error(&state, classified.type_tag().to_string(), sanitized);
             emit_remote_changed(&app, &state);
             Err(error)
         }
@@ -2409,6 +2460,8 @@ mod tests {
             remote_reason: std::sync::RwLock::new(None),
             remote_ssh_child: std::sync::Mutex::new(None),
             remote_profile_id: std::sync::RwLock::new(None),
+            remote_error_type: std::sync::RwLock::new(None),
+            remote_error_details: std::sync::RwLock::new(None),
         }
     }
 
@@ -3257,6 +3310,61 @@ mod tests {
         assert_eq!(value["workspaceScope"], "remote");
         assert_eq!(value["backendId"], "ssh-dev");
         assert_eq!(value["backendKind"], "ssh");
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    // ---- T011: RemoteStatusView error fields -----------------------------
+
+    #[test]
+    fn remote_status_view_serializes_error_fields() {
+        let root = temp_root("remote-status-t011");
+        let state = test_state(&root);
+        set_remote_state(
+            &state,
+            RemoteConnectionState::Error,
+            Some("SSH failed".into()),
+        );
+        set_remote_ssh_error(&state, "auth_failed".into(), "Permission denied".into());
+
+        let view = remote_status_view(&state);
+        assert_eq!(view.state, "error");
+        assert_eq!(view.error_type.as_deref(), Some("auth_failed"));
+        assert_eq!(view.error_details.as_deref(), Some("Permission denied"));
+
+        // Serialization must include the new camelCase fields.
+        let json = serde_json::to_value(&view).unwrap();
+        assert_eq!(json["errorType"], "auth_failed");
+        assert_eq!(json["errorDetails"], "Permission denied");
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn remote_status_view_omits_error_fields_when_idle() {
+        let root = temp_root("remote-status-idle");
+        let state = test_state(&root);
+
+        let view = remote_status_view(&state);
+        let json = serde_json::to_value(&view).unwrap();
+        assert!(json.get("errorType").is_none());
+        assert!(json.get("errorDetails").is_none());
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn set_remote_state_clears_error_fields_on_non_error() {
+        let root = temp_root("remote-clear-error");
+        let state = test_state(&root);
+        set_remote_state(&state, RemoteConnectionState::Error, Some("fail".into()));
+        set_remote_ssh_error(&state, "timeout".into(), "timed out".into());
+
+        // Transitioning to Connecting must clear the error fields.
+        set_remote_state(&state, RemoteConnectionState::Connecting, None);
+        let view = remote_status_view(&state);
+        assert!(view.error_type.is_none());
+        assert!(view.error_details.is_none());
 
         std::fs::remove_dir_all(root).ok();
     }
