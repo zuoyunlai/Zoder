@@ -141,6 +141,29 @@ describe("CommandPalette", () => {
 
     expect(onCommandRun).toHaveBeenCalledWith(commands[0]);
   });
+
+  it("runs the command before closing, so a toggling command sees it open", () => {
+    const order: string[] = [];
+    const toggle: Command = {
+      id: "palette.open",
+      title: "命令面板",
+      section: "通用",
+      run: () => {
+        order.push("run");
+      },
+    };
+    render(
+      <CommandPalette
+        open
+        commands={[toggle]}
+        onClose={() => order.push("close")}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("命令面板"));
+
+    expect(order).toEqual(["run", "close"]);
+  });
 });
 
 describe("CommandPalette shortcut hints", () => {

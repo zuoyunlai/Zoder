@@ -111,7 +111,7 @@ export function CommandPalette({
         (left, right) =>
           recentRank(recent, left.id) - recentRank(recent, right.id),
       );
-  }, [capabilityAvailability, commands, query, recent]);
+  }, [capabilityAvailability, commands, query, recent, t]);
 
   useEffect(() => {
     setActive(0);
@@ -123,8 +123,10 @@ export function CommandPalette({
 
   function run(command: Command) {
     saveRecent([command.id, ...loadRecent().filter((id) => id !== command.id)]);
-    onClose();
+    // Run before closing: a toggling command (palette.open) must see the palette
+    // still open, so selecting it closes the overlay exactly like Ctrl+K.
     void command.run();
+    onClose();
     onCommandRun?.(command);
   }
 

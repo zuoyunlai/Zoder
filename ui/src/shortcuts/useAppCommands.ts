@@ -50,8 +50,8 @@ export function toPaletteCommand(
   command: ShortcutCommand,
   overrides: BindingOverrides,
 ): Command {
-  // effectiveBindings may return the shared `defaultBindings` array (readonly in TS, not
-  // frozen): read it, never sort it (R18).
+  // effectiveBindings may return the shared, mutable `defaultBindings` array:
+  // read it, never sort it (R18).
   const [binding] = effectiveBindings(command, overrides);
   const shortcut = binding === undefined ? undefined : formatBinding(binding);
   return {
