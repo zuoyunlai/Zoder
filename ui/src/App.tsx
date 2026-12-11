@@ -385,6 +385,11 @@ export default function App() {
   const elicitation = useAppStore((state) => state.elicitation);
   const oauth = useAppStore((state) => state.oauth);
   const dismissOAuth = useAppStore((state) => state.dismissOAuth);
+  const oauthDialogRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    // The Escape handler only sees keys aimed inside the dialog subtree (FR-003).
+    if (oauth) oauthDialogRef.current?.focus();
+  }, [oauth]);
   const attention = useAppStore((state) => state.attention);
   const activateAttention = useAppStore((state) => state.activateAttention);
   const markAllAttentionRead = useAppStore(
@@ -2639,6 +2644,8 @@ export default function App() {
             <div
               role="dialog"
               aria-label={t("需要完成 MCP 授权")}
+              ref={oauthDialogRef}
+              tabIndex={-1}
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
                   // Consume the key so the dispatcher cannot stop the turn (FR-003).

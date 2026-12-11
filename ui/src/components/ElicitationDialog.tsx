@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CreateElicitationRequest } from "@agentclientprotocol/sdk";
 import { useT } from "../i18n";
 
@@ -93,6 +93,7 @@ export function ElicitationDialog({
   onCancel,
 }: ElicitationDialogProps) {
   const t = useT();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const isForm = request.mode === "form";
   const schema: LooseSchema = isForm
     ? (((request as { requestedSchema?: LooseSchema }).requestedSchema ??
@@ -101,6 +102,12 @@ export function ElicitationDialog({
   const [values, setValues] = useState<Record<string, unknown>>(() =>
     initialValues(schema),
   );
+
+  // The key handler only sees keys aimed inside this subtree, so the dialog
+  // must hold focus; otherwise Escape reaches the dispatcher (FR-003).
+  useEffect(() => {
+    dialogRef.current?.focus();
+  }, [request]);
 
   function setValue(name: string, value: unknown) {
     setValues((previous) => ({ ...previous, [name]: value }));
@@ -131,6 +138,8 @@ export function ElicitationDialog({
       <div
         role="dialog"
         aria-label={t("需要补充信息")}
+        ref={dialogRef}
+        tabIndex={-1}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             // Consume the key so the dispatcher cannot stop the turn (FR-003).

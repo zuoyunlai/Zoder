@@ -159,8 +159,14 @@ describe("ElicitationDialog", () => {
     );
 
     // A consumed key makes `fireEvent` report `false`.
+    const dialog = screen.getByRole("dialog");
+    // Focus must land inside the dialog on mount: a key aimed elsewhere never
+    // reaches this handler and would stop the turn instead (FR-003).
+    expect(document.activeElement).toBe(dialog);
     expect(
-      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
+      fireEvent.keyDown(document.activeElement as HTMLElement, {
+        key: "Escape",
+      }),
     ).toBe(false);
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
@@ -186,8 +192,12 @@ describe("ElicitationDialog", () => {
       </ShortcutProvider>,
     );
 
+    const dialog = screen.getByRole("dialog");
+    expect(document.activeElement).toBe(dialog);
     expect(
-      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
+      fireEvent.keyDown(document.activeElement as HTMLElement, {
+        key: "Escape",
+      }),
     ).toBe(false);
     expect(run).not.toHaveBeenCalled();
   });
