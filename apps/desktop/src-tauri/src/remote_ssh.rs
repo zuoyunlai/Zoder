@@ -156,11 +156,12 @@ pub fn spawn_ssh_with_retry(
             return Err(crate::backend::SPAWN_CANCELLED.to_string());
         }
         match spawn_ssh(profile, env) {
-            Ok(child) => {
+            Ok(mut child) => {
                 // A cancel that landed during the spawn must not hand back a
                 // live child: kill it and report the cancel.
                 if cancel.load(Ordering::SeqCst) {
-                    drop(child);
+                    let _ = child.kill();
+                    let _ = child.wait();
                     return Err(crate::backend::SPAWN_CANCELLED.to_string());
                 }
                 return Ok(child);
