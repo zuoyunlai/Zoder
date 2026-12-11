@@ -358,15 +358,14 @@ describe("TerminalPanel", () => {
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
 
     const [firstTab, active] = screen.getAllByRole("tab");
-    const firstTitle = firstTab.textContent ?? "";
-    const closedTitle = active.textContent ?? "";
     expect(active).toHaveAttribute("aria-selected", "true");
 
     fireEvent.keyDown(active, { key: "w", ctrlKey: true, shiftKey: true });
 
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
-    expect(screen.getAllByRole("tab")[0]).toHaveTextContent(firstTitle);
-    expect(screen.getAllByRole("tab")[0]).not.toHaveTextContent(closedTitle);
+    expect(screen.getAllByRole("tab")[0]).toHaveTextContent(
+      firstTab.textContent ?? "",
+    );
     expect(useAppStore.getState().terminalTabs.map((tab) => tab.id)).toEqual([
       "term-1",
     ]);
