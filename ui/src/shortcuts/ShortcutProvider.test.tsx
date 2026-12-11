@@ -340,6 +340,55 @@ describe("ShortcutProvider", () => {
     expect(escapeRun).not.toHaveBeenCalled();
   });
 
+  it("needs allowInTerminal before a contributed terminal command intercepts", () => {
+    const unflaggedRun = vi.fn();
+    const flaggedRun = vi.fn();
+    render(
+      <ShortcutProvider commands={[]}>
+        <div data-shortcut-scope="terminal">
+          <textarea data-testid="term" />
+        </div>
+        <ScopeHost
+          scope="terminal"
+          options={{
+            commands: [
+              command({
+                id: "terminal.unflagged",
+                scope: "terminal",
+                defaultBindings: [
+                  { key: "t", ctrl: true, shift: true },
+                  { key: "j", ctrl: true },
+                ],
+                run: unflaggedRun,
+              }),
+              command({
+                id: "terminal.flagged",
+                scope: "terminal",
+                defaultBindings: [{ key: "t", ctrl: true, shift: true }],
+                allowInTerminal: true,
+                run: flaggedRun,
+              }),
+            ],
+          }}
+        />
+      </ShortcutProvider>,
+    );
+    const target = screen.getByTestId("term");
+
+    // Matching binding but no opt-in: the key stays with xterm.
+    const own = keydown({ key: "j", ctrlKey: true });
+    target.dispatchEvent(own);
+    expect(unflaggedRun).not.toHaveBeenCalled();
+    expect(own.defaultPrevented).toBe(false);
+
+    // Same binding, opted-in sibling still runs: the filter is not a broken binding.
+    const shared = keydown({ key: "t", ctrlKey: true, shiftKey: true });
+    target.dispatchEvent(shared);
+    expect(unflaggedRun).not.toHaveBeenCalled();
+    expect(flaggedRun).toHaveBeenCalledTimes(1);
+    expect(shared.defaultPrevented).toBe(true);
+  });
+
   it("gives Escape to the top dialog entry only, across re-renders", () => {
     const bottomEscape = vi.fn();
     const topEscape = vi.fn();

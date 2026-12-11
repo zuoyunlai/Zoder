@@ -240,14 +240,17 @@ function dispatchKeyDown(
     return;
   }
 
-  // 2. Terminal: only terminal-scope commands may intercept; misses stay with xterm (FR-011).
+  // 2. Terminal: only terminal-scope commands that opted in may intercept, so a command
+  // that never declared `allowInTerminal` cannot swallow xterm keys; misses stay with
+  // xterm (FR-011).
   if (inTerminal) {
-    const command = findMatch(
-      layerCommands("terminal", commands, baseById, entries),
-      key,
-      overrides,
-      false,
-    );
+    const terminalCommands = layerCommands(
+      "terminal",
+      commands,
+      baseById,
+      entries,
+    ).filter((command) => command.allowInTerminal === true);
+    const command = findMatch(terminalCommands, key, overrides, false);
     if (command !== null) execute(command, event);
     return;
   }
