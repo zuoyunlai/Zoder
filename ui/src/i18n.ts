@@ -1751,6 +1751,10 @@ const EN: Record<string, string> = {
     "Also bound in another scope: {scopes}; the inner scope wins.",
   "通过 SSH 连接到远程后端。":
     "Connect to remote backends via SSH.",
+  "配置到远程后端的 SSH 连接":
+    "Configure SSH connections to remote backends",
+  "远程工作区功能即将推出，届时可在此处管理连接配置。":
+    "Remote workspace is coming soon. You will be able to manage connection profiles here.",
 };
 
 export function hasEnglishTranslation(key: string): boolean {

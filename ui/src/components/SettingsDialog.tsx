@@ -44,6 +44,7 @@ import { ClaudeAgentSettings } from "./settings/ClaudeAgentSettings";
 import { ThemeSettings } from "./settings/ThemeSettings";
 import { KeyboardSettings } from "./settings/KeyboardSettings";
 import { WorkspaceTrustSettings } from "./settings/WorkspaceTrustSettings";
+import { RemoteWorkspaceSettings } from "./settings/RemoteWorkspaceSettings";
 
 export interface SettingsDialogProps {
   open: boolean;
@@ -82,6 +83,7 @@ export type Section =
   | "theme"
   | "keyboard"
   | "pairing"
+  | "remote-workspace"
   | "about";
 
 const SECTIONS = [
@@ -221,6 +223,12 @@ const SECTIONS = [
     keywords: ["快照", "撤销", "存储", "snapshot", "清理"],
   },
   {
+    id: "remote-workspace",
+    label: "远程工作区",
+    icon: Server,
+    keywords: ["远程", "工作区", "SSH", "remote", "workspace"],
+  },
+  {
     id: "pairing",
     label: "远程配对",
     icon: Smartphone,
@@ -264,6 +272,7 @@ export function SettingsDialog({
 }: SettingsDialogProps) {
   const t = useT();
   const externalBackends = useFeature("ExternalBackend");
+  const remoteWorkspace = useFeature("RemoteWorkspace");
   const [section, setSection] = useState<Section>("models");
   const [navQuery, setNavQuery] = useState("");
   const contentRef = useRef<HTMLDivElement>(null);
@@ -296,11 +305,12 @@ export function SettingsDialog({
   // NFR-007: with the flag off the section does not exist. A stored selection of
   // it (from a session where it was on) falls back to the flags page, where the
   // user can turn it back on instead of facing an empty pane.
-  const sections = externalBackends
-    ? SECTIONS
-    : SECTIONS.filter((item) => item.id !== "backends");
+  const hiddenSections = new Set<string>();
+  if (!externalBackends) hiddenSections.add("backends");
+  if (!remoteWorkspace) hiddenSections.add("remote-workspace");
+  const sections = SECTIONS.filter((item) => !hiddenSections.has(item.id));
   const activeSection: Section =
-    !externalBackends && section === "backends" ? "features" : section;
+    hiddenSections.has(section) ? "features" : section;
   const active = sections.find((item) => item.id === activeSection);
   const needle = navQuery.trim().toLowerCase();
   const visibleSections = needle
@@ -420,6 +430,9 @@ export function SettingsDialog({
             {activeSection === "theme" ? <ThemeSettings /> : null}
             {activeSection === "keyboard" ? <KeyboardSettings /> : null}
             {activeSection === "pairing" ? <PairingSettings /> : null}
+            {activeSection === "remote-workspace" && remoteWorkspace ? (
+              <RemoteWorkspaceSettings />
+            ) : null}
             {activeSection === "about" ? <AboutSettings /> : null}
           </div>
         </div>
