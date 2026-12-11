@@ -167,13 +167,11 @@ export function BackendTrustDialog({
         aria-modal="true"
         aria-labelledby="backend-trust-title"
         onKeyDown={(event) => {
-          if (event.key === "Escape" && !saving) {
-            // Consume the key so neither SettingsDialog nor the dispatcher sees it
-            // (innermost layer wins, FR-003).
-            event.preventDefault();
-            event.stopPropagation();
-            onCancel();
-          }
+          if (event.key !== "Escape") return;
+          // Consume the key whether or not cancelling is allowed (FR-003).
+          event.preventDefault();
+          event.stopPropagation();
+          if (!saving) onCancel();
         }}
         className="app-dialog w-full max-w-lg rounded-2xl p-6"
       >
@@ -674,12 +672,11 @@ function BackendFormDialog({
         aria-modal="true"
         aria-labelledby="backend-form-title"
         onKeyDown={(event) => {
-          if (event.key === "Escape" && !saving) {
-            // Cancelling this form must not also close the parent SettingsDialog.
-            event.preventDefault();
-            event.stopPropagation();
-            onCancel();
-          }
+          if (event.key !== "Escape") return;
+          // Consume the key whether or not cancelling is allowed (FR-003).
+          event.preventDefault();
+          event.stopPropagation();
+          if (!saving) onCancel();
         }}
         className="app-dialog max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl p-6"
       >

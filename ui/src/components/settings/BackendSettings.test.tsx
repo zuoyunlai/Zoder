@@ -292,6 +292,55 @@ describe("BackendTrustDialog", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it("stops the key before an enclosing dialog handler", () => {
+    const parentSpy = vi.fn();
+    render(
+      <div onKeyDown={parentSpy}>
+        <BackendTrustDialog
+          profile={stdioProfile}
+          onCancel={() => {}}
+          onConfirmed={() => {}}
+        />
+      </div>,
+    );
+
+    // React bubbles through the tree, so an unstopped key would reach the layer
+    // that holds this dialog — the real hierarchy, unlike the window spy above.
+    expect(
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
+    ).toBe(false);
+    expect(parentSpy).not.toHaveBeenCalled();
+  });
+
+  it("consumes Escape while saving without cancelling", async () => {
+    let resolveSave: (list: BackendListView) => void = () => {};
+    const savePending = new Promise<BackendListView>((resolve) => {
+      resolveSave = resolve;
+    });
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "backend_test") return Promise.resolve(stdioTest);
+      if (command === "backend_save") return savePending;
+      return Promise.resolve(undefined);
+    });
+
+    const { onCancel } = renderDialog();
+    await screen.findByText("C:\\bin\\claude.exe");
+
+    fireEvent.click(screen.getByRole("button", { name: "确认并保存" }));
+    expect(screen.getByRole("button", { name: "保存中…" })).toBeDisabled();
+
+    // While saving the key is still consumed: letting it through would close the
+    // whole settings page (or stop the turn) behind a dialog that stays open.
+    expect(
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
+    ).toBe(false);
+    expect(onCancel).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveSave(listView);
+    });
+  });
+
   it("keeps saving pending until the save resolves and saves only once", async () => {
     let resolveSave: (list: BackendListView) => void = () => {};
     const savePending = new Promise<BackendListView>((resolve) => {

@@ -131,6 +131,13 @@ export function ElicitationDialog({
       <div
         role="dialog"
         aria-label={t("需要补充信息")}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            // Consume the key so the dispatcher cannot stop the turn (FR-003).
+            event.preventDefault();
+            onCancel();
+          }
+        }}
         className="app-dialog w-[32rem] max-w-full rounded-2xl p-4"
       >
         <h2 className="text-sm font-medium">

@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ElicitationDialog } from "./ElicitationDialog";
+import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
+import type { ShortcutCommand } from "../shortcuts/types";
 
 const request = {
   mode: "form",
@@ -144,6 +146,50 @@ describe("ElicitationDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes on Escape and consumes the key", () => {
+    render(
+      <ElicitationDialog
+        request={request}
+        onSubmit={onSubmit}
+        onDecline={onDecline}
+        onCancel={onCancel}
+      />,
+    );
+
+    // A consumed key makes `fireEvent` report `false`.
+    expect(
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
+    ).toBe(false);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the global Escape command alone once it consumes the key", () => {
+    const run = vi.fn();
+    const stop: ShortcutCommand = {
+      id: "session.stop",
+      scope: "global",
+      defaultBindings: [{ key: "Escape" }],
+      labelKey: "停止生成",
+      categoryKey: "会话",
+      run,
+    };
+    render(
+      <ShortcutProvider commands={[stop]}>
+        <ElicitationDialog
+          request={request}
+          onSubmit={onSubmit}
+          onDecline={onDecline}
+          onCancel={onCancel}
+        />
+      </ShortcutProvider>,
+    );
+
+    expect(
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
+    ).toBe(false);
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("warns about unsupported field types without crashing", () => {

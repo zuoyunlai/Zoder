@@ -207,13 +207,6 @@ export function AttentionCenter({
           role="dialog"
           aria-label={t("通知")}
           onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              // The innermost layer wins: consume the key so the dispatcher skips it.
-              event.preventDefault();
-              restoreFocus.current = true;
-              setOpen(false);
-              return;
-            }
             if (
               !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)
             ) {

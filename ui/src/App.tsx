@@ -2639,6 +2639,13 @@ export default function App() {
             <div
               role="dialog"
               aria-label={t("需要完成 MCP 授权")}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  // Consume the key so the dispatcher cannot stop the turn (FR-003).
+                  event.preventDefault();
+                  dismissOAuth();
+                }
+              }}
               className="app-dialog w-[30rem] max-w-full rounded-xl p-4"
             >
               <h2 className="text-sm font-medium">
