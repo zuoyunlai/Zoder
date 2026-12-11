@@ -128,6 +128,22 @@ export function setBinding(
   commit({ ...overrides, [commandId]: bindings });
 }
 
+/**
+ * Commits a whole override map at once, e.g. the result of
+ * `setBindingWithConflictCheck` (which also unbinds the replaced commands).
+ * Unknown ids are dropped like at load time; `commit` copies the bindings,
+ * so later edits to `next` cannot reach the snapshot.
+ */
+export function applyOverrides(next: BindingOverrides): void {
+  const filtered: BindingOverrides = {};
+  for (const [id, entry] of Object.entries(next)) {
+    // Registry ids only, so a "__proto__" key can never arrive here.
+    if (!KNOWN_COMMAND_IDS.has(id)) continue;
+    filtered[id] = entry;
+  }
+  commit(filtered);
+}
+
 export function resetBinding(commandId: string): void {
   // Absent already means "use defaults"; a no-op reset should not churn subscribers.
   // Unknown ids are absent by construction, so this is the same guard as setBinding.

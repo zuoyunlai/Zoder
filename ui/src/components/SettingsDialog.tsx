@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../platform/policy";
-import { BookOpen, Bot, Cable, CalendarClock, Check, Copy, Cpu, FileText, FolderLock, FolderOpen, GraduationCap, History, Info, Languages, LayoutGrid, ListChecks, Lock, MessageSquare, Package, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Users, Webhook, X } from "lucide-react";
+import { BookOpen, Bot, Cable, CalendarClock, Check, Copy, Cpu, FileText, FolderLock, FolderOpen, GraduationCap, History, Info, Keyboard, Languages, LayoutGrid, ListChecks, Lock, MessageSquare, Package, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Users, Webhook, X } from "lucide-react";
 import { Activity } from "lucide-react";
 import { useT } from "../i18n";
 import { createVersionedStorage } from "../settings/schema";
@@ -42,6 +42,7 @@ import { SkillSettings } from "./settings/SkillSettings";
 import { WorkflowSettings } from "./settings/WorkflowSettings";
 import { ClaudeAgentSettings } from "./settings/ClaudeAgentSettings";
 import { ThemeSettings } from "./settings/ThemeSettings";
+import { KeyboardSettings } from "./settings/KeyboardSettings";
 import { WorkspaceTrustSettings } from "./settings/WorkspaceTrustSettings";
 
 export interface SettingsDialogProps {
@@ -79,6 +80,7 @@ export type Section =
   | "hooks"
   | "apps"
   | "theme"
+  | "keyboard"
   | "pairing"
   | "about";
 
@@ -94,6 +96,12 @@ const SECTIONS = [
     label: "主题",
     icon: Palette,
     keywords: ["主题", "配色", "外观", "深浅色", "颜色"],
+  },
+  {
+    id: "keyboard",
+    label: "快捷键",
+    icon: Keyboard,
+    keywords: ["快捷键", "键盘", "shortcut", "keybinding"],
   },
   {
     id: "models",
@@ -398,6 +406,7 @@ export function SettingsDialog({
             {activeSection === "mcp" ? <McpSettings /> : null}
             {activeSection === "hooks" ? <HooksSettings /> : null}
             {activeSection === "theme" ? <ThemeSettings /> : null}
+            {activeSection === "keyboard" ? <KeyboardSettings /> : null}
             {activeSection === "pairing" ? <PairingSettings /> : null}
             {activeSection === "about" ? <AboutSettings /> : null}
           </div>

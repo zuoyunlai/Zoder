@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ShortcutBinding } from "./types";
+import type { BindingOverrides, ShortcutBinding } from "./types";
 
 const STORAGE_KEY = "zoder.keybindings";
 
@@ -299,6 +299,55 @@ describe("keybindings store", () => {
     expect(store.getShortcutBindings()["session.new"]).toEqual([
       { key: "n", ctrl: true },
     ]);
+  });
+
+  it("commits a full override map and drops unknown ids", async () => {
+    const store = await loadStore();
+    let calls = 0;
+    store.subscribeShortcutBindings(() => {
+      calls += 1;
+    });
+
+    const next: BindingOverrides = {
+      "session.new": [{ key: "b", ctrl: true }],
+      "sidebar.toggle": null,
+      "chat.find": [],
+      bogus: [{ key: "x" }],
+    };
+    store.applyOverrides(next);
+
+    expect(store.getShortcutBindings()).toEqual({
+      "session.new": [{ key: "b", ctrl: true }],
+      "sidebar.toggle": null,
+      "chat.find": [],
+    });
+    expect(Object.hasOwn(store.getShortcutBindings(), "bogus")).toBe(false);
+    expect(calls).toBe(1);
+
+    const restarted = await loadStore();
+    expect(restarted.getShortcutBindings()).toEqual({
+      "session.new": [{ key: "b", ctrl: true }],
+      "sidebar.toggle": null,
+      "chat.find": [],
+    });
+  });
+
+  it("copies the map passed to applyOverrides so later edits cannot reach the snapshot", async () => {
+    const store = await loadStore();
+    const bindings: ShortcutBinding[] = [{ key: "q", ctrl: true }];
+    store.applyOverrides({ "session.new": bindings });
+
+    bindings[0].key = "z";
+    bindings.push({ key: "y" });
+
+    expect(store.getShortcutBindings()["session.new"]).toEqual([
+      { key: "q", ctrl: true },
+    ]);
+    expect(() => {
+      (store.getShortcutBindings()["session.new"] as ShortcutBinding[]).push({
+        key: "w",
+      });
+    }).toThrow(TypeError);
   });
 
   it("re-renders the hook on store changes and goes quiet after unmount", async () => {

@@ -1719,6 +1719,28 @@ const EN: Record<string, string> = {
   "需要 Codex 登录；适配器会启动并固定自己的 codex app-server 版本。":
     "Codex sign-in is required; the adapter starts its own pinned codex app-server version.",
   "需要先登录 Gemini CLI。": "Sign in to the Gemini CLI first.",
+  "快捷键": "Shortcuts",
+  "键盘": "Keyboard",
+  "导航": "Navigation",
+  "对话框": "Dialog",
+  "输入框": "Input",
+  "文件树": "File tree",
+  "为每个命令录制新的组合键；同一作用域内不允许重复。":
+    "Record new combinations per command; duplicates are not allowed inside one scope.",
+  "搜索快捷键": "Search shortcuts",
+  "没有匹配的快捷键": "No matching shortcuts",
+  "已修改": "Modified",
+  "未绑定": "Unbound",
+  "录制": "Record",
+  "正在录制…": "Recording…",
+  "按 Escape 取消": "Press Escape to cancel",
+  "替换": "Replace",
+  "确认": "Confirm",
+  "恢复全部默认": "Reset all to default",
+  "确认恢复全部默认？": "Reset every shortcut to default?",
+  "与 {name} 冲突，要替换吗？": "Conflicts with {name}. Replace it?",
+  "跨作用域重复：{scopes}":
+    "Also bound in another scope: {scopes}; the inner scope wins.",
 };
 
 export function hasEnglishTranslation(key: string): boolean {
