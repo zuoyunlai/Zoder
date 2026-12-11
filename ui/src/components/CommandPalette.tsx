@@ -75,13 +75,20 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const restoreRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    if (open) {
-      setQuery("");
-      setActive(0);
-      window.setTimeout(() => inputRef.current?.focus(), 0);
-    }
+    if (!open) return;
+    const previous = document.activeElement;
+    restoreRef.current = previous instanceof HTMLElement ? previous : null;
+    setQuery("");
+    setActive(0);
+    window.setTimeout(() => inputRef.current?.focus(), 0);
+    return () => {
+      const target = restoreRef.current;
+      restoreRef.current = null;
+      if (target?.isConnected) target.focus();
+    };
   }, [open]);
 
   const recent = useMemo(loadRecent, [open]);

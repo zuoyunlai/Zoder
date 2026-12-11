@@ -93,6 +93,13 @@ describe("SettingsDialog", () => {
     expect(screen.getAllByText(/数据目录/).length).toBeGreaterThan(0);
   });
 
+  it("takes focus when it opens", () => {
+    render(<SettingsDialog open onClose={() => {}} />);
+
+    // Escape only reaches the subtree handler from inside it (FR-003).
+    expect(document.activeElement).toBe(screen.getByRole("dialog"));
+  });
+
   it("closes on Escape", () => {
     const onClose = vi.fn();
     render(<SettingsDialog open onClose={onClose} />);

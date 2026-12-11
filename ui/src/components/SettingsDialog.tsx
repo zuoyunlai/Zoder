@@ -267,6 +267,13 @@ export function SettingsDialog({
   const [section, setSection] = useState<Section>("models");
   const [navQuery, setNavQuery] = useState("");
   const contentRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    // Escape only reaches the subtree handler from inside it; the dialog must
+    // hold focus while open (FR-003).
+    if (open) dialogRef.current?.focus();
+  }, [open]);
 
   useEffect(() => {
     if (contentRef.current) contentRef.current.scrollTop = 0;
@@ -305,6 +312,8 @@ export function SettingsDialog({
   return (
     <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-4 md:p-8">
       <section
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-dialog-title"

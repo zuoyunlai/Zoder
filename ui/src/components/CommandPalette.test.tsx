@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { resetCapabilityProbes } from "../backendCapabilities";
 import { setLanguage } from "../i18n";
 import { useAppStore } from "../state/store";
@@ -103,6 +103,30 @@ describe("CommandPalette", () => {
     fireEvent.keyDown(screen.getByLabelText("搜索命令"), { key: "Escape" });
 
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("restores focus to the element that opened it", async () => {
+    const trigger = document.createElement("button");
+    trigger.textContent = "open palette";
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const { rerender } = render(
+      <CommandPalette open={false} commands={commands} onClose={onClose} />,
+    );
+    rerender(<CommandPalette open commands={commands} onClose={onClose} />);
+    // The input is focused on a 0ms timer; let it fire so that closing really
+    // moves focus off the trigger (otherwise this test proves nothing).
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+    });
+    expect(screen.getByLabelText("搜索命令")).toHaveFocus();
+
+    rerender(<CommandPalette open={false} commands={commands} onClose={onClose} />);
+
+    // Without this a chained Escape lands on body and misses every handler.
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
   });
 
   it("puts recently used commands first", () => {
