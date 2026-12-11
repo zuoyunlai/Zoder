@@ -27,8 +27,8 @@ export type AppCommandAvailability = Partial<
 
 /**
  * Registry ids the App can already run (ledger R22). A command whose action lands in
- * T008/T009/T010/T020 stays metadata-only, so neither the dispatcher nor the palette
- * can offer a row that does nothing (FR-012).
+ * T008/T009/T010 stays metadata-only (contributed via `useShortcutScope` instead), so
+ * neither the dispatcher nor the palette can offer a row that does nothing (FR-012).
  */
 const IMPLEMENTED_ACTIONS: Readonly<
   Record<string, keyof AppCommandActions | undefined>
