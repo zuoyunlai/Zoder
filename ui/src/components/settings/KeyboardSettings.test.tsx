@@ -143,7 +143,7 @@ describe("KeyboardSettings", () => {
     ).toBeInTheDocument();
   });
 
-  it("stops recording when the search hides the recording row", () => {
+  it("stops recording when the search changes", () => {
     render(<KeyboardSettings />);
     fireEvent.click(within(rowOf("session.new")).getByRole("button", { name: "录制" }));
 
@@ -262,14 +262,17 @@ describe("KeyboardSettings", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "恢复全部默认" }));
     expect(screen.getByText("确认恢复全部默认？")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "确认" })).toHaveFocus();
+    // The safe choice owns initial focus: Enter-Enter must not reset everything.
+    expect(screen.getByRole("button", { name: "取消" })).toHaveFocus();
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(getShortcutBindings()).toEqual({ "chat.find": null });
+    expect(screen.getByRole("button", { name: "恢复全部默认" })).toHaveFocus();
 
     fireEvent.click(screen.getByRole("button", { name: "恢复全部默认" }));
     fireEvent.click(screen.getByRole("button", { name: "确认" }));
 
     expect(getShortcutBindings()).toEqual({});
+    expect(screen.getByLabelText("搜索快捷键")).toHaveFocus();
     expect(within(rowOf("chat.find")).getByText("默认")).toBeInTheDocument();
   });
 

@@ -43,6 +43,19 @@ export function KeyboardSettings() {
   const [recordingId, setRecordingId] = useState<string | null>(null);
   const [conflict, setConflict] = useState<PendingConflict | null>(null);
   const [confirmingResetAll, setConfirmingResetAll] = useState(false);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const resetAllRef = useRef<HTMLButtonElement | null>(null);
+  const returnFocusRef = useRef<"trigger" | "search" | null>(null);
+
+  // Runs after the confirm row unmounts, when the trigger is focusable again.
+  useEffect(() => {
+    if (confirmingResetAll) return;
+    const target = returnFocusRef.current;
+    if (target === null) return;
+    returnFocusRef.current = null;
+    if (target === "trigger") resetAllRef.current?.focus();
+    else searchRef.current?.focus();
+  }, [confirmingResetAll]);
 
   function submit(
     commandId: string,
@@ -140,6 +153,7 @@ export function KeyboardSettings() {
 
       <div className="flex flex-wrap items-center gap-2">
         <input
+          ref={searchRef}
           aria-label={t("搜索快捷键")}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -147,6 +161,7 @@ export function KeyboardSettings() {
           className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1 text-xs outline-none"
         />
         <button
+          ref={resetAllRef}
           type="button"
           onClick={() => setConfirmingResetAll(true)}
           disabled={!hasOverrides || confirmingResetAll}
@@ -159,8 +174,8 @@ export function KeyboardSettings() {
             <span role="alert">{t("确认恢复全部默认？")}</span>
             <button
               type="button"
-              autoFocus
               onClick={() => {
+                returnFocusRef.current = "search";
                 setConfirmingResetAll(false);
                 setConflict(null);
                 resetAll();
@@ -171,7 +186,11 @@ export function KeyboardSettings() {
             </button>
             <button
               type="button"
-              onClick={() => setConfirmingResetAll(false)}
+              autoFocus
+              onClick={() => {
+                returnFocusRef.current = "trigger";
+                setConfirmingResetAll(false);
+              }}
               className="rounded-md border border-border px-2 py-0.5 text-foreground"
             >
               {t("取消")}
