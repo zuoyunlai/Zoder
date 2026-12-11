@@ -27,6 +27,8 @@ import type {
 import { DiffView } from "./DiffView";
 import { MessageBubble } from "./MessageBubble";
 import { ToolCallCard } from "./ToolCallCard";
+import { DEFAULT_SHORTCUT_COMMANDS } from "../shortcuts/defaults";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 export interface ChatPaneProps {
   items?: TranscriptItem[];
@@ -70,6 +72,11 @@ export interface ChatPaneProps {
 }
 
 const PARSE_ERROR_MARKER = "The tool call could not be parsed";
+
+/** Registry metadata for the search command; `run` is bound here, to this pane's state. */
+const CHAT_FIND_META = DEFAULT_SHORTCUT_COMMANDS.find(
+  (command) => command.id === "chat.find",
+);
 
 export function degradationReason(items: TranscriptItem[]): string | null {
   for (let index = items.length - 1; index >= 0; index -= 1) {
@@ -183,18 +190,6 @@ export function ChatPane({
   }, [items, pinned, streaming]);
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey)) return;
-      if (event.key.toLowerCase() !== "f") return;
-      event.preventDefault();
-      setFindOpen(true);
-      requestAnimationFrame(() => findInputRef.current?.select());
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  useEffect(() => {
     if (!findOpen || findMatches.length === 0) return;
     setFindIndex(0);
     const target = listRef.current?.querySelector(
@@ -203,6 +198,23 @@ export function ChatPane({
     target?.scrollIntoView?.({ block: "center" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [findQuery, findOpen]);
+
+  // Ctrl+F belongs to the dispatcher (FR-013): the pane owns the `chat` scope while it
+  // is mounted, and the registry row supplies id, binding and allowInInput.
+  useShortcutScope("chat", {
+    commands:
+      CHAT_FIND_META === undefined
+        ? []
+        : [
+            {
+              ...CHAT_FIND_META,
+              run: () => {
+                setFindOpen(true);
+                requestAnimationFrame(() => findInputRef.current?.select());
+              },
+            },
+          ],
+  });
 
   function jumpTo(index: number) {
     if (findMatches.length === 0) return;

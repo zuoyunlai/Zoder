@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useState, type ComponentProps } from "react";
+import { useState, type ComponentProps, type ReactElement } from "react";
 import { ChatPane } from "./ChatPane";
 import { useAppStore } from "../state/store";
 import type { TranscriptItem } from "../acp/transcript";
+import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 
 function StatefulChatPane(
   props: Omit<ComponentProps<typeof ChatPane>, "draft" | "onDraftChange">,
@@ -12,6 +13,14 @@ function StatefulChatPane(
   return (
     <ChatPane {...props} draft={draft} onDraftChange={setDraft} />
   );
+}
+
+/**
+ * ChatPane contributes `chat.find` through `useShortcutScope`, which requires a
+ * provider. `commands={[]}` is enough: the contribution carries its own metadata.
+ */
+function renderPane(ui: ReactElement) {
+  return render(<ShortcutProvider commands={[]}>{ui}</ShortcutProvider>);
 }
 
 const items: TranscriptItem[] = [
@@ -31,7 +40,7 @@ describe("ChatPane", () => {
   afterEach(cleanup);
 
   it("renders messages in order with tool status", () => {
-    render(
+    renderPane(
       <ChatPane
         items={items}
         streaming={false}
@@ -50,14 +59,16 @@ describe("ChatPane", () => {
     useAppStore.setState({
       items: [{ kind: "user", id: "store-1", text: "来自 store" }],
     });
-    render(<ChatPane streaming={false} onSend={() => {}} onCancel={() => {}} />);
+    renderPane(
+      <ChatPane streaming={false} onSend={() => {}} onCancel={() => {}} />,
+    );
 
     expect(screen.getByText("来自 store")).toBeInTheDocument();
     useAppStore.setState({ items: [] });
   });
 
   it("shows a subagent run panel", () => {
-    render(
+    renderPane(
       <ChatPane
         items={[
           {
@@ -87,7 +98,7 @@ describe("ChatPane", () => {
   });
 
   it("shows a read-only banner instead of the composer", () => {
-    render(
+    renderPane(
       <ChatPane
         items={items}
         streaming={false}
@@ -105,7 +116,7 @@ describe("ChatPane", () => {
 
   it("toggles dictation from the composer area", () => {
     const onToggleDictation = vi.fn();
-    render(
+    renderPane(
       <ChatPane
         items={items}
         streaming={false}
@@ -122,7 +133,7 @@ describe("ChatPane", () => {
   });
 
   it("finds text in the conversation with Ctrl+F", () => {
-    render(
+    renderPane(
       <ChatPane
         items={items}
         streaming={false}
@@ -141,9 +152,45 @@ describe("ChatPane", () => {
     expect(screen.queryByLabelText("在会话中查找")).not.toBeInTheDocument();
   });
 
+  it("opens find with Ctrl+F while the composer has focus", () => {
+    renderPane(
+      <ChatPane
+        items={items}
+        streaming={false}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    // FR-010: `chat.find` sets allowInInput and the binding carries Ctrl, so the
+    // dispatcher still fires instead of letting the textarea keep the key.
+    fireEvent.keyDown(screen.getByPlaceholderText(/发送消息/), {
+      key: "f",
+      ctrlKey: true,
+    });
+
+    expect(screen.getByLabelText("在会话中查找")).toBeInTheDocument();
+  });
+
+  it("no longer opens find with Ctrl+F after unmount", () => {
+    const { unmount } = renderPane(
+      <ChatPane
+        items={items}
+        streaming={false}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    unmount();
+    fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+
+    expect(screen.queryByLabelText("在会话中查找")).toBeNull();
+  });
+
   it("sends on Enter and clears the composer", () => {
     const onSend = vi.fn();
-    render(
+    renderPane(
       <StatefulChatPane
         items={items}
         streaming={false}
@@ -162,7 +209,7 @@ describe("ChatPane", () => {
 
   it("shows the draft it is given and reports edits", () => {
     const onDraftChange = vi.fn();
-    render(
+    renderPane(
       <ChatPane
         items={items}
         draft="未发送的草稿"
@@ -182,7 +229,7 @@ describe("ChatPane", () => {
 
   it("offers a stop button while streaming", () => {
     const onCancel = vi.fn();
-    render(
+    renderPane(
       <ChatPane
         items={items}
         streaming
@@ -196,7 +243,7 @@ describe("ChatPane", () => {
   });
 
   it("keeps the message list scrolled to the bottom as replies arrive", () => {
-    const { rerender } = render(
+    const { rerender } = renderPane(
       <ChatPane
         items={[{ kind: "user", id: "1", text: "问题" }]}
         streaming
@@ -223,23 +270,26 @@ describe("ChatPane", () => {
       configurable: true,
     });
 
+    // rerender replaces the whole tree, so the provider stays wrapped around the pane.
     rerender(
-      <ChatPane
-        items={[
-          { kind: "user", id: "1", text: "问题" },
-          { kind: "assistant", id: "2", text: "回答" },
-        ]}
-        streaming
-        onSend={() => {}}
-        onCancel={() => {}}
-      />,
+      <ShortcutProvider commands={[]}>
+        <ChatPane
+          items={[
+            { kind: "user", id: "1", text: "问题" },
+            { kind: "assistant", id: "2", text: "回答" },
+          ]}
+          streaming
+          onSend={() => {}}
+          onCancel={() => {}}
+        />
+      </ShortcutProvider>,
     );
 
     expect(scrollTop).toBe(600);
   });
 
   it("offers a back-to-bottom button after scrolling up", () => {
-    render(
+    renderPane(
       <ChatPane
         items={[{ kind: "user", id: "1", text: "问题" }]}
         streaming={false}
@@ -275,7 +325,7 @@ describe("ChatPane", () => {
 
   it("offers regenerate on the last assistant reply", () => {
     const onRegenerate = vi.fn();
-    render(
+    renderPane(
       <ChatPane
         items={[
           { kind: "user", id: "1", text: "问题" },
@@ -293,7 +343,7 @@ describe("ChatPane", () => {
   });
 
   it("hides regenerate while a new turn is pending", () => {
-    render(
+    renderPane(
       <ChatPane
         items={[
           { kind: "user", id: "1", text: "问题" },
@@ -319,7 +369,7 @@ describe("ChatPane", () => {
       { kind: "assistant", id: "2", text: "回答", messageId: "m2" },
       { kind: "assistant", id: "3", text: "没有 id" },
     ];
-    render(
+    renderPane(
       <ChatPane
         items={branchItems}
         streaming={false}
@@ -355,7 +405,7 @@ describe("ChatPane", () => {
         status: "pending",
       },
     ];
-    render(
+    renderPane(
       <ChatPane
         items={toolItems}
         streaming={false}
@@ -383,7 +433,7 @@ describe("ChatPane", () => {
         output: "ready at http://localhost:5173/",
       },
     ];
-    render(
+    renderPane(
       <ChatPane
         items={toolItems}
         streaming={false}
@@ -399,7 +449,7 @@ describe("ChatPane", () => {
   });
 
   it("renders goose status notices", () => {
-    render(
+    renderPane(
       <ChatPane
         items={items}
         notice="Context compacted — earlier messages archived"
@@ -415,7 +465,7 @@ describe("ChatPane", () => {
   });
 
   it("summarizes this turn's file changes", () => {
-    render(
+    renderPane(
       <ChatPane
         items={[
           { kind: "user", id: "1", text: "改文件" },
@@ -440,7 +490,7 @@ describe("ChatPane", () => {
 
   it("offers to undo this turn's files", () => {
     const onUndoFiles = vi.fn();
-    render(
+    renderPane(
       <ChatPane
         items={[
           { kind: "user", id: "1", text: "改文件" },
@@ -467,7 +517,7 @@ describe("ChatPane", () => {
   });
 
   it("shows the degradation reason after a parse failure", () => {
-    render(
+    renderPane(
       <ChatPane
         items={[
           { kind: "user", id: "1", text: "问题" },
@@ -493,7 +543,7 @@ describe("ChatPane", () => {
   });
 
   it("hides the degradation reason after a new user turn", () => {
-    render(
+    renderPane(
       <ChatPane
         items={[
           {
