@@ -104,6 +104,14 @@ export function RightDock({
   const rejectSidePermission = useAppStore(
     (state) => state.rejectSidePermission,
   );
+  const workspaceScope = useAppStore((state) => state.workspaceScope);
+  const isRemote = workspaceScope === "remote";
+  const remoteDisabledReason = isRemote
+    ? t("远程工作区模式下此功能不可用")
+    : undefined;
+  const remoteDisabledModes: RightMode[] = isRemote
+    ? ["changes", "git", "terminal"]
+    : [];
   const modes: RightMode[] = [
     "files",
     "browser",
@@ -152,12 +160,19 @@ export function RightDock({
           <HomeItem
             icon={<ListChecks className="h-4 w-4" />}
             label={t("代码变更")}
+            description={isRemote ? remoteDisabledReason : undefined}
+            disabled={isRemote}
             onClick={() => onModeChange("changes")}
           />
           <HomeItem
             icon={<GitBranch className="h-4 w-4" />}
             label={t("Git")}
-            description={t("分支、变更与提交")}
+            description={
+              isRemote
+                ? remoteDisabledReason
+                : t("分支、变更与提交")
+            }
+            disabled={isRemote}
             onClick={() => onModeChange("git")}
           />
           <HomeItem
@@ -183,11 +198,13 @@ export function RightDock({
                 : undefined
             }
             description={
-              terminalEnabled
-                ? t("应用内 shell，输出不会发送给模型")
-                : t("在「设置 → 功能」中开启集成终端")
+              isRemote
+                ? remoteDisabledReason
+                : terminalEnabled
+                  ? t("应用内 shell，输出不会发送给模型")
+                  : t("在「设置 → 功能」中开启集成终端")
             }
-            disabled={!terminalEnabled}
+            disabled={!terminalEnabled || isRemote}
             onClick={() => onModeChange("terminal")}
           />
         </div>
@@ -231,17 +248,21 @@ export function RightDock({
                 : value === "terminal"
                   ? "dock.terminal"
                   : null;
+            const modeDisabled = remoteDisabledModes.includes(value);
             return (
               <button
                 key={value}
                 type="button"
                 aria-label={label}
+                disabled={modeDisabled}
                 {...(dockCommandId === null
-                  ? { title: label }
-                  : shortcutHint(dockCommandId, label))}
+                  ? { title: modeDisabled ? remoteDisabledReason : label }
+                  : modeDisabled
+                    ? { title: remoteDisabledReason }
+                    : shortcutHint(dockCommandId, label))}
                 aria-pressed={mode === value}
                 onClick={() => onModeChange(value)}
-                className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
+                className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors disabled:opacity-40 ${
                   mode === value
                     ? "bg-primary/10 text-primary"
                     : "text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -256,7 +277,13 @@ export function RightDock({
         <CloseButton label={t("关闭右侧栏")} onClick={onClosePanel} />
       </div>
 
-      {mode === "files" ? (
+      {remoteDisabledModes.includes(mode) ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+          <p role="status" className="text-sm text-muted-foreground">
+            {remoteDisabledReason}
+          </p>
+        </div>
+      ) : mode === "files" ? (
         <RightPanel
           {...panelProps}
           previewUrl={null}

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import type { ReactElement } from "react";
 import type { DirEntry } from "../workspace";
 import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
+import { useAppStore } from "../state/store";
 import { WorkspaceTree } from "./WorkspaceTree";
 
 const tree: Record<string, DirEntry[]> = {
@@ -155,5 +156,30 @@ describe("WorkspaceTree", () => {
     fireEvent.click(retry);
 
     expect(await screen.findByText("main.rs")).toBeInTheDocument();
+  });
+
+  it("disables mutation buttons and shows reason in remote scope", async () => {
+    useAppStore.setState({ workspaceScope: "remote" });
+    try {
+      renderTree(
+        <WorkspaceTree root="C:/proj" listDir={makeLoader()} onOpenFile={() => {}} />,
+      );
+
+      expect(await screen.findByText("README.md")).toBeInTheDocument();
+      expect(
+        screen.getByText("远程工作区模式下此功能不可用"),
+      ).toBeInTheDocument();
+
+      const newFile = screen.getByRole("button", { name: "新建文件" });
+      const newFolder = screen.getByRole("button", { name: "新建文件夹" });
+      expect(newFile).toBeDisabled();
+      expect(newFolder).toBeDisabled();
+      expect(newFile).toHaveAttribute(
+        "title",
+        "远程工作区模式下此功能不可用",
+      );
+    } finally {
+      useAppStore.setState({ workspaceScope: "local" });
+    }
   });
 });

@@ -27,6 +27,7 @@ import { workspaceName } from "../workspace";
 import { SessionRenameDialog } from "./SessionRenameDialog";
 import { createVersionedStorage } from "../settings/schema";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
+import { useAppStore } from "../state/store";
 
 const EXPANDED_KEY = "zoder.treeExpanded";
 
@@ -81,6 +82,9 @@ export function WorkspaceTree({
   onOpenFile,
 }: WorkspaceTreeProps) {
   const t = useT();
+  const workspaceScope = useAppStore((state) => state.workspaceScope);
+  const isRemote = workspaceScope === "remote";
+  const disabledReason = isRemote ? t("远程工作区模式下此功能不可用") : undefined;
   const listDirRef = useRef(listDir);
   listDirRef.current = listDir;
 
@@ -530,27 +534,29 @@ export function WorkspaceTree({
         <button
           type="button"
           onClick={() => startCreate(false)}
+          disabled={isRemote}
           aria-label={t("新建文件")}
-          title={t("新建文件")}
-          className="rounded p-1 text-muted-foreground hover:text-foreground"
+          title={disabledReason ?? t("新建文件")}
+          className="rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40"
         >
           <FilePlus className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
           onClick={() => startCreate(true)}
+          disabled={isRemote}
           aria-label={t("新建文件夹")}
-          title={t("新建文件夹")}
-          className="rounded p-1 text-muted-foreground hover:text-foreground"
+          title={disabledReason ?? t("新建文件夹")}
+          className="rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40"
         >
           <FolderPlus className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
           onClick={startRename}
-          disabled={!selection}
+          disabled={!selection || isRemote}
           aria-label={t("重命名")}
-          title={t("重命名")}
+          title={disabledReason ?? t("重命名")}
           className="rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40"
         >
           <Pencil className="h-3.5 w-3.5" />
@@ -560,9 +566,9 @@ export function WorkspaceTree({
           onClick={() => {
             if (selection) setDeleteTarget(selection.path);
           }}
-          disabled={!selection}
+          disabled={!selection || isRemote}
           aria-label={t("删除")}
-          title={t("删除")}
+          title={disabledReason ?? t("删除")}
           className="rounded p-1 text-muted-foreground hover:text-destructive disabled:opacity-40"
         >
           <Trash2 className="h-3.5 w-3.5" />
@@ -589,6 +595,11 @@ export function WorkspaceTree({
           <RefreshCw className="h-3.5 w-3.5" />
         </button>
       </div>
+      {isRemote ? (
+        <p role="status" className="mb-2 px-2 text-xs text-muted-foreground">
+          {t("远程工作区模式下此功能不可用")}
+        </p>
+      ) : null}
       {actionError ? (
         <p role="alert" className="mb-2 px-2 text-xs text-destructive">
           {actionError}
@@ -623,7 +634,9 @@ export function WorkspaceTree({
                   setContextMenu(null);
                   startCreate(false);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+                disabled={isRemote}
+                title={disabledReason}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent disabled:opacity-40"
               >
                 <FilePlus className="h-3.5 w-3.5 text-muted-foreground" />
                 {t("新建文件")}
@@ -634,7 +647,9 @@ export function WorkspaceTree({
                   setContextMenu(null);
                   startCreate(true);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+                disabled={isRemote}
+                title={disabledReason}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent disabled:opacity-40"
               >
                 <FolderPlus className="h-3.5 w-3.5 text-muted-foreground" />
                 {t("新建文件夹")}
@@ -648,7 +663,9 @@ export function WorkspaceTree({
               setContextMenu(null);
               startRename();
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+            disabled={isRemote}
+            title={disabledReason}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent disabled:opacity-40"
           >
             <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
             {t("重命名")}
@@ -659,7 +676,9 @@ export function WorkspaceTree({
               setContextMenu(null);
               setDeleteTarget(contextMenu.entry.path);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-accent"
+            disabled={isRemote}
+            title={disabledReason}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-accent disabled:opacity-40"
           >
             <Trash2 className="h-3.5 w-3.5" />
             {t("删除")}

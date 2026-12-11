@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
+import { useAppStore } from "../state/store";
 import { FilePreview } from "./FilePreview";
 
 /**
@@ -698,5 +699,31 @@ describe("FilePreview", () => {
     expect(
       screen.queryByRole("button", { name: "添加选区" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("disables editing and shows reason in remote scope", () => {
+    useAppStore.setState({ workspaceScope: "remote" });
+    try {
+      renderPreview(
+        <FilePreview
+          path="README.md"
+          content={"hello\nworld"}
+          onClose={() => {}}
+          onSave={vi.fn()}
+        />,
+      );
+
+      const editButton = screen.getByRole("button", { name: "编辑" });
+      expect(editButton).toBeDisabled();
+      expect(editButton).toHaveAttribute(
+        "title",
+        "远程工作区模式下此功能不可用",
+      );
+      expect(
+        screen.getByText("远程工作区模式下此功能不可用"),
+      ).toBeInTheDocument();
+    } finally {
+      useAppStore.setState({ workspaceScope: "local" });
+    }
   });
 });

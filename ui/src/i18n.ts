@@ -1642,6 +1642,8 @@ const EN: Record<string, string> = {
   "远程目标": "Remote target",
   "远程命令": "Remote command",
   "远程工作区": "Remote workspace",
+  "远程工作区模式下此功能不可用":
+    "This feature is not available in remote workspace mode",
   "内置后端不需要确认：它随 Zoder 一起提供，不会运行外部命令。":
     "The built-in backend needs no confirmation: it ships with Zoder and runs no external command.",
   "外部 ACP 后端": "External ACP backends",

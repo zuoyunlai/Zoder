@@ -240,3 +240,52 @@ describe("RightDock companion mode", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("RightDock remote disabled states", () => {
+  afterEach(() => {
+    useAppStore.setState({ workspaceScope: "local" });
+  });
+
+  it("disables git, changes and terminal tabs in remote scope", () => {
+    useAppStore.setState({ workspaceScope: "remote" });
+
+    render(<RightDock {...props} mode="files" onModeChange={() => {}} />);
+
+    const changesTab = screen.getByRole("button", { name: "代码变更" });
+    const gitTab = screen.getByRole("button", { name: "Git" });
+    expect(changesTab).toBeDisabled();
+    expect(gitTab).toBeDisabled();
+    expect(changesTab).toHaveAttribute(
+      "title",
+      "远程工作区模式下此功能不可用",
+    );
+  });
+
+  it("shows disabled reason when a remote-disabled mode is active", () => {
+    useAppStore.setState({ workspaceScope: "remote" });
+
+    render(<RightDock {...props} mode="git" onModeChange={() => {}} />);
+
+    expect(
+      screen.getByText("远程工作区模式下此功能不可用"),
+    ).toBeInTheDocument();
+  });
+
+  it("disables home items for git, changes and terminal in remote scope", () => {
+    useAppStore.setState({ workspaceScope: "remote" });
+
+    render(<RightDock {...props} mode="home" onModeChange={() => {}} />);
+
+    const allButtons = screen.getAllByRole("button");
+    const changesButton = allButtons.find(
+      (button) => button.textContent?.includes("代码变更"),
+    );
+    const gitButton = allButtons.find(
+      (button) => button.textContent?.includes("Git") && !button.textContent?.includes("Git\n"),
+    );
+    expect(changesButton).toBeTruthy();
+    expect(gitButton).toBeTruthy();
+    expect(changesButton).toBeDisabled();
+    expect(gitButton).toBeDisabled();
+  });
+});

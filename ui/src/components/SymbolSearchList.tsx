@@ -1,5 +1,6 @@
 import { useT } from "../i18n";
 import { symbolKindLabel, type WorkspaceSymbol } from "../symbols";
+import { useAppStore } from "../state/store";
 
 export interface SymbolSearchListProps {
   symbols: WorkspaceSymbol[];
@@ -11,6 +12,18 @@ export function SymbolSearchList({
   onOpen,
 }: SymbolSearchListProps) {
   const t = useT();
+  const workspaceScope = useAppStore((state) => state.workspaceScope);
+  const isRemote = workspaceScope === "remote";
+
+  if (isRemote) {
+    return (
+      <div className="px-2 py-3 text-center">
+        <p role="status" className="text-xs text-muted-foreground">
+          {t("远程工作区模式下此功能不可用")}
+        </p>
+      </div>
+    );
+  }
 
   if (symbols.length === 0) {
     return (

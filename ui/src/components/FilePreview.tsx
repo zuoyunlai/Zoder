@@ -14,6 +14,7 @@ import { MarkdownMessage } from "./MarkdownMessage";
 import { HighlightedCode, TokenLine } from "./HighlightedCode";
 import type { FileMeta } from "../filePreview/registry";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
+import { useAppStore } from "../state/store";
 
 export interface FileSelection {
   text: string;
@@ -59,6 +60,8 @@ export function FilePreview({
   onDirtyChange,
 }: FilePreviewProps) {
   const t = useT();
+  const workspaceScope = useAppStore((state) => state.workspaceScope);
+  const isRemote = workspaceScope === "remote";
   const lineNumbers = useLineNumbersEnabled();
   const wrapLines = useWrapLinesEnabled();
   const [editing, setEditing] = useState(false);
@@ -804,7 +807,9 @@ export function FilePreview({
                 <button
                   type="button"
                   onClick={startEditing}
-                  className="rounded-md border border-border px-2 py-0.5"
+                  disabled={isRemote}
+                  title={isRemote ? t("远程工作区模式下此功能不可用") : undefined}
+                  className="rounded-md border border-border px-2 py-0.5 disabled:opacity-40"
                 >
                   {t("编辑")}
                 </button>
@@ -885,6 +890,11 @@ export function FilePreview({
         </div>
       ) : null}
 
+      {isRemote ? (
+        <p role="status" className="px-3 py-1 text-xs text-muted-foreground">
+          {t("远程工作区模式下此功能不可用")}
+        </p>
+      ) : null}
       {error ? (
         <p role="alert" className="px-3 py-1 text-xs text-destructive">
           {error}
