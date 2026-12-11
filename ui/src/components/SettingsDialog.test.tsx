@@ -41,6 +41,15 @@ describe("SettingsDialog", () => {
     expect(await screen.findByText("模型供应商")).toBeInTheDocument();
   });
 
+  it("opens the keyboard shortcuts section", async () => {
+    render(<SettingsDialog open onClose={() => {}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "快捷键" }));
+
+    expect(screen.getByLabelText("搜索快捷键")).toBeInTheDocument();
+    expect(screen.getByText("新建会话")).toBeInTheDocument();
+  });
+
   it("switches between settings sections", async () => {
     render(<SettingsDialog open onClose={() => {}} />);
 

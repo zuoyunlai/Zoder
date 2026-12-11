@@ -1739,7 +1739,13 @@ const EN: Record<string, string> = {
   "恢复全部默认": "Reset all to default",
   "确认恢复全部默认？": "Reset every shortcut to default?",
   "与 {name} 冲突，要替换吗？": "Conflicts with {name}. Replace it?",
-  "跨作用域重复：{scopes}":
+  "查找": "Find",
+  "上一个会话": "Previous chat",
+  "下一个会话": "Next chat",
+  "停止生成": "Stop generating",
+  "新建终端标签": "New terminal tab",
+  "关闭终端标签": "Close terminal tab",
+  "跨作用域重复：{scopes}（内层作用域优先）":
     "Also bound in another scope: {scopes}; the inner scope wins.",
 };
 

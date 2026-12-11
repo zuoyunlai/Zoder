@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import {
   effectiveBindings,
@@ -64,6 +64,11 @@ export function KeyboardSettings() {
     applyOverrides(outcome.overrides);
   }
 
+  // The listener reads the latest submit through a ref, so it mounts once per
+  // recording instead of re-adding itself on every render (useT returns a fresh closure).
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
+
   useEffect(() => {
     if (recordingId === null) return;
     const commandId = recordingId;
@@ -81,14 +86,20 @@ export function KeyboardSettings() {
       // Bare modifiers, IME composition, auto-repeat and AltGr keep waiting.
       if (binding === null) return;
       setRecordingId(null);
-      submit(commandId, [binding]);
+      submitRef.current(commandId, [binding]);
     }
 
     window.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [recordingId, overrides, t]);
+  }, [recordingId]);
+
+  // A query change can hide the row being recorded; the swallowed keys cannot
+  // reach the search box, so this only covers programmatic/paste changes.
+  useEffect(() => {
+    setRecordingId(null);
+  }, [query]);
 
   const needle = query.trim().toLowerCase();
   const commands = needle
@@ -113,7 +124,7 @@ export function KeyboardSettings() {
       }
     }
     if (otherScopes.size === 0) return null;
-    return t("跨作用域重复：{scopes}", {
+    return t("跨作用域重复：{scopes}（内层作用域优先）", {
       scopes: [...otherScopes].map((scope) => t(SCOPE_LABELS[scope])).join(", "),
     });
   }
@@ -135,14 +146,20 @@ export function KeyboardSettings() {
           placeholder={t("搜索快捷键")}
           className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1 text-xs outline-none"
         />
+        <button
+          type="button"
+          onClick={() => setConfirmingResetAll(true)}
+          disabled={!hasOverrides || confirmingResetAll}
+          className="rounded-md border border-destructive/40 px-3 py-1 text-xs text-destructive disabled:opacity-50"
+        >
+          {t("恢复全部默认")}
+        </button>
         {confirmingResetAll ? (
-          <span
-            role="alert"
-            className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1 text-xs text-destructive"
-          >
-            {t("确认恢复全部默认？")}
+          <span className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1 text-xs text-destructive">
+            <span role="alert">{t("确认恢复全部默认？")}</span>
             <button
               type="button"
+              autoFocus
               onClick={() => {
                 setConfirmingResetAll(false);
                 setConflict(null);
@@ -160,16 +177,7 @@ export function KeyboardSettings() {
               {t("取消")}
             </button>
           </span>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setConfirmingResetAll(true)}
-            disabled={!hasOverrides}
-            className="rounded-md border border-destructive/40 px-3 py-1 text-xs text-destructive disabled:opacity-50"
-          >
-            {t("恢复全部默认")}
-          </button>
-        )}
+        ) : null}
       </div>
 
       <ul aria-label={t("快捷键")} className="space-y-2">

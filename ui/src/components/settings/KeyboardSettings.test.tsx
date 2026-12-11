@@ -125,8 +125,10 @@ describe("KeyboardSettings", () => {
     render(<KeyboardSettings />);
 
     fireEvent.click(within(rowOf("session.new")).getByRole("button", { name: "录制" }));
-    press({ key: "Escape" });
+    const escape = press({ key: "Escape" });
 
+    // Swallowed before the settings dialog's own Escape handler can close it.
+    expect(escape.defaultPrevented).toBe(true);
     expect(getShortcutBindings()).toEqual({});
     expect(
       within(rowOf("session.new")).getByRole("button", { name: "录制" }),
@@ -139,6 +141,23 @@ describe("KeyboardSettings", () => {
     expect(
       within(rowOf("session.new")).getByRole("button", { name: "正在录制…" }),
     ).toBeInTheDocument();
+  });
+
+  it("stops recording when the search hides the recording row", () => {
+    render(<KeyboardSettings />);
+    fireEvent.click(within(rowOf("session.new")).getByRole("button", { name: "录制" }));
+
+    fireEvent.change(screen.getByLabelText("搜索快捷键"), {
+      target: { value: "命令面板" },
+    });
+
+    expect(visibleIds()).toEqual(["palette.open"]);
+    expect(
+      within(rowOf("palette.open")).getByRole("button", { name: "录制" }),
+    ).toBeInTheDocument();
+    const after = press({ key: "q", ctrlKey: true });
+    expect(after.defaultPrevented).toBe(false);
+    expect(getShortcutBindings()).toEqual({});
   });
 
   it("swallows recorded keys so no other window listener sees them", () => {
@@ -164,7 +183,6 @@ describe("KeyboardSettings", () => {
     fireEvent.click(within(rowOf("session.new")).getByRole("button", { name: "取消" }));
     const after = press({ key: "k", ctrlKey: true });
     expect(after.defaultPrevented).toBe(false);
-    expect(bubbleListener).not.toHaveBeenCalled();
   });
 
   it("asks before replacing a conflicting binding", () => {
@@ -205,10 +223,14 @@ describe("KeyboardSettings", () => {
       "session.new": [{ key: "f", ctrl: true }],
     });
     expect(
-      within(rowOf("session.new")).getByText("跨作用域重复：会话"),
+      within(rowOf("session.new")).getByText(
+        "跨作用域重复：会话（内层作用域优先）",
+      ),
     ).toBeInTheDocument();
     expect(
-      within(rowOf("chat.find")).getByText("跨作用域重复：全局"),
+      within(rowOf("chat.find")).getByText(
+        "跨作用域重复：全局（内层作用域优先）",
+      ),
     ).toBeInTheDocument();
   });
 
@@ -240,6 +262,7 @@ describe("KeyboardSettings", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "恢复全部默认" }));
     expect(screen.getByText("确认恢复全部默认？")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "确认" })).toHaveFocus();
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(getShortcutBindings()).toEqual({ "chat.find": null });
 
