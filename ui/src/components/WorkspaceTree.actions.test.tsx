@@ -7,7 +7,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import type { ReactElement } from "react";
 import type { DirEntry } from "../workspace";
+import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(async (_command: string, _args?: unknown) => ""),
@@ -29,11 +31,16 @@ const rootEntries: DirEntry[] = [
   { name: "README.md", path: "README.md", isDir: false },
 ];
 
+/** The tree contributes a `dialog` entry through `useShortcutScope`, which needs a provider. */
+function renderInProvider(ui: ReactElement) {
+  return render(<ShortcutProvider commands={[]}>{ui}</ShortcutProvider>);
+}
+
 function renderTree(onOpenFile = vi.fn()) {
   const listDir = vi.fn(async (relative: string) =>
     relative === "" ? rootEntries : [],
   );
-  render(
+  renderInProvider(
     <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={onOpenFile} />,
   );
   return { listDir, onOpenFile };
@@ -125,7 +132,7 @@ describe("WorkspaceTree file actions", () => {
     const listDir = vi.fn(async (relative: string) =>
       relative === "" ? rootEntries : [],
     );
-    const view = render(
+    const view = renderInProvider(
       <WorkspaceTree
         root="C:/proj"
         listDir={listDir}
@@ -136,11 +143,13 @@ describe("WorkspaceTree file actions", () => {
     expect(screen.getByRole("button", { name: "删除" })).not.toBeDisabled();
 
     view.rerender(
-      <WorkspaceTree
-        root="C:/other"
-        listDir={listDir}
-        onOpenFile={() => {}}
-      />,
+      <ShortcutProvider commands={[]}>
+        <WorkspaceTree
+          root="C:/other"
+          listDir={listDir}
+          onOpenFile={() => {}}
+        />
+      </ShortcutProvider>,
     );
 
     await waitFor(() =>

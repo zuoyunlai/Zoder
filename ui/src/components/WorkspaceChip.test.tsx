@@ -16,10 +16,13 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { WorkspaceChip } from "./WorkspaceChip";
+import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 
 function renderChip(onSelect = vi.fn()) {
   render(
-    <WorkspaceChip workspace="C:/proj" recent={[]} onSelect={onSelect} />,
+    <ShortcutProvider commands={[]}>
+      <WorkspaceChip workspace="C:/proj" recent={[]} onSelect={onSelect} />
+    </ShortcutProvider>,
   );
   return { onSelect };
 }

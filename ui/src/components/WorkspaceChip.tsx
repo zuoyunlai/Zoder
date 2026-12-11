@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, Copy, Folder, FolderOpen, GitBranch, Plus } from "lucide-react";
 import { useT } from "../i18n";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 export interface WorkspaceChipProps {
   workspace: string;
@@ -52,19 +53,21 @@ export function WorkspaceChip({
     }
   }
 
+  // Escape closes the popover through the dispatcher; the outside-click effect below
+  // keeps only one popover open, so the dialog layer stays unambiguous (R27).
+  useShortcutScope("dialog", {
+    onEscape: () => setOpen(false),
+    isEnabled: () => open,
+  });
+
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: MouseEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
     document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKey);
     };
   }, [open]);
 

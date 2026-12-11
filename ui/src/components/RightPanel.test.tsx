@@ -15,6 +15,7 @@ import { RightPanel } from "./RightPanel";
 import { setFeatureEnabled } from "../features";
 import { capabilitiesFor } from "../platform/policy";
 import { registerRightPanelMode } from "../extensionPoints/rightPanelModes";
+import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 
 const entries = [
   { name: "src", path: "src", isDir: true },
@@ -34,7 +35,13 @@ function renderPanel(overrides: Partial<ComponentProps<typeof RightPanel>> = {})
     desktop: true,
     ...overrides,
   };
-  return render(<RightPanel {...props} />);
+  // FilePreview and WorkspaceTree contribute `dialog` entries through
+  // `useShortcutScope`, which requires a provider; `commands={[]}` is enough.
+  return render(
+    <ShortcutProvider commands={[]}>
+      <RightPanel {...props} />
+    </ShortcutProvider>,
+  );
 }
 
 describe("RightPanel", () => {
@@ -95,17 +102,19 @@ describe("RightPanel", () => {
     expect(screen.getByText("work")).toBeInTheDocument();
 
     view.rerender(
-      <RightPanel
-        workspace="G:\\work"
-        listDir={async () => entries}
-        selectedFile="README.md"
-        fileContent="hello world"
-        fileError={null}
-        onOpenFile={() => {}}
-        onCloseFile={() => {}}
-        onClosePanel={() => {}}
-        desktop
-      />,
+      <ShortcutProvider commands={[]}>
+        <RightPanel
+          workspace="G:\\work"
+          listDir={async () => entries}
+          selectedFile="README.md"
+          fileContent="hello world"
+          fileError={null}
+          onOpenFile={() => {}}
+          onCloseFile={() => {}}
+          onClosePanel={() => {}}
+          desktop
+        />
+      </ShortcutProvider>,
     );
 
     expect(screen.getByText(/hello world/)).toBeInTheDocument();
@@ -304,17 +313,19 @@ describe("RightPanel", () => {
     expect(onOpenFile).toHaveBeenCalledWith("src/main.rs");
 
     view.rerender(
-      <RightPanel
-        workspace="G:\\work"
-        listDir={async () => entries}
-        selectedFile="src/main.rs"
-        fileContent={"header\nlet needle = 1;\nfooter"}
-        fileError={null}
-        onOpenFile={onOpenFile}
-        onCloseFile={() => {}}
-        onClosePanel={() => {}}
-        desktop
-      />,
+      <ShortcutProvider commands={[]}>
+        <RightPanel
+          workspace="G:\\work"
+          listDir={async () => entries}
+          selectedFile="src/main.rs"
+          fileContent={"header\nlet needle = 1;\nfooter"}
+          fileError={null}
+          onOpenFile={onOpenFile}
+          onCloseFile={() => {}}
+          onClosePanel={() => {}}
+          desktop
+        />
+      </ShortcutProvider>,
     );
 
     const line = screen

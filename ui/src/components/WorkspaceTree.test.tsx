@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
 import type { DirEntry } from "../workspace";
+import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 import { WorkspaceTree } from "./WorkspaceTree";
 
 const tree: Record<string, DirEntry[]> = {
@@ -15,13 +17,18 @@ function makeLoader() {
   return vi.fn(async (relative: string) => tree[relative] ?? []);
 }
 
+/** The tree contributes a `dialog` entry through `useShortcutScope`, which needs a provider. */
+function renderTree(ui: ReactElement) {
+  return render(<ShortcutProvider commands={[]}>{ui}</ShortcutProvider>);
+}
+
 describe("WorkspaceTree", () => {
   beforeEach(() => window.localStorage.clear());
   afterEach(cleanup);
 
   it("loads the root and expands directories lazily without refetching", async () => {
     const listDir = makeLoader();
-    render(
+    renderTree(
       <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
     );
 
@@ -46,7 +53,7 @@ describe("WorkspaceTree", () => {
       JSON.stringify({ "C:/proj": ["src"] }),
     );
     const listDir = makeLoader();
-    render(
+    renderTree(
       <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
     );
 
@@ -55,7 +62,7 @@ describe("WorkspaceTree", () => {
   });
 
   it("collapses every expanded directory from the toolbar", async () => {
-    render(
+    renderTree(
       <WorkspaceTree root="C:/proj" listDir={makeLoader()} onOpenFile={() => {}} />,
     );
     fireEvent.click(await screen.findByText("src"));
@@ -73,7 +80,7 @@ describe("WorkspaceTree", () => {
 
   it("refreshes the root and expanded directories on demand", async () => {
     const listDir = makeLoader();
-    render(
+    renderTree(
       <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
     );
 
@@ -88,7 +95,7 @@ describe("WorkspaceTree", () => {
 
   it("opens a file through the callback", async () => {
     const onOpenFile = vi.fn();
-    render(
+    renderTree(
       <WorkspaceTree
         root="C:/proj"
         listDir={makeLoader()}
@@ -112,11 +119,13 @@ describe("WorkspaceTree", () => {
       { name: "new.txt", path: "new.txt", isDir: false },
     ]);
 
-    const { rerender } = render(
+    const { rerender } = renderTree(
       <WorkspaceTree root="C:/old" listDir={oldListDir} onOpenFile={() => {}} />,
     );
     rerender(
-      <WorkspaceTree root="C:/new" listDir={newListDir} onOpenFile={() => {}} />,
+      <ShortcutProvider commands={[]}>
+        <WorkspaceTree root="C:/new" listDir={newListDir} onOpenFile={() => {}} />
+      </ShortcutProvider>,
     );
     expect(await screen.findByText("new.txt")).toBeInTheDocument();
 
@@ -137,7 +146,7 @@ describe("WorkspaceTree", () => {
       return tree[relative] ?? [];
     });
 
-    render(
+    renderTree(
       <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
     );
 

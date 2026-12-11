@@ -26,6 +26,7 @@ import { logError } from "../log";
 import { workspaceName } from "../workspace";
 import { SessionRenameDialog } from "./SessionRenameDialog";
 import { createVersionedStorage } from "../settings/schema";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 const EXPANDED_KEY = "zoder.treeExpanded";
 
@@ -320,6 +321,13 @@ export function WorkspaceTree({
     if (mode === "file") onOpenFile(relative);
   }
 
+  // Escape closes the context menu through the dispatcher; the outside-click effect
+  // below stays as the pointer path.
+  useShortcutScope("dialog", {
+    onEscape: () => setContextMenu(null),
+    isEnabled: () => contextMenu !== null,
+  });
+
   useEffect(() => {
     if (!contextMenu) return;
     const onPointerDown = (event: MouseEvent) => {
@@ -327,14 +335,9 @@ export function WorkspaceTree({
         setContextMenu(null);
       }
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setContextMenu(null);
-    };
     document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKey);
     };
   }, [contextMenu]);
 

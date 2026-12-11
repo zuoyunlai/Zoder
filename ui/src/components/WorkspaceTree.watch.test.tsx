@@ -6,7 +6,9 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import type { ReactElement } from "react";
 import type { DirEntry } from "../workspace";
+import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(async (_command: string, _args?: unknown) => undefined),
@@ -29,6 +31,11 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { WorkspaceTree } from "./WorkspaceTree";
 
+/** The tree contributes a `dialog` entry through `useShortcutScope`, which needs a provider. */
+function renderTree(ui: ReactElement) {
+  return render(<ShortcutProvider commands={[]}>{ui}</ShortcutProvider>);
+}
+
 describe("WorkspaceTree watcher", () => {
   afterEach(() => {
     cleanup();
@@ -42,7 +49,7 @@ describe("WorkspaceTree watcher", () => {
     ];
     const listDir = vi.fn(async () => entries);
 
-    render(
+    renderTree(
       <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
     );
 
@@ -70,7 +77,7 @@ describe("WorkspaceTree watcher", () => {
       return [];
     });
 
-    render(
+    renderTree(
       <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
     );
 
@@ -99,7 +106,7 @@ describe("WorkspaceTree watcher", () => {
 
   it("stops watching when the tree unmounts", async () => {
     const listDir = vi.fn(async () => []);
-    const view = render(
+    const view = renderTree(
       <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
     );
 

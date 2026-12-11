@@ -13,6 +13,7 @@ import {
 import { MarkdownMessage } from "./MarkdownMessage";
 import { HighlightedCode, TokenLine } from "./HighlightedCode";
 import type { FileMeta } from "../filePreview/registry";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 export interface FileSelection {
   text: string;
@@ -119,14 +120,12 @@ export function FilePreview({
     setImageError(false);
   }, [image]);
 
-  useEffect(() => {
-    if (!zoomed) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setZoomed(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [zoomed]);
+  // Escape leaves the zoom overlay through the dispatcher; the find box and the
+  // editing textarea keep their own local Escape handling (they preventDefault).
+  useShortcutScope("dialog", {
+    onEscape: () => setZoomed(false),
+    isEnabled: () => zoomed,
+  });
 
   useEffect(() => {
     if (editing) editorRef.current?.focus();

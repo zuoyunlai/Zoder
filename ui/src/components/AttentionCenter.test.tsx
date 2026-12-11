@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   act,
@@ -8,6 +8,7 @@ import {
   screen,
 } from "@testing-library/react";
 import type { AttentionItem } from "../state/attention";
+import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 import { AttentionCenter } from "./AttentionCenter";
 
 function item(overrides: Partial<AttentionItem> = {}): AttentionItem {
@@ -23,11 +24,20 @@ function item(overrides: Partial<AttentionItem> = {}): AttentionItem {
   };
 }
 
+/**
+ * AttentionCenter contributes a `dialog` entry through `useShortcutScope`, which
+ * requires a provider; `commands={[]}` is enough because the entry carries its own
+ * `onEscape` and `isEnabled`.
+ */
+function renderInbox(ui: ReactElement) {
+  return render(<ShortcutProvider commands={[]}>{ui}</ShortcutProvider>);
+}
+
 describe("AttentionCenter", () => {
   afterEach(cleanup);
 
   it("announces the unread count on the bell", () => {
-    render(
+    renderInbox(
       <AttentionCenter
         items={[item({ id: "d1" })]}
         onActivate={() => {}}
@@ -52,7 +62,7 @@ describe("AttentionCenter", () => {
       }),
       item({ id: "d1", title: "会话已完成", summary: "会话一", read: true }),
     ];
-    render(
+    renderInbox(
       <AttentionCenter
         items={items}
         onActivate={() => {}}
@@ -72,7 +82,7 @@ describe("AttentionCenter", () => {
 
   it("groups items by session and shows relative time", () => {
     const now = Date.now();
-    render(
+    renderInbox(
       <AttentionCenter
         items={[
           item({
@@ -105,7 +115,7 @@ describe("AttentionCenter", () => {
   });
 
   it("focuses the first item and supports arrow-key navigation", () => {
-    render(
+    renderInbox(
       <AttentionCenter
         items={[
           item({ id: "a", title: "A", createdAt: 2 }),
@@ -138,7 +148,7 @@ describe("AttentionCenter", () => {
   });
 
   it("does not steal focus when closing on an outside click", () => {
-    render(
+    renderInbox(
       <>
         <button type="button" data-testid="outside">
           outside
@@ -164,7 +174,7 @@ describe("AttentionCenter", () => {
   it("refreshes relative times while the inbox is open", () => {
     vi.useFakeTimers();
     const now = Date.now();
-    render(
+    renderInbox(
       <AttentionCenter
         items={[item({ id: "d1", createdAt: now })]}
         onActivate={() => {}}
@@ -184,7 +194,7 @@ describe("AttentionCenter", () => {
   });
 
   it("shows the unread count per session group", () => {
-    render(
+    renderInbox(
       <AttentionCenter
         items={[
           item({ id: "a", sessionId: "s1", summary: "会话一", createdAt: 2 }),
@@ -204,7 +214,7 @@ describe("AttentionCenter", () => {
   });
 
   it("labels elicitation items as waiting for input", () => {
-    render(
+    renderInbox(
       <AttentionCenter
         items={[item({ id: "e1", kind: "elicitation", title: "发布信息" })]}
         onActivate={() => {}}
@@ -223,7 +233,7 @@ describe("AttentionCenter", () => {
   });
 
   it("collapses and expands a session group", () => {
-    render(
+    renderInbox(
       <AttentionCenter
         items={[
           item({ id: "a", sessionId: "s1", summary: "会话一", title: "A" }),
@@ -247,7 +257,7 @@ describe("AttentionCenter", () => {
   });
 
   it("filters to unread items", () => {
-    render(
+    renderInbox(
       <AttentionCenter
         items={[
           item({ id: "u1", title: "Unread", read: false }),
@@ -273,7 +283,7 @@ describe("AttentionCenter", () => {
 
   it("activates an item and closes the panel", () => {
     const onActivate = vi.fn();
-    render(
+    renderInbox(
       <AttentionCenter
         items={[item({ id: "p1", kind: "permission", title: "写文件" })]}
         onActivate={onActivate}
@@ -311,7 +321,7 @@ describe("AttentionCenter", () => {
       );
     }
 
-    render(<DismissHarness />);
+    renderInbox(<DismissHarness />);
     fireEvent.click(screen.getByRole("button", { name: /通知/ }));
 
     fireEvent.click(
@@ -325,7 +335,7 @@ describe("AttentionCenter", () => {
 
   it("marks all items read", () => {
     const onMarkAllRead = vi.fn();
-    render(
+    renderInbox(
       <AttentionCenter
         items={[item({ id: "d1", title: "会话已完成" })]}
         onActivate={() => {}}
@@ -341,7 +351,7 @@ describe("AttentionCenter", () => {
   });
 
   it("disables mark all read when only permissions are unread", () => {
-    render(
+    renderInbox(
       <AttentionCenter
         items={[item({ id: "p1", kind: "permission", title: "写文件" })]}
         onActivate={() => {}}
@@ -357,7 +367,7 @@ describe("AttentionCenter", () => {
 
   it("clears read items", () => {
     const onClearRead = vi.fn();
-    render(
+    renderInbox(
       <AttentionCenter
         items={[item({ id: "d1", read: true }), item({ id: "d2" })]}
         onActivate={() => {}}
@@ -374,7 +384,7 @@ describe("AttentionCenter", () => {
   });
 
   it("disables clear read when nothing is read", () => {
-    render(
+    renderInbox(
       <AttentionCenter
         items={[item({ id: "d1" })]}
         onActivate={() => {}}
@@ -391,7 +401,7 @@ describe("AttentionCenter", () => {
   it("dismisses an item without activating it", () => {
     const onActivate = vi.fn();
     const onDismiss = vi.fn();
-    render(
+    renderInbox(
       <AttentionCenter
         items={[item({ id: "d1", title: "会话已完成" })]}
         onActivate={onActivate}
@@ -408,7 +418,7 @@ describe("AttentionCenter", () => {
   });
 
   it("does not render a dismiss action for a permission item", () => {
-    render(
+    renderInbox(
       <AttentionCenter
         items={[item({ id: "p1", kind: "permission", title: "写文件" })]}
         onActivate={() => {}}
@@ -425,7 +435,7 @@ describe("AttentionCenter", () => {
   });
 
   it("localizes a missing title from the item kind", () => {
-    render(
+    renderInbox(
       <AttentionCenter
         items={[item({ id: "d1", kind: "done", title: "", summary: "Two" })]}
         onActivate={() => {}}
@@ -440,7 +450,7 @@ describe("AttentionCenter", () => {
   });
 
   it("falls back to the localized tool label for a permission without a title", () => {
-    render(
+    renderInbox(
       <AttentionCenter
         items={[
           item({ id: "p1", kind: "permission", title: "", summary: "Two" }),
@@ -457,7 +467,7 @@ describe("AttentionCenter", () => {
   });
 
   it("shows an empty state", () => {
-    render(
+    renderInbox(
       <AttentionCenter
         items={[]}
         onActivate={() => {}}
@@ -472,7 +482,7 @@ describe("AttentionCenter", () => {
   });
 
   it("closes on Escape", () => {
-    render(
+    renderInbox(
       <AttentionCenter
         items={[item({ id: "p1", title: "会话已完成" })]}
         onActivate={() => {}}

@@ -6,8 +6,10 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import type { ReactElement } from "react";
 import type { ContextReport } from "../acp/connection";
 import type { TranscriptItem } from "../acp/transcript";
+import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 import { ContextInspector } from "./ContextInspector";
 
 const transcriptMocks = vi.hoisted(() => ({
@@ -44,6 +46,14 @@ const report: ContextReport = {
   ],
 };
 
+/**
+ * ContextInspector contributes an unconditional `dialog` entry through
+ * `useShortcutScope`, which requires a provider; `commands={[]}` is enough.
+ */
+function renderInspector(ui: ReactElement) {
+  return render(<ShortcutProvider commands={[]}>{ui}</ShortcutProvider>);
+}
+
 describe("ContextInspector", () => {
   beforeEach(() => {
     transcriptMocks.list.mockReset();
@@ -55,7 +65,7 @@ describe("ContextInspector", () => {
   afterEach(cleanup);
 
   it("lists segments with token shares and reveals a redacted summary", () => {
-    render(<ContextInspector report={report} onClose={() => {}} />);
+    renderInspector(<ContextInspector report={report} onClose={() => {}} />);
 
     expect(screen.getByText("System prompt")).toBeInTheDocument();
     expect(screen.getByText("Messages")).toBeInTheDocument();
@@ -76,7 +86,7 @@ describe("ContextInspector", () => {
       value: { writeText },
       configurable: true,
     });
-    render(<ContextInspector report={report} onClose={() => {}} />);
+    renderInspector(<ContextInspector report={report} onClose={() => {}} />);
 
     fireEvent.click(screen.getByRole("button", { name: "复制 JSON" }));
 
@@ -92,7 +102,7 @@ describe("ContextInspector", () => {
       value: { writeText },
       configurable: true,
     });
-    render(
+    renderInspector(
       <ContextInspector
         report={report}
         messageItems={
@@ -123,7 +133,7 @@ describe("ContextInspector", () => {
     ]);
     transcriptMocks.read.mockResolvedValue(`{"text":"${SECRET}"}`);
 
-    render(
+    renderInspector(
       <ContextInspector report={report} sessionId="s1" onClose={() => {}} />,
     );
 
@@ -146,7 +156,7 @@ describe("ContextInspector", () => {
 
   it("closes with the button and Escape", () => {
     const onClose = vi.fn();
-    render(<ContextInspector report={report} onClose={onClose} />);
+    renderInspector(<ContextInspector report={report} onClose={onClose} />);
 
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));
     fireEvent.keyDown(window, { key: "Escape" });

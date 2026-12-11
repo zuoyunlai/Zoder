@@ -4,6 +4,7 @@ import type { SessionInfo } from "@agentclientprotocol/sdk";
 import { branchParentId } from "../state/store";
 import { branchSeed } from "../branchSeeds";
 import { useT } from "../i18n";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 const BRANCH_MENU_WIDTH = 256;
 const BRANCH_MENU_HEIGHT = 280;
@@ -24,14 +25,11 @@ export function SessionBranchChip({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const parentId = branchParentId(session);
 
-  useEffect(() => {
-    if (!menu) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenu(null);
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [menu]);
+  // Escape closes the branch menu through the dispatcher instead of a local listener.
+  useShortcutScope("dialog", {
+    onEscape: () => setMenu(null),
+    isEnabled: () => menu !== null,
+  });
 
   useEffect(() => {
     setMenu(null);

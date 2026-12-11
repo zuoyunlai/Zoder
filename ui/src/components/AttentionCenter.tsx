@@ -17,6 +17,7 @@ import {
   type AttentionKind,
 } from "../state/attention";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 const KIND_LABEL: Record<AttentionKind, string> = {
   permission: "等待审批",
@@ -106,6 +107,15 @@ export function AttentionCenter({
     () => [...items].sort((left, right) => right.createdAt - left.createdAt),
     [items],
   );
+  // Escape closes the inbox through the dispatcher; the panel keeps its own local
+  // keys. Only one dialog layer handles Escape, so it is gated by `open`.
+  useShortcutScope("dialog", {
+    onEscape: () => {
+      restoreFocus.current = true;
+      setOpen(false);
+    },
+    isEnabled: () => open,
+  });
   useEffect(() => {
     if (!open) return;
     setNow(Date.now());
@@ -136,17 +146,9 @@ export function AttentionCenter({
         setOpen(false);
       }
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        restoreFocus.current = true;
-        setOpen(false);
-      }
-    };
     document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
     };
   }, [open]);
 
