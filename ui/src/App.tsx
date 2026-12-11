@@ -2112,24 +2112,30 @@ export default function App() {
   // The palette and the shortcut dispatcher (T007) read one command definition, so a
   // row's title, section and key hint cannot drift between the two surfaces (R22/R23).
   const shortcutBindings = useShortcutBindings();
-  const appCommands = useAppCommands({
-    // Toggle, so the palette row, Ctrl+, and the dispatcher all match (FR-007/AC-008).
-    openSettings: () => setSettingsOpen((open) => !open),
-    newSession,
-    togglePalette: () => setPaletteOpen((open) => !open),
-    toggleSidebar: toggleLeft,
-    // Guards the Terminal feature, then opens the dock and remembers the mode.
-    openTerminalDock: () => {
-      if (!terminalEnabled) return;
-      setRightOpen(true);
-      setRightMode("terminal");
-      try {
-        window.localStorage.setItem(RIGHT_MODE_KEY, "terminal");
-      } catch {
-        // ignore
-      }
+  const appCommands = useAppCommands(
+    {
+      // Toggle, so the palette row, Ctrl+, and the dispatcher all match (FR-007/AC-008).
+      openSettings: () => setSettingsOpen((open) => !open),
+      newSession,
+      togglePalette: () => setPaletteOpen((open) => !open),
+      toggleSidebar: toggleLeft,
+      // Guards the Terminal feature, then opens the dock and remembers the mode.
+      openTerminalDock: () => {
+        if (!terminalEnabled) return;
+        setRightOpen(true);
+        setRightMode("terminal");
+        try {
+          window.localStorage.setItem(RIGHT_MODE_KEY, "terminal");
+        } catch {
+          // ignore
+        }
+      },
     },
-  });
+    // FR-012/AC-012: with the Terminal feature off, dock.terminal is unreachable from
+    // both the dispatcher and the palette. `terminalEnabled` is a render input, so the
+    // gate closure is fresh each render; the action's own guard stays as defence-in-depth.
+    { openTerminalDock: () => terminalEnabled },
+  );
   const appPaletteRows = appCommands.map((command) =>
     toPaletteCommand(command, shortcutBindings),
   );

@@ -6,6 +6,7 @@ import {
   toPaletteCommand,
   useAppCommands,
   type AppCommandActions,
+  type AppCommandAvailability,
 } from "./useAppCommands";
 
 /** Every entry is a spy, so "the palette row ran the wrong action" is observable. */
@@ -19,8 +20,11 @@ function createActions(): AppCommandActions {
   };
 }
 
-function appCommands(actions: AppCommandActions): ShortcutCommand[] {
-  return renderHook(() => useAppCommands(actions)).result.current;
+function appCommands(
+  actions: AppCommandActions,
+  availability?: AppCommandAvailability,
+): ShortcutCommand[] {
+  return renderHook(() => useAppCommands(actions, availability)).result.current;
 }
 
 function byId(commands: ShortcutCommand[], id: string): ShortcutCommand {
@@ -95,6 +99,41 @@ describe("useAppCommands", () => {
   });
 });
 
+describe("useAppCommands availability", () => {
+  it("binds the gate lazily, so a flipped flag is observed without a new array", () => {
+    let enabled = false;
+    const commands = appCommands(createActions(), {
+      openTerminalDock: () => enabled,
+    });
+    const terminal = byId(commands, "dock.terminal");
+    const gate = terminal.isEnabled;
+    if (gate === undefined) throw new Error("dock.terminal has no gate");
+
+    expect(gate()).toBe(false);
+    enabled = true;
+    expect(gate()).toBe(true);
+  });
+
+  it("leaves the commands without a supplied gate ungated", () => {
+    const commands = appCommands(createActions(), {
+      openTerminalDock: () => true,
+    });
+
+    // Only the Terminal feature has a gate today (FR-012); the other four are
+    // always available, so an invented predicate would wrongly disable them.
+    expect(byId(commands, "app.settings").isEnabled).toBeUndefined();
+    expect(byId(commands, "session.new").isEnabled).toBeUndefined();
+    expect(byId(commands, "palette.open").isEnabled).toBeUndefined();
+    expect(byId(commands, "sidebar.toggle").isEnabled).toBeUndefined();
+  });
+
+  it("is ungated when no availability map is passed at all", () => {
+    const commands = appCommands(createActions());
+
+    expect(byId(commands, "dock.terminal").isEnabled).toBeUndefined();
+  });
+});
+
 describe("toPaletteCommand", () => {
   it("projects metadata and the default binding", () => {
     const commands = appCommands(createActions());
@@ -140,5 +179,18 @@ describe("toPaletteCommand", () => {
     expect(toPaletteCommand(byId(commands, "dock.terminal"), {}).shortcutSearch).toBe(
       "ctrl+j",
     );
+  });
+
+  it("copies the availability gate so the palette can hide the row", () => {
+    const commands = appCommands(createActions(), {
+      openTerminalDock: () => false,
+    });
+
+    const terminalRow = toPaletteCommand(byId(commands, "dock.terminal"), {});
+    expect(terminalRow.isEnabled?.()).toBe(false);
+    // No gate supplied: the row must stay ungated rather than read as disabled.
+    expect(
+      toPaletteCommand(byId(commands, "app.settings"), {}).isEnabled,
+    ).toBeUndefined();
   });
 });

@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 import { ShortcutProvider } from "./ShortcutProvider";
 import { resetAll } from "./store";
-import { useAppCommands, type AppCommandActions } from "./useAppCommands";
+import {
+  useAppCommands,
+  type AppCommandActions,
+  type AppCommandAvailability,
+} from "./useAppCommands";
 
 interface AppDefaultBinding {
   id: string;
@@ -77,8 +81,14 @@ function totalCalls(actions: Actions): number {
 }
 
 /** The shape `App.tsx` renders: one `useAppCommands` instance at the root provider. */
-function AppRoot({ actions }: { actions: Actions }): ReactElement {
-  const commands = useAppCommands(actions);
+function AppRoot({
+  actions,
+  availability,
+}: {
+  actions: Actions;
+  availability?: AppCommandAvailability;
+}): ReactElement {
+  const commands = useAppCommands(actions, availability);
   return (
     <ShortcutProvider commands={commands}>
       <div />
@@ -175,6 +185,40 @@ describe("app default bindings at the root provider", () => {
 
     expect(totalCalls(actions)).toBe(0);
     expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("swallows nothing for Ctrl+J while the terminal gate is closed", () => {
+    const actions = createActions();
+    const { rerender } = render(
+      <AppRoot
+        actions={actions}
+        availability={{ openTerminalDock: () => false }}
+      />,
+    );
+
+    // FR-012/AC-012: the Terminal feature is off, so the default combo is not a
+    // match at all — no run and no preventDefault (NFR-001).
+    const closed = keydown({ key: "j", ctrlKey: true });
+    window.dispatchEvent(closed);
+
+    expect(actions.openTerminalDock).not.toHaveBeenCalled();
+    expect(totalCalls(actions)).toBe(0);
+    expect(closed.defaultPrevented).toBe(false);
+
+    // Same element, flipped gate: the provider's latest-props ref picks the
+    // command up again without remounting the listener.
+    rerender(
+      <AppRoot
+        actions={actions}
+        availability={{ openTerminalDock: () => true }}
+      />,
+    );
+    const open = keydown({ key: "j", ctrlKey: true });
+    window.dispatchEvent(open);
+
+    expect(actions.openTerminalDock).toHaveBeenCalledTimes(1);
+    expect(totalCalls(actions)).toBe(1);
+    expect(open.defaultPrevented).toBe(true);
   });
 
   it("dispatches nothing for registry ids whose action lands in a later task", () => {

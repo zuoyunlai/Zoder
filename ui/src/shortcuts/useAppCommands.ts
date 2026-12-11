@@ -13,6 +13,14 @@ export interface AppCommandActions {
 }
 
 /**
+ * Per-action availability predicate (FR-012). Read lazily at dispatch and palette
+ * render time, so a feature flip needs no new command array.
+ */
+export type AppCommandAvailability = Partial<
+  Record<keyof AppCommandActions, () => boolean>
+>;
+
+/**
  * Registry ids the App can already run (ledger R22). A command whose action lands in
  * T008/T009/T010/T020 stays metadata-only, so neither the dispatcher nor the palette
  * can offer a row that does nothing (FR-012).
@@ -29,15 +37,23 @@ const IMPLEMENTED_ACTIONS: Readonly<
 
 /**
  * One command definition for the palette and the dispatcher: metadata from
- * `DEFAULT_SHORTCUT_COMMANDS`, `run` from the caller. The array is rebuilt per call
- * (thirteen registry rows), so it needs no memo and is safe to call at render.
+ * `DEFAULT_SHORTCUT_COMMANDS`, `run` from the caller, `isEnabled` from the caller's
+ * availability map (absent for the always-available commands). The array is rebuilt
+ * per call (thirteen registry rows), so it needs no memo and is safe to call at render.
  */
-export function useAppCommands(actions: AppCommandActions): ShortcutCommand[] {
+export function useAppCommands(
+  actions: AppCommandActions,
+  availability: AppCommandAvailability = {},
+): ShortcutCommand[] {
   const commands: ShortcutCommand[] = [];
   for (const command of DEFAULT_SHORTCUT_COMMANDS) {
     const action = IMPLEMENTED_ACTIONS[command.id];
     if (action === undefined) continue;
-    commands.push({ ...command, run: actions[action] });
+    commands.push({
+      ...command,
+      run: actions[action],
+      isEnabled: availability[action],
+    });
   }
   return commands;
 }
@@ -63,5 +79,6 @@ export function toPaletteCommand(
       ? {}
       : { shortcut, shortcutSearch: shortcut.toLowerCase() }),
     run: command.run,
+    isEnabled: command.isEnabled,
   };
 }

@@ -26,6 +26,8 @@ export interface Command {
   shortcut?: string;
   /** Lowercase `shortcut`, so typing "ctrl+k" matches the command (AC-008). */
   shortcutSearch?: string;
+  /** Availability gate; a `false` answer hides the row instead of running it (FR-012). */
+  isEnabled?: () => boolean;
   run: () => void | Promise<void>;
 }
 
@@ -93,8 +95,13 @@ export function CommandPalette({
   >(() => ({ sessionOps }), [sessionOps]);
 
   const filtered = useMemo(() => {
+    // Availability first (FR-012/AC-012): a disabled row is offered nowhere — not in the
+    // empty-query list and not in search results. Read at render time so the gate can flip.
+    const available = commands.filter(
+      (command) => command.isEnabled?.() !== false,
+    );
     const needle = query.trim().toLowerCase();
-    return commands
+    return available
       .filter((command) => {
         if (command.capability !== undefined) {
           if (capabilityAvailability[command.capability] === "off") {

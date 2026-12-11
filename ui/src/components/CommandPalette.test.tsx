@@ -245,6 +245,65 @@ describe("CommandPalette shortcut hints", () => {
   });
 });
 
+describe("CommandPalette availability gate", () => {
+  function availabilityCommands(gate: () => boolean): Command[] {
+    return [
+      {
+        id: "dock.terminal",
+        title: "终端",
+        keywords: ["terminal"],
+        section: "视图",
+        isEnabled: gate,
+        run: vi.fn(),
+      },
+      {
+        id: "sidebar.toggle",
+        title: "切换左侧栏",
+        keywords: ["sidebar.toggle"],
+        section: "视图",
+        run: vi.fn(),
+      },
+    ];
+  }
+
+  it("hides a disabled command from the initial list and from search", () => {
+    render(
+      <CommandPalette
+        open
+        commands={availabilityCommands(() => false)}
+        onClose={onClose}
+      />,
+    );
+
+    // AC-012: with the Terminal feature off the row is absent even before typing.
+    expect(screen.queryByText("终端")).not.toBeInTheDocument();
+    expect(screen.getByText("切换左侧栏")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("搜索命令"), {
+      target: { value: "终端" },
+    });
+
+    expect(screen.queryByText("终端")).not.toBeInTheDocument();
+    expect(screen.getByText("未找到命令")).toBeInTheDocument();
+  });
+
+  it("shows the same row once the gate flips and the palette rerenders", () => {
+    let enabled = false;
+    const commands = availabilityCommands(() => enabled);
+    const { rerender } = render(
+      <CommandPalette open commands={commands} onClose={onClose} />,
+    );
+
+    expect(screen.queryByText("终端")).not.toBeInTheDocument();
+
+    // The gate is read at render time, not memoized: flipping it must reveal the row.
+    enabled = true;
+    rerender(<CommandPalette open commands={commands} onClose={onClose} />);
+
+    expect(screen.getByText("终端")).toBeInTheDocument();
+  });
+});
+
 describe("CommandPalette capability gate", () => {
   it("hides a command the active backend does not offer", () => {
     setBackend("claude");
