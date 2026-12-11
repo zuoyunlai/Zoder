@@ -65,13 +65,18 @@ function parseState(value: unknown): KeybindingsState | undefined {
 function freezeSnapshot(overrides: BindingOverrides): BindingOverrides {
   const frozen: BindingOverrides = {};
   for (const [id, entry] of Object.entries(overrides)) {
-    if (entry === null) {
-      frozen[id] = null;
-      continue;
+    let value: ShortcutBinding[] | null = null;
+    if (entry !== null) {
+      value = entry.map((binding) => Object.freeze({ ...binding }));
+      Object.freeze(value);
     }
-    const bindings = entry.map((binding) => Object.freeze({ ...binding }));
-    Object.freeze(bindings);
-    frozen[id] = bindings;
+    // defineProperty keeps a literal "__proto__" an own key instead of the prototype setter.
+    Object.defineProperty(frozen, id, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   return Object.freeze(frozen);
 }
@@ -117,11 +122,15 @@ export function setBinding(
   commandId: string,
   bindings: ShortcutBinding[] | null,
 ): void {
+  // Unknown ids are dropped exactly like at load time, so the snapshot never holds
+  // a key storage would discard (and "__proto__" stays a plain string, not a write).
+  if (!KNOWN_COMMAND_IDS.has(commandId)) return;
   commit({ ...overrides, [commandId]: bindings });
 }
 
 export function resetBinding(commandId: string): void {
   // Absent already means "use defaults"; a no-op reset should not churn subscribers.
+  // Unknown ids are absent by construction, so this is the same guard as setBinding.
   if (!Object.hasOwn(overrides, commandId)) return;
   const next: BindingOverrides = { ...overrides };
   delete next[commandId];

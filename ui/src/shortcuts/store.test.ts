@@ -126,6 +126,51 @@ describe("keybindings store", () => {
     expect(Object.hasOwn(store.getShortcutBindings(), "bogus")).toBe(false);
   });
 
+  it("ignores setBinding for an id outside the registry", async () => {
+    const store = await loadStore();
+    const before = store.getShortcutBindings();
+    let calls = 0;
+    store.subscribeShortcutBindings(() => {
+      calls += 1;
+    });
+
+    store.setBinding("bogus", [NEW_SESSION]);
+
+    expect(store.getShortcutBindings()).toBe(before);
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(calls).toBe(0);
+
+    const restarted = await loadStore();
+    expect(restarted.getShortcutBindings()).toEqual({});
+  });
+
+  it("treats prototype keys as unknown ids without touching Object.prototype", async () => {
+    const store = await loadStore();
+    const before = store.getShortcutBindings();
+    let calls = 0;
+    store.subscribeShortcutBindings(() => {
+      calls += 1;
+    });
+
+    for (const id of ["__proto__", "constructor", "prototype"]) {
+      expect(() => store.setBinding(id, [NEW_SESSION])).not.toThrow();
+      expect(() => store.setBinding(id, null)).not.toThrow();
+    }
+
+    expect(store.getShortcutBindings()).toBe(before);
+    expect(Object.hasOwn(store.getShortcutBindings(), "__proto__")).toBe(false);
+    expect(Object.getPrototypeOf(store.getShortcutBindings())).toBe(
+      Object.prototype,
+    );
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(calls).toBe(0);
+
+    const probe: Record<string, unknown> = {};
+    expect(probe.polluted).toBeUndefined();
+    expect(Object.getPrototypeOf(probe)).toBe(Object.prototype);
+    expect(Object.keys(Object.prototype)).toEqual([]);
+  });
+
   it.each(CORRUPT_CONFIGS)(
     "loads %s as empty overrides without throwing",
     async (_label, raw) => {
