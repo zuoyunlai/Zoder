@@ -429,6 +429,7 @@ fn main() {
             transcript_archive::archive_transcript_list,
             transcript_archive::archive_transcript_read,
             terminal::terminal_start,
+            terminal::terminal_start_ssh,
             terminal::terminal_input,
             terminal::terminal_resize,
             terminal::terminal_stop,

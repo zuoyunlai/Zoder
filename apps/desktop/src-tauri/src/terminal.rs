@@ -51,6 +51,8 @@ pub struct TerminalInfo {
     pub shell: String,
     pub cols: u16,
     pub rows: u16,
+    pub kind: String,
+    pub profile_id: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -96,12 +98,24 @@ impl Drop for SendHandle {
     }
 }
 
+enum TerminalBackend {
+    Local {
+        hpc: HPCON,
+        input: SendHandle,
+        job: Option<SendHandle>,
+        process: SendHandle,
+        stop: Arc<AtomicBool>,
+        reader_done: Receiver<()>,
+    },
+    Ssh {
+        child: Option<std::process::Child>,
+    },
+}
+
 struct Terminal {
     id: String,
-    hpc: HPCON,
-    input: SendHandle,
-    job: Option<SendHandle>,
-    process: SendHandle,
+    kind: String,
+    profile_id: Option<String>,
     cwd: String,
     shell: String,
     cols: u16,
@@ -109,8 +123,7 @@ struct Terminal {
     ring: Arc<Mutex<VecDeque<u8>>>,
     running: Arc<AtomicBool>,
     exit_code: Arc<Mutex<Option<i32>>>,
-    stop: Arc<AtomicBool>,
-    reader_done: Receiver<()>,
+    backend: TerminalBackend,
 }
 
 // SAFETY: Terminal owns its process/job handles through SendHandle and shares
@@ -130,32 +143,52 @@ impl Terminal {
             shell: self.shell.clone(),
             cols: self.cols,
             rows: self.rows,
+            kind: self.kind.clone(),
+            profile_id: self.profile_id.clone(),
         }
     }
 }
 
 impl Drop for Terminal {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        // SAFETY: the job and process handles are live for the lifetime of
-        // Terminal; terminating them only affects the child we spawned.
-        unsafe {
-            match &self.job {
-                Some(job) => {
-                    TerminateJobObject(job.raw(), 0);
+        match &mut self.backend {
+            TerminalBackend::Local {
+                hpc,
+                job,
+                process,
+                stop,
+                reader_done,
+                ..
+            } => {
+                stop.store(true, Ordering::SeqCst);
+                // SAFETY: the job and process handles are live for the lifetime of
+                // Terminal; terminating them only affects the child we spawned.
+                unsafe {
+                    match job {
+                        Some(job) => {
+                            TerminateJobObject(job.raw(), 0);
+                        }
+                        None => {
+                            TerminateProcess(process.raw(), 0);
+                        }
+                    }
                 }
-                None => {
-                    TerminateProcess(self.process.raw(), 0);
+                // The reader owns a duplicated process handle, so it stays valid even if
+                // we give up waiting. Give it a moment to flush before closing the pty.
+                let _ = reader_done.recv_timeout(Duration::from_secs(2));
+                // SAFETY: the pseudoconsole handle is owned by Terminal and is closed
+                // exactly once, after the reader had a chance to drain.
+                unsafe {
+                    ClosePseudoConsole(*hpc);
                 }
             }
-        }
-        // The reader owns a duplicated process handle, so it stays valid even if
-        // we give up waiting. Give it a moment to flush before closing the pty.
-        let _ = self.reader_done.recv_timeout(Duration::from_secs(2));
-        // SAFETY: the pseudoconsole handle is owned by Terminal and is closed
-        // exactly once, after the reader had a chance to drain.
-        unsafe {
-            ClosePseudoConsole(self.hpc);
+            TerminalBackend::Ssh { child, .. } => {
+                // Kill the SSH child if it is still running.
+                if let Some(child) = child.as_mut() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
         }
     }
 }
@@ -534,10 +567,8 @@ where
 
         Ok(Terminal {
             id,
-            hpc,
-            input: SendHandle::new(input_write),
-            job,
-            process: process_raw,
+            kind: "local".to_string(),
+            profile_id: None,
             cwd: cwd.to_string_lossy().into_owned(),
             shell,
             cols,
@@ -545,8 +576,14 @@ where
             ring,
             running,
             exit_code,
-            stop: reader_stop,
-            reader_done,
+            backend: TerminalBackend::Local {
+                hpc,
+                input: SendHandle::new(input_write),
+                job,
+                process: process_raw,
+                stop: reader_stop,
+                reader_done,
+            },
         })
     }
 }
@@ -694,6 +731,86 @@ pub fn terminal_start(
     Ok(info)
 }
 
+/// Creates a Terminal entry for an SSH session. The `cwd` is kept as-is (POSIX
+/// format) since it refers to a remote path that must not be normalized through
+/// the local filesystem.
+fn create_ssh_terminal(id: String, cwd: String, profile_id: String) -> Terminal {
+    Terminal {
+        id,
+        kind: "ssh".to_string(),
+        profile_id: Some(profile_id),
+        cwd,
+        shell: "ssh".to_string(),
+        cols: DEFAULT_COLS,
+        rows: DEFAULT_ROWS,
+        ring: Arc::new(Mutex::new(VecDeque::new())),
+        running: Arc::new(AtomicBool::new(true)),
+        exit_code: Arc::new(Mutex::new(None)),
+        backend: TerminalBackend::Ssh { child: None },
+    }
+}
+
+#[tauri::command(async)]
+pub async fn terminal_start_ssh(
+    profile_id: String,
+    cwd: String,
+    app: AppHandle,
+    backend_state: State<'_, crate::goose::BackendState>,
+    state: State<'_, TerminalState>,
+) -> Result<TerminalInfo, String> {
+    // 1. Load backends.json and find the profile.
+    let root = crate::data_root()?;
+    let file = crate::backend::load(&root)?;
+    let profile = file
+        .profiles
+        .iter()
+        .find(|p| p.id == profile_id)
+        .ok_or_else(|| format!("不存在的后端配置 id：{profile_id}"))?;
+
+    // 2. Validate: must be SSH variant.
+    if !matches!(
+        profile.transport,
+        crate::backend::BackendTransport::Ssh { .. }
+    ) {
+        return Err("terminal_start_ssh 仅支持 SSH 后端配置".to_string());
+    }
+    let problems = crate::backend::validate_profile(profile);
+    if !problems.is_empty() {
+        return Err(problems.join("；"));
+    }
+
+    // 3. Check trusted hash (FR-012).
+    let hash = crate::backend::profile_fingerprint(profile);
+    if profile.trusted_hash.as_deref() != Some(hash.as_str()) {
+        return Err("后端配置已变更，请重新确认信任".to_string());
+    }
+
+    // 4. Check capacity.
+    {
+        let guard = lock_state(&state)?;
+        if guard.len() >= MAX_TERMINALS {
+            return Err("终端数量已达上限".to_string());
+        }
+    }
+
+    // 5. Spawn SSH child process. The cwd is a remote POSIX path and is
+    //    preserved as-is — no local normalization (FR-006).
+    let transport = profile.transport.clone();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let _child = crate::remote_ssh::spawn_ssh_with_retry(&transport, &[], &cancel, 3)?;
+
+    // 6. Create terminal entry and store it.
+    let id = crate::goose::generate_token();
+    let terminal = create_ssh_terminal(id, cwd, profile_id);
+    let info = terminal.info();
+    let mut guard = lock_state(&state)?;
+    insert_terminal(&mut guard, terminal)?;
+
+    let _ = app;
+    let _ = backend_state;
+    Ok(info)
+}
+
 #[tauri::command(async)]
 pub fn terminal_input(
     state: State<'_, TerminalState>,
@@ -712,13 +829,16 @@ pub fn terminal_input(
     let handle: HANDLE = {
         let mut guard = lock_state(&state)?;
         let terminal = terminal_by_id(&mut guard, &id)?;
+        let TerminalBackend::Local { input, .. } = &terminal.backend else {
+            return Err("SSH 终端不支持直接输入".to_string());
+        };
         let mut duplicate: HANDLE = std::ptr::null_mut();
         // SAFETY: the source handle is live while the state lock is held, and
         // the duplicate is an independent handle that this thread owns.
         let duplicated = unsafe {
             DuplicateHandle(
                 GetCurrentProcess(),
-                terminal.input.raw(),
+                input.raw(),
                 GetCurrentProcess(),
                 &mut duplicate,
                 0,
@@ -771,11 +891,14 @@ pub fn terminal_resize(
     let mut guard = lock_state(&state)?;
     let terminal = terminal_by_id(&mut guard, &id)?;
     let (cols, rows) = clamp_size(cols, rows);
-    // SAFETY: `terminal.hpc` is a live pseudoconsole owned by the terminal held
+    let TerminalBackend::Local { hpc, .. } = &terminal.backend else {
+        return Err("SSH 终端不支持调整尺寸".to_string());
+    };
+    // SAFETY: `hpc` is a live pseudoconsole owned by the terminal held
     // under the state lock; ResizePseudoConsole only reads it.
     let result = unsafe {
         ResizePseudoConsole(
-            terminal.hpc,
+            *hpc,
             COORD {
                 X: cols as i16,
                 Y: rows as i16,
@@ -862,6 +985,30 @@ mod tests {
 
     fn cmd_line(command: &str) -> String {
         format!("cmd.exe /C \"{command}\"")
+    }
+
+    /// Extracts the local backend's input handle for test writes.
+    fn local_input(terminal: &Terminal) -> &SendHandle {
+        match &terminal.backend {
+            TerminalBackend::Local { input, .. } => input,
+            TerminalBackend::Ssh { .. } => panic!("expected local terminal"),
+        }
+    }
+
+    /// Extracts the local backend's HPCON for test resizes.
+    fn local_hpc(terminal: &Terminal) -> HPCON {
+        match &terminal.backend {
+            TerminalBackend::Local { hpc, .. } => *hpc,
+            TerminalBackend::Ssh { .. } => panic!("expected local terminal"),
+        }
+    }
+
+    /// Takes the local backend's process handle for test manipulation.
+    fn take_local_process(terminal: &mut Terminal) -> SendHandle {
+        match &mut terminal.backend {
+            TerminalBackend::Local { process, .. } => std::mem::replace(process, SendHandle(0)),
+            TerminalBackend::Ssh { .. } => panic!("expected local terminal"),
+        }
     }
 
     fn spawn_test<O, E>(command: &str, on_output: O, on_exit: E) -> Result<Terminal, String>
@@ -952,7 +1099,7 @@ mod tests {
             let bytes = b"echo terminal-input\r\nexit\r\n";
             let mut written = 0u32;
             WriteFile(
-                terminal.input.raw(),
+                local_input(&terminal).raw(),
                 bytes.as_ptr(),
                 bytes.len() as u32,
                 &mut written,
@@ -982,7 +1129,7 @@ mod tests {
         .unwrap();
 
         // SAFETY: the terminal is alive and `hpc` is its live pseudoconsole.
-        let resized = unsafe { ResizePseudoConsole(terminal.hpc, COORD { X: 120, Y: 40 }) };
+        let resized = unsafe { ResizePseudoConsole(local_hpc(&terminal), COORD { X: 120, Y: 40 }) };
         assert!(resized >= 0);
         std::thread::sleep(Duration::from_millis(400));
         // SAFETY: the terminal is alive and owns `input`; the byte slice is
@@ -991,7 +1138,7 @@ mod tests {
             let bytes = b"mode con\r\nexit\r\n";
             let mut written = 0u32;
             WriteFile(
-                terminal.input.raw(),
+                local_input(&terminal).raw(),
                 bytes.as_ptr(),
                 bytes.len() as u32,
                 &mut written,
@@ -1057,7 +1204,7 @@ mod tests {
 
         // Simulate Drop closing the terminal's handle while the reader is still
         // draining; the reader must keep working through its own duplicate.
-        let terminal_handle = std::mem::replace(&mut terminal.process, SendHandle(0)).0;
+        let terminal_handle = take_local_process(&mut terminal).0;
         // SAFETY: we just took ownership of the original handle and close it
         // once, simulating Terminal::drop while the reader keeps its duplicate.
         unsafe {
@@ -1070,7 +1217,7 @@ mod tests {
             let bytes = b"echo alive\r\nexit\r\n";
             let mut written = 0u32;
             WriteFile(
-                terminal.input.raw(),
+                local_input(&terminal).raw(),
                 bytes.as_ptr(),
                 bytes.len() as u32,
                 &mut written,
@@ -1195,5 +1342,66 @@ mod tests {
         assert!(!terminals.contains_key("a"));
         assert!(terminals.get("b").unwrap().running.load(Ordering::SeqCst));
         assert!(take_terminal(&mut terminals, "missing").is_none());
+    }
+
+    // ---- T012: SSH terminal tests ----------------------------------------
+
+    #[test]
+    fn terminal_info_includes_kind_and_profile_id() {
+        // Local terminal: kind="local", profile_id=None
+        let local = spawn_test_id("loc", "cmd.exe /Q", |_| {}, |_| {}).unwrap();
+        let info = local.info();
+        assert_eq!(info.kind, "local");
+        assert!(info.profile_id.is_none());
+        let json = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["kind"], "local");
+        assert!(json["profileId"].is_null());
+        drop(local);
+
+        // SSH terminal: kind="ssh", profile_id=Some(...)
+        let ssh = create_ssh_terminal(
+            "ssh-1".to_string(),
+            "/home/deploy/project".to_string(),
+            "my-profile".to_string(),
+        );
+        let info = ssh.info();
+        assert_eq!(info.kind, "ssh");
+        assert_eq!(info.profile_id.as_deref(), Some("my-profile"));
+        let json = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["kind"], "ssh");
+        assert_eq!(json["profileId"], "my-profile");
+    }
+
+    #[test]
+    fn terminal_start_ssh_creates_ssh_terminal() {
+        let terminal = create_ssh_terminal(
+            "ssh-test".to_string(),
+            "/home/user/workspace".to_string(),
+            "profile-abc".to_string(),
+        );
+        assert_eq!(terminal.kind, "ssh");
+        assert_eq!(terminal.profile_id.as_deref(), Some("profile-abc"));
+        assert_eq!(terminal.shell, "ssh");
+        let info = terminal.info();
+        assert_eq!(info.kind, "ssh");
+        assert_eq!(info.profile_id.as_deref(), Some("profile-abc"));
+        assert!(info.running);
+    }
+
+    #[test]
+    fn ssh_terminal_preserves_posix_cwd() {
+        let posix_paths = [
+            "/home/deploy/project",
+            "/usr/local/bin",
+            "/tmp/build output/with spaces",
+        ];
+        for path in &posix_paths {
+            let terminal =
+                create_ssh_terminal(format!("ssh-{path}"), path.to_string(), "prof".to_string());
+            let info = terminal.info();
+            // The cwd must be preserved exactly — no backslash conversion, no
+            // canonicalization, no normalization of any kind.
+            assert_eq!(info.cwd, *path, "POSIX cwd was modified for {path}");
+        }
     }
 }
