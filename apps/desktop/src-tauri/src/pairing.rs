@@ -1684,10 +1684,15 @@ mod tests {
             &gateway,
             &state,
             &root,
+            // The server rejects a read-only token before reading the body
+            // (handle_draft_request), so sending the bytes would race its close:
+            // unread data turns the close into a reset that can discard the 403.
+            // Declaring Content-Length without sending the body keeps the write
+            // intent and makes the rejection deterministic, like the sibling
+            // unauthenticated_large_body_is_rejected_without_draining test.
             format!(
-                "POST /draft/set HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{}",
-                body.len(),
-                body
+                "POST /draft/set HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n",
+                body.len()
             ),
         );
         assert!(response.starts_with("HTTP/1.1 403"), "{response}");
