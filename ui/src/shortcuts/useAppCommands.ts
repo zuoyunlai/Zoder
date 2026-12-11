@@ -10,6 +10,7 @@ export interface AppCommandActions {
   togglePalette: () => void;
   toggleSidebar: () => void;
   openTerminalDock: () => void;
+  stopStreaming: () => void;
 }
 
 /**
@@ -33,6 +34,7 @@ const IMPLEMENTED_ACTIONS: Readonly<
   "palette.open": "togglePalette",
   "dock.terminal": "openTerminalDock",
   "sidebar.toggle": "toggleSidebar",
+  "session.stop": "stopStreaming",
 };
 
 /**

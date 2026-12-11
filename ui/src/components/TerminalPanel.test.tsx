@@ -436,6 +436,50 @@ describe("TerminalPanel", () => {
     });
   });
 
+  it("keeps terminal control keys away from the global layer", async () => {
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+
+    const tab = screen.getAllByRole("tab")[0];
+    const combos: KeyboardEventInit[] = [
+      // Interrupt and clear are the shell's, never a shortcut (FR-011).
+      { key: "c", ctrlKey: true },
+      { key: "k", ctrlKey: true },
+      { key: "Escape" },
+    ];
+
+    for (const combo of combos) {
+      // `fireEvent.keyDown` returns false once preventDefault ran, so `true` is the
+      // proof that the dispatcher left the key alone (NFR-001/FR-009).
+      expect(fireEvent.keyDown(tab, combo)).toBe(true);
+    }
+
+    // No terminal command ran: no tab opened, none closed, no process stopped.
+    expect(startCount).toBe(1);
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
+    expect(invokeMock).not.toHaveBeenCalledWith("terminal_stop", {
+      id: "term-1",
+    });
+  });
+
+  it("leaves bare Escape and Ctrl+K untouched outside the panel too", async () => {
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+
+    // The panel scope is the only owner of these keys here; a body or window target
+    // reaches the global layer, which owns no terminal row (FR-011).
+    const outsideEscape = fireEvent.keyDown(document.body, { key: "Escape" });
+    const outsideCtrlK = fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+
+    expect(outsideEscape).toBe(true);
+    expect(outsideCtrlK).toBe(true);
+    expect(startCount).toBe(1);
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
+    expect(invokeMock).not.toHaveBeenCalledWith("terminal_stop", {
+      id: "term-1",
+    });
+  });
+
   it("keeps tabs across remounts", async () => {
     const view = renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));

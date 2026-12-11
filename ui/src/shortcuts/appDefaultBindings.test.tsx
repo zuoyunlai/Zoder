@@ -1,7 +1,7 @@
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
-import { ShortcutProvider } from "./ShortcutProvider";
+import { ShortcutProvider, useShortcutScope } from "./ShortcutProvider";
 import { resetAll } from "./store";
 import {
   useAppCommands,
@@ -18,7 +18,7 @@ interface AppDefaultBinding {
 }
 
 /**
- * The five registry ids the app root can already run (FR-002, R22/R25). This
+ * The six registry ids the app root can already run (FR-002, R22/R25). This
  * harness pins key -> action for them at the root provider shape; the real
  * `App.tsx` mount is covered by e2e (FR-013, AC-013).
  */
@@ -58,6 +58,14 @@ const APP_DEFAULT_BINDINGS: readonly AppDefaultBinding[] = [
     shift: false,
     action: "toggleSidebar",
   },
+  // FR-002: bare Escape stops the running turn; its gate is exercised below.
+  {
+    id: "session.stop",
+    key: "Escape",
+    ctrl: false,
+    shift: false,
+    action: "stopStreaming",
+  },
 ];
 
 function createActions() {
@@ -67,6 +75,7 @@ function createActions() {
     togglePalette: vi.fn(),
     toggleSidebar: vi.fn(),
     openTerminalDock: vi.fn(),
+    stopStreaming: vi.fn(),
   };
 }
 
@@ -84,16 +93,25 @@ function totalCalls(actions: Actions): number {
 function AppRoot({
   actions,
   availability,
+  children,
 }: {
   actions: Actions;
   availability?: AppCommandAvailability;
+  children?: ReactNode;
 }): ReactElement {
   const commands = useAppCommands(actions, availability);
   return (
     <ShortcutProvider commands={commands}>
+      {children}
       <div />
     </ShortcutProvider>
   );
+}
+
+/** An open dialog layer, so the Escape precedence rule can be observed (FR-003/R20). */
+function DialogLayer({ onEscape }: { onEscape: () => void }): null {
+  useShortcutScope("dialog", { onEscape });
+  return null;
 }
 
 /** A manual event, so `defaultPrevented` can be asserted after dispatch. */
@@ -221,18 +239,76 @@ describe("app default bindings at the root provider", () => {
     expect(open.defaultPrevented).toBe(true);
   });
 
+  it("leaves Escape unhandled while nothing is streaming", () => {
+    const actions = createActions();
+    render(
+      <AppRoot
+        actions={actions}
+        availability={{ stopStreaming: () => false }}
+      />,
+    );
+
+    // FR-012/FR-003: an idle Escape is not a match at all, so it must not be
+    // cancelled — closing a popover or an IME candidate window keeps working.
+    const idle = keydown({ key: "Escape" });
+    window.dispatchEvent(idle);
+
+    expect(actions.stopStreaming).not.toHaveBeenCalled();
+    expect(totalCalls(actions)).toBe(0);
+    expect(idle.defaultPrevented).toBe(false);
+  });
+
+  it("stops a streaming turn exactly once for Escape", () => {
+    const actions = createActions();
+    render(
+      <AppRoot
+        actions={actions}
+        availability={{ stopStreaming: () => true }}
+      />,
+    );
+
+    const streaming = keydown({ key: "Escape" });
+    window.dispatchEvent(streaming);
+
+    expect(actions.stopStreaming).toHaveBeenCalledTimes(1);
+    expect(totalCalls(actions)).toBe(1);
+    expect(streaming.defaultPrevented).toBe(true);
+  });
+
+  it("gives Escape to an open dialog instead of stopping the turn", () => {
+    const actions = createActions();
+    const onEscape = vi.fn();
+    render(
+      <AppRoot
+        actions={actions}
+        availability={{ stopStreaming: () => true }}
+      >
+        <DialogLayer onEscape={onEscape} />
+      </AppRoot>,
+    );
+
+    // FR-003/R20: the topmost layer owns Escape; the global stop row must not also
+    // fire, so one press never closes a dialog and kills the turn at once.
+    const event = keydown({ key: "Escape" });
+    window.dispatchEvent(event);
+
+    expect(onEscape).toHaveBeenCalledTimes(1);
+    expect(actions.stopStreaming).not.toHaveBeenCalled();
+    expect(totalCalls(actions)).toBe(0);
+    expect(event.defaultPrevented).toBe(true);
+  });
+
   it("dispatches nothing for registry ids whose action lands in a later task", () => {
     const actions = createActions();
     render(<AppRoot actions={actions} />);
 
-    // R22/R25: dock.files, session.prev/next, session.stop and session.rename
-    // stay metadata-only. chat.find is wired by ChatPane's chat scope (T008),
-    // so it cannot fire from the app-level provider alone.
+    // R22/R25: dock.files, session.prev/next and session.rename stay metadata-only.
+    // chat.find is wired by ChatPane's chat scope (T008) and session.stop by the root
+    // gate above, so neither can fire from the app-level provider without its gate.
     const combos: KeyboardEventInit[] = [
       { key: "e", ctrlKey: true, shiftKey: true },
       { key: "ArrowUp", altKey: true },
       { key: "ArrowDown", altKey: true },
-      { key: "Escape" },
       { key: "F2" },
       { key: "f", ctrlKey: true },
     ];

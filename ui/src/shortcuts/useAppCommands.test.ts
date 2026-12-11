@@ -17,6 +17,7 @@ function createActions(): AppCommandActions {
     togglePalette: vi.fn(),
     toggleSidebar: vi.fn(),
     openTerminalDock: vi.fn(),
+    stopStreaming: vi.fn(),
   };
 }
 
@@ -48,6 +49,7 @@ describe("useAppCommands", () => {
       "palette.open",
       "dock.terminal",
       "sidebar.toggle",
+      "session.stop",
     ]);
   });
 
@@ -63,7 +65,6 @@ describe("useAppCommands", () => {
       "dock.files",
       "session.prev",
       "session.next",
-      "session.stop",
       "terminal.new-tab",
       "terminal.close-tab",
       "session.rename",
@@ -79,12 +80,14 @@ describe("useAppCommands", () => {
     byId(commands, "palette.open").run();
     byId(commands, "dock.terminal").run();
     byId(commands, "sidebar.toggle").run();
+    byId(commands, "session.stop").run();
 
     expect(actions.openSettings).toHaveBeenCalledTimes(1);
     expect(actions.newSession).toHaveBeenCalledTimes(1);
     expect(actions.togglePalette).toHaveBeenCalledTimes(1);
     expect(actions.openTerminalDock).toHaveBeenCalledTimes(1);
     expect(actions.toggleSidebar).toHaveBeenCalledTimes(1);
+    expect(actions.stopStreaming).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the registry metadata on the runtime commands", () => {

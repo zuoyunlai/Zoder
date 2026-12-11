@@ -180,12 +180,16 @@ describe("ChatPane", () => {
 
     // FR-010: `chat.find` sets allowInInput and the binding carries Ctrl, so the
     // dispatcher still fires instead of letting the textarea keep the key.
-    fireEvent.keyDown(screen.getByPlaceholderText(/发送消息/), {
-      key: "f",
-      ctrlKey: true,
-    });
+    const notPrevented = fireEvent.keyDown(
+      screen.getByPlaceholderText(/发送消息/),
+      { key: "f", ctrlKey: true },
+    );
 
-    expect(screen.getByLabelText("在会话中查找")).toBeInTheDocument();
+    // A match is intercepted (NFR-001 match side): fireEvent reports false once
+    // preventDefault ran, so the browser's own find dialog cannot also open.
+    expect(notPrevented).toBe(false);
+    // One press, one panel: a second dispatch row would render two find inputs.
+    expect(screen.getAllByLabelText("在会话中查找")).toHaveLength(1);
   });
 
   it("no longer opens find with Ctrl+F after unmount", () => {

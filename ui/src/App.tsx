@@ -2151,11 +2151,19 @@ export default function App() {
           // ignore
         }
       },
+      // The composer's stop button and Escape run the same store action (FR-002).
+      stopStreaming: () => {
+        void cancel();
+      },
     },
     // FR-012/AC-012: with the Terminal feature off, dock.terminal is unreachable from
     // both the dispatcher and the palette. `terminalEnabled` is a render input, so the
     // gate closure is fresh each render; the action's own guard stays as defence-in-depth.
-    { openTerminalDock: () => terminalEnabled },
+    {
+      openTerminalDock: () => terminalEnabled,
+      // FR-012: Escape only stops a running turn; idle presses stay unhandled (NFR-001).
+      stopStreaming: () => status === "streaming",
+    },
   );
   const appPaletteRows = appCommands.map((command) =>
     toPaletteCommand(command, shortcutBindings),
