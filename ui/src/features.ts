@@ -70,6 +70,12 @@ export const FEATURE_DEFINITIONS = [
       "在设置中添加第三方 ACP 智能体（本机进程或 WebSocket 服务），并切换 Zoder 使用的后端。",
     defaultValue: false,
   },
+  {
+    id: "RemoteWorkspace",
+    label: "远程工作区",
+    description: "通过 SSH 连接到远程后端。",
+    defaultValue: false,
+  },
 ] as const;
 
 export type FeatureId = (typeof FEATURE_DEFINITIONS)[number]["id"];

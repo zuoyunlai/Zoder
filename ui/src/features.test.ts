@@ -18,6 +18,8 @@ describe("feature flags", () => {
     expect(isFeatureEnabled("LocalControl")).toBe(true);
     // NFR-007: external backends stay hidden and inert until opted into.
     expect(isFeatureEnabled("ExternalBackend")).toBe(false);
+    // NFR-007: remote workspace is hidden until opted into.
+    expect(isFeatureEnabled("RemoteWorkspace")).toBe(false);
     expect(FEATURE_DEFINITIONS.length).toBeGreaterThan(0);
   });
 

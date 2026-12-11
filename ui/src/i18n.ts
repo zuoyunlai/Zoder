@@ -1747,6 +1747,8 @@ const EN: Record<string, string> = {
   "关闭终端标签": "Close terminal tab",
   "跨作用域重复：{scopes}（内层作用域优先）":
     "Also bound in another scope: {scopes}; the inner scope wins.",
+  "通过 SSH 连接到远程后端。":
+    "Connect to remote backends via SSH.",
 };
 
 export function hasEnglishTranslation(key: string): boolean {
