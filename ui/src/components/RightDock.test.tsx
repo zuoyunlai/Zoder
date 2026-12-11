@@ -13,6 +13,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import { setFeatureEnabled } from "../features";
 import { useAppStore } from "../state/store";
+import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 import { RightDock, isRightMode } from "./RightDock";
 
 const props = {
@@ -154,7 +155,13 @@ describe("RightDock companion mode", () => {
   it("shows the desktop-only terminal notice in browser mode", async () => {
     setFeatureEnabled("Terminal", true);
 
-    render(<RightDock {...props} mode="terminal" onModeChange={() => {}} />);
+    // TerminalPanel declares the `terminal` shortcut scope, so it needs the provider
+    // even in the branch that returns the browser notice.
+    render(
+      <ShortcutProvider commands={[]}>
+        <RightDock {...props} mode="terminal" onModeChange={() => {}} />
+      </ShortcutProvider>,
+    );
 
     expect(
       await screen.findByText("终端仅桌面端可用"),

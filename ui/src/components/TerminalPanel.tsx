@@ -5,6 +5,8 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { Plus, X } from "lucide-react";
 import { useT } from "../i18n";
 import { useAppStore } from "../state/store";
+import { DEFAULT_SHORTCUT_COMMANDS } from "../shortcuts/defaults";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 interface TerminalInfo {
   id: string;
@@ -21,6 +23,17 @@ type Xterm = import("@xterm/xterm").Terminal;
 const INPUT_CHUNK_CHARS = 8 * 1024;
 const MAX_TABS = 8;
 let tabCounter = 0;
+
+/**
+ * Registry rows for the `terminal` scope. `run` is bound in the panel, while bindings,
+ * scope and `allowInTerminal` come from the registry so rebinding keeps working.
+ */
+const TERMINAL_NEW_TAB = DEFAULT_SHORTCUT_COMMANDS.find(
+  (command) => command.id === "terminal.new-tab",
+);
+const TERMINAL_CLOSE_TAB = DEFAULT_SHORTCUT_COMMANDS.find(
+  (command) => command.id === "terminal.close-tab",
+);
 
 interface RuntimeState {
   running: boolean;
@@ -306,17 +319,35 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
     };
   }, [ready, activeId]);
 
-  useEffect(() => {
-    if (!desktop) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "t") {
-        event.preventDefault();
-        void createTab(workspaceRef.current);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [desktop]);
+  // Ctrl+Shift+T/W belong to the dispatcher (FR-011, FR-013): this panel owns the
+  // `terminal` scope while mounted. The spread rows carry `allowInTerminal`, so no
+  // other scope can intercept a key while the terminal has focus.
+  useShortcutScope("terminal", {
+    commands: desktop
+      ? [
+          ...(TERMINAL_NEW_TAB === undefined
+            ? []
+            : [
+                {
+                  ...TERMINAL_NEW_TAB,
+                  run: () => {
+                    void createTab(workspaceRef.current);
+                  },
+                },
+              ]),
+          ...(TERMINAL_CLOSE_TAB === undefined
+            ? []
+            : [
+                {
+                  ...TERMINAL_CLOSE_TAB,
+                  run: () => {
+                    if (activeId !== null) void closeTab(activeId);
+                  },
+                },
+              ]),
+        ]
+      : [],
+  });
 
   async function restart() {
     if (!activeTab) return;
@@ -397,7 +428,10 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      data-shortcut-scope="terminal"
+    >
       <div
         role="tablist"
         aria-label={t("终端标签")}

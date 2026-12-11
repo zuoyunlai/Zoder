@@ -74,10 +74,21 @@ vi.mock("@xterm/addon-fit", () => ({
   },
 }));
 
+import type { ReactElement } from "react";
 import { TerminalPanel } from "./TerminalPanel";
 import { useAppStore } from "../state/store";
+import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 
 const WORKSPACE = "C:\\work";
+
+/**
+ * TerminalPanel contributes the `terminal` commands through `useShortcutScope`, which
+ * requires a provider. `commands={[]}` is enough: the contribution carries its own
+ * metadata from the registry.
+ */
+function renderPanel(ui: ReactElement) {
+  return render(<ShortcutProvider commands={[]}>{ui}</ShortcutProvider>);
+}
 
 const info = {
   id: "term-1",
@@ -128,14 +139,14 @@ describe("TerminalPanel", () => {
 
   it("shows an unavailable notice in the browser", () => {
     isTauriMock.mockReturnValue(false);
-    render(<TerminalPanel workspace={WORKSPACE} />);
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
 
     expect(screen.getByText("终端仅桌面端可用")).toBeInTheDocument();
     expect(invokeMock).not.toHaveBeenCalled();
   });
 
   it("starts a terminal, restores the snapshot and forwards input", async () => {
-    render(<TerminalPanel workspace={WORKSPACE} />);
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
 
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
     expect(screen.getAllByRole("tab")[0]).toHaveAttribute(
@@ -158,7 +169,7 @@ describe("TerminalPanel", () => {
   });
 
   it("splits large pastes into bounded input calls", async () => {
-    render(<TerminalPanel workspace={WORKSPACE} />);
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(terminalState.instances).toHaveLength(1));
     const terminal = terminalState.instances[0];
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
@@ -177,7 +188,7 @@ describe("TerminalPanel", () => {
   });
 
   it("writes streamed output and shows the exit code", async () => {
-    render(<TerminalPanel workspace={WORKSPACE} />);
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(listeners.has("terminal://output")).toBe(true));
     const terminal = terminalState.instances[0];
 
@@ -202,7 +213,7 @@ describe("TerminalPanel", () => {
       }
       return undefined;
     });
-    render(<TerminalPanel workspace={WORKSPACE} />);
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(terminalState.instances).toHaveLength(1));
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("terminal_snapshot", {
@@ -221,7 +232,7 @@ describe("TerminalPanel", () => {
   });
 
   it("stops, restarts and clears", async () => {
-    render(<TerminalPanel workspace={WORKSPACE} />);
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(terminalState.instances).toHaveLength(1));
     const terminal = terminalState.instances[0];
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
@@ -247,7 +258,7 @@ describe("TerminalPanel", () => {
   });
 
   it("creates, switches and closes tabs", async () => {
-    render(<TerminalPanel workspace={WORKSPACE} />);
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
 
     fireEvent.click(screen.getAllByRole("button", { name: "新建终端" })[0]);
@@ -279,7 +290,7 @@ describe("TerminalPanel", () => {
   });
 
   it("marks tabs with independent exit codes", async () => {
-    render(<TerminalPanel workspace={WORKSPACE} />);
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
     fireEvent.click(screen.getAllByRole("button", { name: "新建终端" })[0]);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
@@ -304,7 +315,7 @@ describe("TerminalPanel", () => {
       activeTerminalId: seeded[0].id,
     });
 
-    render(<TerminalPanel workspace={WORKSPACE} />);
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
 
     expect(await screen.findByText("最多 8 个终端")).toBeInTheDocument();
     expect(
@@ -313,7 +324,7 @@ describe("TerminalPanel", () => {
   });
 
   it("moves between tabs with the arrow keys and opens one with the shortcut", async () => {
-    render(<TerminalPanel workspace={WORKSPACE} />);
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
     fireEvent.click(screen.getAllByRole("button", { name: "新建终端" })[0]);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
@@ -326,7 +337,13 @@ describe("TerminalPanel", () => {
       "true",
     );
 
-    fireEvent.keyDown(window, { key: "t", ctrlKey: true, shiftKey: true });
+    // Only a target inside the panel reaches the terminal scope (FR-011); a window
+    // target would fall through to the global layer, which owns no terminal rows.
+    fireEvent.keyDown(screen.getAllByRole("tab")[1], {
+      key: "t",
+      ctrlKey: true,
+      shiftKey: true,
+    });
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(3));
     expect(screen.getAllByRole("tab")[2]).toHaveAttribute(
       "aria-selected",
@@ -334,13 +351,62 @@ describe("TerminalPanel", () => {
     );
   });
 
+  it("closes the active tab with Ctrl+Shift+W inside the terminal", async () => {
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+    fireEvent.click(screen.getAllByRole("button", { name: "新建终端" })[0]);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
+
+    const [firstTab, active] = screen.getAllByRole("tab");
+    const firstTitle = firstTab.textContent ?? "";
+    const closedTitle = active.textContent ?? "";
+    expect(active).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.keyDown(active, { key: "w", ctrlKey: true, shiftKey: true });
+
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+    expect(screen.getAllByRole("tab")[0]).toHaveTextContent(firstTitle);
+    expect(screen.getAllByRole("tab")[0]).not.toHaveTextContent(closedTitle);
+    expect(useAppStore.getState().terminalTabs.map((tab) => tab.id)).toEqual([
+      "term-1",
+    ]);
+    expect(invokeMock).toHaveBeenCalledWith("terminal_stop", { id: "term-2" });
+  });
+
+  it("ignores Ctrl+Shift+T outside the terminal context", async () => {
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+
+    // FR-011: the terminal scope only matches while the target is inside the panel.
+    // NFR-001: an unmatched key is not cancelled and starts no tab.
+    const notCancelled = fireEvent.keyDown(document.body, {
+      key: "t",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    expect(notCancelled).toBe(true);
+    expect(startCount).toBe(1);
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
+
+    const notCancelledOnWindow = fireEvent.keyDown(window, {
+      key: "w",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    expect(notCancelledOnWindow).toBe(true);
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
+    expect(invokeMock).not.toHaveBeenCalledWith("terminal_stop", {
+      id: "term-1",
+    });
+  });
+
   it("keeps tabs across remounts", async () => {
-    const view = render(<TerminalPanel workspace={WORKSPACE} />);
+    const view = renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
     terminalList = [{ ...info, id: "term-1" }];
     view.unmount();
 
-    render(<TerminalPanel workspace={WORKSPACE} />);
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
 
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
     await waitFor(() =>
@@ -351,7 +417,7 @@ describe("TerminalPanel", () => {
   });
 
   it("keeps tabs and processes across ten remounts", async () => {
-    const view = render(<TerminalPanel workspace={WORKSPACE} />);
+    const view = renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
     fireEvent.click(screen.getAllByRole("button", { name: "新建终端" })[0]);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
@@ -362,7 +428,7 @@ describe("TerminalPanel", () => {
 
     for (let cycle = 0; cycle < 10; cycle += 1) {
       view.unmount();
-      const next = render(<TerminalPanel workspace={WORKSPACE} />);
+      const next = renderPanel(<TerminalPanel workspace={WORKSPACE} />);
       await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
       if (cycle < 9) next.unmount();
     }
@@ -378,7 +444,7 @@ describe("TerminalPanel", () => {
       if (command === "terminal_start") throw new Error("no conpty");
       return undefined;
     });
-    render(<TerminalPanel workspace={WORKSPACE} />);
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
 
     expect(
       await screen.findByText(/终端启动失败：.*no conpty/),
