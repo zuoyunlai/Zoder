@@ -47,7 +47,9 @@ describe("PermissionDialog", () => {
       />,
     );
 
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
+    ).toBe(false);
     expect(onReject).toHaveBeenCalled();
   });
 

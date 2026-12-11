@@ -82,7 +82,10 @@ export function PermissionDialog({
         aria-labelledby="permission-dialog-title"
         tabIndex={-1}
         onKeyDown={(event) => {
-          if (event.key === "Escape") onReject();
+          if (event.key === "Escape") {
+            event.preventDefault();
+            onReject();
+          }
         }}
         className="app-dialog w-full max-w-md rounded-2xl p-6"
       >

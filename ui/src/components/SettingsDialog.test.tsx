@@ -10,6 +10,8 @@ vi.mock("@tauri-apps/api/core", () => ({
 import { SettingsDialog } from "./SettingsDialog";
 import { setUpdateChannel } from "../preferences";
 import { setFeatureEnabled } from "../features";
+import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
+import type { ShortcutCommand } from "../shortcuts/types";
 
 describe("SettingsDialog", () => {
   beforeEach(() => {
@@ -95,9 +97,32 @@ describe("SettingsDialog", () => {
     const onClose = vi.fn();
     render(<SettingsDialog open onClose={onClose} />);
 
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-
+    expect(
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
+    ).toBe(false);
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("leaves the global Escape command alone once it consumes the key", () => {
+    const run = vi.fn();
+    const stop: ShortcutCommand = {
+      id: "session.stop",
+      scope: "global",
+      defaultBindings: [{ key: "Escape" }],
+      labelKey: "停止生成",
+      categoryKey: "会话",
+      run,
+    };
+    render(
+      <ShortcutProvider commands={[stop]}>
+        <SettingsDialog open onClose={() => {}} />
+      </ShortcutProvider>,
+    );
+
+    expect(
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
+    ).toBe(false);
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("restores the last opened section", () => {

@@ -53,6 +53,23 @@ describe("SessionRenameDialog", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("closes on Escape and consumes the key", () => {
+    const onClose = vi.fn();
+    render(
+      <SessionRenameDialog
+        open
+        initialTitle="旧名称"
+        onClose={onClose}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    expect(
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
+    ).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("disables save while the title is unchanged", () => {
     render(
       <SessionRenameDialog

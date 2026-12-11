@@ -67,7 +67,10 @@ export function SessionRenameDialog({
         aria-modal="true"
         aria-labelledby="session-rename-title"
         onKeyDown={(event) => {
-          if (event.key === "Escape") onClose();
+          if (event.key === "Escape") {
+            event.preventDefault();
+            onClose();
+          }
         }}
         className="app-dialog w-full max-w-sm rounded-2xl p-6"
       >

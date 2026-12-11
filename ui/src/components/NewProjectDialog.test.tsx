@@ -104,6 +104,16 @@ describe("NewProjectDialog", () => {
     );
   });
 
+  it("closes on Escape and consumes the key", () => {
+    const onClose = vi.fn();
+    render(<NewProjectDialog open onClose={onClose} onSubmit={vi.fn()} />);
+
+    expect(
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
+    ).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("requires a directory", async () => {
     const onSubmit = vi.fn();
     render(

@@ -309,7 +309,10 @@ export function SettingsDialog({
         aria-modal="true"
         aria-labelledby="settings-dialog-title"
         onKeyDown={(event) => {
-          if (event.key === "Escape") onClose();
+          if (event.key === "Escape") {
+            event.preventDefault();
+            onClose();
+          }
         }}
         className="app-dialog flex h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl md:flex-row"
       >

@@ -98,7 +98,10 @@ export function NewProjectDialog({
         aria-modal="true"
         aria-labelledby="new-project-title"
         onKeyDown={(event) => {
-          if (event.key === "Escape") onClose();
+          if (event.key === "Escape") {
+            event.preventDefault();
+            onClose();
+          }
         }}
         className="app-dialog w-full max-w-md rounded-2xl p-6"
       >
