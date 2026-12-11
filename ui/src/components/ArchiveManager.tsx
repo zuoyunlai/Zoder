@@ -111,7 +111,11 @@ export function ArchiveManager({
         aria-modal="true"
         aria-labelledby="archive-manager-title"
         onKeyDown={(event) => {
-          if (event.key === "Escape") onClose();
+          if (event.key === "Escape") {
+            // Consume the key so the window dispatcher skips it (FR-003).
+            event.preventDefault();
+            onClose();
+          }
         }}
         className="app-dialog flex max-h-[80vh] w-full max-w-2xl flex-col rounded-2xl p-6"
       >

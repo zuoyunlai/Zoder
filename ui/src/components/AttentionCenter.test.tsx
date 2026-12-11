@@ -494,7 +494,7 @@ describe("AttentionCenter", () => {
     fireEvent.click(screen.getByRole("button", { name: /通知/ }));
     expect(screen.getByText("会话已完成")).toBeInTheDocument();
 
-    fireEvent.keyDown(document, { key: "Escape" });
+    expect(fireEvent.keyDown(document, { key: "Escape" })).toBe(false);
 
     expect(screen.queryByText("会话已完成")).not.toBeInTheDocument();
   });

@@ -140,4 +140,14 @@ describe("ArchiveManager", () => {
     fireEvent.click(screen.getByLabelText("关闭"));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("closes on Escape and consumes the key", () => {
+    const onClose = vi.fn();
+    renderManager({ onClose });
+
+    expect(
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
+    ).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

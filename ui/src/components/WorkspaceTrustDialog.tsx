@@ -32,7 +32,11 @@ export function WorkspaceTrustDialog({
         aria-modal="true"
         aria-labelledby="workspace-trust-title"
         onKeyDown={(event) => {
-          if (event.key === "Escape") onCancel();
+          if (event.key === "Escape") {
+            // Consume the key so the window dispatcher skips it (FR-003).
+            event.preventDefault();
+            onCancel();
+          }
         }}
         className="app-dialog w-full max-w-md rounded-2xl p-6"
       >

@@ -25,6 +25,8 @@ vi.mock("../../state/store", () => ({
 }));
 
 import { BackendSettings, BackendTrustDialog } from "./BackendSettings";
+import { ShortcutProvider } from "../../shortcuts/ShortcutProvider";
+import type { ShortcutCommand } from "../../shortcuts/types";
 import { findBackendPreset } from "../../backendPresets";
 import type {
   BackendListView,
@@ -253,8 +255,41 @@ describe("BackendTrustDialog", () => {
     const dialog = screen.getByRole("dialog");
     expect(document.activeElement).toBe(dialog);
 
-    fireEvent.keyDown(dialog, { key: "Escape" });
+    const onWindowKeyDown = vi.fn();
+    window.addEventListener("keydown", onWindowKeyDown);
+    try {
+      expect(fireEvent.keyDown(dialog, { key: "Escape" })).toBe(false);
+    } finally {
+      window.removeEventListener("keydown", onWindowKeyDown);
+    }
+    expect(onWindowKeyDown).not.toHaveBeenCalled();
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the global Escape command alone once it consumes the key", () => {
+    const run = vi.fn();
+    const stop: ShortcutCommand = {
+      id: "session.stop",
+      scope: "global",
+      defaultBindings: [{ key: "Escape" }],
+      labelKey: "停止生成",
+      categoryKey: "会话",
+      run,
+    };
+    render(
+      <ShortcutProvider commands={[stop]}>
+        <BackendTrustDialog
+          profile={stdioProfile}
+          onCancel={() => {}}
+          onConfirmed={() => {}}
+        />
+      </ShortcutProvider>,
+    );
+
+    expect(
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
+    ).toBe(false);
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("keeps saving pending until the save resolves and saves only once", async () => {
