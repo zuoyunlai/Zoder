@@ -14,9 +14,9 @@ interface AppDefaultBinding {
 }
 
 /**
- * The five registry ids the app root can already run (FR-002, R22/R25). The root
- * mounts them once, so each of these combos has exactly one handler after the
- * legacy `App.tsx` window listener is gone (FR-013, AC-013).
+ * The five registry ids the app root can already run (FR-002, R22/R25). This
+ * harness pins key -> action for them at the root provider shape; the real
+ * `App.tsx` mount is covered by e2e (FR-013, AC-013).
  */
 const APP_DEFAULT_BINDINGS: readonly AppDefaultBinding[] = [
   {
@@ -119,8 +119,8 @@ describe("app default bindings at the root provider", () => {
       });
       window.dispatchEvent(event);
 
-      // One run for the combo and no second command: a leftover legacy handler or a
-      // duplicated provider listener would show up as two calls (AC-013).
+      // One run for the combo and no second command: a duplicated provider
+      // listener or a second matching row would show up as two calls.
       expect(actions[binding.action]).toHaveBeenCalledTimes(1);
       expect(totalCalls(actions)).toBe(1);
       expect(event.defaultPrevented).toBe(true);
