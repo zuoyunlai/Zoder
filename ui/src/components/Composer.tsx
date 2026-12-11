@@ -44,6 +44,10 @@ import {
   type SlashCommand,
 } from "../slashCommands";
 import { directoryAttachmentSummary } from "../contextChips";
+import { effectiveBindings } from "../shortcuts/conflicts";
+import { DEFAULT_SHORTCUT_COMMANDS } from "../shortcuts/defaults";
+import { ariaBinding, labeledBindingHint } from "../shortcuts/format";
+import { useShortcutBindings } from "../shortcuts/store";
 
 export interface ComposerOption {
   value: string;
@@ -156,6 +160,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   ref,
 ) {
   const t = useT();
+  const shortcutBindings = useShortcutBindings();
+  // The stop button only renders while streaming; the hint is cheap enough to compute
+  // once here instead of inside the streaming branch (FR-008).
+  const stopMeta = DEFAULT_SHORTCUT_COMMANDS.find(
+    (command) => command.id === "session.stop",
+  );
+  const stopBindings = stopMeta
+    ? effectiveBindings(stopMeta, shortcutBindings)
+    : [];
   const language = useLanguage();
   const spellCheck = useSpellCheckEnabled();
   const suggestion = useAppStore((state) => state.suggestion);
@@ -1380,7 +1393,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   <button
                     type="button"
                     aria-label={t("停止")}
-                    title={t("停止")}
+                    title={labeledBindingHint(
+                      t("停止"),
+                      stopBindings,
+                      t("未绑定"),
+                    )}
+                    aria-keyshortcuts={
+                      stopBindings.length > 0
+                        ? stopBindings.map(ariaBinding).join(" ")
+                        : undefined
+                    }
                     onClick={onCancel}
                     className="ml-1 flex h-8 w-8 items-center justify-center rounded-full bg-muted text-foreground hover:bg-accent/80"
                   >

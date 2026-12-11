@@ -6,6 +6,9 @@ import { Plus, X } from "lucide-react";
 import { useT } from "../i18n";
 import { useAppStore } from "../state/store";
 import { DEFAULT_SHORTCUT_COMMANDS } from "../shortcuts/defaults";
+import { effectiveBindings } from "../shortcuts/conflicts";
+import { ariaBinding, labeledBindingHint } from "../shortcuts/format";
+import { useShortcutBindings } from "../shortcuts/store";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 interface TerminalInfo {
@@ -63,6 +66,14 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const desktop = isTauri();
+  const shortcutBindings = useShortcutBindings();
+  // Same registry rows the scope below contributes, so a rebind moves the tooltip too.
+  const newTabBindings = TERMINAL_NEW_TAB
+    ? effectiveBindings(TERMINAL_NEW_TAB, shortcutBindings)
+    : [];
+  const closeTabBindings = TERMINAL_CLOSE_TAB
+    ? effectiveBindings(TERMINAL_CLOSE_TAB, shortcutBindings)
+    : [];
 
   const activeTab = tabs.find((tab) => tab.id === activeId) ?? null;
   const activeRuntime = activeId ? runtime[activeId] : undefined;
@@ -440,6 +451,7 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         {tabs.map((tab, index) => {
           const selected = tab.id === activeId;
           const state = runtime[tab.id];
+          const closeLabel = t("关闭终端 {title}").replace("{title}", tab.title);
           return (
             <div
               key={tab.id}
@@ -474,8 +486,17 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
               </button>
               <button
                 type="button"
-                aria-label={t("关闭终端 {title}").replace("{title}", tab.title)}
-                title={t("关闭终端 {title}").replace("{title}", tab.title)}
+                aria-label={closeLabel}
+                title={labeledBindingHint(
+                  closeLabel,
+                  closeTabBindings,
+                  t("未绑定"),
+                )}
+                aria-keyshortcuts={
+                  closeTabBindings.length > 0
+                    ? closeTabBindings.map(ariaBinding).join(" ")
+                    : undefined
+                }
                 onClick={() => void closeTab(tab.id)}
                 className="rounded p-0.5 text-muted-foreground hover:text-foreground"
               >
@@ -487,7 +508,12 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         <button
           type="button"
           aria-label={t("新建终端")}
-          title={t("新建终端")}
+          title={labeledBindingHint(t("新建终端"), newTabBindings, t("未绑定"))}
+          aria-keyshortcuts={
+            newTabBindings.length > 0
+              ? newTabBindings.map(ariaBinding).join(" ")
+              : undefined
+          }
           disabled={starting || tabs.length >= MAX_TABS}
           onClick={() => void createTab(workspace)}
           className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"

@@ -76,6 +76,7 @@ vi.mock("@xterm/addon-fit", () => ({
 
 import type { ReactElement } from "react";
 import { TerminalPanel } from "./TerminalPanel";
+import { resetAll, setBinding } from "../shortcuts/store";
 import { useAppStore } from "../state/store";
 import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 
@@ -135,7 +136,43 @@ describe("TerminalPanel", () => {
     });
   });
 
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    resetAll();
+  });
+
+  it("advertises the terminal keys on the new-tab and close buttons", async () => {
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+
+    const newTab = screen.getByRole("button", { name: "新建终端" });
+    expect(newTab).toHaveAttribute("title", "新建终端 (Ctrl+Shift+T)");
+    expect(newTab).toHaveAttribute("aria-keyshortcuts", "Control+Shift+T");
+
+    const title = screen.getAllByRole("tab")[0].textContent ?? "";
+    const close = screen.getByRole("button", { name: `关闭终端 ${title}` });
+    expect(close).toHaveAttribute(
+      "title",
+      `关闭终端 ${title} (Ctrl+Shift+W)`,
+    );
+    expect(close).toHaveAttribute("aria-keyshortcuts", "Control+Shift+W");
+  });
+
+  it("says unbound and drops aria-keyshortcuts for a removed tab key", async () => {
+    setBinding("terminal.close-tab", null);
+
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+
+    const title = screen.getAllByRole("tab")[0].textContent ?? "";
+    const close = screen.getByRole("button", { name: `关闭终端 ${title}` });
+    expect(close).toHaveAttribute("title", `关闭终端 ${title} (未绑定)`);
+    expect(close).not.toHaveAttribute("aria-keyshortcuts");
+
+    // The sibling command keeps its own key.
+    const newTab = screen.getByRole("button", { name: "新建终端" });
+    expect(newTab).toHaveAttribute("title", "新建终端 (Ctrl+Shift+T)");
+  });
 
   it("shows an unavailable notice in the browser", () => {
     isTauriMock.mockReturnValue(false);

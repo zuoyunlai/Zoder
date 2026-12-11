@@ -152,6 +152,22 @@ describe("ChatPane", () => {
     expect(screen.queryByLabelText("在会话中查找")).not.toBeInTheDocument();
   });
 
+  it("advertises Ctrl+F on the find input", () => {
+    renderPane(
+      <ChatPane
+        items={items}
+        streaming={false}
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+    const input = screen.getByLabelText("在会话中查找");
+    expect(input).toHaveAttribute("title", "在会话中查找 (Ctrl+F)");
+    expect(input).toHaveAttribute("aria-keyshortcuts", "Control+F");
+  });
+
   it("opens find with Ctrl+F while the composer has focus", () => {
     renderPane(
       <ChatPane

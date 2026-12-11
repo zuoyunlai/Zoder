@@ -13,6 +13,9 @@ import type { PromptAttachment } from "../attachments";
 import { transcriptText, type TranscriptItem } from "../acp/transcript";
 import { turnDiffs } from "../acp/turnDiff";
 import { DEFAULT_SHORTCUT_COMMANDS } from "../shortcuts/defaults";
+import { effectiveBindings } from "../shortcuts/conflicts";
+import { ariaBinding, labeledBindingHint } from "../shortcuts/format";
+import { useShortcutBindings } from "../shortcuts/store";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 import { Composer } from "./Composer";
 import { SubagentPanel } from "./SubagentPanel";
@@ -134,6 +137,11 @@ export function ChatPane({
   readOnly = false,
 }: ChatPaneProps) {
   const t = useT();
+  const shortcutBindings = useShortcutBindings();
+  // One registry row feeds both the scope contribution above and this hint.
+  const findBindings = CHAT_FIND_META
+    ? effectiveBindings(CHAT_FIND_META, shortcutBindings)
+    : [];
   const storeItems = useAppStore((state) => state.items);
   const items = useDeferredValue(itemsProp ?? storeItems);
   const derivedLastUser = useMemo(() => {
@@ -286,6 +294,16 @@ export function ChatPane({
             }}
             placeholder={t("在会话中查找")}
             aria-label={t("在会话中查找")}
+            title={labeledBindingHint(
+              t("在会话中查找"),
+              findBindings,
+              t("未绑定"),
+            )}
+            aria-keyshortcuts={
+              findBindings.length > 0
+                ? findBindings.map(ariaBinding).join(" ")
+                : undefined
+            }
             className="min-w-0 flex-1 bg-transparent text-xs outline-none"
           />
           <span className="shrink-0 text-[11px] text-muted-foreground">
