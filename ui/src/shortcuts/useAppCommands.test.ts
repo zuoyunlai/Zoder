@@ -18,6 +18,10 @@ function createActions(): AppCommandActions {
     toggleSidebar: vi.fn(),
     openTerminalDock: vi.fn(),
     stopStreaming: vi.fn(),
+    prevSession: vi.fn(),
+    nextSession: vi.fn(),
+    toggleFilesDock: vi.fn(),
+    renameSession: vi.fn(),
   };
 }
 
@@ -48,8 +52,12 @@ describe("useAppCommands", () => {
       "session.new",
       "palette.open",
       "dock.terminal",
+      "dock.files",
       "sidebar.toggle",
+      "session.prev",
+      "session.next",
       "session.stop",
+      "session.rename",
     ]);
   });
 
@@ -59,15 +67,12 @@ describe("useAppCommands", () => {
       (command) => !wired.has(command.id),
     ).map((command) => command.id);
 
-    // These actions land in T008/T009/T010/T020; until then a row would do nothing.
+    // These actions land in T008/T009; they are wired in their own components
+    // via useShortcutScope, so the App-level dispatcher skips them.
     expect(unwired).toEqual([
       "chat.find",
-      "dock.files",
-      "session.prev",
-      "session.next",
       "terminal.new-tab",
       "terminal.close-tab",
-      "session.rename",
     ]);
   });
 
@@ -81,6 +86,10 @@ describe("useAppCommands", () => {
     byId(commands, "dock.terminal").run();
     byId(commands, "sidebar.toggle").run();
     byId(commands, "session.stop").run();
+    byId(commands, "session.prev").run();
+    byId(commands, "session.next").run();
+    byId(commands, "dock.files").run();
+    byId(commands, "session.rename").run();
 
     expect(actions.openSettings).toHaveBeenCalledTimes(1);
     expect(actions.newSession).toHaveBeenCalledTimes(1);
@@ -88,6 +97,10 @@ describe("useAppCommands", () => {
     expect(actions.openTerminalDock).toHaveBeenCalledTimes(1);
     expect(actions.toggleSidebar).toHaveBeenCalledTimes(1);
     expect(actions.stopStreaming).toHaveBeenCalledTimes(1);
+    expect(actions.prevSession).toHaveBeenCalledTimes(1);
+    expect(actions.nextSession).toHaveBeenCalledTimes(1);
+    expect(actions.toggleFilesDock).toHaveBeenCalledTimes(1);
+    expect(actions.renameSession).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the registry metadata on the runtime commands", () => {
@@ -122,18 +135,57 @@ describe("useAppCommands availability", () => {
       openTerminalDock: () => true,
     });
 
-    // Only the Terminal feature has a gate today (FR-012); the other four are
-    // always available, so an invented predicate would wrongly disable them.
+    // Only the Terminal feature and the T020 actions have gates; the remaining
+    // commands are always available, so an invented predicate would wrongly disable them.
     expect(byId(commands, "app.settings").isEnabled).toBeUndefined();
     expect(byId(commands, "session.new").isEnabled).toBeUndefined();
     expect(byId(commands, "palette.open").isEnabled).toBeUndefined();
     expect(byId(commands, "sidebar.toggle").isEnabled).toBeUndefined();
+    expect(byId(commands, "dock.files").isEnabled).toBeUndefined();
   });
 
   it("is ungated when no availability map is passed at all", () => {
     const commands = appCommands(createActions());
 
     expect(byId(commands, "dock.terminal").isEnabled).toBeUndefined();
+    expect(byId(commands, "session.prev").isEnabled).toBeUndefined();
+    expect(byId(commands, "session.next").isEnabled).toBeUndefined();
+    expect(byId(commands, "dock.files").isEnabled).toBeUndefined();
+    expect(byId(commands, "session.rename").isEnabled).toBeUndefined();
+  });
+
+  it("gates session.prev and session.next from the availability map", () => {
+    let canPrev = false;
+    let canNext = false;
+    const commands = appCommands(createActions(), {
+      prevSession: () => canPrev,
+      nextSession: () => canNext,
+    });
+
+    const prevGate = byId(commands, "session.prev").isEnabled;
+    const nextGate = byId(commands, "session.next").isEnabled;
+    if (!prevGate || !nextGate) throw new Error("gates must be bound");
+
+    expect(prevGate()).toBe(false);
+    expect(nextGate()).toBe(false);
+    canPrev = true;
+    canNext = true;
+    expect(prevGate()).toBe(true);
+    expect(nextGate()).toBe(true);
+  });
+
+  it("gates session.rename from the availability map", () => {
+    let hasSession = false;
+    const commands = appCommands(createActions(), {
+      renameSession: () => hasSession,
+    });
+
+    const gate = byId(commands, "session.rename").isEnabled;
+    if (!gate) throw new Error("session.rename must have a gate");
+
+    expect(gate()).toBe(false);
+    hasSession = true;
+    expect(gate()).toBe(true);
   });
 });
 

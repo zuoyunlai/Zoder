@@ -11,6 +11,10 @@ export interface AppCommandActions {
   toggleSidebar: () => void;
   openTerminalDock: () => void;
   stopStreaming: () => void;
+  prevSession: () => void;
+  nextSession: () => void;
+  toggleFilesDock: () => void;
+  renameSession: () => void;
 }
 
 /**
@@ -35,6 +39,10 @@ const IMPLEMENTED_ACTIONS: Readonly<
   "dock.terminal": "openTerminalDock",
   "sidebar.toggle": "toggleSidebar",
   "session.stop": "stopStreaming",
+  "session.prev": "prevSession",
+  "session.next": "nextSession",
+  "dock.files": "toggleFilesDock",
+  "session.rename": "renameSession",
 };
 
 /**

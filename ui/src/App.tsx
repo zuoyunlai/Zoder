@@ -506,6 +506,7 @@ export default function App() {
     loadWidth(RIGHT_WIDTH_KEY, 288, 220, 4096),
   );
   const [rightMode, setRightMode] = useState<RightMode>(loadRightMode);
+  const [previousRightMode, setPreviousRightMode] = useState<RightMode>("home");
   const terminalEnabled = useFeature("Terminal");
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileLine, setFileLine] = useState<number | null>(null);
@@ -1742,6 +1743,9 @@ export default function App() {
   const visibleSessions = sessions.filter(
     (session) => !archivedSet.has(canonicalWorkspaceKey(session.cwd)),
   );
+  const currentSessionIndex = visibleSessions.findIndex(
+    (session) => session.sessionId === currentId,
+  );
 
   // Sidebar controls advertise their keys here; the palette rows below read the
   // same override snapshot (FR-008/R22).
@@ -2160,6 +2164,33 @@ export default function App() {
       stopStreaming: () => {
         void cancel();
       },
+      // T020: navigate the visible session list (Alt+Arrow).
+      prevSession: () => {
+        if (currentSessionIndex <= 0) return;
+        void openSession(visibleSessions[currentSessionIndex - 1].sessionId);
+      },
+      nextSession: () => {
+        if (
+          currentSessionIndex === -1 ||
+          currentSessionIndex >= visibleSessions.length - 1
+        ) return;
+        void openSession(visibleSessions[currentSessionIndex + 1].sessionId);
+      },
+      // T020: toggle the files dock (Ctrl+Shift+E), remembering the previous mode.
+      toggleFilesDock: () => {
+        if (rightMode === "files") {
+          setRightMode(previousRightMode);
+        } else {
+          setPreviousRightMode(rightMode);
+          setRightMode("files");
+          setRightOpen(true);
+        }
+      },
+      // T020: open the rename dialog for the current session (F2).
+      renameSession: () => {
+        if (!currentSession) return;
+        setRenameTarget(currentSession);
+      },
     },
     // FR-012/AC-012: with the Terminal feature off, dock.terminal is unreachable from
     // both the dispatcher and the palette. `terminalEnabled` is a render input, so the
@@ -2168,6 +2199,14 @@ export default function App() {
       openTerminalDock: () => terminalEnabled,
       // FR-012: Escape only stops a running turn; idle presses stay unhandled (NFR-001).
       stopStreaming: () => status === "streaming",
+      // T020: prev/next disabled at the boundary and while streaming.
+      prevSession: () => currentSessionIndex > 0 && status !== "streaming",
+      nextSession: () =>
+        currentSessionIndex !== -1 &&
+        currentSessionIndex < visibleSessions.length - 1 &&
+        status !== "streaming",
+      // T020: rename requires a current session.
+      renameSession: () => !!currentSession,
     },
   );
   const appPaletteRows = appCommands.map((command) =>

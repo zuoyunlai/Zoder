@@ -76,6 +76,10 @@ function createActions() {
     toggleSidebar: vi.fn(),
     openTerminalDock: vi.fn(),
     stopStreaming: vi.fn(),
+    prevSession: vi.fn(),
+    nextSession: vi.fn(),
+    toggleFilesDock: vi.fn(),
+    renameSession: vi.fn(),
   };
 }
 
@@ -302,14 +306,9 @@ describe("app default bindings at the root provider", () => {
     const actions = createActions();
     render(<AppRoot actions={actions} />);
 
-    // R22/R25: dock.files, session.prev/next and session.rename stay metadata-only.
-    // chat.find is wired by ChatPane's chat scope (T008) and session.stop by the root
-    // gate above, so neither can fire from the app-level provider without its gate.
+    // R22/R25: chat.find stays metadata-only at the app level; it is wired by
+    // ChatPane's chat scope (T008), so the app-level provider must not fire it.
     const combos: KeyboardEventInit[] = [
-      { key: "e", ctrlKey: true, shiftKey: true },
-      { key: "ArrowUp", altKey: true },
-      { key: "ArrowDown", altKey: true },
-      { key: "F2" },
       { key: "f", ctrlKey: true },
     ];
     const events = combos.map((init) => keydown(init));
@@ -319,5 +318,27 @@ describe("app default bindings at the root provider", () => {
     expect(events.map((event) => event.defaultPrevented)).toEqual(
       combos.map(() => false),
     );
+  });
+
+  it("dispatches the four T020 actions from the app-level provider", () => {
+    const actions = createActions();
+    render(<AppRoot actions={actions} />);
+
+    // T020: session.prev, session.next, dock.files and session.rename are now wired.
+    const combos: Array<{ init: KeyboardEventInit; action: keyof Actions }> = [
+      { init: { key: "ArrowUp", altKey: true }, action: "prevSession" },
+      { init: { key: "ArrowDown", altKey: true }, action: "nextSession" },
+      { init: { key: "e", ctrlKey: true, shiftKey: true }, action: "toggleFilesDock" },
+      { init: { key: "F2" }, action: "renameSession" },
+    ];
+
+    for (const { init } of combos) {
+      window.dispatchEvent(keydown(init));
+    }
+
+    for (const { action } of combos) {
+      expect(actions[action]).toHaveBeenCalledTimes(1);
+    }
+    expect(totalCalls(actions)).toBe(4);
   });
 });
