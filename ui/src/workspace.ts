@@ -20,7 +20,13 @@ function scopedKey(key: string, backendId?: string): string {
   return scope === BUNDLED_BACKEND_ID ? key : `${key}:${scope}`;
 }
 
-export function normalizeWorkspacePath(path: string): string {
+export function normalizeWorkspacePath(
+  path: string,
+  scope: "local" | "remote" = "local",
+): string {
+  if (scope === "remote") {
+    return path;
+  }
   if (path.startsWith("\\\\?\\UNC\\")) {
     return `\\\\${path.slice(8)}`;
   }
@@ -30,8 +36,14 @@ export function normalizeWorkspacePath(path: string): string {
   return path;
 }
 
-export function canonicalWorkspaceKey(path: string): string {
-  const normalized = normalizeWorkspacePath(path)
+export function canonicalWorkspaceKey(
+  path: string,
+  scope: "local" | "remote" = "local",
+): string {
+  if (scope === "remote") {
+    return path;
+  }
+  const normalized = normalizeWorkspacePath(path, scope)
     .replace(/\//g, "\\")
     .toLowerCase();
   const stripped = normalized.replace(/\\+$/, "");
@@ -40,8 +52,11 @@ export function canonicalWorkspaceKey(path: string): string {
   return stripped;
 }
 
-export function archivedWorkspaceKeys(paths: string[]): Set<string> {
-  return new Set(paths.map(canonicalWorkspaceKey));
+export function archivedWorkspaceKeys(
+  paths: string[],
+  scope: "local" | "remote" = "local",
+): Set<string> {
+  return new Set(paths.map((path) => canonicalWorkspaceKey(path, scope)));
 }
 
 function parseStringArray(value: unknown): string[] | undefined {
@@ -67,11 +82,14 @@ function workspaceStorage(backendId?: string) {
   });
 }
 
-export function loadArchivedWorkspaces(backendId?: string): string[] {
+export function loadArchivedWorkspaces(
+  backendId?: string,
+  scope: "local" | "remote" = "local",
+): string[] {
   return archivedStorage(backendId)
     .load()
     .filter((path) => typeof path === "string")
-    .map(normalizeWorkspacePath);
+    .map((path) => normalizeWorkspacePath(path, scope));
 }
 
 export function saveArchivedWorkspaces(
@@ -81,12 +99,23 @@ export function saveArchivedWorkspaces(
   archivedStorage(backendId).save(paths);
 }
 
-export function loadWorkspace(fallback: string, backendId?: string): string {
-  return normalizeWorkspacePath(workspaceStorage(backendId).load() || fallback);
+export function loadWorkspace(
+  fallback: string,
+  backendId?: string,
+  scope: "local" | "remote" = "local",
+): string {
+  return normalizeWorkspacePath(
+    workspaceStorage(backendId).load() || fallback,
+    scope,
+  );
 }
 
-export function saveWorkspace(path: string, backendId?: string): void {
-  workspaceStorage(backendId).save(normalizeWorkspacePath(path));
+export function saveWorkspace(
+  path: string,
+  backendId?: string,
+  scope: "local" | "remote" = "local",
+): void {
+  workspaceStorage(backendId).save(normalizeWorkspacePath(path, scope));
 }
 
 export function workspaceName(path: string): string {
@@ -130,12 +159,13 @@ function saveLastSessions(
 export function loadLastSession(
   workspace: string,
   backendId?: string,
+  scope: "local" | "remote" = "local",
 ): string | null {
   const map = loadLastSessions(backendId);
-  const key = canonicalWorkspaceKey(workspace);
+  const key = canonicalWorkspaceKey(workspace, scope);
   if (map[key]) return map[key];
   const legacy = Object.keys(map).find(
-    (stored) => canonicalWorkspaceKey(stored) === key,
+    (stored) => canonicalWorkspaceKey(stored, scope) === key,
   );
   if (!legacy) return null;
   map[key] = map[legacy];
@@ -148,9 +178,10 @@ export function saveLastSession(
   workspace: string,
   sessionId: string,
   backendId?: string,
+  scope: "local" | "remote" = "local",
 ): void {
   const map = loadLastSessions(backendId);
-  map[canonicalWorkspaceKey(workspace)] = sessionId;
+  map[canonicalWorkspaceKey(workspace, scope)] = sessionId;
   saveLastSessions(map, backendId);
 }
 

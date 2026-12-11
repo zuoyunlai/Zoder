@@ -2787,4 +2787,95 @@ describe("app store workspace scope", () => {
     expect(store.getState().currentId).toBeNull();
     expect(store.getState().items).toEqual([]);
   });
+
+  it("switch_workspace_preserves_remote_path_case", async () => {
+    const connection = new FakeConnection();
+    const store = createAppStore(async () => connection, {
+      acpUrl: "ws://127.0.0.1:1/acp",
+      token: "token",
+      cwd: "C:\\",
+      backendId: "ssh-dev",
+      backendKind: "ssh",
+      workspaceScope: "remote",
+    });
+
+    await store.getState().init();
+    await store.getState().setWorkspace("/Home/User/Project");
+
+    expect(store.getState().workspace).toBe("/Home/User/Project");
+  });
+
+  it("switch_workspace_preserves_remote_path_slashes", async () => {
+    const connection = new FakeConnection();
+    const store = createAppStore(async () => connection, {
+      acpUrl: "ws://127.0.0.1:1/acp",
+      token: "token",
+      cwd: "C:\\",
+      backendId: "ssh-dev",
+      backendKind: "ssh",
+      workspaceScope: "remote",
+    });
+
+    await store.getState().init();
+    await store.getState().setWorkspace("/srv/app/project");
+
+    expect(store.getState().workspace).toBe("/srv/app/project");
+  });
+
+  it("cancel_running_clears_current_scope_session", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = createAppStore(async () => connection, {
+      acpUrl: "ws://127.0.0.1:1/acp",
+      token: "token",
+      cwd: "C:\\",
+      backendId: "ssh-dev",
+      backendKind: "ssh",
+      workspaceScope: "remote",
+    });
+
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const first = store.getState().send("first");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+
+    await store.getState().cancel();
+
+    expect(store.getState().status).toBe("ready");
+    expect(store.getState().running).toEqual([]);
+
+    connection.releasePendingPrompt();
+    await first;
+  });
+
+  it("restore_recent_workspace_uses_correct_scope", async () => {
+    localStorage.clear();
+    const connection = new FakeConnection();
+    connection.sessionList = [
+      { sessionId: "s1", cwd: "/Home/User/ProjectA", title: "One" },
+      { sessionId: "s2", cwd: "/Home/User/ProjectB", title: "Two" },
+    ];
+    const store = createAppStore(async () => connection, {
+      acpUrl: "ws://127.0.0.1:1/acp",
+      token: "token",
+      cwd: "/Home/User/ProjectB",
+      backendId: "ssh-dev",
+      backendKind: "ssh",
+      workspaceScope: "remote",
+    });
+
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const raw = JSON.parse(
+      localStorage.getItem("zoder.lastSessions:ssh-dev") ?? "{}",
+    ).value;
+    expect(raw).toBeDefined();
+    const keys = Object.keys(raw);
+    expect(keys.length).toBe(1);
+    expect(raw[keys[0] as string]).toBe("s2");
+    expect(keys[0]).toBe("/Home/User/ProjectB");
+    localStorage.clear();
+  });
 });

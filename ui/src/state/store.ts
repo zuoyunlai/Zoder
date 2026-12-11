@@ -1124,9 +1124,11 @@ function createState(
         if (resolved.readOnly) set({ readOnly: true });
         set({ workspaceScope: resolved.workspaceScope || "local" });
         if (!get().workspace) {
+          const effectiveScope = resolved.workspaceScope || "local";
           const workspace = loadWorkspace(
             resolved.cwd,
             resolved.backendId || BUNDLED_BACKEND_ID,
+            effectiveScope,
           );
           set({ workspace });
           void warmSnapshots(workspace);
@@ -1933,7 +1935,7 @@ function createState(
         if (epoch !== connectEpoch) return;
         let currentId = get().currentId;
         if (!currentId) {
-          const saved = loadLastSession(get().workspace, backendScope());
+          const saved = loadLastSession(get().workspace, backendScope(), get().workspaceScope);
           const session = get().sessions.find(
             (item) => item.sessionId === saved,
           ) as { _meta?: { archivedAt?: string } } | undefined;
@@ -3075,7 +3077,7 @@ function createState(
           modes: loaded.modes ?? get().modes,
           configOptions,
         });
-        saveLastSession(cwd, id, backendScope());
+        saveLastSession(cwd, id, backendScope(), get().workspaceScope);
         if (
           !resumed &&
           get().currentId === id &&
@@ -3132,7 +3134,7 @@ function createState(
         }
       }
 
-      saveWorkspace(path, backendScope());
+      saveWorkspace(path, backendScope(), get().workspaceScope);
       resolveAllPermissions({ outcome: { outcome: "cancelled" } });
       if (connection) {
         for (const sessionId of activeRunBySession.keys()) {
@@ -3200,7 +3202,7 @@ function createState(
         error: null,
         notice: null,
       });
-      saveWorkspace(cwd, backendScope());
+      saveWorkspace(cwd, backendScope(), scope);
     },
 
     async answerWorkspaceTrust(decision) {
@@ -3588,7 +3590,7 @@ function createState(
       const cwd = session?.cwd;
       if (
         cwd &&
-        normalizeWorkspacePath(cwd) !== normalizeWorkspacePath(get().workspace)
+        normalizeWorkspacePath(cwd, get().workspaceScope) !== normalizeWorkspacePath(get().workspace, get().workspaceScope)
       ) {
         if (item.kind === "permission") {
           set({ notice: "该审批属于其他工作区，请先切换工作区" });
