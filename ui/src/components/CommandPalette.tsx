@@ -103,7 +103,7 @@ export function CommandPalette({
         }
         if (!needle) return true;
         const haystack =
-          `${command.title} ${command.section} ${(command.keywords ?? []).join(" ")} ${command.shortcut ?? ""} ${command.shortcutSearch ?? ""}`.toLowerCase();
+          `${command.title} ${t(command.title)} ${command.section} ${t(command.section)} ${(command.keywords ?? []).join(" ")} ${command.shortcut ?? ""} ${command.shortcutSearch ?? ""}`.toLowerCase();
         return haystack.includes(needle);
       })
       .slice()

@@ -2149,8 +2149,8 @@ export default function App() {
   const appCommands = useAppCommands({
     openSettings: () => setSettingsOpen(true),
     newSession,
-    openPalette: () => setPaletteOpen(true),
-    toggleSidebar: () => setLeftOpen((open) => !open),
+    togglePalette: () => setPaletteOpen((open) => !open),
+    toggleSidebar: toggleLeft,
     // Same effect as the Ctrl+J branch of the window keydown listener below.
     openTerminalDock: () => {
       if (!terminalEnabled) return;

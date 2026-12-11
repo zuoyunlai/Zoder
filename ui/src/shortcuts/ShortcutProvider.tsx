@@ -176,7 +176,8 @@ function findMatch(
 ): ShortcutCommand | null {
   for (const command of candidates) {
     let matched: ShortcutBinding | undefined;
-    // effectiveBindings may return the (frozen) default array: read only, never sort (R18).
+    // effectiveBindings may return the shared `defaultBindings` array (readonly in TS,
+    // not frozen): read only, never sort (R18).
     for (const binding of effectiveBindings(command, overrides)) {
       if (bindingKey(binding) === key) {
         matched = binding;

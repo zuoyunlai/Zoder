@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { resetCapabilityProbes } from "../backendCapabilities";
+import { setLanguage } from "../i18n";
 import { useAppStore } from "../state/store";
 import { CommandPalette, type Command } from "./CommandPalette";
 
@@ -175,6 +176,10 @@ describe("CommandPalette shortcut hints", () => {
     localStorage.clear();
   });
 
+  afterEach(() => {
+    setLanguage("zh");
+  });
+
   it("renders a kbd hint only for commands that have a shortcut", () => {
     const { container } = render(
       <CommandPalette open commands={shortcutCommands} onClose={onClose} />,
@@ -199,6 +204,21 @@ describe("CommandPalette shortcut hints", () => {
     expect(screen.getByText("命令面板")).toBeInTheDocument();
     expect(screen.queryByText("设置")).not.toBeInTheDocument();
     expect(screen.queryByText("切换左侧栏")).not.toBeInTheDocument();
+  });
+
+  it("finds a command by its translated title and section", () => {
+    setLanguage("en");
+    render(
+      <CommandPalette open commands={shortcutCommands} onClose={onClose} />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Search commands"), {
+      target: { value: "toggle sidebar" },
+    });
+
+    expect(screen.getByText("Toggle sidebar")).toBeInTheDocument();
+    expect(screen.queryByText("Command palette")).not.toBeInTheDocument();
+    expect(screen.queryByText("Settings")).not.toBeInTheDocument();
   });
 });
 

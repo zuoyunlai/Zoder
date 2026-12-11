@@ -13,7 +13,7 @@ function createActions(): AppCommandActions {
   return {
     openSettings: vi.fn(),
     newSession: vi.fn(),
-    openPalette: vi.fn(),
+    togglePalette: vi.fn(),
     toggleSidebar: vi.fn(),
     openTerminalDock: vi.fn(),
   };
@@ -78,7 +78,7 @@ describe("useAppCommands", () => {
 
     expect(actions.openSettings).toHaveBeenCalledTimes(1);
     expect(actions.newSession).toHaveBeenCalledTimes(1);
-    expect(actions.openPalette).toHaveBeenCalledTimes(1);
+    expect(actions.togglePalette).toHaveBeenCalledTimes(1);
     expect(actions.openTerminalDock).toHaveBeenCalledTimes(1);
     expect(actions.toggleSidebar).toHaveBeenCalledTimes(1);
   });

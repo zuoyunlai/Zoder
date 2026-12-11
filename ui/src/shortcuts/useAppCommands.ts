@@ -7,7 +7,7 @@ import type { BindingOverrides, ShortcutCommand } from "./types";
 export interface AppCommandActions {
   openSettings: () => void;
   newSession: () => void | Promise<void>;
-  openPalette: () => void;
+  togglePalette: () => void;
   toggleSidebar: () => void;
   openTerminalDock: () => void;
 }
@@ -22,7 +22,7 @@ const IMPLEMENTED_ACTIONS: Readonly<
 > = {
   "app.settings": "openSettings",
   "session.new": "newSession",
-  "palette.open": "openPalette",
+  "palette.open": "togglePalette",
   "dock.terminal": "openTerminalDock",
   "sidebar.toggle": "toggleSidebar",
 };
@@ -50,7 +50,8 @@ export function toPaletteCommand(
   command: ShortcutCommand,
   overrides: BindingOverrides,
 ): Command {
-  // effectiveBindings may return the frozen default array: read it, never sort it (R18).
+  // effectiveBindings may return the shared `defaultBindings` array (readonly in TS, not
+  // frozen): read it, never sort it (R18).
   const [binding] = effectiveBindings(command, overrides);
   const shortcut = binding === undefined ? undefined : formatBinding(binding);
   return {
