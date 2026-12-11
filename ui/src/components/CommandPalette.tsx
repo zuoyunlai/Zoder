@@ -22,6 +22,10 @@ export interface Command {
   handoffs?: CommandHandoff[];
   /** Hidden while the active backend answers `off` for this family. */
   capability?: CapabilityId;
+  /** Formatted key hint, e.g. "Ctrl+K"; absent when the command has no binding. */
+  shortcut?: string;
+  /** Lowercase `shortcut`, so typing "ctrl+k" matches the command (AC-008). */
+  shortcutSearch?: string;
   run: () => void | Promise<void>;
 }
 
@@ -99,7 +103,7 @@ export function CommandPalette({
         }
         if (!needle) return true;
         const haystack =
-          `${command.title} ${command.section} ${(command.keywords ?? []).join(" ")}`.toLowerCase();
+          `${command.title} ${command.section} ${(command.keywords ?? []).join(" ")} ${command.shortcut ?? ""} ${command.shortcutSearch ?? ""}`.toLowerCase();
         return haystack.includes(needle);
       })
       .slice()
@@ -175,7 +179,14 @@ export function CommandPalette({
                 index === active ? "bg-muted" : ""
               }`}
             >
-              <span className="truncate">{t(command.title)}</span>
+              <span className="flex min-w-0 flex-1 items-center gap-2">
+                <span className="truncate">{t(command.title)}</span>
+                {command.shortcut ? (
+                  <kbd className="shrink-0 rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                    {command.shortcut}
+                  </kbd>
+                ) : null}
+              </span>
               <span className="shrink-0 text-[11px] text-muted-foreground">
                 {t(command.section)}
               </span>

@@ -142,6 +142,66 @@ describe("CommandPalette", () => {
   });
 });
 
+describe("CommandPalette shortcut hints", () => {
+  const shortcutCommands: Command[] = [
+    {
+      id: "palette.open",
+      title: "命令面板",
+      keywords: ["palette.open"],
+      section: "通用",
+      shortcut: "Ctrl+K",
+      shortcutSearch: "ctrl+k",
+      run: vi.fn(),
+    },
+    {
+      id: "app.settings",
+      title: "设置",
+      keywords: ["app.settings"],
+      section: "通用",
+      shortcut: "Ctrl+,",
+      shortcutSearch: "ctrl+,",
+      run: vi.fn(),
+    },
+    {
+      id: "sidebar.toggle",
+      title: "切换左侧栏",
+      keywords: ["sidebar.toggle"],
+      section: "视图",
+      run: vi.fn(),
+    },
+  ];
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("renders a kbd hint only for commands that have a shortcut", () => {
+    const { container } = render(
+      <CommandPalette open commands={shortcutCommands} onClose={onClose} />,
+    );
+
+    const hints = [...container.querySelectorAll("kbd")];
+    expect(hints.map((hint) => hint.textContent)).toEqual(["Ctrl+K", "Ctrl+,"]);
+    expect(
+      screen.getByText("切换左侧栏").closest("li")?.querySelector("kbd"),
+    ).toBeNull();
+  });
+
+  it("finds a command by typing its shortcut", () => {
+    render(
+      <CommandPalette open commands={shortcutCommands} onClose={onClose} />,
+    );
+
+    fireEvent.change(screen.getByLabelText("搜索命令"), {
+      target: { value: "ctrl+k" },
+    });
+
+    expect(screen.getByText("命令面板")).toBeInTheDocument();
+    expect(screen.queryByText("设置")).not.toBeInTheDocument();
+    expect(screen.queryByText("切换左侧栏")).not.toBeInTheDocument();
+  });
+});
+
 describe("CommandPalette capability gate", () => {
   it("hides a command the active backend does not offer", () => {
     setBackend("claude");

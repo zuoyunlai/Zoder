@@ -13,6 +13,7 @@ const EN: Record<string, string> = {
   "会话": "Sessions",
   "收起左侧栏": "Collapse sidebar",
   "打开左侧栏": "Open sidebar",
+  "切换左侧栏": "Toggle sidebar",
   "未选择工作区": "No workspace",
   "调整左侧栏宽度": "Resize left sidebar",
   "调整右侧栏宽度": "Resize right sidebar",
@@ -457,6 +458,7 @@ const EN: Record<string, string> = {
   "暂无内容": "Nothing here",
 
   "通用": "General",
+  "视图": "View",
   "语言": "Language",
   "界面语言，默认中文。": "Interface language. Chinese is the default.",
   "启用 {name}": "Enable {name}",

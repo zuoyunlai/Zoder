@@ -136,6 +136,8 @@ import {
   scheduleRemoteDraftSave,
 } from "./drafts";
 import { setWorkspaceTrust } from "./workspaceTrust";
+import { toPaletteCommand, useAppCommands } from "./shortcuts/useAppCommands";
+import { useShortcutBindings } from "./shortcuts/store";
 
 interface ModeState {
   currentModeId?: string;
@@ -2141,14 +2143,32 @@ export default function App() {
     ? composerMenuActions.filter((action) => action.id !== "export")
     : composerMenuActions;
 
-  const paletteCommands: Command[] = [
-    {
-      id: "session.new",
-      title: "新建会话",
-      keywords: ["new", "chat"],
-      section: "会话",
-      run: () => void newSession(),
+  // The palette and the shortcut dispatcher (T007) read one command definition, so a
+  // row's title, section and key hint cannot drift between the two surfaces (R22/R23).
+  const shortcutBindings = useShortcutBindings();
+  const appCommands = useAppCommands({
+    openSettings: () => setSettingsOpen(true),
+    newSession,
+    openPalette: () => setPaletteOpen(true),
+    toggleSidebar: () => setLeftOpen((open) => !open),
+    // Same effect as the Ctrl+J branch of the window keydown listener below.
+    openTerminalDock: () => {
+      if (!terminalEnabled) return;
+      setRightOpen(true);
+      setRightMode("terminal");
+      try {
+        window.localStorage.setItem(RIGHT_MODE_KEY, "terminal");
+      } catch {
+        // ignore
+      }
     },
+  });
+  const appPaletteRows = appCommands.map((command) =>
+    toPaletteCommand(command, shortcutBindings),
+  );
+
+  const paletteCommands: Command[] = [
+    ...appPaletteRows,
     ...SETTINGS_SECTIONS.map((section) => ({
       id: `settings.${section.id}`,
       title: t("设置：{label}", { label: t(section.label) }),
