@@ -173,6 +173,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         remote_state: std::sync::RwLock::new(crate::bootstrap::RemoteConnectionState::Idle),
         remote_reason: std::sync::RwLock::new(None),
         remote_ssh_child: Mutex::new(None),
+        remote_profile_id: std::sync::RwLock::new(None),
     });
     app.manage(broker);
 

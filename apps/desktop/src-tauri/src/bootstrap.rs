@@ -1378,9 +1378,14 @@ fn remote_status_view(state: &BackendState) -> RemoteStatusView {
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
+    let profile_id = state
+        .remote_profile_id
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
     RemoteStatusView {
         state: remote_state.as_str().to_string(),
-        profile_id: None,
+        profile_id,
         reason: remote_reason,
     }
 }
@@ -1448,7 +1453,10 @@ fn try_start_ssh_runtime(
                 // upstream reads NDJSON from stdout; WebSocket clients write
                 // through the bridge's own tunnel mechanisms.
                 let bridge = AcpBridge::start_child_stdio(ChildStdioPipes {
-                    stdin: unreachable_stdin(),
+                    stdin: unreachable_stdin().map_err(|error| {
+                        supervisor.stop();
+                        format!("无法获取 stdin 管道：{error}")
+                    })?,
                     stdout: std::io::BufReader::new(stdout),
                 })
                 .map_err(|error| {
@@ -1469,7 +1477,7 @@ fn try_start_ssh_runtime(
 /// only writes to the child when it receives WebSocket frames, and for SSH
 /// the remote agent writes on stdout; the stdin pipe is a type-system
 /// requirement, not a data path.
-fn unreachable_stdin() -> std::process::ChildStdin {
+fn unreachable_stdin() -> Result<std::process::ChildStdin, String> {
     // Create a minimal pipe: spawn a harmless child with piped stdin, then
     // take the stdin handle. The child exits immediately.
     let mut child = std::process::Command::new(
@@ -1480,14 +1488,14 @@ fn unreachable_stdin() -> std::process::ChildStdin {
     .stdout(std::process::Stdio::null())
     .stderr(std::process::Stdio::null())
     .spawn()
-    .expect("failed to spawn stdin provider");
+    .map_err(|e| format!("failed to spawn stdin provider: {e}"))?;
     let stdin = child
         .stdin
         .take()
-        .expect("stdin was piped but not available");
+        .ok_or_else(|| "stdin was piped but not available".to_string())?;
     // Wait for the child to exit (it exits immediately with `exit 0`).
     let _ = child.wait();
-    stdin
+    Ok(stdin)
 }
 
 /// Queries the current remote connection state (T004).
@@ -1515,6 +1523,12 @@ pub fn remote_disconnect(
     if let Some(mut supervisor) = taken {
         supervisor.stop();
     }
+
+    // Clear the stored profile id.
+    *state
+        .remote_profile_id
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
 
     set_remote_state(&state, RemoteConnectionState::Idle, None);
     emit_remote_changed(&app, &state);
@@ -1590,6 +1604,10 @@ pub async fn remote_connect(
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(supervisor);
             state.set_proxy(Some(bridge));
+            *state
+                .remote_profile_id
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(profile.id.clone());
             set_remote_state(&state, RemoteConnectionState::Connected, None);
             emit_remote_changed(&app, &state);
             Ok(())
@@ -1644,73 +1662,94 @@ pub async fn remote_test(profile: backend::BackendProfile) -> RemoteTestView {
         };
     }
 
-    // 3. Spawn SSH and check connectivity.
+    // 3. Spawn SSH and check connectivity. Wrap the blocking calls
+    //    (spawn_ssh_with_retry uses std::thread::sleep; the poll loop below
+    //    also sleeps) in spawn_blocking so we do not block the tokio runtime.
     let started = std::time::Instant::now();
-    let cancel = std::sync::atomic::AtomicBool::new(false);
-    let result = crate::remote_ssh::spawn_ssh_with_retry(
-        &profile.transport,
-        &[],
-        &cancel,
-        backend::SPAWN_ATTEMPTS as u32,
-    );
-    let elapsed_ms = Some(started.elapsed().as_millis() as u64);
+    let transport = profile.transport.clone();
+    let blocking_result = tauri::async_runtime::spawn_blocking(move || {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let result = crate::remote_ssh::spawn_ssh_with_retry(
+            &transport,
+            &[],
+            &cancel,
+            backend::SPAWN_ATTEMPTS as u32,
+        );
 
-    match result {
-        Ok(mut child) => {
-            // Wait briefly for SSH to connect (stderr banner or exit).
-            let wait_timeout = std::time::Duration::from_secs(3);
-            let deadline = std::time::Instant::now() + wait_timeout;
-            let mut connected = false;
-            loop {
-                match child.try_wait() {
-                    Ok(Some(status)) => {
-                        // Child exited. If it exited with 0 quickly, it might
-                        // have connected and run the command successfully.
-                        if status.success() {
-                            connected = true;
-                        }
-                        break;
-                    }
-                    Ok(None) => {
-                        if std::time::Instant::now() >= deadline {
-                            // Still running after timeout: likely connected.
-                            connected = true;
+        match result {
+            Ok(mut child) => {
+                // Wait briefly for SSH to connect (stderr banner or exit).
+                let wait_timeout = std::time::Duration::from_secs(3);
+                let deadline = std::time::Instant::now() + wait_timeout;
+                let mut connected = false;
+                loop {
+                    match child.try_wait() {
+                        Ok(Some(status)) => {
+                            // Child exited. If it exited with 0 quickly, it might
+                            // have connected and run the command successfully.
+                            if status.success() {
+                                connected = true;
+                            }
                             break;
                         }
-                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        Ok(None) => {
+                            if std::time::Instant::now() >= deadline {
+                                // Still running after timeout: likely connected.
+                                connected = true;
+                                break;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                        }
+                        Err(_) => break,
                     }
-                    Err(_) => break,
                 }
-            }
-            let _ = child.kill();
-            let _ = child.wait();
+                let _ = child.kill();
+                let _ = child.wait();
 
-            if connected {
-                RemoteTestView {
-                    ok: true,
-                    problems: Vec::new(),
-                    reason: None,
-                    elapsed_ms,
-                }
-            } else {
-                RemoteTestView {
-                    ok: false,
-                    problems: Vec::new(),
-                    reason: Some("SSH 连接失败，子进程提前退出".to_string()),
-                    elapsed_ms,
+                if connected {
+                    RemoteTestView {
+                        ok: true,
+                        problems: Vec::new(),
+                        reason: None,
+                        elapsed_ms: None,
+                    }
+                } else {
+                    RemoteTestView {
+                        ok: false,
+                        problems: Vec::new(),
+                        reason: Some("SSH 连接失败，子进程提前退出".to_string()),
+                        elapsed_ms: None,
+                    }
                 }
             }
+            Err(error) if backend::is_cancelled(&error) => RemoteTestView {
+                ok: false,
+                problems: Vec::new(),
+                reason: Some("测试已取消".to_string()),
+                elapsed_ms: None,
+            },
+            Err(error) => RemoteTestView {
+                ok: false,
+                problems: Vec::new(),
+                reason: Some(error),
+                elapsed_ms: None,
+            },
         }
-        Err(error) if backend::is_cancelled(&error) => RemoteTestView {
+    })
+    .await;
+
+    let elapsed_ms = Some(started.elapsed().as_millis() as u64);
+
+    match blocking_result {
+        Ok(mut view) => {
+            // Patch elapsed into whichever variant spawn_blocking produced.
+            view.elapsed_ms = elapsed_ms;
+            view
+        }
+        Err(join_error) => RemoteTestView {
             ok: false,
             problems: Vec::new(),
-            reason: Some("测试已取消".to_string()),
-            elapsed_ms,
-        },
-        Err(error) => RemoteTestView {
-            ok: false,
-            problems: Vec::new(),
-            reason: Some(error),
+            reason: Some(format!("spawn_blocking join failed: {join_error}")),
             elapsed_ms,
         },
     }
@@ -2348,6 +2387,7 @@ mod tests {
             remote_state: std::sync::RwLock::new(RemoteConnectionState::Idle),
             remote_reason: std::sync::RwLock::new(None),
             remote_ssh_child: std::sync::Mutex::new(None),
+            remote_profile_id: std::sync::RwLock::new(None),
         }
     }
 

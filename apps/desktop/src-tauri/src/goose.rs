@@ -129,6 +129,9 @@ pub struct BackendState {
     pub remote_reason: std::sync::RwLock<Option<String>>,
     /// The running SSH child for remote connections (T004).
     pub remote_ssh_child: Mutex<Option<crate::remote_ssh::SshSupervisor>>,
+    /// The profile id of the active remote connection (T004). Set by
+    /// `remote_connect` on success, cleared by `remote_disconnect`.
+    pub remote_profile_id: std::sync::RwLock<Option<String>>,
 }
 
 impl BackendState {
