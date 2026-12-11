@@ -26,3 +26,16 @@ export function formatBinding(binding: ShortcutBinding): string {
 export function ariaBinding(binding: ShortcutBinding): string {
   return formatWith(binding, "Control");
 }
+
+/**
+ * Title text for a control bound to a command: `label (Ctrl+K)`.
+ * Empty bindings interpolate the caller's localized unbound text: `label (未绑定)`.
+ */
+export function labeledBindingHint(
+  label: string,
+  bindings: ShortcutBinding[],
+  unbound: string,
+): string {
+  const combo = bindings.map(formatBinding).join(" / ");
+  return `${label} (${combo === "" ? unbound : combo})`;
+}

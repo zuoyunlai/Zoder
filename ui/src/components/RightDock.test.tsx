@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { setFeatureEnabled } from "../features";
+import { resetAll, setBinding } from "../shortcuts/store";
 import { useAppStore } from "../state/store";
 import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 import { RightDock, isRightMode } from "./RightDock";
@@ -35,6 +36,52 @@ afterEach(() => {
   cleanup();
   invokeMock.mockReset();
   setFeatureEnabled("Terminal", false);
+  resetAll();
+});
+
+describe("RightDock shortcut hints", () => {
+  it("titles the home entries with their dock keys", () => {
+    setFeatureEnabled("Terminal", true);
+
+    render(<RightDock {...props} mode="home" onModeChange={() => {}} />);
+
+    const files = screen.getByRole("button", { name: /^文件/ });
+    expect(files).toHaveAttribute("title", "文件 (Ctrl+Shift+E)");
+    expect(files).toHaveAttribute("aria-keyshortcuts", "Control+Shift+E");
+
+    const terminal = screen.getByRole("button", { name: /^终端/ });
+    expect(terminal).toHaveAttribute("title", "终端 (Ctrl+J)");
+    expect(terminal).toHaveAttribute("aria-keyshortcuts", "Control+J");
+  });
+
+  it("titles the files and terminal tabs with their dock keys", () => {
+    setFeatureEnabled("Terminal", true);
+
+    render(<RightDock {...props} mode="browser" onModeChange={() => {}} />);
+
+    const filesTab = screen.getByRole("button", { name: "文件" });
+    expect(filesTab).toHaveAttribute("title", "文件 (Ctrl+Shift+E)");
+    expect(filesTab).toHaveAttribute("aria-keyshortcuts", "Control+Shift+E");
+
+    const terminalTab = screen.getByRole("button", { name: "终端" });
+    expect(terminalTab).toHaveAttribute("title", "终端 (Ctrl+J)");
+    expect(terminalTab).toHaveAttribute("aria-keyshortcuts", "Control+J");
+
+    // Tabs without a command keep a plain title and no key attribute.
+    const browserTab = screen.getByRole("button", { name: "浏览器" });
+    expect(browserTab).toHaveAttribute("title", "浏览器");
+    expect(browserTab).not.toHaveAttribute("aria-keyshortcuts");
+  });
+
+  it("says unbound and drops aria-keyshortcuts for a removed dock key", () => {
+    setBinding("dock.files", null);
+
+    render(<RightDock {...props} mode="browser" onModeChange={() => {}} />);
+
+    const filesTab = screen.getByRole("button", { name: "文件" });
+    expect(filesTab).toHaveAttribute("title", "文件 (未绑定)");
+    expect(filesTab).not.toHaveAttribute("aria-keyshortcuts");
+  });
 });
 
 describe("RightDock browser mode", () => {

@@ -11,6 +11,7 @@ import type { ComponentProps } from "react";
 import type { InitializeResponse, SessionInfo } from "@agentclientprotocol/sdk";
 import { resetCapabilityProbes } from "../backendCapabilities";
 import { createProject } from "../projects";
+import { resetAll, setBinding } from "../shortcuts/store";
 import { useAppStore } from "../state/store";
 import { SessionList } from "./SessionList";
 
@@ -76,7 +77,47 @@ describe("SessionList", () => {
   afterEach(() => {
     cleanup();
     resetCapabilityProbes();
+    resetAll();
     useBackend(null);
+  });
+
+  it("advertises the new-session and rename keys on their controls", () => {
+    renderList();
+
+    const cta = screen.getByRole("button", { name: "新建会话" });
+    expect(cta).toHaveAttribute("title", "新建会话 (Ctrl+N)");
+    expect(cta).toHaveAttribute("aria-keyshortcuts", "Control+N");
+
+    const groupPlus = screen.getByRole("button", { name: "在 One 新建会话" });
+    expect(groupPlus).toHaveAttribute(
+      "title",
+      "在此工作区新建会话 (Ctrl+N)",
+    );
+    expect(groupPlus).toHaveAttribute("aria-keyshortcuts", "Control+N");
+
+    fireEvent.click(screen.getByRole("button", { name: "会话操作 Alpha" }));
+    const rename = within(screen.getByTestId("session-menu")).getByRole(
+      "button",
+      { name: "重命名" },
+    );
+    expect(rename).toHaveAttribute("title", "重命名 (F2)");
+    expect(rename).toHaveAttribute("aria-keyshortcuts", "F2");
+  });
+
+  it("says unbound and drops aria-keyshortcuts when the key is removed", () => {
+    setBinding("session.new", null);
+    renderList();
+
+    const cta = screen.getByRole("button", { name: "新建会话" });
+    expect(cta).toHaveAttribute("title", "新建会话 (未绑定)");
+    expect(cta).not.toHaveAttribute("aria-keyshortcuts");
+
+    const groupPlus = screen.getByRole("button", { name: "在 One 新建会话" });
+    expect(groupPlus).toHaveAttribute(
+      "title",
+      "在此工作区新建会话 (未绑定)",
+    );
+    expect(groupPlus).not.toHaveAttribute("aria-keyshortcuts");
   });
 
   it("shows a spinner for a background running session", () => {

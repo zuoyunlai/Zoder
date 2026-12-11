@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SHORTCUT_COMMANDS } from "./defaults";
-import { ariaBinding, formatBinding } from "./format";
+import { ariaBinding, formatBinding, labeledBindingHint } from "./format";
 
 describe("formatBinding", () => {
   it("pins the human-readable examples", () => {
@@ -51,6 +51,48 @@ describe("ariaBinding", () => {
     expect(ariaBinding({ key: "t" })).toBe("T");
     expect(ariaBinding({ key: "F2" })).toBe("F2");
     expect(ariaBinding({ key: "Escape" })).toBe("Escape");
+  });
+});
+
+describe("labeledBindingHint", () => {
+  it("appends a single combo to the label", () => {
+    expect(
+      labeledBindingHint("新建会话", [{ key: "n", ctrl: true }], "未绑定"),
+    ).toBe("新建会话 (Ctrl+N)");
+    expect(labeledBindingHint("重命名", [{ key: "F2" }], "未绑定")).toBe(
+      "重命名 (F2)",
+    );
+  });
+
+  it("joins several bindings with a slash", () => {
+    expect(
+      labeledBindingHint(
+        "文件",
+        [
+          { key: "e", ctrl: true, shift: true },
+          { key: "f", alt: true },
+        ],
+        "未绑定",
+      ),
+    ).toBe("文件 (Ctrl+Shift+E / Alt+F)");
+  });
+
+  it("falls back to the caller's unbound text for empty bindings", () => {
+    expect(labeledBindingHint("终端", [], "未绑定")).toBe("终端 (未绑定)");
+    expect(labeledBindingHint("Terminal", [], "Unbound")).toBe(
+      "Terminal (Unbound)",
+    );
+  });
+
+  it("never renders Meta or Cmd", () => {
+    for (const command of DEFAULT_SHORTCUT_COMMANDS) {
+      const hint = labeledBindingHint(
+        command.labelKey,
+        command.defaultBindings,
+        "未绑定",
+      );
+      expect(hint, command.id).not.toMatch(/Meta|Cmd|⌘/);
+    }
   });
 });
 

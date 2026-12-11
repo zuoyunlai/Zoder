@@ -139,6 +139,9 @@ import { setWorkspaceTrust } from "./workspaceTrust";
 import { ShortcutProvider } from "./shortcuts/ShortcutProvider";
 import { toPaletteCommand, useAppCommands } from "./shortcuts/useAppCommands";
 import { useShortcutBindings } from "./shortcuts/store";
+import { effectiveBindings } from "./shortcuts/conflicts";
+import { DEFAULT_SHORTCUT_COMMANDS } from "./shortcuts/defaults";
+import { ariaBinding, labeledBindingHint } from "./shortcuts/format";
 
 interface ModeState {
   currentModeId?: string;
@@ -1735,6 +1738,24 @@ export default function App() {
     (session) => !archivedSet.has(canonicalWorkspaceKey(session.cwd)),
   );
 
+  // Sidebar controls advertise their keys here; the palette rows below read the
+  // same override snapshot (FR-008/R22).
+  const shortcutBindings = useShortcutBindings();
+
+  /** Title and `aria-keyshortcuts` for a control that triggers `commandId` (FR-008). */
+  function shortcutHint(commandId: string, label: string) {
+    const meta = DEFAULT_SHORTCUT_COMMANDS.find(
+      (command) => command.id === commandId,
+    );
+    const bindings = meta ? effectiveBindings(meta, shortcutBindings) : [];
+    return {
+      title: labeledBindingHint(label, bindings, t("未绑定")),
+      // Hyphenated on purpose: React drops the camelCase aria-* keys it does not map.
+      "aria-keyshortcuts":
+        bindings.length > 0 ? bindings.map(ariaBinding).join(" ") : undefined,
+    };
+  }
+
   const leftPanel = (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between border-b border-border/70 px-3 py-2">
@@ -1753,7 +1774,7 @@ export default function App() {
           type="button"
           onClick={() => setLeftOpen(false)}
           aria-label={t("收起左侧栏")}
-          title={t("收起左侧栏")}
+          {...shortcutHint("sidebar.toggle", t("收起左侧栏"))}
           className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
           <PanelLeftClose className="h-4 w-4" />
@@ -1798,6 +1819,7 @@ export default function App() {
             type="button"
             onClick={() => setSettingsOpen(true)}
             aria-label={t("设置")}
+            {...shortcutHint("app.settings", t("设置"))}
             className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <Settings className="h-4 w-4" />
@@ -2111,7 +2133,6 @@ export default function App() {
 
   // The palette and the shortcut dispatcher (T007) read one command definition, so a
   // row's title, section and key hint cannot drift between the two surfaces (R22/R23).
-  const shortcutBindings = useShortcutBindings();
   const appCommands = useAppCommands(
     {
       // Toggle, so the palette row, Ctrl+, and the dispatcher all match (FR-007/AC-008).
@@ -2268,7 +2289,10 @@ export default function App() {
                 type="button"
                 onClick={toggleLeft}
                 aria-label={leftOpen ? t("收起左侧栏") : t("打开左侧栏")}
-                title={leftOpen ? t("收起左侧栏") : t("打开左侧栏")}
+                {...shortcutHint(
+                  "sidebar.toggle",
+                  leftOpen ? t("收起左侧栏") : t("打开左侧栏"),
+                )}
                 className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               >
                 <PanelLeft className="h-4 w-4" />

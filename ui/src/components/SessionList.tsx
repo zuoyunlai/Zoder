@@ -31,6 +31,10 @@ import { createVersionedStorage } from "../settings/schema";
 import { useT } from "../i18n";
 import { normalizeWorkspacePath, workspaceName } from "../workspace";
 import { isArchived } from "../sessionArchive";
+import { effectiveBindings } from "../shortcuts/conflicts";
+import { DEFAULT_SHORTCUT_COMMANDS } from "../shortcuts/defaults";
+import { ariaBinding, labeledBindingHint } from "../shortcuts/format";
+import { useShortcutBindings } from "../shortcuts/store";
 import type { AttentionKind } from "../state/attention";
 
 export interface SessionListProps {
@@ -185,6 +189,7 @@ export function SessionList({
 }: SessionListProps) {
   const t = useT();
   const sessionOpsOff = useCapability("sessionOps") === "off";
+  const shortcutBindings = useShortcutBindings();
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
   const [menuFor, setMenuFor] = useState<{
     group: SessionGroup;
@@ -204,6 +209,20 @@ export function SessionList({
     top: number;
     left: number;
   } | null>(null);
+
+  /** Title and `aria-keyshortcuts` for a control that triggers `commandId` (FR-008). */
+  function shortcutHint(commandId: string, label: string) {
+    const meta = DEFAULT_SHORTCUT_COMMANDS.find(
+      (command) => command.id === commandId,
+    );
+    const bindings = meta ? effectiveBindings(meta, shortcutBindings) : [];
+    return {
+      title: labeledBindingHint(label, bindings, t("未绑定")),
+      // Hyphenated on purpose: React drops the camelCase aria-* keys it does not map.
+      "aria-keyshortcuts":
+        bindings.length > 0 ? bindings.map(ariaBinding).join(" ") : undefined,
+    };
+  }
 
   function togglePin(id: string) {
     setPinned((previous) => {
@@ -366,6 +385,7 @@ export function SessionList({
             }
           }}
           disabled={!activeGroup}
+          {...shortcutHint("session.new", t("新建会话"))}
           className="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-primary-surface px-3 py-2 text-sm font-medium text-primary-surface-foreground shadow-sm transition-colors hover:bg-[var(--primary-surface-hover)] disabled:opacity-50"
         >
           <MessageSquarePlus className="h-4 w-4" />
@@ -468,7 +488,7 @@ export function SessionList({
                 <button
                   type="button"
                   aria-label={t("在 {name} 新建会话", { name: group.name })}
-                  title={t("在此工作区新建会话")}
+                  {...shortcutHint("session.new", t("在此工作区新建会话"))}
                   onClick={() =>
                     onNewSession(group.project ?? createProject(group.path))
                   }
@@ -794,6 +814,7 @@ export function SessionList({
                 setSessionMenu(null);
                 onRename(sessionMenu.session);
               }}
+              {...shortcutHint("session.rename", t("重命名"))}
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
             >
               <Pencil className="h-3.5 w-3.5" />
