@@ -3493,8 +3493,13 @@ mod tests {
     /// the job after `spawn` has already returned -- so a grandchild created in that
     /// window would sit outside the job.
     ///
-    /// That window is not known to have been hit: thirteen runs of this test in the
-    /// wrapper form (three idle, ten under 8-way CPU load) left no surviving `ping.exe`.
+    /// That window is not known to have been hit. Thirteen wrapper-form runs of this test
+    /// (three idle, ten under CPU load) passed, and a later batch of eight (four idle, four
+    /// under a verified 8-way `node` load) each captured a `tasklist` scan for `ping.exe`
+    /// immediately after the run -- no survivor in any of them. The same log carries a
+    /// control showing the scan really does see a live `ping.exe`, so the empty result is
+    /// the scan working, not the scan being blind
+    /// (`.build/t019b-fix1-leak-probe.log`, PROBE 3 / PROBE 4).
     /// The direct spawn is chosen for the guarantee it removes, not for a measured leak.
     #[cfg(windows)]
     fn stand_in_ssh_alive() -> crate::remote_ssh::SshSupervisor {
