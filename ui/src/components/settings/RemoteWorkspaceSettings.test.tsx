@@ -219,7 +219,7 @@ describe("RemoteWorkspaceSettings", () => {
     );
   });
 
-  it("renders four distinct messages for the four SSH error tags", async () => {
+  it("renders seven distinct messages for the seven SSH error tags", async () => {
     // AC-008: "分别显示不同提示" — the copy must differ pairwise, not just exist.
     // `unknown` is the sanitized stderr when there is any, and the generic line
     // only when there is not, so that case is exercised without details.
@@ -232,6 +232,21 @@ describe("RemoteWorkspaceSettings", () => {
       ],
       ["timeout", "连接超时，请检查网络和目标主机是否可达。", null],
       ["unreachable", "主机不可达，请检查网络连接。", null],
+      [
+        "missing_ssh",
+        "本机没有 OpenSSH（ssh.exe）。请在 Windows「设置 → 应用 → 可选功能」中安装「OpenSSH 客户端」，或用 where.exe ssh 自查后重试。",
+        null,
+      ],
+      [
+        "host_key_unknown",
+        "该主机的密钥未被信任，或与已有记录不一致。Zoder 不会替你接受主机密钥：请在系统终端用 ssh 连接一次，核对指纹后再试。",
+        null,
+      ],
+      [
+        "remote_command_missing",
+        "远程主机上找不到要启动的命令（例如 goose）。请在该主机上确认它已安装并在 PATH 中；这与本机是否装有 OpenSSH 无关。",
+        null,
+      ],
       ["unknown", "发生了未知错误。", null],
     ];
     const seen = new Map<string, string>();
@@ -249,7 +264,7 @@ describe("RemoteWorkspaceSettings", () => {
     }
 
     const texts = [...seen.values()];
-    expect(texts).toHaveLength(4);
-    expect(new Set(texts).size).toBe(4);
+    expect(texts).toHaveLength(7);
+    expect(new Set(texts).size).toBe(7);
   });
 });

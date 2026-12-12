@@ -338,7 +338,14 @@ describe("WorkspaceTree", () => {
   });
 
   it("keeps a remote refusal when the listing rejects while still remote", async () => {
-    useAppStore.setState({ workspaceScope: "remote" });
+    // "still remote" has to mean the browse gate is actually open. Scope alone is
+    // not enough — an SSH backend rests in "remote" with no live session — so this
+    // case ran behind a closed gate and proved nothing about the refusal path.
+    useAppStore.setState({
+      workspaceScope: "remote",
+      remoteState: "connected",
+      remoteProfileId: "p1",
+    });
     try {
       const refusal = "路径超出了允许的范围";
       const listDir = vi.fn(async () => {
@@ -355,7 +362,11 @@ describe("WorkspaceTree", () => {
         screen.getByText("远程目录为只读浏览，新建、重命名与删除不可用"),
       ).toBeInTheDocument();
     } finally {
-      useAppStore.setState({ workspaceScope: "local" });
+      useAppStore.setState({
+        workspaceScope: "local",
+        remoteState: "idle",
+        remoteProfileId: null,
+      });
     }
   });
 

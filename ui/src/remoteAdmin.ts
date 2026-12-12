@@ -15,6 +15,11 @@
  * no write, delete or rename wrapper here, because the backend has no such command.
  * Components go through this module rather than calling `invoke` directly so the
  * command names stay in one place (the rule `RemoteWorkspaceSettings.tsx` follows).
+ *
+ * It is a splitter, not a thin forwarder: a scoped reader picks the command per
+ * call, so `scopedListDir` issues the local `list_workspace_dir` when no remote
+ * session authorises the browse and only then the `remote_fs_*` one. Reading the
+ * name list alone therefore does not tell you which backend a call reaches.
  */
 import { invoke } from "@tauri-apps/api/core";
 import type { BackendProfile } from "./backendProfiles";

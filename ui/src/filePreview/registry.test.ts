@@ -407,11 +407,17 @@ describe("remote preview registry", () => {
     invokeMock.mockRejectedValueOnce(
       new Error("文件超出可预览大小（200 KB）"),
     );
-    await expect(
-      loadPreviewForMeta("/srv/proj", remoteFileMeta(entry("big.log")), {
-        remote: "p1",
-      }),
-    ).rejects.toThrow("文件超出可预览大小（200 KB）");
+    // Exact message, not a substring: `toThrow("…")` also passes on a re-wrapped
+    // "预览失败：文件超出可预览大小（200 KB）". And the command list proves the
+    // read really went remote — `mockRejectedValueOnce` hits whichever invoke runs
+    // first, so without it the case passed even on a fallback to the local reader.
+    const failure = await loadPreviewForMeta(
+      "/srv/proj",
+      remoteFileMeta(entry("big.log")),
+      { remote: "p1" },
+    ).catch((error: unknown) => error);
+    expect((failure as Error).message).toBe("文件超出可预览大小（200 KB）");
+    expect(commands()).toEqual(["remote_fs_read_text"]);
   });
 
   it("keys a cached remote body by profile", async () => {

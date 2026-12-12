@@ -7,6 +7,7 @@ import {
   remoteDisplayError,
   remoteErrorFrom,
   remoteProfileIdFrom,
+  type RemoteErrorType,
   type RemoteStatusView,
 } from "./remoteStatus";
 
@@ -125,6 +126,81 @@ describe("remoteBannerProps", () => {
   });
 });
 
+describe("RemoteErrorType whitelist (FR-008)", () => {
+  /**
+   * Copied from `SshError::type_tag()` in `apps/desktop/src-tauri/src/remote_ssh.rs`
+   * (find it with `grep -n "fn type_tag"` — the line number moves with every
+   * backend slice). Rust is the authority; this list is the drift tripwire.
+   *
+   * Two layers are pinned on purpose, because the failure this guards is silent:
+   * a tag Rust emits that the UI does not name is neither a build error nor a
+   * red test, it is "发生了未知错误" on the user's screen.
+   * - `EVERY_TAG` is a compile-time exhaustiveness check: adding a member to
+   *   `RemoteErrorType` without adding it here fails `tsc -b`.
+   * - the loop below is the runtime whitelist, i.e. `asRemoteErrorType`'s switch,
+   *   which is the arm that actually drops a tag into `unknown`.
+   * What neither can catch is Rust adding a tag without anyone editing this file;
+   * the type system cannot see the backend. Recorded as a limitation.
+   */
+  const RUST_TYPE_TAGS = [
+    "auth_failed",
+    "timeout",
+    "unreachable",
+    "missing_ssh",
+    "host_key_unknown",
+    "remote_command_missing",
+    "unknown",
+  ] as const;
+
+  const EVERY_TAG: Record<RemoteErrorType, true> = {
+    auth_failed: true,
+    timeout: true,
+    unreachable: true,
+    missing_ssh: true,
+    host_key_unknown: true,
+    remote_command_missing: true,
+    unknown: true,
+  };
+
+  it("names exactly the tags type_tag() emits", () => {
+    expect(Object.keys(EVERY_TAG).sort()).toEqual([...RUST_TYPE_TAGS].sort());
+  });
+
+  it.each(RUST_TYPE_TAGS)("keeps %s as itself instead of unknown", (tag) => {
+    expect(
+      remoteBannerProps({
+        error: null,
+        remoteState: "error",
+        remoteError: { type: tag, details: null, reason: null },
+      }).errorType,
+    ).toBe(tag);
+  });
+
+  it("keeps a post-connect tag on a payload with empty details", () => {
+    // `reconcile_remote_liveness` can degrade a session the UI already shows as
+    // connected, and on the default Windows path ssh.exe exits 255 with no
+    // stderr: the tag is then the only signal in the payload. Nothing may make an
+    // error type imply "the dial never worked".
+    const view: RemoteStatusView = {
+      state: "error",
+      profileId: "dev-box",
+      errorType: "remote_command_missing",
+      errorDetails: "",
+      reason: "",
+    };
+    expect(
+      remoteBannerProps({
+        error: null,
+        remoteState: normalizeRemoteState(view.state),
+        remoteError: remoteErrorFrom(view),
+      }),
+    ).toEqual({
+      errorType: "remote_command_missing",
+      errorDetails: null,
+    });
+  });
+});
+
 describe("remoteDisplayError", () => {
   it("returns null instead of inventing a placeholder", () => {
     expect(remoteDisplayError("idle", null)).toBeNull();
@@ -165,5 +241,9 @@ describe("remoteBrowseProfileId", () => {
 
   it("refuses an empty profile id", () => {
     expect(remoteBrowseProfileId({ ...open, remoteProfileId: null })).toBeNull();
+    // `""` is not a profile the backend can resolve. Consumers split on this:
+    // `remoteAdmin.ts` and `registry.ts` use truthy checks while the tree used
+    // `!== null`, so an empty id passed one caller and not the other.
+    expect(remoteBrowseProfileId({ ...open, remoteProfileId: "" })).toBeNull();
   });
 });
