@@ -8,6 +8,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { Check, Copy, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
+import { useFeature } from "../../features";
 import { logError } from "../../log";
 import { useAppStore } from "../../state/store";
 import { BUNDLED_BACKEND_ID } from "../../workspace";
@@ -61,8 +62,11 @@ function validProfileId(id: string): boolean {
  * The id derived from a display name: lower case, one separator per run of
  * anything else, and a legal first character (Rust rejects a leading `-`, `.` or
  * `_`). Truncated to the 64 characters `valid_profile_id` accepts.
+ *
+ * Exported for the remote workspace panel, which saves SSH profiles through the
+ * same `backend_save` path and must produce the same ids (FR-001).
  */
-function slugify(name: string): string {
+export function slugify(name: string): string {
   return name
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-")
@@ -1031,6 +1035,7 @@ type TestState =
  */
 export function BackendSettings(): ReactElement {
   const t = useT();
+  const remoteWorkspaceEnabled = useFeature("RemoteWorkspace");
   const status = useAppStore((state) => state.status);
   const [list, setList] = useState<BackendListView | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -1427,9 +1432,11 @@ export function BackendSettings(): ReactElement {
 
               {isSsh ? (
                 <p className="text-xs text-muted-foreground">
-                  {t(
-                    "SSH 后端暂不支持在此编辑；SSH 配置会随远程工作区功能提供。",
-                  )}
+                  {remoteWorkspaceEnabled
+                    ? t("SSH 后端在这里只作展示；请在「远程工作区」中编辑、连接与断开。")
+                    : t(
+                        "SSH 后端暂不支持在此编辑；SSH 配置会随远程工作区功能提供。",
+                      )}
                 </p>
               ) : null}
 

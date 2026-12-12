@@ -63,6 +63,8 @@ import { mergeSlashCommands } from "./slashCommands";
 import { logError } from "./log";
 import { invalidateLspCache, isDiagnosticsSource } from "./lsp";
 import { errorMessage } from "./errors";
+import { remoteStatus } from "./remoteAdmin";
+import { REMOTE_CHANGED_EVENT, remoteBannerProps, type RemoteStatusView } from "./remoteStatus";
 import { createVersionedStorage } from "./settings/schema";
 import { dispatchLocalControl, LocalControlError } from "./localControl";
 import { useFeature } from "./features";
@@ -306,6 +308,7 @@ export default function App() {
   const contextChipsEnabled = useFeature("ContextChips");
   const elicitationEnabled = useFeature("Elicitation");
   const symbolIndexEnabled = useFeature("SymbolIndex");
+  const remoteWorkspaceEnabled = useFeature("RemoteWorkspace");
   const queued = useAppStore((state) => state.queued);
   const running = useAppStore((state) => state.running);
   const sessions = useAppStore((state) => state.sessions);
@@ -380,6 +383,12 @@ export default function App() {
   const modes = useAppStore((state) => state.modes);
   const configOptions = useAppStore((state) => state.configOptions);
   const error = useAppStore((state) => state.error);
+  const remoteState = useAppStore((state) => state.remoteState);
+  const remoteError = useAppStore((state) => state.remoteError);
+  // The classified SSH failure, if that is what is wrong. `remoteBannerProps`
+  // yields nothing while a local handshake error is already on screen, so a
+  // failed local connect never gets relabelled as an SSH problem (FR-008).
+  const sshBanner = remoteBannerProps({ error, remoteState, remoteError });
   const notice = useAppStore((state) => state.notice);
   const permission = useAppStore((state) => state.permission);
   const elicitation = useAppStore((state) => state.elicitation);
@@ -1306,6 +1315,44 @@ export default function App() {
       unlisten?.();
     };
   }, []);
+
+  // Remote workspace connection state (FR-002, FR-005). The initial read seeds the
+  // banner for a session that predates this window, and every change arrives on
+  // `remote://changed`. `applyRemoteStatus` is what hands the scope over to the
+  // remote directory and back again, so this effect stays a transport.
+  //
+  // Gated on the feature flag: with `RemoteWorkspace` off the app must not issue
+  // any ssh-related call at all (FR-009 / NFR-007 / AC-009).
+  useEffect(() => {
+    if (!remoteWorkspaceEnabled || !isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void (async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      if (disposed) return;
+      const dispose = await listen<RemoteStatusView>(
+        REMOTE_CHANGED_EVENT,
+        (event) => {
+          useAppStore.getState().applyRemoteStatus(event.payload);
+        },
+      );
+      // The effect may have been disposed while `listen` was in flight.
+      if (disposed) {
+        dispose();
+        return;
+      }
+      unlisten = dispose;
+    })().catch((error) => logError("remote-changed", error));
+    void remoteStatus()
+      .then((status) => {
+        if (!disposed) useAppStore.getState().applyRemoteStatus(status);
+      })
+      .catch((error) => logError("remote-status", error));
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [remoteWorkspaceEnabled]);
 
   useEffect(() => {
     let cancelled = false;
@@ -2408,6 +2455,8 @@ export default function App() {
             <ConnectionBanner
               status={status}
               error={error}
+              errorType={sshBanner.errorType}
+              errorDetails={sshBanner.errorDetails}
               onReconnect={() => void init()}
             />
 

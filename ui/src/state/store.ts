@@ -66,6 +66,15 @@ import {
 } from "../preferences";
 import { harnessStatusLine } from "../harnessStatus";
 import { errorMessage } from "../errors";
+import { remoteConnect, remoteDisconnect } from "../remoteAdmin";
+import {
+  normalizeRemoteState,
+  remoteErrorFrom,
+  remoteProfileIdFrom,
+  type RemoteConnectionState,
+  type RemoteErrorInfo,
+  type RemoteStatusView,
+} from "../remoteStatus";
 import {
   compareSkillsLock,
   loadSkillsLock,
@@ -179,6 +188,14 @@ export interface AppState {
   sessions: SessionInfo[];
   workspace: string;
   workspaceScope: "local" | "remote";
+  /**
+   * Remote workspace connection, mirrored from `RemoteStatusView` (FR-002).
+   * Runtime state only: the ssh child dies with the process, so a restart is
+   * always `idle` and nothing here joins a persisted schema.
+   */
+  remoteState: RemoteConnectionState;
+  remoteProfileId: string | null;
+  remoteError: RemoteErrorInfo | null;
   workspaceTrust: WorkspaceTrust | "unknown";
   workspaceTrustLoaded: boolean;
   workspaceTrustPrompt: { path: string } | null;
@@ -211,6 +228,12 @@ export interface AppState {
   applyBackendStatus(status: BackendStatus): void;
   retryBackend(): Promise<void>;
   restoreBundledBackend(): Promise<void>;
+  /** Mirrors one `remote://changed` payload (FR-002) and follows it with the scope. */
+  applyRemoteStatus(view: RemoteStatusView): void;
+  /** Connects a profile and enters its remote scope; resolves success. */
+  connectRemote(profileId: string): Promise<boolean>;
+  /** Stops the ssh child first, then hands the scope back to local (FR-011). */
+  disconnectRemote(): Promise<void>;
   newSession(recipeId?: string): Promise<void>;
   openSession(id: string): Promise<void>;
   openSideChat(): Promise<void>;
@@ -469,6 +492,13 @@ function createState(
   // different value on a non-error status means the runtime was replaced and
   // the cached UI state belongs to the old one (FR-009).
   let runtimeKey: string | null = null;
+  // The workspace the UI held before a remote scope took over, and the path
+  // `remote_connect` handed back for the current connection. Both stay in memory
+  // because `saveWorkspace` is keyed by backend id alone: without a copy of the
+  // local path, returning from a remote session would have nothing to restore and
+  // the remote directory would remain as the local record (FR-011, AC-011).
+  let localWorkspaceBeforeRemote: string | null = null;
+  let remoteWorkspacePath: string | null = null;
   const activeRunBySession = new Map<string, string>();
   const hiddenSessionIds = new Set<string>();
   const SIDE_CHAT_KEY = "zoder.sideChat.session";
@@ -1888,6 +1918,29 @@ function createState(
     }
   }
 
+  /**
+   * Hands the workspace back to local after a remote session ends, however it
+   * ended: a disconnect event, a failed dial, or an explicit user action.
+   * Idempotent — an already-local scope does nothing, so the `remote://changed`
+   * handler and a command's own follow-up cannot switch twice.
+   */
+  async function returnToLocalScope(): Promise<void> {
+    remoteWorkspacePath = null;
+    if (get().workspaceScope !== "remote") {
+      localWorkspaceBeforeRemote = null;
+      return;
+    }
+    const local = localWorkspaceBeforeRemote;
+    localWorkspaceBeforeRemote = null;
+    if (!local) {
+      // Nothing was captured, so there is no path to restore; only the scope claim
+      // is wrong and dropping it is the honest fix.
+      set({ workspaceScope: "local" });
+      return;
+    }
+    await get().enterScope("local", local);
+  }
+
   return {
     status: "connecting",
     backendStatus: null,
@@ -1896,6 +1949,9 @@ function createState(
     sessions: [],
     workspace: "",
     workspaceScope: "local",
+    remoteState: "idle",
+    remoteProfileId: null,
+    remoteError: null,
     workspaceTrust: "unknown",
     workspaceTrustLoaded: false,
     workspaceTrustPrompt: null,
@@ -2075,6 +2131,101 @@ function createState(
       } catch (error) {
         logError("backend-restore-bundled", error);
       }
+    },
+
+    applyRemoteStatus(view) {
+      const state = normalizeRemoteState(view.state);
+      set({
+        remoteState: state,
+        remoteProfileId: remoteProfileIdFrom(view),
+        remoteError: remoteErrorFrom(view),
+      });
+      if (state === "connected") {
+        // The path only comes from the `remote_connect` result, never from the
+        // profile: an edited-but-unused `remoteWorkspace` would otherwise be
+        // adopted silently. When the promise has not resolved yet, `connectRemote`
+        // performs the same call with the path it was handed.
+        if (remoteWorkspacePath) {
+          void get().enterScope("remote", remoteWorkspacePath);
+        }
+        return;
+      }
+      if (state === "idle") {
+        void returnToLocalScope();
+      }
+    },
+
+    async connectRemote(profileId) {
+      if (!isTauri()) return false;
+      if (get().remoteState === "connecting") return false;
+      // Leaving a remote session for another one, or retrying the same profile:
+      // the old ssh child must not outlive the session it was authorised for
+      // (FR-011, AC-002). `remote_disconnect` is idempotent, so an idle state
+      // costs one no-op round trip.
+      if (get().workspaceScope === "remote" || get().remoteState === "connected") {
+        await get().disconnectRemote();
+      }
+      if (get().workspaceScope === "local" && get().workspace) {
+        localWorkspaceBeforeRemote = get().workspace;
+      }
+      set({
+        remoteState: "connecting",
+        remoteProfileId: profileId,
+        remoteError: null,
+      });
+      try {
+        const path = await remoteConnect(profileId);
+        remoteWorkspacePath = path;
+        // FR-005: entering the remote scope is unconditional, even when a local
+        // workspace was already open.
+        await get().enterScope("remote", path);
+        set({
+          remoteState: "connected",
+          remoteProfileId: profileId,
+          remoteError: null,
+        });
+        return true;
+      } catch (error) {
+        const state = get().remoteState;
+        if (state !== "error") {
+          if (state === "connecting") {
+            // The dial failed after `Connecting`, so the classified event is still
+            // on its way; `remote_connect`'s own rejection string is raw stderr and
+            // must not reach the UI (NFR-005).
+            set({
+              remoteState: "error",
+              remoteError: { type: "unknown", details: null, reason: null },
+            });
+          } else {
+            // Refused before anything was spawned: this is the backend's validation
+            // or trust text, which is safe to show and is what the user can act on.
+            set({
+              remoteState: "error",
+              remoteError: {
+                type: "unknown",
+                details: errorMessage(error),
+                reason: null,
+              },
+            });
+          }
+        }
+        await returnToLocalScope();
+        return false;
+      }
+    },
+
+    async disconnectRemote() {
+      set({ remoteState: "idle", remoteProfileId: null, remoteError: null });
+      if (isTauri()) {
+        try {
+          await remoteDisconnect();
+        } catch (error) {
+          logError("remote-disconnect", error);
+        }
+      }
+      // Ordered on purpose: the child is stopped before the scope is handed back,
+      // so no ssh process survives the session that authorised it (AC-002).
+      await returnToLocalScope();
     },
 
     async openSideChat() {

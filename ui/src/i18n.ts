@@ -1763,6 +1763,43 @@ const EN: Record<string, string> = {
   "主机不可达，请检查网络连接。":
     "Host unreachable. Check network connection.",
   "发生了未知错误。": "An unknown error occurred.",
+  "SSH 后端在这里只作展示；请在「远程工作区」中编辑、连接与断开。":
+    "SSH backends are shown here only. Edit, connect and disconnect them under Remote Workspace.",
+  "SSH 配置标识“{id}”已存在，保存会覆盖该配置；确定继续吗？":
+    "The SSH profile id “{id}” already exists. Saving overwrites it. Continue?",
+  "主机": "Host",
+  "主机不能为空。": "Host is required.",
+  "删除 SSH 配置“{name}”？": "Delete the SSH profile “{name}”?",
+  "只保存路径；私钥由系统 OpenSSH 或 agent 读取，Zoder 不保存其内容。":
+    "Only the path is stored. Your system OpenSSH or agent reads the key; Zoder never stores its contents.",
+  "只允许小写字母、数字与 . _ -。":
+    "Lowercase letters, digits and . _ - only.",
+  "名称不能为空。": "Name is required.",
+  "复制 {name}": "Copy {name}",
+  "新建 SSH 配置": "New SSH profile",
+  "标识": "ID",
+  "标识不能为空。": "ID is required.",
+  "用户名": "Username",
+  "用户名不能为空。": "Username is required.",
+  "确认信任": "Confirm trust",
+  "确认信任 {name}": "Confirm trust for {name}",
+  "私钥文件路径（可选）": "Identity file path (optional)",
+  "端口": "Port",
+  "端口必须是 1–65535 的整数。": "Port must be a whole number from 1 to 65535.",
+  "编辑 SSH 配置": "Edit SSH profile",
+  "还没有 SSH 远程工作区配置。": "No SSH remote workspace profiles yet.",
+  "远程启动命令": "Remote start command",
+  "远程命令不能为空。": "Remote command is required.",
+  "远程命令会在远端以你的 SSH 用户身份执行；认证只用密钥或 agent，没有密码字段。":
+    "The remote command runs on the host as your SSH user. Authentication uses a key or agent only — there is no password field.",
+  "远程工作区操作失败：{message}": "Remote workspace action failed: {message}",
+  "远程工作目录": "Remote workspace directory",
+  "远程工作目录不能为空。": "Remote workspace directory is required.",
+  "连接": "Connect",
+  "连接 {name}": "Connect to {name}",
+  "配置只保存主机、用户、端口、密钥文件路径与远程目录；不保存密码，也不读取私钥内容。":
+    "The profile stores only host, user, port, identity file path and remote directory. It stores no password and never reads key contents.",
+  "需要确认信任": "Trust confirmation needed",
 };
 
 export function hasEnglishTranslation(key: string): boolean {

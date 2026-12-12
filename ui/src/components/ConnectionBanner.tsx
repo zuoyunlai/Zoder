@@ -50,7 +50,7 @@ export function ConnectionBanner({
   }
 
   if (error || errorType) {
-    const displayMessage = resolveErrorMessage(
+    const displayMessage = resolveSshErrorMessage(
       t,
       errorType,
       errorDetails,
@@ -95,7 +95,12 @@ export function ConnectionBanner({
   return null;
 }
 
-function resolveErrorMessage(
+/**
+ * The one place the four SSH error tags become copy. The settings panel renders
+ * the same line next to the profile that failed, so an import beats a second
+ * table that can drift (FR-008, AC-008).
+ */
+export function resolveSshErrorMessage(
   t: (key: string) => string,
   errorType: SshErrorType | null | undefined,
   errorDetails: string | null | undefined,

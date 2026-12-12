@@ -1,23 +1,227 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+
+import { setFeatureEnabled } from "../../features";
+
+const { invokeMock, storeState } = vi.hoisted(() => ({
+  invokeMock: vi.fn(),
+  storeState: {
+    status: "ready" as string,
+    remoteState: "idle" as string,
+    remoteProfileId: null as string | null,
+    remoteError: null as unknown,
+    workspaceScope: "local" as string,
+    workspace: "" as string,
+    connectRemote: vi.fn(),
+    disconnectRemote: vi.fn(),
+  },
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => true,
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+
+vi.mock("../../state/store", () => ({
+  useAppStore: (selector: (state: typeof storeState) => unknown) =>
+    selector(storeState),
+}));
 
 import { RemoteWorkspaceSettings } from "./RemoteWorkspaceSettings";
+import type { BackendProfile } from "../../backendProfiles";
+
+const DEV_BOX: BackendProfile = {
+  id: "dev",
+  name: "Dev box",
+  trustedHash: null,
+  transport: {
+    kind: "ssh",
+    host: "dev.example.com",
+    user: "zoder",
+    port: 2222,
+    identityFile: "C:\\keys\\id_ed25519",
+    remoteCommand: "goose acp",
+    remoteWorkspace: "/srv/project",
+    connectTimeoutMs: 5000,
+  },
+};
+
+/** A bundled-only list plus whatever SSH profiles the case needs. */
+function serveProfiles(profiles: BackendProfile[]): void {
+  invokeMock.mockImplementation((command: string) => {
+    if (command === "backend_list") {
+      return Promise.resolve({
+        activeId: "bundled",
+        profiles: [
+          {
+            id: "claude-code",
+            name: "Claude Code",
+            transport: {
+              kind: "stdio",
+              command: "claude",
+              args: [],
+              cwd: "D:\\work",
+              envNames: [],
+            },
+          },
+          ...profiles,
+        ],
+        warning: "",
+      });
+    }
+    return Promise.resolve(null);
+  });
+}
+
+function resetStore(): void {
+  storeState.remoteState = "idle";
+  storeState.remoteProfileId = null;
+  storeState.remoteError = null;
+  storeState.workspaceScope = "local";
+  storeState.workspace = "";
+  storeState.connectRemote.mockReset();
+  storeState.disconnectRemote.mockReset();
+}
 
 describe("RemoteWorkspaceSettings", () => {
-  afterEach(cleanup);
-
-  it("renders_settings_section", () => {
-    render(<RemoteWorkspaceSettings />);
-    expect(
-      document.querySelector(".remote-workspace-settings, .space-y-4"),
-    ).toBeTruthy();
+  beforeEach(() => {
+    invokeMock.mockReset();
+    resetStore();
+    setFeatureEnabled("RemoteWorkspace", true);
   });
 
-  it("shows_title_and_description", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    cleanup();
+    resetStore();
+    setFeatureEnabled("RemoteWorkspace", false);
+  });
+
+  it("renders nothing and issues no invoke while the flag is off", () => {
+    // AC-009 / FR-009: a disabled flag must not reach the SSH surface at all, so
+    // the guard is "zero calls", not merely "nothing painted".
+    setFeatureEnabled("RemoteWorkspace", false);
+    serveProfiles([DEV_BOX]);
+    const { container } = render(<RemoteWorkspaceSettings />);
+    expect(container.innerHTML).toBe("");
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("lists saved SSH profiles with their target and actions", async () => {
+    serveProfiles([DEV_BOX]);
     render(<RemoteWorkspaceSettings />);
-    expect(screen.getByText("远程工作区")).toBeInTheDocument();
+
+    expect(await screen.findByText("Dev box")).toBeInTheDocument();
+    // `describeBackendTarget` splits the target across more than one element, so
+    // the assertion is presence rather than a single unique match.
     expect(
-      screen.getByText("配置到远程后端的 SSH 连接"),
+      (await screen.findAllByText(/dev\.example\.com:2222/)).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByLabelText("连接 Dev box")).toBeInTheDocument();
+    expect(screen.getByLabelText("测试 Dev box 的连接")).toBeInTheDocument();
+  });
+
+  it("hides non-SSH profiles", async () => {
+    serveProfiles([DEV_BOX]);
+    render(<RemoteWorkspaceSettings />);
+    await screen.findByText("Dev box");
+    expect(screen.queryByText("Claude Code")).toBeNull();
+  });
+
+  it("shows the empty state with a create entry when no SSH profile exists", async () => {
+    serveProfiles([]);
+    render(<RemoteWorkspaceSettings />);
+
+    expect(
+      await screen.findByText("还没有 SSH 远程工作区配置。"),
     ).toBeInTheDocument();
+    // The header and the empty state both offer creation, so either is enough.
+    expect(
+      (await screen.findAllByRole("button", { name: "新建 SSH 配置" })).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("opens the SSH form with the FR-001 fields and no password input", async () => {
+    // FR-001 / NFR-001 / AC-001: authentication is key or agent only. A password
+    // field would be a compliance failure, so it is asserted structurally.
+    serveProfiles([]);
+    render(<RemoteWorkspaceSettings />);
+    const [create] = await screen.findAllByRole("button", {
+      name: "新建 SSH 配置",
+    });
+    fireEvent.click(create);
+
+    // Fields that carry a hint fold that hint into the label's accessible name,
+    // so each is matched by its stem rather than the whole string.
+    expect(screen.getByLabelText(/主机/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/用户名/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/端口/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/私钥文件路径/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/远程启动命令/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/远程工作目录/)).toBeInTheDocument();
+    expect(document.querySelector('input[type="password"]')).toBeNull();
+  });
+
+  it("disables connecting and says so while a dial is in flight", async () => {
+    serveProfiles([DEV_BOX]);
+    storeState.remoteState = "connecting";
+    // The row only swaps its own label when it is the profile being dialled, so a
+    // connecting state for some other profile must still disable it but stay plain.
+    storeState.remoteProfileId = "dev";
+    render(<RemoteWorkspaceSettings />);
+
+    const connect = await screen.findByLabelText("连接 Dev box");
+    expect(connect).toBeDisabled();
+    expect(connect).toHaveTextContent("正在连接…");
+  });
+
+  it("offers disconnect only for the connected profile", async () => {
+    serveProfiles([DEV_BOX]);
+    storeState.remoteState = "connected";
+    storeState.remoteProfileId = "dev";
+    render(<RemoteWorkspaceSettings />);
+
+    const buttons = await screen.findAllByText("断开");
+    expect(buttons).toHaveLength(1);
+  });
+
+  it("hands the profile id to the store when connecting", async () => {
+    serveProfiles([DEV_BOX]);
+    render(<RemoteWorkspaceSettings />);
+
+    fireEvent.click(await screen.findByLabelText("连接 Dev box"));
+    await waitFor(() =>
+      expect(storeState.connectRemote).toHaveBeenCalledWith("dev"),
+    );
+  });
+
+  it("renders four distinct messages for the four SSH error tags", async () => {
+    // AC-008: "分别显示不同提示" — the copy must differ pairwise, not just exist.
+    // `unknown` is the sanitized stderr when there is any, and the generic line
+    // only when there is not, so that case is exercised without details.
+    serveProfiles([DEV_BOX]);
+    const cases: Array<[string, string, string | null]> = [
+      ["auth_failed", "SSH 认证失败，请检查密钥文件。", null],
+      ["timeout", "连接超时，请检查网络和目标主机是否可达。", null],
+      ["unreachable", "主机不可达，请检查网络连接。", null],
+      ["unknown", "发生了未知错误。", null],
+    ];
+    const seen = new Map<string, string>();
+
+    for (const [type, copy, details] of cases) {
+      cleanup();
+      resetStore();
+      storeState.remoteState = "error";
+      storeState.remoteProfileId = "dev";
+      storeState.remoteError = { type, details, reason: null };
+      render(<RemoteWorkspaceSettings />);
+      const line = await screen.findByText(copy);
+      expect(line).toBeInTheDocument();
+      seen.set(type, line.textContent ?? "");
+    }
+
+    const texts = [...seen.values()];
+    expect(texts).toHaveLength(4);
+    expect(new Set(texts).size).toBe(4);
   });
 });
