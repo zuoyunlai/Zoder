@@ -3494,12 +3494,12 @@ mod tests {
     /// window would sit outside the job.
     ///
     /// That window is not known to have been hit. Thirteen wrapper-form runs of this test
-    /// (three idle, ten under CPU load) passed, and a later batch of eight (four idle, four
-    /// under a verified 8-way `node` load) each captured a `tasklist` scan for `ping.exe`
-    /// immediately after the run -- no survivor in any of them. The same log carries a
-    /// control showing the scan really does see a live `ping.exe`, so the empty result is
-    /// the scan working, not the scan being blind
-    /// (`.build/t019b-fix1-leak-probe.log`, PROBE 3 / PROBE 4).
+    /// passed (`.build/t019b-fix1-cmdexe-leak.log`, `.build/t019b-fix1-cmdexe-leak-load.log`);
+    /// neither log records a load alongside them, so they count as idle runs. A later batch of
+    /// eight (`.build/t019b-fix1-leak-probe.log` PROBE 4: four idle, four under a verified
+    /// 8-way `node` load) scanned `tasklist` for `ping.exe` after every run and found no
+    /// survivor, and PROBE 3 in the same log is the positive control showing the scan does see
+    /// a live `ping.exe` -- so the empty results are the scan working, not the scan being blind.
     /// The direct spawn is chosen for the guarantee it removes, not for a measured leak.
     #[cfg(windows)]
     fn stand_in_ssh_alive() -> crate::remote_ssh::SshSupervisor {
@@ -3852,8 +3852,15 @@ mod tests {
         let wrote = body
             .find("set_remote_state(state, RemoteConnectionState::Error")
             .expect("reconcile degrades a dead child to error");
+        // Collapsed so the pin survives re-indentation, and matched as one contiguous
+        // expression so an unrelated `.read()` in this span -- or the word `remote_state`
+        // appearing inside the comment above the write -- cannot satisfy it.
+        let collapsed: String = body[drained..wrote]
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
         assert!(
-            body[drained..wrote].contains(".read()"),
+            collapsed.contains(".remote_state.read()"),
             "the verdict is written without re-reading the state it depends on, so a \
              connect that finished during the drain gets clobbered"
         );
