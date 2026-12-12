@@ -162,8 +162,8 @@ export function WorkspaceTree({
       // and the already-sanitized Chinese string is shown verbatim.
       //
       // Re-check the gate the request was admitted by, not the scope: `disconnectRemote`
-      // clears `remoteState`/`remoteProfileId` before it awaits the scope handover
-      // (store.ts:2249/2257), so a rejection landing in that window would still see
+      // clears `remoteState`/`remoteProfileId` in its closing `set`, before it awaits
+      // the scope handover, so a rejection landing in that window would still see
       // scope "remote" and be treated as a live answer.
       if (requestedRemote && !remoteBrowseProfileId(useAppStore.getState())) {
         setNodes((previous) => ({

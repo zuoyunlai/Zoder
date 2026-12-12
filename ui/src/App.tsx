@@ -1515,10 +1515,11 @@ export default function App() {
           // dead channel) and the sanitized Chinese string is shown verbatim.
           //
           // The browse gate is re-checked rather than the scope, because that is what the
-          // read was admitted by: `disconnectRemote` clears `remoteState` and
-          // `remoteProfileId` before it awaits the scope handover (store.ts:2249/2257),
-          // so for that whole window the scope still reads "remote" while the backend is
-          // already refusing. Keying on the scope alone let the refusal through.
+          // read was admitted by: `disconnectRemote` clears `remoteState` — and
+          // `remoteProfileId` as well, on the branch where the stop succeeded — in its
+          // closing `set`, before it awaits the scope handover, so for that whole window
+          // the scope still reads "remote" while the backend is already refusing. Keying
+          // on the scope alone let the refusal through.
           if (remote && !remoteBrowseProfileId(useAppStore.getState())) {
             return;
           }

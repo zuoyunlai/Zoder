@@ -445,4 +445,59 @@ describe("remote scope handover", () => {
     expect(calls("backend_test_cancel")).toHaveLength(0);
     expect(store.getState().remoteState).toBe("connected");
   });
+
+  it("lets a swallowed cancel be raised again", async () => {
+    // Review F2. `backend_test_cancel` takes the flag out of the slot, so a repeat
+    // raise is a no-op on the Rust side — but a cancel that arrives *before*
+    // `remote_connect` registers (bootstrap.rs's `register_test_cancel()`) raises
+    // nothing for this dial at all, and the user's only way out is to press again.
+    // A once-per-dial guard turns that race into a UI frozen on `connecting` until
+    // the connect timeout, which is the failure this slice exists to prevent.
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "remote_connect") return new Promise(() => {});
+      return undefined;
+    });
+    const store = harness();
+    void store.getState().connectRemote("dev");
+
+    await store.getState().cancelRemoteConnect();
+    await store.getState().cancelRemoteConnect();
+
+    expect(calls("backend_test_cancel")).toHaveLength(2);
+    // Still no authorship of the state: the retry may raise, not settle.
+    expect(store.getState().remoteState).toBe("connecting");
+    expect(store.getState().remoteError).toBeNull();
+  });
+
+  it("clears the dialled profile when the cancelled dial settles on idle", async () => {
+    // Review F9. The fallback mirrors Rust's `Idle` arm, and leaving the id of a
+    // session nobody holds standing there is a half-written state: the row would
+    // keep claiming to be the dialled one. Nothing downstream reads it today
+    // (`remoteBrowseProfileId` also requires `connected`), so this is settledness
+    // rather than a leak — which is exactly why it needs its own assertion.
+    let rejectDial: (error: unknown) => void = () => {};
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "remote_connect") {
+        return new Promise<string>((_resolve, reject) => {
+          rejectDial = reject;
+        });
+      }
+      if (command === "backend_test_cancel") {
+        rejectDial(new Error("backend start cancelled"));
+        return undefined;
+      }
+      return undefined;
+    });
+    const store = harness();
+    const dial = store.getState().connectRemote("dev");
+    expect(store.getState().remoteProfileId).toBe("dev");
+
+    await store.getState().cancelRemoteConnect();
+    await expect(dial).resolves.toBe(false);
+
+    const state = store.getState();
+    expect(state.remoteState).toBe("idle");
+    expect(state.remoteError).toBeNull();
+    expect(state.remoteProfileId).toBeNull();
+  });
 });

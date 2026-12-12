@@ -3,33 +3,22 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 
 import { setFeatureEnabled } from "../../features";
 
-const { invokeMock, storeState } = vi.hoisted(() => ({
-  invokeMock: vi.fn(),
-  storeState: {
-    status: "ready" as string,
-    remoteState: "idle" as string,
-    remoteProfileId: null as string | null,
-    remoteError: null as unknown,
-    workspaceScope: "local" as string,
-    workspace: "" as string,
-    connectRemote: vi.fn(),
-    disconnectRemote: vi.fn(),
-    cancelRemoteConnect: vi.fn(),
-  },
-}));
+const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 
 vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => true,
   invoke: (...args: unknown[]) => invokeMock(...args),
 }));
 
-vi.mock("../../state/store", () => ({
-  useAppStore: (selector: (state: typeof storeState) => unknown) =>
-    selector(storeState),
-}));
-
+// The real store on purpose (T017c review F1). Mocking `useAppStore` is what let
+// the connecting cases assign `remoteState`/`remoteProfileId` by hand — a shortcut
+// that proved the cancel button exists while saying nothing about it being
+// reachable, because on a desktop the panel learns the dialling profile only from
+// the `remote://changed` payload, through `applyRemoteStatus`.
+import { useAppStore } from "../../state/store";
 import { RemoteWorkspaceSettings } from "./RemoteWorkspaceSettings";
 import type { BackendProfile, BackendTransport } from "../../backendProfiles";
+import type { RemoteStatusView } from "../../remoteStatus";
 
 type Ssh = Extract<BackendTransport, { kind: "ssh" }>;
 
@@ -82,19 +71,41 @@ function serveProfiles(profiles: BackendProfile[]): void {
         warning: "",
       });
     }
+    // A dial that is still in flight, which is the only state a cancel entry can
+    // legitimately appear in. Resolving it would let `connectRemote` settle the
+    // store to `connected` and the panel would have nothing to render.
+    if (command === "remote_connect") return new Promise(() => {});
     return Promise.resolve(null);
   });
 }
 
+function calls(command: string): unknown[][] {
+  return invokeMock.mock.calls.filter(([name]) => name === command);
+}
+
+/**
+ * Feeds the store a `remote://changed` view the way `App.tsx` does for a real
+ * event, so the panel's knowledge of the dial comes from the payload rather than
+ * from the test.
+ */
+function emitRemote(view: RemoteStatusView): void {
+  useAppStore.getState().applyRemoteStatus(view);
+}
+
+/** Starts a real dial and lets the backend's own `connecting` event name the row. */
+function startDial(profileId: string, dialledId: string | null): void {
+  void useAppStore.getState().connectRemote(profileId);
+  emitRemote({ state: "connecting", profileId: dialledId });
+}
+
 function resetStore(): void {
-  storeState.remoteState = "idle";
-  storeState.remoteProfileId = null;
-  storeState.remoteError = null;
-  storeState.workspaceScope = "local";
-  storeState.workspace = "";
-  storeState.connectRemote.mockReset();
-  storeState.disconnectRemote.mockReset();
-  storeState.cancelRemoteConnect.mockReset();
+  useAppStore.setState({
+    remoteState: "idle",
+    remoteProfileId: null,
+    remoteError: null,
+    workspaceScope: "local",
+    workspace: "",
+  });
 }
 
 describe("RemoteWorkspaceSettings", () => {
@@ -177,22 +188,38 @@ describe("RemoteWorkspaceSettings", () => {
   });
 
   it("disables connecting and says so while a dial is in flight", async () => {
-    serveProfiles([DEV_BOX]);
-    storeState.remoteState = "connecting";
-    // The row only swaps its own label when it is the profile being dialled, so a
-    // connecting state for some other profile must still disable it but stay plain.
-    storeState.remoteProfileId = "dev";
+    serveProfiles([DEV_BOX, OTHER_BOX]);
+    // Driven through `connectRemote` plus the backend's `connecting` event rather
+    // than by assigning store fields: the row only swaps its own label when the
+    // *event* names it, and that is the path a user is actually on.
+    startDial("dev", "dev");
     render(<RemoteWorkspaceSettings />);
 
     const connect = await screen.findByLabelText("连接 Dev box");
     expect(connect).toBeDisabled();
     expect(connect).toHaveTextContent("正在连接…");
+    // A connecting state for some other profile must still disable it but stay plain.
+    const other = await screen.findByLabelText("连接 Other box");
+    expect(other).toBeDisabled();
+    expect(other).toHaveTextContent(/^连接$/);
+  });
+
+  it("keeps the label plain when the connecting event names no profile", async () => {
+    // The same dial, seen through the payload `remote_connect` used to emit before
+    // T017c's fix round recorded the profile (review F1). Nothing in the panel may
+    // guess here: guessing is what made the dead `正在连接…` copy look worked around.
+    serveProfiles([DEV_BOX, OTHER_BOX]);
+    startDial("dev", null);
+    render(<RemoteWorkspaceSettings />);
+
+    const connect = await screen.findByLabelText("连接 Dev box");
+    expect(connect).toBeDisabled();
+    expect(connect).toHaveTextContent(/^连接$/);
   });
 
   it("offers a per-row disconnect only for the connected profile", async () => {
     serveProfiles([DEV_BOX, OTHER_BOX]);
-    storeState.remoteState = "connected";
-    storeState.remoteProfileId = "dev";
+    emitRemote({ state: "connected", profileId: "dev" });
     render(<RemoteWorkspaceSettings />);
     // Wait for the list to resolve: the header paints a disconnect control on the
     // connected state alone, so querying before the rows exist measures the header
@@ -211,14 +238,19 @@ describe("RemoteWorkspaceSettings", () => {
     ).toBeGreaterThan(rows.length);
   });
 
-  it("hands the profile id to the store when connecting", async () => {
+  it("hands the profile id to the backend when connecting", async () => {
     serveProfiles([DEV_BOX]);
     render(<RemoteWorkspaceSettings />);
 
     fireEvent.click(await screen.findByLabelText("连接 Dev box"));
-    await waitFor(() =>
-      expect(storeState.connectRemote).toHaveBeenCalledWith("dev"),
-    );
+    await waitFor(() => expect(calls("remote_connect")).toHaveLength(1));
+    expect(calls("remote_connect")[0]).toEqual([
+      "remote_connect",
+      { profileId: "dev" },
+    ]);
+    // The store followed the command, not the other way round: the panel never
+    // writes the connection state itself.
+    expect(useAppStore.getState().remoteState).toBe("connecting");
   });
 
   it("renders seven distinct messages for the seven SSH error tags", async () => {
@@ -256,9 +288,12 @@ describe("RemoteWorkspaceSettings", () => {
     for (const [type, copy, details] of cases) {
       cleanup();
       resetStore();
-      storeState.remoteState = "error";
-      storeState.remoteProfileId = "dev";
-      storeState.remoteError = { type, details, reason: null };
+      emitRemote({
+        state: "error",
+        profileId: "dev",
+        errorType: type,
+        errorDetails: details,
+      });
       render(<RemoteWorkspaceSettings />);
       const line = await screen.findByText(copy);
       expect(line).toBeInTheDocument();
@@ -290,22 +325,39 @@ describe("RemoteWorkspaceSettings", () => {
     expect(await screen.findByLabelText("连接 Dev box")).toBeDisabled();
   });
 
-  it("hands the cancel to the store once, on the dialled row only", async () => {
-    // AC-002: the 取消 entry has to exist while a dial is in flight, and it has to
-    // reach the store action rather than an IPC call of its own. Scoped to the
-    // dialled profile because a second row's cancel would raise the one shared
-    // slot for a dial the user is not looking at.
+  it("reaches the shared cancel command from the dialled row only", async () => {
+    // AC-002: the 取消 entry has to exist on a dial the user is actually watching —
+    // which means it has to survive the real event chain, not just a hand-written
+    // store — and it has to reach the backend through the store rather than an IPC
+    // call of the panel's own. Scoped to the dialled profile because a second row's
+    // cancel would raise the one shared slot for a dial the user is not looking at.
     serveProfiles([DEV_BOX, OTHER_BOX]);
-    storeState.remoteState = "connecting";
-    storeState.remoteProfileId = "dev";
+    startDial("dev", "dev");
     render(<RemoteWorkspaceSettings />);
 
     const cancel = await screen.findByLabelText("取消连接 Dev box");
     fireEvent.click(cancel);
-    await waitFor(() =>
-      expect(storeState.cancelRemoteConnect).toHaveBeenCalledTimes(1),
-    );
+    await waitFor(() => expect(calls("backend_test_cancel")).toHaveLength(1));
     expect(screen.queryByLabelText("取消连接 Other box")).toBeNull();
+    // No optimistic rewrite: Rust owns the connection state.
+    expect(useAppStore.getState().remoteState).toBe("connecting");
+  });
+
+  it("offers no cancel entry when the connecting event names no profile", async () => {
+    // The counter-proof for the same entry (review F1). This is the payload the
+    // backend emitted before the connecting step recorded the profile, and the panel
+    // must not paper over it from `connectRemote`'s optimistic write: an entry on a
+    // row the event did not name would cancel the wrong run, and a fix that trusted
+    // the optimistic id instead of the event would make this test pass while the real
+    // desktop stayed uncancellable.
+    serveProfiles([DEV_BOX, OTHER_BOX]);
+    startDial("dev", null);
+    render(<RemoteWorkspaceSettings />);
+    await screen.findByText("Dev box");
+    await screen.findByText("Other box");
+
+    expect(screen.queryByLabelText(/取消连接/)).toBeNull();
+    expect(useAppStore.getState().remoteState).toBe("connecting");
   });
 
   it("offers no cancel entry while idle or connected", async () => {
@@ -319,8 +371,7 @@ describe("RemoteWorkspaceSettings", () => {
 
     cleanup();
     resetStore();
-    storeState.remoteState = "connected";
-    storeState.remoteProfileId = "dev";
+    emitRemote({ state: "connected", profileId: "dev" });
     render(<RemoteWorkspaceSettings />);
     await screen.findByText("Dev box");
     expect(screen.queryByLabelText(/取消连接/)).toBeNull();

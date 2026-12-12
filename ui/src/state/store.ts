@@ -521,7 +521,10 @@ function createState(
   // guaranteed order: Rust both emits `remote://changed` on idle and returns
   // `Err(SPAWN_CANCELLED)`, and this side reacts to whichever lands first. The
   // alternative is matching Rust's `"backend start cancelled"` literal, which no test
-  // can watch drift. Reset at the start of every dial, so it cannot outlive its run.
+  // can watch drift. Reset at the start of every dial and consumed by that dial's
+  // catch; a dial the cancel lost the race against and which then *succeeded* leaves
+  // it standing — nothing clears it on the success path. That is harmless only because
+  // the next dial resets before anything reads it, not because the marker expires.
   let dialCancelRequested = false;
   const activeRunBySession = new Map<string, string>();
   const hiddenSessionIds = new Set<string>();
@@ -2236,8 +2239,15 @@ function createState(
               ? // The user cancelled and this rejection beat the idle event. Settling
                 // on `idle` with no error mirrors what Rust itself did — the
                 // `is_cancelled` arm runs `set_remote_state(Idle, None)` — so AC-002
-                // holds whichever side of the race arrived first.
-                { remoteState: "idle", remoteError: null }
+                // holds whichever side of the race arrived first. The profile id goes
+                // with it: an `idle` that still names a session would leave that row
+                // claiming to be the dialling one, which is the same half-written state
+                // the event path avoids by `remoteProfileIdFrom` returning null on idle.
+                {
+                  remoteState: "idle",
+                  remoteProfileId: null,
+                  remoteError: null,
+                }
               : {
                   remoteState: "error",
                   remoteError: { type: "unknown", details: null, reason: null },
@@ -2263,11 +2273,16 @@ function createState(
     async cancelRemoteConnect() {
       if (!isTauri()) return;
       // Only a dial actually in flight has something for this to stop. The Rust slot
-      // is single-shot and the "test connection" probe registers in that same slot,
-      // so a cancel raised while idle or connected would spend the handle the next
-      // run is waiting on. One raise per dial: the button can be clicked twice while
-      // the child is still coming up.
-      if (get().remoteState !== "connecting" || dialCancelRequested) return;
+      // is single-shot and the probes register in that same slot, so a cancel raised
+      // while idle or connected would spend the handle the next run is waiting on.
+      //
+      // A repeat press is allowed deliberately. `backend_test_cancel` takes the flag out
+      // of the slot, so pressing twice cannot cancel twice; and a cancel that arrived
+      // *before* `remote_connect` registered its flag (bootstrap.rs) reached nothing at
+      // all — pressing again is then the user's only way out of that dial. Refusing the
+      // retry on the strength of the first click is what would strand the panel on
+      // `connecting` until the connect timeout, the very failure this control exists for.
+      if (get().remoteState !== "connecting") return;
       // Set before the command goes out: `remote_connect` can reject on a later
       // microtask than the one this call resolves on, and the catch above is what
       // turns that rejection into `idle` rather than `error/unknown`.

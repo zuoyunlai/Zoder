@@ -1242,14 +1242,27 @@ pub fn backend_status(state: State<'_, BackendState>) -> Result<BackendStatusVie
     Ok(status_view(&state))
 }
 
-/// The in-flight dial's cancel flag. One slot is enough: the panel keeps a probe
-/// and a session dial apart (`RemoteWorkspaceSettings.tsx` disables the connect
-/// control while any row has a probe in flight, and the probe control while a
-/// dial is connecting), so the command always answers the run the user can see.
+/// The in-flight run's cancel flag. Three things register in it: the SSH
+/// "test connection" probe (`remote_test` → `run_remote_ssh_probe`), the confirmed
+/// stdio probe (`backend_test`, whose stdio branch registers here as well), and the
+/// session dial (`remote_connect`). One slot is enough for the two
+/// controls on the remote-workspace panel, which keeps them apart
+/// (`RemoteWorkspaceSettings.tsx` disables the connect control while any row has a
+/// probe in flight, and the probe control while a dial is connecting); inside that
+/// panel the command answers the run the user can see.
+///
+/// The tab boundary is a different story and is deliberately left undefended here:
+/// the "后端" tab can start a stdio probe while the "远程工作区" tab is dialling,
+/// because neither `probeInFlight` nor `connecting` reaches across tabs. Whichever
+/// registered last owns the slot, so a 取消 pressed in that window raises the probe's
+/// flag and leaves the dial to finish on its own timeout — uncancellable, not wrongly
+/// cancelled, and bounded either way. Making the two tabs mutually exclusive is a
+/// store-level guard, i.e. outside this slice.
+///
 /// A new run replaces the slot without touching the flag the previous run still
-/// holds. A caller that bypassed the panel therefore leaves that run uncancellable
-/// rather than cancelled — and every dial and probe is timeout-bounded, so it
-/// still finishes and reports its own outcome instead of hanging.
+/// holds, so a caller that bypassed the panel leaves that run uncancellable rather
+/// than cancelled — and every dial and probe is timeout-bounded, so it still
+/// finishes and reports its own outcome instead of hanging.
 static TEST_CANCEL: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> =
     std::sync::Mutex::new(None);
 
@@ -1269,13 +1282,16 @@ fn register_test_cancel() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
     flag
 }
 
-/// Cancel the dial in flight: the "test connection" probe (NFR-003) and — since
-/// T017c — the SSH session connect (FR-002, AC-002), which register in the same
-/// slot. The name is kept for the command surface (the capability list already
-/// carries it); what it cancels is whatever last registered.
+/// Cancel the run in flight: the stdio and the SSH "test connection" probe
+/// (NFR-003) and — since T017c — the SSH session connect (FR-002, AC-002), which all
+/// register in the same slot. The name is kept for the command surface (the
+/// capability list already carries it); what it cancels is whatever last registered.
 ///
 /// The flag is taken out of the slot, so a cancel that arrives after the run
-/// finished is a no-op instead of pre-cancelling the next one.
+/// finished is a no-op instead of pre-cancelling the next one. The same `take()` is
+/// what makes a *repeat* press harmless, which the UI relies on: a cancel that lost
+/// the race against `register_test_cancel` raised nothing for this run, and pressing
+/// again is the only way out.
 #[tauri::command]
 pub fn backend_test_cancel() {
     if let Some(flag) = test_cancel_slot().take() {
@@ -1815,6 +1831,21 @@ pub async fn remote_connect(
     }
 
     // 4. Set state to Connecting, emit.
+    //
+    // The profile is recorded *before* the event goes out, because the event is the
+    // only thing the UI learns the dialling row from: `applyRemoteStatus` replaces
+    // whatever `connectRemote` set optimistically with this payload's `profileId`, and
+    // the panel renders 取消 (and the "正在连接…" label) only on the row it names. An
+    // id-less connecting event therefore did not merely skip a label — it left a hung
+    // dial with no button to stop it (FR-002, AC-002). Rust stays the sole author of
+    // the field; the panel does not get a second copy to disagree with.
+    //
+    // Carrying an id while `connecting` opens no file channel: `require_remote_scope`
+    // still refuses every `remote_fs_*` read until the state is `connected`.
+    *state
+        .remote_profile_id
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(profile.id.clone());
     set_remote_state(&state, RemoteConnectionState::Connecting, None);
     emit_remote_changed(&app, &state);
 
@@ -1876,6 +1907,10 @@ pub async fn remote_connect(
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(supervisor);
             state.set_proxy(Some(bridge));
+            // Not the same write as step 4, and kept on purpose: a `remote_disconnect`
+            // that landed while this dial was in flight clears the field and stops the
+            // *previous* child (the new one is not stored yet), so this is what makes
+            // the recorded profile match the session actually being handed over.
             *state
                 .remote_profile_id
                 .write()
@@ -2590,6 +2625,57 @@ mod tests {
         );
     }
 
+    /// The `connecting` event has to name the profile being dialled (T017c review F1).
+    /// `RemoteWorkspaceSettings.tsx` renders the 取消 entry only on the row whose id
+    /// equals `remoteProfileId`, and `store.ts`'s `applyRemoteStatus` replaces the
+    /// optimistically written id with whatever the event carries — so an event with a
+    /// null id does not merely skip a label, it deletes the user's only way out of a
+    /// hung dial (FR-002, AC-002). Rust is the sole author of that field, so it must
+    /// record the profile *before* emitting.
+    ///
+    /// Shape guard rather than behaviour: `remote_connect` needs an `AppHandle`, which
+    /// `cargo test` cannot build — the same split the neighbouring guards document. The
+    /// point is the order, so positions are compared inside the function body
+    /// (`body_of`), never by a whole-file `contains` the success path would satisfy.
+    #[test]
+    fn the_connecting_event_names_the_profile_being_dialled() {
+        let source = production_source(include_str!("bootstrap.rs"));
+        let connect = body_of(&source, "pub async fn remote_connect(");
+        // Folded so the scan survives a reformat; the claim is about order.
+        let flat = connect.split_whitespace().collect::<Vec<_>>().join(" ");
+
+        let entered_at = flat
+            .find("set_remote_state(&state, RemoteConnectionState::Connecting, None);")
+            .expect("remote_connect never enters Connecting");
+        let emitted_at = flat
+            .find("emit_remote_changed(&app, &state);")
+            .expect("remote_connect never emits a status event");
+        assert!(
+            entered_at < emitted_at,
+            "the first `remote://changed` emit is not the connecting one, so this \
+             guard no longer describes the dial's opening event"
+        );
+
+        let named_at = flat
+            .find("remote_profile_id")
+            .expect("remote_connect never records which profile it is dialling");
+        assert!(
+            named_at < emitted_at,
+            "the connecting event is emitted before the profile id is written, so it \
+             carries `profileId: null` and the 取消 entry never renders on any row"
+        );
+        let window = &flat[named_at..emitted_at];
+        assert!(
+            window.contains("= Some(") && window.contains("profile.id.clone()"),
+            "the id recorded before the connecting emit is not this profile's: {window}"
+        );
+        assert!(
+            window.contains("RemoteConnectionState::Connecting"),
+            "the profile id write is not part of entering Connecting, so some other \
+             transition owns it: {window}"
+        );
+    }
+
     /// The probe side of the same wiring: `remote_test` dials through the shared
     /// slot, and the body honours a cancel raised while the banner poll is running.
     /// Without the second half the user's 取消 is answered by "子进程提前退出" — a
@@ -2610,23 +2696,53 @@ mod tests {
         );
 
         let probe = body_of(&source, "fn run_remote_ssh_probe(");
+        // Folded so the shape survives `cargo fmt`: what is being pinned is the
+        // sequence of statements, not their indentation.
+        let probe = probe.split_whitespace().collect::<Vec<_>>().join(" ");
         let loop_at = probe
             .find("loop {")
             .expect("the probe has no banner poll loop");
         let killed_at = probe
             .find("child.kill()")
             .expect("the probe never stops the child it polled");
-        let read_at = loop_at
-            + probe[loop_at..killed_at]
-                .find("cancel.load(Ordering::SeqCst)")
-                .expect("the banner poll never reads the cancel flag");
         assert!(
-            read_at > loop_at,
-            "the cancel read is not inside the poll loop (loop={loop_at}, read={read_at})"
+            loop_at < killed_at,
+            "the poll loop opens after the child was already stopped (loop={loop_at}, kill={killed_at})"
+        );
+        // The load-bearing triple, as a whole. The old assertion only asked for a
+        // `cancelled` mention, which the view-selection `if cancelled {` below the
+        // loop also satisfies — deleting the assignment here stayed green.
+        let poll = &probe[loop_at..killed_at];
+        assert!(
+            poll.contains("if cancel.load(Ordering::SeqCst) { cancelled = true; break; }"),
+            "the poll loop no longer turns a mid-poll cancel into the cancelled \
+             outcome, so the user's 取消 is reported as a failure: {poll}"
+        );
+
+        // And the recorded cancel is what the view is chosen from: assignment before
+        // the child is stopped, stop before the outcome is picked. Either ordering
+        // claim can be broken by a real edit — moving the check below `kill()`, or
+        // picking the view first — which is what the old tautology could not say.
+        let assigned_at = loop_at
+            + poll
+                .find("cancelled = true;")
+                .expect("the cancel is never recorded inside the poll loop");
+        let selected_at = probe
+            .find("if cancelled {")
+            .expect("the probe does not separate a cancel from a real failure");
+        assert!(
+            assigned_at < selected_at,
+            "the view branches on `cancelled` before the loop sets it (assign={assigned_at}, select={selected_at})"
         );
         assert!(
-            probe.contains("if cancelled"),
-            "a cancel inside the poll loop is not separated from a real failure"
+            killed_at < selected_at,
+            "the outcome is chosen before the child is stopped, so a cancelled probe \
+             can leave the process running (kill={killed_at}, select={selected_at})"
+        );
+        assert!(
+            probe[selected_at..].starts_with("if cancelled { cancelled_remote_test_view()"),
+            "a poll-loop cancel no longer reaches the cancelled view: {}",
+            &probe[selected_at..selected_at + 80]
         );
     }
 
