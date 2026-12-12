@@ -2205,7 +2205,8 @@ function createState(
         // them apart, so the store cannot either, and NFR-005 forbids guessing.
         // Every refusal the user is supposed to see is classified on the Rust side
         // and arrives through `remote://changed`; this fallback only fires when no
-        // event came.
+        // classified error has been applied yet, because `remote_connect` emits
+        // `connecting` before it can ever fail.
         if (get().remoteState !== "error") {
           set({
             remoteState: "error",

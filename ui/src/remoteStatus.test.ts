@@ -44,8 +44,9 @@ describe("remoteErrorFrom", () => {
   });
 
   it("drops a stale error the moment the state leaves error", () => {
-    // Rust clears these fields on every transition, and the UI must not keep the
-    // previous attempt's reason alive underneath a new one.
+    // Rust clears these fields on every non-error transition (`set_remote_state`
+    // skips the clear when entering `Error`, which is what carries the tag), and the UI
+    // must not keep the previous attempt's reason alive underneath a new one.
     const view: RemoteStatusView = {
       state: "connected",
       profileId: "dev-box",

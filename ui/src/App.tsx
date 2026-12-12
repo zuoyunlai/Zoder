@@ -1373,14 +1373,14 @@ export default function App() {
     })().catch((error) => logError("remote-changed", error));
     // A fallback for a session that predates this window, not an update. Events
     // carry the connection transitions, so one that lands while this read is in
-    // flight is the fresher answer for them. They do not carry a liveness degrade
-    // that `remote_status` detects while reading: that writer has no app handle and
-    // emits nothing, so this read is the only way the UI can see it — and only in a
-    // window that has not shown a session yet (the guard below). A live window
-    // keeps its banner until the next event or a remount. The backend effect above
-    // uses a generation counter for the same rule; there is no generation on
-    // `RemoteStatusView`, so "nothing has been applied yet and the store has not
-    // moved" is the guard available without a wire change.
+    // flight is the fresher answer for them. A liveness degrade that `remote_status`
+    // discovers while reading is not emitted at that moment — that writer has no app
+    // handle. So for a window that has not shown a session yet (the guard below) this
+    // read is the only way it learns the truth, and any other window learns it at the
+    // next event (`emit_remote_changed` converges before it builds the view) or on a
+    // remount. The backend effect above uses a generation counter for the same rule;
+    // there is no generation on `RemoteStatusView`, so "nothing has been applied yet
+    // and the store has not moved" is the guard available without a wire change.
     void remoteStatus()
       .then((status) => {
         if (disposed || eventArrived) return;

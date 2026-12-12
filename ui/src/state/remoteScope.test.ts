@@ -115,9 +115,9 @@ describe("remote scope handover", () => {
   });
 
   it("follows an idle event back to local even without a disconnect call", async () => {
-    // The Rust side can drop the session on its own; `remote://changed` is the
-    // only notice the UI gets, and the scope must not stay pinned to a remote
-    // directory whose ssh child is gone (FR-011).
+    // The Rust side can drop the session on its own; `remote://changed` is the only
+    // notice a window with a live session gets, and the scope must not stay pinned to a
+    // remote directory whose ssh child is gone (FR-011).
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "remote_connect") return "/srv/project/from-server";
       return undefined;
