@@ -255,6 +255,57 @@ describe("remote scope handover", () => {
     expect(store.getState().remoteState).toBe("idle");
   });
 
+  it("keeps a live SSH backend when a remote session is dialled over it", async () => {
+    // The same conflation the handover above fixes, in the other direction:
+    // `connectRemote` used to pre-emptively `remote_disconnect` whenever the scope
+    // read "remote", and for an SSH backend that stops its supervisor
+    // (`bootstrap.rs:1572-1586`). Dialling a session must only release a session.
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "remote_connect") return "/srv/feature";
+      return undefined;
+    });
+    const store = harness();
+    store.setState({ workspaceScope: "remote", workspace: "/srv/backend-ws" });
+    invokeMock.mockClear();
+
+    await expect(store.getState().connectRemote("dev")).resolves.toBe(true);
+
+    expect(calls("remote_disconnect")).toHaveLength(0);
+    expect(store.getState().remoteState).toBe("connected");
+  });
+
+  it("hands the scope back to the backend it was borrowed from", async () => {
+    // Releasing must restore what was there, not assume it was local. A backend
+    // user's pre-dial scope is already "remote"; writing "local" would unlock the
+    // write panels against a directory the backend is still serving.
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "remote_connect") return "/srv/feature";
+      return undefined;
+    });
+    const store = harness();
+    store.setState({ workspaceScope: "remote", workspace: "/srv/backend-ws" });
+    await store.getState().connectRemote("dev");
+    expect(store.getState().workspace).toBe("/srv/feature");
+
+    await store.getState().disconnectRemote();
+
+    const state = store.getState();
+    expect(state.workspaceScope).toBe("remote");
+    expect(state.workspace).toBe("/srv/backend-ws");
+  });
+
+  it("leaves an SSH backend's scope alone when an idle event has no session", async () => {
+    // Rust can report `idle` at any time, and for a backend-derived scope the
+    // handback has nothing to undo — the claim was never ours.
+    const store = harness();
+    store.setState({ workspaceScope: "remote", workspace: "/srv/backend-ws" });
+
+    store.getState().applyRemoteStatus({ state: "idle" });
+
+    expect(store.getState().workspaceScope).toBe("remote");
+    expect(store.getState().workspace).toBe("/srv/backend-ws");
+  });
+
   it("leaves the scope untouched when the dial is refused before spawning", async () => {
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "remote_connect") throw new Error("后端配置已变更，请重新确认信任");

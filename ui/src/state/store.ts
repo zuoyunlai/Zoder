@@ -492,12 +492,18 @@ function createState(
   // different value on a non-error status means the runtime was replaced and
   // the cached UI state belongs to the old one (FR-009).
   let runtimeKey: string | null = null;
-  // The workspace the UI held before a remote scope took over, and the path
-  // `remote_connect` handed back for the current connection. Both stay in memory
-  // because `saveWorkspace` is keyed by backend id alone: without a copy of the
-  // local path, returning from a remote session would have nothing to restore and
-  // the remote directory would remain as the local record (FR-011, AC-011).
-  let localWorkspaceBeforeRemote: string | null = null;
+  // The `{scope, workspace}` pair the app was on before a remote session claimed
+  // it. It stays in memory because `saveWorkspace` is keyed by backend id alone:
+  // without a copy, returning from a remote session would have nothing to restore
+  // and the remote directory would remain as the local record (FR-011, AC-011).
+  // The *scope* is captured alongside the path because the pre-dial scope is not
+  // always "local" — an SSH backend rests in "remote" on its own
+  // (`bootstrap.rs:45`) — and handing that back as "local" would unlock the write
+  // panels against a backend still serving a remote directory.
+  let scopeBeforeRemote: { scope: "local" | "remote"; workspace: string } | null = null;
+  // The path `remote_connect` handed back for the current session. Non-null is the
+  // only signal that a *feature* session is live, as opposed to the scope an SSH
+  // backend derives for itself.
   let remoteWorkspacePath: string | null = null;
   const activeRunBySession = new Map<string, string>();
   const hiddenSessionIds = new Set<string>();
@@ -1919,26 +1925,28 @@ function createState(
   }
 
   /**
-   * Hands the workspace back to local after a remote session ends, however it
-   * ended: a disconnect event, a failed dial, or an explicit user action.
-   * Idempotent — an already-local scope does nothing, so the `remote://changed`
-   * handler and a command's own follow-up cannot switch twice.
+   * Releases the scope a remote session claimed, however it ended: a disconnect
+   * event, a failed dial, or an explicit user action. Idempotent — the snapshot is
+   * taken once at dial time and dropped here, so the `remote://changed` handler and
+   * a command's own follow-up cannot switch twice.
    */
-  async function returnToLocalScope(): Promise<void> {
+  async function releaseRemoteScope(): Promise<void> {
     remoteWorkspacePath = null;
-    if (get().workspaceScope !== "remote") {
-      localWorkspaceBeforeRemote = null;
+    const before = scopeBeforeRemote;
+    scopeBeforeRemote = null;
+    if (!before) {
+      // None of our sessions ever claimed the scope. An SSH backend rests in
+      // "remote" because of its own kind (`bootstrap.rs:45`), and rewriting that
+      // to "local" would free the write panels against a directory the backend is
+      // still serving.
       return;
     }
-    const local = localWorkspaceBeforeRemote;
-    localWorkspaceBeforeRemote = null;
-    if (!local) {
-      // Nothing was captured, so there is no path to restore; only the scope claim
-      // is wrong and dropping it is the honest fix.
-      set({ workspaceScope: "local" });
+    if (get().workspaceScope === before.scope && get().workspace === before.workspace) return;
+    if (!before.workspace) {
+      set({ workspaceScope: before.scope });
       return;
     }
-    await get().enterScope("local", local);
+    await get().enterScope(before.scope, before.workspace);
   }
 
   return {
@@ -2151,7 +2159,7 @@ function createState(
         return;
       }
       if (state === "idle") {
-        void returnToLocalScope();
+        void releaseRemoteScope();
       }
     },
 
@@ -2161,13 +2169,19 @@ function createState(
       // Leaving a remote session for another one, or retrying the same profile:
       // the old ssh child must not outlive the session it was authorised for
       // (FR-011, AC-002). `remote_disconnect` is idempotent, so an idle state
-      // costs one no-op round trip.
-      if (get().workspaceScope === "remote" || get().remoteState === "connected") {
+      // costs one no-op round trip. The trigger is a *feature* session, not the
+      // scope: an SSH backend rests in `workspaceScope: "remote"` on its own
+      // (`bootstrap.rs:45`), and its supervisor sits in the slots
+      // `remote_disconnect` empties (`bootstrap.rs:1572-1586`) — dialling from
+      // that state used to kill the backend the user was running.
+      if (remoteWorkspacePath || get().remoteState === "connected") {
         await get().disconnectRemote();
       }
-      if (get().workspaceScope === "local" && get().workspace) {
-        localWorkspaceBeforeRemote = get().workspace;
-      }
+      // Snapshot what the UI was on — the scope included — before this session
+      // claims it. Taken after the handover above so that a reconnect captures the
+      // restored state rather than the previous session's.
+      const { workspaceScope, workspace } = get();
+      scopeBeforeRemote ??= { scope: workspaceScope, workspace };
       set({
         remoteState: "connecting",
         remoteProfileId: profileId,
@@ -2209,7 +2223,7 @@ function createState(
             logError("remote-disconnect-after-failure", disconnectError);
           }
         }
-        await returnToLocalScope();
+        await releaseRemoteScope();
         return false;
       }
     },
@@ -2240,7 +2254,7 @@ function createState(
       );
       // Ordered on purpose: the child is stopped before the scope is handed back,
       // so no ssh process survives the session that authorised it (AC-002).
-      await returnToLocalScope();
+      await releaseRemoteScope();
     },
 
     async openSideChat() {
@@ -3292,8 +3306,8 @@ function createState(
       // in "remote" permanently with `remoteState` still `idle`, and its
       // supervisor occupies the same slots `remote_disconnect` empties
       // (`bootstrap.rs:1016-1020`). Gating on scope would kill a backend the user
-      // never asked to drop. This path is set only by `connectRemote` (`:2178`) and
-      // cleared by `returnToLocalScope` (`:1928`).
+      // never asked to drop. This path is set only by `connectRemote` when
+      // `remote_connect` resolves, and cleared by `releaseRemoteScope`.
       if (remoteWorkspacePath) await get().disconnectRemote();
       if (get().sideChat) void get().closeSideChat();
 
