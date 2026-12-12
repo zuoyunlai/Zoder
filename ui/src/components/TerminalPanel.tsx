@@ -19,6 +19,10 @@ interface TerminalInfo {
   shell: string;
   cols: number;
   rows: number;
+  /** T012: "local" | "ssh". Absent on older payloads, which are always local. */
+  kind?: string;
+  /** T012: the backend profile an SSH terminal belongs to; null for local. */
+  profileId?: string | null;
 }
 
 type Xterm = import("@xterm/xterm").Terminal;
@@ -41,6 +45,17 @@ const TERMINAL_CLOSE_TAB = DEFAULT_SHORTCUT_COMMANDS.find(
 interface RuntimeState {
   running: boolean;
   exitCode: number | null;
+  kind: string;
+  profileId: string | null;
+}
+
+function runtimeFromInfo(info: TerminalInfo): RuntimeState {
+  return {
+    running: info.running,
+    exitCode: info.exitCode ?? null,
+    kind: info.kind ?? "local",
+    profileId: info.profileId ?? null,
+  };
 }
 
 export function TerminalPanel({ workspace }: { workspace: string }) {
@@ -77,6 +92,9 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
 
   const activeTab = tabs.find((tab) => tab.id === activeId) ?? null;
   const activeRuntime = activeId ? runtime[activeId] : undefined;
+  // T012 exposes `kind`/`profileId`; an SSH terminal cannot be restarted (FR-006
+  // restart stays with T014), so the panel only offers stop/close for it.
+  const activeIsSsh = activeRuntime?.kind === "ssh";
 
   async function createTab(targetWorkspace: string) {
     if (!targetWorkspace) {
@@ -101,10 +119,7 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
       });
       setRuntime((previous) => ({
         ...previous,
-        [started.id]: {
-          running: started.running,
-          exitCode: started.exitCode ?? null,
-        },
+        [started.id]: runtimeFromInfo(started),
       }));
     } catch (failure) {
       setError(String(failure));
@@ -188,6 +203,8 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
               [event.payload.id]: {
                 running: false,
                 exitCode: event.payload.code,
+                kind: previous[event.payload.id]?.kind ?? "local",
+                profileId: previous[event.payload.id]?.profileId ?? null,
               },
             }));
           },
@@ -239,13 +256,7 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         const known = new Map(infos.map((info) => [info.id, info]));
         setRuntime(
           Object.fromEntries(
-            infos.map((info) => [
-              info.id,
-              {
-                running: info.running,
-                exitCode: info.exitCode ?? null,
-              },
-            ]),
+            infos.map((info) => [info.id, runtimeFromInfo(info)]),
           ),
         );
         const state = useAppStore.getState();
@@ -268,6 +279,52 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
       cancelled = true;
     };
   }, [ready, desktop]);
+
+  // An SSH terminal can be started outside this panel (terminal_start_ssh), so
+  // the tab bar re-reads `kind`/`profileId` whenever the tab set changes. This
+  // only refreshes the badge metadata: it never adds, removes or stops a tab.
+  const tabIdKey = tabs.map((tab) => tab.id).join("\n");
+  useEffect(() => {
+    if (!ready || !desktop) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const infos = await invoke<TerminalInfo[]>("terminal_list");
+        if (cancelled) return;
+        setRuntime((previous) => {
+          let changed = false;
+          const next = { ...previous };
+          for (const item of infos) {
+            const current = next[item.id];
+            const kind = item.kind ?? "local";
+            const profileId = item.profileId ?? null;
+            if (
+              current &&
+              current.kind === kind &&
+              current.profileId === profileId
+            ) {
+              continue;
+            }
+            next[item.id] = current
+              ? { ...current, kind, profileId }
+              : {
+                  running: item.running,
+                  exitCode: item.exitCode ?? null,
+                  kind,
+                  profileId,
+                };
+            changed = true;
+          }
+          return changed ? next : previous;
+        });
+      } catch {
+        // A failed refresh keeps the last known badges.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, desktop, tabIdKey]);
 
   async function replaySnapshot(id: string, term: Xterm): Promise<boolean> {
     const token = ++replayTokenRef.current;
@@ -370,10 +427,7 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
       });
       setRuntime((previous) => ({
         ...previous,
-        [activeTab.id]: {
-          running: restarted.running,
-          exitCode: restarted.exitCode ?? null,
-        },
+        [activeTab.id]: runtimeFromInfo(restarted),
       }));
       const term = termRef.current;
       if (term) {
@@ -396,6 +450,8 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         [activeId]: {
           running: false,
           exitCode: previous[activeId]?.exitCode ?? null,
+          kind: previous[activeId]?.kind ?? "local",
+          profileId: previous[activeId]?.profileId ?? null,
         },
       }));
     } catch (failure) {
@@ -451,7 +507,15 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         {tabs.map((tab, index) => {
           const selected = tab.id === activeId;
           const state = runtime[tab.id];
-          const closeLabel = t("关闭终端 {title}").replace("{title}", tab.title);
+          const isSsh = state?.kind === "ssh";
+          const badge = t("SSH");
+          // The close button names the tab exactly as the tab reads, so the
+          // accessible name and the visible label never drift apart.
+          const displayTitle = isSsh ? `${badge} ${tab.title}` : tab.title;
+          const closeLabel = t("关闭终端 {title}").replace(
+            "{title}",
+            displayTitle,
+          );
           return (
             <div
               key={tab.id}
@@ -472,6 +536,14 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
                 onKeyDown={(event) => onTabKeyDown(event, index)}
                 className="flex items-center gap-1 px-2 py-1 text-[11px]"
               >
+                {isSsh ? (
+                  <span
+                    className="rounded border border-border px-1 text-[10px] text-muted-foreground"
+                    data-testid="terminal-ssh-badge"
+                  >
+                    {badge}{" "}
+                  </span>
+                ) : null}
                 <span className="max-w-36 truncate">{tab.title}</span>
                 {state && !state.running ? (
                   <span className="text-[10px] text-muted-foreground">
@@ -530,7 +602,11 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
       {activeTab ? (
         <div className="flex items-center gap-2 border-b border-border px-2 py-1 text-[11px] text-muted-foreground">
           <span className="min-w-0 flex-1 truncate" title={activeTab.workspace}>
-            PowerShell · {activeTab.workspace}
+            {activeIsSsh
+              ? `${t("SSH")}${
+                  activeRuntime?.profileId ? ` · ${activeRuntime.profileId}` : ""
+                } · ${activeTab.workspace}`
+              : `PowerShell · ${activeTab.workspace}`}
           </span>
           {activeRuntime && !activeRuntime.running ? (
             <span>
@@ -542,13 +618,15 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
                 : t("已退出")}
             </span>
           ) : null}
-          <button
-            type="button"
-            onClick={() => void (activeRuntime?.running ? stop() : restart())}
-            className="rounded border border-border px-1.5 py-0.5 hover:text-foreground"
-          >
-            {activeRuntime?.running ? t("停止") : t("重启")}
-          </button>
+          {activeRuntime?.running || !activeIsSsh ? (
+            <button
+              type="button"
+              onClick={() => void (activeRuntime?.running ? stop() : restart())}
+              className="rounded border border-border px-1.5 py-0.5 hover:text-foreground"
+            >
+              {activeRuntime?.running ? t("停止") : t("重启")}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => termRef.current?.clear()}
@@ -563,13 +641,17 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         <div className="px-2 py-1 text-[11px] text-destructive">
           {t("终端启动失败：{message}").replace("{message}", error)}
           {activeTab ? (
-            <button
-              type="button"
-              onClick={() => void restart()}
-              className="ml-2 rounded border border-border px-1.5 py-0.5 hover:text-foreground"
-            >
-              {t("重启")}
-            </button>
+            // An SSH terminal has no restart path yet (T012 finding e), so the
+            // retry only appears for a local terminal.
+            activeIsSsh ? null : (
+              <button
+                type="button"
+                onClick={() => void restart()}
+                className="ml-2 rounded border border-border px-1.5 py-0.5 hover:text-foreground"
+              >
+                {t("重启")}
+              </button>
+            )
           ) : (
             <button
               type="button"

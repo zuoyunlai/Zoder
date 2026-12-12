@@ -1590,6 +1590,7 @@ const EN: Record<string, string> = {
   "关闭归档": "Close archive",
   "终端仅桌面端可用": "The terminal is available in the desktop app only",
   "终端标签": "Terminal tabs",
+  "SSH": "SSH",
   "新建终端": "New terminal",
   "关闭终端 {title}": "Close {title}",
   "最多 {count} 个终端": "Up to {count} terminals",

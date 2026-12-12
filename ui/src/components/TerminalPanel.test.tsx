@@ -91,7 +91,20 @@ function renderPanel(ui: ReactElement) {
   return render(<ShortcutProvider commands={[]}>{ui}</ShortcutProvider>);
 }
 
-const info = {
+interface TestTerminalInfo {
+  id: string;
+  running: boolean;
+  exitCode: number | null;
+  cwd: string;
+  shell: string;
+  cols: number;
+  rows: number;
+  /** T012: "local" | "ssh". */
+  kind: string;
+  profileId: string | null;
+}
+
+const info: TestTerminalInfo = {
   id: "term-1",
   running: true,
   exitCode: null,
@@ -99,9 +112,20 @@ const info = {
   shell: "PowerShell",
   cols: 100,
   rows: 30,
+  kind: "local",
+  profileId: null,
 };
 
-let terminalList: Array<typeof info> = [];
+const sshInfo: TestTerminalInfo = {
+  ...info,
+  id: "ssh-1",
+  kind: "ssh",
+  profileId: "prod",
+  cwd: "/srv/app",
+  shell: "ssh",
+};
+
+let terminalList: TestTerminalInfo[] = [];
 let startCount = 0;
 
 function snapshotIds(): string[] {
@@ -532,5 +556,92 @@ describe("TerminalPanel", () => {
     expect(
       screen.getAllByRole("button", { name: "新建终端" }).length,
     ).toBeGreaterThan(0);
+  });
+
+  it("shows_ssh_badge_for_ssh_terminal", async () => {
+    terminalList = [sshInfo];
+    useAppStore.setState({
+      terminalTabs: [{ id: "ssh-1", title: "prod", workspace: "/srv/app" }],
+      activeTerminalId: "ssh-1",
+    });
+
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+
+    // The badge only appears once `terminal_list` reported kind="ssh" (T012).
+    const badge = await screen.findByTestId("terminal-ssh-badge");
+    expect(badge).toHaveTextContent("SSH");
+    const tab = screen.getByRole("tab");
+    expect(tab).toHaveTextContent("SSH");
+    expect(tab).toHaveTextContent("prod");
+    // The header names the profile and keeps the POSIX cwd untouched (FR-006).
+    expect(
+      screen.getAllByText(/SSH · prod · \/srv\/app/).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("hides_ssh_badge_for_local_terminal", async () => {
+    terminalList = [info, sshInfo];
+    useAppStore.setState({
+      terminalTabs: [
+        { id: "term-1", title: "PowerShell 1", workspace: WORKSPACE },
+        { id: "ssh-1", title: "prod", workspace: "/srv/app" },
+      ],
+      activeTerminalId: "term-1",
+    });
+
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+
+    // Waiting for the SSH badge proves the metadata landed, so the absence on
+    // the local tab is a real result and not an unresolved render.
+    expect(await screen.findAllByTestId("terminal-ssh-badge")).toHaveLength(1);
+    const [local, ssh] = screen.getAllByRole("tab");
+    expect(local).not.toHaveTextContent("SSH");
+    expect(ssh).toHaveTextContent("SSH");
+  });
+
+  it("reuses_tab_bar_for_ssh_terminal", async () => {
+    terminalList = [info, sshInfo];
+    useAppStore.setState({
+      terminalTabs: [
+        { id: "term-1", title: "PowerShell 1", workspace: WORKSPACE },
+        { id: "ssh-1", title: "prod", workspace: "/srv/app" },
+      ],
+      activeTerminalId: "term-1",
+    });
+
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+    await screen.findAllByTestId("terminal-ssh-badge");
+
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs).toHaveLength(2);
+    expect(
+      screen.getByRole("button", { name: "关闭终端 SSH prod" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(tabs[1]);
+
+    // The shared tab bar replays the SSH terminal through the same snapshot path.
+    await waitFor(() => expect(snapshotIds()).toContain("ssh-1"));
+    expect(screen.getAllByRole("tab")[1]).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("hides the restart button for an exited ssh terminal", async () => {
+    terminalList = [{ ...sshInfo, running: false, exitCode: 0 }];
+    useAppStore.setState({
+      terminalTabs: [{ id: "ssh-1", title: "prod", workspace: "/srv/app" }],
+      activeTerminalId: "ssh-1",
+    });
+
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+    await screen.findByTestId("terminal-ssh-badge");
+
+    // T012 rejects `terminal_restart` for SSH, so the panel offers no restart.
+    expect(screen.queryByRole("button", { name: "重启" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "关闭终端 SSH prod" }),
+    ).toBeInTheDocument();
   });
 });
