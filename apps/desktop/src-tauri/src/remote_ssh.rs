@@ -165,17 +165,23 @@ pub fn find_ssh_executable() -> Option<std::path::PathBuf> {
 
 /// The guard both spawn aggregation points run before they build a `Command`.
 ///
-/// It takes the probe result instead of calling `find_ssh_executable` itself so
-/// the missing-OpenSSH branch is testable without mutating the process `PATH`,
-/// which would race with the other tests in the same binary.
+/// It takes the probe's *outcome* instead of calling `find_ssh_executable`
+/// itself so the missing-OpenSSH branch is testable without mutating the process
+/// `PATH`, which would race with the other tests in the same binary.
+///
+/// The argument is a `bool`, not a `PathBuf`: all this function needs to know is
+/// whether the probe found a client. An injected path was never inspected, so
+/// `Option<PathBuf>` promised a validation it did not perform -- `Some(path)`
+/// returned `Ok` even for a file that does not exist.
 ///
 /// The resolved path is *not* fed into argv: `argv[0]` stays the bare `"ssh"` so
 /// the hardening-argv assertions keep holding and the child resolves the client
 /// through its own (whitelisted) `PATH`.
-pub fn ssh_precheck(probe: Option<std::path::PathBuf>) -> Result<(), String> {
-    match probe {
-        Some(_) => Ok(()),
-        None => Err(missing_ssh_error()),
+pub fn ssh_precheck(ssh_found: bool) -> Result<(), String> {
+    if ssh_found {
+        Ok(())
+    } else {
+        Err(missing_ssh_error())
     }
 }
 
@@ -224,9 +230,11 @@ impl SshError {
 /// 1. `bootstrap.rs`'s `unreachable_stdin` helper child first, because its
 ///    failure string mentions a missing path yet has nothing to do with OpenSSH.
 ///    Matching it late would tell the user to install a client they already have.
-/// 2. The missing local client: our own pre-check sentinel, then the OS-level
-///    spawn-failure spellings as a backstop. Measured on this machine, spawning
-///    the bare name `ssh` with no match on `PATH` yields the *English*
+/// 2. The missing local client. Our own pre-check sentinel is unconditional:
+///    we write that sentence, so it can only mean the client is missing. The
+///    OS-level spellings are gated on a local spawn failure instead of being
+///    origin-blind -- see the comment on that rule. Measured on this machine,
+///    spawning the bare name `ssh` with no match on `PATH` yields the *English*
 ///    `program not found` with no `(os error N)` suffix; the localized
 ///    `系统找不到指定的路径。 (os error 3)` only appears for a nonexistent
 ///    *absolute* path. Both families are listed because neither alone covers
@@ -241,16 +249,29 @@ pub fn classify_ssh_error(stderr: &str) -> SshError {
     if lower.contains("stdin provider") {
         return SshError::HostUnreachable;
     }
-    // (2) No local OpenSSH client.
-    if lower.contains("没有 ssh.exe")
-        || lower.contains("openssh 客户端")
-        || lower.contains("program not found")
-        || lower.contains("找不到指定的路径")
-        || lower.contains("找不到指定的文件")
-        || lower.contains("找不到指定的模块")
-        || lower.contains("os error 2")
-        || lower.contains("os error 3")
-        || lower.contains("os error 126")
+    // (2) No local OpenSSH client. The sentinel branch stays unconditional: that
+    // sentence is ours, produced by `ssh_precheck`, so it can only mean the
+    // client is missing.
+    if lower.contains("没有 ssh.exe") || lower.contains("openssh 客户端") {
+        return SshError::MissingSsh;
+    }
+    // The OS spellings, by contrast, say only "this program could not be started"
+    // and arrive here from three different origins: our two SSH spawn sites, our
+    // SFTP spawn site, and everything else -- the tail of a remote child's stderr
+    // that `describe_failure` hands us, or an unrelated io error the connect path
+    // forwards (the ACP ticket proxy's `无法启动 ACP 票据代理：...`). Without the
+    // prefix gate, a user who *has* OpenSSH is told to install it. All three of
+    // our real spawn failures carry the prefix (`SSH spawn failed:` in
+    // `spawn_ssh` / `SshSupervisor::start`, `SFTP spawn failed:` in
+    // `SftpChannel::start`), so gating on it loses no intended case.
+    if lower.contains("spawn failed")
+        && (lower.contains("program not found")
+            || lower.contains("找不到指定的路径")
+            || lower.contains("找不到指定的文件")
+            || lower.contains("找不到指定的模块")
+            || lower.contains("os error 2")
+            || lower.contains("os error 3")
+            || lower.contains("os error 126"))
     {
         return SshError::MissingSsh;
     }
@@ -379,7 +400,7 @@ pub fn build_ssh_command(
     // After the argv guard (`spawn_ssh_rejects_non_ssh_profile` asserts that
     // sentence) and before any `Command` exists, so a missing client cannot
     // leave a half-started child behind.
-    ssh_precheck(find_ssh_executable())?;
+    ssh_precheck(find_ssh_executable().is_some())?;
 
     let mut command = crate::platform::quiet_command(&argv[0]);
     command.args(&argv[1..]);
@@ -971,22 +992,46 @@ mod tests {
     fn precheck_gates_both_spawn_aggregation_points() {
         // The injected form of "there is no ssh.exe on PATH". Mutating the real
         // process PATH from a test would race every other test in the binary.
-        let error = ssh_precheck(None).expect_err("no client, no command");
+        let error = ssh_precheck(false).expect_err("no client, no command");
         assert_eq!(error, missing_ssh_error());
         assert_eq!(classify_ssh_error(&error).type_tag(), "missing_ssh");
 
-        let found = std::path::PathBuf::from("C:\\Program Files\\Git\\usr\\bin\\ssh.exe");
-        assert!(ssh_precheck(Some(found)).is_ok());
+        // The other arm is host-independent now that the argument is a plain
+        // "the probe found it": a machine that has OpenSSH -- and one that does
+        // not -- both execute this line. It fails if the guard ever starts
+        // refusing a client it found, or stops refusing a missing one.
+        assert_eq!(ssh_precheck(true), Ok(()));
     }
 
+    /// What this pins, and -- said plainly -- what it cannot pin.
+    ///
+    /// `build_ssh_command` only *constructs* a `Command`, so the host-independent
+    /// property is which of its two outcomes you get: a command whose program is
+    /// still the bare name (the probe result must never leak into argv), or the
+    /// pre-check sentence -- never an OS-level failure string that would classify
+    /// as `unknown`. The cross-check against `find_ssh_executable` pins that the
+    /// builder's verdict is the probe's verdict, so an inverted guard reddens on
+    /// any host.
+    ///
+    /// The old name promised "no child is spawned", which is only observed on a
+    /// machine without OpenSSH: where `ssh.exe` exists the `Ok` arm runs, and
+    /// deleting the `ssh_precheck` line would still pass. That deletion is caught
+    /// by `both_builders_probe_before_they_build_a_command` -- a source-order
+    /// lock, not a behaviour test, because the process `PATH` cannot be mutated
+    /// from one test without racing the rest of the binary.
     #[test]
-    fn missing_ssh_fails_before_any_child_is_spawned() {
-        // `build_ssh_command` only constructs the Command, so the property to
-        // pin is which of the two outcomes it may return: a command whose
-        // program is still the bare name (the probe result must never leak into
-        // argv), or the pre-check sentence -- never an OS-level failure string
-        // that would classify as `unknown`.
-        match build_ssh_command(&ssh_profile(), &[]) {
+    fn build_ssh_command_answers_with_a_bare_command_or_the_precheck_sentence() {
+        let probe_found = find_ssh_executable().is_some();
+        let built = build_ssh_command(&ssh_profile(), &[]);
+        assert_eq!(
+            built.is_ok(),
+            probe_found,
+            "the builder must agree with the probe (found={}, err={:?})",
+            probe_found,
+            built.as_ref().err()
+        );
+
+        match built {
             Ok(command) => {
                 assert_eq!(command.get_program(), "ssh");
                 if let Some(probe) = find_ssh_executable() {
@@ -1042,7 +1087,7 @@ mod tests {
             ),
         ] {
             let guard = body
-                .find("ssh_precheck(find_ssh_executable())")
+                .find("ssh_precheck(find_ssh_executable().is_some())")
                 .unwrap_or_else(|| panic!("{file} does not run the ssh pre-check"));
             let argv_guard = body
                 .find("profile is not an SSH transport")
@@ -1115,15 +1160,88 @@ mod tests {
         );
 
         // The opposite direction, without which a reversed implementation still
-        // passes the assertion above.
+        // passes the assertion above. Both carry a local spawn prefix: the
+        // unprefixed forms are the false-positive class pinned by the next test.
         assert_eq!(
             classify_ssh_error("SSH spawn failed: program not found").type_tag(),
             "missing_ssh"
         );
         assert_eq!(
-            classify_ssh_error("系统找不到指定的路径。 (os error 3)").type_tag(),
+            classify_ssh_error("SFTP spawn failed: 系统找不到指定的路径。 (os error 3)").type_tag(),
             "missing_ssh"
         );
+    }
+
+    /// The OS fallback spellings are origin-blind on their own -- `os error 2`
+    /// and `找不到指定的文件` are what any failed `CreateProcess` says, whoever
+    /// asked for it. So they only count when a local spawn site put its prefix in
+    /// front; everything else must fall through to the rules below, or the banner
+    /// tells a user who has OpenSSH to go install it.
+    #[test]
+    fn the_os_fallbacks_only_fire_for_a_local_spawn_failure() {
+        // Forward: the three local prefixes (`spawn_ssh`, `SshSupervisor::start`,
+        // `SftpChannel::start`) times the gated spellings, all still missing_ssh.
+        for (prefix, os_string) in [
+            ("SSH spawn failed:", "program not found"),
+            ("SSH spawn failed:", "系统找不到指定的文件。 (os error 2)"),
+            ("SFTP spawn failed:", "系统找不到指定的路径。 (os error 3)"),
+            (
+                "SFTP spawn failed:",
+                "系统找不到指定的模块。 (os error 126)",
+            ),
+        ] {
+            let text = format!("{prefix} {os_string}");
+            assert_eq!(
+                classify_ssh_error(&text).type_tag(),
+                "missing_ssh",
+                "{text}"
+            );
+        }
+
+        // Reverse: the same strings with no local prefix are somebody else's io
+        // error. This is the direction a fix round can silently omit, and the one
+        // that actually pins the bug.
+        for text in [
+            "goose: could not load the toolkit (os error 2)",
+            "系统找不到指定的文件。 (os error 2)",
+            "系统找不到指定的路径。 (os error 3)",
+            "program not found",
+        ] {
+            assert_ne!(
+                classify_ssh_error(text).type_tag(),
+                "missing_ssh",
+                "an unprefixed OS string blamed OpenSSH: {text}"
+            );
+            // Nothing else in the table claims them either -- they carry no
+            // OpenSSH vocabulary at all, so they stay the sanitized `unknown`.
+            assert_eq!(
+                classify_ssh_error(text),
+                SshError::Unknown(text.to_string()),
+                "{text}"
+            );
+        }
+
+        // The second real false positive: `bootstrap.rs` wraps an
+        // `AcpBridge::start_child_stdio` io error in this sentence, and
+        // `remote_connect` classifies the result.
+        let proxy = "无法启动 ACP 票据代理：系统找不到指定的文件。 (os error 2)";
+        assert_ne!(
+            classify_ssh_error(proxy).type_tag(),
+            "missing_ssh",
+            "the ticket proxy must not impersonate a missing OpenSSH"
+        );
+        assert_eq!(
+            classify_ssh_error(proxy),
+            SshError::Unknown(proxy.to_string())
+        );
+
+        // The two sentinels stay unconditional, and they are what carries the
+        // SFTP side: `describe_failure` classifies the child's stderr, which never
+        // contains a local `spawn failed`, so a remote `missing ssh.exe` report
+        // must still be read as missing_ssh.
+        let sentence = missing_ssh_error();
+        assert!(!sentence.contains("spawn failed"), "{sentence}");
+        assert_eq!(classify_ssh_error(&sentence).type_tag(), "missing_ssh");
     }
 
     #[test]
@@ -1201,6 +1319,27 @@ mod tests {
         assert_eq!(
             classify_ssh_error("subsystem request failed on channel 0").type_tag(),
             "unknown"
+        );
+
+        // The three pre-existing spellings that had no negative check against the
+        // T019a rules. Each is the only pattern its own rule can see, so a new
+        // block swallowing one of them reddens here rather than silently relying
+        // on the older per-pattern tests.
+        assert_eq!(
+            classify_ssh_error("debug1: Offering publickey: ssh-ed25519 SHA256:AAAA").type_tag(),
+            "auth_failed",
+            "publickey on its own is still an authentication problem"
+        );
+        assert_eq!(
+            classify_ssh_error(
+                "Unable to negotiate with 10.0.0.1 port 22: no mutual authentication method"
+            )
+            .type_tag(),
+            "auth_failed"
+        );
+        assert_eq!(
+            classify_ssh_error("Connection timeout while dialing 10.0.0.1").type_tag(),
+            "timeout"
         );
     }
 }

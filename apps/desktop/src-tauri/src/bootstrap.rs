@@ -406,9 +406,17 @@ pub struct RemoteStatusView {
     pub profile_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// Classified error type for UI display (T011): `"auth_failed"` |
-    /// `"timeout"` | `"unreachable"` | `"unknown"`. Only present when the
-    /// state is `error`.
+    /// Classified error tag for UI display (T011). Deliberately no enumeration
+    /// here: the vocabulary is exactly the set of strings `SshError::type_tag`
+    /// returns in `remote_ssh.rs`, which is the single source of truth, and a
+    /// copied list in this comment goes stale the moment a variant is added (the
+    /// four tags written here until T019a were proof of that).
+    ///
+    /// The synchronization obligation this field carries: `ui/src/remoteStatus.ts`
+    /// names `bootstrap.rs` as the authority for `RemoteStatusView`, so adding a
+    /// variant means updating `SshError` and its `type_tag` arm, the frontend
+    /// `RemoteErrorType` union, and every render arm that matches on it -- in the
+    /// same change. Only present when the state is `error`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_type: Option<String>,
     /// Sanitized stderr content for UI display (T011). Only present when the
@@ -3176,8 +3184,8 @@ mod tests {
     /// into `RemoteTestView` intact.
     #[test]
     fn remote_test_reports_a_missing_ssh_client_without_panicking() {
-        let error = crate::remote_ssh::ssh_precheck(None)
-            .expect_err("an empty probe result stands for no ssh.exe on PATH");
+        let error = crate::remote_ssh::ssh_precheck(false)
+            .expect_err("a failed probe result stands for no ssh.exe on PATH");
 
         // One sentence for both surfaces: the "test connection" panel renders it
         // verbatim and the banner classifies the same string.

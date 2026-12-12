@@ -733,7 +733,7 @@ pub fn build_sftp_command(
     // The pure `build_sftp_argv` stays host-independent on purpose: its tests
     // only feed a profile, and a probe there would make the answer depend on
     // whether this machine has OpenSSH installed.
-    ssh_precheck(find_ssh_executable())?;
+    ssh_precheck(find_ssh_executable().is_some())?;
 
     let mut command = crate::platform::quiet_command(&argv[0]);
     command.args(&argv[1..]);
@@ -2009,7 +2009,7 @@ mod tests {
     fn sftp_reports_a_missing_client_instead_of_a_closed_pipe() {
         // The injected form of "no ssh.exe on PATH"; the process PATH is shared by
         // every test in this binary, so it is never mutated here.
-        let error = ssh_precheck(None).expect_err("an empty probe means no client");
+        let error = ssh_precheck(false).expect_err("a failed probe means no client");
         assert_eq!(error, crate::remote_ssh::missing_ssh_error());
         assert_eq!(classify_ssh_error(&error).type_tag(), "missing_ssh");
 
