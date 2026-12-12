@@ -727,10 +727,12 @@ pub fn build_sftp_command(
         return Err("profile is not an SSH transport".to_string());
     }
     // The same pre-check the backend transport runs, so a missing OpenSSH client
-    // reads as "未找到 OpenSSH" here too instead of the SFTP channel's secondary
-    // symptom (`SFTP reply pipe is closed: ssh.exe exited`). Placed before
-    // `quiet_command`, so no child is created. The pure `build_sftp_argv` stays
-    // host-independent on purpose: its tests only feed a profile.
+    // reads as "未找到 OpenSSH" here too instead of surfacing later as the SFTP
+    // channel's secondary symptom (`SFTP reply pipe is closed: ssh.exe exited`).
+    // Runs before the child is constructed, so no half-started process exists.
+    // The pure `build_sftp_argv` stays host-independent on purpose: its tests
+    // only feed a profile, and a probe there would make the answer depend on
+    // whether this machine has OpenSSH installed.
     ssh_precheck(find_ssh_executable())?;
 
     let mut command = crate::platform::quiet_command(&argv[0]);
@@ -1998,6 +2000,39 @@ mod tests {
         let error = build_sftp_command(&BackendTransport::Bundled, &[])
             .expect_err("non-ssh profile is rejected");
         assert!(error.contains("not an SSH transport"), "{error}");
+    }
+
+    /// With no OpenSSH client installed, the SFTP reader must say so rather than
+    /// let the channel die later with the secondary symptom
+    /// `SFTP reply pipe is closed: ssh.exe exited` (FR-008, AC-014).
+    #[test]
+    fn sftp_reports_a_missing_client_instead_of_a_closed_pipe() {
+        // The injected form of "no ssh.exe on PATH"; the process PATH is shared by
+        // every test in this binary, so it is never mutated here.
+        let error = ssh_precheck(None).expect_err("an empty probe means no client");
+        assert_eq!(error, crate::remote_ssh::missing_ssh_error());
+        assert_eq!(classify_ssh_error(&error).type_tag(), "missing_ssh");
+
+        // Whichever way this machine is configured, the builder may only answer
+        // with the guarded command or the pre-check sentence -- and the probed
+        // path never enters argv.
+        match build_sftp_command(&ssh_profile(), &[]) {
+            Ok(command) => {
+                assert_eq!(command.get_program(), "ssh");
+                if let Some(probe) = find_ssh_executable() {
+                    assert!(
+                        !command.get_args().any(|arg| arg == probe.as_os_str()),
+                        "the probed path must not enter argv"
+                    );
+                }
+            }
+            Err(error) => assert_eq!(error, crate::remote_ssh::missing_ssh_error(), "{error}"),
+        }
+
+        // A non-SSH profile still reports its own cause, ahead of the probe.
+        let bundled = build_sftp_command(&BackendTransport::Bundled, &[])
+            .expect_err("a bundled profile has no sftp subsystem");
+        assert!(bundled.contains("not an SSH transport"), "{bundled}");
     }
 
     #[test]

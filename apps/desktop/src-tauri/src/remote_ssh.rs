@@ -835,4 +835,372 @@ mod tests {
         assert!(!sanitized.contains("PASSWORD"));
         assert!(sanitized.contains("Safe line"));
     }
+
+    // ---- T019a: probing for the local OpenSSH client -----------------------
+
+    /// A scratch directory unique to the calling test, so the parallel harness
+    /// cannot make two of them collide. Nothing here touches the process
+    /// environment: the probe is driven through a synthetic iterator instead.
+    fn probe_root(name: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("zoder-t019a-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("a fresh temp root");
+        root
+    }
+
+    /// The module body without its test section, so the scans below cannot match
+    /// the literals they look for inside their own assertions.
+    fn production_source(source: &str) -> String {
+        match source.find("#[cfg(test)]") {
+            Some(cut) => source[..cut].to_string(),
+            None => source.to_string(),
+        }
+    }
+
+    /// The body of one function, from its signature to the column-zero brace.
+    fn body_of(source: &str, signature: &str) -> String {
+        let start = source
+            .find(signature)
+            .unwrap_or_else(|| panic!("no {signature} in the production source"));
+        let rest = &source[start..];
+        match rest.find("\n}") {
+            Some(end) => rest[..end].to_string(),
+            None => rest.to_string(),
+        }
+    }
+
+    #[test]
+    fn ssh_in_path_finds_the_client_and_skips_what_it_cannot_use() {
+        let root = probe_root("scan");
+
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).expect("bin dir");
+        std::fs::write(bin.join("ssh.exe"), b"").expect("empty stand-in client");
+
+        let decoys = root.join("decoys");
+        std::fs::create_dir_all(&decoys).expect("decoys dir");
+        std::fs::write(decoys.join("ssh.txt"), b"").expect("wrong name");
+        std::fs::create_dir_all(decoys.join("ssh.exe")).expect("a directory is not a client");
+
+        let empty = root.join("empty");
+        std::fs::create_dir_all(&empty).expect("empty dir");
+
+        // Hit: the component that actually holds ssh.exe, in PATH order.
+        assert_eq!(
+            ssh_in_path(vec![empty.clone(), decoys.clone(), bin.clone()].into_iter()),
+            Some(bin.join("ssh.exe"))
+        );
+
+        // Misses: an empty PATH, a directory that is not there, a directory
+        // without the client, a name that only looks close, and a relative
+        // component (which must not resolve against the working directory).
+        assert!(ssh_in_path(std::iter::empty()).is_none());
+        assert!(ssh_in_path(vec![root.join("absent")].into_iter()).is_none());
+        assert!(ssh_in_path(vec![empty].into_iter()).is_none());
+        assert!(ssh_in_path(vec![decoys].into_iter()).is_none());
+        assert!(ssh_in_path(vec!["relative-dir".into()].into_iter()).is_none());
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// The probe must never panic on whatever this machine's PATH happens to be,
+    /// and if it does answer, the answer must be a real file named ssh.exe
+    /// inside one of the PATH components -- not a path it invented.
+    #[test]
+    fn find_ssh_executable_agrees_with_the_process_path() {
+        let probe = find_ssh_executable();
+        let Some(path) = probe else { return };
+
+        assert!(path.is_file(), "{path:?} is not a file");
+        assert!(
+            path.parent().is_some_and(|parent| parent.is_absolute()),
+            "{path:?} escaped the PATH components"
+        );
+        assert_eq!(
+            path.file_name()
+                .map(|name| name.to_string_lossy().to_ascii_lowercase()),
+            Some("ssh.exe".to_string())
+        );
+    }
+
+    #[test]
+    fn missing_ssh_produces_a_distinct_error_type() {
+        // FR-008 wants "the client is missing" told apart from every other
+        // cause, so the tag must be its own and not a repackaged one.
+        let error = classify_ssh_error(&missing_ssh_error());
+        assert_eq!(error, SshError::MissingSsh);
+        let tag = error.type_tag();
+        assert_eq!(tag, "missing_ssh");
+        for other in [
+            SshError::AuthFailed.type_tag(),
+            SshError::HostKeyUnknown.type_tag(),
+            SshError::RemoteCommandMissing.type_tag(),
+            SshError::ConnectionTimeout.type_tag(),
+            SshError::HostUnreachable.type_tag(),
+            SshError::Unknown(String::new()).type_tag(),
+        ] {
+            assert_ne!(tag, other, "missing_ssh must not alias {other}");
+        }
+    }
+
+    #[test]
+    fn precheck_matches_the_classifier_sentinel() {
+        // Pins the current wording against the rule that reads it: rewording the
+        // sentence without the sentinel would silently fall back to `unknown`.
+        let sentence = missing_ssh_error();
+        assert!(sentence.contains("没有 ssh.exe"), "{sentence}");
+        assert!(sentence.contains("OpenSSH"), "{sentence}");
+        assert_eq!(
+            classify_ssh_error(&sentence).type_tag(),
+            "missing_ssh",
+            "{sentence}"
+        );
+
+        // NFR-005: the sentence is fixed text. A drive letter or a separator
+        // would mean a PATH value had been interpolated into it, and `sanitize_
+        // stderr` runs only after classification, so nothing else would catch it.
+        assert!(!sentence.contains(';'), "{sentence}");
+        assert!(!sentence.contains('\\'), "{sentence}");
+
+        // And it has to survive sanitization whole: it is also rendered straight
+        // into the "test connection" panel by `remote_test`.
+        assert_eq!(sanitize_stderr(&sentence), sentence);
+    }
+
+    #[test]
+    fn precheck_gates_both_spawn_aggregation_points() {
+        // The injected form of "there is no ssh.exe on PATH". Mutating the real
+        // process PATH from a test would race every other test in the binary.
+        let error = ssh_precheck(None).expect_err("no client, no command");
+        assert_eq!(error, missing_ssh_error());
+        assert_eq!(classify_ssh_error(&error).type_tag(), "missing_ssh");
+
+        let found = std::path::PathBuf::from("C:\\Program Files\\Git\\usr\\bin\\ssh.exe");
+        assert!(ssh_precheck(Some(found)).is_ok());
+    }
+
+    #[test]
+    fn missing_ssh_fails_before_any_child_is_spawned() {
+        // `build_ssh_command` only constructs the Command, so the property to
+        // pin is which of the two outcomes it may return: a command whose
+        // program is still the bare name (the probe result must never leak into
+        // argv), or the pre-check sentence -- never an OS-level failure string
+        // that would classify as `unknown`.
+        match build_ssh_command(&ssh_profile(), &[]) {
+            Ok(command) => {
+                assert_eq!(command.get_program(), "ssh");
+                if let Some(probe) = find_ssh_executable() {
+                    assert!(
+                        !command.get_args().any(|arg| arg == probe.as_os_str()),
+                        "the probed path must not enter argv"
+                    );
+                }
+                let argv: Vec<String> = build_ssh_argv(&ssh_profile());
+                assert_eq!(argv[0], "ssh");
+            }
+            Err(error) => {
+                assert_eq!(error, missing_ssh_error(), "{error}");
+                assert_eq!(classify_ssh_error(&error).type_tag(), "missing_ssh");
+            }
+        }
+
+        // The pre-check sits behind the argv guard, so a non-SSH profile still
+        // reports its own cause on a machine that has no OpenSSH installed.
+        let bundled = build_ssh_command(&BackendTransport::Bundled, &[])
+            .expect_err("a bundled profile is not an SSH transport");
+        assert!(bundled.contains("not an SSH transport"), "{bundled}");
+
+        // `spawn_ssh` is a thin wrapper over `build_ssh_command`, so the guard
+        // propagates through it unchanged and no half-started child can exist.
+        assert!(
+            body_of(
+                &production_source(include_str!("remote_ssh.rs")),
+                "pub fn spawn_ssh"
+            )
+            .contains("build_ssh_command(profile, env)?"),
+            "spawn_ssh must go through the guarded builder"
+        );
+    }
+
+    /// The wiring itself. The behavioural tests cannot construct "no ssh.exe on
+    /// PATH" without mutating the process environment, so these assertions are
+    /// what stops an aggregation point from quietly dropping the guard, or from
+    /// moving it after the `Command` already exists.
+    #[test]
+    fn both_builders_probe_before_they_build_a_command() {
+        let ssh_source = production_source(include_str!("remote_ssh.rs"));
+        let fs_source = production_source(include_str!("remote_fs.rs"));
+
+        for (file, body) in [
+            (
+                "remote_ssh.rs",
+                body_of(&ssh_source, "pub fn build_ssh_command"),
+            ),
+            (
+                "remote_fs.rs",
+                body_of(&fs_source, "pub fn build_sftp_command"),
+            ),
+        ] {
+            let guard = body
+                .find("ssh_precheck(find_ssh_executable())")
+                .unwrap_or_else(|| panic!("{file} does not run the ssh pre-check"));
+            let argv_guard = body
+                .find("profile is not an SSH transport")
+                .unwrap_or_else(|| panic!("{file} lost its argv guard"));
+            let command = body
+                .find("quiet_command")
+                .unwrap_or_else(|| panic!("{file} builds no Command?"));
+
+            assert!(
+                argv_guard < guard && guard < command,
+                "{file}: the probe must sit after the empty-argv guard and before \
+                 quiet_command (argv={argv_guard}, probe={guard}, command={command})"
+            );
+        }
+
+        // The pure argv builders stay free of the host environment: their tests
+        // only feed a profile, and a probe inside them would make the result
+        // depend on whether this machine has OpenSSH.
+        for (file, body) in [
+            (
+                "remote_ssh.rs",
+                body_of(&ssh_source, "pub fn build_ssh_argv"),
+            ),
+            (
+                "remote_fs.rs",
+                body_of(&fs_source, "pub fn build_sftp_argv"),
+            ),
+        ] {
+            assert!(
+                !body.contains("ssh_precheck"),
+                "{file}: the argv builder must stay host-independent"
+            );
+        }
+    }
+
+    /// AC-014 measured on this machine: a bare program name that PATH cannot
+    /// resolve produces the English `program not found`, with no `(os error N)`
+    /// suffix -- and Rust does not put the program name in the message. std owns
+    /// this text, so pin it: a future Rust that changes it fails here instead of
+    /// silently degrading the classification back to `unknown`.
+    #[test]
+    fn a_bare_unresolvable_program_reports_the_measured_os_string() {
+        let error = std::process::Command::new("zoder-t019a-definitely-not-a-real-binary")
+            .spawn()
+            .expect_err("nothing on PATH may carry this name");
+        assert_eq!(
+            error.to_string(),
+            "program not found",
+            "the OS string changed; update the classifier's fallback list"
+        );
+        assert_eq!(
+            classify_ssh_error(&format!("SSH spawn failed: {error}")).type_tag(),
+            "missing_ssh"
+        );
+    }
+
+    #[test]
+    fn the_stdin_provider_failure_is_never_read_as_missing_openssh() {
+        // `bootstrap.rs`'s `unreachable_stdin` spawns cmd.exe. Its failure
+        // string mentions a missing path yet says nothing about OpenSSH, and the
+        // error surfaces through the same classifier. If the order flips, the
+        // user is told to install a client they already have.
+        let stdin_failure = "无法获取 stdin 管道：failed to spawn stdin provider: \
+                             系统找不到指定的路径。 (os error 3)";
+        assert_eq!(classify_ssh_error(stdin_failure), SshError::HostUnreachable);
+        assert_ne!(
+            classify_ssh_error(stdin_failure).type_tag(),
+            "missing_ssh",
+            "the helper child must not impersonate a missing OpenSSH"
+        );
+
+        // The opposite direction, without which a reversed implementation still
+        // passes the assertion above.
+        assert_eq!(
+            classify_ssh_error("SSH spawn failed: program not found").type_tag(),
+            "missing_ssh"
+        );
+        assert_eq!(
+            classify_ssh_error("系统找不到指定的路径。 (os error 3)").type_tag(),
+            "missing_ssh"
+        );
+    }
+
+    #[test]
+    fn host_key_refusal_wins_over_the_authentication_rules() {
+        // A real dial that is refused on an unknown key prints both families on
+        // one screen; the broader `Permission denied` rule must not steal it.
+        let screen = "Host key verification failed.\r\n\
+                      deploy@example.com: Permission denied (publickey,password).";
+        assert_eq!(classify_ssh_error(screen), SshError::HostKeyUnknown);
+
+        for sample in [
+            "Host key verification failed.",
+            "No supported authentication methods: no matching host key type. Their offer: ssh-rsa",
+            "Host key for [10.0.0.2]:22 not found in /home/deploy/.ssh/known_hosts",
+            "The server host key is not in known_hosts on this client",
+            "IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!\n\
+             possible man-in-the-middle attack",
+        ] {
+            assert_eq!(
+                classify_ssh_error(sample).type_tag(),
+                "host_key_unknown",
+                "{sample}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_open_key_file_is_an_authentication_problem_not_a_new_tag() {
+        // Real text: `Bad permissions.` / `UNPROTECTED PRIVATE KEY FILE!`. Kept
+        // under `auth_failed` because the user action is the same as for every
+        // other key problem; a separate tag would need a different UI sentence
+        // to earn its place, and T019c has only the four FR-008 labels.
+        let sample = "WARNING: UNPROTECTED PRIVATE KEY FILE!\nBad permissions.";
+        assert_eq!(classify_ssh_error(sample), SshError::AuthFailed);
+    }
+
+    #[test]
+    fn a_missing_remote_command_is_its_own_cause() {
+        // The remote shell's locale is not ours to choose, so the Chinese
+        // spelling of "command not found" is as load-bearing as the English one.
+        for sample in [
+            "bash: 行 1: goose: 未找到命令",
+            "goose: command not found",
+            "'goose' is not recognized as an internal or external command",
+        ] {
+            assert_eq!(
+                classify_ssh_error(sample).type_tag(),
+                "remote_command_missing",
+                "{sample}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_pre_existing_rules_keep_their_precedence() {
+        // Nothing added in T019a may swallow the four causes T011 already told
+        // apart, so they are re-pinned here against the new rules.
+        assert_eq!(
+            classify_ssh_error("deploy@example.com: Permission denied (publickey).").type_tag(),
+            "auth_failed"
+        );
+        assert_eq!(
+            classify_ssh_error("ssh: connect to host example.com port 22: Connection timed out")
+                .type_tag(),
+            "timeout"
+        );
+        assert_eq!(
+            classify_ssh_error("ssh: connect to host 10.0.0.1: No route to host").type_tag(),
+            "unreachable"
+        );
+        assert_eq!(
+            classify_ssh_error("Connection refused").type_tag(),
+            "unreachable"
+        );
+        assert_eq!(
+            classify_ssh_error("subsystem request failed on channel 0").type_tag(),
+            "unknown"
+        );
+    }
 }

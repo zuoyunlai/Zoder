@@ -3164,6 +3164,42 @@ mod tests {
         std::fs::remove_dir_all(root).ok();
     }
 
+    /// AC-014: when OpenSSH is missing, `remote_test` must report a structured
+    /// view and the app must not crash.
+    ///
+    /// The command as a whole is not driven here: reaching its spawn arm needs
+    /// either a mutated process `PATH` -- which races every other test in this
+    /// binary, and `cargo test` runs them in parallel -- or a live ssh.exe that
+    /// then dials a real host. What is pinned instead is the whole chain the
+    /// failure arm depends on: the value the pre-check hands back, that it is one
+    /// readable sentence with a tag of its own, and that it survives the move
+    /// into `RemoteTestView` intact.
+    #[test]
+    fn remote_test_reports_a_missing_ssh_client_without_panicking() {
+        let error = crate::remote_ssh::ssh_precheck(None)
+            .expect_err("an empty probe result stands for no ssh.exe on PATH");
+
+        // One sentence for both surfaces: the "test connection" panel renders it
+        // verbatim and the banner classifies the same string.
+        assert_eq!(error, crate::remote_ssh::missing_ssh_error());
+        assert!(error.contains("OpenSSH"), "{error}");
+        assert_eq!(
+            crate::remote_ssh::classify_ssh_error(&error).type_tag(),
+            "missing_ssh"
+        );
+
+        let view = RemoteTestView {
+            ok: false,
+            problems: Vec::new(),
+            reason: Some(error.clone()),
+            elapsed_ms: Some(0),
+        };
+        let json = serde_json::to_value(&view).expect("a failed test still serializes");
+        assert_eq!(json["ok"], false);
+        assert_eq!(json["reason"], error, "the reason must not be truncated");
+        assert_eq!(json["problems"].as_array().map(Vec::len), Some(0));
+    }
+
     /// `remote_connect` refuses a non-SSH profile before spawning anything.
     #[test]
     fn remote_connect_refuses_non_ssh_profile() {
