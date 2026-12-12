@@ -2,9 +2,10 @@ use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
@@ -40,6 +41,13 @@ const MIN_COLS: u16 = 2;
 const MIN_ROWS: u16 = 1;
 const MAX_INPUT_BYTES: usize = 64 * 1024;
 const INTERNAL_ENV_NAMES: [&str; 1] = ["GOOSE_SERVER__SECRET_KEY"];
+/// How often the SSH output thread peeks the child's pipes and polls its status.
+const SSH_POLL_INTERVAL: Duration = Duration::from_millis(10);
+/// How long the SSH output thread keeps draining after the child exited, so the
+/// last bytes still buffered in the pipe are not lost.
+const SSH_DRAIN_GRACE: Duration = Duration::from_millis(300);
+/// Upper bound on waiting for an exited child's status before reporting `-1`.
+const SSH_EXIT_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -108,7 +116,8 @@ enum TerminalBackend {
         reader_done: Receiver<()>,
     },
     Ssh {
-        child: Option<std::process::Child>,
+        child: Option<Arc<Mutex<std::process::Child>>>,
+        stop: Arc<AtomicBool>,
     },
 }
 
@@ -182,9 +191,17 @@ impl Drop for Terminal {
                     ClosePseudoConsole(*hpc);
                 }
             }
-            TerminalBackend::Ssh { child, .. } => {
-                // Kill the SSH child if it is still running.
-                if let Some(child) = child.as_mut() {
+            TerminalBackend::Ssh { child, stop } => {
+                // Tell the output thread to let go of the child before we touch
+                // it, so kill/wait never races a blocking pipe read.
+                stop.store(true, Ordering::SeqCst);
+                // Kill the SSH child if it is still running. The output thread
+                // holds this same mutex only for a non-blocking `try_wait`, so
+                // acquiring it here cannot stall on a remote session.
+                if let Some(child) = child.as_ref() {
+                    let mut child = child
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
                     let _ = child.kill();
                     let _ = child.wait();
                 }
@@ -288,6 +305,87 @@ fn flush_text(pending: &mut Vec<u8>, tail: &mut Vec<u8>, on_output: &impl Fn(&[u
             *tail = bytes[valid..].to_vec();
         }
         Err(_) => on_output(&bytes),
+    }
+}
+
+/// Appends one output chunk to the shared ring buffer, keeping the newest tail.
+fn append_to_ring(ring: &Mutex<VecDeque<u8>>, chunk: &[u8]) {
+    if let Ok(mut ring) = ring.lock() {
+        ring.extend(chunk.iter().copied());
+        while ring.len() > RING_CAPACITY {
+            ring.pop_front();
+        }
+    }
+}
+
+/// Drains whatever a pipe currently holds into the ring and the flush channel.
+/// Returns `false` once the pipe is finished with — broken/closed handle, EOF,
+/// or a flusher that no longer listens — so the caller stops polling it.
+///
+/// # Safety
+/// `handle` must be a live read end of a pipe that no other thread reads, and
+/// `buffer` must be the scratch slice this call is allowed to fill.
+unsafe fn drain_pipe(
+    handle: HANDLE,
+    buffer: &mut [u8],
+    ring: &Mutex<VecDeque<u8>>,
+    sender: &SyncSender<ReaderMessage>,
+) -> bool {
+    let mut available: u32 = 0;
+    // A peek keeps the read non-blocking: an idle pipe must never park the
+    // thread that also has to notice the child exiting.
+    let peeked = PeekNamedPipe(
+        handle,
+        std::ptr::null_mut(),
+        0,
+        std::ptr::null_mut(),
+        &mut available,
+        std::ptr::null_mut(),
+    );
+    if peeked == 0 {
+        return false;
+    }
+    if available == 0 {
+        return true;
+    }
+    let mut read: u32 = 0;
+    let request = (available as usize).min(buffer.len()) as u32;
+    let ok = ReadFile(
+        handle,
+        buffer.as_mut_ptr(),
+        request,
+        &mut read,
+        std::ptr::null_mut(),
+    );
+    if ok == 0 || read == 0 {
+        return false;
+    }
+    let chunk = &buffer[..read as usize];
+    append_to_ring(ring, chunk);
+    sender.send(ReaderMessage::Data(chunk.to_vec())).is_ok()
+}
+
+/// Reads the child's exit status without blocking; the child lives behind its
+/// own mutex so the terminal-state lock is never held while waiting.
+fn ssh_exit_status(child: &Mutex<std::process::Child>) -> Option<std::process::ExitStatus> {
+    let mut guard = child
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.try_wait().ok().flatten()
+}
+
+/// Collects the exit code once the output thread is winding down, giving the
+/// kernel a bounded moment to publish the status.
+fn wait_for_ssh_exit(child: &Mutex<std::process::Child>) -> i32 {
+    let deadline = Instant::now() + SSH_EXIT_WAIT;
+    loop {
+        if let Some(status) = ssh_exit_status(child) {
+            return status.code().unwrap_or(-1);
+        }
+        if Instant::now() >= deadline {
+            return -1;
+        }
+        std::thread::sleep(SSH_POLL_INTERVAL);
     }
 }
 
@@ -509,12 +607,7 @@ where
                             break;
                         }
                         let chunk = &buffer[..read as usize];
-                        if let Ok(mut ring) = reader_ring.lock() {
-                            ring.extend(chunk.iter().copied());
-                            while ring.len() > RING_CAPACITY {
-                                ring.pop_front();
-                            }
-                        }
+                        append_to_ring(&reader_ring, chunk);
                         if reader_sender
                             .send(ReaderMessage::Data(chunk.to_vec()))
                             .is_err()
@@ -733,7 +826,8 @@ pub fn terminal_start(
 
 /// Creates a Terminal entry for an SSH session. The `cwd` is kept as-is (POSIX
 /// format) since it refers to a remote path that must not be normalized through
-/// the local filesystem.
+/// the local filesystem. The child is boxed behind its own mutex so the output
+/// thread can poll it without touching the terminal-state lock.
 fn create_ssh_terminal(
     id: String,
     cwd: String,
@@ -751,8 +845,110 @@ fn create_ssh_terminal(
         ring: Arc::new(Mutex::new(VecDeque::new())),
         running: Arc::new(AtomicBool::new(true)),
         exit_code: Arc::new(Mutex::new(None)),
-        backend: TerminalBackend::Ssh { child },
+        backend: TerminalBackend::Ssh {
+            child: child.map(|child| Arc::new(Mutex::new(child))),
+            stop: Arc::new(AtomicBool::new(false)),
+        },
     }
+}
+
+/// Pumps an SSH child's stdout/stderr into the same ring and `terminal://output`
+/// path a local terminal uses, then reports the exit through `terminal://exit`
+/// (T012 finding d: nothing read the pipes, so the ring stayed empty, a full
+/// pipe stalled the child, and `running`/`exitCode` never changed).
+///
+/// Both read handles are taken out of the child before any thread starts, and
+/// the child itself is only locked for a non-blocking `try_wait`, so no reader
+/// thread can hold or wait on the terminal-state lock.
+fn start_ssh_pump<O, E>(terminal: &Terminal, on_output: O, on_exit: E) -> Result<(), String>
+where
+    O: Fn(&[u8]) + Send + 'static,
+    E: Fn(i32) + Send + 'static,
+{
+    let TerminalBackend::Ssh { child, stop } = &terminal.backend else {
+        return Err("仅 SSH 终端支持输出线程".to_string());
+    };
+    let Some(child) = child else {
+        return Ok(());
+    };
+    let (stdout, stderr) = {
+        let mut guard = child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        (guard.stdout.take(), guard.stderr.take())
+    };
+    let (sender, receiver) = sync_channel::<ReaderMessage>(32);
+    let ring = Arc::clone(&terminal.ring);
+    let pump_child = Arc::clone(child);
+    let pump_stop = Arc::clone(stop);
+    std::thread::Builder::new()
+        .name("zoder-ssh-reader".to_string())
+        .spawn(move || {
+            let mut buffer = vec![0u8; READ_CHUNK];
+            let mut stdout = stdout;
+            let mut stderr = stderr;
+            let mut code: Option<i32> = None;
+            let mut draining_since: Option<Instant> = None;
+            loop {
+                if pump_stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                let mut writers_open = false;
+                if let Some(pipe) = stdout.as_ref() {
+                    // SAFETY: this thread took the read half from the child and
+                    // is its only reader; the buffer slice is in bounds and the
+                    // child keeps the pipe alive.
+                    let alive =
+                        unsafe { drain_pipe(pipe.as_raw_handle(), &mut buffer, &ring, &sender) };
+                    if alive {
+                        writers_open = true;
+                    } else {
+                        stdout = None;
+                    }
+                }
+                if let Some(pipe) = stderr.as_ref() {
+                    // SAFETY: as above — a read half owned exclusively by this
+                    // thread, drained into a buffer it also owns.
+                    let alive =
+                        unsafe { drain_pipe(pipe.as_raw_handle(), &mut buffer, &ring, &sender) };
+                    if alive {
+                        writers_open = true;
+                    } else {
+                        stderr = None;
+                    }
+                }
+                match ssh_exit_status(&pump_child) {
+                    Some(status) => {
+                        code = Some(status.code().unwrap_or(-1));
+                        if !writers_open {
+                            break;
+                        }
+                        // The tail can still be in flight when the process is
+                        // already gone, so keep draining for a short window.
+                        let seen = *draining_since.get_or_insert_with(Instant::now);
+                        if seen.elapsed() >= SSH_DRAIN_GRACE {
+                            break;
+                        }
+                    }
+                    None => draining_since = None,
+                }
+                std::thread::sleep(SSH_POLL_INTERVAL);
+            }
+            let code = code.unwrap_or_else(|| wait_for_ssh_exit(&pump_child));
+            let _ = sender.send(ReaderMessage::Exit(code));
+        })
+        .map_err(|error| format!("无法启动 SSH 输出线程：{error}"))?;
+
+    let flusher_running = Arc::clone(&terminal.running);
+    let flusher_exit = Arc::clone(&terminal.exit_code);
+    std::thread::Builder::new()
+        .name("zoder-ssh-flusher".to_string())
+        .spawn(move || flush_loop(receiver, on_output, on_exit, flusher_running, flusher_exit))
+        .map_err(|error| {
+            stop.store(true, Ordering::SeqCst);
+            format!("无法启动 SSH 刷新线程：{error}")
+        })?;
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -807,11 +1003,38 @@ pub async fn terminal_start_ssh(
     // 6. Create terminal entry and store it.
     let id = crate::goose::generate_token();
     let terminal = create_ssh_terminal(id, cwd, profile_id, Some(child));
+    // 7. Pump the child's pipes: output goes to the same ring and the same
+    //    `terminal://output`/`terminal://exit` events a local terminal emits, so
+    //    the panel replays an SSH session exactly like a local one (FR-006).
+    let output_app = app.clone();
+    let output_id = terminal.id.clone();
+    let exit_app = app.clone();
+    let exit_id = terminal.id.clone();
+    start_ssh_pump(
+        &terminal,
+        move |chunk| {
+            let _ = output_app.emit(
+                "terminal://output",
+                TerminalOutput {
+                    id: output_id.clone(),
+                    data: String::from_utf8_lossy(chunk).into_owned(),
+                },
+            );
+        },
+        move |code| {
+            let _ = exit_app.emit(
+                "terminal://exit",
+                TerminalExit {
+                    id: exit_id.clone(),
+                    code,
+                },
+            );
+        },
+    )?;
     let info = terminal.info();
     let mut guard = lock_state(&state)?;
     insert_terminal(&mut guard, terminal)?;
 
-    let _ = app;
     let _ = backend_state;
     Ok(info)
 }
@@ -1423,5 +1646,286 @@ mod tests {
             // canonicalization, no normalization of any kind.
             assert_eq!(info.cwd, *path, "POSIX cwd was modified for {path}");
         }
+    }
+
+    // ---- T014: SSH output reader + lifecycle tests -------------------------
+
+    /// Spawns a child shaped like the SSH one — `Stdio::null()` stdin plus
+    /// piped stdout/stderr, exactly what `remote_ssh::build_ssh_command` builds
+    /// — so the reader thread can be exercised without a remote host.
+    fn ssh_like_child(program: &str, args: &[&str]) -> std::process::Child {
+        std::process::Command::new(program)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("failed to spawn the stand-in ssh child")
+    }
+
+    /// Runs a short `cmd.exe` one-liner as the stand-in SSH child.
+    fn ssh_script_child(script: &str) -> std::process::Child {
+        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+        ssh_like_child(
+            &format!("{system_root}\\System32\\cmd.exe"),
+            &["/C", script],
+        )
+    }
+
+    /// A long-running child with no grandchild to outlive it, standing in for a
+    /// live SSH session.
+    fn ssh_session_child() -> std::process::Child {
+        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+        ssh_like_child(
+            &format!("{system_root}\\System32\\ping.exe"),
+            &["-n", "120", "127.0.0.1"],
+        )
+    }
+
+    /// Mirrors `terminal_snapshot`'s read without needing a Tauri `State`.
+    fn ring_text(terminal: &Terminal) -> String {
+        let ring = terminal
+            .ring
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let bytes: Vec<u8> = ring.iter().copied().collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    /// Reports whether the OS process for `pid` is still running.
+    fn process_is_alive(pid: u32) -> bool {
+        use windows_sys::Win32::System::Threading::OpenProcess;
+        // A query-only handle is enough for `GetExitCodeProcess` and needs no
+        // `SYNCHRONIZE` right, unlike waiting on the process handle directly.
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        const STILL_ACTIVE: u32 = 259;
+        // SAFETY: the handle is opened for a process this test spawned, read once
+        // and closed on every path.
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return false;
+            }
+            let mut code: u32 = 0;
+            let read = GetExitCodeProcess(handle, &mut code);
+            CloseHandle(handle);
+            read != 0 && code == STILL_ACTIVE
+        }
+    }
+
+    #[test]
+    fn ssh_output_replays_from_the_ring() {
+        let child = ssh_script_child("echo ssh-line-1&& echo ssh-line-2");
+        let terminal = create_ssh_terminal(
+            "ssh-replay".to_string(),
+            "/srv/app".to_string(),
+            "prod".to_string(),
+            Some(child),
+        );
+        let streamed = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&streamed);
+        let (tx, rx) = std::sync::mpsc::channel();
+        start_ssh_pump(
+            &terminal,
+            move |chunk| sink.lock().unwrap().extend_from_slice(chunk),
+            move |code| {
+                let _ = tx.send(code);
+            },
+        )
+        .unwrap();
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("ssh child produced no exit event");
+
+        // The ring holds the same bytes the events carried, which is what a
+        // remounted panel reads back through `terminal_snapshot`.
+        let replayed = ring_text(&terminal);
+        assert!(
+            replayed.contains("ssh-line-1") && replayed.contains("ssh-line-2"),
+            "ring was empty: {replayed:?}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&streamed.lock().unwrap()).into_owned(),
+            replayed
+        );
+    }
+
+    #[test]
+    fn ssh_stderr_reaches_the_ring_too() {
+        let child = ssh_script_child("echo on-stdout&& echo on-stderr 1>&2");
+        let terminal = create_ssh_terminal(
+            "ssh-stderr".to_string(),
+            "/srv/app".to_string(),
+            "prod".to_string(),
+            Some(child),
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        start_ssh_pump(
+            &terminal,
+            |_| {},
+            move |code| {
+                let _ = tx.send(code);
+            },
+        )
+        .unwrap();
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("ssh child produced no exit event");
+
+        let replayed = ring_text(&terminal);
+        assert!(replayed.contains("on-stdout"), "{replayed:?}");
+        assert!(replayed.contains("on-stderr"), "{replayed:?}");
+    }
+
+    #[test]
+    fn ssh_exit_marks_the_terminal_stopped_with_its_code() {
+        let child = ssh_script_child("exit 7");
+        let terminal = create_ssh_terminal(
+            "ssh-exit".to_string(),
+            "/srv/app".to_string(),
+            "prod".to_string(),
+            Some(child),
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        start_ssh_pump(
+            &terminal,
+            |_| {},
+            move |code| {
+                let _ = tx.send(code);
+            },
+        )
+        .unwrap();
+        assert!(terminal.info().running);
+        assert_eq!(terminal.info().exit_code, None);
+
+        let code = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("ssh exit was never reported");
+        assert_eq!(code, 7);
+        // The state the tab label and the header read from.
+        assert!(!terminal.running.load(Ordering::SeqCst));
+        assert_eq!(
+            *terminal
+                .exit_code
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            Some(7)
+        );
+        let info = terminal.info();
+        assert!(!info.running);
+        assert_eq!(info.exit_code, Some(7));
+        assert_eq!(info.kind, "ssh");
+    }
+
+    #[test]
+    fn closing_an_ssh_tab_kills_and_waits_the_child() {
+        let child = ssh_session_child();
+        let pid = child.id();
+        let terminal = create_ssh_terminal(
+            "ssh-close".to_string(),
+            "/srv/app".to_string(),
+            "prod".to_string(),
+            Some(child),
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        start_ssh_pump(
+            &terminal,
+            |_| {},
+            move |code| {
+                let _ = tx.send(code);
+            },
+        )
+        .unwrap();
+        let mut terminals: HashMap<String, Terminal> = HashMap::new();
+        terminals.insert("ssh-close".to_string(), terminal);
+        assert!(process_is_alive(pid), "stand-in session never started");
+
+        let started = Instant::now();
+        let removed = take_terminal(&mut terminals, "ssh-close").expect("ssh tab missing");
+        drop(removed);
+
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "closing an ssh tab blocked for {:?}",
+            started.elapsed()
+        );
+        // Only the kill in `Terminal::drop` can end a 120-second ping this early,
+        // and the exit event proves the reader noticed it instead of leaking.
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("no exit event after closing the ssh tab");
+        assert!(
+            !process_is_alive(pid),
+            "the ssh child survived closing the tab"
+        );
+        assert!(terminals.is_empty());
+    }
+
+    #[test]
+    fn stopping_every_terminal_closes_the_ssh_child() {
+        let child = ssh_session_child();
+        let pid = child.id();
+        let ssh = create_ssh_terminal(
+            "ssh-all".to_string(),
+            "/srv/app".to_string(),
+            "prod".to_string(),
+            Some(child),
+        );
+        let mut terminals: HashMap<String, Terminal> = HashMap::new();
+        terminals.insert("ssh-all".to_string(), ssh);
+
+        let removed = drain_all_terminals(&mut terminals);
+
+        assert!(terminals.is_empty());
+        drop(removed);
+        assert!(!process_is_alive(pid), "ssh child survived stop_all");
+    }
+
+    #[test]
+    fn an_ssh_tab_joins_the_local_tabs_in_the_list() {
+        let mut terminals: HashMap<String, Terminal> = HashMap::new();
+        let local = spawn_test_id("local-1", "cmd.exe /Q", |_| {}, |_| {}).unwrap();
+        let ssh = create_ssh_terminal(
+            "ssh-1".to_string(),
+            "/srv/app".to_string(),
+            "prod".to_string(),
+            None,
+        );
+        insert_terminal(&mut terminals, local).unwrap();
+        insert_terminal(&mut terminals, ssh).unwrap();
+
+        // This is the payload the tab bar renders for both kinds.
+        let infos: Vec<TerminalInfo> = terminals.values().map(Terminal::info).collect();
+        let json = serde_json::to_value(&infos).unwrap();
+        let by_id: HashMap<&str, &serde_json::Value> = json
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| (entry["id"].as_str().unwrap(), entry))
+            .collect();
+        assert_eq!(by_id.len(), 2);
+        assert_eq!(by_id["local-1"]["kind"], "local");
+        assert!(by_id["local-1"]["profileId"].is_null());
+        assert_eq!(by_id["ssh-1"]["kind"], "ssh");
+        assert_eq!(by_id["ssh-1"]["profileId"], "prod");
+        assert_eq!(by_id["ssh-1"]["cwd"], "/srv/app");
+        assert_eq!(by_id["ssh-1"]["shell"], "ssh");
+        assert!(by_id["ssh-1"]["running"].as_bool().unwrap());
+
+        // Closing the SSH tab leaves the local one and its process alone.
+        let removed = take_terminal(&mut terminals, "ssh-1").expect("ssh tab missing");
+        drop(removed);
+        assert!(terminals.contains_key("local-1"));
+        assert!(terminals
+            .get("local-1")
+            .unwrap()
+            .running
+            .load(Ordering::SeqCst));
+        drop(terminals);
+    }
+
+    #[test]
+    fn pumping_an_ssh_terminal_rejects_a_local_one() {
+        let local = spawn_test_id("local-2", "cmd.exe /Q", |_| {}, |_| {}).unwrap();
+        let error = start_ssh_pump(&local, |_| {}, |_| {}).unwrap_err();
+        assert!(error.contains("SSH"), "{error}");
+        drop(local);
     }
 }

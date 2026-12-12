@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 
 const { invokeMock, isTauriMock, listeners } = vi.hoisted(() => ({
   invokeMock: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
@@ -643,5 +650,121 @@ describe("TerminalPanel", () => {
     expect(
       screen.getByRole("button", { name: "关闭终端 SSH prod" }),
     ).toBeInTheDocument();
+  });
+
+  // ---- T014: SSH tab lifecycle -------------------------------------------
+
+  const sshTab = { id: "ssh-1", title: "prod", workspace: "/srv/app" };
+  const localTab = { id: "term-1", title: "PowerShell 1", workspace: WORKSPACE };
+
+  it("adds_an_ssh_tab_started_outside_the_panel", async () => {
+    terminalList = [info];
+    useAppStore.setState({
+      terminalTabs: [localTab],
+      activeTerminalId: "term-1",
+    });
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+    expect(screen.queryByTestId("terminal-ssh-badge")).toBeNull();
+
+    // `terminal_start_ssh` runs outside the panel (FR-006): the tab appears in the
+    // bar and the next `terminal_list` read carries its kind and profileId.
+    terminalList = [info, sshInfo];
+    act(() => {
+      useAppStore.getState().addTerminalTab(sshTab);
+      useAppStore.getState().setActiveTerminalId("ssh-1");
+    });
+
+    expect(await screen.findByTestId("terminal-ssh-badge")).toHaveTextContent(
+      "SSH",
+    );
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs).toHaveLength(2);
+    expect(tabs[1]).toHaveTextContent("prod");
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    // The shared replay path is used for the new SSH tab as well.
+    await waitFor(() => expect(snapshotIds()).toContain("ssh-1"));
+    expect(
+      screen.getAllByText(/SSH · prod · \/srv\/app/).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("replays_and_streams_ssh_output", async () => {
+    terminalList = [sshInfo];
+    useAppStore.setState({
+      terminalTabs: [sshTab],
+      activeTerminalId: "ssh-1",
+    });
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+    await waitFor(() => expect(terminalState.instances).toHaveLength(1));
+    const term = terminalState.instances[0];
+
+    // The ring the T014 reader fills is what `terminal_snapshot` returns here.
+    await waitFor(() => expect(snapshotIds()).toContain("ssh-1"));
+    await waitFor(() => expect(term.writes).toContain("history"));
+    await waitFor(() => expect(listeners.has("terminal://output")).toBe(true));
+
+    listeners.get("terminal://output")?.({
+      payload: { id: "ssh-1", data: "remote line\r\n" },
+    });
+    expect(term.writes).toContain("remote line\r\n");
+
+    // A neighbouring tab's output never lands in this one.
+    listeners.get("terminal://output")?.({
+      payload: { id: "term-9", data: "other terminal" },
+    });
+    expect(term.writes).not.toContain("other terminal");
+  });
+
+  it("shows_the_ssh_exit_code_from_the_output_reader", async () => {
+    terminalList = [sshInfo];
+    useAppStore.setState({
+      terminalTabs: [sshTab],
+      activeTerminalId: "ssh-1",
+    });
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+    await screen.findByTestId("terminal-ssh-badge");
+    await waitFor(() => expect(listeners.has("terminal://exit")).toBe(true));
+    expect(screen.getByRole("tab")).not.toHaveTextContent("退出码");
+
+    listeners.get("terminal://exit")?.({
+      payload: { id: "ssh-1", code: 127 },
+    });
+
+    // Tab label and header both surface the code the reader reported.
+    await waitFor(() =>
+      expect(screen.getByRole("tab")).toHaveTextContent("退出码 127"),
+    );
+    expect(screen.getAllByText("退出码 127").length).toBeGreaterThan(1);
+    // The exit keeps the SSH identity, so restart stays hidden (finding e).
+    expect(screen.getByTestId("terminal-ssh-badge")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "重启" })).toBeNull();
+  });
+
+  it("closes_an_ssh_tab_without_touching_the_local_one", async () => {
+    terminalList = [info, sshInfo];
+    useAppStore.setState({
+      terminalTabs: [localTab, sshTab],
+      activeTerminalId: "term-1",
+    });
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+    await screen.findByTestId("terminal-ssh-badge");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "关闭终端 SSH prod" }),
+    );
+
+    // Closing routes through `terminal_stop`, which kills and waits the child.
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("terminal_stop", { id: "ssh-1" }),
+    );
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+    expect(screen.queryByTestId("terminal-ssh-badge")).toBeNull();
+    expect(useAppStore.getState().terminalTabs.map((tab) => tab.id)).toEqual([
+      "term-1",
+    ]);
+    expect(invokeMock).not.toHaveBeenCalledWith("terminal_stop", {
+      id: "term-1",
+    });
   });
 });
