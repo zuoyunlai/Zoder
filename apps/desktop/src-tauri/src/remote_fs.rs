@@ -1966,8 +1966,9 @@ mod tests {
         assert!(argv.contains(&"BatchMode=yes".to_string()));
         assert!(argv.contains(&"StrictHostKeyChecking=yes".to_string()));
         assert!(
-            !argv.iter().any(|a| a.starts_with("StrictHostKeyChecking=")
-                && a != "StrictHostKeyChecking=yes"),
+            !argv.iter().any(
+                |a| a.starts_with("StrictHostKeyChecking=") && a != "StrictHostKeyChecking=yes"
+            ),
             "host key verification may not be relaxed"
         );
         assert!(argv.contains(&"ClearAllForwardings=yes".to_string()));
