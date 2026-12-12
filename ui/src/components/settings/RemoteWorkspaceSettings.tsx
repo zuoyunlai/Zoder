@@ -140,6 +140,12 @@ function RemoteWorkspacePanel(): ReactElement {
     (profile) => profile.transport.kind === "ssh",
   );
   const connecting = remoteState === "connecting";
+  // A dial and a probe take the same single cancel handle on the Rust side, so
+  // the panel keeps them apart. `tests` is keyed per profile, so this is checked
+  // across rows rather than against the row's own entry.
+  const probeInFlight = Object.values(tests).some(
+    (entry) => entry.phase === "running",
+  );
   // The connection state itself lives in the store, so the classified failure
   // arrives here from `remote://changed` rather than from a local promise.
   const displayError = remoteDisplayError(remoteState, remoteError);
@@ -370,7 +376,7 @@ function RemoteWorkspacePanel(): ReactElement {
                       <button
                         type="button"
                         aria-label={t("连接 {name}", { name: profile.name })}
-                        disabled={connecting || busy !== null}
+                        disabled={connecting || busy !== null || probeInFlight}
                         onClick={() => void connectRemote(profile.id)}
                         className="rounded-md border border-border px-2 py-0.5 text-xs disabled:opacity-50"
                       >

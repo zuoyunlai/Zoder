@@ -267,4 +267,24 @@ describe("RemoteWorkspaceSettings", () => {
     expect(texts).toHaveLength(7);
     expect(new Set(texts).size).toBe(7);
   });
+
+  it("refuses a dial while a probe is in flight on any row", async () => {
+    // The dial and the probe share one cancel handle on the Rust side, so the
+    // panel must not have both in flight — otherwise the cancel answers only
+    // whichever started last. Guarded across rows, because `tests` is keyed
+    // per profile and the probe button only disables its own row.
+    serveProfiles([DEV_BOX, OTHER_BOX]);
+    const list = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "remote_test") return new Promise(() => {});
+      return list?.(command) ?? Promise.resolve(null);
+    });
+    render(<RemoteWorkspaceSettings />);
+
+    fireEvent.click(await screen.findByLabelText("测试 Other box 的连接"));
+    // Wait for the state that proves the probe is actually in flight: the
+    // assertion that follows passes trivially on the pre-click render.
+    await screen.findByText("测试中…");
+    expect(await screen.findByLabelText("连接 Dev box")).toBeDisabled();
+  });
 });

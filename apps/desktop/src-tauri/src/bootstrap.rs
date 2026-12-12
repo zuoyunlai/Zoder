@@ -1012,7 +1012,9 @@ fn apply_external_locked(
             // T004: spawn the SSH child with the documented retry budget and
             // create an ACP bridge over its stdout. The environment is empty:
             // the SSH whitelist inherits PATH/HOME from the process.
-            match try_start_ssh_runtime(profile, &state.exiting) {
+            // No user cancel (T017c): this is the startup dial, and the only
+            // thing that aborts it is the app going away.
+            match try_start_ssh_runtime(profile, &state.exiting, None) {
                 Ok((supervisor, bridge)) => {
                     if superseded(state, expected_apply_epoch) {
                         // A switch took the runtime while we were spawning.
@@ -1240,9 +1242,14 @@ pub fn backend_status(state: State<'_, BackendState>) -> Result<BackendStatusVie
     Ok(status_view(&state))
 }
 
-/// The in-flight test's cancel flag. One slot is enough: the dialog runs one test
-/// at a time. A new test replaces the slot without touching the flag the previous
-/// run still holds — that run's outcome is already decided.
+/// The in-flight dial's cancel flag. One slot is enough: the panel keeps a probe
+/// and a session dial apart (`RemoteWorkspaceSettings.tsx` disables the connect
+/// control while any row has a probe in flight, and the probe control while a
+/// dial is connecting), so the command always answers the run the user can see.
+/// A new run replaces the slot without touching the flag the previous run still
+/// holds. A caller that bypassed the panel therefore leaves that run uncancellable
+/// rather than cancelled — and every dial and probe is timeout-bounded, so it
+/// still finishes and reports its own outcome instead of hanging.
 static TEST_CANCEL: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> =
     std::sync::Mutex::new(None);
 
@@ -1262,9 +1269,13 @@ fn register_test_cancel() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
     flag
 }
 
-/// Cancel the running "test connection" (NFR-003). The flag is taken out of the
-/// slot, so a cancel that arrives after the run finished is a no-op instead of
-/// pre-cancelling the next one.
+/// Cancel the dial in flight: the "test connection" probe (NFR-003) and — since
+/// T017c — the SSH session connect (FR-002, AC-002), which register in the same
+/// slot. The name is kept for the command surface (the capability list already
+/// carries it); what it cancels is whatever last registered.
+///
+/// The flag is taken out of the slot, so a cancel that arrives after the run
+/// finished is a no-op instead of pre-cancelling the next one.
 #[tauri::command]
 pub fn backend_test_cancel() {
     if let Some(flag) = test_cancel_slot().take() {
@@ -1581,19 +1592,44 @@ fn emit_remote_changed(app: &tauri::AppHandle, state: &BackendState) {
     }
 }
 
+/// Whether an SSH dial has to stop: the app is exiting, **or** the user raised the
+/// shared cancel slot.
+///
+/// Both halves are load-bearing and they are not interchangeable. `state.exiting`
+/// is the only upstream the startup path has and the only one it should ever have
+/// (`T004`), while the cancel slot is the only one a user can raise (FR-002).
+/// Reading one and forgetting the other is exactly the defect this closes: the
+/// dial kept honouring app exit alone, which made its `is_cancelled` arm
+/// unreachable from the UI.
+fn ssh_dial_cancelled(
+    exiting: &std::sync::atomic::AtomicBool,
+    user_cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> bool {
+    exiting.load(Ordering::SeqCst)
+        || user_cancel.is_some_and(|cancel| cancel.load(Ordering::SeqCst))
+}
+
 /// Spawns an SSH child via `SshSupervisor` with the documented retry budget
 /// and creates an ACP bridge over its stdout. On success, returns the
 /// supervisor and bridge for the caller to store. On failure, the supervisor
 /// is dropped (killing the child) and the error is returned.
+///
+/// `exiting` aborts the dial when the app shuts down; `user_cancel` is the
+/// dial's own cancel flag from [`register_test_cancel`], which
+/// [`backend_test_cancel`] raises. The startup path passes `None` there because
+/// nobody is waiting on a cancellable dialog while the app is coming up — that
+/// path keeps its pre-T017c semantics, and the `remote_connect` path gains a
+/// cancel without losing the exit abort.
 fn try_start_ssh_runtime(
     profile: &backend::BackendProfile,
-    cancel: &std::sync::atomic::AtomicBool,
+    exiting: &std::sync::atomic::AtomicBool,
+    user_cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<(crate::remote_ssh::SshSupervisor, AcpBridge), String> {
     // Manual retry loop: `backend::spawn_with_retry` is typed for
     // `StdioSupervisor`, so we cannot reuse it for `SshSupervisor`.
     let mut last_error = String::new();
     for attempt in 0..backend::SPAWN_ATTEMPTS {
-        if cancel.load(Ordering::SeqCst) {
+        if ssh_dial_cancelled(exiting, user_cancel) {
             return Err(backend::SPAWN_CANCELLED.to_string());
         }
         if attempt > 0 {
@@ -1601,13 +1637,13 @@ fn try_start_ssh_runtime(
                 backend::SPAWN_BACKOFF_MS[(attempt - 1).min(backend::SPAWN_BACKOFF_MS.len() - 1)],
             ));
         }
-        if cancel.load(Ordering::SeqCst) {
+        if ssh_dial_cancelled(exiting, user_cancel) {
             return Err(backend::SPAWN_CANCELLED.to_string());
         }
         let mut supervisor = crate::remote_ssh::SshSupervisor::new();
         match supervisor.start(&profile.transport, &[]) {
             Ok(()) => {
-                if cancel.load(Ordering::SeqCst) {
+                if ssh_dial_cancelled(exiting, user_cancel) {
                     supervisor.stop();
                     return Err(backend::SPAWN_CANCELLED.to_string());
                 }
@@ -1803,7 +1839,14 @@ pub async fn remote_connect(
     };
 
     // 7. Spawn SSH and create bridge.
-    match try_start_ssh_runtime(profile, &state.exiting) {
+    //
+    // The dial registers in the shared cancel slot (T017c, FR-002/AC-002) so the
+    // 取消 control can actually reach it: `state.exiting` alone was a channel with
+    // no user-reachable upstream. Passing it *alongside* `state.exiting` — rather
+    // than instead of it — is what keeps app exit aborting the dial, so neither
+    // half of the pair may be dropped here.
+    let cancel = register_test_cancel();
+    match try_start_ssh_runtime(profile, &state.exiting, Some(&cancel)) {
         Ok((supervisor, bridge)) => {
             // Check if superseded before storing.
             if state.exiting.load(Ordering::SeqCst) {
@@ -1816,6 +1859,17 @@ pub async fn remote_connect(
                 );
                 emit_remote_changed(&app, &state);
                 return Err("应用正在退出".to_string());
+            }
+            if cancel.load(Ordering::SeqCst) {
+                // The cancel landed between the last loop check and the store.
+                // Saving the child here would leave the user connected to a
+                // session they had just refused; dropping the supervisor kills
+                // the child, so the cancel also leaves no `ssh.exe` behind.
+                drop(supervisor);
+                drop(bridge);
+                set_remote_state(&state, RemoteConnectionState::Idle, None);
+                emit_remote_changed(&app, &state);
+                return Err(backend::SPAWN_CANCELLED.to_string());
             }
             *state
                 .remote_ssh_child
@@ -1831,6 +1885,11 @@ pub async fn remote_connect(
             Ok(remote_workspace)
         }
         Err(error) if backend::is_cancelled(&error) => {
+            // A cancel is not a failure: back to `idle`, and because
+            // `set_remote_state` clears the classified error fields on any
+            // non-error state, the UI is left with no tag to paint a banner from
+            // (AC-002). Before T017c this arm was unreachable — nothing but app
+            // exit could raise the flag it keys on.
             set_remote_state(&state, RemoteConnectionState::Idle, None);
             emit_remote_changed(&app, &state);
             Err(error)
@@ -1848,6 +1907,105 @@ pub async fn remote_connect(
             emit_remote_changed(&app, &state);
             Err(error)
         }
+    }
+}
+
+/// The view both SSH-probe cancel paths answer with (AC-002).
+///
+/// One place on purpose: a cancel can land either inside the retry loop or in the
+/// post-spawn banner poll, and the two must not drift into different wording — the
+/// stdio probe's cancel arm in [`backend_test`] already uses these exact words.
+fn cancelled_remote_test_view() -> RemoteTestView {
+    RemoteTestView {
+        ok: false,
+        problems: Vec::new(),
+        reason: Some("测试已取消".to_string()),
+        elapsed_ms: None,
+    }
+}
+
+/// The probe body behind [`remote_test`], from the spawn onward.
+///
+/// Extracted rather than left inline because the command cannot be driven from
+/// `cargo test` (no `AppHandle`), which is the same reason
+/// [`reconcile_remote_liveness`] is its own function. `cancel` has to be the flag
+/// [`register_test_cancel`] put in the shared slot — that is what makes
+/// [`backend_test_cancel`] able to stop a dial that is already in flight.
+fn run_remote_ssh_probe(
+    transport: &backend::BackendTransport,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> RemoteTestView {
+    let result = crate::remote_ssh::spawn_ssh_with_retry(
+        transport,
+        &[],
+        cancel,
+        backend::SPAWN_ATTEMPTS as u32,
+    );
+
+    match result {
+        Ok(mut child) => {
+            // Wait briefly for SSH to connect (stderr banner or exit).
+            let wait_timeout = std::time::Duration::from_secs(3);
+            let deadline = std::time::Instant::now() + wait_timeout;
+            let mut connected = false;
+            let mut cancelled = false;
+            loop {
+                // A cancel that lands here still has to stop the child, and it
+                // must not be reported as a failure: without this check the user
+                // waits out the poll and reads "子进程提前退出" for a dial they
+                // cancelled (AC-002: a cancel returns, it does not fail).
+                if cancel.load(Ordering::SeqCst) {
+                    cancelled = true;
+                    break;
+                }
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        // Child exited. If it exited with 0 quickly, it might
+                        // have connected and run the command successfully.
+                        if status.success() {
+                            connected = true;
+                        }
+                        break;
+                    }
+                    Ok(None) => {
+                        if std::time::Instant::now() >= deadline {
+                            // Still running after timeout: likely connected.
+                            connected = true;
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                    Err(_) => break,
+                }
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+
+            if cancelled {
+                cancelled_remote_test_view()
+            } else if connected {
+                RemoteTestView {
+                    ok: true,
+                    problems: Vec::new(),
+                    reason: None,
+                    elapsed_ms: None,
+                }
+            } else {
+                RemoteTestView {
+                    ok: false,
+                    problems: Vec::new(),
+                    reason: Some("SSH 连接失败，子进程提前退出".to_string()),
+                    elapsed_ms: None,
+                }
+            }
+        }
+        Err(error) if backend::is_cancelled(&error) => cancelled_remote_test_view(),
+        Err(error) => RemoteTestView {
+            ok: false,
+            problems: Vec::new(),
+            reason: Some(error),
+            elapsed_ms: None,
+        },
     }
 }
 
@@ -1889,80 +2047,18 @@ pub async fn remote_test(profile: backend::BackendProfile) -> RemoteTestView {
     }
 
     // 3. Spawn SSH and check connectivity. Wrap the blocking calls
-    //    (spawn_ssh_with_retry uses std::thread::sleep; the poll loop below
-    //    also sleeps) in spawn_blocking so we do not block the tokio runtime.
+    //    (spawn_ssh_with_retry uses std::thread::sleep; the banner poll also
+    //    sleeps) in spawn_blocking so we do not block the tokio runtime.
     let started = std::time::Instant::now();
     let transport = profile.transport.clone();
-    let blocking_result = tauri::async_runtime::spawn_blocking(move || {
-        let cancel = std::sync::atomic::AtomicBool::new(false);
-        let result = crate::remote_ssh::spawn_ssh_with_retry(
-            &transport,
-            &[],
-            &cancel,
-            backend::SPAWN_ATTEMPTS as u32,
-        );
-
-        match result {
-            Ok(mut child) => {
-                // Wait briefly for SSH to connect (stderr banner or exit).
-                let wait_timeout = std::time::Duration::from_secs(3);
-                let deadline = std::time::Instant::now() + wait_timeout;
-                let mut connected = false;
-                loop {
-                    match child.try_wait() {
-                        Ok(Some(status)) => {
-                            // Child exited. If it exited with 0 quickly, it might
-                            // have connected and run the command successfully.
-                            if status.success() {
-                                connected = true;
-                            }
-                            break;
-                        }
-                        Ok(None) => {
-                            if std::time::Instant::now() >= deadline {
-                                // Still running after timeout: likely connected.
-                                connected = true;
-                                break;
-                            }
-                            std::thread::sleep(std::time::Duration::from_millis(100));
-                        }
-                        Err(_) => break,
-                    }
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-
-                if connected {
-                    RemoteTestView {
-                        ok: true,
-                        problems: Vec::new(),
-                        reason: None,
-                        elapsed_ms: None,
-                    }
-                } else {
-                    RemoteTestView {
-                        ok: false,
-                        problems: Vec::new(),
-                        reason: Some("SSH 连接失败，子进程提前退出".to_string()),
-                        elapsed_ms: None,
-                    }
-                }
-            }
-            Err(error) if backend::is_cancelled(&error) => RemoteTestView {
-                ok: false,
-                problems: Vec::new(),
-                reason: Some("测试已取消".to_string()),
-                elapsed_ms: None,
-            },
-            Err(error) => RemoteTestView {
-                ok: false,
-                problems: Vec::new(),
-                reason: Some(error),
-                elapsed_ms: None,
-            },
-        }
-    })
-    .await;
+    // Registered before the closure runs, so a 取消 that arrives immediately
+    // still lands on this dial (T017c). It used to be a flag built inside the
+    // closure, which is why the `is_cancelled` arm inside the probe body was dead
+    // code: no other thread could reach it.
+    let cancel = register_test_cancel();
+    let blocking_result =
+        tauri::async_runtime::spawn_blocking(move || run_remote_ssh_probe(&transport, &cancel))
+            .await;
 
     let elapsed_ms = Some(started.elapsed().as_millis() as u64);
 
@@ -2278,6 +2374,427 @@ mod tests {
         assert!(flag.load(Ordering::SeqCst), "cancel never reached the flag");
         // The slot is single-shot: a second cancel has nothing left to raise.
         backend_test_cancel();
+    }
+
+    // ---- T017c: the SSH dial is cancellable by the user ---------------------
+
+    /// A transport that validates but does not answer. `10.255.255.1` is
+    /// documentation-space unroutable, so a dial that actually tries sits in
+    /// `connect()` until `ConnectTimeout` (measured on this machine: 8.17 s for an
+    /// 8 s budget). The cancel tests never reach that wait — the flag is read
+    /// before the first attempt — so they start no process.
+    fn dial_transport(host: &str, port: u16, connect_timeout_ms: u64) -> BackendTransport {
+        BackendTransport::Ssh {
+            host: host.to_string(),
+            user: "zoder".to_string(),
+            port,
+            identity_file: None,
+            remote_command: "goose acp".to_string(),
+            remote_workspace: "/srv/app".to_string(),
+            connect_timeout_ms,
+        }
+    }
+
+    /// The measurement 补记 item 3 asks for, before any slot count was chosen: with
+    /// **one** slot, whoever registered last owns the cancel, the earlier run's flag
+    /// is no longer reachable, and after one cancel the slot is empty until the next
+    /// registration. Asserted rather than asserted-away, because the design decision
+    /// (one slot + "one dial at a time" in the panel) rests on this being true.
+    #[test]
+    fn one_shared_slot_belongs_to_the_latest_dial_only() {
+        let _gate = test_gate();
+        let probe = register_test_cancel();
+        let dial = register_test_cancel();
+
+        backend_test_cancel();
+
+        assert!(
+            dial.load(Ordering::SeqCst),
+            "the cancel skipped the latest run"
+        );
+        assert!(
+            !probe.load(Ordering::SeqCst),
+            "one cancel reached two runs, so the slot is not latest-only"
+        );
+        // Spent: the next cancel raises nothing until somebody registers again.
+        backend_test_cancel();
+        assert!(
+            !probe.load(Ordering::SeqCst),
+            "a spent slot cancelled the run that had already lost it"
+        );
+    }
+
+    /// (a) AC-002: raising the slot takes the probe's `is_cancelled` arm, and a
+    /// cancel is worded as a cancel rather than as a failure. Driven through the
+    /// command, not by poking a flag, because the command is the only upstream the
+    /// UI has. Delete the slot write in `register_test_cancel` and this reads the
+    /// ssh error instead — which is precisely the T017c defect.
+    #[test]
+    fn the_slot_cancel_answers_the_probe_with_a_cancel_not_a_failure() {
+        let _gate = test_gate();
+        let cancel = register_test_cancel();
+        backend_test_cancel();
+
+        let view = run_remote_ssh_probe(&dial_transport("10.255.255.1", 22, 8_000), &cancel);
+
+        assert!(!view.ok);
+        assert_eq!(
+            view.reason.as_deref(),
+            Some("测试已取消"),
+            "the probe reported {:?} for a cancelled dial",
+            view.reason
+        );
+        assert!(
+            view.problems.is_empty(),
+            "a cancel is not a configuration problem: {:?}",
+            view.problems
+        );
+    }
+
+    /// The other half of (a): the probe's answer for a dial that was **not**
+    /// cancelled must not be the cancel sentence, or the arm above proves nothing.
+    /// A refused local port fails fast, so this stays a fast test.
+    #[test]
+    fn an_uncancelled_probe_reports_a_failure_and_never_a_cancel() {
+        let _gate = test_gate();
+        let cancel = register_test_cancel();
+        // A second registration evicts this one, so nothing can raise it again —
+        // the run below is genuinely an *uncancelled* dial.
+        let _latest = register_test_cancel();
+
+        let view = run_remote_ssh_probe(&dial_transport("127.0.0.1", 1, 1_000), &cancel);
+
+        assert!(!view.ok);
+        assert_ne!(
+            view.reason.as_deref(),
+            Some("测试已取消"),
+            "an honest failure is being reported as a cancel"
+        );
+    }
+
+    /// Both cancel sources have to keep working on the dial, and neither may be
+    /// dropped: the user's 取消 (FR-002) and app exit (the `:1015` startup
+    /// semantics, which predate this task). Both go through
+    /// `try_start_ssh_runtime`, so what is pinned is that the flag each one is
+    /// handed actually stops it — with no child spawned either way.
+    #[test]
+    fn the_ssh_dial_stops_for_the_user_cancel_as_well_as_for_app_exit() {
+        let _gate = test_gate();
+        let root = temp_root("t017c-dial-cancel");
+        let state = test_state(&root);
+        let candidate = profile("ssh-dev", dial_transport("10.255.255.1", 22, 8_000));
+
+        // The startup path's shape: `exiting` alone, no user slot. (`.err()` rather
+        // than `expect_err`, which would need `Debug` on the bridge.)
+        state.exiting.store(true, Ordering::SeqCst);
+        let error = try_start_ssh_runtime(&candidate, &state.exiting, None)
+            .err()
+            .expect("a dial must not start while the app is exiting");
+        assert!(
+            backend::is_cancelled(&error),
+            "app exit no longer aborts the dial: {error}"
+        );
+
+        // The connect path's shape: app is not exiting, the user raised the slot.
+        state.exiting.store(false, Ordering::SeqCst);
+        let cancel = register_test_cancel();
+        backend_test_cancel();
+        let error = try_start_ssh_runtime(&candidate, &state.exiting, Some(&cancel))
+            .err()
+            .expect("a dial must not start once the user cancelled it");
+        assert!(
+            backend::is_cancelled(&error),
+            "the user cancel never reached the dial: {error}"
+        );
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// A dial with neither source raised must not read as cancelled — otherwise the
+    /// "任一置位" read is really a hard refusal and no SSH backend ever starts.
+    #[test]
+    fn no_cancel_source_leaves_the_dial_runnable() {
+        let exiting = std::sync::atomic::AtomicBool::new(false);
+        let user = std::sync::atomic::AtomicBool::new(false);
+        assert!(!ssh_dial_cancelled(&exiting, Some(&user)));
+        assert!(!ssh_dial_cancelled(&exiting, None));
+
+        user.store(true, Ordering::SeqCst);
+        assert!(ssh_dial_cancelled(&exiting, Some(&user)));
+
+        user.store(false, Ordering::SeqCst);
+        exiting.store(true, Ordering::SeqCst);
+        assert!(ssh_dial_cancelled(&exiting, Some(&user)));
+    }
+
+    /// (b) plus the wiring the behavioural tests cannot reach without an
+    /// `AppHandle`: `remote_connect` must register in the shared slot, hand it to
+    /// the dial *together with* `state.exiting`, and land on `idle` with no error
+    /// tag when the cancel arrives — while the startup path keeps `None`. Same
+    /// two-layer split `remote_test_reports_a_missing_ssh_client_without_panicking`
+    /// documents: the command itself is not drivable from `cargo test`.
+    #[test]
+    fn the_connect_paths_hand_the_cancel_to_the_dial_and_settle_on_idle() {
+        let source = production_source(include_str!("bootstrap.rs"));
+
+        let connect = body_of(&source, "pub async fn remote_connect(");
+        assert!(
+            connect.contains("let cancel = register_test_cancel();"),
+            "remote_connect stopped registering in the shared cancel slot, so the \
+             取消 control has nothing to raise"
+        );
+        assert!(
+            connect.contains("try_start_ssh_runtime(profile, &state.exiting, Some(&cancel))"),
+            "remote_connect no longer passes both cancel sources, so either the user \
+             cancel or the app-exit abort is gone"
+        );
+
+        // The cancelled arm: idle, and no error tag — a stale tag paints a banner
+        // for a dial that never failed.
+        let cancelled_at = connect
+            .find("Err(error) if backend::is_cancelled(&error) =>")
+            .expect("remote_connect has no is_cancelled arm");
+        let failure_at = cancelled_at
+            + connect[cancelled_at..]
+                .find("Err(error) =>")
+                .expect("remote_connect has no failure arm");
+        let arm = &connect[cancelled_at..failure_at];
+        assert!(
+            arm.contains("set_remote_state(&state, RemoteConnectionState::Idle, None)"),
+            "a cancel does not return the session to idle: {arm}"
+        );
+        assert!(
+            !arm.contains("set_remote_ssh_error") && !arm.contains("RemoteConnectionState::Error"),
+            "the cancel arm stamps an error, so the UI shows a banner for a cancel: {arm}"
+        );
+        // The post-spawn re-check, so a cancel that lands after the child is up
+        // cannot store a session the user just refused. Anchored on the store
+        // itself: `remote_ssh_child` is also touched earlier, to stop the previous
+        // connection, and that one is legitimately before the dial.
+        let stored_at = connect
+            .find("if cancel.load(Ordering::SeqCst)")
+            .expect("remote_connect does not re-read the cancel before storing");
+        let store = connect
+            .find("= Some(supervisor)")
+            .expect("remote_connect never stores the child");
+        assert!(
+            stored_at < store,
+            "the cancel is re-read after the child is stored, too late to prevent it"
+        );
+
+        // The startup path keeps exactly the source it had before T017c.
+        let startup = body_of(&source, "fn apply_external_locked(");
+        assert!(
+            startup.contains("try_start_ssh_runtime(profile, &state.exiting, None)"),
+            "the startup dial gained a user cancel, or lost `state.exiting`"
+        );
+    }
+
+    /// The probe side of the same wiring: `remote_test` dials through the shared
+    /// slot, and the body honours a cancel raised while the banner poll is running.
+    /// Without the second half the user's 取消 is answered by "子进程提前退出" — a
+    /// failure invented out of nothing.
+    #[test]
+    fn the_probe_dials_through_the_slot_and_watches_it_while_polling() {
+        let source = production_source(include_str!("bootstrap.rs"));
+
+        let test = body_of(&source, "pub async fn remote_test(");
+        assert!(
+            test.contains("register_test_cancel()"),
+            "remote_test no longer registers in the shared cancel slot"
+        );
+        assert!(
+            !test.contains("AtomicBool::new(false)"),
+            "remote_test went back to a closure-local flag, which no other thread \
+             can raise"
+        );
+
+        let probe = body_of(&source, "fn run_remote_ssh_probe(");
+        let loop_at = probe
+            .find("loop {")
+            .expect("the probe has no banner poll loop");
+        let killed_at = probe
+            .find("child.kill()")
+            .expect("the probe never stops the child it polled");
+        let read_at = loop_at
+            + probe[loop_at..killed_at]
+                .find("cancel.load(Ordering::SeqCst)")
+                .expect("the banner poll never reads the cancel flag");
+        assert!(
+            read_at > loop_at,
+            "the cancel read is not inside the poll loop (loop={loop_at}, read={read_at})"
+        );
+        assert!(
+            probe.contains("if cancelled"),
+            "a cancel inside the poll loop is not separated from a real failure"
+        );
+    }
+
+    /// AC-002 measured on a real machine, in two halves, because one command cannot
+    /// cover both claims AC-002 makes.
+    ///
+    /// **Half 1** runs the real production probe against the real `ssh.exe` the
+    /// production resolver picks, with the cancel raised by the real
+    /// `backend_test_cancel` command, and then scans the OS for leftover `ssh.exe`.
+    /// It cannot show a child being killed *mid-dial* on this machine: the
+    /// whitelist `apply_env_whitelist` hands the child is not enough for an OpenSSH
+    /// client to keep a socket open (see the `[1b]` line it prints), so the dial is
+    /// over in a few hundred milliseconds. The empty survivor scan is still a real
+    /// scan of a real run; it just is not evidence about `kill()`.
+    ///
+    /// **Half 2** is that evidence. It supervises a real, long-lived child through
+    /// `SshSupervisor::start_command` -- the seam `remote_ssh.rs` documents for
+    /// standing in for `ssh.exe` -- asserts the OS sees that pid alive, raises the
+    /// cancel through the same command, drops the supervisor exactly as
+    /// `remote_connect`'s cancelled arm does, and asserts the OS no longer sees it.
+    ///
+    /// Left `#[ignore]` because it spawns real processes and needs a beat between
+    /// the kill and the scan — run it with
+    /// `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml \
+    ///  cancelling_a_live_dial -- --ignored --nocapture`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "spawns real processes and scans the OS for survivors"]
+    fn cancelling_a_live_dial_leaves_no_child_behind() {
+        let _gate = test_gate();
+        let baseline = ssh_processes();
+        println!("[1] ssh.exe before the dial: {baseline:?}");
+        assert!(
+            baseline.is_empty(),
+            "an ssh.exe was already running ({baseline:?}), so a later empty scan \
+             could not be attributed to this dial"
+        );
+        let resolved = crate::remote_ssh::find_ssh_executable();
+        println!(
+            "[1] the client the production probe resolves: {resolved:?}"
+        );
+        let _resolved = resolved.expect("no ssh.exe on this machine, so this run proves nothing");
+
+        let transport = dial_transport("10.255.255.1", 22, 30_000);
+
+        // The cancel arrives through the command the UI calls, before the dial runs.
+        let cancel = register_test_cancel();
+        backend_test_cancel();
+        assert!(
+            cancel.load(Ordering::SeqCst),
+            "[1] backend_test_cancel must raise the flag the dial reads"
+        );
+        let started = std::time::Instant::now();
+        let view = run_remote_ssh_probe(&transport, &cancel);
+        println!(
+            "[1] cancelled probe returned {:?} in {:?}",
+            view.reason,
+            started.elapsed()
+        );
+        assert_eq!(
+            view.reason.as_deref(),
+            Some("测试已取消"),
+            "[1] the cancel answered {:?}",
+            view.reason
+        );
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let survivors = ssh_processes();
+        println!("[1] ssh.exe after the cancelled probe: {survivors:?}");
+        assert!(
+            survivors.is_empty(),
+            "[1] ssh.exe survived the cancel: {survivors:?}"
+        );
+
+        // The honest limit of half 1, recorded rather than assumed: the same probe
+        // with nothing cancelling it. `run_remote_ssh_probe` polls for up to 3 s, so
+        // a return materially short of that means the child died on its own and the
+        // empty scan above did not need a kill to produce it.
+        let started = std::time::Instant::now();
+        let uncancelled = run_remote_ssh_probe(&transport, &std::sync::atomic::AtomicBool::new(false));
+        println!(
+            "[1b] uncancelled probe returned {:?} in {:?}",
+            uncancelled.reason,
+            started.elapsed()
+        );
+
+        // ---- half 2: a real child that is observably alive at cancel time ----
+        //
+        // Only the session path owns a child long enough to matter: `remote_connect`
+        // stores the supervisor and its cancel arm drops it. That drop is
+        // `SshSupervisor::terminate` -> `kill` + `wait` + `close_child_job`. This
+        // runs it against a real process through the seam `start_command` documents
+        // for exactly that purpose (see `stand_in_ssh_alive`), because this machine
+        // cannot hold a real `ssh.exe` open -- see the [1b] line above.
+        let before = processes_named("ping");
+        println!("[2] ping.exe before: {before:?}");
+        assert!(
+            before.is_empty(),
+            "an unrelated ping.exe was running ({before:?}), so the survivor scan \
+             would not be this child's"
+        );
+        let exiting = std::sync::atomic::AtomicBool::new(false);
+        let idle_flag = std::sync::atomic::AtomicBool::new(false);
+        assert!(
+            !ssh_dial_cancelled(&exiting, Some(&idle_flag)),
+            "[2] control: neither source raised must not read as cancelled"
+        );
+
+        let cancel = register_test_cancel();
+        let mut supervisor = stand_in_ssh_alive();
+        let pid = supervisor.pid().expect("the stand-in has a pid");
+        let alive_now = supervisor.is_running();
+        let alive_scan = processes_named("ping");
+        println!("[2] child pid={pid} is_running={alive_now}; ping.exe: {alive_scan:?}");
+        assert!(alive_now, "[2] the child was not alive to be cancelled");
+        assert!(
+            alive_scan
+                .iter()
+                .any(|line| line.starts_with(&format!("{pid}:"))),
+            "[2] the OS does not list pid {pid} as a live process: {alive_scan:?}"
+        );
+
+        // The user raises the cancel; the app is not exiting.
+        backend_test_cancel();
+        assert!(
+            ssh_dial_cancelled(&exiting, Some(&cancel)),
+            "[2] a user cancel with `exiting` false must stop the dial"
+        );
+        // What `remote_connect`'s cancelled arm does with the child it already has.
+        drop(supervisor);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let survivors = processes_named("ping");
+        println!("[2] ping.exe after the cancel and the drop: {survivors:?}");
+        assert!(
+            survivors.is_empty(),
+            "[2] pid {pid} survived the cancel: {survivors:?}"
+        );
+    }
+
+    /// Every `ssh.exe` on the machine right now, as `pid:path` lines.
+    #[cfg(windows)]
+    fn ssh_processes() -> Vec<String> {
+        processes_named("ssh")
+    }
+
+    /// Every live process named `name`, as `pid:path` lines, read from the OS
+    /// rather than from any of Zoder's own bookkeeping. `Get-Process` with no
+    /// match prints nothing, so an empty `Vec` is the scan working and finding
+    /// nobody, which is why the callers assert an empty baseline first.
+    #[cfg(windows)]
+    fn processes_named(name: &str) -> Vec<String> {
+        let output = crate::platform::quiet_command("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!(
+                    "Get-Process -Name {name} -ErrorAction SilentlyContinue | \
+                     ForEach-Object {{ \"$($_.Id):$($_.Path)\" }}"
+                ),
+            ])
+            .stderr(std::process::Stdio::null())
+            .output()
+            .expect("the process scan must run");
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect()
     }
 
     // ---- EB T019: the credential broker ------------------------------------
