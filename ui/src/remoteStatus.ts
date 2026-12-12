@@ -205,9 +205,10 @@ export function remoteBrowseProfileId(
   if (input.workspaceScope !== "remote") return null;
   if (input.remoteState !== "connected") return null;
   // Truthiness, not `=== null`: `""` is not a profile the backend can resolve, and
-  // the consumers already disagree on the test — `remoteAdmin.ts` and `registry.ts`
-  // use truthy checks while `WorkspaceTree.tsx` used `!== null`, so an empty id
-  // could reach a remote command from one path and be refused by another.
+  // the callers already read the gate differently — `remoteAdmin.ts`'s `scopedListDir`
+  // and `registry.ts` branch on truthiness while `WorkspaceTree.tsx:135` tests the
+  // answer with `!== null`. Left alone, an empty id made the tree believe a remote
+  // browse was live and then route the read through the local command.
   if (!input.remoteProfileId) return null;
   return input.remoteProfileId;
 }
