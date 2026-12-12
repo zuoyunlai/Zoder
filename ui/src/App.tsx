@@ -733,6 +733,13 @@ export default function App() {
 
   useEffect(() => {
     if (!workspace) return;
+    // `zoder.projects` is keyed by nothing but the path, so recording a remote cwd
+    // here hands the user a recent-project row that, clicked later in local scope,
+    // runs `setWorkspace("/srv/project")` and writes the remote path into
+    // `zoder.workspace` — the exact next-boot failure FR-011/AC-011 exists to
+    // prevent. A remote session is re-entered through the remote panel, which
+    // reconnects, so the entry has no local use.
+    if (useAppStore.getState().workspaceScope === "remote") return;
     if (projectForPath(projects, workspace)) return;
     const next = [...projects, createProject(workspace)];
     setProjects(next);
@@ -1513,7 +1520,10 @@ export default function App() {
     if (path !== normalizeWorkspacePath(workspace)) {
       await setWorkspace(path);
     }
-    if (!projectForPath(projects, path)) {
+    if (
+      useAppStore.getState().workspaceScope !== "remote" &&
+      !projectForPath(projects, path)
+    ) {
       updateProjects([...projects, createProject(path)]);
     }
     await openSession(session.sessionId);

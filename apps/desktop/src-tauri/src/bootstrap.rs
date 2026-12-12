@@ -1626,7 +1626,12 @@ pub async fn remote_connect(
     state: State<'_, BackendState>,
 ) -> Result<String, String> {
     // 1. Load backends.json and find the profile.
-    let file = load_backends()?;
+    let file = match load_backends() {
+        Ok(file) => file,
+        Err(error) => {
+            return Err(refuse_remote_connect(&app, &state, error));
+        }
+    };
     let profile = file
         .profiles
         .iter()

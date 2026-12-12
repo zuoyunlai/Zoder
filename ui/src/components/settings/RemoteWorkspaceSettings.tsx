@@ -257,7 +257,7 @@ function RemoteWorkspacePanel(): ReactElement {
               setError(null);
               setDraft(emptyDraft());
             }}
-            disabled={connecting}
+            disabled={connecting || !loaded}
             className="flex shrink-0 items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs disabled:opacity-50"
           >
             <Plus className="h-3.5 w-3.5" />

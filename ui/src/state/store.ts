@@ -3283,11 +3283,18 @@ function createState(
       if (get().status === "streaming") return;
       // Every caller of this hands over a *local* path (folder picker, recent
       // project, new project). Under a live remote session that would leave
-      // `workspace` local while `workspaceScope` stayed "remote", and the panels
-      // gate on scope — so a real folder would render read-only and the remote
-      // row would name a path it is not serving. FR-011 makes the switch itself
-      // the disconnect, in that order: the child has to die before the scope moves.
-      if (get().workspaceScope === "remote") await get().disconnectRemote();
+      // `workspace` local while the scope stayed "remote", and the panels gate on
+      // scope — so a real folder would render read-only and the remote row would
+      // name a path it is not serving. FR-011 makes the switch itself the
+      // disconnect, in that order: the child has to die before the scope moves.
+      // The trigger is `remoteWorkspacePath`, not the scope: Rust reports scope
+      // from the active backend's kind (`bootstrap.rs:45`), so an SSH backend sits
+      // in "remote" permanently with `remoteState` still `idle`, and its
+      // supervisor occupies the same slots `remote_disconnect` empties
+      // (`bootstrap.rs:1016-1020`). Gating on scope would kill a backend the user
+      // never asked to drop. This path is set only by `connectRemote` (`:2178`) and
+      // cleared by `returnToLocalScope` (`:1928`).
+      if (remoteWorkspacePath) await get().disconnectRemote();
       if (get().sideChat) void get().closeSideChat();
 
       let trust: WorkspaceTrust | "unknown" = "unknown";

@@ -235,6 +235,26 @@ describe("remote scope handover", () => {
     expect(state.workspace).toBe("D:\\other\\project");
   });
 
+  it("leaves an SSH backend alone when a workspace is picked in remote scope", async () => {
+    // The handover above must key on a *feature* session, not on the scope. Rust
+    // derives `workspaceScope` from the active backend's kind (`bootstrap.rs:45`),
+    // so an SSH backend rests in "remote" permanently with `remoteState` still
+    // `idle` — and its supervisor sits in the very slots `remote_disconnect`
+    // empties (`bootstrap.rs:1016-1020`, `:1565-1596`). Gating on scope silently
+    // killed the user's live backend whenever they opened another folder.
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "workspace_trust_status") return "trusted";
+      return undefined;
+    });
+    const store = harness();
+    store.setState({ workspaceScope: "remote", workspace: "/srv/backend-ws" });
+
+    await store.getState().setWorkspace("D:\\other\\project");
+
+    expect(calls("remote_disconnect")).toHaveLength(0);
+    expect(store.getState().remoteState).toBe("idle");
+  });
+
   it("leaves the scope untouched when the dial is refused before spawning", async () => {
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "remote_connect") throw new Error("后端配置已变更，请重新确认信任");
