@@ -262,7 +262,7 @@ pub fn classify_ssh_error(stderr: &str) -> SshError {
     // forwards (the ACP ticket proxy's `无法启动 ACP 票据代理：...`). Without the
     // prefix gate, a user who *has* OpenSSH is told to install it. All three of
     // our real spawn failures carry the prefix (`SSH spawn failed:` in
-    // `spawn_ssh` / `SshSupervisor::start`, `SFTP spawn failed:` in
+    // `spawn_ssh` / `SshSupervisor::start_command`, `SFTP spawn failed:` in
     // `SftpChannel::start`), so gating on it loses no intended case.
     if lower.contains("spawn failed")
         && (lower.contains("program not found")
