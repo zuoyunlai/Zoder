@@ -341,6 +341,7 @@ fn main() {
         .manage(lsp::LspState::default())
         .manage(drafts::DraftsState::default())
         .manage(terminal::TerminalState::default())
+        .manage(remote_fs::SftpState::default())
         .manage(media::MediaState::default())
         .manage(image_cache::ImageCacheState::default())
         .manage(html_preview::HtmlState::default())
@@ -377,6 +378,10 @@ fn main() {
             bootstrap::remote_connect,
             bootstrap::remote_disconnect,
             bootstrap::remote_status,
+            remote_fs::remote_fs_list,
+            remote_fs::remote_fs_read_text,
+            remote_fs::remote_fs_stat,
+            remote_fs::remote_fs_realpath,
             redaction_settings::get_redaction_rules,
             redaction_settings::save_redaction_rules,
             redaction_settings::preview_redaction,
@@ -508,6 +513,11 @@ fn main() {
     app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {
             crate::skill_probe::stop_all();
+            // A cached SFTP channel is a live ssh.exe child; leaving it running
+            // would strand the process (and its -I identity key) after exit.
+            if let Some(sftp) = app.try_state::<remote_fs::SftpState>() {
+                sftp.close_all();
+            }
             if let Some(state) = app.try_state::<BackendState>() {
                 state
                     .exiting

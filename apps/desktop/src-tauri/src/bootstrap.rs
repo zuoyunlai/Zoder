@@ -1560,15 +1560,20 @@ pub fn remote_status(state: State<'_, BackendState>) -> RemoteStatusView {
     remote_status_view(&state)
 }
 
-/// Disconnects any active remote SSH connection (T004). Idempotent: calling
+/// Disconnects any active SSH connection (T004). Idempotent: calling
 /// this when no connection is active is a no-op.
 #[tauri::command]
 pub fn remote_disconnect(
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
+    sftp: State<'_, crate::remote_fs::SftpState>,
 ) -> Result<(), String> {
     // Take the proxy (bridge) first.
     drop(state.take_proxy());
+
+    // An open SFTP channel is a second ssh.exe child; it must not outlive the
+    // session it was authorised for (T016).
+    sftp.close_all();
 
     // Take and stop the SSH child.
     let taken = state
