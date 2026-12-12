@@ -421,10 +421,21 @@ pub fn validate_profile(profile: &BackendProfile) -> Vec<String> {
                 if contains_control_char(value) {
                     problems.push(format!("SSH 后端的{label}包含控制字符"));
                 }
+                // NFR-002, checked on the raw value: `remote_ssh` puts `{user}@{host}`
+                // on one argv element, so an option-leading value is eaten by ssh's
+                // getopt instead of read as a hostname (AC-003's `-oProxyCommand=...`).
+                // Leading whitespace is out of this rule on purpose -- it cannot reach
+                // getopt, so it stays a spec change rather than a security patch.
+                if value.starts_with('-') {
+                    problems.push(format!("SSH 后端的{label}不能以 - 开头"));
+                }
             }
             if let Some(identity) = identity_file {
                 if contains_control_char(identity) {
                     problems.push("SSH 后端的私钥路径包含控制字符".to_string());
+                }
+                if identity.starts_with('-') {
+                    problems.push("SSH 后端的私钥路径不能以 - 开头".to_string());
                 }
             }
         }
@@ -2531,6 +2542,95 @@ mod tests {
                 .count(),
             3,
             "{problems:?}"
+        );
+    }
+
+    /// NFR-002 / AC-003: `remote_ssh` builds the ssh target as `{user}@{host}`, so a
+    /// value that starts with `-` arrives at ssh's getopt as an *option*, the
+    /// following remote-command element shifts into the hostname slot, and the
+    /// injected option takes effect. Every option-leading field value is refused,
+    /// and the sentence never echoes the value (NFR-005: it may be a key path).
+    #[test]
+    fn rejects_option_leading_ssh_field_values() {
+        const PAYLOAD: &str = "-oProxyCommand=id>x";
+        type FieldEdit = fn(&mut BackendTransport);
+
+        let cases: [(&str, &str, FieldEdit); 5] = [
+            ("用户名", "user", |transport| {
+                if let BackendTransport::Ssh { user, .. } = transport {
+                    *user = PAYLOAD.to_string();
+                }
+            }),
+            ("主机名", "host", |transport| {
+                if let BackendTransport::Ssh { host, .. } = transport {
+                    *host = PAYLOAD.to_string();
+                }
+            }),
+            ("远程命令", "remote_command", |transport| {
+                if let BackendTransport::Ssh { remote_command, .. } = transport {
+                    *remote_command = PAYLOAD.to_string();
+                }
+            }),
+            ("远程工作目录", "remote_workspace", |transport| {
+                if let BackendTransport::Ssh {
+                    remote_workspace, ..
+                } = transport
+                {
+                    *remote_workspace = PAYLOAD.to_string();
+                }
+            }),
+            ("私钥路径", "identity_file", |transport| {
+                if let BackendTransport::Ssh { identity_file, .. } = transport {
+                    *identity_file = Some(PAYLOAD.to_string());
+                }
+            }),
+        ];
+
+        for (label, field, inject) in cases {
+            let mut transport = ssh_transport();
+            inject(&mut transport);
+            let problems = validate_profile(&profile("ssh", transport));
+            assert!(
+                problems.contains(&format!("SSH 后端的{label}不能以 - 开头")),
+                "{field} carrying {PAYLOAD:?} was accepted: {problems:?}"
+            );
+            for problem in &problems {
+                assert!(
+                    !problem.contains("ProxyCommand") && !problem.contains("id>x"),
+                    "the rejection echoed the submitted value: {problem}"
+                );
+            }
+        }
+    }
+
+    /// The boundary shapes NFR-002's wording leaves open, pinned to what actually
+    /// happens rather than to a guess: `"-"` and `"-p"` are still option-leading, so
+    /// the same rule catches them. A *space*-leading value never reaches getopt --
+    /// ssh walks past it into its own username validation and dies with
+    /// `remote username contains invalid characters` (measured with `ssh -G`, exit
+    /// 255). Refusing it would be a rule the spec does not ask for, so it is
+    /// deliberately accepted here; widening it belongs in PRODUCT.md first.
+    #[test]
+    fn option_leading_rule_covers_the_boundary_shapes() {
+        for value in ["-", "-p"] {
+            let mut transport = ssh_transport();
+            if let BackendTransport::Ssh { user, .. } = &mut transport {
+                *user = value.to_string();
+            }
+            let problems = validate_profile(&profile("ssh", transport));
+            assert!(
+                problems.contains(&"SSH 后端的用户名不能以 - 开头".to_string()),
+                "{value:?} was accepted: {problems:?}"
+            );
+        }
+
+        let mut space_leading = ssh_transport();
+        if let BackendTransport::Ssh { user, .. } = &mut space_leading {
+            *user = " -oProxyCommand=id>x".to_string();
+        }
+        assert!(
+            validate_profile(&profile("ssh", space_leading)).is_empty(),
+            "the rule is exactly NFR-002's `-` prefix; it must not grow a trim"
         );
     }
 

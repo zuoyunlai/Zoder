@@ -693,6 +693,27 @@ mod tests {
         assert!(argv.contains(&"goose session".to_string()));
     }
 
+    /// Defence in depth below the validator: whatever `validate_profile` does, the
+    /// hardened argv must never carry an option-leading injected value. The attack
+    /// shape is the glued `-oProxyCommand=...` (a single element); the legitimate one
+    /// is the separate `-o` + `ProxyCommand=none` pair `ssh_common_args` emits, so the
+    /// scan uses `strip_prefix` -- `argv` really does contain a bare `-o` element and
+    /// slicing it would panic.
+    #[test]
+    fn build_ssh_argv_never_carries_an_injected_proxy_command() {
+        let argv = build_ssh_argv(&ssh_profile());
+
+        assert!(
+            !argv.iter().any(|a| a
+                .strip_prefix("-o")
+                .is_some_and(|rest| rest.starts_with("ProxyCommand"))),
+            "an option-leading value must never reach argv"
+        );
+        assert!(argv
+            .windows(2)
+            .any(|w| w[0] == "-o" && w[1] == "ProxyCommand=none"));
+    }
+
     #[test]
     fn build_ssh_argv_with_identity() {
         let profile = ssh_profile();
