@@ -273,7 +273,7 @@ npm --prefix ui run test:e2e
 cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 ```
 
-端到端测试使用 `ui/e2e/fake-agent.mjs`（端口 4399）和 `vite preview`（端口 5183），不依赖真实 API Key。
+端到端测试使用 `ui/e2e/fake-agent.mjs`（端口 4399）和 `vite preview`（端口 4173，被 Windows 动态保留时设 `ZODER_E2E_PORT` 覆盖），不依赖真实 API Key。
 
 引擎设置以 `ui/src/settings/engine.json` 为唯一清单，生成文档见 [docs/engine-settings.md](docs/engine-settings.md)；`npm run check:engine-settings` 校验清单、i18n 与文档一致性，`npm run test:engine-settings` 覆盖清单规则。
 

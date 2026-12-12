@@ -1,11 +1,17 @@
 import { defineConfig } from "@playwright/test";
 
+// Windows hands whole dynamic-port blocks to Hyper-V/WSL at boot (`netsh int
+// ipv4 show excludedportrange`), and a reserved port kills the e2e step with
+// EACCES before a single spec runs. 4173 is vite's own preview default; the
+// override is the escape hatch when a later boot reserves it.
+const previewPort = process.env.ZODER_E2E_PORT ?? "4173";
+
 export default defineConfig({
   testDir: "./e2e",
   timeout: 30_000,
   fullyParallel: false,
   use: {
-    baseURL: "http://localhost:5183",
+    baseURL: `http://localhost:${previewPort}`,
     channel: "chrome",
     headless: true,
   },
@@ -22,8 +28,8 @@ export default defineConfig({
       reuseExistingServer: false,
     },
     {
-      command: "npm run preview -- --host 127.0.0.1 --port 5183 --strictPort",
-      url: "http://localhost:5183",
+      command: `npm run preview -- --host 127.0.0.1 --port ${previewPort} --strictPort`,
+      url: `http://localhost:${previewPort}`,
       reuseExistingServer: false,
     },
   ],

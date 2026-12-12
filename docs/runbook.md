@@ -144,7 +144,7 @@ npm run test:engine-settings
 |---|---|
 | `cargo test` 或安装包构建报文件被占用 | 退出 Zoder，确认 `zoder-engine.exe` 已结束 |
 | 补丁应用失败 | 修 `patches/goose/`，不要改 `.build/goose`；再跑 `build-goose.ps1` |
-| e2e 端口 4399 / 5183 被占用 | 等待上一次运行退出，或结束残留的 `fake-agent` / `vite preview` |
+| e2e 端口 4399 / 4173 被占用或报 `EACCES` | 先等上一次运行退出、结束残留的 `fake-agent` / `vite preview`；`EACCES` 多半是 Windows 把整段动态端口划给了 Hyper-V/WSL（`netsh int ipv4 show excludedportrange protocol=tcp`），改设 `ZODER_E2E_PORT` 到一个未保留的端口 |
 | UI 构建报缺失翻译 | 在 `ui/src/i18n.ts` 同时补中英文；不要放宽 `i18n.test.ts` |
 | 脱敏不一致 | 同步 `ui/src/redaction.ts`、`apps/desktop/src-tauri/src/redaction.rs`、`patches/goose/*-redact-token-patterns.patch` |
 | 本地控制连不上 | 确认服务已启动，读取 `%LOCALAPPDATA%\Zoder\local-control.json` 与 token 文件；不要打印 token |
