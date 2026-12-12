@@ -20,7 +20,7 @@ import {
   Trash2,
   Copy,
 } from "lucide-react";
-import type { DirEntry } from "../workspace";
+import type { DirEntry, DirListing } from "../workspace";
 import { useT } from "../i18n";
 import { logError } from "../log";
 import { workspaceName } from "../workspace";
@@ -58,7 +58,18 @@ function loadExpanded(root: string): Record<string, boolean> {
   return Object.fromEntries(list.map((path) => [path, true]));
 }
 
-function saveExpanded(root: string, expanded: Record<string, boolean>) {
+/**
+ * Remembered per workspace key, and a remote session's keys are remote absolute
+ * paths that are dead the moment the connection drops — `zoder.workspace` is
+ * deliberately not written for a remote scope (`store.ts:3399-3405`), and neither
+ * is the tree state. Collapsing on reconnect is the honest cost of that rule.
+ */
+function saveExpanded(
+  root: string,
+  expanded: Record<string, boolean>,
+  isRemote: boolean,
+) {
+  if (isRemote) return;
   const map = expandedStorage.load();
   map[root] = Object.keys(expanded).filter((path) => expanded[path]);
   expandedStorage.save(map);
@@ -68,11 +79,13 @@ interface NodeState {
   entries?: DirEntry[];
   loading?: boolean;
   error?: string;
+  /** The backend stopped at its entry cap, so this listing is not the whole directory. */
+  truncated?: boolean;
 }
 
 export interface WorkspaceTreeProps {
   root: string;
-  listDir: (relative: string) => Promise<DirEntry[]>;
+  listDir: (relative: string) => Promise<DirListing>;
   onOpenFile: (relative: string) => void;
 }
 
@@ -114,6 +127,9 @@ export function WorkspaceTree({
     const epoch = rootEpoch.current;
     const existing = nodes[relative];
     if (!force && (existing?.entries || existing?.loading)) return;
+    // Decided once per request: the rejection path compares it against the live
+    // store rather than trusting this closure.
+    const requestedRemote = isRemote;
 
     if (!silent) {
       setNodes((previous) => ({
@@ -122,15 +138,32 @@ export function WorkspaceTree({
       }));
     }
     try {
-      const entries = await listDirRef.current(relative);
+      const listing = await listDirRef.current(relative);
       if (rootEpoch.current !== epoch) return;
       setNodes((previous) => ({
         ...previous,
-        [relative]: { entries, loading: false },
+        [relative]: {
+          entries: listing.entries,
+          truncated: listing.truncated,
+          loading: false,
+        },
       }));
     } catch (error) {
       if (rootEpoch.current !== epoch) return;
       if (silent) return;
+      // A remote read that rejects after the session stopped being remote is a
+      // result nobody cares about: disconnect flips the scope and the tree is
+      // already re-listing locally, so the refusal the backend is contractually
+      // obliged to return ("此操作只在远程工作区模式下可用") must not paint the
+      // panel red. Still remote means the refusal is the answer to a question the
+      // user is actually asking — out-of-root, over-cap, backend failure — and the
+      // already-sanitized Chinese string is shown verbatim.
+      if (
+        requestedRemote &&
+        useAppStore.getState().workspaceScope !== "remote"
+      ) {
+        return;
+      }
       setNodes((previous) => ({
         ...previous,
         [relative]: {
@@ -204,14 +237,22 @@ export function WorkspaceTree({
   }, [root]);
 
   useEffect(() => {
+    // Remote listings refresh when the user asks (toolbar / focus), never on a
+    // timer: each poll would be an SFTP round trip per expanded directory.
+    if (isRemote) return;
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") refresh();
     }, 5000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [root]);
+  }, [root, isRemote]);
 
   useEffect(() => {
+    // `workspace-changed` and `watch_workspace` describe the local filesystem
+    // watcher; the backend refuses it in remote scope (T009's
+    // `require_local_scope`, `workspace_watch.rs:46/71`), so subscribing here would
+    // only produce a refusal on every mount.
+    if (isRemote) return;
     if (!getPlatformCapabilities().workspaceFiles || typeof invoke !== "function") return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
@@ -253,7 +294,7 @@ export function WorkspaceTree({
     const open = !(expanded[relative] ?? false);
     const next = { ...expanded, [relative]: open };
     setExpanded(next);
-    saveExpanded(root, next);
+    saveExpanded(root, next, isRemote);
     if (open) void load(relative);
   }
 
@@ -346,6 +387,10 @@ export function WorkspaceTree({
   }, [contextMenu]);
 
   function absolutePath(relative: string) {
+    // A remote entry is already an absolute path confined by the backend's
+    // `resolve_within`; joining it onto the remote root would double the prefix, and
+    // the UI must not do path arithmetic at all (SC-003 keeps the only gate in Rust).
+    if (isRemote) return relative;
     const separator = root.includes("\\") ? "\\" : "/";
     return `${root.replace(/[\/]+$/, "")}${separator}${relative}`;
   }
@@ -504,14 +549,35 @@ export function WorkspaceTree({
           </div>
         ) : null}
         {open && node.error ? (
-          <button
-            type="button"
-            onClick={() => void load(entry.path, true)}
-            className="block text-left text-xs text-destructive"
+          <>
+            {/* The backend refusal is already Chinese, already sanitized and already
+                classified; showing it verbatim is the point (AC-007) — "加载失败" alone
+                would hide whether the cause was an escape, a cap or a dead channel. */}
+            <p
+              role="alert"
+              className="break-all text-xs text-destructive"
+              style={{ paddingLeft: (depth + 1) * 12 + 8 }}
+            >
+              {node.error}
+            </p>
+            <button
+              type="button"
+              onClick={() => void load(entry.path, true)}
+              className="block text-left text-xs text-destructive"
+              style={{ paddingLeft: (depth + 1) * 12 + 8 }}
+            >
+              {t("加载失败，重试")}
+            </button>
+          </>
+        ) : null}
+        {open && node.truncated ? (
+          <p
+            role="status"
+            className="text-xs text-amber-600 dark:text-amber-400"
             style={{ paddingLeft: (depth + 1) * 12 + 8 }}
           >
-            {t("加载失败，重试")}
-          </button>
+            {t("条目过多，此目录仅显示部分结果")}
+          </p>
         ) : null}
         {open
           ? node.entries?.map((child) =>
@@ -577,7 +643,7 @@ export function WorkspaceTree({
           type="button"
           onClick={() => {
             setExpanded({});
-            saveExpanded(root, {});
+            saveExpanded(root, {}, isRemote);
           }}
           aria-label={t("折叠")}
           title={t("折叠")}
@@ -596,8 +662,11 @@ export function WorkspaceTree({
         </button>
       </div>
       {isRemote ? (
+        // Not the old blanket "此功能不可用": browsing works here now, so claiming the
+        // panel is unavailable next to a directory listing would be false copy. The
+        // write entries keep the per-button reason (`disabledReason`) above.
         <p role="status" className="mb-2 px-2 text-xs text-muted-foreground">
-          {t("远程工作区模式下此功能不可用")}
+          {t("远程目录为只读浏览，新建、重命名与删除不可用")}
         </p>
       ) : null}
       {actionError ? (
@@ -609,13 +678,23 @@ export function WorkspaceTree({
         <p className="px-2 text-xs text-muted-foreground">{t("加载中…")}</p>
       ) : null}
       {rootNode.error ? (
-        <button
-          type="button"
-          onClick={() => void load("", true)}
-          className="px-2 text-left text-xs text-destructive"
-        >
-          {t("加载失败，重试")}
-        </button>
+        <>
+          <p role="alert" className="break-all px-2 text-xs text-destructive">
+            {rootNode.error}
+          </p>
+          <button
+            type="button"
+            onClick={() => void load("", true)}
+            className="px-2 text-left text-xs text-destructive"
+          >
+            {t("加载失败，重试")}
+          </button>
+        </>
+      ) : null}
+      {rootNode.truncated ? (
+        <p role="status" className="px-2 text-xs text-amber-600 dark:text-amber-400">
+          {t("条目过多，此目录仅显示部分结果")}
+        </p>
       ) : null}
       {rootNode.entries?.map((entry) =>
         entry.isDir ? renderDirectory(entry, 1) : renderFile(entry, 1),
@@ -701,7 +780,13 @@ export function WorkspaceTree({
               void revealEntry(contextMenu.entry);
               setContextMenu(null);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+            // `reveal_path` / `open_path` hand a path to the local shell and are
+            // guarded by `require_local_scope` (workspace.rs:2168/2147): a remote
+            // absolute path would be refused there, so the UI says so up front
+            // instead of surfacing a backend rejection as an action error.
+            disabled={isRemote}
+            title={disabledReason}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent disabled:opacity-40"
           >
             <FolderOpen className="h-3.5 w-3.5 text-muted-foreground" />
             {t("在文件夹显示")}
@@ -715,7 +800,9 @@ export function WorkspaceTree({
                 }).catch((error) => setActionError(actionMessage(error)));
                 setContextMenu(null);
               }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+              disabled={isRemote}
+              title={disabledReason}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent disabled:opacity-40"
             >
               <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
               {t("用系统默认程序打开")}

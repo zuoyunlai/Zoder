@@ -719,9 +719,12 @@ describe("FilePreview", () => {
         "title",
         "远程工作区模式下此功能不可用",
       );
+      // The visible line names the thing that is actually unavailable. It used to
+      // repeat the blanket "此功能不可用", which became false copy the moment a
+      // remote body renders — browsing works here, only the write path does not.
       expect(
-        screen.getByText("远程工作区模式下此功能不可用"),
-      ).toBeInTheDocument();
+        screen.getByRole("status"),
+      ).toHaveTextContent("远程文件为只读浏览，编辑与保存不可用");
     } finally {
       useAppStore.setState({ workspaceScope: "local" });
     }

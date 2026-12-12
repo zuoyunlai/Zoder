@@ -25,7 +25,7 @@ const entries = [
 function renderPanel(overrides: Partial<ComponentProps<typeof RightPanel>> = {}) {
   const props = {
     workspace: "G:\\work",
-    listDir: async () => entries,
+    listDir: async () => ({ entries, truncated: false }),
     selectedFile: null,
     fileContent: null,
     fileError: null,
@@ -105,7 +105,7 @@ describe("RightPanel", () => {
       <ShortcutProvider commands={[]}>
         <RightPanel
           workspace="G:\\work"
-          listDir={async () => entries}
+          listDir={async () => ({ entries, truncated: false })}
           selectedFile="README.md"
           fileContent="hello world"
           fileError={null}
@@ -316,7 +316,7 @@ describe("RightPanel", () => {
       <ShortcutProvider commands={[]}>
         <RightPanel
           workspace="G:\\work"
-          listDir={async () => entries}
+          listDir={async () => ({ entries, truncated: false })}
           selectedFile="src/main.rs"
           fileContent={"header\nlet needle = 1;\nfooter"}
           fileError={null}

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
-import type { DirEntry } from "../workspace";
+import type { DirEntry, DirListing } from "../workspace";
 import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 import { useAppStore } from "../state/store";
 import { WorkspaceTree } from "./WorkspaceTree";
@@ -14,8 +14,12 @@ const tree: Record<string, DirEntry[]> = {
   src: [{ name: "main.rs", path: "src/main.rs", isDir: false }],
 };
 
+function listing(entries: DirEntry[], truncated = false): DirListing {
+  return { entries, truncated };
+}
+
 function makeLoader() {
-  return vi.fn(async (relative: string) => tree[relative] ?? []);
+  return vi.fn(async (relative: string) => listing(tree[relative] ?? []));
 }
 
 /** The tree contributes a `dialog` entry through `useShortcutScope`, which needs a provider. */
@@ -109,16 +113,16 @@ describe("WorkspaceTree", () => {
   });
 
   it("drops entries that arrive after the workspace changed", async () => {
-    let releaseOld: (entries: DirEntry[]) => void = () => {};
-    const oldListing = new Promise<DirEntry[]>((resolve) => {
+    let releaseOld: (value: DirListing) => void = () => {};
+    const oldListing = new Promise<DirListing>((resolve) => {
       releaseOld = resolve;
     });
     const oldListDir = vi.fn((relative: string) =>
-      relative === "" ? oldListing : Promise.resolve([]),
+      relative === "" ? oldListing : Promise.resolve(listing([])),
     );
-    const newListDir = vi.fn(async () => [
-      { name: "new.txt", path: "new.txt", isDir: false },
-    ]);
+    const newListDir = vi.fn(async () =>
+      listing([{ name: "new.txt", path: "new.txt", isDir: false }]),
+    );
 
     const { rerender } = renderTree(
       <WorkspaceTree root="C:/old" listDir={oldListDir} onOpenFile={() => {}} />,
@@ -130,7 +134,7 @@ describe("WorkspaceTree", () => {
     );
     expect(await screen.findByText("new.txt")).toBeInTheDocument();
 
-    releaseOld([{ name: "old.txt", path: "old.txt", isDir: false }]);
+    releaseOld(listing([{ name: "old.txt", path: "old.txt", isDir: false }]));
     await waitFor(() =>
       expect(screen.queryByText("old.txt")).not.toBeInTheDocument(),
     );
@@ -144,7 +148,7 @@ describe("WorkspaceTree", () => {
         failed = true;
         throw new Error("boom");
       }
-      return tree[relative] ?? [];
+      return listing(tree[relative] ?? []);
     });
 
     renderTree(
@@ -158,18 +162,76 @@ describe("WorkspaceTree", () => {
     expect(await screen.findByText("main.rs")).toBeInTheDocument();
   });
 
+  it("shows the backend's refusal text next to the retry control", async () => {
+    const refusal = "路径超出了允许的范围";
+    const listDir = vi.fn(async () => {
+      throw new Error(refusal);
+    });
+
+    renderTree(
+      <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(refusal);
+    expect(screen.getByText("加载失败，重试")).toBeInTheDocument();
+  });
+
+  it("reports a truncated root listing instead of pretending it is complete", async () => {
+    const listDir = vi.fn(async () =>
+      listing([{ name: "a.txt", path: "a.txt", isDir: false }], true),
+    );
+
+    renderTree(
+      <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
+    );
+
+    expect(await screen.findByText("a.txt")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "条目过多，此目录仅显示部分结果",
+    );
+  });
+
+  it("does not mention truncation when the listing is complete", async () => {
+    const listDir = makeLoader();
+
+    renderTree(
+      <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
+    );
+
+    expect(await screen.findByText("README.md")).toBeInTheDocument();
+    expect(
+      screen.queryByText("条目过多，此目录仅显示部分结果"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reports a truncated expanded directory", async () => {
+    const listDir = vi.fn(async (relative: string) =>
+      relative === "src"
+        ? listing([{ name: "main.rs", path: "src/main.rs", isDir: false }], true)
+        : listing(tree[relative] ?? []),
+    );
+
+    renderTree(
+      <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
+    );
+
+    fireEvent.click(await screen.findByText("src"));
+    expect(await screen.findByText("main.rs")).toBeInTheDocument();
+    expect(
+      await screen.findByText("条目过多，此目录仅显示部分结果"),
+    ).toBeInTheDocument();
+  });
+
   it("disables mutation buttons and shows reason in remote scope", async () => {
     useAppStore.setState({ workspaceScope: "remote" });
     try {
       renderTree(
-        <WorkspaceTree root="C:/proj" listDir={makeLoader()} onOpenFile={() => {}} />,
+        <WorkspaceTree root="/srv/proj" listDir={makeLoader()} onOpenFile={() => {}} />,
       );
 
-      expect(await screen.findByText("README.md")).toBeInTheDocument();
-      expect(
-        screen.getByText("远程工作区模式下此功能不可用"),
-      ).toBeInTheDocument();
-
+      // The browse-only notice replaced the old blanket "此功能不可用" paragraph, but
+      // the per-button reason is still the same shared string.
       const newFile = screen.getByRole("button", { name: "新建文件" });
       const newFolder = screen.getByRole("button", { name: "新建文件夹" });
       expect(newFile).toBeDisabled();
@@ -178,6 +240,141 @@ describe("WorkspaceTree", () => {
         "title",
         "远程工作区模式下此功能不可用",
       );
+    } finally {
+      useAppStore.setState({ workspaceScope: "local" });
+    }
+  });
+
+  it("still lists entries in remote scope and says only writes are blocked", async () => {
+    useAppStore.setState({ workspaceScope: "remote" });
+    try {
+      const listDir = vi.fn(async () =>
+        listing([
+          {
+            name: "README.md",
+            path: "/srv/proj/README.md",
+            isDir: false,
+          },
+        ]),
+      );
+      renderTree(
+        <WorkspaceTree root="/srv/proj" listDir={listDir} onOpenFile={() => {}} />,
+      );
+
+      // Browsing works in remote scope now, so the panel must not claim otherwise.
+      expect(await screen.findByText("README.md")).toBeInTheDocument();
+      expect(
+        screen.getByText("远程目录为只读浏览，新建、重命名与删除不可用"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText("远程工作区模式下此功能不可用"),
+      ).not.toBeInTheDocument();
+    } finally {
+      useAppStore.setState({ workspaceScope: "local" });
+    }
+  });
+
+  it("does not persist expanded remote paths", async () => {
+    useAppStore.setState({ workspaceScope: "remote" });
+    try {
+      const listDir = vi.fn(async (relative: string) =>
+        relative === ""
+          ? listing([{ name: "src", path: "/srv/proj/src", isDir: true }])
+          : listing([]),
+      );
+      renderTree(
+        <WorkspaceTree root="/srv/proj" listDir={listDir} onOpenFile={() => {}} />,
+      );
+
+      fireEvent.click(await screen.findByText("src"));
+      await waitFor(() => expect(listDir).toHaveBeenCalledWith("/srv/proj/src"));
+
+      // Nothing is written at all in remote scope, so the key may be absent;
+      // asserting "no remote path landed" is the property, not the shape.
+      const stored = window.localStorage.getItem("zoder.treeExpanded");
+      const persisted = stored ? (JSON.parse(stored).value ?? {}) : {};
+      expect(persisted).toEqual({});
+    } finally {
+      useAppStore.setState({ workspaceScope: "local" });
+    }
+  });
+
+  it("polls on a timer locally but never for a remote tree", async () => {
+    const original = window.setInterval.bind(window);
+    const delays: number[] = [];
+    const spy = vi
+      .spyOn(window, "setInterval")
+      .mockImplementation(((handler: TimerHandler, delay?: number, ...rest: unknown[]) => {
+        if (typeof delay === "number") delays.push(delay);
+        return original(handler, delay, ...(rest as []));
+      }) as unknown as typeof window.setInterval);
+
+    const view = renderTree(
+      <WorkspaceTree root="C:/proj" listDir={makeLoader()} onOpenFile={() => {}} />,
+    );
+    await screen.findByText("README.md");
+    expect(delays).toContain(5000);
+    view.unmount();
+
+    delays.length = 0;
+    useAppStore.setState({ workspaceScope: "remote" });
+    try {
+      renderTree(
+        <WorkspaceTree root="/srv/proj" listDir={makeLoader()} onOpenFile={() => {}} />,
+      );
+      await screen.findByText("README.md");
+      expect(delays).not.toContain(5000);
+    } finally {
+      useAppStore.setState({ workspaceScope: "local" });
+      spy.mockRestore();
+    }
+  });
+
+  it("keeps a remote refusal when the listing rejects while still remote", async () => {
+    useAppStore.setState({ workspaceScope: "remote" });
+    try {
+      const refusal = "路径超出了允许的范围";
+      const listDir = vi.fn(async () => {
+        throw new Error(refusal);
+      });
+      renderTree(
+        <WorkspaceTree root="/srv/proj" listDir={listDir} onOpenFile={() => {}} />,
+      );
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(refusal);
+      expect(screen.getByText("加载失败，重试")).toBeInTheDocument();
+      expect(
+        screen.getByText("远程目录为只读浏览，新建、重命名与删除不可用"),
+      ).toBeInTheDocument();
+    } finally {
+      useAppStore.setState({ workspaceScope: "local" });
+    }
+  });
+
+  it("drops a remote rejection that lands after the scope went local", async () => {
+    let release: (error: Error) => void = () => {};
+    const pending = new Promise<DirListing>((_resolve, reject) => {
+      release = reject;
+    });
+    const listDir = vi.fn(() => pending);
+
+    useAppStore.setState({ workspaceScope: "remote" });
+    try {
+      renderTree(
+        <WorkspaceTree root="/srv/proj" listDir={listDir} onOpenFile={() => {}} />,
+      );
+      await waitFor(() => expect(listDir).toHaveBeenCalledTimes(1));
+
+      // Disconnecting restores the local scope; the backend's then-moot answer to a
+      // request nobody is making must not paint the freshly local panel red.
+      useAppStore.setState({ workspaceScope: "local" });
+      release(new Error("此操作只在远程工作区模式下可用"));
+
+      await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+      expect(
+        screen.queryByText("此操作只在远程工作区模式下可用"),
+      ).not.toBeInTheDocument();
     } finally {
       useAppStore.setState({ workspaceScope: "local" });
     }

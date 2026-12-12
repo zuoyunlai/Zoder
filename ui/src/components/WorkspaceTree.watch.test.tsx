@@ -47,7 +47,7 @@ describe("WorkspaceTree watcher", () => {
     let entries: DirEntry[] = [
       { name: "src", path: "src", isDir: true },
     ];
-    const listDir = vi.fn(async () => entries);
+    const listDir = vi.fn(async () => ({ entries, truncated: false }));
 
     renderTree(
       <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
@@ -70,11 +70,11 @@ describe("WorkspaceTree watcher", () => {
 
   it("refreshes only the changed file's parent when paths arrive", async () => {
     const listDir = vi.fn(async (path: string) => {
-      if (path === "") return [{ name: "src", path: "src", isDir: true }];
+      if (path === "") return { entries: [{ name: "src", path: "src", isDir: true }], truncated: false };
       if (path === "src") {
-        return [{ name: "main.ts", path: "src/main.ts", isDir: false }];
+        return { entries: [{ name: "main.ts", path: "src/main.ts", isDir: false }], truncated: false };
       }
-      return [];
+      return { entries: [], truncated: false };
     });
 
     renderTree(
@@ -105,7 +105,7 @@ describe("WorkspaceTree watcher", () => {
   });
 
   it("stops watching when the tree unmounts", async () => {
-    const listDir = vi.fn(async () => []);
+    const listDir = vi.fn(async () => ({ entries: [], truncated: false }));
     const view = renderTree(
       <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
     );

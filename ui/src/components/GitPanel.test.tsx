@@ -76,7 +76,7 @@ describe("RightDock", () => {
     render(
       <RightDock
         workspace="C:/repo"
-        listDir={async () => []}
+        listDir={async () => ({ entries: [], truncated: false })}
         selectedFile={null}
         fileContent={null}
         fileError={null}

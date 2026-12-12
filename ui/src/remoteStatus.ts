@@ -151,3 +151,47 @@ function asRemoteErrorType(type: string | null): RemoteErrorType {
       return "unknown";
   }
 }
+
+/** What a remote read command needs beyond a path: the profile it is authorised for. */
+export interface RemoteBrowseTarget {
+  profileId: string;
+}
+
+interface RemoteBrowseInput {
+  workspaceScope: "local" | "remote";
+  remoteState: RemoteConnectionState;
+  remoteProfileId: string | null;
+}
+
+/**
+ * Whether the remote workspace feature session can serve a read-only browse right
+ * now, and under which profile.
+ *
+ * `workspaceScope === "remote"` alone is not enough, and the store cannot simply
+ * export the value that is (`remoteWorkspacePath` lives in the store closure):
+ * an SSH *backend* rests in `"remote"` permanently because Rust derives the scope
+ * from the active backend's kind (`bootstrap.rs:45`), with `remoteState` still
+ * `idle`. Gating a read on the scope would point `remote_fs_*` at that backend's
+ * own path — a directory the file commands were never authorised to open.
+ *
+ * Each condition mirrors one backend gate, so a `true` here means the call is
+ * admitted rather than refused:
+ * - scope `"remote"`: `state.workspace` is the remote path being browsed.
+ * - `remoteState === "connected"`: `require_remote_scope` only passes on
+ *   `Connected` (`workspace_scope.rs:25-35`).
+ * - a non-null `remoteProfileId`: `require_connected_profile` compares the
+ *   argument against the connected profile (`workspace_scope.rs:41-50`).
+ *
+ * A failed dial leaves `remoteState` `"error"` with the profile still recorded so
+ * the settings panel can name the profile that failed, while the scope stays
+ * `"local"` — this returns `null` for exactly that combination, which is why the
+ * panel's `remoteProfileId` must not be the browse criterion on its own.
+ */
+export function remoteBrowseTarget(
+  input: RemoteBrowseInput,
+): RemoteBrowseTarget | null {
+  if (input.workspaceScope !== "remote") return null;
+  if (input.remoteState !== "connected") return null;
+  if (input.remoteProfileId === null) return null;
+  return { profileId: input.remoteProfileId };
+}

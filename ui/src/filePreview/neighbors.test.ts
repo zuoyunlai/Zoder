@@ -10,7 +10,7 @@ vi.mock("./registry", () => ({
   loadPreviewForMeta: loadPreviewForMetaMock,
 }));
 
-import type { DirEntry } from "../workspace";
+import type { DirEntry, DirListing } from "../workspace";
 import { neighborPaths, parentDirectory, preloadNeighborPreviews } from "./neighbors";
 
 const entries: DirEntry[] = [
@@ -26,6 +26,10 @@ const entries: DirEntry[] = [
 function meta(kind: string, path: string, size = 1) {
   return { path, mime: "text/plain", kind, size, mtimeMs: 1 };
 }
+
+// `preloadNeighborPreviews` takes the tree's listing provider, which carries the
+// backend's truncation flag alongside the entries. Local listings have no cap.
+const listing = (entries: DirEntry[]): DirListing => ({ entries, truncated: false });
 
 afterEach(() => {
   readFileMetaMock.mockReset();
@@ -64,7 +68,7 @@ describe("preloadNeighborPreviews", () => {
     });
     loadPreviewForMetaMock.mockResolvedValue({});
 
-    const loaded = await preloadNeighborPreviews("G:/w", "b.png", async () => entries);
+    const loaded = await preloadNeighborPreviews("G:/w", "b.png", async () => listing(entries));
 
     expect(loaded).toEqual(["a.txt"]);
     expect(loadPreviewForMetaMock).toHaveBeenCalledTimes(1);
@@ -83,7 +87,7 @@ describe("preloadNeighborPreviews", () => {
     const loaded = await preloadNeighborPreviews(
       "G:/w",
       "b.png",
-      async () => single,
+      async () => listing(single),
     );
 
     expect(loaded).toEqual([]);
@@ -91,7 +95,7 @@ describe("preloadNeighborPreviews", () => {
   });
 
   it("stops before listing when already aborted", async () => {
-    const listDir = vi.fn(async () => entries);
+    const listDir = vi.fn(async () => listing(entries));
     const controller = new AbortController();
     controller.abort();
 
@@ -121,7 +125,7 @@ describe("preloadNeighborPreviews", () => {
     const run = preloadNeighborPreviews(
       "G:/w",
       "b.png",
-      async () => single,
+      async () => listing(single),
       { signal: controller.signal },
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -158,7 +162,7 @@ describe("preloadNeighborPreviews", () => {
     const loaded = await preloadNeighborPreviews(
       "G:/w",
       "c.mp4",
-      async () => entries,
+      async () => listing(entries),
       { radius: 2 },
     );
 

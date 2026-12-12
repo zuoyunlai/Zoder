@@ -63,8 +63,13 @@ import { mergeSlashCommands } from "./slashCommands";
 import { logError } from "./log";
 import { invalidateLspCache, isDiagnosticsSource } from "./lsp";
 import { errorMessage } from "./errors";
-import { remoteStatus } from "./remoteAdmin";
-import { REMOTE_CHANGED_EVENT, remoteBannerProps, type RemoteStatusView } from "./remoteStatus";
+import { remoteFsList, remoteStatus } from "./remoteAdmin";
+import {
+  REMOTE_CHANGED_EVENT,
+  remoteBannerProps,
+  remoteBrowseTarget,
+  type RemoteStatusView,
+} from "./remoteStatus";
 import { createVersionedStorage } from "./settings/schema";
 import { dispatchLocalControl, LocalControlError } from "./localControl";
 import { useFeature } from "./features";
@@ -105,7 +110,7 @@ import {
 } from "./projects";
 import { visibleProviderOptions } from "./providers";
 import { applyThemeMode, loadThemeMode } from "./theme/mode";
-import type { DirEntry } from "./workspace";
+import type { DirEntry, DirListing } from "./workspace";
 import {
   archivedWorkspaceKeys,
   canonicalWorkspaceKey,
@@ -746,9 +751,36 @@ export default function App() {
     saveProjects(next);
   }, [workspace, projects]);
 
+  /**
+   * The tree's one data source, scoped: a live remote workspace session browses
+   * through `remote_fs_list`, everything else keeps the local command.
+   *
+   * The profile is read from the store at call time rather than closed over, so a
+   * connect or disconnect cannot leave an old closure dialling the previous session,
+   * and no new subscription re-renders the tree on every remote state change.
+   */
   const listDir = useCallback(
-    async (relative: string) =>
-      invoke<DirEntry[]>("list_workspace_dir", { workspace, relative }),
+    async (relative: string): Promise<DirListing> => {
+      const remote = remoteBrowseTarget(useAppStore.getState());
+      if (remote) {
+        const listing = await remoteFsList(remote.profileId, relative);
+        return {
+          // `entry.path` is the backend's already-confined path and is handed straight
+          // back on the next call; nothing here joins, trims or normalizes it.
+          entries: listing.entries.map((entry) => ({
+            name: entry.name,
+            path: entry.path,
+            isDir: entry.isDir,
+          })),
+          truncated: listing.truncated,
+        };
+      }
+      const entries = await invoke<DirEntry[]>("list_workspace_dir", {
+        workspace,
+        relative,
+      });
+      return { entries, truncated: false };
+    },
     [workspace],
   );
 
@@ -1445,9 +1477,13 @@ export default function App() {
     setFileUrl(null);
     setFileMeta(null);
     setFileError(null);
+    // Captured once so the read and its failure path agree on which filesystem the
+    // answer came from.
+    const remote = remoteBrowseTarget(useAppStore.getState());
 
     void loadPreviewForFile(workspace, selectedFile, {
       signal: controller.signal,
+      remote,
     })
       .then(({ meta, payload }) => {
         if (cancelled) return;
@@ -1470,6 +1506,18 @@ export default function App() {
       })
       .catch((readError) => {
         if (!cancelled) {
+          // A remote read rejected after the session stopped being remote is a result
+          // nobody is waiting for: the scope has already flipped and the panel is
+          // re-reading locally. Without this the disconnect paints the preview red with
+          // the backend's "此操作只在远程工作区模式下可用" for a directory that is fine.
+          // Still remote means the refusal is the real answer (out of root, over 200 KB,
+          // not UTF-8, dead channel) and the sanitized Chinese string is shown verbatim.
+          if (
+            remote &&
+            useAppStore.getState().workspaceScope !== "remote"
+          ) {
+            return;
+          }
           setFileError(
             readError instanceof Error ? readError.message : String(readError),
           );
@@ -1496,6 +1544,10 @@ export default function App() {
     void preloadNeighborPreviews(workspace, selectedFile, listDir, {
       radius: 1,
       signal: controller.signal,
+      // Passing the target is what stops the fan-out: without it a single click on a
+      // remote file would cost a listing of the parent plus a stat and a read for each
+      // neighbour, and every one of those can open an ssh channel (`with_channel`).
+      remote: remoteBrowseTarget(useAppStore.getState()),
     });
     return () => controller.abort();
   }, [selectedFile, workspace, listDir]);
@@ -1998,6 +2050,14 @@ export default function App() {
 
   async function configureHints() {
     if (!workspace) return;
+    // This flow creates `.goosehints` when the read fails. Both commands are
+    // local-scope guarded (workspace.rs:929/1001), so remote scope cannot corrupt a
+    // remote tree — but the user would be shown a raw backend refusal for a file the
+    // panel is about to write. Stop before the read instead.
+    if (useAppStore.getState().workspaceScope === "remote") {
+      showToast(t("远程工作区模式下此功能不可用"));
+      return;
+    }
     try {
       try {
         await invoke("read_workspace_file", {

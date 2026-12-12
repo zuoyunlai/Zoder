@@ -19,7 +19,7 @@ import { RightDock, isRightMode } from "./RightDock";
 
 const props = {
   workspace: "G:\\work",
-  listDir: async () => [],
+  listDir: async () => ({ entries: [], truncated: false }),
   selectedFile: null,
   fileContent: null,
   fileError: null,

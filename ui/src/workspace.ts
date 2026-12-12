@@ -6,6 +6,18 @@ export interface DirEntry {
   isDir: boolean;
 }
 
+/**
+ * One directory listing plus whether the backend had to stop early.
+ *
+ * The remote listing (`remote_fs::RemoteListing`) caps at 500 entries and reports
+ * `truncated` rather than trimming silently, so the tree's data source has to carry
+ * the flag; the local command has no cap of that kind and always reports `false`.
+ */
+export interface DirListing {
+  entries: DirEntry[];
+  truncated: boolean;
+}
+
 /** Unscoped legacy keys are the bundled backend's namespace (FR-010). */
 export const BUNDLED_BACKEND_ID = "bundled";
 

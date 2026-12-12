@@ -1645,6 +1645,14 @@ const EN: Record<string, string> = {
   "远程工作区": "Remote workspace",
   "远程工作区模式下此功能不可用":
     "This feature is not available in remote workspace mode",
+  "远程目录为只读浏览，新建、重命名与删除不可用":
+    "Remote directories are browse-only: create, rename and delete are unavailable",
+  "远程文件为只读浏览，编辑与保存不可用":
+    "Remote files are browse-only: editing and saving are unavailable",
+  "远程工作区只读取文本内容，此处仅显示元信息。":
+    "A remote workspace reads text content only, so this shows metadata alone.",
+  "条目过多，此目录仅显示部分结果":
+    "Too many entries; this directory is showing only part of the listing",
   "内置后端不需要确认：它随 Zoder 一起提供，不会运行外部命令。":
     "The built-in backend needs no confirmation: it ships with Zoder and runs no external command.",
   "外部 ACP 后端": "External ACP backends",
