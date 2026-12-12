@@ -2185,28 +2185,28 @@ function createState(
           remoteError: null,
         });
         return true;
-      } catch (error) {
-        const state = get().remoteState;
-        if (state !== "error") {
-          if (state === "connecting") {
-            // The dial failed after `Connecting`, so the classified event is still
-            // on its way; `remote_connect`'s own rejection string is raw stderr and
-            // must not reach the UI (NFR-005).
-            set({
-              remoteState: "error",
-              remoteError: { type: "unknown", details: null, reason: null },
-            });
-          } else {
-            // Refused before anything was spawned: this is the backend's validation
-            // or trust text, which is safe to show and is what the user can act on.
-            set({
-              remoteState: "error",
-              remoteError: {
-                type: "unknown",
-                details: errorMessage(error),
-                reason: null,
-              },
-            });
+      } catch {
+        // Never inspect the rejection here. Post-spawn it is the child's raw
+        // stderr, and pre-spawn it is backend validation text — the UI cannot tell
+        // them apart, so the store cannot either, and NFR-005 forbids guessing.
+        // Every refusal the user is supposed to see is classified on the Rust side
+        // and arrives through `remote://changed`; this fallback only fires when no
+        // event came.
+        if (get().remoteState !== "error") {
+          set({
+            remoteState: "error",
+            remoteError: { type: "unknown", details: null, reason: null },
+          });
+        }
+        // A dial that got as far as spawning leaves an authorised ssh child behind
+        // if only the scope is rolled back. `remoteWorkspacePath` is set exactly
+        // when `remote_connect` resolved, so it is the honest signal that there is
+        // something to stop.
+        if (remoteWorkspacePath) {
+          try {
+            await remoteDisconnect();
+          } catch (disconnectError) {
+            logError("remote-disconnect-after-failure", disconnectError);
           }
         }
         await returnToLocalScope();
@@ -2215,14 +2215,29 @@ function createState(
     },
 
     async disconnectRemote() {
-      set({ remoteState: "idle", remoteProfileId: null, remoteError: null });
+      // The scope handover runs whether or not the stop succeeded — pinning the UI
+      // to a remote directory is the worse failure. What must not be faked is the
+      // claim of a clean idle: if `remote_disconnect` failed, the child may still be
+      // alive, and an "未连接" banner with no retry button hides that. Reported
+      // through the existing error fields rather than new state, because the store
+      // has no `t()` and must not own copy (FR-010).
+      let stopped = true;
       if (isTauri()) {
         try {
           await remoteDisconnect();
         } catch (error) {
+          stopped = false;
           logError("remote-disconnect", error);
         }
       }
+      set(
+        stopped
+          ? { remoteState: "idle", remoteProfileId: null, remoteError: null }
+          : {
+              remoteState: "error",
+              remoteError: { type: "unknown", details: null, reason: null },
+            },
+      );
       // Ordered on purpose: the child is stopped before the scope is handed back,
       // so no ssh process survives the session that authorised it (AC-002).
       await returnToLocalScope();
@@ -3266,6 +3281,13 @@ function createState(
 
     async setWorkspace(path: string) {
       if (get().status === "streaming") return;
+      // Every caller of this hands over a *local* path (folder picker, recent
+      // project, new project). Under a live remote session that would leave
+      // `workspace` local while `workspaceScope` stayed "remote", and the panels
+      // gate on scope — so a real folder would render read-only and the remote
+      // row would name a path it is not serving. FR-011 makes the switch itself
+      // the disconnect, in that order: the child has to die before the scope moves.
+      if (get().workspaceScope === "remote") await get().disconnectRemote();
       if (get().sideChat) void get().closeSideChat();
 
       let trust: WorkspaceTrust | "unknown" = "unknown";
@@ -3353,7 +3375,13 @@ function createState(
         error: null,
         notice: null,
       });
-      saveWorkspace(cwd, backendScope(), scope);
+      // `zoder.workspace` is keyed by backend id only (`workspace.ts:scopedKey`),
+      // so writing the remote path here would overwrite the local workspace in the
+      // same slot. On the next boot the scope is `local` again — the ssh child died
+      // with the app — and `ensureConnection` would open the remote path as a local
+      // directory, with nothing left to recover from (FR-011 / AC-011). The remote
+      // path is runtime state; `remoteWorkspacePath` already holds it.
+      if (scope === "local") saveWorkspace(cwd, backendScope(), scope);
     },
 
     async answerWorkspaceTrust(decision) {

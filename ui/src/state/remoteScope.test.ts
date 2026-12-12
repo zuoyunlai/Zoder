@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionNotification } from "@agentclientprotocol/sdk";
 import type { AcpConnection } from "../acp/connection";
+import { loadWorkspace, saveWorkspace } from "../workspace";
 import { createAppStore } from "./store";
 
 const { invokeMock } = vi.hoisted(() => ({
@@ -48,19 +49,30 @@ class DeadConnection implements AcpConnection {
   close() {}
 }
 
+const LOCAL = "C:\\Users\\dev\\local-project";
+
 function harness() {
   const store = createAppStore(async () => new DeadConnection(), {
     acpUrl: "ws://127.0.0.1:1/acp",
     token: "token",
-    cwd: "C:\\Users\\dev\\local-project",
+    cwd: LOCAL,
   });
-  store.setState({ workspaceScope: "local", workspace: "C:\\Users\\dev\\local-project" });
+  store.setState({ workspaceScope: "local", workspace: LOCAL });
   return store;
 }
 
 function calls(command: string): unknown[][] {
   return invokeMock.mock.calls.filter(([name]) => name === command);
 }
+
+beforeEach(() => {
+  // The persistence assertions read `zoder.workspace` back, so a slot left over
+  // from an earlier case would hide the very overwrite they look for. The seed write
+  // is what makes "unchanged" mean something: with nothing stored, a fallback would
+  // satisfy the assertion on its own.
+  localStorage.clear();
+  saveWorkspace(LOCAL, "bundled", "local");
+});
 
 afterEach(() => {
   invokeMock.mockReset();
@@ -99,7 +111,7 @@ describe("remote scope handover", () => {
     const state = store.getState();
     expect(state.remoteState).toBe("idle");
     expect(state.workspaceScope).toBe("local");
-    expect(state.workspace).toBe("C:\\Users\\dev\\local-project");
+    expect(state.workspace).toBe(LOCAL);
   });
 
   it("follows an idle event back to local even without a disconnect call", async () => {
@@ -145,8 +157,11 @@ describe("remote scope handover", () => {
   });
 
   it("never paints a raw stderr rejection as the reason", async () => {
-    // NFR-005: `remote_connect` rejects with the child's own words. The store
-    // classifies through the event channel instead, so the raw string stays out.
+    // NFR-005. The rejection string has to stay out both before and after the
+    // classified event lands: the fallback is deliberately contentless and the event
+    // is the only thing allowed to fill in details. Driving the event as well is what
+    // makes this falsifiable — asserting on the rejection alone stays green even with
+    // the whole event channel deleted, which is the hole this test used to have.
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "remote_connect") {
         throw new Error("Permission denied (publickey,password). /home/dev/.ssh/id_ed25519");
@@ -157,10 +172,67 @@ describe("remote scope handover", () => {
 
     await expect(store.getState().connectRemote("dev")).resolves.toBe(false);
 
+    const afterRejection = JSON.stringify(store.getState().remoteError);
+    expect(afterRejection).not.toContain("id_ed25519");
+    expect(afterRejection).not.toContain("Permission denied");
+    expect(store.getState().remoteState).toBe("error");
+
+    store.getState().applyRemoteStatus({
+      state: "error",
+      profileId: "dev",
+      errorType: "auth_failed",
+      errorDetails: "Permission denied (publickey,password).",
+    });
+
     const state = store.getState();
-    expect(state.remoteState).toBe("error");
+    expect(state.remoteError).toEqual({
+      type: "auth_failed",
+      details: "Permission denied (publickey,password).",
+      reason: null,
+    });
     expect(state.workspaceScope).toBe("local");
-    expect(JSON.stringify(state.remoteError)).not.toContain("id_ed25519");
+  });
+
+  it("keeps the local workspace out of the persisted slot while remote", async () => {
+    // FR-011 / AC-011. `zoder.workspace` is keyed by backend id alone, so writing the
+    // remote path into it survives the session: the next boot comes back in local
+    // scope — the ssh child died with the app — with no `localWorkspaceBeforeRemote`
+    // left in memory, and opens the remote path as a local directory.
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "remote_connect") return "/srv/project/from-server";
+      return undefined;
+    });
+    const store = harness();
+
+    await store.getState().connectRemote("dev");
+
+    expect(store.getState().workspace).toBe("/srv/project/from-server");
+    expect(loadWorkspace(LOCAL, "bundled", "local")).toBe(LOCAL);
+  });
+
+  it("hands the remote session over when a local path is set underneath it", async () => {
+    // FR-011. Every `setWorkspace` caller brings a *local* path (folder picker,
+    // recent project, new project), and the panels gate on scope rather than path —
+    // so without the handover a real folder renders read-only and the remote row
+    // names a directory it is not serving.
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "remote_connect") return "/srv/project/from-server";
+      // `setWorkspace` asks for the folder's trust before it switches, and an
+      // unanswered prompt is a promise that never settles.
+      if (command === "workspace_trust_status") return "trusted";
+      return undefined;
+    });
+    const store = harness();
+    await store.getState().connectRemote("dev");
+    invokeMock.mockClear();
+
+    await store.getState().setWorkspace("D:\\other\\project");
+
+    expect(calls("remote_disconnect").length).toBeGreaterThan(0);
+    const state = store.getState();
+    expect(state.workspaceScope).toBe("local");
+    expect(state.remoteState).toBe("idle");
+    expect(state.workspace).toBe("D:\\other\\project");
   });
 
   it("leaves the scope untouched when the dial is refused before spawning", async () => {
@@ -173,6 +245,6 @@ describe("remote scope handover", () => {
     await expect(store.getState().connectRemote("dev")).resolves.toBe(false);
 
     expect(store.getState().workspaceScope).toBe("local");
-    expect(store.getState().workspace).toBe("C:\\Users\\dev\\local-project");
+    expect(store.getState().workspace).toBe(LOCAL);
   });
 });

@@ -28,22 +28,34 @@ vi.mock("../../state/store", () => ({
 }));
 
 import { RemoteWorkspaceSettings } from "./RemoteWorkspaceSettings";
-import type { BackendProfile } from "../../backendProfiles";
+import type { BackendProfile, BackendTransport } from "../../backendProfiles";
+
+type Ssh = Extract<BackendTransport, { kind: "ssh" }>;
+
+const SSH_TRANSPORT: Ssh = {
+  kind: "ssh",
+  host: "dev.example.com",
+  user: "zoder",
+  port: 2222,
+  identityFile: "C:\\keys\\id_ed25519",
+  remoteCommand: "goose acp",
+  remoteWorkspace: "/srv/project",
+  connectTimeoutMs: 5000,
+};
 
 const DEV_BOX: BackendProfile = {
   id: "dev",
   name: "Dev box",
   trustedHash: null,
-  transport: {
-    kind: "ssh",
-    host: "dev.example.com",
-    user: "zoder",
-    port: 2222,
-    identityFile: "C:\\keys\\id_ed25519",
-    remoteCommand: "goose acp",
-    remoteWorkspace: "/srv/project",
-    connectTimeoutMs: 5000,
-  },
+  transport: SSH_TRANSPORT,
+};
+
+/** A second host, so "only the connected one" is a claim something can falsify. */
+const OTHER_BOX: BackendProfile = {
+  ...DEV_BOX,
+  id: "staging",
+  name: "Other box",
+  transport: { ...SSH_TRANSPORT, host: "staging.example.com" },
 };
 
 /** A bundled-only list plus whatever SSH profiles the case needs. */
@@ -175,14 +187,26 @@ describe("RemoteWorkspaceSettings", () => {
     expect(connect).toHaveTextContent("正在连接…");
   });
 
-  it("offers disconnect only for the connected profile", async () => {
-    serveProfiles([DEV_BOX]);
+  it("offers a per-row disconnect only for the connected profile", async () => {
+    serveProfiles([DEV_BOX, OTHER_BOX]);
     storeState.remoteState = "connected";
     storeState.remoteProfileId = "dev";
     render(<RemoteWorkspaceSettings />);
+    // Wait for the list to resolve: the header paints a disconnect control on the
+    // connected state alone, so querying before the rows exist measures the header
+    // and passes for the wrong reason.
+    await screen.findByText("Dev box");
+    await screen.findByText("Other box");
 
-    const buttons = await screen.findAllByText("断开");
-    expect(buttons).toHaveLength(1);
+    const rows = (await screen.findAllByText("断开")).filter(
+      (node) => node.closest("li") !== null,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.closest("li")?.textContent).toContain("Dev box");
+    // The header carries its own way out, independent of which profile is dialled.
+    expect(
+      (await screen.findAllByText("断开")).length,
+    ).toBeGreaterThan(rows.length);
   });
 
   it("hands the profile id to the store when connecting", async () => {

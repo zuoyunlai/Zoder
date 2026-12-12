@@ -1326,6 +1326,7 @@ export default function App() {
   useEffect(() => {
     if (!remoteWorkspaceEnabled || !isTauri()) return;
     let disposed = false;
+    let eventArrived = false;
     let unlisten: (() => void) | undefined;
     void (async () => {
       const { listen } = await import("@tauri-apps/api/event");
@@ -1333,6 +1334,7 @@ export default function App() {
       const dispose = await listen<RemoteStatusView>(
         REMOTE_CHANGED_EVENT,
         (event) => {
+          eventArrived = true;
           useAppStore.getState().applyRemoteStatus(event.payload);
         },
       );
@@ -1343,14 +1345,28 @@ export default function App() {
       }
       unlisten = dispose;
     })().catch((error) => logError("remote-changed", error));
+    // A fallback for a session that predates this window, not an update: Rust
+    // pushes every change on `remote://changed`, so an event that lands while this
+    // read is in flight is newer than the read. The backend effect it copies uses a
+    // generation counter for the same rule (see `App.tsx` above); there is no
+    // generation on `RemoteStatusView`, so "nothing has been applied yet and the
+    // store has not moved" is the guard available without a wire change.
     void remoteStatus()
       .then((status) => {
-        if (!disposed) useAppStore.getState().applyRemoteStatus(status);
+        if (disposed || eventArrived) return;
+        if (useAppStore.getState().remoteState !== "idle") return;
+        useAppStore.getState().applyRemoteStatus(status);
       })
       .catch((error) => logError("remote-status", error));
     return () => {
       disposed = true;
       unlisten?.();
+      // Turning the flag off, or closing the window, must not leave a live session
+      // behind: the panel is the only disconnect entry point and it renders `null`
+      // with the flag off, so the user would be stuck on a remote directory with no
+      // way out and no listener left to repair the state (FR-009 / FR-011).
+      const store = useAppStore.getState();
+      if (store.remoteState === "connected") void store.disconnectRemote();
     };
   }, [remoteWorkspaceEnabled]);
 

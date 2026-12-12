@@ -1596,6 +1596,21 @@ pub fn remote_disconnect(
     Ok(())
 }
 
+/// Records a pre-spawn refusal as a classified error event, then hands back the
+/// same string for the command to return.
+///
+/// Without the emit the UI only ever sees a rejected promise, and NFR-005 forbids
+/// rendering that string — so every refusal here would degrade to "发生了未知错误。"
+/// even though the backend knows exactly what is wrong and the user can act on it
+/// (NFR-002). These messages are canned configuration text rather than child
+/// stderr, which is what makes passing one as `error_details` safe.
+fn refuse_remote_connect(app: &tauri::AppHandle, state: &BackendState, message: String) -> String {
+    set_remote_state(state, RemoteConnectionState::Error, None);
+    set_remote_ssh_error(state, "unknown".to_string(), message.clone());
+    emit_remote_changed(app, state);
+    message
+}
+
 /// Establishes an SSH connection and starts the ACP bridge (T004).
 ///
 /// The profile is loaded from `backends.json`, validated, and its trusted hash
@@ -1616,21 +1631,31 @@ pub async fn remote_connect(
         .profiles
         .iter()
         .find(|p| p.id == profile_id)
-        .ok_or_else(|| format!("不存在的后端配置 id：{profile_id}"))?;
+        .ok_or_else(|| {
+            refuse_remote_connect(&app, &state, format!("不存在的后端配置 id：{profile_id}"))
+        })?;
 
     // 2. Validate: must be SSH variant.
     if !matches!(profile.transport, backend::BackendTransport::Ssh { .. }) {
-        return Err("remote_connect 仅支持 SSH 后端配置".to_string());
+        return Err(refuse_remote_connect(
+            &app,
+            &state,
+            "remote_connect 仅支持 SSH 后端配置".to_string(),
+        ));
     }
     let problems = backend::validate_profile(profile);
     if !problems.is_empty() {
-        return Err(problems.join("；"));
+        return Err(refuse_remote_connect(&app, &state, problems.join("；")));
     }
 
     // 3. Check trusted hash (FR-012).
     let hash = backend::profile_fingerprint(profile);
     if profile.trusted_hash.as_deref() != Some(hash.as_str()) {
-        return Err("后端配置已变更，请重新确认信任".to_string());
+        return Err(refuse_remote_connect(
+            &app,
+            &state,
+            "后端配置已变更，请重新确认信任".to_string(),
+        ));
     }
 
     // 4. Set state to Connecting, emit.
@@ -1694,7 +1719,11 @@ pub async fn remote_connect(
             // Classify the SSH error for UI display (T011).
             let classified = crate::remote_ssh::classify_ssh_error(&error);
             let sanitized = crate::remote_ssh::sanitize_stderr(&error);
-            set_remote_state(&state, RemoteConnectionState::Error, Some(error.clone()));
+            // `reason` deliberately stays empty: this string is the child's raw
+            // stderr, and it is serialized straight into `RemoteStatusView`, so
+            // anything rendered later would bypass `sanitize_stderr` (NFR-005).
+            // The tag and the sanitized details already carry what is displayable.
+            set_remote_state(&state, RemoteConnectionState::Error, None);
             set_remote_ssh_error(&state, classified.type_tag().to_string(), sanitized);
             emit_remote_changed(&app, &state);
             Err(error)

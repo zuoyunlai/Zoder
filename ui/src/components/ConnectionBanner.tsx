@@ -1,13 +1,15 @@
 import { useState } from "react";
 import { AlertTriangle, Check, Copy } from "lucide-react";
 import { useT } from "../i18n";
+import type { RemoteErrorType } from "../remoteStatus";
 import type { ConnectionStatus } from "../state/store";
 
-export type SshErrorType =
-  | "auth_failed"
-  | "timeout"
-  | "unreachable"
-  | "unknown";
+/**
+ * Aliased rather than restated: this and `RemoteErrorType` must describe the same
+ * set of `remote_ssh::SshError::type_tag()` returns, and a second union drifts
+ * silently the moment the Rust side adds a tag.
+ */
+export type SshErrorType = RemoteErrorType;
 
 export interface ConnectionBannerProps {
   status: ConnectionStatus;

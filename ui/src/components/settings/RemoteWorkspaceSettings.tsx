@@ -179,8 +179,9 @@ function RemoteWorkspacePanel(): ReactElement {
     try {
       await deleteBackend(profile.id);
       // The stored profile is gone: the connection it vouched for must not
-      // outlive it (FR-011).
-      if (remoteState !== "idle") await disconnectRemote();
+      // outlive it (FR-011). Only the profile that is actually dialled vouches for
+      // the live child — deleting an unrelated saved host must not drop a session.
+      if (profile.id === remoteProfileId) await disconnectRemote();
       refresh();
     } catch (deleteError: unknown) {
       logError("remote-workspace-delete", deleteError);
@@ -512,9 +513,17 @@ function RemoteWorkspacePanel(): ReactElement {
       ) : null}
 
       {draft && !trust ? (
+        // `key` resets the form: every field seeds from `draft` through a `useState`
+        // initializer, so editing one host while the form is already open would keep
+        // showing — and saving — the previous profile's values.
         <SshProfileForm
+          key={draft.id ?? "new"}
           draft={draft}
-          existingIds={profiles.map((profile) => profile.id)}
+          // `backend_upsert` replaces any same-id profile whatever its transport
+          // (`backend.rs:upsert_profile`), so the collision warning has to consider
+          // the stdio profiles too. The filtered list here would let an SSH profile
+          // silently convert the user's active local backend.
+          existingIds={(list?.profiles ?? []).map((profile) => profile.id)}
           onCancel={() => setDraft(null)}
           onSaved={onSaved}
         />
