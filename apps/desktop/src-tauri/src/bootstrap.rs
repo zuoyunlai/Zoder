@@ -2665,9 +2665,7 @@ mod tests {
              could not be attributed to this dial"
         );
         let resolved = crate::remote_ssh::find_ssh_executable();
-        println!(
-            "[1] the client the production probe resolves: {resolved:?}"
-        );
+        println!("[1] the client the production probe resolves: {resolved:?}");
         let _resolved = resolved.expect("no ssh.exe on this machine, so this run proves nothing");
 
         let transport = dial_transport("10.255.255.1", 22, 30_000);
@@ -2705,7 +2703,8 @@ mod tests {
         // a return materially short of that means the child died on its own and the
         // empty scan above did not need a kill to produce it.
         let started = std::time::Instant::now();
-        let uncancelled = run_remote_ssh_probe(&transport, &std::sync::atomic::AtomicBool::new(false));
+        let uncancelled =
+            run_remote_ssh_probe(&transport, &std::sync::atomic::AtomicBool::new(false));
         println!(
             "[1b] uncancelled probe returned {:?} in {:?}",
             uncancelled.reason,

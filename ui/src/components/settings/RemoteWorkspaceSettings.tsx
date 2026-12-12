@@ -107,6 +107,9 @@ function RemoteWorkspacePanel(): ReactElement {
     state.workspaceScope === "remote" ? state.workspace : "",
   );
   const connectRemote = useAppStore((state) => state.connectRemote);
+  const cancelRemoteConnect = useAppStore(
+    (state) => state.cancelRemoteConnect,
+  );
   const disconnectRemote = useAppStore((state) => state.disconnectRemote);
 
   const [list, setList] = useState<BackendListView | null>(null);
@@ -327,6 +330,11 @@ function RemoteWorkspacePanel(): ReactElement {
             if (transport.kind !== "ssh") return null;
             const isConnected =
               remoteState === "connected" && remoteProfileId === profile.id;
+            // The way out of a dial that has not answered: FR-002 / AC-002. Keyed on
+            // this row's profile because the cancel reaches the one shared Rust slot,
+            // so offering it on a row that is not dialling would cancel some other run.
+            const dialling =
+              remoteState === "connecting" && remoteProfileId === profile.id;
             const test = tests[profile.id];
             const summary = describeBackendTarget(transport).rows
               .map((row) => row.value)
@@ -373,17 +381,31 @@ function RemoteWorkspacePanel(): ReactElement {
                         {t("断开")}
                       </button>
                     ) : (
-                      <button
-                        type="button"
-                        aria-label={t("连接 {name}", { name: profile.name })}
-                        disabled={connecting || busy !== null || probeInFlight}
-                        onClick={() => void connectRemote(profile.id)}
-                        className="rounded-md border border-border px-2 py-0.5 text-xs disabled:opacity-50"
-                      >
-                        {connecting && remoteProfileId === profile.id
-                          ? t("正在连接…")
-                          : t("连接")}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          aria-label={t("连接 {name}", { name: profile.name })}
+                          disabled={connecting || busy !== null || probeInFlight}
+                          onClick={() => void connectRemote(profile.id)}
+                          className="rounded-md border border-border px-2 py-0.5 text-xs disabled:opacity-50"
+                        >
+                          {dialling ? t("正在连接…") : t("连接")}
+                        </button>
+                        {dialling ? (
+                          // Named apart from the save dialog's bare `t("取消")`, so the
+                          // two controls cannot collapse into one accessible name.
+                          <button
+                            type="button"
+                            aria-label={t("取消连接 {name}", {
+                              name: profile.name,
+                            })}
+                            onClick={() => void cancelRemoteConnect()}
+                            className="rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground hover:text-destructive"
+                          >
+                            {t("取消连接")}
+                          </button>
+                        ) : null}
+                      </>
                     )}
                     <button
                       type="button"

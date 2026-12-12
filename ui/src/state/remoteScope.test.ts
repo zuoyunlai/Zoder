@@ -318,4 +318,131 @@ describe("remote scope handover", () => {
     expect(store.getState().workspaceScope).toBe("local");
     expect(store.getState().workspace).toBe(LOCAL);
   });
+
+  // ---- T017c: the dial the user cancelled (FR-002, AC-002) -------------------
+
+  it("settles a cancelled dial on idle with no error tag", async () => {
+    // AC-002. `remote_connect`'s rejection and the `set_remote_state(Idle)` emit
+    // have no guaranteed arrival order on this side, so this drives the losing
+    // one: the rejection lands and no event ever follows it. Without the cancel
+    // marker the catch would paint the idle Rust just settled as error/unknown —
+    // a banner saying nothing failed.
+    let rejectDial: (error: unknown) => void = () => {};
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "remote_connect") {
+        return new Promise<string>((_resolve, reject) => {
+          rejectDial = reject;
+        });
+      }
+      if (command === "backend_test_cancel") {
+        rejectDial(new Error("backend start cancelled"));
+        return undefined;
+      }
+      return undefined;
+    });
+    const store = harness();
+    const dial = store.getState().connectRemote("dev");
+
+    await store.getState().cancelRemoteConnect();
+    await expect(dial).resolves.toBe(false);
+
+    const state = store.getState();
+    expect(state.remoteState).toBe("idle");
+    expect(state.remoteError).toBeNull();
+  });
+
+  it("raises the cancel without authoring a state of its own", async () => {
+    // Rust is the only writer of the connection state. The store may remember the
+    // click and reach the command; it may not switch to idle on its own, because a
+    // dial that ignores the cancel (already past its last check) would then be
+    // reported as closed while its ssh child is live.
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "remote_connect") return new Promise(() => {});
+      return undefined;
+    });
+    const store = harness();
+    void store.getState().connectRemote("dev");
+
+    await store.getState().cancelRemoteConnect();
+
+    expect(calls("backend_test_cancel")).toHaveLength(1);
+    expect(store.getState().remoteState).toBe("connecting");
+    expect(store.getState().remoteError).toBeNull();
+  });
+
+  it("keeps reporting a failure nobody cancelled as an error", async () => {
+    // The other side of the same catch: the cancel marker must not turn into a
+    // blanket excuse that swallows real dials. Never cancelled, no event arrives,
+    // so the contentless fallback is still the only thing the user can see.
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "remote_connect") {
+        throw new Error("SSH 连接失败，子进程提前退出");
+      }
+      return undefined;
+    });
+    const store = harness();
+
+    await expect(store.getState().connectRemote("dev")).resolves.toBe(false);
+
+    const state = store.getState();
+    expect(calls("backend_test_cancel")).toHaveLength(0);
+    expect(state.remoteState).toBe("error");
+    expect(state.remoteError).toEqual({
+      type: "unknown",
+      details: null,
+      reason: null,
+    });
+  });
+
+  it("keeps a classified error the cancel did not erase", async () => {
+    // `remote_connect` emits the failure before it rejects, so a raised cancel can be
+    // answered by an already-classified cause (the child died first). The marker must
+    // not overwrite that — the banner is where the user learns why nothing connected.
+    let rejectDial: (error: unknown) => void = () => {};
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "remote_connect") {
+        return new Promise<string>((_resolve, reject) => {
+          rejectDial = reject;
+        });
+      }
+      if (command === "backend_test_cancel") {
+        // Deferred so the event genuinely lands first, as it does on a real dial.
+        setTimeout(() => {
+          store.getState().applyRemoteStatus({
+            state: "error",
+            profileId: "dev",
+            errorType: "auth_failed",
+            errorDetails: "Permission denied (publickey).",
+          });
+          rejectDial(new Error("backend start cancelled"));
+        }, 0);
+        return undefined;
+      }
+      return undefined;
+    });
+    const store = harness();
+    const dial = store.getState().connectRemote("dev");
+
+    await store.getState().cancelRemoteConnect();
+    await dial;
+
+    const state = store.getState();
+    expect(state.remoteState).toBe("error");
+    expect(state.remoteError?.type).toBe("auth_failed");
+  });
+
+  it("issues no cancel command when no dial is in flight", async () => {
+    // The shared slot is single-shot and the probe registers in it too, so a
+    // cancel raised outside `connecting` would spend the next run's only handle.
+    invokeMock.mockImplementation(async () => undefined);
+    const store = harness();
+
+    await store.getState().cancelRemoteConnect();
+    expect(calls("backend_test_cancel")).toHaveLength(0);
+
+    store.setState({ remoteState: "connected", remoteProfileId: "dev" });
+    await store.getState().cancelRemoteConnect();
+    expect(calls("backend_test_cancel")).toHaveLength(0);
+    expect(store.getState().remoteState).toBe("connected");
+  });
 });

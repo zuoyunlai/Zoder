@@ -45,6 +45,23 @@ export function remoteTest(profile: BackendProfile): Promise<RemoteTestView> {
 }
 
 /**
+ * Raises the cancel for the SSH dial in flight (T017c, FR-002 / AC-002).
+ *
+ * This is *not* a new command: it is the same `backend_test_cancel` the
+ * "test connection" probe uses (`backendAdmin.ts:44`). The dial and the probe
+ * register in one shared slot on the Rust side (`bootstrap.rs:TEST_CANCEL`), so
+ * the handle that stops a probe is what stops a connect — which is also why the
+ * panel keeps a probe and a dial off each other while either is running, and why
+ * a cancel may only be raised while a dial is actually in flight.
+ *
+ * Single-shot: the Rust side takes the flag out of the slot, so a cancel that
+ * arrives after the run finished cannot pre-cancel the next one.
+ */
+export async function cancelRemoteConnect(): Promise<void> {
+  await invoke("backend_test_cancel");
+}
+
+/**
  * One row of a remote listing, and the single row `remote_fs_stat` returns.
  * Mirrors `remote_fs::RemoteEntryView` (camelCase via serde), which is shaped
  * after `workspace::DirEntry` precisely so the existing tree model can consume

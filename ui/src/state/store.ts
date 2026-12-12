@@ -66,7 +66,11 @@ import {
 } from "../preferences";
 import { harnessStatusLine } from "../harnessStatus";
 import { errorMessage } from "../errors";
-import { remoteConnect, remoteDisconnect } from "../remoteAdmin";
+import {
+  cancelRemoteConnect as cancelRemoteDial,
+  remoteConnect,
+  remoteDisconnect,
+} from "../remoteAdmin";
 import {
   normalizeRemoteState,
   remoteErrorFrom,
@@ -234,6 +238,12 @@ export interface AppState {
   connectRemote(profileId: string): Promise<boolean>;
   /** Stops the ssh child first, then hands the scope back to local (FR-011). */
   disconnectRemote(): Promise<void>;
+  /**
+   * Raises the user's cancel for the dial in flight (T017c, FR-002 / AC-002) by
+   * reusing the probe's shared cancel slot. State changes only when Rust says so:
+   * this never optimistically claims the dial stopped (AC-002).
+   */
+  cancelRemoteConnect(): Promise<void>;
   newSession(recipeId?: string): Promise<void>;
   openSession(id: string): Promise<void>;
   openSideChat(): Promise<void>;
@@ -505,6 +515,14 @@ function createState(
   // only signal that a *feature* session is live, as opposed to the scope an SSH
   // backend derives for itself.
   let remoteWorkspacePath: string | null = null;
+  // Marks the dial in flight as one the user asked to cancel, so `connectRemote`'s
+  // catch can tell a cancel from a failure (T017c, AC-002). A marker rather than a
+  // read of the rejection because `remote_connect` settles twice over, in no
+  // guaranteed order: Rust both emits `remote://changed` on idle and returns
+  // `Err(SPAWN_CANCELLED)`, and this side reacts to whichever lands first. The
+  // alternative is matching Rust's `"backend start cancelled"` literal, which no test
+  // can watch drift. Reset at the start of every dial, so it cannot outlive its run.
+  let dialCancelRequested = false;
   const activeRunBySession = new Map<string, string>();
   const hiddenSessionIds = new Set<string>();
   const SIDE_CHAT_KEY = "zoder.sideChat.session";
@@ -2182,6 +2200,7 @@ function createState(
       // restored state rather than the previous session's.
       const { workspaceScope, workspace } = get();
       scopeBeforeRemote ??= { scope: workspaceScope, workspace };
+      dialCancelRequested = false;
       set({
         remoteState: "connecting",
         remoteProfileId: profileId,
@@ -2200,6 +2219,10 @@ function createState(
         });
         return true;
       } catch {
+        // Consumed once, so a marker raised by a dial that already ended cannot
+        // also excuse the next one's failure.
+        const cancelled = dialCancelRequested;
+        dialCancelRequested = false;
         // Never inspect the rejection here. Post-spawn it is the child's raw
         // stderr, and pre-spawn it is backend validation text — the UI cannot tell
         // them apart, so the store cannot either, and NFR-005 forbids guessing.
@@ -2208,10 +2231,18 @@ function createState(
         // classified error has been applied yet, because `remote_connect` emits
         // `connecting` before it can ever fail.
         if (get().remoteState !== "error") {
-          set({
-            remoteState: "error",
-            remoteError: { type: "unknown", details: null, reason: null },
-          });
+          set(
+            cancelled
+              ? // The user cancelled and this rejection beat the idle event. Settling
+                // on `idle` with no error mirrors what Rust itself did — the
+                // `is_cancelled` arm runs `set_remote_state(Idle, None)` — so AC-002
+                // holds whichever side of the race arrived first.
+                { remoteState: "idle", remoteError: null }
+              : {
+                  remoteState: "error",
+                  remoteError: { type: "unknown", details: null, reason: null },
+                },
+          );
         }
         // A dial that got as far as spawning leaves an authorised ssh child behind
         // if only the scope is rolled back. `remoteWorkspacePath` is set exactly
@@ -2226,6 +2257,31 @@ function createState(
         }
         await releaseRemoteScope();
         return false;
+      }
+    },
+
+    async cancelRemoteConnect() {
+      if (!isTauri()) return;
+      // Only a dial actually in flight has something for this to stop. The Rust slot
+      // is single-shot and the "test connection" probe registers in that same slot,
+      // so a cancel raised while idle or connected would spend the handle the next
+      // run is waiting on. One raise per dial: the button can be clicked twice while
+      // the child is still coming up.
+      if (get().remoteState !== "connecting" || dialCancelRequested) return;
+      // Set before the command goes out: `remote_connect` can reject on a later
+      // microtask than the one this call resolves on, and the catch above is what
+      // turns that rejection into `idle` rather than `error/unknown`.
+      dialCancelRequested = true;
+      // Deliberately no optimistic `set` here. Rust owns the connection state; a
+      // dial that ignores the cancel because it was past its last check would leave
+      // the UI claiming an idle session with a live ssh child (AC-002).
+      try {
+        await cancelRemoteDial();
+      } catch (error) {
+        // The command never reached the backend, so nothing was cancelled and the
+        // dial's own outcome stands — it must not be excused by a click that failed.
+        dialCancelRequested = false;
+        logError("remote-connect-cancel", error);
       }
     },
 

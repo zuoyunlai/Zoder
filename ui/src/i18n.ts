@@ -1813,6 +1813,8 @@ const EN: Record<string, string> = {
   "连接 {name}": "Connect to {name}",
   "配置只保存主机、用户、端口、密钥文件路径与远程目录；不保存密码，也不读取私钥内容。":
     "The profile stores only host, user, port, identity file path and remote directory. It stores no password and never reads key contents.",
+  "取消连接": "Cancel connection",
+  "取消连接 {name}": "Cancel the connection to {name}",
   "需要确认信任": "Trust confirmation needed",
 };
 

@@ -14,6 +14,7 @@ const { invokeMock, storeState } = vi.hoisted(() => ({
     workspace: "" as string,
     connectRemote: vi.fn(),
     disconnectRemote: vi.fn(),
+    cancelRemoteConnect: vi.fn(),
   },
 }));
 
@@ -93,6 +94,7 @@ function resetStore(): void {
   storeState.workspace = "";
   storeState.connectRemote.mockReset();
   storeState.disconnectRemote.mockReset();
+  storeState.cancelRemoteConnect.mockReset();
 }
 
 describe("RemoteWorkspaceSettings", () => {
@@ -286,5 +288,41 @@ describe("RemoteWorkspaceSettings", () => {
     // assertion that follows passes trivially on the pre-click render.
     await screen.findByText("测试中…");
     expect(await screen.findByLabelText("连接 Dev box")).toBeDisabled();
+  });
+
+  it("hands the cancel to the store once, on the dialled row only", async () => {
+    // AC-002: the 取消 entry has to exist while a dial is in flight, and it has to
+    // reach the store action rather than an IPC call of its own. Scoped to the
+    // dialled profile because a second row's cancel would raise the one shared
+    // slot for a dial the user is not looking at.
+    serveProfiles([DEV_BOX, OTHER_BOX]);
+    storeState.remoteState = "connecting";
+    storeState.remoteProfileId = "dev";
+    render(<RemoteWorkspaceSettings />);
+
+    const cancel = await screen.findByLabelText("取消连接 Dev box");
+    fireEvent.click(cancel);
+    await waitFor(() =>
+      expect(storeState.cancelRemoteConnect).toHaveBeenCalledTimes(1),
+    );
+    expect(screen.queryByLabelText("取消连接 Other box")).toBeNull();
+  });
+
+  it("offers no cancel entry while idle or connected", async () => {
+    // The entry is a dial-state control. Rendered while idle it would offer to
+    // cancel nothing — and the Rust slot is single-shot, so it would instead
+    // spend a cancel a later probe was waiting for.
+    serveProfiles([DEV_BOX]);
+    render(<RemoteWorkspaceSettings />);
+    await screen.findByLabelText("连接 Dev box");
+    expect(screen.queryByLabelText(/取消连接/)).toBeNull();
+
+    cleanup();
+    resetStore();
+    storeState.remoteState = "connected";
+    storeState.remoteProfileId = "dev";
+    render(<RemoteWorkspaceSettings />);
+    await screen.findByText("Dev box");
+    expect(screen.queryByLabelText(/取消连接/)).toBeNull();
   });
 });
