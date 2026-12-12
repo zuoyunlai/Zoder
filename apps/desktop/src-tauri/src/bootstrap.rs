@@ -1535,6 +1535,27 @@ fn reconcile_remote_liveness(state: &BackendState) {
     let raw = supervisor.drain_exit_stderr();
     let classified = crate::remote_ssh::classify_ssh_error(&raw);
     let sanitized = crate::remote_ssh::sanitize_stderr(&raw);
+    // A `remote_connect` may have finished -- take, store, `Connected` -- in the gap
+    // between taking the corpse above and writing here. Degrading that would overwrite a
+    // fresh, healthy session with `error`, and because this function only ever acts on
+    // `Connected`, that session's own later death would never converge either: a stuck
+    // wrong status. So the verdict is re-taken against the current state, and a state that
+    // moved on is left alone.
+    //
+    // This narrows the window; it does not close it. The shape is still check-then-write,
+    // and the closing fix is a compare-and-set inside `set_remote_state` -- a refactor
+    // across every `remote_*` writer, not this shard.
+    let still_connected = matches!(
+        *state
+            .remote_state
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        RemoteConnectionState::Connected
+    );
+    if !still_connected {
+        // Dropping the corpse here is still correct cleanup; only the verdict was stale.
+        return;
+    }
     // `reason` deliberately stays empty, for the same reason `remote_connect`'s failure
     // branch leaves it empty: this is the child's stderr, and text rendered straight
     // from the view would bypass `sanitize_stderr` (NFR-005). The tag plus the
@@ -3461,6 +3482,35 @@ mod tests {
         supervisor
     }
 
+    /// A supervisor around a child that stays alive for ~30 s, for the "do not call a
+    /// slow child dead" guard.
+    ///
+    /// `ping.exe` is spawned *directly* rather than through `cmd.exe /C "ping … >nul"`
+    /// (`remote_fs.rs` uses that shape for the same stand-in) for a structural reason:
+    /// the process `terminate()` kills then *is* the long-running one, so `child.kill()`
+    /// alone is the cleanup, with nothing riding on the job object. The wrapper form
+    /// makes the survivor a grandchild, and `keep_child_alive_with_app` can only assign
+    /// the job after `spawn` has already returned -- so a grandchild created in that
+    /// window would sit outside the job.
+    ///
+    /// That window is not known to have been hit: thirteen runs of this test in the
+    /// wrapper form (three idle, ten under 8-way CPU load) left no surviving `ping.exe`.
+    /// The direct spawn is chosen for the guarantee it removes, not for a measured leak.
+    #[cfg(windows)]
+    fn stand_in_ssh_alive() -> crate::remote_ssh::SshSupervisor {
+        let mut command = crate::platform::quiet_command("ping.exe");
+        command
+            .args(["-n", "30", "127.0.0.1"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut supervisor = crate::remote_ssh::SshSupervisor::new();
+        supervisor
+            .start_command(command)
+            .expect("the long-lived ssh.exe stand-in must start");
+        supervisor
+    }
+
     /// Reproduces the state `remote_connect` leaves on success: supervisor in the
     /// shared slot, profile recorded, `connected` written -- with no liveness check
     /// anywhere between them, which is the defect.
@@ -3530,6 +3580,60 @@ mod tests {
         std::fs::remove_dir_all(root).ok();
     }
 
+    /// The shape the product actually hits on the Windows default path: the child exited
+    /// and left **nothing** in the pipe. An empty stderr is not a category, so the tag is
+    /// the catch-all `unknown` and the details are empty -- nothing invented to fill it.
+    ///
+    /// Sibling of the test above, and it exists because a real machine reaches this
+    /// branch, not the missing-command one: with the current `SSH_ENV_WHITELIST` the
+    /// System32 client dies silently with zero stderr bytes, so every named AC-008 class
+    /// is unreachable and only `unknown` is observable (see the report's 顾虑 7). T019c's
+    /// UI whitelist has to render this tag, so it is pinned here rather than guessed there.
+    #[cfg(windows)]
+    #[test]
+    fn reconcile_degrades_a_child_that_said_nothing_to_unknown() {
+        let root = temp_root("remote-liveness-silent");
+        let state = test_state(&root);
+        // No payload file and no `type`: this stand-in exits 127 with a silent stderr,
+        // which is exactly what a zero-byte child leaves behind.
+        let mut supervisor = stand_in_ssh(&root, "exit 127");
+        assert!(
+            wait_until(|| !supervisor.is_running()),
+            "the silent ssh.exe stand-in never exited"
+        );
+        let pid = mark_connected(&state, supervisor);
+
+        assert_eq!(remote_status_view(&state).state, "connected");
+
+        reconcile_remote_liveness(&state);
+
+        let view = remote_status_view(&state);
+        assert_eq!(
+            view.state, "error",
+            "a silent death stayed connected with error_type {:?}",
+            view.error_type
+        );
+        assert_eq!(
+            view.error_type.as_deref(),
+            Some("unknown"),
+            "an empty stderr must land on the catch-all, not on a named category"
+        );
+        assert_eq!(
+            view.error_details.as_deref(),
+            Some(""),
+            "there was nothing to report, so nothing may be manufactured"
+        );
+        assert_eq!(view.reason, None, "the raw text never existed to display");
+        assert_eq!(view.profile_id.as_deref(), Some("ssh-dev"));
+        assert!(state.remote_ssh_child.lock().unwrap().is_none());
+        assert!(
+            wait_until(|| !process_alive(pid)),
+            "the silent ssh.exe stand-in {pid} outlived the degrade"
+        );
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
     /// A child that is merely slow must not be called dead. This is the guard the
     /// brief asks for: the degrade is a liveness verdict, not a blanket downgrade.
     #[cfg(windows)]
@@ -3537,11 +3641,10 @@ mod tests {
     fn reconcile_leaves_a_live_child_connected() {
         let root = temp_root("remote-liveness-alive");
         let state = test_state(&root);
-        // The same silent-stand-in remote_fs.rs uses for "a server that went quiet".
-        let supervisor = stand_in_ssh(&root, "ping -n 30 127.0.0.1 >nul");
+        let supervisor = stand_in_ssh_alive();
         assert!(
             supervisor.tree_managed(),
-            "without a job object the cleanup below would orphan ping.exe"
+            "start_command must run the production job-object bookkeeping"
         );
         let pid = mark_connected(&state, supervisor);
 
@@ -3557,9 +3660,70 @@ mod tests {
             "reconcile took a live child out of the slot"
         );
 
-        // No orphan process may leave this test: `stop` kills cmd.exe and closing the
-        // job takes the ping it spawned with it.
-        if let Some(mut supervisor) = state.remote_ssh_child.lock().unwrap().take() {
+        // No orphan process may leave this test: `stop` kills the direct child, which
+        // here *is* the long-running process (see `stand_in_ssh_alive`).
+        //
+        // Bound the take to a local first. `if let Some(x) = <expr>` keeps the temporary
+        // `MutexGuard` alive for the whole body (edition 2021), so the direct form would
+        // hold the slot lock across `stop()` -- the shape `reconcile_remote_liveness`'s
+        // lock order exists to avoid, and which this test must not model as normal.
+        let taken = state.remote_ssh_child.lock().unwrap().take();
+        if let Some(mut supervisor) = taken {
+            supervisor.stop();
+        }
+        assert!(
+            wait_until(|| !process_alive(pid)),
+            "the ssh.exe stand-in {pid} outlived the test"
+        );
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// The early return on a non-`connected` state is the whole reason the converge is
+    /// idempotent and stays in its lane: `connecting` belongs to `remote_connect` and
+    /// `error` is what the degrade itself writes, so a second look must not re-derive an
+    /// answer, and a corpse under a state nobody declared `connected` must not be touched
+    /// at all.
+    ///
+    /// This is the shape the report's idempotence test cannot reach: after that degrade the
+    /// slot is empty, so deleting the early return still has nothing to consume there and
+    /// the test stays green either way. A corpse still *in* the slot plus a state that is
+    /// not `connected` is what isolates the guard -- and it is a real shape, since
+    /// `apply_external_locked` writes the slot without ever writing `remote_state`.
+    #[cfg(windows)]
+    #[test]
+    fn reconcile_ignores_a_dead_child_that_was_never_connected() {
+        let root = temp_root("remote-liveness-never-connected");
+        let state = test_state(&root);
+        std::fs::write(root.join("ssh-stderr.txt"), MISSING_GOOSE).expect("payload must write");
+        let mut supervisor = stand_in_ssh(&root, PRINTS_AND_EXITS_127);
+        assert!(
+            wait_until(|| !supervisor.is_running()),
+            "the ssh.exe stand-in never exited"
+        );
+        let pid = mark_connected(&state, supervisor);
+        // Whatever got here, no read is being asked to bless a `connected` any more.
+        set_remote_state(&state, RemoteConnectionState::Connecting, None);
+
+        reconcile_remote_liveness(&state);
+
+        let view = remote_status_view(&state);
+        assert_eq!(
+            view.state, "connecting",
+            "reconcile degraded a state it does not own"
+        );
+        assert!(
+            view.error_type.is_none(),
+            "reconcile classified a corpse no `connected` claim asked about"
+        );
+        assert!(
+            state.remote_ssh_child.lock().unwrap().is_some(),
+            "reconcile took the slot while the state was not connected"
+        );
+
+        // Same local-binding cleanup as `reconcile_leaves_a_live_child_connected`.
+        let taken = state.remote_ssh_child.lock().unwrap().take();
+        if let Some(mut supervisor) = taken {
             supervisor.stop();
         }
         assert!(
@@ -3659,6 +3823,35 @@ mod tests {
                 "reconcile_remote_liveness starts a thread ({banned}); AGENTS.md 6"
             );
         }
+    }
+
+    /// The degrade is a check-then-write, so it re-takes the liveness premise against the
+    /// *current* state immediately before it writes. Without that re-read, a
+    /// `remote_connect` completing between the corpse take and the write has a fresh,
+    /// healthy session stamped `error` -- and since the function only ever acts on
+    /// `connected`, that session's own later death never converges either. The status is
+    /// then wrong until the process restarts.
+    ///
+    /// A source-order lock, not a behaviour test, and deliberately so: the only way to
+    /// land an interleaving in the gap from here is a hand-placed sleep inside the function
+    /// under test, which would be a test of the fixture rather than of the code. Deleting
+    /// the re-read reddens this; the window itself is closed by the compare-and-set
+    /// refactor, which is not this shard's to make.
+    #[test]
+    fn degrade_rechecks_the_state_before_it_writes_the_verdict() {
+        let source = production_source(include_str!("bootstrap.rs"));
+        let body = body_of(&source, "fn reconcile_remote_liveness(");
+        let drained = body
+            .find("drain_exit_stderr(")
+            .expect("reconcile must drain the corpse's stderr before classifying it");
+        let wrote = body
+            .find("set_remote_state(state, RemoteConnectionState::Error")
+            .expect("reconcile degrades a dead child to error");
+        assert!(
+            body[drained..wrote].contains(".read()"),
+            "the verdict is written without re-reading the state it depends on, so a \
+             connect that finished during the drain gets clobbered"
+        );
     }
 
     // ---- T006: Bootstrap workspace_scope ----------------------------------
