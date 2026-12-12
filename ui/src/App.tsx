@@ -63,11 +63,11 @@ import { mergeSlashCommands } from "./slashCommands";
 import { logError } from "./log";
 import { invalidateLspCache, isDiagnosticsSource } from "./lsp";
 import { errorMessage } from "./errors";
-import { remoteFsList, remoteStatus } from "./remoteAdmin";
+import { remoteStatus, scopedListDir } from "./remoteAdmin";
 import {
   REMOTE_CHANGED_EVENT,
   remoteBannerProps,
-  remoteBrowseTarget,
+  remoteBrowseProfileId,
   type RemoteStatusView,
 } from "./remoteStatus";
 import { createVersionedStorage } from "./settings/schema";
@@ -318,6 +318,7 @@ export default function App() {
   const running = useAppStore((state) => state.running);
   const sessions = useAppStore((state) => state.sessions);
   const workspace = useAppStore((state) => state.workspace);
+  const workspaceScope = useAppStore((state) => state.workspaceScope);
   const workspaceTrustPrompt = useAppStore(
     (state) => state.workspaceTrustPrompt,
   );
@@ -760,27 +761,12 @@ export default function App() {
    * and no new subscription re-renders the tree on every remote state change.
    */
   const listDir = useCallback(
-    async (relative: string): Promise<DirListing> => {
-      const remote = remoteBrowseTarget(useAppStore.getState());
-      if (remote) {
-        const listing = await remoteFsList(remote.profileId, relative);
-        return {
-          // `entry.path` is the backend's already-confined path and is handed straight
-          // back on the next call; nothing here joins, trims or normalizes it.
-          entries: listing.entries.map((entry) => ({
-            name: entry.name,
-            path: entry.path,
-            isDir: entry.isDir,
-          })),
-          truncated: listing.truncated,
-        };
-      }
-      const entries = await invoke<DirEntry[]>("list_workspace_dir", {
+    async (relative: string): Promise<DirListing> =>
+      scopedListDir(
+        remoteBrowseProfileId(useAppStore.getState()),
         workspace,
         relative,
-      });
-      return { entries, truncated: false };
-    },
+      ),
     [workspace],
   );
 
@@ -1453,6 +1439,16 @@ export default function App() {
     };
   }, [status, currentId, workspace, listSlashCommands]);
 
+  // A scope flip changes which filesystem `selectedFile` names — the very same string is
+  // a different file on the other side. Left alone, the preview effect below re-reads it
+  // against the new root, so a local selection becomes a remote body under a
+  // local-looking header (and on disconnect an absolute remote path is fed to
+  // `read_workspace_file`). The backend confines both, which is why nothing *else*
+  // notices; dropping the selection is the honest answer (SC-003).
+  useEffect(() => {
+    setSelectedFile(null);
+  }, [workspaceScope]);
+
   useEffect(() => {
     if (!selectedFile || !isTauri()) {
       setFileContent(null);
@@ -1479,7 +1475,7 @@ export default function App() {
     setFileError(null);
     // Captured once so the read and its failure path agree on which filesystem the
     // answer came from.
-    const remote = remoteBrowseTarget(useAppStore.getState());
+    const remote = remoteBrowseProfileId(useAppStore.getState());
 
     void loadPreviewForFile(workspace, selectedFile, {
       signal: controller.signal,
@@ -1507,15 +1503,18 @@ export default function App() {
       .catch((readError) => {
         if (!cancelled) {
           // A remote read rejected after the session stopped being remote is a result
-          // nobody is waiting for: the scope has already flipped and the panel is
-          // re-reading locally. Without this the disconnect paints the preview red with
-          // the backend's "此操作只在远程工作区模式下可用" for a directory that is fine.
-          // Still remote means the refusal is the real answer (out of root, over 200 KB,
-          // not UTF-8, dead channel) and the sanitized Chinese string is shown verbatim.
-          if (
-            remote &&
-            useAppStore.getState().workspaceScope !== "remote"
-          ) {
+          // nobody is waiting for: the panel is already re-reading locally. Without this
+          // the disconnect paints the preview red with the backend's
+          // "此操作只在远程工作区模式下可用" for a directory that is fine. Still browseable
+          // means the refusal is the real answer (out of root, over 200 KB, not UTF-8,
+          // dead channel) and the sanitized Chinese string is shown verbatim.
+          //
+          // The browse gate is re-checked rather than the scope, because that is what the
+          // read was admitted by: `disconnectRemote` clears `remoteState` and
+          // `remoteProfileId` before it awaits the scope handover (store.ts:2249/2257),
+          // so for that whole window the scope still reads "remote" while the backend is
+          // already refusing. Keying on the scope alone let the refusal through.
+          if (remote && !remoteBrowseProfileId(useAppStore.getState())) {
             return;
           }
           setFileError(
@@ -1544,10 +1543,10 @@ export default function App() {
     void preloadNeighborPreviews(workspace, selectedFile, listDir, {
       radius: 1,
       signal: controller.signal,
-      // Passing the target is what stops the fan-out: without it a single click on a
+      // Passing the profile is what stops the fan-out: without it a single click on a
       // remote file would cost a listing of the parent plus a stat and a read for each
       // neighbour, and every one of those can open an ssh channel (`with_channel`).
-      remote: remoteBrowseTarget(useAppStore.getState()),
+      remote: remoteBrowseProfileId(useAppStore.getState()),
     });
     return () => controller.abort();
   }, [selectedFile, workspace, listDir]);

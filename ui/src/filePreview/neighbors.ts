@@ -1,5 +1,4 @@
 import type { DirEntry, DirListing } from "../workspace";
-import type { RemoteBrowseTarget } from "../remoteStatus";
 import { loadPreviewForMeta, readFileMeta } from "./registry";
 
 const PRELOADABLE_KINDS = new Set(["text", "markdown", "image"]);
@@ -47,7 +46,7 @@ export interface PreloadNeighborOptions {
    * preloading is skipped outright in that case (see the body): every preload is
    * an SFTP round trip, and `with_channel` may open a fresh ssh channel for it.
    */
-  remote?: RemoteBrowseTarget | null;
+  remote?: string | null;
 }
 
 export async function preloadNeighborPreviews(

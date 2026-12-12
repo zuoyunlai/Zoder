@@ -4,7 +4,6 @@ import {
   remoteFsStat,
   type RemoteEntryView,
 } from "../remoteAdmin";
-import type { RemoteBrowseTarget } from "../remoteStatus";
 
 export type PreviewKind =
   | "text"
@@ -44,12 +43,13 @@ export interface PreviewContext {
   signal?: AbortSignal;
   requestId?: string;
   /**
-   * Set when the file lives in a connected remote workspace (FR-007). The read then
-   * goes to the `remote_fs_*` commands with the verbatim `RemoteEntryView.path` in
-   * `meta.path` instead of `workspace` + relative, and every content-hungry provider
-   * (image / media / html) is refused rather than aimed at a local path.
+   * The profile id of a connected remote workspace session (FR-007), or `null` for a
+   * local file. The read then goes to the `remote_fs_*` commands with the verbatim
+   * `RemoteEntryView.path` in `meta.path` instead of `workspace` + relative, and every
+   * content-hungry provider (image / media / html) is refused rather than aimed at a
+   * local path.
    */
-  remote?: RemoteBrowseTarget | null;
+  remote?: string | null;
 }
 
 export interface PreviewProvider {
@@ -84,7 +84,7 @@ async function loadText({
     // partial body to fall back on — it rejects with the Chinese error string, which
     // the preview shows as its error state (FR-007 / AC-007).
     const file = await withAbort(
-      remoteFsReadText(remote.profileId, meta.path),
+      remoteFsReadText(remote, meta.path),
       signal,
     );
     return { content: file.text };
@@ -195,35 +195,37 @@ function withAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
 }
 
 /**
- * Remote preview buckets, mirroring the backend's `preview_kind` plus the mimes of
- * `mime_for_path` (`workspace.rs:319-386`) for the classes a read-only browse must
- * not fetch. Anything else is offered as text, and the backend decides by content: a
- * file that turns out to be binary or over 200 KB rejects there and the refusal is
+ * The remote extensions that get metadata only, with the mime to show, mirroring the
+ * mimes of `mime_for_path` (`workspace.rs:319-386`) for the classes a read-only browse
+ * must not fetch. Anything else is offered as text, and the backend decides by content:
+ * a file that turns out to be binary or over 200 KB rejects there and the refusal is
  * displayed, rather than being guessed at here.
+ *
+ * `svg` / `html` / `htm` are deliberately absent even though the local preview has rich
+ * providers for them: they are UTF-8 text, so FR-007's "读取文本文件" covers them, and
+ * the content-hungry providers cannot run remotely anyway (`loadHtml` / `loadImage`
+ * refuse a remote context rather than aiming a local command at a remote path).
  */
-const REMOTE_METADATA_ONLY: Record<string, { bucket: PreviewKind; mime: string }> = {
-  png: { bucket: "image", mime: "image/png" },
-  jpg: { bucket: "image", mime: "image/jpeg" },
-  jpeg: { bucket: "image", mime: "image/jpeg" },
-  gif: { bucket: "image", mime: "image/gif" },
-  webp: { bucket: "image", mime: "image/webp" },
-  bmp: { bucket: "image", mime: "image/bmp" },
-  svg: { bucket: "image", mime: "image/svg+xml" },
-  ico: { bucket: "image", mime: "image/x-icon" },
-  avif: { bucket: "image", mime: "image/avif" },
-  pdf: { bucket: "pdf", mime: "application/pdf" },
-  mp3: { bucket: "audio", mime: "audio/mpeg" },
-  wav: { bucket: "audio", mime: "audio/wav" },
-  ogg: { bucket: "audio", mime: "audio/ogg" },
-  flac: { bucket: "audio", mime: "audio/flac" },
-  m4a: { bucket: "audio", mime: "audio/mp4" },
-  mp4: { bucket: "video", mime: "video/mp4" },
-  webm: { bucket: "video", mime: "video/webm" },
-  mov: { bucket: "video", mime: "video/quicktime" },
-  mkv: { bucket: "video", mime: "video/x-matroska" },
-  avi: { bucket: "video", mime: "video/x-msvideo" },
-  html: { bucket: "html", mime: "text/html" },
-  htm: { bucket: "html", mime: "text/html" },
+const REMOTE_METADATA_MIME: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  bmp: "image/bmp",
+  ico: "image/x-icon",
+  avif: "image/avif",
+  pdf: "application/pdf",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  flac: "audio/flac",
+  m4a: "audio/mp4",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  mkv: "video/x-matroska",
+  avi: "video/x-msvideo",
 };
 
 /**
@@ -238,11 +240,11 @@ export function remoteFileMeta(entry: RemoteEntryView): FileMeta {
   const extension = entry.name.includes(".")
     ? entry.name.slice(entry.name.lastIndexOf(".") + 1).toLowerCase()
     : "";
-  const metadata = REMOTE_METADATA_ONLY[extension];
-  if (metadata) {
+  const mime = REMOTE_METADATA_MIME[extension];
+  if (mime) {
     return {
       path: entry.path,
-      mime: metadata.mime,
+      mime,
       kind: "binary",
       size: entry.size ?? 0,
       mtimeMs: entry.mtimeMs ?? 0,
@@ -471,20 +473,20 @@ export function clearPreviewCache(): void {
 export interface LoadPreviewOptions {
   maxDimension?: number;
   signal?: AbortSignal;
-  /** Present only while a remote workspace session is live; see `PreviewContext.remote`. */
-  remote?: RemoteBrowseTarget | null;
+  /** The authorised profile id while a remote session is live; see `PreviewContext.remote`. */
+  remote?: string | null;
 }
 
 export async function readFileMeta(
   workspace: string,
   path: string,
-  options: { remote?: RemoteBrowseTarget | null } = {},
+  options: { remote?: string | null } = {},
 ): Promise<FileMeta> {
   const { remote } = options;
   if (remote) {
     // `read_workspace_file_meta` is local-scope only (workspace.rs:986), so the
     // metadata a remote preview needs comes from the remote command instead.
-    const entry = await remoteFsStat(remote.profileId, path);
+    const entry = await remoteFsStat(remote, path);
     return remoteFileMeta(entry);
   }
   return invoke<FileMeta>("read_workspace_file_meta", {
@@ -506,7 +508,7 @@ export async function loadPreviewForMeta(
     workspace,
     // A reconnect can hand the same-looking remote path to a different host, so the
     // profile belongs in the identity of a cached body.
-    remote?.profileId ?? "",
+    remote ?? "",
     meta.path,
     meta.mtimeMs,
     meta.size,

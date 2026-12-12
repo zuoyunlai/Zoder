@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import type { ReactElement } from "react";
 import type { DirEntry, DirListing } from "../workspace";
 import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
@@ -359,7 +366,11 @@ describe("WorkspaceTree", () => {
     });
     const listDir = vi.fn(() => pending);
 
-    useAppStore.setState({ workspaceScope: "remote" });
+    useAppStore.setState({
+      workspaceScope: "remote",
+      remoteState: "connected",
+      remoteProfileId: "p1",
+    });
     try {
       renderTree(
         <WorkspaceTree root="/srv/proj" listDir={listDir} onOpenFile={() => {}} />,
@@ -369,14 +380,100 @@ describe("WorkspaceTree", () => {
       // Disconnecting restores the local scope; the backend's then-moot answer to a
       // request nobody is making must not paint the freshly local panel red.
       useAppStore.setState({ workspaceScope: "local" });
-      release(new Error("此操作只在远程工作区模式下可用"));
+      // Flushing is the whole point: `waitFor` checks synchronously first, so without
+      // this the assertions below run before the rejection reaches the catch and the
+      // test passes whether or not the guard exists.
+      await act(async () => {
+        release(new Error("此操作只在远程工作区模式下可用"));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
 
-      await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+      expect(screen.queryByRole("alert")).toBeNull();
       expect(
         screen.queryByText("此操作只在远程工作区模式下可用"),
       ).not.toBeInTheDocument();
     } finally {
-      useAppStore.setState({ workspaceScope: "local" });
+      useAppStore.setState({
+        workspaceScope: "local",
+        remoteState: "idle",
+        remoteProfileId: null,
+      });
+    }
+  });
+
+  it("drops a remote rejection that lands inside the disconnect window", async () => {
+    let release: (error: Error) => void = () => {};
+    const pending = new Promise<DirListing>((_resolve, reject) => {
+      release = reject;
+    });
+    const listDir = vi.fn(() => pending);
+
+    useAppStore.setState({
+      workspaceScope: "remote",
+      remoteState: "connected",
+      remoteProfileId: "p1",
+    });
+    try {
+      renderTree(
+        <WorkspaceTree root="/srv/proj" listDir={listDir} onOpenFile={() => {}} />,
+      );
+      await waitFor(() => expect(listDir).toHaveBeenCalledTimes(1));
+
+      // `disconnectRemote` stops the child and clears the connection *before* it awaits
+      // the scope handover (store.ts:2249 then :2257), so for that window the scope still
+      // reads "remote" while every remote command is already refused. A rejection landing
+      // here is the common case, not the exotic one.
+      useAppStore.setState({ remoteState: "idle", remoteProfileId: null });
+      await act(async () => {
+        release(new Error("此操作只在远程工作区模式下可用"));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(screen.queryByRole("alert")).toBeNull();
+      // And the node must not be left spinning: nothing else clears `loading` once the
+      // request is discarded, and a stranded flag blocks `load()` for the root.
+      expect(screen.queryByText("加载中…")).not.toBeInTheDocument();
+    } finally {
+      useAppStore.setState({
+        workspaceScope: "local",
+        remoteState: "idle",
+        remoteProfileId: null,
+      });
+    }
+  });
+
+  it("keeps a remote refusal that lands while the session is still browseable", async () => {
+    let release: (error: Error) => void = () => {};
+    const pending = new Promise<DirListing>((_resolve, reject) => {
+      release = reject;
+    });
+    const listDir = vi.fn(() => pending);
+
+    useAppStore.setState({
+      workspaceScope: "remote",
+      remoteState: "connected",
+      remoteProfileId: "p1",
+    });
+    try {
+      renderTree(
+        <WorkspaceTree root="/srv/proj" listDir={listDir} onOpenFile={() => {}} />,
+      );
+      await waitFor(() => expect(listDir).toHaveBeenCalledTimes(1));
+
+      // The mirror case: the gate is still open, so the refusal is the real answer to a
+      // question the user asked and must be shown, not swallowed.
+      await act(async () => {
+        release(new Error("路径超出了允许的范围"));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(screen.getByRole("alert")).toHaveTextContent("路径超出了允许的范围");
+    } finally {
+      useAppStore.setState({
+        workspaceScope: "local",
+        remoteState: "idle",
+        remoteProfileId: null,
+      });
     }
   });
 });

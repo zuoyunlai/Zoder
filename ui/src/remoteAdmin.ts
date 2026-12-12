@@ -19,6 +19,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { BackendProfile } from "./backendProfiles";
 import type { RemoteStatusView, RemoteTestView } from "./remoteStatus";
+import type { DirEntry, DirListing } from "./workspace";
 
 export function remoteStatus(): Promise<RemoteStatusView> {
   return invoke<RemoteStatusView>("remote_status");
@@ -99,4 +100,36 @@ export function remoteFsStat(
   path: string,
 ): Promise<RemoteEntryView> {
   return invoke<RemoteEntryView>("remote_fs_stat", { profileId, path });
+}
+
+/**
+ * Lists one directory through whichever filesystem the session currently owns: the
+ * read-only remote command while a remote browse is authorised, the local workspace
+ * otherwise (FR-007). `profileId` is the gate's answer (`remoteBrowseProfileId`), not
+ * a value this function re-derives, so the two command names stay in one place and the
+ * choice can be tested without rendering a component.
+ */
+export async function scopedListDir(
+  profileId: string | null,
+  workspace: string,
+  relative: string,
+): Promise<DirListing> {
+  if (profileId) {
+    const listing = await remoteFsList(profileId, relative);
+    return {
+      // `entry.path` is the backend's already-confined path and is handed straight back
+      // on the next call; nothing here joins, trims or normalizes it.
+      entries: listing.entries.map((entry) => ({
+        name: entry.name,
+        path: entry.path,
+        isDir: entry.isDir,
+      })),
+      truncated: listing.truncated,
+    };
+  }
+  const entries = await invoke<DirEntry[]>("list_workspace_dir", {
+    workspace,
+    relative,
+  });
+  return { entries, truncated: false };
 }

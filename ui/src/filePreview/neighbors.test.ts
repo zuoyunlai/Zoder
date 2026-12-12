@@ -169,3 +169,34 @@ describe("preloadNeighborPreviews", () => {
     expect(loaded.sort()).toEqual(["b.png", "e.md"]);
   });
 });
+
+
+describe("preloadNeighborPreviews remote scope", () => {
+  it("skips a remote listing entirely", async () => {
+    // Every preload would be its own SFTP round trip, and a remote read cannot be
+    // cancelled server-side, so speculative prefetch piles up unread traffic behind
+    // each selection. FR-007 is read-on-demand.
+    const listDir = vi.fn(async () => listing(entries));
+    const loaded = await preloadNeighborPreviews(
+      "/srv/proj",
+      "/srv/proj/c.mp4",
+      listDir,
+      { radius: 2, remote: "p1" },
+    );
+    expect(loaded).toEqual([]);
+    expect(listDir).not.toHaveBeenCalled();
+    expect(readFileMetaMock).not.toHaveBeenCalled();
+  });
+
+  it("still preloads when the session is local", async () => {
+    readFileMetaMock.mockResolvedValue(meta("text", "b.png"));
+    loadPreviewForMetaMock.mockResolvedValue({});
+    const loaded = await preloadNeighborPreviews(
+      "G:/w",
+      "c.mp4",
+      async () => listing(entries),
+      { radius: 1, remote: null },
+    );
+    expect(loaded.sort()).toEqual(["b.png", "d.pdf"]);
+  });
+});

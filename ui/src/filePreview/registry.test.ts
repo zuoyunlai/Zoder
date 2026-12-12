@@ -14,8 +14,11 @@ import {
   DEFAULT_PREVIEW_PROVIDERS,
   IMAGE_PREVIEW_MAX_DIMENSION,
   loadPreviewForFile,
+  loadPreviewForMeta,
+  readFileMeta,
   releaseWorkspaceHtml,
   releaseWorkspaceMedia,
+  remoteFileMeta,
   resolvePreviewProvider,
   type FileMeta,
 } from "./registry";
@@ -340,5 +343,116 @@ describe("preview provider registry", () => {
         ([command]) => command === "prepare_workspace_media",
       ),
     ).toHaveLength(2);
+  });
+});
+
+describe("remote preview registry", () => {
+  function entry(name: string, overrides: Record<string, unknown> = {}) {
+    return {
+      name,
+      path: `/srv/proj/${name}`,
+      longname: "-rw-r--r-- 1 u u 5 Jan 1 00:00",
+      isDir: false,
+      size: 5,
+      mtimeMs: 1_700_000_000_000,
+      ...overrides,
+    };
+  }
+
+  function commands(): string[] {
+    return invokeMock.mock.calls.map(([command]) => String(command));
+  }
+
+  it("stats through the remote command and never asks the local one", async () => {
+    // `read_workspace_file_meta` is local-scope only, so aiming it at a remote path
+    // would be a refusal rather than a metadata read.
+    invokeMock.mockResolvedValueOnce(entry("main.rs"));
+    const result = await readFileMeta("/srv/proj", "/srv/proj/main.rs", {
+      remote: "p1",
+    });
+    expect(invokeMock).toHaveBeenCalledWith("remote_fs_stat", {
+      profileId: "p1",
+      path: "/srv/proj/main.rs",
+    });
+    expect(commands()).not.toContain("read_workspace_file_meta");
+    expect(result).toMatchObject({ kind: "text", mime: "text/plain" });
+  });
+
+  it("reads a remote text body through the remote command", async () => {
+    invokeMock.mockResolvedValueOnce({ path: "/srv/proj/a.md", text: "# hi" });
+    const loaded = await loadPreviewForMeta(
+      "/srv/proj",
+      remoteFileMeta(entry("a.md")),
+      { remote: "p1" },
+    );
+    expect(invokeMock).toHaveBeenCalledWith("remote_fs_read_text", {
+      profileId: "p1",
+      path: "/srv/proj/a.md",
+    });
+    expect(loaded.payload).toEqual({ content: "# hi" });
+  });
+
+  it("fetches no content for a metadata-only remote file", async () => {
+    invokeMock.mockResolvedValue(entry("shot.png"));
+    const loaded = await loadPreviewForFile("/srv/proj", "/srv/proj/shot.png", {
+      remote: "p1",
+    });
+    expect(loaded.meta).toMatchObject({ kind: "binary", mime: "image/png" });
+    expect(commands()).toEqual(["remote_fs_stat"]);
+  });
+
+  it("surfaces the backend refusal verbatim", async () => {
+    // Oversized or non-UTF-8 files have no partial body; the sanitized Chinese
+    // string is the whole message and must not be re-wrapped.
+    invokeMock.mockRejectedValueOnce(
+      new Error("文件超出可预览大小（200 KB）"),
+    );
+    await expect(
+      loadPreviewForMeta("/srv/proj", remoteFileMeta(entry("big.log")), {
+        remote: "p1",
+      }),
+    ).rejects.toThrow("文件超出可预览大小（200 KB）");
+  });
+
+  it("keys a cached remote body by profile", async () => {
+    // A reconnect can hand the same-looking path to a different host, so a body
+    // cached under one profile must not answer for another.
+    invokeMock.mockResolvedValue({ path: "/srv/proj/a.txt", text: "from p1" });
+    const meta = remoteFileMeta(entry("a.txt"));
+    const first = await loadPreviewForMeta("/srv/proj", meta, {
+      remote: "p1",
+    });
+    expect(first.payload).toEqual({ content: "from p1" });
+    invokeMock.mockClear();
+    invokeMock.mockResolvedValue({ path: "/srv/proj/a.txt", text: "from p2" });
+    const second = await loadPreviewForMeta("/srv/proj", meta, {
+      remote: "p2",
+    });
+    expect(second.payload).toEqual({ content: "from p2" });
+    expect(commands()).toEqual(["remote_fs_read_text"]);
+    const reused = await loadPreviewForMeta("/srv/proj", meta, {
+      remote: "p2",
+    });
+    expect(reused).toBe(second);
+    expect(commands()).toEqual(["remote_fs_read_text"]);
+  });
+
+  it("offers markup as text rather than metadata", () => {
+    // FR-007 covers these: `remote_fs_read_text` returns them, so classifying
+    // them unreadable would make a web repo unbrowseable at its most common files.
+    expect(remoteFileMeta(entry("index.html"))).toMatchObject({
+      kind: "text",
+      mime: "text/plain",
+    });
+    expect(remoteFileMeta(entry("icon.svg"))).toMatchObject({ kind: "text" });
+    expect(remoteFileMeta(entry("page.HTM"))).toMatchObject({ kind: "text" });
+    expect(remoteFileMeta(entry("notes.md"))).toMatchObject({
+      kind: "markdown",
+      mime: "text/markdown",
+    });
+    expect(remoteFileMeta(entry("doc.pdf"))).toMatchObject({
+      kind: "binary",
+      mime: "application/pdf",
+    });
   });
 });

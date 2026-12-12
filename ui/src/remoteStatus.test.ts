@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   normalizeRemoteState,
   remoteBannerProps,
+  remoteBrowseProfileId,
   remoteDisplayError,
   remoteErrorFrom,
   remoteProfileIdFrom,
@@ -128,5 +129,41 @@ describe("remoteDisplayError", () => {
   it("returns null instead of inventing a placeholder", () => {
     expect(remoteDisplayError("idle", null)).toBeNull();
     expect(remoteDisplayError("error", null)).toBeNull();
+  });
+});
+
+describe("remoteBrowseProfileId", () => {
+  const open = {
+    workspaceScope: "remote",
+    remoteState: "connected",
+    remoteProfileId: "p1",
+  } as const;
+
+  it("authorises a browse only for a live session with a profile", () => {
+    expect(remoteBrowseProfileId(open)).toBe("p1");
+  });
+
+  it("refuses while a local workspace is in scope", () => {
+    // Routing a local tree at `remote_fs_*` would read a different host's files.
+    expect(remoteBrowseProfileId({ ...open, workspaceScope: "local" })).toBeNull();
+  });
+
+  it("refuses for an SSH backend that merely rests in remote scope", () => {
+    // The case the scope check alone gets wrong: `bootstrap.rs:45` derives the scope
+    // from the backend kind, so `remote` is permanent with no session dialed.
+    expect(remoteBrowseProfileId({ ...open, remoteState: "idle" })).toBeNull();
+  });
+
+  it("refuses before the dial finishes and after it fails", () => {
+    // A failed dial keeps `remoteProfileId` so the settings panel can name the
+    // profile, which is why the profile alone is not the criterion.
+    expect(
+      remoteBrowseProfileId({ ...open, remoteState: "connecting" }),
+    ).toBeNull();
+    expect(remoteBrowseProfileId({ ...open, remoteState: "error" })).toBeNull();
+  });
+
+  it("refuses an empty profile id", () => {
+    expect(remoteBrowseProfileId({ ...open, remoteProfileId: null })).toBeNull();
   });
 });

@@ -26,6 +26,7 @@ import { logError } from "../log";
 import { workspaceName } from "../workspace";
 import { SessionRenameDialog } from "./SessionRenameDialog";
 import { createVersionedStorage } from "../settings/schema";
+import { remoteBrowseProfileId } from "../remoteStatus";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 import { useAppStore } from "../state/store";
 
@@ -127,9 +128,11 @@ export function WorkspaceTree({
     const epoch = rootEpoch.current;
     const existing = nodes[relative];
     if (!force && (existing?.entries || existing?.loading)) return;
-    // Decided once per request: the rejection path compares it against the live
-    // store rather than trusting this closure.
-    const requestedRemote = isRemote;
+    // Decided once per request, from the same gate `App`'s `listDir` uses to pick the
+    // command; the rejection path compares it against the live store rather than
+    // trusting this closure. Scope alone would claim a remote read for what is really a
+    // local one whenever an SSH backend sits in "remote" without a connected session.
+    const requestedRemote = remoteBrowseProfileId(useAppStore.getState()) !== null;
 
     if (!silent) {
       setNodes((previous) => ({
@@ -151,17 +154,24 @@ export function WorkspaceTree({
     } catch (error) {
       if (rootEpoch.current !== epoch) return;
       if (silent) return;
-      // A remote read that rejects after the session stopped being remote is a
-      // result nobody cares about: disconnect flips the scope and the tree is
-      // already re-listing locally, so the refusal the backend is contractually
-      // obliged to return ("此操作只在远程工作区模式下可用") must not paint the
-      // panel red. Still remote means the refusal is the answer to a question the
-      // user is actually asking — out-of-root, over-cap, backend failure — and the
-      // already-sanitized Chinese string is shown verbatim.
-      if (
-        requestedRemote &&
-        useAppStore.getState().workspaceScope !== "remote"
-      ) {
+      // A remote read that rejects after the session stopped being browseable is a
+      // result nobody cares about: the tree is already re-listing, so the refusal the
+      // backend is contractually obliged to return ("此操作只在远程工作区模式下可用") must
+      // not paint the panel red. Still browseable means the refusal is the answer to a
+      // question the user is actually asking — out-of-root, over-cap, backend failure —
+      // and the already-sanitized Chinese string is shown verbatim.
+      //
+      // Re-check the gate the request was admitted by, not the scope: `disconnectRemote`
+      // clears `remoteState`/`remoteProfileId` before it awaits the scope handover
+      // (store.ts:2249/2257), so a rejection landing in that window would still see
+      // scope "remote" and be treated as a live answer.
+      if (requestedRemote && !remoteBrowseProfileId(useAppStore.getState())) {
+        setNodes((previous) => ({
+          ...previous,
+          // The node must not stay `loading`: nothing else clears it, and a stranded
+          // flag blocks `load()` for this path until the root changes.
+          [relative]: { ...previous[relative], loading: false },
+        }));
         return;
       }
       setNodes((previous) => ({

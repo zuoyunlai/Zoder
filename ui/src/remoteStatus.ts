@@ -152,11 +152,6 @@ function asRemoteErrorType(type: string | null): RemoteErrorType {
   }
 }
 
-/** What a remote read command needs beyond a path: the profile it is authorised for. */
-export interface RemoteBrowseTarget {
-  profileId: string;
-}
-
 interface RemoteBrowseInput {
   workspaceScope: "local" | "remote";
   remoteState: RemoteConnectionState;
@@ -164,8 +159,8 @@ interface RemoteBrowseInput {
 }
 
 /**
- * Whether the remote workspace feature session can serve a read-only browse right
- * now, and under which profile.
+ * The profile a read-only remote browse is authorised for right now, or `null` when
+ * no feature session can serve one.
  *
  * `workspaceScope === "remote"` alone is not enough, and the store cannot simply
  * export the value that is (`remoteWorkspacePath` lives in the store closure):
@@ -187,11 +182,11 @@ interface RemoteBrowseInput {
  * `"local"` — this returns `null` for exactly that combination, which is why the
  * panel's `remoteProfileId` must not be the browse criterion on its own.
  */
-export function remoteBrowseTarget(
+export function remoteBrowseProfileId(
   input: RemoteBrowseInput,
-): RemoteBrowseTarget | null {
+): string | null {
   if (input.workspaceScope !== "remote") return null;
   if (input.remoteState !== "connected") return null;
   if (input.remoteProfileId === null) return null;
-  return { profileId: input.remoteProfileId };
+  return input.remoteProfileId;
 }
