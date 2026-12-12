@@ -225,7 +225,11 @@ describe("RemoteWorkspaceSettings", () => {
     // only when there is not, so that case is exercised without details.
     serveProfiles([DEV_BOX]);
     const cases: Array<[string, string, string | null]> = [
-      ["auth_failed", "SSH 认证失败，请检查密钥文件。", null],
+      [
+        "auth_failed",
+        "SSH 认证失败：请检查私钥是否由 ssh-agent 提供、公钥是否已授权；若私钥文件权限过于宽松，请收紧为仅当前用户可读。",
+        null,
+      ],
       ["timeout", "连接超时，请检查网络和目标主机是否可达。", null],
       ["unreachable", "主机不可达，请检查网络连接。", null],
       ["unknown", "发生了未知错误。", null],

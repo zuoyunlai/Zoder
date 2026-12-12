@@ -1764,12 +1764,18 @@ const EN: Record<string, string> = {
     "Configure SSH connections to remote backends",
   "远程工作区功能即将推出，届时可在此处管理连接配置。":
     "Remote workspace is coming soon. You will be able to manage connection profiles here.",
-  "SSH 认证失败，请检查密钥文件。":
-    "SSH authentication failed. Check your identity file.",
+  "SSH 认证失败：请检查私钥是否由 ssh-agent 提供、公钥是否已授权；若私钥文件权限过于宽松，请收紧为仅当前用户可读。":
+    "SSH authentication failed. Check that ssh-agent offers your identity file and the public key is authorized; if the private key file has overly permissive permissions, restrict it so only your account can read it.",
   "连接超时，请检查网络和目标主机是否可达。":
     "Connection timed out. Check network and host availability.",
   "主机不可达，请检查网络连接。":
     "Host unreachable. Check network connection.",
+  "本机没有 OpenSSH（ssh.exe）。请在 Windows「设置 → 应用 → 可选功能」中安装「OpenSSH 客户端」，或用 where.exe ssh 自查后重试。":
+    "This machine has no OpenSSH (ssh.exe). Install the OpenSSH Client optional feature under Windows Settings > Apps > Optional features, or run where.exe ssh to check, then retry.",
+  "该主机的密钥未被信任，或与已有记录不一致。Zoder 不会替你接受主机密钥：请在系统终端用 ssh 连接一次，核对指纹后再试。":
+    "This host key is not trusted, or it no longer matches the stored one. Zoder will not accept a host key for you: connect once with ssh from a terminal, verify the fingerprint, then retry.",
+  "远程主机上找不到要启动的命令（例如 goose）。请在该主机上确认它已安装并在 PATH 中；这与本机是否装有 OpenSSH 无关。":
+    "The command to start (for example goose) was not found on the remote host. Confirm it is installed and on PATH there; whether OpenSSH is installed on this machine is unrelated.",
   "发生了未知错误。": "An unknown error occurred.",
   "SSH 后端在这里只作展示；请在「远程工作区」中编辑、连接与断开。":
     "SSH backends are shown here only. Edit, connect and disconnect them under Remote Workspace.",

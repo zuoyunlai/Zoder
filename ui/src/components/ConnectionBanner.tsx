@@ -98,9 +98,15 @@ export function ConnectionBanner({
 }
 
 /**
- * The one place the four SSH error tags become copy. The settings panel renders
+ * The one place the seven SSH error tags become copy. The settings panel renders
  * the same line next to the profile that failed, so an import beats a second
  * table that can drift (FR-008, AC-008).
+ *
+ * Every tag is a cause the user can act on, so the sentence has to name the
+ * machine at fault — "this machine has no OpenSSH" and "the remote host has no
+ * command" are the same shape of failure and send the user to opposite places.
+ * A tag may also arrive after the connection was already up (the backend's lazy
+ * liveness reconcile), so no line may claim the dial itself never worked.
  */
 export function resolveSshErrorMessage(
   t: (key: string) => string,
@@ -110,13 +116,37 @@ export function resolveSshErrorMessage(
 ): string {
   switch (errorType) {
     case "auth_failed":
-      return t("SSH 认证失败，请检查密钥文件。");
+      // One tag, two causes: T019a folds an over-open private-key ACL into
+      // `auth_failed`, so this line has to point at both or the ACL user is told
+      // to regenerate a key that will be rejected for the same reason.
+      return t(
+        "SSH 认证失败：请检查私钥是否由 ssh-agent 提供、公钥是否已授权；若私钥文件权限过于宽松，请收紧为仅当前用户可读。",
+      );
     case "timeout":
       return t("连接超时，请检查网络和目标主机是否可达。");
     case "unreachable":
       return t("主机不可达，请检查网络连接。");
-    case "unknown":
-      return errorDetails || t("发生了未知错误。");
+    case "missing_ssh":
+      return t(
+        "本机没有 OpenSSH（ssh.exe）。请在 Windows「设置 → 应用 → 可选功能」中安装「OpenSSH 客户端」，或用 where.exe ssh 自查后重试。",
+      );
+    case "host_key_unknown":
+      // No hint that the key was recorded or trusted for the user: the client
+      // performs no host-key comparison and never writes known_hosts (T012).
+      return t(
+        "该主机的密钥未被信任，或与已有记录不一致。Zoder 不会替你接受主机密钥：请在系统终端用 ssh 连接一次，核对指纹后再试。",
+      );
+    case "remote_command_missing":
+      return t(
+        "远程主机上找不到要启动的命令（例如 goose）。请在该主机上确认它已安装并在 PATH 中；这与本机是否装有 OpenSSH 无关。",
+      );
+    case "unknown": {
+      // The most likely shape on the default Windows path is exit 255 with an
+      // empty stderr, so the fallback has to stand alone rather than prefix a
+      // blank detail.
+      const details = errorDetails?.trim();
+      return details || t("发生了未知错误。");
+    }
     default:
       return fallback || t("发生了未知错误。");
   }

@@ -18,11 +18,24 @@ export type RemoteConnectionState =
   | "error";
 
 /**
- * The tags `remote_ssh::type_tag()` emits. Declared here instead of imported
- * from `ConnectionBanner` so this module keeps no dependency on a component; the
+ * The tags `remote_ssh::SshError::type_tag()` emits, kept in sync by hand: Rust is
+ * the authority, so a tag added there must be added here *and* to
+ * `asRemoteErrorType` below. Declared here instead of imported from
+ * `ConnectionBanner` so this module keeps no dependency on a component; the
  * banner's own union is structurally identical.
+ *
+ * An omitted tag does not fail the build — `asRemoteErrorType` folds it into
+ * `"unknown"`, which silently undoes FR-008's requirement to distinguish causes.
+ * `remoteStatus.test.ts` pins the full set against that failure.
  */
-export type RemoteErrorType = "auth_failed" | "timeout" | "unreachable" | "unknown";
+export type RemoteErrorType =
+  | "auth_failed"
+  | "timeout"
+  | "unreachable"
+  | "missing_ssh"
+  | "host_key_unknown"
+  | "remote_command_missing"
+  | "unknown";
 
 /** `RemoteStatusView` as serialized by Rust (camelCase, `Option` fields omitted). */
 export interface RemoteStatusView {
@@ -146,6 +159,10 @@ function asRemoteErrorType(type: string | null): RemoteErrorType {
     case "auth_failed":
     case "timeout":
     case "unreachable":
+    case "missing_ssh":
+    case "host_key_unknown":
+    case "remote_command_missing":
+    case "unknown":
       return type;
     default:
       return "unknown";
@@ -169,8 +186,8 @@ interface RemoteBrowseInput {
  * `idle`. Gating a read on the scope would point `remote_fs_*` at that backend's
  * own path — a directory the file commands were never authorised to open.
  *
- * Each condition mirrors one backend gate, so a `true` here means the call is
- * admitted rather than refused:
+ * Each condition mirrors one backend gate, so passing all three admits the call
+ * rather than refusing it:
  * - scope `"remote"`: `state.workspace` is the remote path being browsed.
  * - `remoteState === "connected"`: `require_remote_scope` only passes on
  *   `Connected` (`workspace_scope.rs:25-35`).
@@ -187,6 +204,10 @@ export function remoteBrowseProfileId(
 ): string | null {
   if (input.workspaceScope !== "remote") return null;
   if (input.remoteState !== "connected") return null;
-  if (input.remoteProfileId === null) return null;
+  // Truthiness, not `=== null`: `""` is not a profile the backend can resolve, and
+  // the consumers already disagree on the test — `remoteAdmin.ts` and `registry.ts`
+  // use truthy checks while `WorkspaceTree.tsx` used `!== null`, so an empty id
+  // could reach a remote command from one path and be refused by another.
+  if (!input.remoteProfileId) return null;
   return input.remoteProfileId;
 }
