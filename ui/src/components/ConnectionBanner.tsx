@@ -98,7 +98,7 @@ export function ConnectionBanner({
 }
 
 /**
- * The one place the seven SSH error tags become copy. The settings panel renders
+ * The one place the SSH error tags become copy. The settings panel renders
  * the same line next to the profile that failed, so an import beats a second
  * table that can drift (FR-008, AC-008).
  *

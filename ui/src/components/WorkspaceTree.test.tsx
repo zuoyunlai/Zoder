@@ -338,9 +338,13 @@ describe("WorkspaceTree", () => {
   });
 
   it("keeps a remote refusal when the listing rejects while still remote", async () => {
-    // "still remote" has to mean the browse gate is actually open. Scope alone is
-    // not enough — an SSH backend rests in "remote" with no live session — so this
-    // case ran behind a closed gate and proved nothing about the refusal path.
+    // "still remote" has to mean the browse gate is actually open: scope alone is
+    // not enough, an SSH backend rests in "remote" with no live session. Either
+    // way the gate is not what this case catches — with it closed `requestedRemote`
+    // is false, the discard branch is skipped, and the refusal renders anyway. So
+    // it covers that refusal-render branch, overlapping the mirror case below on
+    // the same store shape and the same refusal string, and pins the read-only
+    // hint plus the retry entry in the same render.
     useAppStore.setState({
       workspaceScope: "remote",
       remoteState: "connected",

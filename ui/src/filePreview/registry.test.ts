@@ -408,9 +408,11 @@ describe("remote preview registry", () => {
       new Error("文件超出可预览大小（200 KB）"),
     );
     // Exact message, not a substring: `toThrow("…")` also passes on a re-wrapped
-    // "预览失败：文件超出可预览大小（200 KB）". And the command list proves the
-    // read really went remote — `mockRejectedValueOnce` hits whichever invoke runs
-    // first, so without it the case passed even on a fallback to the local reader.
+    // "预览失败：文件超出可预览大小（200 KB）". The command list is separate cover:
+    // `registry.ts` picks the command from `options.remote` alone, with no store
+    // gate in the way, so it pins that the read was asked for under the remote name
+    // and not a local one — `mockRejectedValueOnce` fires on whichever invoke runs
+    // first, so it cannot show that on its own.
     const failure = await loadPreviewForMeta(
       "/srv/proj",
       remoteFileMeta(entry("big.log")),

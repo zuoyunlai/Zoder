@@ -130,7 +130,9 @@ describe("RemoteErrorType whitelist (FR-008)", () => {
   /**
    * Copied from `SshError::type_tag()` in `apps/desktop/src-tauri/src/remote_ssh.rs`
    * (find it with `grep -n "fn type_tag"` — the line number moves with every
-   * backend slice). Rust is the authority; this list is the drift tripwire.
+   * backend slice). Rust is the authority and this array is a hand copy of it: the
+   * equality below is one local literal against another, so a tag added in Rust
+   * only shows up here when somebody re-copies the list.
    *
    * Two layers are pinned on purpose, because the failure this guards is silent:
    * a tag Rust emits that the UI does not name is neither a build error nor a

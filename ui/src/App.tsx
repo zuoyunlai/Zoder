@@ -1342,8 +1342,9 @@ export default function App() {
   }, []);
 
   // Remote workspace connection state (FR-002, FR-005). The initial read seeds the
-  // banner for a session that predates this window, and every change arrives on
-  // `remote://changed`. `applyRemoteStatus` is what hands the scope over to the
+  // banner for a session that predates this window, and the connection transitions
+  // arrive on `remote://changed` — not every change, as the fallback read below
+  // explains. `applyRemoteStatus` is what hands the scope over to the
   // remote directory and back again, so this effect stays a transport.
   //
   // Gated on the feature flag: with `RemoteWorkspace` off the app must not issue
@@ -1370,12 +1371,16 @@ export default function App() {
       }
       unlisten = dispose;
     })().catch((error) => logError("remote-changed", error));
-    // A fallback for a session that predates this window, not an update: Rust
-    // pushes every change on `remote://changed`, so an event that lands while this
-    // read is in flight is newer than the read. The backend effect it copies uses a
-    // generation counter for the same rule (see `App.tsx` above); there is no
-    // generation on `RemoteStatusView`, so "nothing has been applied yet and the
-    // store has not moved" is the guard available without a wire change.
+    // A fallback for a session that predates this window, not an update. Events
+    // carry the connection transitions, so one that lands while this read is in
+    // flight is the fresher answer for them. They do not carry a liveness degrade
+    // that `remote_status` detects while reading: that writer has no app handle and
+    // emits nothing, so this read is the only way the UI can see it — and only in a
+    // window that has not shown a session yet (the guard below). A live window
+    // keeps its banner until the next event or a remount. The backend effect above
+    // uses a generation counter for the same rule; there is no generation on
+    // `RemoteStatusView`, so "nothing has been applied yet and the store has not
+    // moved" is the guard available without a wire change.
     void remoteStatus()
       .then((status) => {
         if (disposed || eventArrived) return;
