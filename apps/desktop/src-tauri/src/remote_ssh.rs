@@ -368,6 +368,15 @@ pub fn read_stderr(stderr: &mut ChildStderr) -> String {
     String::from_utf8_lossy(&collected).into_owned()
 }
 
+/// Cap on what [`SshSupervisor::drain_exit_stderr`] copies out of a dead child's
+/// stderr pipe, in the style of `backend::STDERR_TAIL_BYTES` (`backend.rs`).
+///
+/// 8 KiB comfortably holds every line `ssh.exe` prints when a dial is refused or
+/// the remote command does not exist, and the number's only job is to bound a read
+/// that would otherwise have no bound. Unlike the sidecar's tail budget this is a
+/// head budget: the failure line is the first thing a dying child writes.
+pub const EXIT_STDERR_READ_BYTES: usize = 8 * 1024;
+
 /// Applies the environment whitelist to an SSH child: nothing from Zoder's own
 /// environment reaches the process except the whitelisted names, and a value
 /// the caller passed explicitly is never overwritten by the host one. Shared
@@ -490,14 +499,41 @@ impl SshSupervisor {
 
     /// Spawns the SSH child from a validated profile, places it in a Job
     /// Object, and stores the pipes. A previous child is terminated first.
+    ///
+    /// A successful return means only that `ssh.exe` started. Nothing here waits
+    /// for a protocol byte, so a remote that lacks `goose acp` exits 127 moments
+    /// later; `bootstrap.rs`'s `reconcile_remote_liveness` is what turns that into
+    /// an `error` state.
     pub fn start(
         &mut self,
         profile: &BackendTransport,
         env: &[(String, String)],
     ) -> Result<(), String> {
+        match build_ssh_command(profile, env) {
+            Ok(command) => self.start_command(command),
+            Err(error) => {
+                // Terminating ahead of the error is not incidental: a profile that
+                // cannot produce an argv must still not leave the previous child
+                // running, which is what the pre-split `start` guaranteed.
+                self.terminate();
+                Err(error)
+            }
+        }
+    }
+
+    /// The spawn half of [`SshSupervisor::start`], split out so a caller that has
+    /// already assembled the `Command` reuses the job-object and pipe bookkeeping
+    /// instead of reimplementing it.
+    ///
+    /// `pub(crate)` rather than `#[cfg(test)]`, following `backend.rs`'s
+    /// `spawn_with_policy` (a production function parameterised for injection, not
+    /// a test-only shim): the seam is compiled and linted in the release build too,
+    /// so it cannot drift from the path it stands in for, and no code that ships is
+    /// ever unique to a test binary. It exists so the liveness tests can supervise
+    /// a stand-in for `ssh.exe` — see `bootstrap.rs`'s `tests`.
+    pub(crate) fn start_command(&mut self, mut command: Command) -> Result<(), String> {
         self.terminate();
 
-        let mut command = build_ssh_command(profile, env)?;
         let mut child = command
             .spawn()
             .map_err(|e| format!("SSH spawn failed: {e}"))?;
@@ -547,6 +583,38 @@ impl SshSupervisor {
     /// Hands the stderr pipe to the caller for diagnostics.
     pub fn take_stderr(&mut self) -> Option<ChildStderr> {
         self.stderr.take()
+    }
+
+    /// Retrieves whatever the child left in the retained stderr pipe -- at most
+    /// [`EXIT_STDERR_READ_BYTES`] bytes -- and forgets the handle, so a second call
+    /// reads nothing rather than poking at a discarded pipe.
+    ///
+    /// **The caller must already have seen the child exit.** `read` on a pipe waits
+    /// for the next byte or for every write handle to close, so calling this on a
+    /// child that is still talking parks the caller; once `is_running()` has
+    /// returned false the child's own write end is closed and the same loop is
+    /// "drain the buffer, then EOF". That is why this is not `read_to_end`, which
+    /// has no bound at all.
+    ///
+    /// Reaching the cap stops the read without appending a truncation marker: the
+    /// byte budget is also the size of the field the result lands in, and the reason
+    /// a dead child died is in the head of the stream, not the tail.
+    pub fn drain_exit_stderr(&mut self) -> String {
+        let Some(mut pipe) = self.stderr.take() else {
+            return String::new();
+        };
+        let mut collected: Vec<u8> = Vec::new();
+        let mut buf = [0u8; 4096];
+        while collected.len() < EXIT_STDERR_READ_BYTES {
+            let want = (EXIT_STDERR_READ_BYTES - collected.len()).min(buf.len());
+            match pipe.read(&mut buf[..want]) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => collected.extend_from_slice(&buf[..n]),
+            }
+        }
+        // A pipe cut off mid-sequence loses that one character to the replacement
+        // glyph; the classifier keeps matching the ASCII spellings alongside it.
+        String::from_utf8_lossy(&collected).into_owned()
     }
 
     /// Stops the child and closes the job object, terminating the tree.

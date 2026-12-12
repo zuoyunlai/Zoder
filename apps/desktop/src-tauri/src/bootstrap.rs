@@ -1470,8 +1470,90 @@ fn set_remote_ssh_error(state: &BackendState, error_type: String, error_details:
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error_details);
 }
 
+/// Lazily converges a `connected` that has quietly stopped being true.
+///
+/// The defect is one of *when* we look, not *how* we classify: `SshSupervisor::start`
+/// returns as soon as `ssh.exe` is spawned, `try_start_ssh_runtime` takes the stdout
+/// pipe without doing an ACP `initialize` handshake, and `remote_connect` then writes
+/// `Connected` on that strength. A remote without `goose acp` exits 127 within tens of
+/// milliseconds, so the UI shows a live connection over a dead backend -- and because
+/// only `remote_test` polls for an early exit, the same host answers "failed" to
+/// *test connection* and "succeeded" to *connect* (FR-008 / AC-008: the "remote command
+/// missing" class was otherwise unreachable from the connect path).
+///
+/// Detection happens when somebody looks at the status, from the two entry points that
+/// already exist (`remote_status`, `emit_remote_changed`); no thread, timer, or extra
+/// spawn is added, because a poller would be a new background service (AGENTS.md 6).
+///
+/// Lock order: the `remote_ssh_child` guard is dropped before any `remote_*` field is
+/// written and before the pipe is read, so this cannot invert against the slot's other
+/// holders (`remote_connect`, `remote_disconnect`, `apply_external_locked`, the exit
+/// path in `main.rs`), which all take-then-drop the same way.
+fn reconcile_remote_liveness(state: &BackendState) {
+    // Only `connected` can be the lie. Every other state is either terminal for us
+    // (`error` is what the degrade below writes, so a second call returns here and
+    // leaves the first classification in place) or still being negotiated (`idle` /
+    // `connecting`, where `remote_connect` owns the next transition).
+    let connected = matches!(
+        *state
+            .remote_state
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        RemoteConnectionState::Connected
+    );
+    if !connected {
+        return;
+    }
+
+    // Ask the slot under its lock and remove the corpse there, but act on it outside.
+    let dead = {
+        let mut slot = state
+            .remote_ssh_child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let alive = match slot.as_mut() {
+            Some(supervisor) => supervisor.is_running(),
+            None => false,
+        };
+        if alive {
+            None
+        } else {
+            slot.take()
+        }
+    };
+
+    // Either the child is still up -- the common case, and the reason this is cheap
+    // enough to sit in front of a status read -- or the slot holds nothing to observe,
+    // in which case there is no evidence to degrade on.
+    let mut supervisor = match dead {
+        Some(supervisor) => supervisor,
+        None => return,
+    };
+
+    // No lock is held here: the child was seen exited, so its write end is closed and
+    // draining the pipe cannot block.
+    let raw = supervisor.drain_exit_stderr();
+    let classified = crate::remote_ssh::classify_ssh_error(&raw);
+    let sanitized = crate::remote_ssh::sanitize_stderr(&raw);
+    // `reason` deliberately stays empty, for the same reason `remote_connect`'s failure
+    // branch leaves it empty: this is the child's stderr, and text rendered straight
+    // from the view would bypass `sanitize_stderr` (NFR-005). The tag plus the
+    // sanitized details carry everything that is displayable.
+    set_remote_state(state, RemoteConnectionState::Error, None);
+    set_remote_ssh_error(state, classified.type_tag().to_string(), sanitized);
+
+    // Dropping the supervisor here closes its job object, which is what takes the rest
+    // of the process tree with it. The ACP bridge is deliberately left in place: ending
+    // a session belongs to `remote_disconnect` and `remote_connect`, not to a read.
+}
+
 /// Emits the current remote status view on the `remote://changed` channel.
+///
+/// Converges a stale `connected` before the view is built, so an event fired after
+/// a child has already died carries the truth rather than the lie.
 fn emit_remote_changed(app: &tauri::AppHandle, state: &BackendState) {
+    // Convergence writes state but never emits, so this cannot recurse here.
+    reconcile_remote_liveness(state);
     let view = remote_status_view(state);
     if let Err(error) = app.emit(REMOTE_CHANGED_EVENT, view) {
         crate::log_warn!("backend", "failed to emit {REMOTE_CHANGED_EVENT}: {error}");
@@ -1563,8 +1645,12 @@ fn unreachable_stdin() -> Result<std::process::ChildStdin, String> {
 }
 
 /// Queries the current remote connection state (T004).
+///
+/// One of the two read points that converge a stale `connected`; see
+/// [`reconcile_remote_liveness`].
 #[tauri::command]
 pub fn remote_status(state: State<'_, BackendState>) -> RemoteStatusView {
+    reconcile_remote_liveness(&state);
     remote_status_view(&state)
 }
 
