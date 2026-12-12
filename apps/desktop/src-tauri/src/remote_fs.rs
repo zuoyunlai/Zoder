@@ -30,7 +30,8 @@
 use crate::backend::BackendTransport;
 use crate::goose::BackendState;
 use crate::remote_ssh::{
-    apply_env_whitelist, classify_ssh_error, sanitize_stderr, ssh_common_args, SshError,
+    apply_env_whitelist, classify_ssh_error, find_ssh_executable, sanitize_stderr, ssh_common_args,
+    ssh_precheck, SshError,
 };
 use serde::Serialize;
 use std::cell::RefCell;
@@ -725,6 +726,12 @@ pub fn build_sftp_command(
     if argv.is_empty() {
         return Err("profile is not an SSH transport".to_string());
     }
+    // The same pre-check the backend transport runs, so a missing OpenSSH client
+    // reads as "未找到 OpenSSH" here too instead of the SFTP channel's secondary
+    // symptom (`SFTP reply pipe is closed: ssh.exe exited`). Placed before
+    // `quiet_command`, so no child is created. The pure `build_sftp_argv` stays
+    // host-independent on purpose: its tests only feed a profile.
+    ssh_precheck(find_ssh_executable())?;
 
     let mut command = crate::platform::quiet_command(&argv[0]);
     command.args(&argv[1..]);

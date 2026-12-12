@@ -122,6 +122,63 @@ pub fn filter_env_vars(env: &[(String, String)]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The sentence returned when no `ssh.exe` can be found (FR-008, AC-014).
+///
+/// It is deliberately a fixed string carrying no environment data: the whole
+/// message is rendered straight into the "test connection" panel via
+/// `RemoteTestView::reason`, and `sanitize_stderr` only drops lines mentioning
+/// `password` / `identity` / `passphrase` / `agent`, so an interpolated PATH
+/// would reach the UI verbatim (NFR-005). It must also stay free of those four
+/// words, or the sanitization step would erase the very line we want the user
+/// to read.
+///
+/// `没有 ssh.exe` is the sentinel `classify_ssh_error` matches on -- not the
+/// whole sentence, so rewording the advice cannot silently drop the tag.
+pub fn missing_ssh_error() -> String {
+    "未找到 OpenSSH 客户端：PATH 中没有 ssh.exe，请安装 Windows OpenSSH 客户端后重试".to_string()
+}
+
+/// Scans already-split PATH directories for `ssh.exe`, without touching the
+/// process environment.
+///
+/// Non-absolute components are skipped rather than resolved against the current
+/// directory: a relative entry would let a stray `ssh.exe` sitting next to
+/// Zoder's working directory satisfy the probe. A missing or unreadable
+/// component simply does not match, so this never panics.
+fn ssh_in_path(dirs: impl Iterator<Item = std::path::PathBuf>) -> Option<std::path::PathBuf> {
+    dirs.filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("ssh.exe"))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Locates the system OpenSSH client by searching `PATH`, the same way
+/// `CreateProcess` would resolve the bare `"ssh"` argv[0] the two spawn points
+/// use. Returns `None` when `PATH` is absent or empty.
+///
+/// This only reads file metadata -- it never spawns `ssh -V` or opens the
+/// binary -- so probing costs a handful of `stat` calls and cannot be tricked
+/// into executing anything.
+pub fn find_ssh_executable() -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    ssh_in_path(std::env::split_paths(&path))
+}
+
+/// The guard both spawn aggregation points run before they build a `Command`.
+///
+/// It takes the probe result instead of calling `find_ssh_executable` itself so
+/// the missing-OpenSSH branch is testable without mutating the process `PATH`,
+/// which would race with the other tests in the same binary.
+///
+/// The resolved path is *not* fed into argv: `argv[0]` stays the bare `"ssh"` so
+/// the hardening-argv assertions keep holding and the child resolves the client
+/// through its own (whitelisted) `PATH`.
+pub fn ssh_precheck(probe: Option<std::path::PathBuf>) -> Result<(), String> {
+    match probe {
+        Some(_) => Ok(()),
+        None => Err(missing_ssh_error()),
+    }
+}
+
 /// Classified SSH errors for UI display (NFR-005). The variant names are
 /// serialized as `error_type` in `RemoteStatusView` so the frontend can
 /// pick the right localized message.
@@ -133,6 +190,14 @@ pub enum SshError {
     ConnectionTimeout,
     /// The remote host is unreachable (no route, DNS failure, etc.).
     HostUnreachable,
+    /// The local OpenSSH client is missing, renamed, or unresolvable on `PATH`
+    /// (FR-008: this is a distinct cause from "the host cannot be reached").
+    MissingSsh,
+    /// The server's host key is unknown or changed, so `StrictHostKeyChecking`
+    /// refused the connection before authentication was ever offered.
+    HostKeyUnknown,
+    /// The tunnel came up but the remote command does not exist.
+    RemoteCommandMissing,
     /// Anything else; the sanitized stderr text is preserved for display.
     Unknown(String),
 }
@@ -144,26 +209,79 @@ impl SshError {
             SshError::AuthFailed => "auth_failed",
             SshError::ConnectionTimeout => "timeout",
             SshError::HostUnreachable => "unreachable",
+            SshError::MissingSsh => "missing_ssh",
+            SshError::HostKeyUnknown => "host_key_unknown",
+            SshError::RemoteCommandMissing => "remote_command_missing",
             SshError::Unknown(_) => "unknown",
         }
     }
 }
 
-/// Classifies raw stderr output into one of the four UI error categories.
+/// Classifies raw stderr output into one of the UI error categories (FR-008).
 ///
-/// The classification is pattern-based, matching the most common OpenSSH
-/// diagnostic strings. Order matters: authentication patterns are checked
-/// first because a timeout during key exchange can also produce "timeout"
-/// in the output, but the user-facing action ("check your key") is more
-/// useful than "check the network".
+/// The classification is pattern-based, and the order *is* the precedence:
+///
+/// 1. `bootstrap.rs`'s `unreachable_stdin` helper child first, because its
+///    failure string mentions a missing path yet has nothing to do with OpenSSH.
+///    Matching it late would tell the user to install a client they already have.
+/// 2. The missing local client: our own pre-check sentinel, then the OS-level
+///    spawn-failure spellings as a backstop. Measured on this machine, spawning
+///    the bare name `ssh` with no match on `PATH` yields the *English*
+///    `program not found` with no `(os error N)` suffix; the localized
+///    `系统找不到指定的路径。 (os error 3)` only appears for a nonexistent
+///    *absolute* path. Both families are listed because neither alone covers
+///    the real cases.
+/// 3. Host key before authentication: a real dial that is refused on an unknown
+///    host key prints both families of lines on one screen, and the broader
+///    `Permission denied` rule would otherwise win.
+/// 4. Remote command missing, then the pre-existing timeout / unreachable rules.
 pub fn classify_ssh_error(stderr: &str) -> SshError {
     let lower = stderr.to_lowercase();
+    // (1) Our own stdin-provider helper process, not `ssh.exe`.
+    if lower.contains("stdin provider") {
+        return SshError::HostUnreachable;
+    }
+    // (2) No local OpenSSH client.
+    if lower.contains("没有 ssh.exe")
+        || lower.contains("openssh 客户端")
+        || lower.contains("program not found")
+        || lower.contains("找不到指定的路径")
+        || lower.contains("找不到指定的文件")
+        || lower.contains("找不到指定的模块")
+        || lower.contains("os error 2")
+        || lower.contains("os error 3")
+        || lower.contains("os error 126")
+    {
+        return SshError::MissingSsh;
+    }
+    // (3) Host key verification, ahead of the authentication rules.
+    if lower.contains("host key verification failed")
+        || lower.contains("no matching host key")
+        || lower.contains("host key for")
+        || lower.contains("host key is not in known_hosts")
+        || lower.contains("man-in-the-middle")
+    {
+        return SshError::HostKeyUnknown;
+    }
     if lower.contains("authentication failed")
         || lower.contains("permission denied")
         || lower.contains("publickey")
         || lower.contains("no mutual authentication")
+        // A key file whose ACL is too open is refused before any challenge is
+        // sent. Kept under `auth_failed` rather than given its own tag because
+        // the user action is the same as every other key problem: fix the key.
+        || lower.contains("unprotected private key file")
     {
         return SshError::AuthFailed;
+    }
+    // (4) The tunnel worked; the command on the far side does not exist. The
+    //     remote shell's locale is not ours to choose, so the Chinese spelling
+    //     is as load-bearing as the English one.
+    if lower.contains("command not found")
+        || lower.contains("未找到命令")
+        || lower.contains("is not recognized")
+    {
+        return SshError::RemoteCommandMissing;
     }
     if lower.contains("connection timed out") || lower.contains("connection timeout") {
         return SshError::ConnectionTimeout;
@@ -258,6 +376,10 @@ pub fn build_ssh_command(
     if argv.is_empty() {
         return Err("profile is not an SSH transport".to_string());
     }
+    // After the argv guard (`spawn_ssh_rejects_non_ssh_profile` asserts that
+    // sentence) and before any `Command` exists, so a missing client cannot
+    // leave a half-started child behind.
+    ssh_precheck(find_ssh_executable())?;
 
     let mut command = crate::platform::quiet_command(&argv[0]);
     command.args(&argv[1..]);
