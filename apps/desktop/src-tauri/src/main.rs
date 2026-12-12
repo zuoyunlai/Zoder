@@ -32,6 +32,7 @@ mod query;
 mod recipe_sources;
 mod redaction;
 mod redaction_settings;
+mod remote_fs;
 mod remote_ssh;
 mod review_package;
 mod save_dialog;

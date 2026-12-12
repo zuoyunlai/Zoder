@@ -21,7 +21,11 @@ use std::time::Duration;
 /// `env_clear`; nothing from the host may leak into the remote session.
 const SSH_ENV_WHITELIST: &[&str] = &["PATH", "HOME", "USERPROFILE", "TERM"];
 
-/// Builds the argv for a hardened SSH invocation from a validated profile.
+/// The flags shared by every Zoder-initiated `ssh` invocation: the hardening
+/// options plus the connection parameters (port, identity file). Both the
+/// backend transport (T002) and the SFTP subsystem channel (T015) are built on
+/// this list so the hardening cannot drift between them. Empty for a profile
+/// that is not an SSH transport.
 ///
 /// Security flags:
 /// - `-F none` disables user ssh_config, so no `ProxyCommand`, `Match`, or
@@ -33,13 +37,10 @@ const SSH_ENV_WHITELIST: &[&str] = &["PATH", "HOME", "USERPROFILE", "TERM"];
 /// - `ConnectTimeout` bounds the dial; the profile value is in milliseconds,
 ///   SSH's flag takes seconds, with a 1-second floor so a sub-second value
 ///   cannot produce `ConnectTimeout=0` (which means "no limit").
-pub fn build_ssh_argv(profile: &BackendTransport) -> Vec<String> {
+pub fn ssh_common_args(profile: &BackendTransport) -> Vec<String> {
     let BackendTransport::Ssh {
-        host,
-        user,
         port,
         identity_file,
-        remote_command,
         connect_timeout_ms,
         ..
     } = profile
@@ -49,8 +50,7 @@ pub fn build_ssh_argv(profile: &BackendTransport) -> Vec<String> {
 
     let timeout_secs = (*connect_timeout_ms / 1000).max(1);
 
-    let mut argv = vec![
-        "ssh".to_string(),
+    let mut args = vec![
         // -- Hardening flags --------------------------------------------------
         "-F".to_string(),
         "none".to_string(),
@@ -70,10 +70,31 @@ pub fn build_ssh_argv(profile: &BackendTransport) -> Vec<String> {
     ];
 
     if let Some(identity) = identity_file {
-        argv.push("-i".to_string());
-        argv.push(identity.clone());
+        args.push("-i".to_string());
+        args.push(identity.clone());
     }
 
+    args
+}
+
+/// Builds the argv for a hardened SSH invocation from a validated profile.
+pub fn build_ssh_argv(profile: &BackendTransport) -> Vec<String> {
+    let common = ssh_common_args(profile);
+    if common.is_empty() {
+        return Vec::new();
+    }
+    let BackendTransport::Ssh {
+        host,
+        user,
+        remote_command,
+        ..
+    } = profile
+    else {
+        return Vec::new();
+    };
+
+    let mut argv = vec!["ssh".to_string()];
+    argv.extend(common);
     argv.push(format!("{user}@{host}"));
     argv.push(remote_command.clone());
 
@@ -198,6 +219,24 @@ pub fn read_stderr(stderr: &mut ChildStderr) -> String {
     String::from_utf8_lossy(&collected).into_owned()
 }
 
+/// Applies the environment whitelist to an SSH child: nothing from Zoder's own
+/// environment reaches the process except the whitelisted names, and a value
+/// the caller passed explicitly is never overwritten by the host one. Shared
+/// by the backend transport and the SFTP channel so the allowlist cannot drift.
+pub fn apply_env_whitelist(command: &mut Command, env: &[(String, String)]) {
+    command.env_clear();
+    for (name, value) in filter_env_vars(env) {
+        command.env(&name, &value);
+    }
+    for name in SSH_ENV_WHITELIST {
+        if let Some(value) = std::env::var_os(name) {
+            if !env.iter().any(|(n, _)| n == *name) {
+                command.env(name, value);
+            }
+        }
+    }
+}
+
 /// Builds the full `Command` for the SSH child: hardened argv, cleared
 /// environment with only whitelisted variables, and piped stdio. No secrets
 /// reach the child beyond what the whitelist allows.
@@ -212,23 +251,7 @@ pub fn build_ssh_command(
 
     let mut command = crate::platform::quiet_command(&argv[0]);
     command.args(&argv[1..]);
-
-    // Nothing from Zoder's own environment may reach the SSH child: drop
-    // everything, then add back only what the whitelist allows.
-    command.env_clear();
-    for (name, value) in filter_env_vars(env) {
-        command.env(&name, &value);
-    }
-    // Also inherit whitelisted variables from the process environment, matching
-    // the stdio backend's `ENV_ALLOWLIST` pattern.
-    for name in SSH_ENV_WHITELIST {
-        if let Some(value) = std::env::var_os(name) {
-            // Do not overwrite a value the caller already supplied.
-            if !env.iter().any(|(n, _)| n == *name) {
-                command.env(name, value);
-            }
-        }
-    }
+    apply_env_whitelist(&mut command, env);
 
     command
         .stdin(Stdio::null())
