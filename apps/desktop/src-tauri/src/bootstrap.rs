@@ -3407,6 +3407,260 @@ mod tests {
         std::fs::remove_dir_all(root).ok();
     }
 
+    // ---- T019b: a `connected` whose ssh child already exited ---------------
+
+    /// The sentence a live WSL2 host writes when `goose acp` is not installed, used
+    /// verbatim: the point of this shard is that *this* text reaches the classifier
+    /// from the connect path, so a paraphrase would pin a case nobody meets.
+    #[cfg(windows)]
+    const MISSING_GOOSE: &str = "bash: 行 1: goose: 未找到命令\n";
+
+    #[cfg(windows)]
+    const PRINTS_AND_EXITS_127: &str = "type ssh-stderr.txt 1>&2 & exit 127";
+
+    /// The module body without its test section, so the scans below cannot match the
+    /// literals inside their own assertions. Same local helper as `remote_ssh.rs` and
+    /// `remote_fs.rs` already keep: these locks read the file that holds them.
+    fn production_source(source: &str) -> String {
+        match source.find("#[cfg(test)]") {
+            Some(cut) => source[..cut].to_string(),
+            None => source.to_string(),
+        }
+    }
+
+    /// The body of one function, from its signature to the column-zero brace.
+    fn body_of(source: &str, signature: &str) -> String {
+        let start = source
+            .find(signature)
+            .unwrap_or_else(|| panic!("no {signature} in the production source"));
+        let rest = &source[start..];
+        match rest.find("\n}") {
+            Some(end) => rest[..end].to_string(),
+            None => rest.to_string(),
+        }
+    }
+
+    /// A supervisor around a real child standing in for `ssh.exe` in `dir`.
+    ///
+    /// `type` rather than `echo`, because cmd.exe renders `echo` through the console's
+    /// OEM codepage (GBK here) and the UTF-8 literal would arrive mangled; `type`
+    /// copies bytes. Rationale in `remote_ssh.rs`'s `supervisor_of_a_dead_child`.
+    #[cfg(windows)]
+    fn stand_in_ssh(dir: &Path, script: &str) -> crate::remote_ssh::SshSupervisor {
+        let mut command = crate::platform::quiet_command("cmd.exe");
+        command
+            .current_dir(dir)
+            .args(["/C", script])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut supervisor = crate::remote_ssh::SshSupervisor::new();
+        supervisor
+            .start_command(command)
+            .expect("the ssh.exe stand-in must start");
+        supervisor
+    }
+
+    /// Reproduces the state `remote_connect` leaves on success: supervisor in the
+    /// shared slot, profile recorded, `connected` written -- with no liveness check
+    /// anywhere between them, which is the defect.
+    #[cfg(windows)]
+    fn mark_connected(state: &BackendState, supervisor: crate::remote_ssh::SshSupervisor) -> u32 {
+        let pid = supervisor.pid().expect("the stand-in has a pid");
+        *state.remote_ssh_child.lock().unwrap() = Some(supervisor);
+        *state.remote_profile_id.write().unwrap() = Some("ssh-dev".to_string());
+        set_remote_state(state, RemoteConnectionState::Connected, None);
+        pid
+    }
+
+    /// The bug, end to end: a child that died after `start` returned used to leave
+    /// `connected` standing forever, because only `remote_test` looked for an early
+    /// exit. Now the first reader of the status converges it.
+    #[cfg(windows)]
+    #[test]
+    fn reconcile_downgrades_a_dead_child_to_remote_command_missing() {
+        let root = temp_root("remote-liveness-dead");
+        let state = test_state(&root);
+        std::fs::write(root.join("ssh-stderr.txt"), MISSING_GOOSE).expect("payload must write");
+
+        // The exit is awaited *before* the store: the race in production is the child
+        // dying after `start` returned, which this reproduces exactly, and polling the
+        // slot instead would only test the lock.
+        let mut supervisor = stand_in_ssh(&root, PRINTS_AND_EXITS_127);
+        assert!(
+            wait_until(|| !supervisor.is_running()),
+            "the ssh.exe stand-in never exited"
+        );
+        let pid = mark_connected(&state, supervisor);
+
+        // The premise: with nothing looking, the state still says connected.
+        assert_eq!(remote_status_view(&state).state, "connected");
+
+        reconcile_remote_liveness(&state);
+
+        let view = remote_status_view(&state);
+        assert_eq!(
+            view.state, "error",
+            "a dead child stayed connected with error_type {:?}",
+            view.error_type
+        );
+        assert_eq!(view.error_type.as_deref(), Some("remote_command_missing"));
+        assert!(
+            view.error_details
+                .as_deref()
+                .unwrap_or_default()
+                .contains("bash: 行 1: goose: 未找到命令"),
+            "the real-machine line was lost: {:?}",
+            view.error_details
+        );
+        // `reason` stays empty and the details stay sanitized: this is the child's
+        // stderr, and the view is serialized straight to the UI (NFR-005).
+        assert_eq!(view.reason, None);
+        // The UI needs to know which host failed, so the profile survives the degrade.
+        assert_eq!(view.profile_id.as_deref(), Some("ssh-dev"));
+
+        // The corpse left the slot and the process is gone: dropping the supervisor
+        // closed the job object, which is what takes the tree with it.
+        assert!(state.remote_ssh_child.lock().unwrap().is_none());
+        assert!(
+            wait_until(|| !process_alive(pid)),
+            "the ssh.exe stand-in {pid} outlived the degrade"
+        );
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// A child that is merely slow must not be called dead. This is the guard the
+    /// brief asks for: the degrade is a liveness verdict, not a blanket downgrade.
+    #[cfg(windows)]
+    #[test]
+    fn reconcile_leaves_a_live_child_connected() {
+        let root = temp_root("remote-liveness-alive");
+        let state = test_state(&root);
+        // The same silent-stand-in remote_fs.rs uses for "a server that went quiet".
+        let supervisor = stand_in_ssh(&root, "ping -n 30 127.0.0.1 >nul");
+        assert!(
+            supervisor.tree_managed(),
+            "without a job object the cleanup below would orphan ping.exe"
+        );
+        let pid = mark_connected(&state, supervisor);
+
+        reconcile_remote_liveness(&state);
+
+        let view = remote_status_view(&state);
+        assert_eq!(view.state, "connected", "a live child was downgraded");
+        assert!(view.error_type.is_none(), "a live child gained an error");
+        // Reconcile removes corpses only; stealing a running supervisor would end a
+        // healthy session's process on a status read.
+        assert!(
+            state.remote_ssh_child.lock().unwrap().is_some(),
+            "reconcile took a live child out of the slot"
+        );
+
+        // No orphan process may leave this test: `stop` kills cmd.exe and closing the
+        // job takes the ping it spawned with it.
+        if let Some(mut supervisor) = state.remote_ssh_child.lock().unwrap().take() {
+            supervisor.stop();
+        }
+        assert!(
+            wait_until(|| !process_alive(pid)),
+            "the ssh.exe stand-in {pid} outlived the test"
+        );
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// Converging is a one-way door: the second look must not re-derive the answer,
+    /// and must not move the state anywhere else either.
+    #[cfg(windows)]
+    #[test]
+    fn reconcile_degrades_once_and_never_overwrites_the_first_answer() {
+        let root = temp_root("remote-liveness-twice");
+        let state = test_state(&root);
+        std::fs::write(root.join("ssh-stderr.txt"), MISSING_GOOSE).expect("payload must write");
+        let mut supervisor = stand_in_ssh(&root, PRINTS_AND_EXITS_127);
+        assert!(
+            wait_until(|| !supervisor.is_running()),
+            "the ssh.exe stand-in never exited"
+        );
+        mark_connected(&state, supervisor);
+
+        reconcile_remote_liveness(&state);
+        let first = remote_status_view(&state);
+        assert_eq!(first.state, "error");
+
+        // A sentinel under the same `error` state: a second call that returned early
+        // leaves it alone, while one that re-derived the classification would replace
+        // it with the (empty) drain of a pipe that no longer exists.
+        set_remote_ssh_error(&state, "sentinel".to_string(), "sentinel".to_string());
+        reconcile_remote_liveness(&state);
+        reconcile_remote_liveness(&state);
+
+        let again = remote_status_view(&state);
+        assert_eq!(again.state, "error", "a repeat call moved the state");
+        assert_eq!(again.error_type.as_deref(), Some("sentinel"));
+        assert_eq!(again.error_details.as_deref(), Some("sentinel"));
+        assert_eq!(again.profile_id, first.profile_id);
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// Both status entry points converge before they build the view, and the shared
+    /// view builder stays a pure read.
+    ///
+    /// A source-order lock, not a behaviour test, and it exists because the two
+    /// commands cannot be called from here: `tauri::State` has no public constructor
+    /// and an `AppHandle` needs a running app (`remote_disconnect_is_idempotent`
+    /// records the same limit). The degrade's behaviour is pinned by the tests above;
+    /// this pins that `remote_status` and `emit_remote_changed` still *make* the call
+    /// and make it first -- deleting either one leaves the other entry point looking
+    /// correct, so only an order lock catches it.
+    #[test]
+    fn both_status_entry_points_converge_before_building_the_view() {
+        let source = production_source(include_str!("bootstrap.rs"));
+
+        for (entry, body) in [
+            ("remote_status", body_of(&source, "pub fn remote_status(")),
+            (
+                "emit_remote_changed",
+                body_of(&source, "fn emit_remote_changed("),
+            ),
+        ] {
+            let converged = body
+                .find("reconcile_remote_liveness(")
+                .unwrap_or_else(|| panic!("{entry} never converges remote liveness"));
+            let built = body
+                .find("remote_status_view(")
+                .unwrap_or_else(|| panic!("{entry} builds no status view"));
+            assert!(
+                converged < built,
+                "{entry} must converge before building the view, or the answer it \
+                 hands the UI is still `connected` (reconcile={converged}, view={built})"
+            );
+        }
+
+        // The other half of the mandate: the side effect must not move into the view
+        // builder, which nine tests call as a pure read and which the brief keeps
+        // effect-free.
+        let view_body = body_of(&source, "fn remote_status_view(");
+        assert!(
+            !view_body.contains("reconcile_remote_liveness("),
+            "remote_status_view is no longer a pure read"
+        );
+        assert!(
+            !view_body.contains(".lock()"),
+            "remote_status_view reached for the ssh child slot"
+        );
+        // Detection must not be smuggled in as a service of its own.
+        for banned in ["std::thread::spawn", "std::thread::Builder"] {
+            let body = body_of(&source, "fn reconcile_remote_liveness(");
+            assert!(
+                !body.contains(banned),
+                "reconcile_remote_liveness starts a thread ({banned}); AGENTS.md 6"
+            );
+        }
+    }
+
     // ---- T006: Bootstrap workspace_scope ----------------------------------
 
     /// The bundled backend resolves to local scope; a stdio external backend

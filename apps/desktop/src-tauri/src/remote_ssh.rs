@@ -1247,8 +1247,10 @@ mod tests {
     /// tells a user who has OpenSSH to go install it.
     #[test]
     fn the_os_fallbacks_only_fire_for_a_local_spawn_failure() {
-        // Forward: the three local prefixes (`spawn_ssh`, `SshSupervisor::start`,
-        // `SftpChannel::start`) times the gated spellings, all still missing_ssh.
+        // Forward: two prefix literals standing behind three spawn sites -- `SSH spawn
+        // failed:` is shared by `spawn_ssh` and the supervisor's spawn (`start`
+        // delegates to `start_command`), `SFTP spawn failed:` belongs to
+        // `SftpChannel::start` -- times the gated spellings, all still missing_ssh.
         for (prefix, os_string) in [
             ("SSH spawn failed:", "program not found"),
             ("SSH spawn failed:", "系统找不到指定的文件。 (os error 2)"),
@@ -1408,6 +1410,165 @@ mod tests {
         assert_eq!(
             classify_ssh_error("Connection timeout while dialing 10.0.0.1").type_tag(),
             "timeout"
+        );
+    }
+
+    // ---- T019b: the stderr a dead child left in the retained pipe ----------
+
+    /// Bounded poll, in the shape `backend.rs` and `bootstrap.rs` already use for
+    /// real children: a premise that never becomes true must redden the test, not
+    /// hang the suite.
+    #[cfg(windows)]
+    fn wait_until(mut condition: impl FnMut() -> bool) -> bool {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if condition() {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    /// A supervisor wrapped around a real child playing the part of `ssh.exe`: it
+    /// copies `ssh-stderr.txt` from `dir` onto its own stderr and exits 127, which is
+    /// the observable shape of a remote that has no `goose acp`.
+    ///
+    /// `type` is used where `echo` would be shorter, and that is the whole trick:
+    /// cmd.exe renders `echo` through the console's OEM codepage — GBK on this host —
+    /// so the UTF-8 bytes a real WSL `bash` wrote arrive as mojibake, and the test
+    /// would assert on a string no host ever emitted. `type` copies the file verbatim.
+    /// The file name is relative and space-free because Rust's cmd.exe argument
+    /// handling mangles inner quotes around an absolute temp path.
+    #[cfg(windows)]
+    fn supervisor_of_a_dead_child(dir: &std::path::Path) -> SshSupervisor {
+        let mut command = crate::platform::quiet_command("cmd.exe");
+        command
+            .current_dir(dir)
+            .args(["/C", "type ssh-stderr.txt 1>&2 & exit 127"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut supervisor = SshSupervisor::new();
+        supervisor
+            .start_command(command)
+            .expect("the ssh.exe stand-in must start");
+        supervisor
+    }
+
+    /// The claim the whole shard rests on: nobody had claimed the stderr pipe, so the
+    /// supervisor still holds it, and an exited child's real bytes come back out.
+    /// Without this, `remote_connect`'s success leaves the failure text unreadable.
+    #[cfg(windows)]
+    #[test]
+    fn drain_exit_stderr_returns_the_real_missing_client_line() {
+        // Captured on a live WSL2 host. Verbatim on purpose: an idealised English
+        // paraphrase would pin a string the classifier happens to know instead of
+        // the one users hit.
+        const REAL: &str = "bash: 行 1: goose: 未找到命令\n";
+        let root = probe_root("drain-real-line");
+        std::fs::write(root.join("ssh-stderr.txt"), REAL).expect("payload must be written");
+        let mut supervisor = supervisor_of_a_dead_child(&root);
+
+        assert!(supervisor.pid().is_some(), "the stand-in must have a pid");
+        assert!(
+            supervisor.tree_managed(),
+            "an unmanaged child would outlive the supervisor's drop"
+        );
+        assert!(
+            wait_until(|| !supervisor.is_running()),
+            "the ssh.exe stand-in never exited"
+        );
+
+        let drained = supervisor.drain_exit_stderr();
+        assert!(
+            drained.contains("bash: 行 1: goose: 未找到命令"),
+            "the real-machine line did not survive the pipe: {drained:?}"
+        );
+        // The end of the chain T019a built: the drained text, not a paraphrase, is
+        // what has to reach the `remote_command_missing` tag.
+        assert_eq!(
+            classify_ssh_error(&drained).type_tag(),
+            "remote_command_missing",
+            "{drained:?}"
+        );
+
+        // The handle is taken, so a second call reads a discarded pipe and says
+        // nothing, instead of poking at a descriptor the child closed long ago.
+        assert_eq!(supervisor.drain_exit_stderr(), "");
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// The read is bounded by the loop, not by the kernel: a child still writing has
+    /// to be cut off at the cap rather than drained without end.
+    #[cfg(windows)]
+    #[test]
+    fn drain_exit_stderr_stops_at_the_cap() {
+        let root = probe_root("drain-cap");
+        // Far past both the cap and the OS pipe buffer, so the child cannot have
+        // written all of it before the reader stops; the bound under test is ours.
+        let payload = "goose: could not start the toolkit: no such file\n".repeat(700);
+        std::fs::write(root.join("ssh-stderr.txt"), &payload).expect("payload must be written");
+        let mut supervisor = supervisor_of_a_dead_child(&root);
+
+        // The exit is deliberately not awaited here. A payload larger than the pipe
+        // buffer keeps `type` blocked until someone drains it, so waiting for the
+        // child to exit first would hang the test rather than the product. The cap is
+        // what makes this read return, which is the property under test; the explicit
+        // bound below turns a wrong answer into a failure instead of a freeze.
+        let started = std::time::Instant::now();
+        let drained = supervisor.drain_exit_stderr();
+        let elapsed = started.elapsed();
+
+        assert_eq!(
+            drained.len(),
+            EXIT_STDERR_READ_BYTES,
+            "the read ran past its cap ({} bytes)",
+            drained.len()
+        );
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "the bounded read took {elapsed:?}"
+        );
+        // It is still the head of the stream, where the reason for the failure is.
+        assert!(
+            drained.starts_with("goose: could not start the toolkit"),
+            "{drained}"
+        );
+
+        // The stand-in may still be blocked on its write end; stopping the supervisor
+        // kills it and closes the job, so nothing outlives the test.
+        supervisor.stop();
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// The seam `bootstrap.rs`'s liveness tests use must not lose the prefix T019a's
+    /// classifier gates on, or a missing client starts classifying as someone else's
+    /// problem. Spawn failure text is produced in exactly one place now.
+    #[test]
+    fn the_spawn_seam_keeps_the_prefix_the_classifier_gates_on() {
+        let mut command = crate::platform::quiet_command("zoder-no-such-program-t019b");
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut supervisor = SshSupervisor::new();
+
+        let error = supervisor
+            .start_command(command)
+            .expect_err("a program that does not exist cannot start");
+
+        assert!(
+            error.starts_with("SSH spawn failed: "),
+            "the OS error escaped without the local prefix: {error}"
+        );
+        assert_eq!(
+            classify_ssh_error("SSH spawn failed: program not found").type_tag(),
+            "missing_ssh",
+            "the prefixed form must still classify as a missing client"
         );
     }
 }
