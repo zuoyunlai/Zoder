@@ -30,6 +30,12 @@ const SSH_ENV_WHITELIST: &[&str] = &["PATH", "HOME", "USERPROFILE", "TERM"];
 /// Security flags:
 /// - `-F none` disables user ssh_config, so no `ProxyCommand`, `Match`, or
 ///   other directives from `~/.ssh/config` can alter the connection.
+/// - `BatchMode=yes` forbids every interactive prompt, so a passphrase or
+///   password challenge fails instead of waiting on a stdin that is null
+///   (NFR-001: no password entry may ever surface).
+/// - `StrictHostKeyChecking=yes` keeps host key verification on. `-F none` only
+///   skips the *user* config, so the machine-wide config under `ProgramData`
+///   would otherwise be free to relax it to `no`.
 /// - `ClearAllForwardings=yes` strips any port forwarding.
 /// - `PermitLocalCommand=no` blocks `LocalCommand` from ssh_config.
 /// - `ProxyCommand=none` / `ProxyJump=none` prevent config-injected proxies
@@ -54,6 +60,10 @@ pub fn ssh_common_args(profile: &BackendTransport) -> Vec<String> {
         // -- Hardening flags --------------------------------------------------
         "-F".to_string(),
         "none".to_string(),
+        "-o".to_string(),
+        "BatchMode=yes".to_string(),
+        "-o".to_string(),
+        "StrictHostKeyChecking=yes".to_string(),
         "-o".to_string(),
         "ClearAllForwardings=yes".to_string(),
         "-o".to_string(),
@@ -450,6 +460,14 @@ mod tests {
         assert_eq!(argv[0], "ssh");
         assert!(argv.contains(&"-F".to_string()));
         assert!(argv.contains(&"none".to_string()));
+        assert!(argv.contains(&"BatchMode=yes".to_string()));
+        assert!(argv.contains(&"StrictHostKeyChecking=yes".to_string()));
+        assert!(
+            !argv.iter().any(|a| a.starts_with("StrictHostKeyChecking=")
+                && a != "StrictHostKeyChecking=yes"),
+            "host key verification may not be relaxed"
+        );
+        assert!(!argv.iter().any(|a| a.starts_with("BatchMode=") && a != "BatchMode=yes"));
         assert!(argv.contains(&"ClearAllForwardings=yes".to_string()));
         assert!(argv.contains(&"PermitLocalCommand=no".to_string()));
         assert!(argv.contains(&"ProxyCommand=none".to_string()));

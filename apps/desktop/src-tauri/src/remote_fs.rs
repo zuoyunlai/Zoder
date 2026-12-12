@@ -1963,6 +1963,13 @@ mod tests {
         // The same hardening the backend transport gets, from the same source.
         assert!(argv.contains(&"-F".to_string()));
         assert!(argv.contains(&"none".to_string()));
+        assert!(argv.contains(&"BatchMode=yes".to_string()));
+        assert!(argv.contains(&"StrictHostKeyChecking=yes".to_string()));
+        assert!(
+            !argv.iter().any(|a| a.starts_with("StrictHostKeyChecking=")
+                && a != "StrictHostKeyChecking=yes"),
+            "host key verification may not be relaxed"
+        );
         assert!(argv.contains(&"ClearAllForwardings=yes".to_string()));
         assert!(argv.contains(&"PermitLocalCommand=no".to_string()));
         assert!(argv.contains(&"ProxyCommand=none".to_string()));
