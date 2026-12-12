@@ -734,7 +734,12 @@ pub fn terminal_start(
 /// Creates a Terminal entry for an SSH session. The `cwd` is kept as-is (POSIX
 /// format) since it refers to a remote path that must not be normalized through
 /// the local filesystem.
-fn create_ssh_terminal(id: String, cwd: String, profile_id: String) -> Terminal {
+fn create_ssh_terminal(
+    id: String,
+    cwd: String,
+    profile_id: String,
+    child: Option<std::process::Child>,
+) -> Terminal {
     Terminal {
         id,
         kind: "ssh".to_string(),
@@ -746,7 +751,7 @@ fn create_ssh_terminal(id: String, cwd: String, profile_id: String) -> Terminal 
         ring: Arc::new(Mutex::new(VecDeque::new())),
         running: Arc::new(AtomicBool::new(true)),
         exit_code: Arc::new(Mutex::new(None)),
-        backend: TerminalBackend::Ssh { child: None },
+        backend: TerminalBackend::Ssh { child },
     }
 }
 
@@ -797,11 +802,11 @@ pub async fn terminal_start_ssh(
     //    preserved as-is — no local normalization (FR-006).
     let transport = profile.transport.clone();
     let cancel = std::sync::atomic::AtomicBool::new(false);
-    let _child = crate::remote_ssh::spawn_ssh_with_retry(&transport, &[], &cancel, 3)?;
+    let child = crate::remote_ssh::spawn_ssh_with_retry(&transport, &[], &cancel, 3)?;
 
     // 6. Create terminal entry and store it.
     let id = crate::goose::generate_token();
-    let terminal = create_ssh_terminal(id, cwd, profile_id);
+    let terminal = create_ssh_terminal(id, cwd, profile_id, Some(child));
     let info = terminal.info();
     let mut guard = lock_state(&state)?;
     insert_terminal(&mut guard, terminal)?;
@@ -956,7 +961,16 @@ pub fn terminal_restart(
         let mut guard = lock_state(&state)?;
         take_terminal(&mut guard, &id)
     };
-    drop(removed);
+    let Some(old) = removed else {
+        return Err("终端未启动".to_string());
+    };
+    if old.kind == "ssh" {
+        // Put the SSH terminal back so it keeps running.
+        let mut guard = lock_state(&state)?;
+        guard.insert(id, old);
+        return Err("SSH 终端不支持重启".to_string());
+    }
+    drop(old);
     let terminal = spawn_for(&app, &id, &root, &command_line, "PowerShell")?;
     let info = terminal.info();
     let mut guard = lock_state(&state)?;
@@ -1363,6 +1377,7 @@ mod tests {
             "ssh-1".to_string(),
             "/home/deploy/project".to_string(),
             "my-profile".to_string(),
+            None,
         );
         let info = ssh.info();
         assert_eq!(info.kind, "ssh");
@@ -1378,6 +1393,7 @@ mod tests {
             "ssh-test".to_string(),
             "/home/user/workspace".to_string(),
             "profile-abc".to_string(),
+            None,
         );
         assert_eq!(terminal.kind, "ssh");
         assert_eq!(terminal.profile_id.as_deref(), Some("profile-abc"));
@@ -1396,8 +1412,12 @@ mod tests {
             "/tmp/build output/with spaces",
         ];
         for path in &posix_paths {
-            let terminal =
-                create_ssh_terminal(format!("ssh-{path}"), path.to_string(), "prof".to_string());
+            let terminal = create_ssh_terminal(
+                format!("ssh-{path}"),
+                path.to_string(),
+                "prof".to_string(),
+                None,
+            );
             let info = terminal.info();
             // The cwd must be preserved exactly — no backslash conversion, no
             // canonicalization, no normalization of any kind.
