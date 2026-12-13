@@ -114,8 +114,18 @@ harness 描述重建）。
 2. 合并 PATH 中所有 `ssh.exe` 命中都是同一份 `C:\WINDOWS\System32\OpenSSH\ssh.exe`
    （另有重复写法），**无非 System32 候选 → 排序无关**。
 3. `find_ssh_executable` 是纯 PATH 首个命中、无硬编码兜底 → 预检得 System32。
-4. 真正决定执行哪份的是 `CreateProcess` 搜索顺序（`argv[0]` 保持裸 `"ssh"`）：
-   应用目录 → 当前目录 → **System32** → Windows 目录 → PATH。System32 在 PATH 扫描之前。
+4. ~~真正决定执行哪份的是 `CreateProcess` 搜索顺序（`argv[0]` 保持裸 `"ssh"`）：应用目录 → 当前
+   目录 → **System32** → Windows 目录 → PATH。System32 在 PATH 扫描之前。~~
+   **这句机制是错的（2026-12-13 由 T020b 的 OS 侧观测推翻，结论不变）**。Rust std 1.100.1 的
+   `Command` 文档明写 Windows 上「resolves the executable path before spawning, rather than
+   passing the name to `CreateProcessW`」，顺序是**孩子进程显式设的 `PATH` → 当前 exe 目录 →
+   system 目录 → windows 目录 → 父进程 `PATH`**。`apply_env_whitelist` 在 `env_clear()` 后必定
+   显式 `.env("PATH", …)` ⇒ 第 1 步就定胜负。另有一条独立佐证：`C:\WINDOWS\System32\OpenSSH`
+   是 system 目录的**子目录**，第 3 步（`GetSystemDirectoryW` = `C:\WINDOWS\System32`）本身找不到
+   `ssh.exe`，所以命中 System32 那份**只能**来自 PATH 分量。
+   实测（同一 Rust 代码路径，只换父 PATH，`Get-CimInstance Win32_Process` 采样）：PATH 含
+   `D:\Program Files\Git\usr\bin` → 起来的是 Git 那份；PATH 钉成注册表 PATH → 起来的是
+   System32 那份；两次 argv 逐字节相同。
 
 **修正结论：产品默认走 System32 `ssh.exe`，也就是上表里较快那份。** 连带两点：
 
@@ -124,14 +134,20 @@ harness 描述重建）。
   （`exit 255`、零协议字节）发生在**产品默认路径**上，不是边缘环境；第一次连接就会撞上，且失败早于
   认证。这把「补一类 `key_permissions` 分类 + 可执行文案」从顺带优化提升为 FR-008 的实际门槛。
 
-**残余不确定性**：第 4 点意味着应用目录/CWD 里存在 `ssh.exe` 时会优先于 System32（与 T019a 记录的
-「相对 PATH 分量」保守策略同源，属既定保守策略的同类残余，不改策略）；且这是本机快照，手工把
-`Git\usr\bin` 加进 PATH 的用户结论会变。产品侧确证方式（观测，不为此加代码）：连接建立后
-`powershell -NoProfile -Command "Get-Process ssh | Select-Object -ExpandProperty Path"`，已排进 T020。
+**残余不确定性（随第 4 点更正而变向）**：原先担心「应用目录/CWD 里存在 `ssh.exe` 会优先于
+System32」——按更正后的顺序，孩子进程显式设的 PATH 排在 exe 目录**之前**，而产品一定显式设 PATH，
+所以那条抢占在实践里走不到。活着的风险换成另一条：**任何把 `Git\usr\bin` 之类排在 PATH 前面的
+环境**（包含直接从开发 shell 启动 Zoder，不只是手工改 PATH 的用户）都会让产品命中非 System32
+那份，即上表里慢 13× 的暖列取，且那份不做私钥 ACL 校验。因此**默认路径是环境相关的观测值**：
+连接期间用 `Get-CimInstance Win32_Process -Filter "Name='ssh.exe'"` 读 `ExecutablePath`（比
+`Get-Process ssh | Select -Expand Path` 还能同时拿到命令行），T020b 已按此实测。与 T019a 记录的
+「相对 PATH 分量」保守策略同源，属同类残余，不改策略。
 
 ## 对后续工作的约束
 
 - T020 必须补：真机局域网基线（或明确记录「无第二台主机，NFR-008 保持未验收」）、远程终端首字节
-  时间、`ssh.exe` 实际路径的产品侧观测、以及 A8 的逐变量复现。
+  时间。~~`ssh.exe` 实际路径的产品侧观测~~ 与 ~~A8 的逐变量复现~~ **均已完成**：前者见上面第 4 点
+  的 `Get-CimInstance` 双采样，后者见 A8 闭合（`995062d`）；终端首字节在 GUI 不可达下只拿到
+  传输层下界，见 `remote-workspace-manual-verification-2026-12-13.md`。
 - 任何人引用本文宣布性能达标前，先读「测量条件与不覆盖项」。**回环不是局域网，环境白名单当前
   还会让默认路径静默失败。**
