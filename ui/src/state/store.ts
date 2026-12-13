@@ -507,9 +507,10 @@ function createState(
   // without a copy, returning from a remote session would have nothing to restore
   // and the remote directory would remain as the local record (FR-011, AC-011).
   // The *scope* is captured alongside the path because the pre-dial scope is not
-  // always "local" — an SSH backend rests in "remote" on its own
-  // (`bootstrap.rs:45`) — and handing that back as "local" would unlock the write
-  // panels against a backend still serving a remote directory.
+  // always "local" — `bootstrap()` derives `workspace_scope` from the active backend's
+  // kind, so an SSH backend rests in "remote" on its own — and handing that back as
+  // "local" would unlock the write panels against a backend still serving a remote
+  // directory.
   let scopeBeforeRemote: { scope: "local" | "remote"; workspace: string } | null = null;
   // The path `remote_connect` handed back for the current session. Non-null is the
   // only signal that a *feature* session is live, as opposed to the scope an SSH
@@ -1956,10 +1957,10 @@ function createState(
     const before = scopeBeforeRemote;
     scopeBeforeRemote = null;
     if (!before) {
-      // None of our sessions ever claimed the scope. An SSH backend rests in
-      // "remote" because of its own kind (`bootstrap.rs:45`), and rewriting that
-      // to "local" would free the write panels against a directory the backend is
-      // still serving.
+      // None of our sessions ever claimed the scope. `bootstrap()` derives
+      // `workspace_scope` from the active backend's kind, so an SSH backend rests in
+      // "remote" of its own accord, and rewriting that to "local" would free the write
+      // panels against a directory the backend is still serving.
       return;
     }
     if (get().workspaceScope === before.scope && get().workspace === before.workspace) return;
@@ -2191,10 +2192,11 @@ function createState(
       // the old ssh child must not outlive the session it was authorised for
       // (FR-011, AC-002). `remote_disconnect` is idempotent, so an idle state
       // costs one no-op round trip. The trigger is a *feature* session, not the
-      // scope: an SSH backend rests in `workspaceScope: "remote"` on its own
-      // (`bootstrap.rs:45`), and its supervisor sits in the slots
-      // `remote_disconnect` empties (`bootstrap.rs:1572-1586`) — dialling from
-      // that state used to kill the backend the user was running.
+      // scope: `bootstrap()` derives `workspace_scope` from the active backend's kind, so
+      // an SSH backend rests in `workspaceScope: "remote"` on its own, and its supervisor
+      // sits in the very slot `remote_disconnect` empties (its `take_proxy()` and the
+      // `remote_ssh_child` take) — dialling from that state used to kill the backend the
+      // user was running.
       if (remoteWorkspacePath || get().remoteState === "connected") {
         await get().disconnectRemote();
       }
@@ -2277,11 +2279,15 @@ function createState(
       // while idle or connected would spend the handle the next run is waiting on.
       //
       // A repeat press is allowed deliberately. `backend_test_cancel` takes the flag out
-      // of the slot, so pressing twice cannot cancel twice; and a cancel that arrived
-      // *before* `remote_connect` registered its flag (bootstrap.rs) reached nothing at
-      // all — pressing again is then the user's only way out of that dial. Refusing the
-      // retry on the strength of the first click is what would strand the panel on
-      // `connecting` until the connect timeout, the very failure this control exists for.
+      // of the slot, so a second press cannot cancel the *same* run twice — and a cancel
+      // that arrived *before* `remote_connect` registered its flag (bootstrap.rs) reached
+      // nothing at all, so pressing again is the user's only way out of that dial.
+      // Refusing the retry on the strength of the first click is what would strand the
+      // panel on `connecting` until the connect timeout, the very failure this control
+      // exists for. "Only way out" is not the same as "inert", though: the repeat press
+      // is harmless only while nothing new registered in between, and the slot holds
+      // whichever run registered last, including a stdio probe started from the 后端 tab.
+      // Cross-tab exclusion is not implemented — see `TEST_CANCEL` in bootstrap.rs.
       if (get().remoteState !== "connecting") return;
       // Set before the command goes out: `remote_connect` can reject on a later
       // microtask than the one this call resolves on, and the catch above is what
@@ -3373,12 +3379,12 @@ function createState(
       // scope — so a real folder would render read-only and the remote row would
       // name a path it is not serving. FR-011 makes the switch itself the
       // disconnect, in that order: the child has to die before the scope moves.
-      // The trigger is `remoteWorkspacePath`, not the scope: Rust reports scope
-      // from the active backend's kind (`bootstrap.rs:45`), so an SSH backend sits
+      // The trigger is `remoteWorkspacePath`, not the scope: `bootstrap()` reports
+      // `workspace_scope` from the active backend's kind, so an SSH backend sits
       // in "remote" permanently with `remoteState` still `idle`, and its
-      // supervisor occupies the same slots `remote_disconnect` empties
-      // (`bootstrap.rs:1016-1020`). Gating on scope would kill a backend the user
-      // never asked to drop. This path is set only by `connectRemote` when
+      // supervisor — stored by the SSH branch of `apply_external_locked` — occupies the
+      // same slot `remote_disconnect` empties. Gating on scope would kill a backend the
+      // user never asked to drop. This path is set only by `connectRemote` when
       // `remote_connect` resolves, and cleared by `releaseRemoteScope`.
       if (remoteWorkspacePath) await get().disconnectRemote();
       if (get().sideChat) void get().closeSideChat();

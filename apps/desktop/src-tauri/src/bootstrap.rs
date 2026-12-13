@@ -1254,10 +1254,14 @@ pub fn backend_status(state: State<'_, BackendState>) -> Result<BackendStatusVie
 /// The tab boundary is a different story and is deliberately left undefended here:
 /// the "后端" tab can start a stdio probe while the "远程工作区" tab is dialling,
 /// because neither `probeInFlight` nor `connecting` reaches across tabs. Whichever
-/// registered last owns the slot, so a 取消 pressed in that window raises the probe's
-/// flag and leaves the dial to finish on its own timeout — uncancellable, not wrongly
-/// cancelled, and bounded either way. Making the two tabs mutually exclusive is a
-/// store-level guard, i.e. outside this slice.
+/// registered last owns the slot, so the first 取消 pressed in that window raises *the
+/// probe's* flag — the probe the user never pointed at, so that press is a wrong cancel
+/// of something — and the second press usually finds the slot empty, leaving the dial the
+/// user is watching uncancellable with no feedback in the panel (no optimistic write, so
+/// it still reads `connecting`). Pressing twice is the natural gesture, because the 取消
+/// control carries no `disabled` state. Worse, if some other run registered between the
+/// two presses, the second one spends that run's flag instead. Making the two tabs
+/// mutually exclusive is a store-level guard, i.e. outside this slice.
 ///
 /// A new run replaces the slot without touching the flag the previous run still
 /// holds, so a caller that bypassed the panel leaves that run uncancellable rather
@@ -1288,10 +1292,13 @@ fn register_test_cancel() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
 /// capability list already carries it); what it cancels is whatever last registered.
 ///
 /// The flag is taken out of the slot, so a cancel that arrives after the run
-/// finished is a no-op instead of pre-cancelling the next one. The same `take()` is
-/// what makes a *repeat* press harmless, which the UI relies on: a cancel that lost
-/// the race against `register_test_cancel` raised nothing for this run, and pressing
-/// again is the only way out.
+/// finished is a no-op instead of pre-cancelling the next one. That `take()` is why a
+/// *repeat* press is allowed rather than refused: a cancel that lost the race against
+/// `register_test_cancel` raised nothing for this run, and pressing again is the only way
+/// out. It is not, though, what makes a repeat press harmless in general — the second
+/// press is inert only while nothing new registered in between. Otherwise it takes
+/// whichever flag is in the slot now, which is a different run's cancel from the one the
+/// user pointed at (see `TEST_CANCEL` on the tab boundary).
 #[tauri::command]
 pub fn backend_test_cancel() {
     if let Some(flag) = test_cancel_slot().take() {
@@ -2637,12 +2644,35 @@ mod tests {
     /// `cargo test` cannot build — the same split the neighbouring guards document. The
     /// point is the order, so positions are compared inside the function body
     /// (`body_of`), never by a whole-file `contains` the success path would satisfy.
+    ///
+    /// The needle is the write *statement*, not the first mention of the field name.
+    /// Round 1 scanned for `remote_profile_id` and then required `= Some(` plus
+    /// `profile.id.clone()` in the window that followed, but neither `production_source`
+    /// nor `body_of` removes comments, so any prose naming the field opened that window
+    /// anywhere. Two shapes from the re-review therefore stayed green while the
+    /// connecting event went back to `profileId: null`: the write moved below the emit
+    /// with a comment naming the field left above it, and a re-entry check that compares
+    /// the read slot against `Some(profile.id.clone())` — whose `== Some(` contains the
+    /// `= Some(` the window looked for. No TS test can see that regression (the
+    /// connecting payload is a JS literal there), so this guard is the only place it
+    /// could ever light up.
+    ///
+    /// What is pinned now: a statement that genuinely *writes* the field (`.write()` …
+    /// `= Some(profile.id.clone());`, so a read cannot satisfy it) appears before the
+    /// first `emit_remote_changed(&app, &state);`. Writing between the state change and
+    /// the emit stays green deliberately: the view is assembled at emit time, so that
+    /// order is behaviourally equivalent, and round 1's window check failed it.
     #[test]
     fn the_connecting_event_names_the_profile_being_dialled() {
         let source = production_source(include_str!("bootstrap.rs"));
         let connect = body_of(&source, "pub async fn remote_connect(");
-        // Folded so the scan survives a reformat; the claim is about order.
-        let flat = connect.split_whitespace().collect::<Vec<_>>().join(" ");
+        // Comments go first, then whitespace folds: a mention of the field in prose must
+        // not be able to stand in for the write, and `cargo fmt` may break the statement
+        // across lines without it ceasing to be that statement.
+        let flat = strip_line_comments(&connect)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
 
         let entered_at = flat
             .find("set_remote_state(&state, RemoteConnectionState::Connecting, None);")
@@ -2656,23 +2686,33 @@ mod tests {
              guard no longer describes the dial's opening event"
         );
 
-        let named_at = flat
-            .find("remote_profile_id")
-            .expect("remote_connect never records which profile it is dialling");
+        // The first mention of the field that is a write of this profile's id: the
+        // statement runs from the mention to its own `;`, so a `.read()` comparison or a
+        // longer expression cannot satisfy both halves of the test. Both the connecting
+        // step and the success path write the field, so this yields the former — which is
+        // exactly what a bare `find` on the field name could not promise.
+        let written_at = flat
+            .match_indices("remote_profile_id")
+            .map(|(at, _)| {
+                let end = flat[at..].find(';').map_or(at, |offset| at + offset + 1);
+                (at, &flat[at..end])
+            })
+            .find(|(_, statement)| {
+                statement.contains(".write()") && statement.contains("= Some(profile.id.clone());")
+            })
+            .map(|(at, _)| at)
+            .unwrap_or_else(|| {
+                panic!(
+                    "remote_connect no longer writes `remote_profile_id = \
+                     Some(profile.id.clone())` as one statement, so nothing records \
+                     the profile the connecting event has to name"
+                )
+            });
         assert!(
-            named_at < emitted_at,
-            "the connecting event is emitted before the profile id is written, so it \
-             carries `profileId: null` and the 取消 entry never renders on any row"
-        );
-        let window = &flat[named_at..emitted_at];
-        assert!(
-            window.contains("= Some(") && window.contains("profile.id.clone()"),
-            "the id recorded before the connecting emit is not this profile's: {window}"
-        );
-        assert!(
-            window.contains("RemoteConnectionState::Connecting"),
-            "the profile id write is not part of entering Connecting, so some other \
-             transition owns it: {window}"
+            written_at < emitted_at,
+            "the profile id is written after the connecting emit (write={written_at}, \
+             emit={emitted_at}), so the event carries `profileId: null` and the 取消 \
+             entry never renders on any row"
         );
     }
 
@@ -2736,8 +2776,11 @@ mod tests {
         );
         assert!(
             killed_at < selected_at,
-            "the outcome is chosen before the child is stopped, so a cancelled probe \
-             can leave the process running (kill={killed_at}, select={selected_at})"
+            "the outcome view is picked before the `child.kill()` this body relies on \
+             (kill={killed_at}, select={selected_at}); what is pinned here is the \
+             stop-then-decide order, not that a reorder leaks a process — deciding first \
+             and killing before the return would break this claim while AC-002's \
+             no-leftover promise still holds"
         );
         assert!(
             probe[selected_at..].starts_with("if cancelled { cancelled_remote_test_view()"),
@@ -4048,8 +4091,18 @@ mod tests {
         let value = serde_json::to_value(remote_status_view(&state)).unwrap();
         assert_eq!(value["state"], "error");
         assert_eq!(value["reason"], "test");
-        // profileId is always absent in the current implementation.
-        assert!(value.get("profileId").is_none() || value["profileId"].is_null());
+        // What this branch pins is narrower than the field's own history: nothing between
+        // the first `set_remote_state` above and here writes `remote_profile_id`, so a
+        // view assembled by the state helper alone names no profile. It is *not* true that
+        // `profileId` is always absent — since T017c's F1 fix `remote_connect` records the
+        // profile before it emits, so its connecting and error views do carry an id, and
+        // that is what makes the 取消 entry reachable. Absent and null are both accepted
+        // because they mean the same thing downstream in `remoteProfileIdFrom`; the failure
+        // worth catching is a view naming a profile this test never dialled.
+        assert!(
+            value.get("profileId").is_none() || value["profileId"].is_null(),
+            "a view built by `set_remote_state` alone names a profile: {value}"
+        );
 
         // When reason is None, the field is omitted.
         set_remote_state(&state, RemoteConnectionState::Idle, None);
@@ -4091,6 +4144,50 @@ mod tests {
             Some(end) => rest[..end].to_string(),
             None => rest.to_string(),
         }
+    }
+
+    /// Drops `//` line comments from a body, for the scans that look for *code*.
+    ///
+    /// `body_of` hands back the function text verbatim, and a comment quoting a field is
+    /// not that field being written: without this, the connecting-event guard would accept
+    /// prose as the write it is meant to find. A `//` inside a string literal must not cut
+    /// the line, so double quotes are tracked. The tracker is deliberately this small: it
+    /// does not know raw strings (`r"…"`) or a char literal holding `"`, and either would
+    /// make it lose its place and keep a comment it should have dropped. Neither appears
+    /// in any body these guards slice — worth checking here if this helper is reused,
+    /// because the failure it would cause is a scan passing on a mention.
+    fn strip_line_comments(body: &str) -> String {
+        let mut out = String::with_capacity(body.len());
+        let mut in_string = false;
+        let mut escaped = false;
+        let mut chars = body.chars();
+        while let Some(ch) = chars.next() {
+            if in_string {
+                out.push(ch);
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_string = false;
+                }
+                continue;
+            }
+            if ch == '/' && chars.clone().next() == Some('/') {
+                for rest in chars.by_ref() {
+                    if rest == '\n' {
+                        out.push('\n');
+                        break;
+                    }
+                }
+                continue;
+            }
+            if ch == '"' {
+                in_string = true;
+            }
+            out.push(ch);
+        }
+        out
     }
 
     /// A supervisor around a real child standing in for `ssh.exe` in `dir`.

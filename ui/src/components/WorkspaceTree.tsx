@@ -62,8 +62,9 @@ function loadExpanded(root: string): Record<string, boolean> {
 /**
  * Remembered per workspace key, and a remote session's keys are remote absolute
  * paths that are dead the moment the connection drops — `zoder.workspace` is
- * deliberately not written for a remote scope (`store.ts:3399-3405`), and neither
- * is the tree state. Collapsing on reconnect is the honest cost of that rule.
+ * deliberately not written for a remote scope (`enterScope` calls `saveWorkspace`
+ * only under its `scope === "local"` guard), and neither is the tree state.
+ * Collapsing on reconnect is the honest cost of that rule.
  */
 function saveExpanded(
   root: string,
@@ -162,9 +163,10 @@ export function WorkspaceTree({
       // and the already-sanitized Chinese string is shown verbatim.
       //
       // Re-check the gate the request was admitted by, not the scope: `disconnectRemote`
-      // clears `remoteState`/`remoteProfileId` in its closing `set`, before it awaits
-      // the scope handover, so a rejection landing in that window would still see
-      // scope "remote" and be treated as a live answer.
+      // clears `remoteState` in its closing `set` — and `remoteProfileId` as well, but
+      // only on the branch where the stop succeeded, since the failure branch keeps the id
+      // and reports `error` — before it awaits the scope handover, so a rejection landing
+      // in that window would still see scope "remote" and be treated as a live answer.
       if (requestedRemote && !remoteBrowseProfileId(useAppStore.getState())) {
         setNodes((previous) => ({
           ...previous,
@@ -259,8 +261,8 @@ export function WorkspaceTree({
 
   useEffect(() => {
     // `workspace-changed` and `watch_workspace` describe the local filesystem
-    // watcher; the backend refuses it in remote scope (T009's
-    // `require_local_scope`, `workspace_watch.rs:46/71`), so subscribing here would
+    // watcher; the backend refuses it in remote scope (`watch_workspace` and
+    // `unwatch_workspace` both open with `require_local_scope`), so subscribing here would
     // only produce a refusal on every mount.
     if (isRemote) return;
     if (!getPlatformCapabilities().workspaceFiles || typeof invoke !== "function") return;
@@ -791,7 +793,7 @@ export function WorkspaceTree({
               setContextMenu(null);
             }}
             // `reveal_path` / `open_path` hand a path to the local shell and are
-            // guarded by `require_local_scope` (workspace.rs:2168/2147): a remote
+            // guarded by `require_local_scope` at the top of each command: a remote
             // absolute path would be refused there, so the UI says so up front
             // instead of surfacing a backend rejection as an action error.
             disabled={isRemote}

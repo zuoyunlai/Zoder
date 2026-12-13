@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { setFeatureEnabled } from "../../features";
 
@@ -344,12 +344,18 @@ describe("RemoteWorkspaceSettings", () => {
   });
 
   it("offers no cancel entry when the connecting event names no profile", async () => {
-    // The counter-proof for the same entry (review F1). This is the payload the
-    // backend emitted before the connecting step recorded the profile, and the panel
-    // must not paper over it from `connectRemote`'s optimistic write: an entry on a
-    // row the event did not name would cancel the wrong run, and a fix that trusted
-    // the optimistic id instead of the event would make this test pass while the real
-    // desktop stayed uncancellable.
+    // The counter-proof for the same entry (review F1), driven through the store. What it
+    // actually blocks is the panel knowing the dialling row from somewhere other than the
+    // event: `applyRemoteStatus` keeping the previous id when the payload says null (the
+    // row would still read "dev"), a store field authored by `connectRemote` and OR-ed
+    // into the row predicate (`startDial` calls that real action, so it gets written), or
+    // a predicate that drops the id comparison and offers the entry on every connecting
+    // row. Each of those paints an entry for a row this payload did not name, and the
+    // cancel reaches the one shared Rust slot — so it would stop a run the user is not
+    // looking at. Trusting the optimistic id does *not* slip through: `startDial` emits
+    // over the top of it, which is the whole point. What this case cannot see is a copy
+    // kept inside the component, because it calls the store rather than clicking the
+    // button; the case below closes that gap.
     serveProfiles([DEV_BOX, OTHER_BOX]);
     startDial("dev", null);
     render(<RemoteWorkspaceSettings />);
@@ -357,6 +363,34 @@ describe("RemoteWorkspaceSettings", () => {
     await screen.findByText("Other box");
 
     expect(screen.queryByLabelText(/取消连接/)).toBeNull();
+    expect(useAppStore.getState().remoteState).toBe("connecting");
+  });
+
+  it("takes the cancel entry back when the event retracts the dialled profile", async () => {
+    // The same retraction, reached the way a user reaches it: the 连接 button's own
+    // `onClick`. Round 1's counter-proof above starts the dial through the store, so a fix
+    // that remembered the clicked row in component-local state and OR-ed it into the
+    // predicate stayed green in both — local state never set without a click, and once
+    // set the retracted event could not clear it. That copy is the second author F1
+    // rejected: it survives the event that says no row is dialling, and it names a row for
+    // dials started by any other route.
+    //
+    // The first two assertions exist to stop the last one from being vacuous: the
+    // optimistic write does paint the entry, and the rows are on screen, so an entry is
+    // reachable in this render. Once the backend's own `connecting` event arrives naming no
+    // profile the event must win — no entry on any row, and no invented state either
+    // (AC-002: the panel does not own the connection).
+    serveProfiles([DEV_BOX, OTHER_BOX]);
+    render(<RemoteWorkspaceSettings />);
+    const connect = await screen.findByLabelText("连接 Dev box");
+
+    fireEvent.click(connect);
+    expect(screen.getByLabelText("取消连接 Dev box")).toBeInTheDocument();
+
+    act(() => emitRemote({ state: "connecting", profileId: null }));
+    await screen.findByText("Dev box");
+    expect(screen.queryByLabelText(/取消连接/)).toBeNull();
+    expect(await screen.findByLabelText("连接 Dev box")).toBeDisabled();
     expect(useAppStore.getState().remoteState).toBe("connecting");
   });
 

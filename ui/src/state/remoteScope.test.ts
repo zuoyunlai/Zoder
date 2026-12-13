@@ -237,10 +237,11 @@ describe("remote scope handover", () => {
 
   it("leaves an SSH backend alone when a workspace is picked in remote scope", async () => {
     // The handover above must key on a *feature* session, not on the scope. Rust
-    // derives `workspaceScope` from the active backend's kind (`bootstrap.rs:45`),
-    // so an SSH backend rests in "remote" permanently with `remoteState` still
-    // `idle` — and its supervisor sits in the very slots `remote_disconnect`
-    // empties (`bootstrap.rs:1016-1020`, `:1565-1596`). Gating on scope silently
+    // derives `workspaceScope` from the active backend's kind (`bootstrap()` builds
+    // `workspace_scope` that way), so an SSH backend rests in "remote" permanently with
+    // `remoteState` still `idle` — and its supervisor, stored by the SSH branch of
+    // `apply_external_locked`, sits in the very slot `remote_disconnect` empties (its
+    // `take_proxy()` and the `remote_ssh_child` take). Gating on scope silently
     // killed the user's live backend whenever they opened another folder.
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "workspace_trust_status") return "trusted";
@@ -258,8 +259,9 @@ describe("remote scope handover", () => {
   it("keeps a live SSH backend when a remote session is dialled over it", async () => {
     // The same conflation the handover above fixes, in the other direction:
     // `connectRemote` used to pre-emptively `remote_disconnect` whenever the scope
-    // read "remote", and for an SSH backend that stops its supervisor
-    // (`bootstrap.rs:1572-1586`). Dialling a session must only release a session.
+    // read "remote", and for an SSH backend that stops the supervisor
+    // `remote_disconnect` takes out of `remote_ssh_child`. Dialling a session must only
+    // release a session.
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "remote_connect") return "/srv/feature";
       return undefined;
