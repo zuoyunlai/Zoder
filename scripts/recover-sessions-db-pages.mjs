@@ -528,10 +528,15 @@ export function recoverSessionDb({
     }
 
     const chosen = new Map();
+    // R5b F7: the two branches below were indistinguishable from the outside,
+    // so a test could not claim the raw-scan fallback actually ran. `sources`
+    // records which side won for each table and is part of the return value.
+    const sources = new Map();
     for (const table of tables) {
       const rows = readable.get(table.name);
       if (rows !== null) {
         chosen.set(table.name, rows);
+        sources.set(table.name, "select");
       } else {
         chosen.set(
           table.name,
@@ -539,6 +544,7 @@ export function recoverSessionDb({
             (record) => record.values,
           ),
         );
+        sources.set(table.name, "raw-page-scan");
       }
     }
 
@@ -650,6 +656,7 @@ export function recoverSessionDb({
       recoveredPath,
       applied: apply,
       counts,
+      sources: Object.fromEntries(sources),
     };
   } finally {
     source?.close();

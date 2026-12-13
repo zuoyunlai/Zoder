@@ -160,6 +160,14 @@ test("recovers readable rows and synthesizes orphan sessions", () => {
   assert.equal(result.counts.sessions, 2);
   assert.equal(result.counts.messages, 2);
   assert.equal(result.counts.usage_ledger, 1);
+  // R5b F7 positive control for the provenance trace: on an undamaged
+  // database every known table must report the select branch.
+  assert.deepEqual(result.sources, {
+    sessions: "select",
+    messages: "select",
+    usage_ledger: "select",
+    schema_version: "select",
+  });
 
   const recovered = new DatabaseSync(result.recoveredPath, { readOnly: true });
   const synthesized = recovered
@@ -175,7 +183,13 @@ test("recovers readable rows and synthesizes orphan sessions", () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("scans raw pages when a table cannot be selected", () => {
+// R5b F7: the name used to claim this covered the raw-scan fallback, which it
+// cannot prove -- SQLite 3.54 on Windows reads this damaged page in a few
+// percent of runs (2fedf26), so recovery may legitimately take the select
+// branch here. The honest claim of this fixture is the scanner contract:
+// damaged bytes still yield a sessions cell, and recovery survives them.
+// The fallback branch itself has its own deterministic test below.
+test("raw scanner still recovers cells from a damaged sessions page", () => {
   const { dir, dbPath } = makeFixture();
   const buffer = fs.readFileSync(dbPath);
   const pageSize = readPageSize(buffer);
@@ -190,15 +204,11 @@ test("scans raw pages when a table cannot be selected", () => {
   const cellCount = buffer.readUInt16BE(pageStart + 3);
   buffer.writeUInt16BE(0xffff, pageStart + 8 + (cellCount - 1) * 2);
   // Break the last cell pointer and the content-area start. SQLite validates
-  // these only loosely (see below); the raw scanner ignores both and still
+  // these only loosely (see above); the raw scanner ignores both and still
   // reads the first cell.
   buffer.writeUInt16BE(1, pageStart + 5);
   fs.writeFileSync(dbPath, buffer);
 
-  // SQLite 3.54 on Windows intermittently reads this corrupted page anyway
-  // (~3% of runs, identical file bytes), so "the select must throw" is not a
-  // sound precondition. Assert the property the recovery relies on instead:
-  // the raw scanner still recovers a sessions cell from the damaged bytes.
   const damaged = fs.readFileSync(dbPath);
   const recoveredRecords = scanPageRecords(damaged, pageSize, usable);
   assert.ok(
@@ -217,6 +227,36 @@ test("scans raw pages when a table cannot be selected", () => {
     "ok",
   );
   recovered.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// R5b F7 (a): the proof the old test name promised, made deterministic by
+// invalidating the page type byte (0x00) of a table the scanner is not asked
+// to rebuild. SQLite has to read the root page before it can even open a
+// cursor, and no version that reads page types loosely accepts this one --
+// 250/250 fresh databases refused the select (the corrupted-page flakiness
+// of 2fedf26 came from header fields SQLite checks only opportunistically).
+// So `select * from usage_ledger` always throws, the catch always fires, and
+// the `sources` trace proves the raw-page branch actually ran for that table
+// while the healthy tables still report the select branch.
+test("falls back to raw pages for a table that cannot be selected", () => {
+  const { dir, dbPath } = makeFixture();
+  const buffer = fs.readFileSync(dbPath);
+  const pageSize = readPageSize(buffer);
+  const probe = new DatabaseSync(dbPath, { readOnly: true });
+  const rootPage = probe
+    .prepare("select rootpage from sqlite_master where type = 'table' and name = 'usage_ledger'")
+    .get().rootpage;
+  probe.close();
+  assert.ok(rootPage >= 2, "usage_ledger needs a real root page");
+  buffer.writeUInt8(0x00, (rootPage - 1) * pageSize);
+  fs.writeFileSync(dbPath, buffer);
+
+  const result = recoverSessionDb({ dbPath, log: () => {} });
+  assert.equal(result.sources.usage_ledger, "raw-page-scan");
+  assert.equal(result.sources.sessions, "select");
+  assert.equal(result.sources.messages, "select");
+  assert.equal(result.counts.sessions, 2);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
