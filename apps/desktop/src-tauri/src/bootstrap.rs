@@ -437,9 +437,7 @@ pub fn restart_backend(
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
 ) -> Result<(), String> {
-    let _runtime_guard = RESTART_GATE
-        .enter()
-        .ok_or("后端正在切换或重启，请稍候")?;
+    let _runtime_guard = RESTART_GATE.enter().ok_or("后端正在切换或重启，请稍候")?;
 
     if state.exiting.load(Ordering::SeqCst) {
         return Err("应用正在退出".to_string());
@@ -1335,9 +1333,7 @@ pub fn backend_select(
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
 ) -> Result<BackendListView, String> {
-    let _runtime_guard = RESTART_GATE
-        .enter()
-        .ok_or("后端正在切换或重启，请稍候")?;
+    let _runtime_guard = RESTART_GATE.enter().ok_or("后端正在切换或重启，请稍候")?;
     if state.exiting.load(Ordering::SeqCst) {
         return Err("应用正在退出".to_string());
     }
