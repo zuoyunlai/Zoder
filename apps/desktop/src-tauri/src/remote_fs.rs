@@ -1784,20 +1784,28 @@ pub async fn remote_fs_realpath(
 }
 
 /// Turns a protocol-level failure plus the child's stderr into one message for
-/// the UI. The stderr is stripped of key paths and prompt lines before it
-/// leaves this function, then tagged with the same classification the
-/// connection banner already uses (NFR-005, FR-008) -- except for `Unknown`, which
-/// adds none, so a message that shows the `— ssh: <detail>` part yet ends without a
-/// `[tag]` is the unknown case. A message with no detail at all is the empty-stderr
-/// branch and says nothing about the class.
+/// the UI. The classification runs on the **raw** stderr and only the *displayed*
+/// detail is sanitized (NFR-005, FR-008) -- the two layers used to be inverted here,
+/// which silently cancelled the classifier out: `sanitize_stderr` drops whole lines
+/// containing `password` / `identity` / `passphrase` / `agent`, and OpenSSH's most
+/// common authentication failure
+/// (`deploy@example.com: Permission denied (publickey,password).`) is exactly such a
+/// line, so it never reached `classify_ssh_error` and the user got a bare
+/// `SFTP init failed` with neither `[tag]` nor the FR-008 named cause. Both connection
+/// paths in `bootstrap.rs` already classify the raw text and sanitize afterwards; this
+/// was the one place doing it the other way round.
+///
+/// A known class always prints its `[tag]`, even when sanitising left nothing to show.
+/// `Unknown` still adds no tag, so a message ending without a `[tag]` is the unknown
+/// case, and a message with neither detail nor tag is the empty-stderr branch.
 fn describe_failure(reason: &str, stderr: &str) -> String {
+    let classified = classify_ssh_error(stderr);
     let detail = sanitize_stderr(stderr);
     let detail = detail.trim();
-    if detail.is_empty() {
-        return reason.to_string();
-    }
-    match classify_ssh_error(detail) {
+    match classified {
+        SshError::Unknown(_) if detail.is_empty() => reason.to_string(),
         SshError::Unknown(_) => format!("{reason} — ssh: {detail}"),
+        known if detail.is_empty() => format!("{reason} [{}]", known.type_tag()),
         known => format!("{reason} — ssh: {detail} [{}]", known.type_tag()),
     }
 }
@@ -2318,6 +2326,55 @@ mod tests {
         let unrelated = describe_failure("SFTP init failed", "subsystem request failed");
         assert!(unrelated.starts_with("SFTP init failed — ssh: subsystem request failed"));
         assert!(!unrelated.contains('['), "{unrelated}");
+    }
+
+    /// B2, real string shape. The neighbouring test above uses
+    /// `Permission denied (publickey).` plus a separate `password:` line, which is a
+    /// shape OpenSSH never writes: the common authentication failure carries the
+    /// mechanism list inline, `(publickey,password)`, and that whole line is one
+    /// `sanitize_stderr` deletion away. With the layers inverted, the classifier never
+    /// saw it and the user got a tagless message.
+    #[test]
+    fn describe_failure_classifies_the_real_auth_line_it_then_deletes() {
+        const REAL: &str = "deploy@example.com: Permission denied (publickey,password).";
+        let stderr = format!("{REAL}\nIdentity file /home/deploy/.ssh/id_ed25519 not accessible\n");
+        let message = describe_failure("SFTP init failed", &stderr);
+
+        // (a) the tag survives sanitising;
+        assert!(message.contains("[auth_failed]"), "{message}");
+        // (b) neither the deleted lines nor a key path is echoed.
+        assert!(!message.contains("Permission denied"), "{message}");
+        assert!(!message.contains("publickey"), "{message}");
+        assert!(!message.contains("deploy@example.com"), "{message}");
+        assert!(!message.contains("id_ed25519"), "{message}");
+        assert!(!message.contains("/home/deploy"), "{message}");
+    }
+
+    /// Windows `ssh.exe` writes CRLF stderr (controller measured, 2026-12-13). This is
+    /// not a B2 test, it is a pin on `sanitize_stderr`'s use of `str::lines()`: `lines()`
+    /// strips a trailing `\r`, `split('\\n')` does not, and the result is user-visible
+    /// text carrying a stray carriage return. Nothing else in the suite covered it.
+    #[test]
+    fn sanitize_stderr_leaves_no_carriage_return_behind() {
+        let crlf_auth = "deploy@example.com: Permission denied (publickey,password).\r\n";
+        assert!(
+            !sanitize_stderr(crlf_auth).contains('\r'),
+            "auth-only CRLF input"
+        );
+        assert!(
+            describe_failure("SFTP init failed", crlf_auth).contains("[auth_failed]"),
+            "a CRLF line must classify the same as an LF one"
+        );
+
+        // Kept lines are the ones that would carry the `\r` into the UI.
+        let mixed = "subsystem request failed\r\npassword: hunter2\r\n";
+        let kept = sanitize_stderr(mixed);
+        assert!(kept.contains("subsystem request failed"), "{kept:?}");
+        assert!(!kept.contains("hunter2"), "prompt text leaked");
+        assert!(
+            !kept.contains('\r'),
+            "{kept:?} still carries a carriage return"
+        );
     }
 
     #[test]

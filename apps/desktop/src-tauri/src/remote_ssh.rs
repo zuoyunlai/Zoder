@@ -1590,6 +1590,16 @@ mod tests {
             classify_ssh_error("deploy@example.com: Permission denied (publickey).").type_tag(),
             "auth_failed"
         );
+        // B2 fixture-shape completion: the line above is a paraphrase. The string a real
+        // dial writes names both mechanisms inside the parentheses, and that is the line
+        // `sanitize_stderr` deletes whole -- kept here so the classifier is pinned against
+        // the shape it actually meets, not only the safe one.
+        assert_eq!(
+            classify_ssh_error("deploy@example.com: Permission denied (publickey,password).\r\n")
+                .type_tag(),
+            "auth_failed",
+            "the real (publickey,password) shape must classify like the paraphrase"
+        );
         assert_eq!(
             classify_ssh_error("ssh: connect to host example.com port 22: Connection timed out")
                 .type_tag(),
