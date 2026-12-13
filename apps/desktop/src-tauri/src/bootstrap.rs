@@ -1824,29 +1824,76 @@ pub fn remote_status(state: State<'_, BackendState>) -> RemoteStatusView {
     remote_status_view(&state)
 }
 
-/// Disconnects any active SSH connection (T004). Idempotent: calling
-/// this when no connection is active is a no-op.
-#[tauri::command]
-pub fn remote_disconnect(
-    app: tauri::AppHandle,
-    state: State<'_, BackendState>,
-    sftp: State<'_, crate::remote_fs::SftpState>,
-) -> Result<(), String> {
-    // Take the proxy (bridge) first.
-    drop(state.take_proxy());
+/// Takes the session's bridge back and stops the SSH child behind it, reporting
+/// whether there was a session to retire.
+///
+/// The seam exists because the commands that use it need an `AppHandle` for the
+/// `remote://changed` event and so cannot be driven from `cargo test` — the same
+/// split as [`run_remote_ssh_probe`]. Everything a caller must not skip is here,
+/// in the order that matters: the bridge goes first (dropping it closes the
+/// loopback listener), then the child, whose job object takes the process tree.
+///
+/// The return value is what keeps the reconnect epoch honest: an idle
+/// `remote_disconnect` retires nothing, so the caller must not invalidate the
+/// reconnects of a runtime this command does not own.
+fn retire_remote_session(state: &BackendState) -> bool {
+    let bridge = state.take_proxy();
+    let had_bridge = bridge.is_some();
+    drop(bridge);
 
-    // An open SFTP channel is a second ssh.exe child; it must not outlive the
-    // session it was authorised for (T016).
-    sftp.close_all();
-
-    // Take and stop the SSH child.
     let taken = state
         .remote_ssh_child
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .take();
+    let had_child = taken.is_some();
     if let Some(mut supervisor) = taken {
         supervisor.stop();
+    }
+
+    had_bridge || had_child
+}
+
+/// Moves the public reconnect epoch, under the same lock [`switch_runtime`]
+/// phase C uses so a bump can never interleave with a switch's own.
+///
+/// `external-backend/TECH.md:107`: a client's scheduled reconnect carries the
+/// generation it was dialled with and a stale one is discarded, so this is what
+/// tells a still-holding tab its session ended rather than letting it re-attach
+/// to whatever runtime comes next. Waiting on the lock can only cost the caller
+/// the duration of a startup apply's dial — the gate this command already holds
+/// excludes the other holder, [`backend_select`].
+fn bump_reconnect_epoch(state: &BackendState) {
+    let _apply_guard = lock_runtime();
+    state.backend_generation.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Disconnects any active SSH connection (T004). Idempotent: calling
+/// this when no connection is active is a no-op.
+///
+/// Async for the same reason [`restart_backend`] and [`backend_select`] are: the
+/// teardown waits on `kill`/`wait` for a real process, and this must not run on
+/// the main thread.
+#[tauri::command(async)]
+pub fn remote_disconnect(
+    app: tauri::AppHandle,
+    state: State<'_, BackendState>,
+    sftp: State<'_, crate::remote_fs::SftpState>,
+) -> Result<(), String> {
+    // A remote connect/disconnect replaces the running runtime just like a select
+    // or a restart does, so it is a runtime command and takes the same single
+    // claim (EB T011, ruling 2): a disconnect landing between a switch's teardown
+    // and its start used to stop the backend that switch had just started.
+    let _runtime_guard = RESTART_GATE.enter().ok_or("后端正在切换或重启，请稍候")?;
+
+    let retired = retire_remote_session(&state);
+
+    // An open SFTP channel is a second ssh.exe child; it must not outlive the
+    // session it was authorised for (T016).
+    sftp.close_all();
+
+    if retired {
+        bump_reconnect_epoch(&state);
     }
 
     // Clear the stored profile id.
@@ -1883,12 +1930,27 @@ fn refuse_remote_connect(app: &tauri::AppHandle, state: &BackendState, message: 
 ///
 /// On success, returns the remote workspace path (FR-004/FR-005: the UI calls
 /// `enterScope` with this path so the agent operates on the remote host).
+///
+/// The runtime gate is claimed before anything is read or written, so the refusal
+/// `后端正在切换或重启，请稍候` leaves the remote status exactly as it was — unlike
+/// the configuration refusals below, which do record an error event.
 #[tauri::command(async)]
 pub async fn remote_connect(
     profile_id: String,
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
 ) -> Result<String, String> {
+    // The same single claim as `restart_backend` and `backend_select` (EB T011,
+    // ruling 2): this dials, tears the previous session down and installs a new
+    // runtime, so it may not run beside a switch. Refusing here changes nothing —
+    // no profile is recorded, no state is written, no `remote://changed` goes out —
+    // which is why the refusal does not go through `refuse_remote_connect`.
+    //
+    // The guard is held across the dial on purpose. That is also what makes a
+    // slow external `apply_external` and a remote dial mutually exclusive rather
+    // than interleaved, and the refusal text is the user-facing answer.
+    let _runtime_guard = RESTART_GATE.enter().ok_or("后端正在切换或重启，请稍候")?;
+
     // 1. Load backends.json and find the profile.
     let file = match load_backends() {
         Ok(file) => file,
@@ -1946,15 +2008,12 @@ pub async fn remote_connect(
     set_remote_state(&state, RemoteConnectionState::Connecting, None);
     emit_remote_changed(&app, &state);
 
-    // 5. Stop any existing remote connection.
-    drop(state.take_proxy());
-    let taken = state
-        .remote_ssh_child
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .take();
-    if let Some(mut supervisor) = taken {
-        supervisor.stop();
+    // 5. Stop any existing remote connection, and move the reconnect epoch with it
+    //    so the session being replaced cannot be re-attached to. A dial with nothing
+    //    to retire bumps once instead — at step 7, when the bridge is installed — so
+    //    the rule stays "one hand-off, one bump".
+    if retire_remote_session(&state) {
+        bump_reconnect_epoch(&state);
     }
 
     // 6. Extract the remote workspace before spawning (FR-005: the caller uses
@@ -2004,6 +2063,11 @@ pub async fn remote_connect(
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(supervisor);
             state.set_proxy(Some(bridge));
+            // The runtime changed hands, so the public epoch moves with it
+            // (`external-backend/TECH.md:107`): a tab still holding the previous
+            // session's ticket must be told it is stale instead of re-attaching to
+            // this bridge and reading answers from a host it never dialled.
+            bump_reconnect_epoch(&state);
             // Not the same write as step 4, and kept on purpose: a `remote_disconnect`
             // that landed while this dial was in flight clears the field and stops the
             // *previous* child (the new one is not stored yet), so this is what makes
@@ -4428,7 +4492,9 @@ mod tests {
         let mut command = crate::platform::quiet_command("ping.exe");
         command
             .args(["-n", "30", "127.0.0.1"])
-            .stdin(std::process::Stdio::null())
+            // Piped, like `remote_ssh::build_ssh_session_command` now builds the
+            // real child: the stand-in has to be able to carry a bridge.
+            .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
         let mut supervisor = crate::remote_ssh::SshSupervisor::new();
@@ -4448,6 +4514,182 @@ mod tests {
         *state.remote_profile_id.write().unwrap() = Some("ssh-dev".to_string());
         set_remote_state(state, RemoteConnectionState::Connected, None);
         pid
+    }
+
+    /// Round R1 of the whole-branch review, finding 2: `remote_connect` and
+    /// `remote_disconnect` replace the running runtime but claimed neither the
+    /// restart gate nor the reconnect epoch, so a disconnect could land between a
+    /// switch's teardown and its start and stop the backend that switch had just
+    /// made, while every client still holding the old generation kept talking to a
+    /// session that no longer existed.
+    ///
+    /// The gate claim itself is a process-wide lock, so it is pinned from source
+    /// (`the_remote_runtime_commands_claim_the_gate_before_they_write`); what is
+    /// drivable is the teardown the commands were refactored into, and that is what
+    /// this proves with a live child and a live bridge.
+    #[cfg(windows)]
+    #[test]
+    fn retiring_a_remote_session_ends_the_bridge_and_moves_the_epoch() {
+        let root = temp_root("remote-retire");
+        let state = test_state(&root);
+
+        let mut supervisor = stand_in_ssh_alive();
+        let (Some(stdin), Some(stdout)) = (supervisor.take_stdin(), supervisor.take_stdout())
+        else {
+            panic!("a piped ssh.exe stand-in must expose both pipes");
+        };
+        let bridge = AcpBridge::start_child_stdio(ChildStdioPipes {
+            stdin,
+            stdout: std::io::BufReader::new(stdout),
+        })
+        .expect("a bridge over the stand-in");
+        state.set_proxy(Some(bridge));
+        let pid = mark_connected(&state, supervisor);
+        assert!(state.proxy_port().is_some(), "the premise: a live session");
+        assert_eq!(remote_status_view(&state).state, "connected");
+
+        let before = state.backend_generation.load(Ordering::SeqCst);
+        assert!(
+            retire_remote_session(&state),
+            "a live session reported nothing to retire"
+        );
+        bump_reconnect_epoch(&state);
+
+        assert_eq!(
+            state.proxy_port(),
+            None,
+            "the bridge was not handed back, so its listener still answers"
+        );
+        assert_eq!(
+            state.backend_generation.load(Ordering::SeqCst),
+            before + 1,
+            "the reconnect epoch did not move with the runtime"
+        );
+        assert!(
+            state.remote_ssh_child.lock().unwrap().is_none(),
+            "the supervisor stayed in the shared slot"
+        );
+        assert!(
+            wait_until(|| !process_alive(pid)),
+            "the ssh.exe stand-in {pid} outlived the retire"
+        );
+
+        // The idle case, which is what `remote_disconnect` sees on a stray click:
+        // retiring nothing reports nothing, so the caller does not invalidate the
+        // reconnects of a runtime the remote commands do not own.
+        assert!(
+            !retire_remote_session(&state),
+            "an idle session reported a retirement, so a stray disconnect would \
+             bump the epoch of a backend it does not own"
+        );
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// The claim, the order, and the shape, all from source: neither command can be
+    /// driven here (no `AppHandle`), and the gate is process-wide, so a behavioural
+    /// test of "two commands at once" would serialise on the same static every other
+    /// runtime test uses. `restart_gate_rejects_overlapping_restart` already proves
+    /// the gate refuses when held; what is pinned here is that the remote commands
+    /// hold it too, and hold it *before* they touch anything.
+    #[test]
+    fn the_remote_runtime_commands_claim_the_gate_before_they_write() {
+        let source = production_source(include_str!("bootstrap.rs"));
+        const CLAIM: &str = "RESTART_GATE.enter().ok_or(\"后端正在切换或重启，请稍候\")?";
+
+        // Comments and layout are stripped because they move when a file is
+        // reformatted: the order of the *statements* is what has to stay pinned.
+        let compact = |text: &str| -> String {
+            text.lines()
+                .map(|line| match line.find("//") {
+                    Some(at) => &line[..at],
+                    None => line,
+                })
+                .flat_map(|line| line.chars())
+                .filter(|c| !c.is_whitespace())
+                .collect()
+        };
+        let body_of_compact = |signature: &str| compact(&body_of(&source, signature));
+
+        for (command, signature) in [
+            ("remote_connect", "pub async fn remote_connect("),
+            ("remote_disconnect", "pub fn remote_disconnect("),
+        ] {
+            let body = body_of_compact(signature);
+            let gate = body
+                .find(CLAIM)
+                .unwrap_or_else(|| panic!("{command} no longer claims the runtime gate"));
+            assert_eq!(
+                body.matches(CLAIM).count(),
+                1,
+                "{command} claims the gate more than once, so one of its arms can \
+                 release the runtime mid-command"
+            );
+            let first_write = body
+                .find("state.remote_profile_id")
+                .unwrap_or_else(|| panic!("{command} no longer records a profile id"));
+            assert!(
+                gate < first_write,
+                "{command} claims the gate after it already wrote state, so a refusal \
+                 leaves a half-recorded dial"
+            );
+        }
+
+        // One bump per hand-off, at the hand-off itself.
+        let disconnect = body_of_compact("pub fn remote_disconnect(");
+        assert!(
+            disconnect.contains("retire_remote_session(&state);sftp.close_all();"),
+            "remote_disconnect no longer hands the bridge back before closing SFTP: \
+             {disconnect}"
+        );
+        assert!(
+            disconnect.contains("ifretired{bump_reconnect_epoch(&state);"),
+            "the epoch bump is no longer gated on there having been a session"
+        );
+
+        let connect = body_of_compact("pub async fn remote_connect(");
+        assert!(
+            connect.contains("ifretire_remote_session(&state){bump_reconnect_epoch(&state);"),
+            "replacing a session no longer invalidates the one being replaced"
+        );
+        assert!(
+            connect.contains("state.set_proxy(Some(bridge));bump_reconnect_epoch(&state);"),
+            "the installed session does not move the epoch, so a stale tab re-attaches \
+             to the new bridge"
+        );
+
+        // And the teardown both of them lean on returns the bridge before it kills
+        // the child, never the reverse.
+        let retire = body_of_compact("fn retire_remote_session(");
+        let proxy = retire
+            .find("state.take_proxy()")
+            .expect("retire_remote_session does not hand the bridge back");
+        let child = retire
+            .find("supervisor.stop()")
+            .expect("retire_remote_session does not stop the child");
+        assert!(
+            proxy < child,
+            "the child is killed while a tunnel is still pointed at it"
+        );
+        assert!(
+            retire.contains("had_bridge||had_child"),
+            "an idle retire no longer reports that it changed nothing"
+        );
+
+        // `remote_disconnect` waits on `kill`/`wait`; on the main thread that is a
+        // frozen window. Pinned on the attribute, which sits above the signature.
+        let text = include_str!("bootstrap.rs");
+        let at = text
+            .find("pub fn remote_disconnect(")
+            .expect("no remote_disconnect");
+        let head = &text[..at];
+        let attribute = &head[head
+            .rfind("#[tauri::command")
+            .expect("remote_disconnect has no command attribute")..];
+        assert!(
+            attribute.starts_with("#[tauri::command(async)]"),
+            "remote_disconnect is not dispatched to the blocking pool: {attribute}"
+        );
     }
 
     /// The bug, end to end: a child that died after `start` returned used to leave
