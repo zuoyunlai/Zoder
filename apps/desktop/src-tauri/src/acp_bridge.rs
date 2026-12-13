@@ -3999,4 +3999,192 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
     }
+
+    /// The module body without its test section, so the scans below cannot match the
+    /// literals they look for inside their own assertions. Same idiom as the structural
+    /// locks in `remote_ssh.rs` and `remote_fs.rs`.
+    fn production_source(source: &str) -> String {
+        match source.find("#[cfg(test)]") {
+            Some(cut) => source[..cut].to_string(),
+            None => source.to_string(),
+        }
+    }
+
+    /// A2b P2, the other half: `relay_remote_tls` is reached the same way and tears down
+    /// through the same shared watchdog, but no behavioral case can drive it —
+    /// `remote_tls_config` verifies against the OS trust store, so a loopback upstream
+    /// would need a trusted certificate this repo will not add (no new dependencies, no
+    /// key material on disk). What the fix changed is one condition in `spawn_keepalive`,
+    /// and each branch has to reach it, so this pins that both relay branches hand the
+    /// flag to the watchdog and that the watchdog still reads it.
+    #[test]
+    fn both_ws_relay_branches_hand_the_bridge_stop_to_the_watchdog() {
+        let source = production_source(include_str!("acp_bridge.rs"));
+        for relay in ["fn relay_remote_plain(", "fn relay_remote_tls("] {
+            let start = source
+                .find(relay)
+                .unwrap_or_else(|| panic!("{relay} is gone"));
+            let call = source[start..]
+                .find("spawn_keepalive(")
+                .unwrap_or_else(|| panic!("{relay} spawns no keepalive"));
+            let arguments = &source[start + call..];
+            let arguments = &arguments[..arguments.find(");").expect("unterminated call")];
+            assert!(
+                arguments.contains("bridge_stop"),
+                "{relay} no longer hands the bridge stop flag to the watchdog"
+            );
+        }
+
+        let watchdog = &source[source
+            .find("fn spawn_keepalive(")
+            .expect("spawn_keepalive is gone")..];
+        assert!(
+            watchdog.contains("idle >= heartbeat_timeout || bridge_stop.load"),
+            "the stop flag is no longer a reason to reap a live tunnel, which is the \
+             only mechanism a retired runtime has against a WebSocket upstream"
+        );
+    }
+
+    /// A2b P2: both cases above drive `relay_child_stdio`, where the stop flag is only
+    /// the *second* thing that could end a tunnel -- killing the child closes it too.
+    /// The WebSocket transport is the branch `91f359c` exists for: `bootstrap.rs:1119`
+    /// stores a bridge and nothing else, so there is no supervisor to `stop()` and no
+    /// child to `kill()`, and `bridge_stop` is the only mechanism that reaches a live
+    /// WS tunnel. This drives `relay_remote_ws` itself against a loopback upstream that
+    /// keeps sending, so the tunnel is provably alive when the flag goes up and the idle
+    /// reap has no reason to fire before `heartbeat_timeout` (9s). The timed claim is the
+    /// client-facing close: `shutdown(Both)` sends the FIN, so a tunnel that stops at one
+    /// watchdog tick (`heartbeat_timeout / 3` = 3s) was stopped by the bridge, and there
+    /// is no upstream process here for anyone else to have killed. Measured while writing
+    /// this: with the flag removed the same fixture is never reaped at all -- a busy
+    /// upstream keeps `activity` fresh, so the bound is "until the peer gives up", exactly
+    /// the hole `91f359c` closed. The relay's *return* is not timed: its client-side pump
+    /// sits in a blocking read and on Windows a same-socket `shutdown` does not wake a
+    /// pending recv, so the thread is released by the peer hanging up, after the tunnel
+    /// has already stopped carrying bytes.
+    #[test]
+    fn the_bridge_stop_ends_a_live_ws_tunnel() {
+        // An upstream that completes the upgrade and then keeps the tunnel *busy*: a
+        // frame every 250 ms, so `activity` stays fresh and only the flag can end this.
+        // It stops writing when the watchdog closes the socket, which is the count the
+        // test reports as "the tunnel really was relaying".
+        let remote = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let remote_port = remote.local_addr().unwrap().port();
+        let stop_sending = Arc::new(AtomicBool::new(false));
+        let upstream_stop = Arc::clone(&stop_sending);
+        let upstream = thread::spawn(move || {
+            let (mut conn, _) = remote.accept().unwrap();
+            let head = read_test_head(&mut conn);
+            assert!(head.starts_with("GET /acp HTTP/1.1"), "{}", redacted(&head));
+            conn.write_all(
+                format!(
+                    "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+                    accept_key("dGhlIHNhbXBsZSBub25jZQ==")
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+            let began = Instant::now();
+            let mut sent = 0usize;
+            while !upstream_stop.load(Ordering::SeqCst) && began.elapsed() < Duration::from_secs(30)
+            {
+                if conn.write_all(&server_frame(b"tick")).is_err() || conn.flush().is_err() {
+                    break;
+                }
+                sent += 1;
+                thread::sleep(Duration::from_millis(250));
+            }
+            sent
+        });
+
+        // The WebView half: `relay_remote_ws` owns the accepted end, this test reads
+        // the other one, so a relayed frame and the eventual closure are both visible.
+        let webview = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = webview.local_addr().unwrap();
+        let mut probe = TcpStream::connect(addr).unwrap();
+        probe
+            .set_read_timeout(Some(Duration::from_secs(8)))
+            .unwrap();
+        let (client, _) = webview.accept().unwrap();
+        let head = format!(
+            "GET /acp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+            addr.port()
+        );
+        let bridge_stop = Arc::new(AtomicBool::new(false));
+        let target = accepted(&format!("ws://127.0.0.1:{remote_port}"));
+        let (outcome_tx, outcome_rx) = mpsc::channel();
+        let relay_stop = Arc::clone(&bridge_stop);
+        let relay = thread::spawn(move || {
+            let result = relay_remote_ws(
+                client,
+                &target,
+                Some("resolved-token"),
+                &head,
+                Duration::from_secs(9),
+                Duration::from_secs(9),
+                relay_stop,
+            );
+            let _ = outcome_tx.send(result);
+        });
+
+        // Live, and relaying: the upgrade reached the client and an upstream frame came
+        // back through the tunnel.
+        let response = read_test_head(&mut probe);
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+        assert_eq!(read_server_frame(&mut probe), b"tick");
+
+        // The premise of the whole case: had the tunnel already been over, the flag
+        // would prove nothing. Nothing here has raised it yet.
+        assert!(
+            matches!(outcome_rx.try_recv(), Err(mpsc::TryRecvError::Empty)),
+            "the WS tunnel ended on its own before the bridge was stopped"
+        );
+
+        bridge_stop.store(true, Ordering::SeqCst);
+        let started = Instant::now();
+        // Deterministic wait, no polling: the watchdog's `shutdown(Both)` sends the FIN,
+        // so the client's own blocking read ends. Bytes already in the kernel buffer may
+        // still be read first, so only the end of the stream (or an error) closes this.
+        let mut ended = None;
+        let mut buffer = [0u8; 64];
+        while ended.is_none() && started.elapsed() < Duration::from_secs(20) {
+            match probe.read(&mut buffer) {
+                Ok(0) => ended = Some("eof"),
+                Ok(_) => {}
+                Err(_) => ended = Some("error"),
+            }
+        }
+        let elapsed = started.elapsed();
+
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "the client side of the WS tunnel only closed after {elapsed:?} ({}); \
+             one watchdog tick is 3s and the silent-connection reap is 9s, so a close \
+             this late was not the bridge stop",
+            ended.unwrap_or("still open")
+        );
+
+        // The relay's own return: its client-side pump is parked in a blocking read
+        // under `TUNNEL_IDLE_TIMEOUT` on this path, and on Windows a same-socket
+        // `shutdown` does not wake a pending recv, so the peer going away is what
+        // releases it. The tunnel stopped relaying at the tick above; this drains it.
+        stop_sending.store(true, Ordering::SeqCst);
+        drop(probe);
+        let result = match outcome_rx.recv_timeout(Duration::from_secs(8)) {
+            Ok(result) => result,
+            Err(_) => panic!("relay_remote_ws never returned after its client hung up"),
+        };
+        assert!(
+            result.is_ok(),
+            "a bridge-stopped WS tunnel was reported as a failure: {:?}",
+            result.err()
+        );
+
+        let frames = upstream.join().unwrap();
+        assert!(
+            frames >= 2,
+            "the upstream never kept the tunnel busy: {frames}"
+        );
+        let _ = relay.join();
+    }
 }
