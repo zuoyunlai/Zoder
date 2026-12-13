@@ -170,9 +170,13 @@ fn ssh_in_path(dirs: impl Iterator<Item = std::path::PathBuf>) -> Option<std::pa
         .find(|candidate| candidate.is_file())
 }
 
-/// Locates the system OpenSSH client by searching `PATH`, the same way
-/// `CreateProcess` would resolve the bare `"ssh"` argv[0] the two spawn points
-/// use. Returns `None` when `PATH` is absent or empty.
+/// Locates the system OpenSSH client by searching `PATH` -- the same list the
+/// children are handed verbatim, so this probe and `Command`'s own resolution of
+/// the bare `"ssh"` argv[0] share one basis. Returns `None` when `PATH` is absent
+/// or empty.
+///
+/// It only asks whether a file named `ssh.exe` exists, not whether it runs, so a
+/// zero-byte or app-execution-alias stub passes the probe and fails at spawn.
 ///
 /// This only reads file metadata -- it never spawns `ssh -V` or opens the
 /// binary -- so probing costs a handful of `stat` calls and cannot be tricked
