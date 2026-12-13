@@ -1799,17 +1799,28 @@ mod tests {
     /// byte written to it comes back on stdout. `acp_bridge.rs`'s
     /// `answers_the_handshake_and_pumps_a_line_each_way` proves the bridge pumps a
     /// line each way through a real `ChildStdin`; this proves the SSH supervisor can
-    /// supply one. `cmd.exe` stands in for `ssh.exe` for the same reason the stderr
-    /// tests do -- no test on this machine dials a host.
-    #[cfg(windows)]
+    /// supply one.
+    ///
+    /// Not gated on `#[cfg(windows)]` (B5): this is the only behavioral assertion of
+    /// its kind, and P0 of the whole-branch review was exactly "the pipe is not wired
+    /// up at all", which a source-shape lock cannot catch. Only the stand-in argv is
+    /// platform-specific -- no test on any machine dials a host.
     #[test]
     fn take_stdin_reaches_the_child_and_the_answer_comes_back() {
         use std::io::{BufRead, Write};
 
-        // `set /p` blocks reading one line from stdin, `echo(!line!` writes it back.
-        let mut command = crate::platform::quiet_command("cmd.exe");
+        // Windows: `set /p` blocks reading one line from stdin, `echo(!line!` writes it
+        // back. POSIX: `read` + `echo`, the same one-line round trip.
+        let mut command = if cfg!(windows) {
+            let mut command = crate::platform::quiet_command("cmd.exe");
+            command.args(["/v:on", "/d", "/c", "set /p line=& echo(!line!"]);
+            command
+        } else {
+            let mut command = crate::platform::quiet_command("/bin/sh");
+            command.args(["-c", "read line; echo \"$line\""]);
+            command
+        };
         command
-            .args(["/v:on", "/d", "/c", "set /p line=& echo(!line!"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
