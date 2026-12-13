@@ -894,9 +894,11 @@ fn normalize_workspace_path(path: &str) -> String {
     }
 }
 
-#[tauri::command]
-pub fn validate_workspace(path: String) -> Result<String, String> {
-    let canonical = PathBuf::from(&path)
+/// Resolves a workspace path on this machine. Split out from the command so the
+/// unit tests can reach it: a `tauri::State` cannot be built in a test, and the
+/// guard above the call is a source-order fact (see the lock below).
+fn validate_local_workspace_path(path: &str) -> Result<String, String> {
+    let canonical = PathBuf::from(path)
         .canonicalize()
         .map_err(|error| error.to_string())?;
     if !canonical.is_dir() {
@@ -905,14 +907,33 @@ pub fn validate_workspace(path: String) -> Result<String, String> {
     Ok(normalize_workspace_path(&canonical.to_string_lossy()))
 }
 
-#[tauri::command]
-pub fn create_workspace(path: String) -> Result<String, String> {
+fn create_local_workspace_path(path: &str) -> Result<String, String> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
         return Err("工作区路径为空".into());
     }
     std::fs::create_dir_all(trimmed).map_err(|error| error.to_string())?;
-    validate_workspace(trimmed.to_string())
+    validate_local_workspace_path(trimmed)
+}
+
+#[tauri::command]
+pub fn validate_workspace(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    path: String,
+) -> Result<String, String> {
+    // Takes a path, so it needs the same guard as every other local command: a
+    // remote workspace's `/home/u/p` canonicalizes into a local directory here.
+    crate::workspace_scope::require_local_scope(&state)?;
+    validate_local_workspace_path(&path)
+}
+
+#[tauri::command]
+pub fn create_workspace(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    path: String,
+) -> Result<String, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    create_local_workspace_path(&path)
 }
 
 #[tauri::command]
@@ -1545,12 +1566,46 @@ mod tests {
                 .as_nanos()
         ));
         let target = root.join("nested");
-        let created = create_workspace(target.to_string_lossy().into_owned()).unwrap();
+        let created = create_local_workspace_path(&target.to_string_lossy()).unwrap();
 
         assert!(Path::new(&created).is_dir());
         assert!(!created.starts_with(r"\\?\"));
 
         fs::remove_dir_all(root).ok();
+    }
+
+    /// R5 F1: `validate_workspace` and `create_workspace` are the two registered
+    /// commands that take a webview path and had no scope guard, so a remote
+    /// workspace's `/home/u/p` resolved (or was created) on this machine. Their
+    /// bodies are guard + filesystem call, and a `tauri::State` cannot be built in a
+    /// unit test, so "the guard runs first" is pinned as a source-order fact — the
+    /// technique the bootstrap.rs locks already use.
+    #[test]
+    fn path_commands_guard_before_touching_the_filesystem() {
+        let source = include_str!("workspace.rs");
+        for (signature, effect) in [
+            (
+                "pub fn validate_workspace(",
+                "validate_local_workspace_path(",
+            ),
+            ("pub fn create_workspace(", "create_local_workspace_path("),
+        ] {
+            let start = source
+                .find(signature)
+                .unwrap_or_else(|| panic!("no {signature} in workspace.rs"));
+            let rest = &source[start..];
+            let body = &rest[..rest.find("\n}").unwrap_or(rest.len())];
+            let guard = body
+                .find("require_local_scope(&state)?")
+                .unwrap_or_else(|| panic!("{signature} lost its scope guard"));
+            let effect_at = body
+                .find(effect)
+                .unwrap_or_else(|| panic!("{signature} no longer reaches {effect}"));
+            assert!(
+                guard < effect_at,
+                "{signature} reaches the filesystem before requiring local scope"
+            );
+        }
     }
 
     #[test]

@@ -1,16 +1,45 @@
 use crate::bootstrap::RemoteConnectionState;
-use crate::goose::BackendState;
+use crate::goose::{ActiveBackend, BackendState};
 
-/// FR-005: Rejects the calling command when the workspace is connected to a
-/// remote host. Every local-only command starts with `require_local_scope(&state)?;`
+/// The one test for "this workspace is a remote one", shared by the command
+/// guards here and by `bootstrap`'s `workspaceScope` field (TECH.md:109 makes
+/// both fail-closed on the same quantity; two hand-written copies drift).
+///
+/// Two ways a workspace counts as remote:
+///
+/// 1. The active backend *declares* an SSH transport. The profile is what the
+///    user selected and what the app will dial, so it is already the declared
+///    scope before any session exists — and after one ends: after a restart, a
+///    cancelled dial, or a failed connection `remote_state` is `Idle`/`Error`
+///    while the workspace is still notionally the remote one. Answering local
+///    path commands then would silently operate on the wrong filesystem.
+/// 2. A remote session is currently connected.
+///
+/// `remote_connect` deliberately never calls `set_active`, so case 1 only fires
+/// for a profile switched in through `backend_select`/`switch_runtime`, and the
+/// connected session is caught by case 2.
+pub fn remote_scope_declared(state: &BackendState) -> bool {
+    let ssh_backend = matches!(
+        state.active_backend(),
+        ActiveBackend::External { kind: "ssh", .. }
+    );
+    let connected = *state
+        .remote_state
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        == RemoteConnectionState::Connected;
+    ssh_backend || connected
+}
+
+/// FR-005: Rejects the calling command when the workspace is a remote one — an
+/// SSH backend is selected, or a remote session is connected (see
+/// [`remote_scope_declared`]; the earlier, narrower "connected" test let local
+/// path commands answer for a workspace the app had already declared remote).
+/// Every local-only command starts with `require_local_scope(&state)?;`
 /// so the UI receives a clear error instead of silently operating on the wrong
 /// filesystem.
 pub fn require_local_scope(state: &BackendState) -> Result<(), String> {
-    let scope = state
-        .remote_state
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if *scope == RemoteConnectionState::Connected {
+    if remote_scope_declared(state) {
         Err("此操作在远程工作区模式下不可用".to_string())
     } else {
         Ok(())
@@ -94,11 +123,14 @@ mod tests {
         // Default state is Idle (local scope).
         assert!(require_local_scope(&state).is_ok());
 
-        // Connecting is still local (not yet connected).
+        // Connecting is still local while the bundled backend is the active one
+        // (nothing dialed yet); an SSH profile declares remote instead — see
+        // require_local_scope_rejects_a_selected_ssh_backend_while_idle.
         *state.remote_state.write().unwrap() = RemoteConnectionState::Connecting;
         assert!(require_local_scope(&state).is_ok());
 
-        // Error state is also local (connection failed, workspace is still local).
+        // Error state is also local (the bundled backend failed to connect
+        // anywhere, so the workspace is still the local one).
         *state.remote_state.write().unwrap() = RemoteConnectionState::Error;
         assert!(require_local_scope(&state).is_ok());
     }
@@ -110,6 +142,81 @@ mod tests {
         let result = require_local_scope(&state);
         assert!(result.is_err());
         assert_eq!(result.unwrap_err(), "此操作在远程工作区模式下不可用");
+    }
+
+    /// The declared scope, not the live session, is what closes the gate (R5 F1):
+    /// an SSH profile is selected and the app intends to work on the remote tree,
+    /// so a local path command must refuse even while nothing is connected — after
+    /// a restart, a cancelled dial, or a failed one. Before this fix the guard read
+    /// only `remote_state`, so every local path command answered for a workspace
+    /// `bootstrap` had already reported as remote.
+    #[test]
+    fn require_local_scope_rejects_a_selected_ssh_backend_while_idle() {
+        let state = test_state();
+        state.set_active(ActiveBackend::External {
+            id: "ssh-dev".to_string(),
+            kind: "ssh",
+        });
+        // Idle, Connecting and Error are all "selected but not dialled"; none of
+        // them may reopen the local filesystem.
+        for remote in [
+            RemoteConnectionState::Idle,
+            RemoteConnectionState::Connecting,
+            RemoteConnectionState::Error,
+        ] {
+            *state.remote_state.write().unwrap() = remote;
+            assert!(
+                require_local_scope(&state).is_err(),
+                "an SSH profile declares a remote workspace before the dial completes"
+            );
+        }
+        assert!(remote_scope_declared(&state));
+    }
+
+    /// A non-SSH external backend is a local workspace: the guard keys on the
+    /// transport kind, not on the backend being external.
+    #[test]
+    fn require_local_scope_passes_for_a_local_external_backend() {
+        let state = test_state();
+        state.set_active(ActiveBackend::External {
+            id: "local-stdio".to_string(),
+            kind: "stdio",
+        });
+        assert!(!remote_scope_declared(&state));
+        assert!(require_local_scope(&state).is_ok());
+    }
+
+    /// The mirror of [`require_local_scope_passes_for_a_local_external_backend`]:
+    /// the bundled backend with no session is the plain local case.
+    #[test]
+    fn require_local_scope_passes_for_the_bundled_backend() {
+        let state = test_state();
+        assert_eq!(state.active_backend(), ActiveBackend::Bundled);
+        assert!(matches!(
+            *state.remote_state.read().unwrap(),
+            RemoteConnectionState::Idle
+        ));
+        assert!(!remote_scope_declared(&state));
+        assert!(require_local_scope(&state).is_ok());
+    }
+
+    /// Both halves of the predicate have to be visible to `bootstrap`, which is
+    /// the only place the UI learns the scope from.
+    #[test]
+    fn remote_scope_declared_covers_either_half_on_its_own() {
+        let declared_only = test_state();
+        declared_only.set_active(ActiveBackend::External {
+            id: "ssh-dev".to_string(),
+            kind: "ssh",
+        });
+        assert!(remote_scope_declared(&declared_only));
+
+        let session_only = test_state();
+        *session_only.remote_state.write().unwrap() = RemoteConnectionState::Connected;
+        assert!(remote_scope_declared(&session_only));
+
+        let neither = test_state();
+        assert!(!remote_scope_declared(&neither));
     }
 
     #[test]

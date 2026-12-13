@@ -20,9 +20,13 @@ pub struct Bootstrap {
     /// (TECH.md:105).
     pub backend_id: String,
     pub backend_kind: String,
-    /// `"local"` for every non-SSH backend (the working directory lives on this
-    /// machine); `"remote"` for SSH backends (FR-004: the workspace is on the
-    /// remote host).
+    /// `"local"` for every backend whose workspace lives on this machine;
+    /// `"remote"` when the workspace does not (FR-004: SSH backends work on the
+    /// remote host). Derived by the same predicate the command guards use
+    /// (`workspace_scope::remote_scope_declared`), so the scope the UI renders and
+    /// the scope `require_local_scope` refuses on can never disagree — an SSH
+    /// session is dialled without switching the active backend, so the kind alone
+    /// reported "local" beside a remote path, which is the shape FR-005 forbids.
     pub workspace_scope: String,
     /// Public reconnect epoch; the UI drops reconnect results whose generation is
     /// stale (TECH.md:107).
@@ -35,6 +39,7 @@ fn bootstrap_payload(
     backend_id: &str,
     backend_kind: &str,
     generation: u64,
+    remote_scope: bool,
 ) -> Bootstrap {
     Bootstrap {
         acp_url: target
@@ -45,7 +50,7 @@ fn bootstrap_payload(
         cwd: cwd.to_string(),
         backend_id: backend_id.to_string(),
         backend_kind: backend_kind.to_string(),
-        workspace_scope: if backend_kind == "ssh" {
+        workspace_scope: if remote_scope {
             "remote".to_string()
         } else {
             "local".to_string()
@@ -63,6 +68,7 @@ pub fn bootstrap(state: State<'_, BackendState>) -> Bootstrap {
         active.id(),
         active.kind(),
         state.backend_generation.load(Ordering::SeqCst),
+        crate::workspace_scope::remote_scope_declared(&state),
     )
 }
 
@@ -5057,12 +5063,7 @@ mod tests {
         let active = state.active_backend();
         assert_eq!(active.id(), "bundled");
         assert_eq!(active.kind(), "bundled");
-        let scope = if active.kind() == "ssh" {
-            "remote"
-        } else {
-            "local"
-        };
-        assert_eq!(scope, "local");
+        assert!(!crate::workspace_scope::remote_scope_declared(&state));
 
         // A stdio external backend is still local scope.
         state.set_active(ActiveBackend::External {
@@ -5072,12 +5073,7 @@ mod tests {
         let active = state.active_backend();
         assert_eq!(active.id(), "local");
         assert_eq!(active.kind(), "stdio");
-        let scope = if active.kind() == "ssh" {
-            "remote"
-        } else {
-            "local"
-        };
-        assert_eq!(scope, "local");
+        assert!(!crate::workspace_scope::remote_scope_declared(&state));
 
         std::fs::remove_dir_all(root).ok();
     }
@@ -5095,7 +5091,7 @@ mod tests {
         let active = state.active_backend();
         assert_eq!(active.id(), "ssh-dev");
         assert_eq!(active.kind(), "ssh");
-        let scope = if active.kind() == "ssh" {
+        let scope = if crate::workspace_scope::remote_scope_declared(&state) {
             "remote"
         } else {
             "local"
@@ -5256,6 +5252,7 @@ mod tests {
             "ssh-gpu",
             "ssh",
             4,
+            true,
         );
         assert_eq!(payload.acp_url, "ws://127.0.0.1:5199/acp#ticket-auth");
         assert_eq!(payload.token, "ticket-1");
@@ -5270,10 +5267,84 @@ mod tests {
     /// endpoint to dial, so the URL and token stay empty.
     #[test]
     fn bootstrap_payload_is_empty_without_a_bridge() {
-        let payload = bootstrap_payload(None, r"C:\work", "bundled", "bundled", 0);
+        let payload = bootstrap_payload(None, r"C:\work", "bundled", "bundled", 0, false);
         assert_eq!(payload.acp_url, "");
         assert_eq!(payload.token, "");
         assert_eq!(payload.cwd, r"C:\work");
         assert_eq!(payload.workspace_scope, "local");
+    }
+
+    /// R5 F1: `remote_connect` never calls `set_active`, so a dialed SSH session
+    /// leaves `backendKind` on "bundled" while the workspace path is the remote
+    /// one. Deriving the scope from the kind alone told the UI "local" beside a
+    /// remote path — the shape `PRODUCT.md:35` forbids — and the panel enabled the
+    /// local commands only for them to hit the guard at run time. The scope comes
+    /// from the shared predicate instead, so `Bundled + Connected` is remote.
+    #[test]
+    fn bootstrap_payload_marks_a_connected_session_as_remote_scope() {
+        let state = crate::workspace_scope::test_backend_state();
+        *state.remote_state.write().unwrap() = RemoteConnectionState::Connected;
+        let active = state.active_backend();
+        // The premise, stated so a change to `remote_connect` shows up here:
+        assert_eq!(active.kind(), "bundled");
+        assert_eq!(active.id(), "bundled");
+
+        let payload = bootstrap_payload(
+            state.acp_target(),
+            &state.cwd,
+            active.id(),
+            active.kind(),
+            0,
+            crate::workspace_scope::remote_scope_declared(&state),
+        );
+        assert_eq!(payload.workspace_scope, "remote");
+        assert_eq!(payload.backend_kind, "bundled");
+    }
+
+    /// The other half of the same pairing: the guard and the payload answer for a
+    /// declared-but-undialed SSH profile with one verdict, so the UI can disable
+    /// what the backend would refuse.
+    #[test]
+    fn bootstrap_scope_and_local_guard_share_one_verdict() {
+        // (label, ssh profile selected, remote session, expected scope)
+        for (label, ssh_profile, remote, expected) in [
+            ("bundled idle", false, RemoteConnectionState::Idle, "local"),
+            (
+                "ssh profile selected, nothing dialed",
+                true,
+                RemoteConnectionState::Idle,
+                "remote",
+            ),
+            (
+                "bundled with a live remote session",
+                false,
+                RemoteConnectionState::Connected,
+                "remote",
+            ),
+        ] {
+            let state = crate::workspace_scope::test_backend_state();
+            if ssh_profile {
+                state.set_active(ActiveBackend::External {
+                    id: "ssh-dev".to_string(),
+                    kind: "ssh",
+                });
+            }
+            *state.remote_state.write().unwrap() = remote;
+            let active = state.active_backend();
+            let payload = bootstrap_payload(
+                None,
+                r"C:\work",
+                active.id(),
+                active.kind(),
+                0,
+                crate::workspace_scope::remote_scope_declared(&state),
+            );
+            assert_eq!(payload.workspace_scope, expected, "{label}");
+            assert_eq!(
+                crate::workspace_scope::require_local_scope(&state).is_err(),
+                expected == "remote",
+                "the guard must refuse exactly where the payload says remote"
+            );
+        }
     }
 }
