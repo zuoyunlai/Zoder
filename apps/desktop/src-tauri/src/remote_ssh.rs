@@ -63,6 +63,18 @@ const SSH_ENV_WHITELIST: &[&str] = &[
 /// - `ConnectTimeout` bounds the dial; the profile value is in milliseconds,
 ///   SSH's flag takes seconds, with a 1-second floor so a sub-second value
 ///   cannot produce `ConnectTimeout=0` (which means "no limit").
+/// - `-T` forbids local TTY allocation, leaving stdin/stdout to the ACP byte
+///   stream (`TECH.md:75`). None of the three chains that consume this list
+///   (session spawn, dial probe, terminal) has a tty stdin today -- the session
+///   pipes it and the other two null it -- and no `-t`/`-tt` is ever emitted, so
+///   OpenSSH would not allocate a PTY anyway. The flag is therefore a *forward
+///   pin*: it makes the implicit contract explicit so that a later change to one
+///   of those stdio wirings cannot silently turn the protocol stream into an
+///   echo-translating terminal.
+/// - `ServerAliveInterval` / `ServerAliveCountMax` notice a half-open dial. A TCP
+///   connection to a peer that vanished keeps accepting writes into the kernel
+///   buffer, so without a probe a dead session looks alive forever. `BatchMode`
+///   plays no part here: it only suppresses interactive prompts, never keepalive.
 pub fn ssh_common_args(profile: &BackendTransport) -> Vec<String> {
     let BackendTransport::Ssh {
         port,
@@ -77,6 +89,8 @@ pub fn ssh_common_args(profile: &BackendTransport) -> Vec<String> {
     let timeout_secs = (*connect_timeout_ms / 1000).max(1);
 
     let mut args = vec![
+        // -- TTY pin -----------------------------------------------------------
+        "-T".to_string(),
         // -- Hardening flags --------------------------------------------------
         "-F".to_string(),
         "none".to_string(),
@@ -94,6 +108,10 @@ pub fn ssh_common_args(profile: &BackendTransport) -> Vec<String> {
         "ProxyJump=none".to_string(),
         "-o".to_string(),
         format!("ConnectTimeout={timeout_secs}"),
+        "-o".to_string(),
+        "ServerAliveInterval=15".to_string(),
+        "-o".to_string(),
+        "ServerAliveCountMax=3".to_string(),
         // -- Connection parameters --------------------------------------------
         "-p".to_string(),
         port.to_string(),
@@ -108,6 +126,14 @@ pub fn ssh_common_args(profile: &BackendTransport) -> Vec<String> {
 }
 
 /// Builds the argv for a hardened SSH invocation from a validated profile.
+///
+/// `--` sits after every option and before the destination (`TECH.md:71`,
+/// `:76`): it ends option parsing, so neither the destination nor the remote
+/// command can be re-read as an `ssh.exe` client option. Validation already
+/// rejects an option-leading host/user, so this is the second of the two
+/// independent barriers, and it additionally closes the vector validation does
+/// *not* cover -- a `remote_command` that begins with `-` reaches OpenSSH's
+/// argument parser before the remote shell does.
 pub fn build_ssh_argv(profile: &BackendTransport) -> Vec<String> {
     let common = ssh_common_args(profile);
     if common.is_empty() {
@@ -125,6 +151,7 @@ pub fn build_ssh_argv(profile: &BackendTransport) -> Vec<String> {
 
     let mut argv = vec!["ssh".to_string()];
     argv.extend(common);
+    argv.push("--".to_string());
     argv.push(format!("{user}@{host}"));
     argv.push(remote_command.clone());
 
@@ -854,6 +881,107 @@ mod tests {
         }
         let argv = build_ssh_argv(&profile);
         assert!(argv.contains(&"ConnectTimeout=1".to_string()));
+    }
+
+    /// `TECH.md:55-71` lists `-T` and both keepalive options in the argv block, so
+    /// they are required by the spec rather than inferred as good practice. They
+    /// land in `ssh_common_args`, which the session, dial-probe, terminal and SFTP
+    /// chains all build on, so this asserts the shared list once.
+    #[test]
+    fn ssh_argv_carries_the_tty_pin_and_keepalives_the_spec_lists() {
+        let common = ssh_common_args(&ssh_profile());
+
+        assert!(
+            common.contains(&"-T".to_string()),
+            "no local TTY allocation"
+        );
+        assert!(common
+            .windows(2)
+            .any(|w| w[0] == "-o" && w[1] == "ServerAliveInterval=15"));
+        assert!(common
+            .windows(2)
+            .any(|w| w[0] == "-o" && w[1] == "ServerAliveCountMax=3"));
+        // Shape pin, matching the spec block: options travel as separate
+        // `-o` + `KEY=value` elements, never glued into one argv string.
+        assert!(
+            !common.iter().any(|a| a
+                .strip_prefix("-o")
+                .is_some_and(|rest| rest.starts_with("ServerAlive"))),
+            "keepalive options must be separate -o pairs, got {common:?}"
+        );
+    }
+
+    /// The `--` terminator only defends anything if its *position* is right: after
+    /// every option, immediately before the destination, with the remote command
+    /// last. A `--` that drifts to the end of argv would silently protect nothing.
+    #[test]
+    fn ssh_argv_option_terminator_ends_options_before_the_destination() {
+        let argv = build_ssh_argv(&ssh_profile());
+
+        assert_eq!(
+            argv.iter().filter(|a| *a == "--").count(),
+            1,
+            "exactly one terminator, got {argv:?}"
+        );
+        let terminator = argv.iter().position(|a| a == "--").expect("missing --");
+        let destination = argv
+            .iter()
+            .position(|a| a == "deploy@example.com")
+            .expect("missing destination");
+        assert_eq!(
+            terminator + 1,
+            destination,
+            "-- must be last of the options"
+        );
+        assert_eq!(
+            destination + 1,
+            argv.len() - 1,
+            "the remote command must be the final element"
+        );
+        // Nothing may sit between the terminator and the destination, and every
+        // option must sit before it: that is the whole contract `--` has to keep.
+        assert_eq!(
+            &argv[terminator..],
+            &[
+                "--".to_string(),
+                "deploy@example.com".to_string(),
+                "goose session".to_string()
+            ],
+            "tail must be exactly terminator, destination, remote command"
+        );
+    }
+
+    /// R2's "double barrier" made concrete: a `remote_command` that starts with `-`
+    /// is what `validate_profile` does NOT reject (it is user-trusted content passed
+    /// as one argv element), and without the terminator `ssh.exe` would consume it as
+    /// a client option. With the terminator it can only be the remote command.
+    #[test]
+    fn option_leading_remote_command_stands_after_the_terminator() {
+        const HOSTILE: &str = "-oProxyCommand=id>x";
+
+        let mut profile = ssh_profile();
+        if let BackendTransport::Ssh {
+            ref mut remote_command,
+            ..
+        } = profile
+        {
+            *remote_command = HOSTILE.to_string();
+        }
+        let argv = build_ssh_argv(&profile);
+
+        assert_eq!(argv.last().map(String::as_str), Some(HOSTILE));
+        let terminator = argv.iter().position(|a| a == "--").expect("missing --");
+        let command_at = argv.len() - 1;
+        assert!(
+            terminator < command_at,
+            "the remote command must be past the terminator, got {argv:?}"
+        );
+        // Untouched as a single element: no splitting, no quoting, no re-ordering.
+        assert_eq!(
+            argv.iter().filter(|a| a.as_str() == HOSTILE).count(),
+            1,
+            "{argv:?}"
+        );
     }
 
     #[test]
