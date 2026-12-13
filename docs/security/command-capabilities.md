@@ -1,10 +1,12 @@
 # 高风险命令门控清单
 
-本文件是 Track B（高风险命令 capability 分组）的输入：先列需要显式授权的 40 条高风险命令（写盘 / 起进程 / 暴露网络 / 秘密 / 改仓库状态）。注册表里其余 108 条命令同样要显式授权，原因见文末「app ACL 是全有或全无」。
+本文件是 Track B（高风险命令 capability 分组）的输入：先列需要显式授权的 46 条高风险命令（写盘 / 起进程 / 暴露网络 / 秘密 / 改仓库状态 / 越界读）。注册表里其余 102 条命令同样要显式授权，原因见文末「app ACL 是全有或全无」。
+
+分组只影响本文件的可读性：`build.rs:168-173` 把整个 `GATED_COMMANDS` 扁平传给 `AppManifest::commands`，high 与 baseline 两组生成同样 11 行的 `allow-*`/`deny-*` TOML，`capabilities/default.json` 又把 148 条全授给 `main`。**把一条命令从 baseline 移到 high 不改任何运行期行为**（机械核实于 2026-12-14，见下节），改的是这张表作为 Track B 输入的准确性。
 
 ## 依据（已逐条核对）
 
-- 命令注册表：`apps/desktop/src-tauri/src/main.rs:355-504` 的 `invoke_handler`（148 条）。下列 40 条高风险命令加 4 条跨主机只读命令全部在注册表中，无虚构命令。
+- 命令注册表：`apps/desktop/src-tauri/src/main.rs:355-504` 的 `invoke_handler`（148 条）。下列 42 条本机高风险命令加 4 条跨主机只读命令（共 46 条，与 `build.rs` 的 high 组计数一致）全部在注册表中，无虚构命令。
 - 命令定义（`#[tauri::command]` 下一行的 `pub fn`）：
   - `workspace.rs`：1001 `write_workspace_file`、1663 `create_workspace_entry`、1676 `rename_workspace_entry`、1689 `delete_workspace_entry`、2013 `workspace_git_checkout`、2143 `open_path`、2164 `reveal_path`
   - `terminal.rs`：806 `terminal_start`、1043 `terminal_input`、1113 `terminal_resize`、1175 `terminal_restart`、1145 `terminal_stop`、1159 `terminal_stop_all`

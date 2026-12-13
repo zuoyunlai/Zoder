@@ -50,10 +50,24 @@ const GATED_COMMANDS: &[&str] = &[
     "backend_token_set",
     "backend_token_clear",
     "backend_test",
+    // Spawns `%SystemRoot%\System32\where.exe` per dependency (backend.rs
+    // `spawn_where`), with no user confirmation: the group rule says process spawn
+    // is high. Declaring here and grouping here are the same flat list, so moving
+    // these six changed no runtime behaviour -- see
+    // docs/security/command-capabilities.md.
+    "backend_probe_presets",
+    "backend_resolve_preset",
     "remote_connect",
     "remote_disconnect",
     "remote_test",
     "terminal_start_ssh",
+    // Cross-host reads: the category the security doc itself gives them is
+    // "越界读", and their path constraint is enforced by the *remote* realpath, not
+    // by anything checked locally.
+    "remote_fs_list",
+    "remote_fs_read_text",
+    "remote_fs_stat",
+    "remote_fs_realpath",
     // Baseline: remaining registered commands, granted so nothing regresses
     "bootstrap",
     "has_provider_key",
@@ -154,15 +168,9 @@ const GATED_COMMANDS: &[&str] = &[
     "backend_list",
     "backend_status",
     "backend_test_cancel",
-    "backend_probe_presets",
-    "backend_resolve_preset",
     "backend_env_present",
     "backend_token_present",
     "remote_status",
-    "remote_fs_list",
-    "remote_fs_read_text",
-    "remote_fs_stat",
-    "remote_fs_realpath",
 ];
 
 fn main() {
