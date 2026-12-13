@@ -2795,11 +2795,15 @@ mod tests {
     /// **Half 1** runs the real production probe against the real `ssh.exe` the
     /// production resolver picks, with the cancel raised by the real
     /// `backend_test_cancel` command, and then scans the OS for leftover `ssh.exe`.
-    /// It cannot show a child being killed *mid-dial* on this machine: the
-    /// whitelist `apply_env_whitelist` hands the child is not enough for an OpenSSH
-    /// client to keep a socket open (see the `[1b]` line it prints), so the dial is
-    /// over in a few hundred milliseconds. The empty survivor scan is still a real
-    /// scan of a real run; it just is not evidence about `kill()`.
+    /// When it was last run it could not show a child being killed *mid-dial*: the
+    /// whitelist then handed the child four variables, which is not enough for an
+    /// OpenSSH client to keep a socket open (see the `[1b]` line it printed), so the
+    /// dial was over in a few hundred milliseconds. T020a measured that gap and
+    /// closed it -- `PROGRAMDATA` and `SystemRoot` are whitelisted now, and the same
+    /// argv reaches the host. So a fresh run *may* now catch a real in-flight dial;
+    /// re-read `[1b]` rather than assuming either way. The empty survivor scan is a
+    /// real scan of a real run either way; on its own it is not evidence about
+    /// `kill()`.
     ///
     /// **Half 2** is that evidence. It supervises a real, long-lived child through
     /// `SshSupervisor::start_command` -- the seam `remote_ssh.rs` documents for
@@ -4314,15 +4318,29 @@ mod tests {
         std::fs::remove_dir_all(root).ok();
     }
 
-    /// The shape the product actually hits on the Windows default path: the child exited
-    /// and left **nothing** in the pipe. An empty stderr is not a category, so the tag is
-    /// the catch-all `unknown` and the details are empty -- nothing invented to fill it.
+    /// A child that exited and left **nothing** in the pipe. An empty stderr is not
+    /// a category, so the tag is the catch-all `unknown` and the details are empty
+    /// -- nothing invented to fill it.
     ///
-    /// Sibling of the test above, and it exists because a real machine reaches this
-    /// branch, not the missing-command one: with the current `SSH_ENV_WHITELIST` the
-    /// System32 client dies silently with zero stderr bytes, so every named AC-008 class
-    /// is unreachable and only `unknown` is observable (see the report's 顾虑 7). T019c's
-    /// UI whitelist has to render this tag, so it is pinned here rather than guessed there.
+    /// Sibling of the test above. Its doc comment used to claim this was what the
+    /// product hits on the Windows default path, and **T020a measured that the
+    /// causal half of the claim was wrong**. Reproduced from inside `remote_ssh.rs`
+    /// with the product's own `apply_env_whitelist` + hardened argv against
+    /// `C:\Windows\System32\OpenSSH\ssh.exe` (9.5p2): the old four-variable
+    /// whitelist really did give `exit 255` with **zero stderr bytes** -- the silent
+    /// symptom is real, and the Node-side emulation of it was sound. But it was not
+    /// a property of "the Windows path", it was a property of two stripped
+    /// variables: adding `PROGRAMDATA` back moves the same dial to a *non-empty*
+    /// `ssh: Could not resolve hostname …`, and adding `SystemRoot` (which Winsock
+    /// needs to load its name-space providers) completes it to a live session that
+    /// runs the remote command. Both names are in `SSH_ENV_WHITELIST` now, so on
+    /// the default path the named AC-008 classes are reachable and observable.
+    ///
+    /// The test keeps its place for a different reason: a child that is killed,
+    /// crashes before writing, or is reaped by the job object still leaves an
+    /// empty pipe, and that must still land on `unknown` rather than on a
+    /// manufactured category. T019c's UI whitelist has to render this tag either
+    /// way, so it is pinned here rather than guessed there.
     #[cfg(windows)]
     #[test]
     fn reconcile_degrades_a_child_that_said_nothing_to_unknown() {

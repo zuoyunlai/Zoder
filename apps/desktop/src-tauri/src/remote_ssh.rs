@@ -19,7 +19,26 @@ use std::time::Duration;
 /// The only environment variables an SSH child inherits from Zoder. Everything
 /// else (`ZODER_*`, provider API keys, the secret-broker token) is dropped by
 /// `env_clear`; nothing from the host may leak into the remote session.
-const SSH_ENV_WHITELIST: &[&str] = &["PATH", "HOME", "USERPROFILE", "TERM"];
+///
+/// `PROGRAMDATA` and `SystemRoot` are not conveniences; measured on the product
+/// default client (`C:\Windows\System32\OpenSSH\ssh.exe`, 9.5p2), the four
+/// variables above make the child exit 255 **without writing a single stderr
+/// byte**, so no AC-008 category can ever be named and the user sees a bodyless
+/// failure. `PROGRAMDATA` is what Win32-OpenSSH consults for its machine-level
+/// config location -- its name alone is enough, an empty or bogus value also
+/// clears the exit. `SystemRoot` is what the Winsock resolver under
+/// `getaddrinfo` loads its providers from, and it must carry its real value:
+/// an empty or wrong one gets as far as `ssh: Could not resolve hostname`.
+/// Both names are absent from a POSIX environment, where re-injecting them is
+/// simply a no-op, so the list stays one constant rather than splitting by cfg.
+const SSH_ENV_WHITELIST: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "TERM",
+    "PROGRAMDATA",
+    "SystemRoot",
+];
 
 /// The flags shared by every Zoder-initiated `ssh` invocation: the hardening
 /// options plus the connection parameters (port, identity file). Both the
@@ -1616,6 +1635,86 @@ mod tests {
             classify_ssh_error("SSH spawn failed: program not found").type_tag(),
             "missing_ssh",
             "the prefixed form must still classify as a missing client"
+        );
+    }
+
+    /// A8 guard: the SSH child env must keep the two Windows names the product
+    /// default client needs. Measured on this machine in T020a against
+    /// `C:\Windows\System32\OpenSSH\ssh.exe` (9.5p2) through
+    /// `apply_env_whitelist` + the hardened argv:
+    ///
+    /// - without `PROGRAMDATA` the child exits 255 **with zero stderr bytes** --
+    ///   not even a category to classify, so `remote_connect` reports a bodyless
+    ///   failure that reads as "ssh.exe is broken";
+    /// - without `SystemRoot` it reaches the resolver and dies at
+    ///   `ssh: Could not resolve hostname <anything>`, which reads as a DNS problem
+    ///   on a host that is plainly reachable.
+    ///
+    /// Asserted through `apply_env_whitelist` rather than against the constant, so
+    /// an edit that keeps the list but stops re-injecting from the parent also
+    /// fails here. Scoped to "if the parent has it, the child gets it" so it stays
+    /// honest on a machine whose environment lacks the name.
+    #[cfg(windows)]
+    #[test]
+    fn ssh_child_env_keeps_the_names_windows_openssh_needs() {
+        let mut command = Command::new("ssh");
+        apply_env_whitelist(&mut command, &[]);
+        let forwarded: Vec<String> = command
+            .get_envs()
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect();
+
+        for name in ["PROGRAMDATA", "SystemRoot"] {
+            if std::env::var_os(name).is_none() {
+                continue;
+            }
+            assert!(
+                forwarded.iter().any(|kept| kept.eq_ignore_ascii_case(name)),
+                "the SSH child env dropped {name}; it holds {forwarded:?}. On the \
+                 System32 client that is a silent exit 255 (no PROGRAMDATA) or a \
+                 bogus resolve failure (no SystemRoot) -- see SSH_ENV_WHITELIST."
+            );
+        }
+    }
+
+    /// The other half of the A8 fix: widening the list must not quietly become
+    /// "inherit everything". A secret-shaped name is still dropped, a name the
+    /// caller passed still keeps the caller's value instead of the host's, and
+    /// anything outside the whitelist never reaches the child at all.
+    #[test]
+    fn widened_env_whitelist_still_drops_everything_else() {
+        let env = vec![
+            ("PROGRAMDATA".to_string(), "C:\\caller-wins".to_string()),
+            ("ZODER_SECRET_BROKER_TOKEN".to_string(), "tok".to_string()),
+            ("SSH_AUTH_SOCK".to_string(), "/x/y/S.x".to_string()),
+        ];
+        let mut command = Command::new("ssh");
+        apply_env_whitelist(&mut command, &env);
+        let kept: Vec<(String, String)> = command
+            .get_envs()
+            .map(|(name, value)| {
+                (
+                    name.to_string_lossy().into_owned(),
+                    value
+                        .map(|v| v.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                )
+            })
+            .collect();
+
+        assert!(
+            !kept.iter().any(|(name, _)| name.starts_with("ZODER_")),
+            "a ZODER_* name reached the SSH child: {kept:?}"
+        );
+        assert!(
+            !kept.iter().any(|(name, _)| name == "SSH_AUTH_SOCK"),
+            "SSH_AUTH_SOCK is not whitelisted and must not be forwarded: {kept:?}"
+        );
+        assert!(
+            kept.iter()
+                .any(|(name, value)| name.eq_ignore_ascii_case("PROGRAMDATA")
+                    && value == "C:\\caller-wins"),
+            "the caller's own value must survive the host re-injection: {kept:?}"
         );
     }
 }
