@@ -651,11 +651,9 @@ fn clear_cache(state: &LspState) {
 }
 
 #[tauri::command]
-pub fn lsp_invalidate_cache(
-    backend: tauri::State<'_, crate::goose::BackendState>,
-    state: tauri::State<'_, LspState>,
-) -> Result<(), String> {
-    crate::workspace_scope::require_local_scope(&backend)?;
+pub fn lsp_invalidate_cache(state: tauri::State<'_, LspState>) -> Result<(), String> {
+    // R5 F3: unguarded on purpose; the cache holds entries this app already diagnosed
+    // locally, and refusing to drop them under a remote scope strands them.
     clear_cache(state.inner());
     Ok(())
 }

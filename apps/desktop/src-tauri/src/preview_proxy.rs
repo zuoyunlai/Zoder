@@ -164,11 +164,10 @@ pub fn preview_status(
 }
 
 #[tauri::command]
-pub fn preview_close(
-    state: tauri::State<'_, crate::goose::BackendState>,
-    preview: tauri::State<'_, PreviewState>,
-) -> Result<(), String> {
-    crate::workspace_scope::require_local_scope(&state)?;
+pub fn preview_close(preview: tauri::State<'_, PreviewState>) -> Result<(), String> {
+    // R5 F3: unguarded on purpose -- closing the loopback listener takes no path, and
+    // refusing it held the port open for the whole remote session while
+    // `void closePreview()` in App.tsx turned the refusal into an unhandled rejection.
     preview.proxy.clear();
     if let Ok(mut last) = preview.last.lock() {
         *last = None;

@@ -139,11 +139,9 @@ pub fn prepare_workspace_html(
 }
 
 #[tauri::command]
-pub fn release_workspace_html(
-    backend: tauri::State<'_, crate::goose::BackendState>,
-    state: tauri::State<'_, HtmlState>,
-) -> Result<(), String> {
-    crate::workspace_scope::require_local_scope(&backend)?;
+pub fn release_workspace_html(state: tauri::State<'_, HtmlState>) -> Result<(), String> {
+    // R5 F3: unguarded on purpose; releases the app's own ticket server, takes no
+    // path, so nothing can fall back to the local filesystem.
     if let Ok(guard) = state.server.lock() {
         if let Some(server) = guard.as_ref() {
             server.clear();
@@ -195,11 +193,10 @@ pub fn prepare_app_html(
 }
 
 #[tauri::command]
-pub fn release_app_html(
-    backend: tauri::State<'_, crate::goose::BackendState>,
-    state: tauri::State<'_, HtmlState>,
-) -> Result<(), String> {
-    crate::workspace_scope::require_local_scope(&backend)?;
+pub fn release_app_html(state: tauri::State<'_, HtmlState>) -> Result<(), String> {
+    // R5 F3: unguarded on purpose. Below this is `cleanup_app_previews`, so a refusal
+    // left exported app HTML -- which can carry session data -- in %TEMP% for the
+    // whole session.
     if let Ok(guard) = state.app_server.lock() {
         if let Some(server) = guard.as_ref() {
             server.clear();

@@ -127,11 +127,8 @@ pub fn prepare_workspace_media(
 }
 
 #[tauri::command]
-pub fn release_workspace_media(
-    backend: tauri::State<'_, crate::goose::BackendState>,
-    state: tauri::State<'_, MediaState>,
-) -> Result<(), String> {
-    crate::workspace_scope::require_local_scope(&backend)?;
+pub fn release_workspace_media(state: tauri::State<'_, MediaState>) -> Result<(), String> {
+    // R5 F3: unguarded on purpose; frees the app's own media server, takes no path.
     if let Ok(guard) = state.server.lock() {
         if let Some(server) = guard.as_ref() {
             server.clear();

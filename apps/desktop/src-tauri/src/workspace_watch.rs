@@ -64,11 +64,12 @@ pub fn watch_workspace(
 }
 
 #[tauri::command]
-pub fn unwatch_workspace(
-    backend: tauri::State<'_, crate::goose::BackendState>,
-    state: tauri::State<'_, WatchState>,
-) -> Result<(), String> {
-    crate::workspace_scope::require_local_scope(&backend)?;
+pub fn unwatch_workspace(state: tauri::State<'_, WatchState>) -> Result<(), String> {
+    // R5 F3: unguarded on purpose. A watcher started while the workspace was local
+    // keeps emitting `workspace-changed` into a remote session, and its handler then
+    // hits the local-scope refusal -- so guarding the release turned teardown into an
+    // error loop for the rest of the session. It takes no path, so nothing can land on
+    // the local filesystem. See the module note in workspace_scope.rs.
     state.stop_current();
     Ok(())
 }

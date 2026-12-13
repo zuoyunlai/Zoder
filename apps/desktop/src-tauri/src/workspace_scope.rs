@@ -1,3 +1,13 @@
+//! Scope guards for the local/remote workspace split (FR-005, FR-007).
+//!
+//! Six commands are deliberately NOT guarded, even under a remote scope:
+//! `unwatch_workspace`, `preview_close`, `release_workspace_html`, `release_app_html`,
+//! `release_workspace_media`, `lsp_invalidate_cache`. They take no path and only free
+//! state this process created (a watcher, a loopback listener, a temp dir, a cache),
+//! so there is no local filesystem for them to fall back to -- refusing them would
+//! leave the resource held for the whole remote session (R5 F3; see
+//! `release_only_commands_stay_unguarded`). Do not add a guard back here.
+
 use crate::bootstrap::RemoteConnectionState;
 use crate::goose::{ActiveBackend, BackendState};
 
@@ -257,5 +267,103 @@ mod tests {
             result.unwrap_err(),
             "远程文件访问只能使用当前已连接的后端配置"
         );
+    }
+
+    // ---- R5 F3: the six release-only commands stay unguarded --------------
+
+    /// One command's body, signature to its closing brace. `tauri::State` cannot
+    /// be built in a unit test, so the release paths are pinned structurally.
+    fn command_body(source: &str, signature: &str) -> String {
+        let start = source
+            .find(signature)
+            .unwrap_or_else(|| panic!("no {signature} in the source"));
+        let rest = &source[start..];
+        let end = rest.find("\n}").unwrap_or(rest.len());
+        rest[..end].to_string()
+    }
+
+    /// The six commands that only free state this app created take no path, so a
+    /// refusal could never protect the local filesystem -- it only kept the
+    /// resource held (a running watcher, a bound loopback port, exported HTML in
+    /// %TEMP%, a cache) for the rest of the remote session. Pinned as source order
+    /// because the strongest form of the exemption is structural: the command no
+    /// longer receives `BackendState`, so a scope read is not expressible there.
+    #[test]
+    fn release_only_commands_stay_unguarded() {
+        let unguarded = [
+            (
+                "workspace_watch.rs",
+                include_str!("workspace_watch.rs"),
+                "pub fn unwatch_workspace(",
+            ),
+            (
+                "preview_proxy.rs",
+                include_str!("preview_proxy.rs"),
+                "pub fn preview_close(",
+            ),
+            (
+                "html_preview.rs",
+                include_str!("html_preview.rs"),
+                "pub fn release_workspace_html(",
+            ),
+            (
+                "html_preview.rs",
+                include_str!("html_preview.rs"),
+                "pub fn release_app_html(",
+            ),
+            (
+                "media.rs",
+                include_str!("media.rs"),
+                "pub fn release_workspace_media(",
+            ),
+            (
+                "lsp.rs",
+                include_str!("lsp.rs"),
+                "pub fn lsp_invalidate_cache(",
+            ),
+        ];
+
+        for (file, source, signature) in unguarded {
+            let body = command_body(source, signature);
+            for forbidden in ["require_local_scope", "BackendState", "remote_state"] {
+                assert!(
+                    !body.contains(forbidden),
+                    "{file}::{signature} reached for {forbidden} again; it takes no path, \
+                     so a refusal leaks the resource it exists to free (module note, \
+                     workspace_scope.rs)"
+                );
+            }
+        }
+
+        // The exemption is scoped to the release paths: guarding a command that *does*
+        // take a path must still be there, or the loop above proves nothing.
+        for (file, source, signature) in [
+            (
+                "workspace_watch.rs",
+                include_str!("workspace_watch.rs"),
+                "pub fn watch_workspace(",
+            ),
+            (
+                "html_preview.rs",
+                include_str!("html_preview.rs"),
+                "pub fn prepare_workspace_html(",
+            ),
+            (
+                "media.rs",
+                include_str!("media.rs"),
+                "pub fn prepare_workspace_media(",
+            ),
+            (
+                "preview_proxy.rs",
+                include_str!("preview_proxy.rs"),
+                "pub fn preview_open(",
+            ),
+        ] {
+            let body = command_body(source, signature);
+            assert!(
+                body.contains("require_local_scope"),
+                "{file}::{signature} takes a path and lost its scope guard"
+            );
+        }
     }
 }
