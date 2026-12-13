@@ -440,6 +440,32 @@ pub fn read_stderr(stderr: &mut ChildStderr) -> String {
 /// head budget: the failure line is the first thing a dying child writes.
 pub const EXIT_STDERR_READ_BYTES: usize = 8 * 1024;
 
+/// Reads at most [`EXIT_STDERR_READ_BYTES`] from a child's stderr pipe and consumes
+/// the handle. The single implementation behind both drains, so a caller that has a
+/// [`SshSupervisor`] and one that only has a raw `Child` cannot diverge in budget or
+/// in UTF-8 policy (whole-branch review B3: the probe had no way to read what the
+/// child actually said).
+///
+/// Same precondition as [`SshSupervisor::drain_exit_stderr`]: the child must already
+/// have exited or been killed and reaped, or the read parks waiting for bytes.
+pub fn drain_child_exit_stderr(pipe: &mut Option<ChildStderr>) -> String {
+    let Some(mut pipe) = pipe.take() else {
+        return String::new();
+    };
+    let mut collected: Vec<u8> = Vec::new();
+    let mut buf = [0u8; 4096];
+    while collected.len() < EXIT_STDERR_READ_BYTES {
+        let want = (EXIT_STDERR_READ_BYTES - collected.len()).min(buf.len());
+        match pipe.read(&mut buf[..want]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => collected.extend_from_slice(&buf[..n]),
+        }
+    }
+    // A pipe cut off mid-sequence loses that one character to the replacement
+    // glyph; the classifier keeps matching the ASCII spellings alongside it.
+    String::from_utf8_lossy(&collected).into_owned()
+}
+
 /// Applies the environment whitelist to an SSH child: nothing from Zoder's own
 /// environment reaches the process except the whitelisted names, and a value
 /// the caller passed explicitly is never overwritten by the host one. Shared
@@ -715,21 +741,7 @@ impl SshSupervisor {
     /// byte budget is also the size of the field the result lands in, and the reason
     /// a dead child died is in the head of the stream, not the tail.
     pub fn drain_exit_stderr(&mut self) -> String {
-        let Some(mut pipe) = self.stderr.take() else {
-            return String::new();
-        };
-        let mut collected: Vec<u8> = Vec::new();
-        let mut buf = [0u8; 4096];
-        while collected.len() < EXIT_STDERR_READ_BYTES {
-            let want = (EXIT_STDERR_READ_BYTES - collected.len()).min(buf.len());
-            match pipe.read(&mut buf[..want]) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => collected.extend_from_slice(&buf[..n]),
-            }
-        }
-        // A pipe cut off mid-sequence loses that one character to the replacement
-        // glyph; the classifier keeps matching the ASCII spellings alongside it.
-        String::from_utf8_lossy(&collected).into_owned()
+        drain_child_exit_stderr(&mut self.stderr)
     }
 
     /// Stops the child and closes the job object, terminating the tree.
@@ -1749,6 +1761,44 @@ mod tests {
         assert_eq!(supervisor.drain_exit_stderr(), "");
 
         std::fs::remove_dir_all(root).ok();
+    }
+
+    /// B3: the two drains are one implementation. The byte budget and the UTF-8 policy
+    /// live in `drain_child_exit_stderr` alone; if the supervisor grew a second copy, the
+    /// connect path and the probe could report different amounts of the same child's
+    /// stderr, and the cap test above would only cover one of them.
+    #[test]
+    fn the_two_stderr_drains_share_one_implementation() {
+        // `production_source` stops at the first `#[cfg(test)]` in the file, which sits in
+        // a doc comment above both drains, so the module marker is the stop that works.
+        let whole = include_str!("remote_ssh.rs");
+        let source = &whole[..whole
+            .find("#[cfg(test)]\nmod tests")
+            .expect("no test module to stop at")];
+
+        let shared = body_of(source, "pub fn drain_child_exit_stderr(");
+        assert!(
+            shared.contains("EXIT_STDERR_READ_BYTES"),
+            "the shared drain no longer owns the byte budget"
+        );
+
+        let supervisor = body_of(source, "pub fn drain_exit_stderr(&mut self) -> String {");
+        let supervisor = supervisor.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            supervisor.contains("drain_child_exit_stderr(&mut self.stderr)"),
+            "SshSupervisor::drain_exit_stderr is no longer a thin delegation: {supervisor}"
+        );
+        for copied in [
+            "EXIT_STDERR_READ_BYTES",
+            "from_utf8_lossy",
+            "read(&mut buf",
+            "let mut collected",
+        ] {
+            assert!(
+                !supervisor.contains(copied),
+                "the supervisor keeps its own copy of the drain ({copied:?}): {supervisor}"
+            );
+        }
     }
 
     /// The read is bounded by the loop, not by the kernel: a child still writing has

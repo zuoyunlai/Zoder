@@ -2239,8 +2239,12 @@ fn run_remote_ssh_probe(
                     Err(_) => break,
                 }
             }
+            // The pipe is read *after* the child is reaped, never before: reading a
+            // live child parks this thread until the next byte (see
+            // `SshSupervisor::drain_exit_stderr`).
             let _ = child.kill();
             let _ = child.wait();
+            let stderr = crate::remote_ssh::drain_child_exit_stderr(&mut child.stderr);
 
             if cancelled {
                 cancelled_remote_test_view()
@@ -2252,21 +2256,43 @@ fn run_remote_ssh_probe(
                     elapsed_ms: None,
                 }
             } else {
-                RemoteTestView {
-                    ok: false,
-                    problems: Vec::new(),
-                    reason: Some("SSH 连接失败，子进程提前退出".to_string()),
-                    elapsed_ms: None,
-                }
+                ssh_probe_failure_view(&stderr, "SSH 连接失败，子进程提前退出")
             }
         }
         Err(error) if backend::is_cancelled(&error) => cancelled_remote_test_view(),
-        Err(error) => RemoteTestView {
-            ok: false,
-            problems: Vec::new(),
-            reason: Some(error),
-            elapsed_ms: None,
-        },
+        Err(error) => {
+            // Nothing was spawned, so there is no stderr to read; `error` is
+            // already either our own sentence or the spawn failure text. Same
+            // treatment as the killed-child arm for the same reason.
+            ssh_probe_failure_view(&error, "无法启动 SSH 探测")
+        }
+    }
+}
+
+/// The probe's answer for a dial that did not connect (T004, whole-branch B3).
+///
+/// `reason` is always the fixed sentence handed in, never the child's text: the
+/// panel renders that field as the headline of the result, so an unfiltered string
+/// would echo whatever `ssh.exe` printed straight to the screen (NFR-005). What the
+/// raw text *is* goes through the same two steps the connect path uses at
+/// [`connect_remote`]: [`crate::remote_ssh::classify_ssh_error`] for the tag and
+/// [`crate::remote_ssh::sanitize_stderr`] for the lines, both of which land in
+/// `problems`, which the panel already shows as copyable detail.
+///
+/// `reason` is the caller's fixed sentence, so the two arms can word themselves
+/// differently without either touching the child's text.
+fn ssh_probe_failure_view(raw: &str, reason: &str) -> RemoteTestView {
+    let classified = crate::remote_ssh::classify_ssh_error(raw);
+    let sanitized = crate::remote_ssh::sanitize_stderr(raw);
+    let mut problems = vec![format!("SSH 探测结果 [{}]", classified.type_tag())];
+    if !sanitized.is_empty() {
+        problems.push(sanitized);
+    }
+    RemoteTestView {
+        ok: false,
+        problems,
+        reason: Some(reason.to_string()),
+        elapsed_ms: None,
     }
 }
 
@@ -2733,6 +2759,55 @@ mod tests {
         );
     }
 
+    /// B3, in the two halves the view builder is answerable for. `reason` is the headline
+    /// the panel prints, so it is always the caller's fixed sentence: nothing the child
+    /// wrote reaches it (NFR-005 — a key path is exactly the value that must not be echoed).
+    /// What the child *did* say earns its place as a tag plus sanitised detail lines.
+    ///
+    /// The fixture is the real shape of an authentication failure, including a prompt line
+    /// carrying a key path, so both the classifier rule (`(publickey,password)`) and the
+    /// sanitiser rule (`password`) are exercised by the same input.
+    #[test]
+    fn the_probe_failure_view_hides_the_child_behind_a_fixed_reason() {
+        let raw = "Permission denied (publickey,password).\n\
+                   Enter password for C:\\Users\\victim\\.ssh\\id_ed25519:\n";
+
+        let view = ssh_probe_failure_view(raw, "SSH 连接失败，子进程提前退出");
+
+        assert!(!view.ok);
+        // (a) the headline: fixed text, and no fragment of the child's output in it.
+        assert_eq!(view.reason.as_deref(), Some("SSH 连接失败，子进程提前退出"));
+        for echo in [
+            "victim",
+            "id_ed25519",
+            "Enter password",
+            "(publickey",
+            "Permission denied",
+        ] {
+            assert!(
+                !view.reason.as_deref().unwrap_or_default().contains(echo),
+                "the reason echoed {echo:?} of the child's stderr: {:?}",
+                view.reason
+            );
+        }
+        // (b) the classification still arrives, as the tag the UI matches on.
+        assert!(
+            view.problems
+                .iter()
+                .any(|problem| problem.contains("[auth_failed]")),
+            "the failure view carries no type tag: {:?}",
+            view.problems
+        );
+        // And the detail it does show is the sanitised text, not the raw stream.
+        for problem in &view.problems {
+            assert!(
+                !problem.contains("Enter password") && !problem.contains("victim"),
+                "the failure view shows unsanitised stderr: {:?}",
+                view.problems
+            );
+        }
+    }
+
     /// Both cancel sources have to keep working on the dial, and neither may be
     /// dropped: the user's 取消 (FR-002) and app exit (the `:1015` startup
     /// semantics, which predate this task). Both go through
@@ -3163,6 +3238,39 @@ mod tests {
             probe[selected_at..].starts_with("if cancelled { cancelled_remote_test_view()"),
             "a poll-loop cancel no longer reaches the cancelled view: {}",
             &probe[selected_at..selected_at + 80]
+        );
+    }
+
+    /// B3's wiring, in the two places a later edit can silently undo it. The drain must
+    /// come *after* the child is reaped -- reading a live pipe parks this thread until the
+    /// next byte, which is the bug `SshSupervisor::drain_exit_stderr` documents -- and it
+    /// must go through the shared reader rather than a private reimplementation. Both
+    /// failure arms have to route through the view builder, or one of them is back to
+    /// echoing raw text as the headline.
+    #[test]
+    fn the_probe_reads_the_reaped_child_through_the_shared_drain() {
+        let source = production_source(include_str!("bootstrap.rs"));
+        // Folded so the shape survives `cargo fmt`: the claim is about the sequence of
+        // statements, not their indentation.
+        let probe = body_of(&source, "fn run_remote_ssh_probe(")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+
+        let waited_at = probe
+            .find("let _ = child.wait();")
+            .expect("the probe no longer reaps the child it killed");
+        let drained_at = probe
+            .find("drain_child_exit_stderr(")
+            .expect("the probe stopped using the shared stderr drain");
+        assert!(
+            waited_at < drained_at,
+            "the probe reads stderr before the child is reaped (wait={waited_at}, drain={drained_at})"
+        );
+        assert_eq!(
+            probe.matches("ssh_probe_failure_view(").count(),
+            2,
+            "a probe failure arm is no longer built by the shared view: {probe}"
         );
     }
 
