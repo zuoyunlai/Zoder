@@ -759,7 +759,14 @@ pub fn backend_delete(
     id: String,
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
+    sftp: State<'_, crate::remote_fs::SftpState>,
 ) -> Result<BackendListView, String> {
+    // Deleting the profile a live runtime belongs to retires that runtime below, so
+    // this is a runtime command and takes the same single claim as `remote_disconnect`
+    // (EB T011, ruling 2). Claiming it *before* the file is written is the point: a
+    // teardown landing between a switch's teardown and its start is exactly what that
+    // ruling exists to prevent, and the claim is held for the whole command.
+    let _runtime_guard = RESTART_GATE.enter().ok_or("后端正在切换或重启，请稍候")?;
     let mut removed: Option<backend::BackendProfile> = None;
     let (file, changed) = mutate_backends(|file| {
         removed = file
@@ -769,8 +776,8 @@ pub fn backend_delete(
             .cloned();
         backend::delete_profile(file, &id)
     })?;
-    if let Some(profile) = removed {
-        let (env_names, has_token) = credential_cleanup_plan(&profile);
+    if let Some(profile) = removed.as_ref() {
+        let (env_names, has_token) = credential_cleanup_plan(profile);
         if let Err(error) = secrets::clear_backend_credentials(&profile.id, &env_names) {
             crate::log_error!(
                 "secrets",
@@ -786,6 +793,44 @@ pub fn backend_delete(
                     profile.id
                 );
             }
+        }
+        // R2 F4 residual (B8): `delete_profile` re-points `active_id` at `bundled` in
+        // the file, but nothing stopped the runtime that profile was running. The bridge
+        // kept listening and `active_upstream_port` resolves the id *through
+        // backends.json*, so once the row was gone the deleted profile's loopback upstream
+        // port dropped out of `blocked_preview_ports` -- a preview page could then dial
+        // the still-live agent directly, skipping the one-time ticket and its audit.
+        // Reusing the teardown that `switch_runtime` and `remote_disconnect` already have
+        // closes the window; recording the resolved port as new `BackendState` would have
+        // meant a second source of truth for a fact the bridge already owns
+        // (AGENTS.md hard constraint 6).
+        if state.active_backend().id() == profile.id {
+            stop_running(&state);
+            // `delete_profile` decided this for the file; the in-memory pointer has to
+            // follow or `remote_scope_declared` keeps answering "remote" for a profile
+            // that no longer exists -- and every local path command stays refused.
+            state.set_active(ActiveBackend::Bundled);
+        }
+        // `remote_connect` never calls `set_active`, so a session can be bound to a
+        // profile that is not the active backend; that binding is the other half.
+        let remote_bound = state
+            .remote_profile_id
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_deref()
+            == Some(profile.id.as_str());
+        if remote_bound {
+            if retire_remote_session(&state) {
+                bump_reconnect_epoch(&state);
+            }
+            // A second ssh.exe child per open channel; none may outlive the profile.
+            sftp.close_all();
+            *state
+                .remote_profile_id
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            set_remote_state(&state, RemoteConnectionState::Idle, None);
+            emit_remote_changed(&app, &state);
         }
     }
     if changed {
@@ -2749,6 +2794,69 @@ mod tests {
     /// tag when the cancel arrives — while the startup path keeps `None`. Same
     /// two-layer split `remote_test_reports_a_missing_ssh_client_without_panicking`
     /// documents: the command itself is not drivable from `cargo test`.
+    /// B8 / R2 F4's real remainder: `delete_profile` already re-points the file's
+    /// `active_id` at `bundled`, but nothing stopped the runtime that profile was
+    /// running. The bridge kept listening, and `active_upstream_port` resolves the active
+    /// id *through backends.json* — once the row was gone it returned None and the deleted
+    /// profile's loopback upstream port dropped out of `blocked_preview_ports`, so a
+    /// preview page could dial the still-live agent and skip the ticket and the audit.
+    /// Pinned structurally because `tauri::State` cannot be built in a unit test; the
+    /// ORDER is the finding, so each check is "the condition precedes the teardown".
+    #[test]
+    fn backend_delete_retires_the_runtime_of_the_profile_it_removes() {
+        let source = production_source(include_str!("bootstrap.rs"));
+        let body = strip_line_comments(&body_of(&source, "pub fn backend_delete("));
+
+        // The claim is taken before the file is written; afterwards it is too late to
+        // exclude a switch that had already started its own teardown.
+        let gate = body.find("RESTART_GATE.enter()").expect(
+            "backend_delete no longer claims the runtime gate, so a teardown \
+                     here can land between a switch's stop and its start",
+        );
+        let mutate = body
+            .find("mutate_backends(")
+            .expect("backend_delete no longer writes through mutate_backends");
+        assert!(
+            gate < mutate,
+            "the gate is claimed after the file write: {body}"
+        );
+
+        let active_check = body
+            .find("state.active_backend().id() == profile.id")
+            .expect("backend_delete no longer asks whether the deleted profile is active");
+        let stopped = body.find("stop_running(&state)").expect(
+            "backend_delete stops no runtime, so a deleted profile keeps \
+                     listening and its port leaves the blocked list",
+        );
+        let repointed = body
+            .find("state.set_active(ActiveBackend::Bundled)")
+            .expect(
+                "the in-memory active pointer stays on a profile that is gone, so \
+                     remote_scope_declared answers remote forever",
+            );
+        assert!(
+            active_check < stopped && active_check < repointed,
+            "the teardown runs for every delete instead of the active one: {body}"
+        );
+
+        // The other half: `remote_connect` never calls `set_active`, so a live session can
+        // be bound to a profile that is not the active backend.
+        let remote_check = body.find("Some(profile.id.as_str())").expect(
+            "backend_delete no longer reads remote_profile_id, so a session \
+                     dialled without set_active survives the delete of its profile",
+        );
+        let retired = body
+            .find("retire_remote_session(&state)")
+            .expect("the bridge and the ssh child outlive the profile that authorised them");
+        let channels = body
+            .find("sftp.close_all()")
+            .expect("SFTP channels are a second ssh.exe child each and were left running");
+        assert!(
+            remote_check < retired && retired < channels,
+            "the remote teardown is unconditional or ordered after the channels close: {body}"
+        );
+    }
+
     #[test]
     fn the_connect_paths_hand_the_cancel_to_the_dial_and_settle_on_idle() {
         let source = production_source(include_str!("bootstrap.rs"));
