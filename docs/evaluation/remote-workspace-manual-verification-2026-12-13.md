@@ -236,8 +236,8 @@ Zoder 里先开特性开关 `RemoteWorkspace`，新建 profile：host / user / p
 
 第二轮（E 组）把**仪器自己所在的目录**也放一份可跑的 `ssh.exe`（还是 `marker.exe` 的副本），用来顶出
 「exe 目录」这一环在链里的位置；跑完即删除，目录回到只有 `marker/probe*` 的状态。D 组与 E 组在复审后
-按同样布局重跑过一次，六个条件块的 stdout 原样存在 `.build/pathext/transcript-2026-12-13.txt`
-（`.build/` 已被忽略，需要逐字证据时去那儿看）：
+按同样布局重跑过一次，两组各四个条件块（`probe3`/`probe4` × 父 PATH 未洗/已洗）的 stdout 原样存在
+`.build/pathext/transcript-2026-12-13.txt`（`.build/` 已被忽略，需要逐字证据时去那儿看）：
 
 | 用例 | 条件 | 父 PATH | 结果 |
 | --- | --- | --- | --- |
