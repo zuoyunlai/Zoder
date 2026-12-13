@@ -1008,8 +1008,13 @@ fn fail_start(state: &BackendState, expected_apply_epoch: u64, reason: String) -
 /// Teardown failures are logged, not propagated: a pid-file or job hiccup must
 /// not stop the user from switching, and FR-015 lets them retry.
 fn stop_running(state: &BackendState) {
-    // Dropping the bridge stops its loopback listener; its tunnels die with the
-    // upstream they pointed at.
+    // Dropping the bridge closes its loopback listener and raises the stop flag
+    // every live tunnel's watchdog reads, so an established tunnel is reaped within
+    // one tick (<= `HEARTBEAT_TIMEOUT / 3`) whatever the upstream turns out to be.
+    // For a child this app spawned, the kill below is a second and much faster bound;
+    // for the WebSocket transport -- whose upstream the app never spawned -- it is
+    // the only one, which is why the flag has to reach the tunnels and not just the
+    // accept loop.
     drop(state.take_proxy());
 
     // Take the supervisor out and release the `external` lock before the kill and
@@ -1837,7 +1842,16 @@ pub fn remote_status(state: State<'_, BackendState>) -> RemoteStatusView {
 /// `remote://changed` event and so cannot be driven from `cargo test` — the same
 /// split as [`run_remote_ssh_probe`]. Everything a caller must not skip is here,
 /// in the order that matters: the bridge goes first (dropping it closes the
-/// loopback listener), then the child, whose job object takes the process tree.
+/// loopback listener and stops the live tunnels through the bridge's own flag),
+/// then the child, whose job object takes the process tree.
+///
+/// The order is load-bearing in one direction only. Bridge-first means a tunnel can
+/// never be left holding a *live* upstream that this command has already retired --
+/// the SSH child's stop closes the pipes, which the pumps see as their own error, and
+/// the stop flag reaps anything still standing. Reversing it (kill first, bridge
+/// later) would not be a minute-scale window here, because the relay tears down on
+/// the closed upstream; it would be a problem only for an upstream this command does
+/// not own, which is exactly the case the stop flag now covers.
 ///
 /// The return value is what keeps the reconnect epoch honest: an idle
 /// `remote_disconnect` retires nothing, so the caller must not invalidate the
@@ -2843,6 +2857,47 @@ mod tests {
             !source.contains("ComSpec"),
             "a helper-process spawn returned to bootstrap.rs; the session pipes must \
              come from the SSH child and nothing else"
+        );
+    }
+
+    /// Every site that drops a bridge also stops the upstream behind it, in the same
+    /// scope. Measured rather than assumed: R1's round described all three sites as
+    /// bridge-first, and `main.rs` is the opposite way round (both supervisors stop,
+    /// then the bridge goes). That sequence is exactly what the bridge's own stop flag
+    /// makes unimportant -- the tunnels are reaped by the flag, and an upstream this
+    /// app spawned is killed besides -- so the lock pins the *pairing*, not the order:
+    /// a new drop site that stops nothing has to fail here and be looked at.
+    #[test]
+    fn every_bridge_drop_site_also_stops_its_upstream() {
+        let source = production_source(include_str!("bootstrap.rs"));
+        for signature in ["fn stop_running(", "fn retire_remote_session("] {
+            let body = body_of(&source, signature);
+            let dropped = body
+                .find("take_proxy()")
+                .unwrap_or_else(|| panic!("{signature} no longer drops the bridge"));
+            let stopped = ["supervisor.stop()", "child.kill()"]
+                .iter()
+                .filter_map(|needle| body.find(needle))
+                .min()
+                .unwrap_or_else(|| panic!("{signature} drops the bridge and stops no upstream"));
+            assert!(
+                dropped < stopped,
+                "{signature}: the upstream is stopped before the bridge goes, so the \
+                 tunnels outlive the drop by however long that kill takes"
+            );
+        }
+
+        // The exit path pairs its drop with two supervisor stops in the same block,
+        // just in the other order, so it is scanned as a neighbourhood instead.
+        let exiting = production_source(include_str!("main.rs"));
+        let at = exiting
+            .find("drop(state.take_proxy())")
+            .expect("the exit path no longer drops the bridge");
+        let around = &exiting[at.saturating_sub(700)..(at + 700).min(exiting.len())];
+        assert_eq!(
+            around.matches(".stop()").count(),
+            2,
+            "the exit drop is no longer flanked by the two supervisor stops"
         );
     }
 

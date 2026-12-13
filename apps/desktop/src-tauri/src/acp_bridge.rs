@@ -84,6 +84,12 @@ pub struct AcpBridge {
 
 impl Drop for AcpBridge {
     fn drop(&mut self) {
+        // One flag, three readers: the accept loop stops taking new connections,
+        // every live tunnel's watchdog sees it and tears that tunnel down, and the
+        // `_handle` join is not needed because the accept loop exits on its own.
+        // Before the flag reached the tunnels, dropping the bridge only closed the
+        // listener: an established tunnel to an upstream the app never spawned (the
+        // WebSocket transport) kept relaying ACP bytes after the runtime was retired.
         self.stop.store(true, Ordering::SeqCst);
     }
 }
@@ -169,6 +175,10 @@ impl AcpBridge {
                         let slot = ActiveSlot(Arc::clone(&active));
                         let ticket = accept_ticket.clone();
                         let upstream = upstream.clone();
+                        // The connection thread gets its own handle on the *same*
+                        // stop the accept loop reads, so `Drop` reaches a tunnel that
+                        // is already established and not only the listener.
+                        let conn_stop = Arc::clone(&accept_stop);
                         thread::spawn(move || {
                             let _slot = slot;
                             if let Err(error) = handle_client(
@@ -177,6 +187,7 @@ impl AcpBridge {
                                 &ticket,
                                 heartbeat_interval,
                                 heartbeat_timeout,
+                                conn_stop,
                             ) {
                                 crate::log_error!(
                                     "acp-proxy",
@@ -228,6 +239,7 @@ fn handle_client(
     ticket: &str,
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
+    bridge_stop: Arc<AtomicBool>,
 ) -> io::Result<()> {
     client.set_nonblocking(false)?;
     client.set_read_timeout(Some(Duration::from_secs(10)))?;
@@ -272,6 +284,7 @@ fn handle_client(
             strip_protocol,
             heartbeat_interval,
             heartbeat_timeout,
+            bridge_stop,
         ),
         Upstream::ChildStdio { pipes } => relay_child_stdio(
             client,
@@ -280,6 +293,7 @@ fn handle_client(
             strip_protocol,
             heartbeat_interval,
             heartbeat_timeout,
+            bridge_stop,
         ),
         Upstream::RemoteWs { target, token } => relay_remote_ws(
             client,
@@ -288,12 +302,14 @@ fn handle_client(
             &head,
             heartbeat_interval,
             heartbeat_timeout,
+            bridge_stop,
         ),
     }
 }
 
 /// Relay for the bundled sidecar, which is itself a WebSocket server: the bridge
 /// forwards the (rewritten) handshake and then tunnels bytes in both directions.
+#[allow(clippy::too_many_arguments)] // the tunnel's whole vocabulary; see relay_* callers
 fn relay_sidecar(
     mut client: TcpStream,
     upstream_port: &Arc<AtomicU16>,
@@ -302,6 +318,7 @@ fn relay_sidecar(
     strip_protocol: Option<&str>,
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
+    bridge_stop: Arc<AtomicBool>,
 ) -> io::Result<()> {
     let port = upstream_port.load(Ordering::SeqCst);
     if port == 0 {
@@ -397,6 +414,7 @@ fn relay_sidecar(
         None,
         heartbeat_interval,
         heartbeat_timeout,
+        bridge_stop,
     );
 
     drop(done_tx);
@@ -494,6 +512,7 @@ fn relay_child_stdio(
     strip_protocol: Option<&str>,
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
+    bridge_stop: Arc<AtomicBool>,
 ) -> io::Result<()> {
     let Some(key) = header_value(head, "sec-websocket-key").filter(|key| is_valid_ws_key(key))
     else {
@@ -603,6 +622,7 @@ fn relay_child_stdio(
         None,
         heartbeat_interval,
         heartbeat_timeout,
+        bridge_stop,
     );
 
     drop(stop_tx);
@@ -812,6 +832,7 @@ fn relay_remote_ws(
     head: &str,
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
+    bridge_stop: Arc<AtomicBool>,
 ) -> io::Result<()> {
     // Response splitting: a bare CR inside a client line would reach the remote
     // as a line of its own — a forged `Authorization` ahead of the injected one
@@ -840,6 +861,7 @@ fn relay_remote_ws(
             head,
             heartbeat_interval,
             heartbeat_timeout,
+            bridge_stop,
         )
     } else {
         relay_remote_plain(
@@ -850,6 +872,7 @@ fn relay_remote_ws(
             head,
             heartbeat_interval,
             heartbeat_timeout,
+            bridge_stop,
         )
     }
 }
@@ -875,6 +898,7 @@ fn remote_failure(
 /// directions keep their own thread, exactly like the sidecar tunnel. The bytes
 /// are forwarded verbatim: client frames are already masked for a server and
 /// remote frames already unmasked for a client.
+#[allow(clippy::too_many_arguments)] // the tunnel's whole vocabulary; see relay_* callers
 fn relay_remote_plain(
     mut client: TcpStream,
     mut remote: TcpStream,
@@ -883,6 +907,7 @@ fn relay_remote_plain(
     head: &str,
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
+    bridge_stop: Arc<AtomicBool>,
 ) -> io::Result<()> {
     match remote_upgrade(&mut client, &mut remote, target, token, head) {
         Ok(true) => {}
@@ -952,6 +977,7 @@ fn relay_remote_plain(
         Some(Arc::clone(&boundary)),
         heartbeat_interval,
         heartbeat_timeout,
+        bridge_stop,
     );
 
     drop(done_tx);
@@ -968,6 +994,7 @@ fn relay_remote_plain(
 /// every write to the remote. The client's bytes wait in a bounded queue, and
 /// the pump's short read timeout is what brings it back to flush them while the
 /// remote is quiet.
+#[allow(clippy::too_many_arguments)] // the tunnel's whole vocabulary; see relay_* callers
 fn relay_remote_tls(
     mut client: TcpStream,
     socket: TcpStream,
@@ -976,6 +1003,7 @@ fn relay_remote_tls(
     head: &str,
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
+    bridge_stop: Arc<AtomicBool>,
 ) -> io::Result<()> {
     // A second handle on the same socket, so the watchdog can close it even
     // though the socket itself now belongs to the pump thread.
@@ -1037,6 +1065,7 @@ fn relay_remote_tls(
         Some(Arc::clone(&boundary)),
         heartbeat_interval,
         heartbeat_timeout,
+        bridge_stop,
     );
 
     let outcome = pump_tls_downstream(
@@ -1582,6 +1611,7 @@ fn relay_server_frames(
 /// into a frame the remote is still streaming, so the ping is only written
 /// between frames. The sidecar and stdio paths write whole frames while holding
 /// the writer's lock and pass `None`.
+#[allow(clippy::too_many_arguments)] // every tunnel passes the same set
 fn spawn_keepalive(
     writer: Arc<Mutex<TcpStream>>,
     activity: Arc<Mutex<Instant>>,
@@ -1590,6 +1620,7 @@ fn spawn_keepalive(
     ping_gate: Option<Arc<Mutex<FrameBoundary>>>,
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
+    bridge_stop: Arc<AtomicBool>,
 ) {
     let ping_done = Arc::clone(&done);
     thread::spawn(move || loop {
@@ -1627,7 +1658,16 @@ fn spawn_keepalive(
                 .lock()
                 .map(|last| last.elapsed())
                 .unwrap_or_default();
-            if idle >= heartbeat_timeout {
+            // Two reasons to reap a live tunnel: it went silent, or the bridge it
+            // belongs to was dropped. The second is what makes `Drop` reach an
+            // established connection instead of only the listener. It matters most
+            // for the WebSocket transport, whose upstream is an agent this app never
+            // spawned: no `supervisor.stop()` and no `child.kill()` can reach it, so
+            // before the stop flag was wired in here a retired runtime left its
+            // tunnel relaying ACP traffic indefinitely. The bound is one `check`
+            // tick -- `heartbeat_timeout / 3`, 30s in production -- where the
+            // previous bound was "until the peer or the WebView gave up".
+            if idle >= heartbeat_timeout || bridge_stop.load(Ordering::SeqCst) {
                 // Flag the teardown before the sockets go: a pump that then sees
                 // the socket fail reads a `done` tunnel and ends neutrally,
                 // instead of blaming the child or the connection.
@@ -3847,6 +3887,8 @@ mod tests {
             None,
             Duration::from_millis(50),
             Duration::from_millis(150),
+            // A bridge that was never dropped: this case is about the idle reap.
+            Arc::new(AtomicBool::new(false)),
         );
 
         // A reaped idle tunnel is a clean end, not "stdio upstream exited".
@@ -3865,6 +3907,95 @@ mod tests {
         );
 
         client.join().unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    /// R1 finding 4, with the premise corrected by measurement: `Drop` used to set a
+    /// flag the accept loop alone read, so dropping the bridge closed the listener
+    /// and left every established tunnel running. Where the upstream is a child this
+    /// app spawned, the kill that follows closes that hole by other means; where it
+    /// is not -- the WebSocket transport dials an agent nobody here owns, so no
+    /// `supervisor.stop()` or `child.kill()` can reach it -- the tunnel was simply
+    /// unbounded. This case pins the flag itself onto the tunnel's existing teardown.
+    ///
+    /// The timings carry the causal claim, and they are what separates this from
+    /// "`the upstream died`": the idle reap cannot fire before `heartbeat_timeout`
+    /// (10s) of silence, the child is a live `ping` for the whole test, and nothing
+    /// here kills it -- so a tunnel that ends at roughly one watchdog tick
+    /// (`heartbeat_timeout / 3`, ~3.3s) can only have been stopped by the bridge.
+    #[cfg(windows)]
+    #[test]
+    fn the_bridge_stop_ends_a_live_tunnel_and_returns_the_pipes() {
+        let (mut child, pipes) = silent_child();
+        let slot = Arc::new(Mutex::new(Some(pipes)));
+        let bridge_stop = Arc::new(AtomicBool::new(false));
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let request = format!(
+            "GET /acp?token=t HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+            addr.port()
+        );
+
+        // Handshakes, waits for the 101 -- the tunnel is live and holds the pipes --
+        // and only then raises the flag a bridge `Drop` would raise. Then it blocks
+        // on the socket: the peer going away is the observable end of the tunnel.
+        let stop = Arc::clone(&bridge_stop);
+        let client = thread::spawn(move || {
+            let mut client = TcpStream::connect(addr).unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            client.write_all(request.as_bytes()).unwrap();
+            let head = read_test_head(&mut client);
+            stop.store(true, Ordering::SeqCst);
+            client
+                .set_read_timeout(Some(Duration::from_secs(6)))
+                .unwrap();
+            let mut sink = [0u8; 8];
+            let closed = client.read(&mut sink);
+            (head, closed.map(|read| read as u8))
+        });
+
+        let (mut server, _) = listener.accept().unwrap();
+        let head = read_test_head(&mut server);
+        let started = Instant::now();
+        let result = relay_child_stdio(
+            server,
+            &slot,
+            &head,
+            None,
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+            Arc::clone(&bridge_stop),
+        );
+        let elapsed = started.elapsed();
+
+        assert!(
+            result.is_ok(),
+            "a bridge-stopped tunnel was reported as a failure: {:?}",
+            result.err()
+        );
+        assert!(
+            elapsed < Duration::from_secs(6),
+            "the tunnel only ended after {elapsed:?}; the idle reap is parked at 10s, \
+             so anything later than one watchdog tick is not the bridge stop"
+        );
+        assert!(
+            slot.lock().unwrap().is_some(),
+            "the child's pipes were not handed back when the bridge stopped"
+        );
+
+        let (head, closed) = client.join().unwrap();
+        assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+        assert!(
+            matches!(closed, Ok(0) | Err(_)),
+            "the client socket stayed open after the bridge stopped: {closed:?}"
+        );
+
+        // Still alive: the tunnel ended because the bridge said so, not because the
+        // upstream went away.
+        assert_eq!(child.try_wait().unwrap(), None);
         let _ = child.kill();
         let _ = child.wait();
     }
