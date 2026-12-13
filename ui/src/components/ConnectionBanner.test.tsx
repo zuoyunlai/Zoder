@@ -63,7 +63,7 @@ describe("ConnectionBanner", () => {
       expect(writeText).toHaveBeenCalledWith("切换 provider 失败"),
     );
     expect(
-      screen.getByRole("button", { name: "已复制" }),
+      await screen.findByRole("button", { name: "已复制" }),
     ).toBeInTheDocument();
   });
 
