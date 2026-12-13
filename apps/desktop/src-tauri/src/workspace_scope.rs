@@ -366,4 +366,74 @@ mod tests {
             );
         }
     }
+
+    /// The six commands that take a local path and carried no guard at all (B6). The
+    /// module note claims "every local-only command starts with
+    /// `require_local_scope(&state)?;`"; these six contradicted it -- under a declared
+    /// remote scope they canonicalized, listed directories, ran git and spawned a local
+    /// PowerShell against a POSIX path. Pinned on ORDER as well as presence: a guard
+    /// placed after the first filesystem action protects nothing. Source order is the
+    /// strongest form available, because `tauri::State` cannot be built in a unit test
+    /// -- same reasoning as [`release_only_commands_stay_unguarded`].
+    #[test]
+    fn path_taking_commands_guard_before_touching_anything() {
+        let guarded = [
+            (
+                "terminal.rs",
+                include_str!("terminal.rs"),
+                "pub fn terminal_start(",
+                "validate_workspace(&workspace)",
+            ),
+            (
+                "terminal.rs",
+                include_str!("terminal.rs"),
+                "pub fn terminal_restart(",
+                "validate_workspace(&workspace)",
+            ),
+            (
+                "review_package.rs",
+                include_str!("review_package.rs"),
+                "pub fn write_review_package(",
+                "write_review_package_at(",
+            ),
+            (
+                "claude_agents.rs",
+                include_str!("claude_agents.rs"),
+                "pub fn list_claude_agents(",
+                "collect_claude_agents(",
+            ),
+            (
+                "hooks_info.rs",
+                include_str!("hooks_info.rs"),
+                "pub fn list_hooks(",
+                "collect_hooks(",
+            ),
+            (
+                "skill_files.rs",
+                include_str!("skill_files.rs"),
+                "pub fn skill_supporting_digests(",
+                "supporting_digests_at(",
+            ),
+        ];
+
+        for (file, source, signature, action) in guarded {
+            let body = command_body(source, signature);
+            assert!(
+                body.contains("BackendState"),
+                "{file}::{signature} no longer receives BackendState, so a scope read is \
+                 not even expressible there and the guard cannot go missing silently"
+            );
+            let guard = body
+                .find("require_local_scope")
+                .unwrap_or_else(|| panic!("{file}::{signature} lost its scope guard"));
+            let touched = body
+                .find(action)
+                .unwrap_or_else(|| panic!("{file}::{signature} no longer calls {action}"));
+            assert!(
+                guard < touched,
+                "{file}::{signature} reads the scope only after {action} has already \
+                 touched the local filesystem"
+            );
+        }
+    }
 }

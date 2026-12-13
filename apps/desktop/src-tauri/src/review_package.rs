@@ -223,11 +223,16 @@ fn write_review_package_at(
 
 #[tauri::command(async)]
 pub fn write_review_package(
+    backend: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     task_id: String,
     base: String,
     head: String,
 ) -> Result<ReviewPackageResult, String> {
+    // FR-005: this writes a file into `workspace` and runs local git for the diff.
+    // Under a declared-remote scope that path is a POSIX remote path being canonicalized,
+    // written and diffed on the local disk, so the scope is decided first.
+    crate::workspace_scope::require_local_scope(&backend)?;
     write_review_package_at(Path::new(&workspace), &task_id, &base, &head)
 }
 

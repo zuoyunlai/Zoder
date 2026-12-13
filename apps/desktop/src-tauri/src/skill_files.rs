@@ -17,8 +17,21 @@ pub struct SupportingFileDigest {
 }
 
 #[tauri::command]
-pub fn skill_supporting_digests(skill_dir: String) -> Result<Vec<SupportingFileDigest>, String> {
-    let root = PathBuf::from(&skill_dir)
+pub fn skill_supporting_digests(
+    backend: tauri::State<'_, crate::goose::BackendState>,
+    skill_dir: String,
+) -> Result<Vec<SupportingFileDigest>, String> {
+    // FR-005: this canonicalizes an arbitrary local directory and hashes every file in
+    // it, so the scope is read before `PathBuf::from` touches the filesystem.
+    crate::workspace_scope::require_local_scope(&backend)?;
+    supporting_digests_at(&skill_dir)
+}
+
+/// The command body without the scope guard. `tauri::State` cannot be built in a unit
+/// test -- same split as `diagnose` under the guarded `lsp_diagnostics` command -- so
+/// the guard lives in the wrapper and the tests exercise this function.
+fn supporting_digests_at(skill_dir: &str) -> Result<Vec<SupportingFileDigest>, String> {
+    let root = PathBuf::from(skill_dir)
         .canonicalize()
         .map_err(|error| error.to_string())?;
     if !root.is_dir() {
@@ -150,7 +163,7 @@ mod tests {
     }
 
     fn digests(root: &Path) -> Vec<SupportingFileDigest> {
-        skill_supporting_digests(root.to_string_lossy().into_owned()).unwrap()
+        supporting_digests_at(&root.to_string_lossy()).unwrap()
     }
 
     #[test]
@@ -201,7 +214,7 @@ mod tests {
     #[test]
     fn rejects_directories_without_a_manifest() {
         let root = temp_root("missing");
-        let error = skill_supporting_digests(root.to_string_lossy().into_owned()).unwrap_err();
+        let error = supporting_digests_at(&root.to_string_lossy()).unwrap_err();
         assert!(error.contains("SKILL.md"));
         fs::remove_dir_all(root).ok();
     }

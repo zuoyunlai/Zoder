@@ -804,10 +804,16 @@ fn spawn_for(
 
 #[tauri::command(async)]
 pub fn terminal_start(
+    backend: State<'_, crate::goose::BackendState>,
     app: AppHandle,
     state: State<'_, TerminalState>,
     workspace: String,
 ) -> Result<TerminalInfo, String> {
+    // FR-005: this command spawns a *local* PowerShell. Under a declared-remote
+    // scope the `workspace` string is a POSIX path, so it must not be canonicalized
+    // into a local directory and given a shell -- the same guard the path commands in
+    // `workspace.rs` carry, taken before any filesystem or process action.
+    crate::workspace_scope::require_local_scope(&backend)?;
     let root = validate_workspace(&workspace)?;
     {
         let guard = lock_state(&state)?;
@@ -1173,11 +1179,17 @@ pub fn terminal_list(state: State<'_, TerminalState>) -> Result<Vec<TerminalInfo
 
 #[tauri::command(async)]
 pub fn terminal_restart(
+    backend: State<'_, crate::goose::BackendState>,
     app: AppHandle,
     state: State<'_, TerminalState>,
     id: String,
     workspace: String,
 ) -> Result<TerminalInfo, String> {
+    // Same reasoning as `terminal_start`: the restart path re-spawns a local shell at
+    // the validated workspace, so the scope is decided before anything is touched --
+    // including before the entry is taken out of the map, which would otherwise leave a
+    // remote-scoped call having mutated local terminal state.
+    crate::workspace_scope::require_local_scope(&backend)?;
     let root = validate_workspace(&workspace)?;
     let (_, command_line) = powershell_command();
     let removed = {

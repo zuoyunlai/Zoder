@@ -191,8 +191,15 @@ pub fn collect_claude_agents(workspace: &str) -> Vec<ClaudeAgentInfo> {
 }
 
 #[tauri::command]
-pub fn list_claude_agents(workspace: String) -> Vec<ClaudeAgentInfo> {
-    collect_claude_agents(&workspace)
+pub fn list_claude_agents(
+    backend: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+) -> Result<Vec<ClaudeAgentInfo>, String> {
+    // FR-005: reads `.claude/agents` out of `workspace` plus the local home dir, so a
+    // declared-remote scope must not get an answer describing this machine. The caller
+    // already handles a rejected invoke, so no UI change is needed.
+    crate::workspace_scope::require_local_scope(&backend)?;
+    Ok(collect_claude_agents(&workspace))
 }
 
 #[cfg(test)]
