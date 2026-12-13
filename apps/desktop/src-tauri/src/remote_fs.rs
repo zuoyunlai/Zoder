@@ -1786,8 +1786,10 @@ pub async fn remote_fs_realpath(
 /// Turns a protocol-level failure plus the child's stderr into one message for
 /// the UI. The stderr is stripped of key paths and prompt lines before it
 /// leaves this function, then tagged with the same classification the
-/// connection banner already uses (NFR-005, FR-008) -- except for `Unknown`,
-/// which leaves no `[tag]` at all, so an untagged message is itself the answer.
+/// connection banner already uses (NFR-005, FR-008) -- except for `Unknown`, which
+/// adds none, so a message that shows the `— ssh: <detail>` part yet ends without a
+/// `[tag]` is the unknown case. A message with no detail at all is the empty-stderr
+/// branch and says nothing about the class.
 fn describe_failure(reason: &str, stderr: &str) -> String {
     let detail = sanitize_stderr(stderr);
     let detail = detail.trim();
