@@ -162,9 +162,21 @@ pub fn build_ssh_argv(profile: &BackendTransport) -> Vec<String> {
 /// else is dropped: SSH children must not inherit provider API keys, the
 /// secret-broker token, or any other sensitive variable from Zoder's
 /// environment.
+///
+/// The comparison is case-insensitive on purpose. Windows environment names are
+/// case-insensitive, so a caller passing `path` means `PATH`; matching the whitelist
+/// exactly would silently drop the caller's own value and let
+/// [`apply_env_whitelist`]'s host backfill replace it, contradicting that function's
+/// "an explicitly passed value is never overwritten" contract. Same ASCII case policy
+/// this module's forwarding assertions and `backend.rs`'s environment-name checks
+/// already use.
 pub fn filter_env_vars(env: &[(String, String)]) -> Vec<(String, String)> {
     env.iter()
-        .filter(|(name, _)| SSH_ENV_WHITELIST.contains(&name.as_str()))
+        .filter(|(name, _)| {
+            SSH_ENV_WHITELIST
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(name))
+        })
         .cloned()
         .collect()
 }
@@ -432,6 +444,16 @@ pub const EXIT_STDERR_READ_BYTES: usize = 8 * 1024;
 /// environment reaches the process except the whitelisted names, and a value
 /// the caller passed explicitly is never overwritten by the host one. Shared
 /// by the backend transport and the SFTP channel so the allowlist cannot drift.
+///
+/// "Never overwritten" is a Windows-level statement, so the exclusion is
+/// case-insensitive (B4). Windows environment names compare case-insensitively:
+/// a caller passing `path` means the same variable as the host's `PATH`. Measured on
+/// this machine, `std::process::Command` folds env keys case-insensitively on Windows,
+/// so the case-exact exclusion did not leave two entries in one block -- it let the
+/// host `PATH` **replace the caller's value under the caller's own spelling**, which is
+/// the contract inverted outright. No production call site passes a value today
+/// (`env` is `&[]` at all four of them), so this is a contract fix plus a footgun
+/// removal, not a live defect.
 pub fn apply_env_whitelist(command: &mut Command, env: &[(String, String)]) {
     command.env_clear();
     for (name, value) in filter_env_vars(env) {
@@ -439,7 +461,7 @@ pub fn apply_env_whitelist(command: &mut Command, env: &[(String, String)]) {
     }
     for name in SSH_ENV_WHITELIST {
         if let Some(value) = std::env::var_os(name) {
-            if !env.iter().any(|(n, _)| n == *name) {
+            if !env.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) {
                 command.env(name, value);
             }
         }
@@ -1948,6 +1970,50 @@ mod tests {
                  bogus resolve failure (no SystemRoot) -- see SSH_ENV_WHITELIST."
             );
         }
+    }
+
+    /// B4: "a value the caller passed explicitly is never overwritten by the host one"
+    /// is a Windows-level statement, because Windows environment names compare
+    /// case-insensitively. With case-exact comparisons a caller passing `path` was
+    /// dropped by `filter_env_vars` *and* had the host `PATH` backfilled over it.
+    /// Measured under the break: `Command` folds env keys case-insensitively on Windows,
+    /// so the child ends up with a single `path` entry carrying the **host** value -- the
+    /// caller's value gone, not merely duplicated.
+    #[test]
+    fn caller_env_wins_over_the_host_regardless_of_case() {
+        let host_path = std::env::var_os("PATH").expect("this machine has a PATH");
+        let caller = format!("{}-caller-won", host_path.to_string_lossy());
+        let env = vec![("path".to_string(), caller.clone())];
+
+        // The lower-cased whitelisted name is the caller's, not garbage to be dropped.
+        let filtered = filter_env_vars(&env);
+        assert_eq!(filtered, vec![("path".to_string(), caller.clone())]);
+
+        let mut command = Command::new("ssh");
+        apply_env_whitelist(&mut command, &env);
+        let path_entries: Vec<(String, String)> = command
+            .get_envs()
+            .filter(|(name, _)| name.to_string_lossy().eq_ignore_ascii_case("PATH"))
+            .map(|(name, value)| {
+                (
+                    name.to_string_lossy().into_owned(),
+                    value
+                        .map(|v| v.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            path_entries.len(),
+            1,
+            "the block carries more than one PATH-shaped entry: {path_entries:?}"
+        );
+        assert_eq!(
+            path_entries[0],
+            ("path".to_string(), caller.clone()),
+            "the host PATH replaced the caller's value or replaced its spelling"
+        );
     }
 
     /// The other half of the A8 fix: widening the list must not quietly become
