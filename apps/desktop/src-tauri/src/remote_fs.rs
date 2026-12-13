@@ -2476,6 +2476,169 @@ mod tests {
         channel.shutdown();
     }
 
+    // -- The symlink branch (AC-007 / convergence C7) -----------------------
+
+    /// Name of the buffered reply inside the stand-in server's working directory.
+    /// Kept quote-free and space-free so `cmd.exe` can address it by bare name.
+    const PAYLOAD_NAME: &str = "realpath-reply.bin";
+
+    /// The `SSH_FXP_NAME` a stand-in server answers a confinement REALPATH with
+    /// when the queried path resolves outside the granted root. `id` has to be the
+    /// request's own, or `into_reply` reports a desync instead of a refusal.
+    fn realpath_escape_reply(id: u32, target: &str) -> Vec<u8> {
+        let mut packet = vec![SSH_FXP_NAME];
+        packet.extend_from_slice(&body(id, &name_list(&[(target, "")])));
+        frame(&packet)
+    }
+
+    /// A channel whose child has exactly one reply buffered — the REALPATH that
+    /// confinement always pays for — and then goes quiet, like a server that
+    /// answered once. The packet travels through a temp file because the framing
+    /// needs NUL bytes, which `cmd.exe`'s `echo` cannot produce; `bootstrap.rs`
+    /// uses the same `type <payload>` stand-in shape for an `ssh.exe` that prints
+    /// and exits.
+    ///
+    /// The payload is addressed by bare name with the child started inside its
+    /// directory, deliberately: `cmd.exe` does not understand the backslash-escaped
+    /// quotes a Rust `Command` emits for an embedded `"`, so a quoted path answers
+    /// nothing at all and the guard would look like a timeout instead of a refusal.
+    /// The directory comes back with the channel so the caller can remove it once
+    /// the child is reaped — deleting it before `type` opens it would race.
+    fn one_reply_channel(reply: &[u8]) -> (SftpChannel, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "zoder-remote-fs-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock after 1970")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("stand-in server directory");
+        std::fs::write(dir.join(PAYLOAD_NAME), reply).expect("stand-in reply must write");
+
+        let mut command = crate::platform::quiet_command("cmd.exe");
+        command
+            .current_dir(&dir)
+            .args([
+                "/C",
+                &format!("type {PAYLOAD_NAME} & ping -n 30 127.0.0.1 >nul 2>&1"),
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().expect("fake ssh.exe");
+        let channel = SftpChannel {
+            stdin: child.stdin.take(),
+            stdout: child.stdout.take(),
+            stderr: child.stderr.take(),
+            child,
+            root: "/srv/app".to_string(),
+            next_id: 0,
+            closed: false,
+            poison: None,
+            stderr_tail: String::new(),
+            op_deadline: None,
+        };
+        (channel, dir)
+    }
+
+    /// Runs one command entry point against a server that answers its REALPATH
+    /// with an escaping path, and proves both halves of the guard: the refusal
+    /// names the *answer* as the escape, and it is the last request the channel
+    /// ever makes. Asserting only the message would prove formatting; the request
+    /// count is what proves confinement.
+    fn escape_refused_by_one_request(
+        label: &str,
+        call: impl FnOnce(&mut SftpChannel) -> Result<(), String>,
+    ) {
+        let (mut channel, dir) = one_reply_channel(&realpath_escape_reply(0, "/etc/passwd"));
+        // The premise: the input is lexically *inside* the root, so the lexical
+        // pass cannot be what saves us here — only the server's answer can.
+        assert!(
+            resolve_within(channel.root(), "link/passwd").is_ok(),
+            "{label}: the fixture has to be lexically valid"
+        );
+
+        let err = call(&mut channel).expect_err("an escaping symlink has to be refused");
+        assert!(
+            err.contains("resolves outside the remote workspace"),
+            "{label} refused from the wrong branch: {err}"
+        );
+        // Exactly one request id was spent: the REALPATH confinement pays for.
+        // Two means OPEN / OPENDIR / STAT went out for the escaped path, which is
+        // the failure this guard exists to prevent.
+        assert_eq!(
+            channel.next_id, 1,
+            "{label} built a request after the escape was refused"
+        );
+        // A refusal is not a channel failure, so the session stays usable.
+        assert!(
+            !channel.is_poisoned(),
+            "{label} poisoned the channel over a refusal"
+        );
+        channel.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_symlink_escape_costs_no_open_or_stat_request() {
+        escape_refused_by_one_request("stat", |channel| channel.stat("link/passwd").map(|_| ()));
+        escape_refused_by_one_request("list", |channel| {
+            channel.read_dir("link", MAX_DIR_ENTRIES).map(|_| ())
+        });
+        escape_refused_by_one_request("read", |channel| {
+            channel.read_text("link/passwd").map(|_| ())
+        });
+    }
+
+    /// The seam-level twin of the guard above. It pins *which* of the two
+    /// `resolves outside` literals fires — the one after the `REALPATH` answer
+    /// inside [`confine_via_server`], not the one in the `remote_fs_realpath`
+    /// command — by calling the function directly, and it keeps a positive control
+    /// so a break that refuses everything cannot pass either.
+    #[test]
+    fn confine_via_server_refuses_the_answer_and_not_the_input() {
+        for (input, answer) in [
+            // A root entry that is a symlink out of the workspace.
+            ("logs/today.log", "/var/log/app/today.log"),
+            // The string-prefix trap: `/srv/app` is a prefix of `/srv/application`
+            // but not its parent directory.
+            ("docs", "/srv/application/notes"),
+            // A link that lands on the filesystem root.
+            ("link", "/"),
+        ] {
+            assert!(
+                resolve_within("/srv/app", input).is_ok(),
+                "`{input}` has to stay lexically valid, or the wrong guard gets the credit"
+            );
+            let mut asked: Vec<String> = Vec::new();
+            let err = confine_via_server("/srv/app", input, &mut |target| {
+                asked.push(target.to_string());
+                Ok(answer.to_string())
+            })
+            .expect_err("resolved outside the granted root");
+            assert!(
+                err.contains("resolves outside the remote workspace"),
+                "`{input}`: {err}"
+            );
+            // The message carries both names: the escapee the user has to go and
+            // look at, and the root that was granted.
+            assert!(err.contains(answer) && err.contains("/srv/app"), "{err}");
+            // Confinement asked the server exactly once, and asked about the
+            // lexical path — the refusal follows the answer, it does not replace it.
+            assert_eq!(asked.len(), 1, "`{input}`: {asked:?}");
+        }
+
+        // Positive control: an answer that stays inside the root is handed back
+        // untouched, so this is a confinement check and not a blanket refusal.
+        assert_eq!(
+            confine_via_server("/srv/app", "logs/today.log", &mut |_| {
+                Ok("/srv/app/logs/today.log".to_string())
+            }),
+            Ok("/srv/app/logs/today.log".to_string())
+        );
+    }
+
     /// A CLOSE for a handle that was never opened must not be fabricated: the
     /// request would desync the stream for the next caller.
     #[test]
