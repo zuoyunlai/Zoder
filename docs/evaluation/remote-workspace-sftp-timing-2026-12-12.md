@@ -78,13 +78,20 @@ harness 描述重建）。
 - **只是协议 + 服务端成本**。除上一条之外，harness 也不含 Zoder 自己的 framing/timeout 层，
   且产品路径每次列取多一次 `read_dir` → `resolve_via_server` 的 REALPATH 往返。
 - **不是产品调用路径**。harness 直接起 `ssh.exe`，带完整进程环境（两份脚本都 `spawn` 时不传
-  `env`，已核对）。当前产品的 `apply_env_whitelist` 做 `env_clear()` 后只回灌
-  `PATH`/`HOME`/`USERPROFILE`/`TERM`，而 System32 `ssh.exe` 在这套四变量环境下会失败——
-  **但症状按证据强度分两级**：Node 端模拟 `env_clear()` 的那组 A/B 给出 **exit 255 且零 stderr**；
-  Rust 侧同四变量的探针给出的却是 `ssh: Could not resolve hostname …`（**非空** stderr），
-  且加上 `PROGRAMDATA` 也没能走通。也就是说 `PROGRAMDATA` 是**必要但不充分**，
-  零 stderr 那一行是模拟而非 `remote_connect` 实测（收敛台账 A8，待 T020 逐变量在真实路径上复现）。
-  所以本文描述的是**可达时的成本**，不是**当前可达性**。
+  `env`，已核对）。产品的 `apply_env_whitelist` 做 `env_clear()` 后只回灌白名单成员——
+  **写本文时那套成员是 `PATH`/`HOME`/`USERPROFILE`/`TERM` 四个，System32 `ssh.exe` 在这套环境下
+  `exit 255` 且 stderr 零字节**，即本文描述的是**可达时的成本**，不是**当时的可达性**。
+  **2026-12-13 逐变量复现已完成并修好（A8 闭合于 `995062d`）**，两条当时的说法在此更正：
+  1. 「Rust 侧同四变量探针给出非空 stderr `ssh: Could not resolve hostname …`」**是误归属**——
+     那句 stderr 属于加了 `PROGRAMDATA` 之后那一行；四变量集实测**零字节 stderr**。
+     本文与收敛台账不再保留两级症状之分，只有一级：**静默 255**。
+  2. 缺的是**两个**变量，且要求不同：`PROGRAMDATA` 只要**名字存在**（空值/假值也过），
+     `SystemRoot` 必须带**真值**（空值/错值会走到 `Could not resolve hostname`）。
+     `windir` 两者都替代不了。白名单现为六个成员。
+  真实机制不是 DNS：`SystemRoot` 缺失时 ssh 子进程报的是 **Winsock provider 初始化失败**
+  （GBK 文案「无法加载或初始化请求的服务提供程序。」，等价 `net helpmsg 10106`），
+  且它以**八进制转义的 ASCII** 形式出现在 stderr 里，任何 `contains()` 分类器都匹配不到原文。
+  逐变量二分表与红/绿日志见收敛台账 A8 与 `.build/t020a-*.log`。
 - **一条已作废的数字**：早期 `ssh-timing.js` 里「sftp subsystem spawn+INIT」测得 `len 0`
   （服务端未回 VERSION 包）——因为该 harness 写完 INIT 立刻 `stdin.end()`，服务器在回包前就遇 EOF
   退出。**那不是 SFTP 握手耗时**，不得作为基线引用；测量笔记说要用保持 stdin 打开的

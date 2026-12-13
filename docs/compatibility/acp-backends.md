@@ -215,6 +215,7 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 - 运行时配置缺失：忽略 `runtimeConfig`，不阻塞 bootstrap。
 - 外部后端不继承 Zoder 的 goose 补丁行为（工作区信任、命令策略、脱敏、hooks）；UI 必须提示。
 - 外部子进程使用白名单环境（`PATH`、`PATHEXT`、`SystemRoot`、`ComSpec`、`USERPROFILE`、`HOME`、`APPDATA`、`LOCALAPPDATA`、`TEMP`、`TMP`，加用户显式配置项），不继承 `ZODER_*`、`GOOSE_SERVER__SECRET_KEY` 与 provider key（`backend.rs` 的 `ENV_ALLOWLIST`）。
+- **上面那份清单只作用于 stdio 传输**。`build_stdio_command` 对非 Stdio 传输直接返回错误，所以 **SSH 子进程走的是另一份常量** `remote_ssh.rs` 的 `SSH_ENV_WHITELIST`（成员数与 `ENV_ALLOWLIST` 不同，两份不共享、也不应合并——stdio 侧要的 `TEMP`/`APPDATA` 是 SSH 子进程刻意拿不到的）。两份清单里成员名**重叠但语义独立**：改一份不会让另一份跟着变，历史教训是 A8——`ENV_ALLOWLIST` 有 `SystemRoot` 而 SSH 那份没有，导致只有走 SSH 的路径静默 `exit 255`，而"后端能用"完全不能证明"ssh.exe 能用"。消费 `SSH_ENV_WHITELIST` 的四条现势路径按符号定位：`remote_ssh.rs` 的 `apply_env_whitelist` ← `build_ssh_command` ← `spawn_ssh` / `spawn_ssh_with_retry`，调用方为 `bootstrap.rs` 的 `apply_external_locked`、`run_remote_ssh_probe`、`terminal.rs` 的 `terminal_start_ssh`、`remote_fs.rs` 的 SFTP 通道构造。
 
 ## 7. 维护
 
