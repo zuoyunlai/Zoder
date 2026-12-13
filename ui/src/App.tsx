@@ -53,15 +53,9 @@ import { resolveHandoff } from "./handoffs";
 import { StatusBar } from "./components/StatusBar";
 import type { ExtensionEntry } from "./extensions";
 import { useMediaQuery } from "./hooks/useMediaQuery";
-import {
-  fetchLatestRelease,
-  isNewerVersion,
-  type ReleaseInfo,
-} from "./update";
 import { setLanguage, useT } from "./i18n";
 import { mergeSlashCommands } from "./slashCommands";
 import { logError } from "./log";
-import { invalidateLspCache, isDiagnosticsSource } from "./lsp";
 import { errorMessage } from "./errors";
 import { remoteStatus, scopedListDir } from "./remoteAdmin";
 import {
@@ -75,7 +69,6 @@ import { dispatchLocalControl, LocalControlError } from "./localControl";
 import { useFeature } from "./features";
 import { usePlatformCapabilities } from "./platform/policy";
 import { startDictation, type DictationRecorder } from "./dictation";
-import { listenForOAuthUrls } from "./oauthEvents";
 import { closePreview, openPreview } from "./preview";
 import { planUndo, restoreOverwritten, undoSnapshot } from "./snapshots";
 import { sessionToHtml } from "./exportHtml";
@@ -87,7 +80,7 @@ import {
   type FileMeta,
 } from "./filePreview/registry";
 import { preloadNeighborPreviews } from "./filePreview/neighbors";
-import { indexWorkspaceSymbols, searchWorkspaceSymbols, updateWorkspaceFile } from "./symbols";
+import { searchWorkspaceSymbols } from "./symbols";
 import { attentionKindsBySession, attentionTitleKey } from "./state/attention";
 import {
   applyFontSize,
@@ -149,6 +142,9 @@ import { useShortcutBindings } from "./shortcuts/store";
 import { effectiveBindings } from "./shortcuts/conflicts";
 import { DEFAULT_SHORTCUT_COMMANDS } from "./shortcuts/defaults";
 import { ariaBinding, labeledBindingHint } from "./shortcuts/format";
+import { useBackendBootstrap } from "./app/useBackendBootstrap";
+import { useWorkspaceWatcher } from "./app/useWorkspaceWatcher";
+import { useUpdateChecker } from "./app/useUpdateChecker";
 
 interface ModeState {
   currentModeId?: string;
@@ -286,14 +282,6 @@ function parseProviders(value: unknown): ProviderState | null {
     })),
   };
 }
-
-const updateCheckStorage = createVersionedStorage<number>({
-  key: "zoder.updateCheckedAt",
-  version: 1,
-  empty: () => 0,
-  parse: (value) =>
-    typeof value === "number" && Number.isFinite(value) ? value : undefined,
-});
 
 export default function App() {
   const t = useT();
@@ -501,8 +489,6 @@ export default function App() {
   const [settingsSection, setSettingsSection] = useState<
     Section | undefined
   >(undefined);
-  const [availableRelease, setAvailableRelease] =
-    useState<ReleaseInfo | null>(null);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [trustExplainOpen, setTrustExplainOpen] = useState(false);
   const [projects, setProjects] = useState<Project[]>(() => loadProjects());
@@ -551,8 +537,6 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
   const composerRef = useRef<ComposerHandle>(null);
-  const [symbolIndexing, setSymbolIndexing] = useState(false);
-  const indexGeneration = useRef(0);
   const [drafts, setDrafts] = useState<Record<string, string>>(loadDrafts);
   const [attachmentsBySession, setAttachmentsBySession] = useState<
     Record<string, PromptAttachment[]>
@@ -1006,45 +990,7 @@ export default function App() {
     };
   }, [workspace]);
 
-  useEffect(() => {
-    if (!symbolIndexEnabled) {
-      setSymbolIndexing(false);
-      return;
-    }
-    if (!isTauri() || !workspace) return;
-    const generation = ++indexGeneration.current;
-    setSymbolIndexing(true);
-    void indexWorkspaceSymbols(workspace)
-      .catch((error) => logError("index-workspace", error))
-      .finally(() => {
-        if (indexGeneration.current === generation) setSymbolIndexing(false);
-      });
-  }, [workspace, symbolIndexEnabled]);
-
-  useEffect(() => {
-    if (!isTauri() || !workspace) return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    let timer: number | undefined;
-    void (async () => {
-      const { listen } = await import("@tauri-apps/api/event");
-      if (disposed) return;
-      unlisten = await listen<string[]>("workspace-changed", (event) => {
-        const paths = Array.isArray(event.payload) ? event.payload : [];
-        if (paths.length > 0 && !paths.some(isDiagnosticsSource)) return;
-        if (timer) window.clearTimeout(timer);
-        timer = window.setTimeout(() => {
-          timer = undefined;
-          void invalidateLspCache();
-        }, 300);
-      });
-    })();
-    return () => {
-      disposed = true;
-      unlisten?.();
-      if (timer) window.clearTimeout(timer);
-    };
-  }, [workspace]);
+  const { symbolIndexing } = useWorkspaceWatcher(workspace, symbolIndexEnabled);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -1092,59 +1038,6 @@ export default function App() {
       unlisten?.();
     };
   }, []);
-
-  useEffect(() => {
-    if (!symbolIndexEnabled || !isTauri() || !workspace) return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    let bulkTimer: number | undefined;
-    const timers = new Map<string, number>();
-    const sourceFile = /\.(rs|mts|cts|ts|tsx|js|jsx|mjs|cjs|py|pyi|go)$/i;
-
-    void (async () => {
-      const { listen } = await import("@tauri-apps/api/event");
-      if (disposed) return;
-      unlisten = await listen<string[]>("workspace-changed", (event) => {
-        const paths = Array.isArray(event.payload) ? event.payload : [];
-        const changed = paths.filter((relative) => sourceFile.test(relative));
-        if (changed.length === 0) return;
-        if (changed.length > 20) {
-          if (bulkTimer) window.clearTimeout(bulkTimer);
-          bulkTimer = window.setTimeout(() => {
-            bulkTimer = undefined;
-            const generation = ++indexGeneration.current;
-            setSymbolIndexing(true);
-            void indexWorkspaceSymbols(workspace)
-              .catch((error) => logError("reindex-workspace", error))
-              .finally(() => {
-                if (indexGeneration.current === generation) {
-                  setSymbolIndexing(false);
-                }
-              });
-          }, 1500);
-          return;
-        }
-        for (const relative of changed) {
-          const existing = timers.get(relative);
-          if (existing) window.clearTimeout(existing);
-          const timer = window.setTimeout(() => {
-            timers.delete(relative);
-            void updateWorkspaceFile(workspace, relative).catch((error) =>
-              logError("update-symbols", error),
-            );
-          }, 300);
-          timers.set(relative, timer);
-        }
-      });
-    })();
-
-    return () => {
-      disposed = true;
-      unlisten?.();
-      if (bulkTimer) window.clearTimeout(bulkTimer);
-      for (const timer of timers.values()) window.clearTimeout(timer);
-    };
-  }, [workspace, symbolIndexEnabled]);
 
   useEffect(() => {
     if (status !== "ready") return;
@@ -1205,39 +1098,7 @@ export default function App() {
     }).catch((error) => logError("set-window-title", error));
   }, [currentId, currentTitle]);
 
-  useEffect(() => {
-    if (!isTauri()) return;
-    const last = updateCheckStorage.load();
-    if (last > 0 && Date.now() - last < 24 * 60 * 60 * 1000) {
-      return;
-    }
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          const release = await fetchLatestRelease();
-          if (cancelled) return;
-          const version = await import("@tauri-apps/api/app")
-            .then(({ getVersion }) => getVersion())
-            .catch((error) => {
-              logError("app-version", error);
-              return "0.1.0";
-            });
-          if (isNewerVersion(release.version, version)) {
-            setAvailableRelease(release);
-          } else {
-            updateCheckStorage.save(Date.now());
-          }
-        } catch {
-          // Offline or the repository is not reachable.
-        }
-      })();
-    }, 3000);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, []);
+  const availableRelease = useUpdateChecker();
 
   const previousStatus = useRef(status);
   useEffect(() => {
@@ -1299,9 +1160,7 @@ export default function App() {
     return () => media.removeEventListener("change", handler);
   }, []);
 
-  useEffect(() => {
-    void init();
-  }, [init]);
+  useBackendBootstrap();
 
   // External backend status (FR-015): the initial read seeds the banner, and
   // every runtime change arrives on `backend://changed`. `applyBackendStatus`
@@ -1399,21 +1258,6 @@ export default function App() {
       if (store.remoteState === "connected") void store.disconnectRemote();
     };
   }, [remoteWorkspaceEnabled]);
-
-  useEffect(() => {
-    let cancelled = false;
-    let unlisten: (() => void) | null = null;
-    void listenForOAuthUrls((url) => {
-      if (!cancelled) useAppStore.setState({ oauth: { url } });
-    }).then((dispose) => {
-      if (cancelled) dispose();
-      else unlisten = dispose;
-    });
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
-  }, []);
 
   useEffect(() => {
     if (terminalEnabled || rightMode !== "terminal") return;

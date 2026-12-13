@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-release-workspace-media"
+description = "Enables the release_workspace_media command without any pre-configured scope."
+commands.allow = ["release_workspace_media"]
+
+[[permission]]
+identifier = "deny-release-workspace-media"
+description = "Denies the release_workspace_media command without any pre-configured scope."
+commands.deny = ["release_workspace_media"]

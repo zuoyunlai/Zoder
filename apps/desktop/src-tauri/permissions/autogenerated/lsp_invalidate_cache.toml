@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lsp-invalidate-cache"
+description = "Enables the lsp_invalidate_cache command without any pre-configured scope."
+commands.allow = ["lsp_invalidate_cache"]
+
+[[permission]]
+identifier = "deny-lsp-invalidate-cache"
+description = "Denies the lsp_invalidate_cache command without any pre-configured scope."
+commands.deny = ["lsp_invalidate_cache"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-write-app-store"
+description = "Enables the write_app_store command without any pre-configured scope."
+commands.allow = ["write_app_store"]
+
+[[permission]]
+identifier = "deny-write-app-store"
+description = "Denies the write_app_store command without any pre-configured scope."
+commands.deny = ["write_app_store"]

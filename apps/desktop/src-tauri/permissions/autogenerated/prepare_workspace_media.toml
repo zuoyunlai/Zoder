@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-prepare-workspace-media"
+description = "Enables the prepare_workspace_media command without any pre-configured scope."
+commands.allow = ["prepare_workspace_media"]
+
+[[permission]]
+identifier = "deny-prepare-workspace-media"
+description = "Denies the prepare_workspace_media command without any pre-configured scope."
+commands.deny = ["prepare_workspace_media"]

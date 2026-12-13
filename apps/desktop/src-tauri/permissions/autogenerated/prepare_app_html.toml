@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-prepare-app-html"
+description = "Enables the prepare_app_html command without any pre-configured scope."
+commands.allow = ["prepare_app_html"]
+
+[[permission]]
+identifier = "deny-prepare-app-html"
+description = "Denies the prepare_app_html command without any pre-configured scope."
+commands.deny = ["prepare_app_html"]

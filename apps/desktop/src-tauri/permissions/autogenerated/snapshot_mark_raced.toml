@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-snapshot-mark-raced"
+description = "Enables the snapshot_mark_raced command without any pre-configured scope."
+commands.allow = ["snapshot_mark_raced"]
+
+[[permission]]
+identifier = "deny-snapshot-mark-raced"
+description = "Denies the snapshot_mark_raced command without any pre-configured scope."
+commands.deny = ["snapshot_mark_raced"]

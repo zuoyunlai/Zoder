@@ -14,7 +14,12 @@ import {
   setModelStatusLineEnabled,
   setNextQuestionEnabled,
 } from "../preferences";
-import { branchParentId, createAppStore, nextBranchName } from "./store";
+import {
+  branchParentId,
+  createAppStore,
+  nextBranchName,
+  type AppState,
+} from "./store";
 
 const snapshotMocks = vi.hoisted(() => ({
   checkpointTurn: vi.fn(
@@ -176,7 +181,18 @@ class FakeConnection implements AcpConnection {
     } as never;
   }
 
-  async loadSession(_sessionId?: string, _cwd?: string, mcpServers?: unknown[]) {
+  private sessionReplays = new Map<string, SessionUpdate[]>();
+
+  /** Scripts the transcript `session/load` replays for a single session. */
+  replayForSession(sessionId: string, updates: SessionUpdate[]) {
+    this.sessionReplays.set(sessionId, updates);
+  }
+
+  async loadSession(
+    sessionId?: string,
+    _cwd?: string,
+    mcpServers?: unknown[],
+  ) {
     this.loadedServers = mcpServers ?? [];
     this.loads += 1;
     if (this.holdLoads) {
@@ -186,8 +202,11 @@ class FakeConnection implements AcpConnection {
       });
     }
     if (this.failLoads) throw new Error("load failed");
-    for (const update of this.replay) {
-      this.updateHandler({ sessionId: "s2", update });
+    const scripted =
+      sessionId === undefined ? undefined : this.sessionReplays.get(sessionId);
+    const replayId = scripted === undefined ? "s2" : sessionId!;
+    for (const update of scripted ?? this.replay) {
+      this.updateHandler({ sessionId: replayId, update });
     }
     return {} as never;
   }
@@ -528,6 +547,187 @@ describe("app store sessions", () => {
 
     await store.getState().openSession("s2");
     expect(store.getState().items).toHaveLength(2);
+  });
+
+  it("restores a session view on switch-back without duplicating history", async () => {
+    const connection = new FakeConnection();
+    connection.replayForSession("s1", []);
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    await store.getState().openSession("s2");
+    store.setState({ notice: "当前提示" });
+    expect(store.getState().items).toHaveLength(2);
+
+    await store.getState().openSession("s1");
+    expect(store.getState().currentId).toBe("s1");
+    expect(store.getState().notice).toBeNull();
+    expect(store.getState().items).toHaveLength(0);
+
+    await store.getState().openSession("s2");
+
+    expect(store.getState().currentId).toBe("s2");
+    expect(
+      store.getState().items.filter((item) => item.kind === "user"),
+    ).toHaveLength(1);
+    expect(store.getState().items).toHaveLength(2);
+    expect(transcriptText(store.getState().items[1])).toBe("历史回答");
+    expect(store.getState().notice).toBe("当前提示");
+  });
+
+  it("previews a background transcript and reconciles the replay exactly once", async () => {
+    const connection = new FakeConnection();
+    connection.replayForSession("s1", []);
+    connection.replayForSession("s2", []);
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    await store.getState().openSession("s2");
+    await store.getState().openSession("s1");
+    expect(store.getState().currentId).toBe("s1");
+    expect(store.getState().items).toHaveLength(0);
+
+    const background: SessionUpdate[] = [
+      {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "后台问题" },
+      },
+      {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "后台回复" },
+      },
+    ];
+    for (const update of background) connection.emitUpdate("s2", update);
+
+    // The background turn only lands in the cache, never in the open view.
+    expect(store.getState().currentId).toBe("s1");
+    expect(store.getState().items).toHaveLength(0);
+
+    // By now the sidecar has the turn persisted and replays it on load.
+    connection.replayForSession("s2", background);
+    connection.holdLoads = true;
+    const switching = store.getState().openSession("s2");
+    await vi.waitFor(() => expect(connection.loads).toBe(3));
+
+    // Preview from the snapshot, before the replay is reconciled.
+    expect(store.getState().items).toHaveLength(2);
+    expect(transcriptText(store.getState().items[1])).toBe("后台回复");
+
+    connection.releasePendingLoad();
+    await switching;
+
+    expect(store.getState().items).toHaveLength(2);
+    expect(
+      store.getState().items.filter((item) => item.kind === "user"),
+    ).toHaveLength(1);
+    expect(
+      store
+        .getState()
+        .items.filter((item) => transcriptText(item) === "后台回复"),
+    ).toHaveLength(1);
+  });
+
+  it("clears the replay capture when a captured load fails", async () => {
+    const connection = new FakeConnection();
+    connection.replayForSession("s1", []);
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    await store.getState().openSession("s2");
+    expect(store.getState().items).toHaveLength(2);
+    await store.getState().openSession("s1");
+
+    // Switching back restores s2's snapshot, so its reload is captured.
+    connection.failLoads = true;
+    await store.getState().openSession("s2");
+
+    expect(store.getState().currentId).toBe("s2");
+    expect(store.getState().status).toBe("error");
+    expect(store.getState().error).toBe("load failed");
+    // The restored snapshot survives the failed reload instead of emptying.
+    expect(store.getState().items).toHaveLength(2);
+    expect(transcriptText(store.getState().items[1])).toBe("历史回答");
+
+    // A capture left behind by the failed load would swallow later updates
+    // into a buffer nothing ever reconciles.
+    connection.emitUpdate("s2", {
+      sessionUpdate: "user_message_chunk",
+      content: { type: "text", text: "失败后提问" },
+    });
+
+    expect(store.getState().items).toHaveLength(3);
+    expect(transcriptText(store.getState().items[2])).toBe("失败后提问");
+  });
+
+  it("does not restore a snapshot into the in-flight reload reset", async () => {
+    const connection = new FakeConnection();
+    connection.replayForSession("s1", [
+      {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "s1 历史问题" },
+      },
+      {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "s1 历史回答" },
+      },
+    ]);
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    await store.getState().openSession("s2");
+    await store.getState().openSession("s1");
+    expect(store.getState().items).toHaveLength(2);
+    // s2 now keeps a snapshot the in-flight reload will restore first.
+
+    const persisted: SessionUpdate[] = [
+      {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "历史问题" },
+      },
+      {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "历史回答" },
+      },
+      {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "追问" },
+      },
+      {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "追问回答" },
+      },
+    ];
+    connection.replayForSession("s2", persisted);
+    connection.holdLoads = true;
+    const held = store.getState().openSession("s2");
+    await vi.waitFor(() => expect(connection.loads).toBe(3));
+
+    // Preview from the snapshot while the reload is still in flight.
+    expect(store.getState().items).toHaveLength(2);
+
+    // Leave and come back while that reload is still running.
+    await store.getState().openSession("s1");
+    expect(store.getState().items).toHaveLength(2);
+    const reopened = store.getState().openSession("s2");
+
+    // The in-flight branch owns the view: empty, not the stale snapshot.
+    expect(store.getState().currentId).toBe("s2");
+    expect(store.getState().items).toHaveLength(0);
+    // Re-entering an in-flight session reuses its load instead of starting one.
+    expect(connection.loads).toBe(4);
+
+    connection.releasePendingLoad();
+    await Promise.all([held, reopened]);
+
+    // The replay fills the view exactly once; the snapshot never prepends.
+    const items = store.getState().items;
+    expect(items).toHaveLength(4);
+    expect(transcriptText(items[0])).toBe("历史问题");
+    expect(items.filter((item) => item.kind === "user")).toHaveLength(2);
+    expect(
+      items.filter((item) => transcriptText(item) === "追问回答"),
+    ).toHaveLength(1);
+    expect(connection.loads).toBe(4);
   });
 
   it("loads another session's transcript for export without switching", async () => {
@@ -2877,5 +3077,71 @@ describe("app store workspace scope", () => {
     expect(raw[keys[0] as string]).toBe("s2");
     expect(keys[0]).toBe("/Home/User/ProjectB");
     localStorage.clear();
+  });
+});
+
+describe("app store active-session view patches", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("ignores view patches for an inactive session", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const before = store.getState();
+    expect(before.currentId).toBe("s2");
+    const itemsBefore = before.items;
+
+    before.patchActiveSession("s1", { status: "streaming" });
+    before.patchActiveSession("s1", { items: [] });
+    before.patchActiveSession("s1", () => ({ notice: "ignored" }));
+
+    expect(store.getState().status).toBe(before.status);
+    expect(store.getState().items).toBe(itemsBefore);
+    expect(store.getState().notice).toBe(before.notice);
+  });
+
+  it("applies view patches for the active session", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    const sessionId = store.getState().currentId as string;
+    const items = store.getState().items;
+
+    store.getState().patchActiveSession(sessionId, {
+      status: "streaming",
+      items: [...items, { kind: "notice", id: "notice-1", text: "排队" }],
+    });
+
+    expect(store.getState().status).toBe("streaming");
+    expect(store.getState().items).toHaveLength(items.length + 1);
+    expect(store.getState().items[items.length]).toMatchObject({
+      kind: "notice",
+      text: "排队",
+    });
+  });
+
+  it("gives the updater form the current state", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    const sessionId = store.getState().currentId as string;
+    const items = store.getState().items;
+    const seen: AppState[] = [];
+
+    store.getState().patchActiveSession(sessionId, (state) => {
+      seen.push(state);
+      return { notice: `${state.currentId}:${state.items.length}` };
+    });
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0].items).toBe(items);
+    expect(seen[0].currentId).toBe("s2");
+    expect(store.getState().notice).toBe(`s2:${items.length}`);
   });
 });

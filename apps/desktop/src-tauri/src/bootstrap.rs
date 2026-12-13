@@ -29,26 +29,41 @@ pub struct Bootstrap {
     pub generation: u64,
 }
 
-#[tauri::command]
-pub fn bootstrap(state: State<'_, BackendState>) -> Bootstrap {
-    let target = state.acp_target();
-    let active = state.active_backend();
+fn bootstrap_payload(
+    target: Option<(u16, String)>,
+    cwd: &str,
+    backend_id: &str,
+    backend_kind: &str,
+    generation: u64,
+) -> Bootstrap {
     Bootstrap {
         acp_url: target
             .as_ref()
             .map(|(port, _)| format!("ws://127.0.0.1:{port}/acp#ticket-auth"))
             .unwrap_or_default(),
         token: target.map(|(_, ticket)| ticket).unwrap_or_default(),
-        cwd: state.cwd.clone(),
-        backend_id: active.id().to_string(),
-        backend_kind: active.kind().to_string(),
-        workspace_scope: if active.kind() == "ssh" {
+        cwd: cwd.to_string(),
+        backend_id: backend_id.to_string(),
+        backend_kind: backend_kind.to_string(),
+        workspace_scope: if backend_kind == "ssh" {
             "remote".to_string()
         } else {
             "local".to_string()
         },
-        generation: state.backend_generation.load(Ordering::SeqCst),
+        generation,
     }
+}
+
+#[tauri::command]
+pub fn bootstrap(state: State<'_, BackendState>) -> Bootstrap {
+    let active = state.active_backend();
+    bootstrap_payload(
+        state.acp_target(),
+        &state.cwd,
+        active.id(),
+        active.kind(),
+        state.backend_generation.load(Ordering::SeqCst),
+    )
 }
 
 #[tauri::command]
@@ -71,47 +86,46 @@ pub fn clear_provider_key(provider: String) -> Result<(), String> {
 /// backend one of them just started. A single claim (EB T011) replaces the old
 /// load-then-CAS pair of separate flags, which let both commands pass their
 /// checks and run concurrently.
-static RUNTIME_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static RESTART_GATE: RestartGate = RestartGate::new();
 
-/// Held for the whole command; dropping it — including on every early return —
-/// releases the runtime.
-struct RuntimeBusyGuard;
+struct RestartGate(std::sync::atomic::AtomicBool);
 
-impl RuntimeBusyGuard {
-    fn acquire() -> Result<Self, String> {
-        RUNTIME_BUSY
+impl RestartGate {
+    const fn new() -> Self {
+        RestartGate(std::sync::atomic::AtomicBool::new(false))
+    }
+
+    fn enter(&self) -> Option<RestartGuard<'_>> {
+        self.0
             .compare_exchange(
                 false,
                 true,
                 std::sync::atomic::Ordering::SeqCst,
                 std::sync::atomic::Ordering::SeqCst,
             )
-            .map(|_| RuntimeBusyGuard)
-            .map_err(|_| "后端正在切换或重启，请稍候".to_string())
+            .is_ok()
+            .then_some(RestartGuard { gate: self })
     }
 }
 
-impl Drop for RuntimeBusyGuard {
+/// Held for the whole command; dropping it — including on every early return —
+/// releases the runtime.
+struct RestartGuard<'a> {
+    gate: &'a RestartGate,
+}
+
+impl Drop for RestartGuard<'_> {
     fn drop(&mut self) {
-        RUNTIME_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.gate
+            .0
+            .store(false, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
-fn aborting(state: &BackendState) -> bool {
-    state.exiting.load(Ordering::SeqCst)
-}
-
-fn abort_start(state: &BackendState, child: &mut std::process::Child) -> Result<(), String> {
-    let _ = child.kill();
-    let _ = child.wait();
-    crate::platform::clear_sidecar_pid(&state.pid_file);
-    Err("应用正在退出".to_string())
-}
-
-/// The bundled sidecar's start loop, extracted verbatim from `restart_backend`
-/// so that `restart_backend` and a switch back to the built-in backend share one
-/// implementation (FR-002: the retry budget, abort checks, pid file and job
-/// replacement must not drift).
+/// The bundled sidecar's start loop, extracted from `restart_backend` so that
+/// `restart_backend`, a switch back to the built-in backend and the cold start
+/// share one implementation (FR-002: the retry budget, abort checks, pid file
+/// and job replacement must not drift).
 ///
 /// It stops whatever sidecar is running, kills anything the pid file still
 /// points at, then tries three times — 300 ms, then 600 ms — to spawn a sidecar
@@ -119,100 +133,201 @@ fn abort_start(state: &BackendState, child: &mut std::process::Child) -> Result<
 /// success. It deliberately does **not** create the ACP bridge: the bridge reads
 /// the port through the shared `Arc<AtomicU16>` on every connection, so a
 /// restart keeps the WebView's URL and ticket valid, exactly as before.
+///
+/// The loop itself runs against [`RestartHost`], so the retry budget and the
+/// exit checks are covered without spawning a process.
 pub fn start_bundled_sidecar(state: &BackendState) -> Result<(), String> {
-    if aborting(state) {
+    let mut host = RealRestartHost::new(state);
+    if host.exiting() {
         return Err("应用正在退出".to_string());
     }
+    host.stop_previous();
+    host.kill_stale()?;
+    run_restart(&mut host)
+}
 
-    // Stop handing the sidecar secret to a port that is about to be reused.
-    state.port.store(0, Ordering::SeqCst);
-    let previous = {
-        let mut guard = state
-            .child
-            .lock()
-            .map_err(|_| "后端进程状态不可用".to_string())?;
-        guard.take()
-    };
-    if let Some(mut child) = previous {
-        let _ = child.kill();
-        let _ = child.wait();
+pub(crate) trait RestartHost {
+    fn exiting(&self) -> bool;
+    fn stop_previous(&mut self);
+    fn kill_stale(&mut self) -> Result<(), String>;
+    fn spawn(&mut self) -> Result<(), String>;
+    fn record_pid(&mut self) -> Result<(), String>;
+    fn wait_ready(&mut self) -> Option<u16>;
+    fn commit(&mut self, port: u16) -> Result<(), String>;
+    fn cleanup_child(&mut self);
+    fn sleep(&mut self, delay: std::time::Duration);
+
+    /// Why the ready wait failed, appended to the timeout message. A failed cold
+    /// start leaves its exit code as the only clue behind.
+    fn exit_detail(&self) -> String {
+        String::new()
     }
-    crate::platform::kill_stale_sidecar(&state.pid_file).map_err(|error| error.to_string())?;
+}
 
-    let goose_bin = crate::goose::resolve_goose_binary();
+pub(crate) fn run_restart(host: &mut impl RestartHost) -> Result<(), String> {
     let mut last_error = String::from("Zoder 后端未能重新启动");
     for attempt in 0..3 {
-        if aborting(state) {
+        if host.exiting() {
             return Err("应用正在退出".to_string());
         }
         if attempt > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(300 * attempt));
+            host.sleep(std::time::Duration::from_millis(300 * attempt));
         }
-        let mut child = match crate::goose::spawn_goose(
-            &state.home,
-            &state.token,
-            &state.broker_url,
-            &state.broker_token,
-        ) {
-            Ok(child) => child,
-            Err(error) => {
-                last_error = format!("无法启动 Zoder 后端：{error}");
-                continue;
-            }
-        };
-        if let Err(error) = crate::platform::record_sidecar_pid(&state.pid_file, &child, &goose_bin)
-        {
-            let _ = child.kill();
-            let _ = child.wait();
-            crate::platform::clear_sidecar_pid(&state.pid_file);
+        if let Err(error) = host.spawn() {
+            last_error = format!("无法启动 Zoder 后端：{error}");
+            continue;
+        }
+        if let Err(error) = host.record_pid() {
+            host.cleanup_child();
             last_error = format!("无法记录 Zoder 后端进程：{error}");
             continue;
         }
-        if aborting(state) {
-            return abort_start(state, &mut child);
+        if host.exiting() {
+            host.cleanup_child();
+            return Err("应用正在退出".to_string());
         }
-        let Some(port) = crate::goose::wait_for_discovered_sidecar(
-            &mut child,
-            &state.token,
+        let Some(port) = host.wait_ready() else {
+            host.cleanup_child();
+            last_error = format!("Zoder 后端未在启动超时内就绪{}", host.exit_detail());
+            continue;
+        };
+        if host.exiting() {
+            host.cleanup_child();
+            return Err("应用正在退出".to_string());
+        }
+        host.commit(port)?;
+        return Ok(());
+    }
+    Err(last_error)
+}
+
+struct RealRestartHost<'a> {
+    state: &'a BackendState,
+    goose_bin: std::path::PathBuf,
+    child: Option<std::process::Child>,
+    exit_detail: Option<String>,
+}
+
+impl RealRestartHost<'_> {
+    fn new(state: &BackendState) -> RealRestartHost<'_> {
+        RealRestartHost {
+            state,
+            goose_bin: crate::goose::resolve_goose_binary(),
+            child: None,
+            exit_detail: None,
+        }
+    }
+}
+
+impl RestartHost for RealRestartHost<'_> {
+    fn exiting(&self) -> bool {
+        self.state.exiting.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn stop_previous(&mut self) {
+        // Stop handing the sidecar secret to a port that is about to be reused.
+        self.state
+            .port
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+        let previous = self
+            .state
+            .child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(mut child) = previous {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    fn kill_stale(&mut self) -> Result<(), String> {
+        crate::platform::kill_stale_sidecar(&self.state.pid_file).map_err(|error| error.to_string())
+    }
+
+    fn spawn(&mut self) -> Result<(), String> {
+        let child = crate::goose::spawn_goose(
+            &self.state.home,
+            &self.state.token,
+            &self.state.broker_url,
+            &self.state.broker_token,
+        )
+        .map_err(|error| error.to_string())?;
+        self.child = Some(child);
+        Ok(())
+    }
+
+    fn record_pid(&mut self) -> Result<(), String> {
+        let child = self
+            .child
+            .as_ref()
+            .ok_or_else(|| "后端进程状态不可用".to_string())?;
+        crate::platform::record_sidecar_pid(&self.state.pid_file, child, &self.goose_bin)
+            .map_err(|error| error.to_string())
+    }
+
+    fn wait_ready(&mut self) -> Option<u16> {
+        let child = self.child.as_mut()?;
+        let port = crate::goose::wait_for_discovered_sidecar(
+            child,
+            &self.state.token,
             crate::goose::SIDECAR_READY_TIMEOUT,
-        ) else {
+        );
+        if port.is_none() {
             // The exit code is the only clue a failed cold start leaves behind,
-            // and the startup path has always reported it.
-            let status = child
+            // and the startup path has always reported it. It has to be read
+            // before `cleanup_child` reaps the process.
+            self.exit_detail = child
                 .try_wait()
                 .ok()
                 .flatten()
-                .map(|status| format!("，退出码 {status}"))
-                .unwrap_or_default();
-            let _ = child.kill();
-            let _ = child.wait();
-            crate::platform::clear_sidecar_pid(&state.pid_file);
-            last_error = format!("Zoder 后端未在启动超时内就绪{status}");
-            continue;
-        };
-        if aborting(state) {
-            return abort_start(state, &mut child);
+                .map(|status| format!("，退出码 {status}"));
         }
-        state.port.store(port, Ordering::SeqCst);
+        port
+    }
 
-        let job = crate::platform::keep_sidecar_alive_with_app(&child);
+    fn exit_detail(&self) -> String {
+        self.exit_detail.clone().unwrap_or_default()
+    }
+
+    fn commit(&mut self, port: u16) -> Result<(), String> {
+        let child = self
+            .child
+            .as_ref()
+            .ok_or_else(|| "后端进程状态不可用".to_string())?;
+        self.state
+            .port
+            .store(port, std::sync::atomic::Ordering::SeqCst);
+        let job = crate::platform::keep_sidecar_alive_with_app(child);
         let old_job = {
-            let mut guard = state
+            let mut guard = self
+                .state
                 .job
                 .lock()
                 .map_err(|_| "后端进程状态不可用".to_string())?;
             std::mem::replace(&mut *guard, job)
         };
         crate::platform::close_sidecar_job(old_job);
-        let mut guard = state
+        let mut guard = self
+            .state
             .child
             .lock()
             .map_err(|_| "后端进程状态不可用".to_string())?;
-        *guard = Some(child);
-        return Ok(());
+        *guard = self.child.take();
+        Ok(())
     }
 
-    Err(last_error)
+    fn cleanup_child(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        crate::platform::clear_sidecar_pid(&self.state.pid_file);
+    }
+
+    fn sleep(&mut self, delay: std::time::Duration) {
+        std::thread::sleep(delay);
+    }
 }
 
 /// The bridge half of a bundled start: a **new** loopback bridge over the port
@@ -322,9 +437,11 @@ pub fn restart_backend(
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
 ) -> Result<(), String> {
-    let _busy_guard = RuntimeBusyGuard::acquire()?;
+    let _runtime_guard = RESTART_GATE
+        .enter()
+        .ok_or("后端正在切换或重启，请稍候")?;
 
-    if aborting(&state) {
+    if state.exiting.load(Ordering::SeqCst) {
         return Err("应用正在退出".to_string());
     }
 
@@ -1218,7 +1335,9 @@ pub fn backend_select(
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
 ) -> Result<BackendListView, String> {
-    let _busy_guard = RuntimeBusyGuard::acquire()?;
+    let _runtime_guard = RESTART_GATE
+        .enter()
+        .ok_or("后端正在切换或重启，请稍候")?;
     if state.exiting.load(Ordering::SeqCst) {
         return Err("应用正在退出".to_string());
     }
@@ -2125,7 +2244,7 @@ mod tests {
     use crate::backend::{BackendProfile, BackendTransport};
     use crate::goose::BackendRunStatus;
     use std::path::{Path, PathBuf};
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     fn temp_root(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
@@ -3295,6 +3414,51 @@ mod tests {
             remote_profile_id: std::sync::RwLock::new(None),
             remote_error_type: std::sync::RwLock::new(None),
             remote_error_details: std::sync::RwLock::new(None),
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeHost {
+        spawn_results: Vec<Result<(), String>>,
+        ready_results: Vec<Option<u16>>,
+        exiting: bool,
+        exit_after_record: bool,
+        commits: Vec<u16>,
+        sleeps: Vec<Duration>,
+        cleaned: usize,
+        ready_calls: usize,
+    }
+
+    impl RestartHost for FakeHost {
+        fn exiting(&self) -> bool {
+            self.exiting
+        }
+        fn stop_previous(&mut self) {}
+        fn kill_stale(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn spawn(&mut self) -> Result<(), String> {
+            self.spawn_results.remove(0)
+        }
+        fn record_pid(&mut self) -> Result<(), String> {
+            if self.exit_after_record {
+                self.exiting = true;
+            }
+            Ok(())
+        }
+        fn wait_ready(&mut self) -> Option<u16> {
+            self.ready_calls += 1;
+            self.ready_results.remove(0)
+        }
+        fn commit(&mut self, port: u16) -> Result<(), String> {
+            self.commits.push(port);
+            Ok(())
+        }
+        fn cleanup_child(&mut self) {
+            self.cleaned += 1;
+        }
+        fn sleep(&mut self, delay: Duration) {
+            self.sleeps.push(delay);
         }
     }
 
@@ -4742,5 +4906,107 @@ mod tests {
         assert!(view.error_details.is_none());
 
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn restart_succeeds_on_first_ready() {
+        let mut host = FakeHost {
+            spawn_results: vec![Ok(())],
+            ready_results: vec![Some(5199)],
+            ..Default::default()
+        };
+        assert!(run_restart(&mut host).is_ok());
+        assert_eq!(host.commits, vec![5199]);
+        assert!(host.sleeps.is_empty());
+        assert_eq!(host.cleaned, 0);
+    }
+
+    #[test]
+    fn restart_retries_spawn_failures_with_backoff() {
+        let mut host = FakeHost {
+            spawn_results: vec![Err("boom".into()), Err("boom".into()), Ok(())],
+            ready_results: vec![Some(5199)],
+            ..Default::default()
+        };
+        assert!(run_restart(&mut host).is_ok());
+        assert_eq!(
+            host.sleeps,
+            vec![Duration::from_millis(300), Duration::from_millis(600)]
+        );
+    }
+
+    #[test]
+    fn restart_retries_ready_timeouts() {
+        let mut host = FakeHost {
+            spawn_results: vec![Ok(()), Ok(())],
+            ready_results: vec![None, Some(5200)],
+            ..Default::default()
+        };
+        assert!(run_restart(&mut host).is_ok());
+        assert_eq!(host.commits, vec![5200]);
+        assert_eq!(host.cleaned, 1);
+    }
+
+    #[test]
+    fn restart_aborts_when_exiting() {
+        let mut host = FakeHost {
+            exiting: true,
+            spawn_results: vec![Ok(())],
+            ready_results: vec![Some(5199)],
+            ..Default::default()
+        };
+        assert_eq!(run_restart(&mut host).unwrap_err(), "应用正在退出");
+    }
+
+    #[test]
+    fn restart_aborts_after_record_pid_when_exiting() {
+        let mut host = FakeHost {
+            spawn_results: vec![Ok(())],
+            ready_results: vec![Some(5199)],
+            exit_after_record: true,
+            ..Default::default()
+        };
+        assert_eq!(run_restart(&mut host).unwrap_err(), "应用正在退出");
+        assert_eq!(host.ready_calls, 0);
+        assert_eq!(host.cleaned, 1);
+        assert!(host.commits.is_empty());
+    }
+
+    #[test]
+    fn restart_gate_rejects_overlapping_restart() {
+        let gate = RestartGate::new();
+        let first = gate.enter().expect("first enter");
+        assert!(gate.enter().is_none());
+        drop(first);
+        assert!(gate.enter().is_some());
+    }
+
+    #[test]
+    fn bootstrap_payload_uses_ticket_fragment() {
+        let payload = bootstrap_payload(
+            Some((5199, "ticket-1".to_string())),
+            r"C:\work",
+            "ssh-gpu",
+            "ssh",
+            4,
+        );
+        assert_eq!(payload.acp_url, "ws://127.0.0.1:5199/acp#ticket-auth");
+        assert_eq!(payload.token, "ticket-1");
+        assert_eq!(payload.cwd, r"C:\work");
+        assert_eq!(payload.backend_id, "ssh-gpu");
+        assert_eq!(payload.backend_kind, "ssh");
+        assert_eq!(payload.workspace_scope, "remote");
+        assert_eq!(payload.generation, 4);
+    }
+
+    /// The branch contract this helper exists for: with no bridge up there is no
+    /// endpoint to dial, so the URL and token stay empty.
+    #[test]
+    fn bootstrap_payload_is_empty_without_a_bridge() {
+        let payload = bootstrap_payload(None, r"C:\work", "bundled", "bundled", 0);
+        assert_eq!(payload.acp_url, "");
+        assert_eq!(payload.token, "");
+        assert_eq!(payload.cwd, r"C:\work");
+        assert_eq!(payload.workspace_scope, "local");
     }
 }

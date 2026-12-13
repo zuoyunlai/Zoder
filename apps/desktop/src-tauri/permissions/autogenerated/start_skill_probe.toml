@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-start-skill-probe"
+description = "Enables the start_skill_probe command without any pre-configured scope."
+commands.allow = ["start_skill_probe"]
+
+[[permission]]
+identifier = "deny-start-skill-probe"
+description = "Denies the start_skill_probe command without any pre-configured scope."
+commands.deny = ["start_skill_probe"]

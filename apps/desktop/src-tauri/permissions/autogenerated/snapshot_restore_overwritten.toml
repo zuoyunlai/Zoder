@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-snapshot-restore-overwritten"
+description = "Enables the snapshot_restore_overwritten command without any pre-configured scope."
+commands.allow = ["snapshot_restore_overwritten"]
+
+[[permission]]
+identifier = "deny-snapshot-restore-overwritten"
+description = "Denies the snapshot_restore_overwritten command without any pre-configured scope."
+commands.deny = ["snapshot_restore_overwritten"]

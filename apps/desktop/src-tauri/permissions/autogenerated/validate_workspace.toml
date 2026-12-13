@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-validate-workspace"
+description = "Enables the validate_workspace command without any pre-configured scope."
+commands.allow = ["validate_workspace"]
+
+[[permission]]
+identifier = "deny-validate-workspace"
+description = "Denies the validate_workspace command without any pre-configured scope."
+commands.deny = ["validate_workspace"]

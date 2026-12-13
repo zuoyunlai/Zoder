@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skill-supporting-digests"
+description = "Enables the skill_supporting_digests command without any pre-configured scope."
+commands.allow = ["skill_supporting_digests"]
+
+[[permission]]
+identifier = "deny-skill-supporting-digests"
+description = "Denies the skill_supporting_digests command without any pre-configured scope."
+commands.deny = ["skill_supporting_digests"]

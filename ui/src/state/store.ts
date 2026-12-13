@@ -138,6 +138,11 @@ import {
   transcriptArchiveContent,
   writeTranscriptArchive,
 } from "../transcripts";
+import {
+  saveSnapshot,
+  takeSnapshot,
+  type SessionSnapshot,
+} from "./sessionSnapshots";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
@@ -321,6 +326,7 @@ export interface AppState {
   cancel(): Promise<void>;
   answerPermission(optionId: string): void;
   answerPermissionForSession(sessionId: string, optionId: string): boolean;
+  patchActiveSession(sessionId: string, patch: ActiveSessionPatch): void;
   dictationAvailability(): Promise<{ ready: boolean; message: string }>;
   transcribeAudio(audio: string, mimeType: string): Promise<string>;
   checkSkillsLock(): Promise<SkillLockStatus[]>;
@@ -345,6 +351,18 @@ export interface AppState {
   setModel(modelId: string): Promise<void>;
   setThinkingEffort(value: string): Promise<void>;
 }
+
+/** Transcript view keys a session patch may touch. */
+export type ActiveSessionViewPatch = Partial<
+  Pick<
+    AppState,
+    "items" | "status" | "notice" | "suggestion" | "permission" | "error"
+  >
+>;
+
+type ActiveSessionPatch =
+  | ActiveSessionViewPatch
+  | ((state: AppState) => ActiveSessionViewPatch);
 
 type SetState = (
   partial: Partial<AppState> | ((state: AppState) => Partial<AppState>),
@@ -456,6 +474,15 @@ const SIDE_CHAT_ITEM_UPDATES = new Set([
   "tool_call",
   "tool_call_update",
 ]);
+/**
+ * Updates a captured replay leaves to normal handling: they carry live run
+ * and context state rather than transcript items.
+ */
+const OPEN_REPLAY_LIVE_UPDATES = new Set([
+  "session_info_update",
+  "usage_update",
+  "config_option_update",
+]);
 
 function toolMayWrite(kind: unknown): boolean {
   return typeof kind !== "string" || !READ_ONLY_TOOL_KINDS.has(kind);
@@ -553,6 +580,28 @@ function createState(
   if (staleSideSession) hiddenSessionIds.add(staleSideSession);
   const pendingSteerMessages = new Set<string>();
   const queuedBySession = loadQueued();
+  const sessionSnapshots = new Map<string, SessionSnapshot>();
+  /**
+   * Replays captured while `openSession` reloads a session whose view was
+   * restored from a snapshot: the restored items and the replayed history
+   * describe the same turns, so only the replay is kept once it lands.
+   */
+  const openReplayCaptures = new Map<string, TranscriptItem[]>();
+
+  /** Keeps the view being left so switching back can restore it at once. */
+  function saveLeavingSnapshot(targetId: string) {
+    const state = get();
+    const leaving = state.currentId;
+    if (!leaving || leaving === targetId) return;
+    saveSnapshot(sessionSnapshots, leaving, {
+      items: state.items,
+      status: state.status,
+      usage: state.usage,
+      notice: state.notice,
+      suggestion: state.suggestion,
+      permission: state.permission,
+    });
+  }
 
   function requestWorkspaceTrust(
     path: string,
@@ -625,6 +674,17 @@ function createState(
     ) {
       set({ running });
     }
+  }
+
+  // Writes transcript view state only while `sessionId` is the active
+  // session; writes for any other session are dropped. Accepts `null` so the
+  // prompt error path can funnel its no-session case through the same guard.
+  function patchActiveSession(
+    sessionId: string | null,
+    patch: ActiveSessionPatch,
+  ): void {
+    if (get().currentId !== sessionId) return;
+    set(patch);
   }
 
   function isIdleSession(sessionId: string): boolean {
@@ -1220,6 +1280,19 @@ function createState(
           ) {
             return;
           }
+          const openReplay = openReplayCaptures.get(notification.sessionId);
+          if (
+            openReplay &&
+            !OPEN_REPLAY_LIVE_UPDATES.has(notification.update.sessionUpdate)
+          ) {
+            openReplayCaptures.set(
+              notification.sessionId,
+              applyUpdate(openReplay, notification, {
+                forceNewUserMessage: false,
+              }),
+            );
+            return;
+          }
           const capture = replayCaptures.get(notification.sessionId);
           if (capture) {
             replayCaptures.set(
@@ -1378,7 +1451,31 @@ function createState(
             }
             return;
           }
-          if (notification.sessionId !== get().currentId) return;
+          if (notification.sessionId !== get().currentId) {
+            // A background turn keeps streaming into its snapshot, never into
+            // the open view.
+            const snapshot = takeSnapshot(
+              sessionSnapshots,
+              notification.sessionId,
+            );
+            const items = applyUpdate(snapshot?.items ?? [], notification, {
+              forceNewUserMessage:
+                notification.update.sessionUpdate === "user_message_chunk" &&
+                typeof notification.update.messageId === "string" &&
+                pendingSteerMessages.delete(notification.update.messageId),
+            });
+            if (snapshot && items === snapshot.items) return;
+            if (!snapshot && items.length === 0) return;
+            saveSnapshot(sessionSnapshots, notification.sessionId, {
+              items,
+              status: snapshot?.status ?? "ready",
+              usage: snapshot?.usage ?? null,
+              notice: snapshot?.notice ?? null,
+              suggestion: snapshot?.suggestion ?? null,
+              permission: snapshot?.permission ?? null,
+            });
+            return;
+          }
           if (
             notification.update.sessionUpdate === "tool_call" ||
             notification.update.sessionUpdate === "tool_call_update"
@@ -1445,16 +1542,16 @@ function createState(
                   usage,
                 ),
               },
-              items:
-                messageId && sessionId === state.currentId
-                  ? state.items.map((item) =>
-                      item.kind === "assistant" &&
-                      item.messageId === messageId
-                        ? { ...item, usage }
-                        : item,
-                    )
-                  : state.items,
             }));
+            if (messageId) {
+              patchActiveSession(sessionId, (state) => ({
+                items: state.items.map((item) =>
+                  item.kind === "assistant" && item.messageId === messageId
+                    ? { ...item, usage }
+                    : item,
+                ),
+              }));
+            }
             const compactions =
               get().usageBySession[sessionId]?.session.compactions ?? 0;
             if (
@@ -1468,7 +1565,7 @@ function createState(
                   transcriptArchiveContent(sessionId, items),
                 );
               }
-              set((state) => ({
+              patchActiveSession(sessionId, (state) => ({
                 items: [
                   ...state.items,
                   {
@@ -1498,11 +1595,9 @@ function createState(
                 );
                 if (item) addAttention(item);
               }
-              if (custom.sessionId === get().currentId) {
-                set((state) => ({
-                  items: applyNativeSubagent(state.items, toolCallId, event),
-                }));
-              }
+              patchActiveSession(custom.sessionId, (state) => ({
+                items: applyNativeSubagent(state.items, toolCallId, event),
+              }));
             }
             return;
           }
@@ -1867,12 +1962,8 @@ function createState(
             }
           | undefined
       )?._meta?.goose?.promptMessageId;
-      if (
-        typeof promptMessageId === "string" &&
-        promptMessageId &&
-        get().currentId === sessionId
-      ) {
-        set((state) => ({
+      if (typeof promptMessageId === "string" && promptMessageId) {
+        patchActiveSession(sessionId, (state) => ({
           items: state.items.map((item) =>
             item.id === localUserId && item.kind === "user"
               ? { ...item, messageId: item.messageId ?? promptMessageId }
@@ -1898,7 +1989,10 @@ function createState(
         failedSessions.add(sessionId);
       }
       if (get().currentId === sessionId) {
-        set({ status: "error", error: errorMessage(error) });
+        patchActiveSession(sessionId, {
+          status: "error",
+          error: errorMessage(error),
+        });
       } else if (
         sessionId &&
         get().sessions.some((session) => session.sessionId === sessionId)
@@ -2006,6 +2100,7 @@ function createState(
     activeTerminalId: null,
     elicitation: null,
     oauth: null,
+    patchActiveSession,
 
     async init() {
       cancelReconnect();
@@ -3245,6 +3340,9 @@ function createState(
       const inFlight = loadingSessions.get(id);
       if (inFlight) {
         if (get().currentId !== id) {
+          // Its own load is replaying right now, so the view stays empty and
+          // the replay the in-flight load already owns fills it.
+          saveLeavingSnapshot(id);
           set({
             currentId: id,
             items: [],
@@ -3274,20 +3372,29 @@ function createState(
         delete usageBySession[id];
         return { usageBySession };
       });
+      saveLeavingSnapshot(id);
+      const snapshot = takeSnapshot(sessionSnapshots, id);
       set({
         currentId: id,
-        items: [],
-        usage: null,
+        items: snapshot ? [...snapshot.items] : [],
+        usage: snapshot?.usage ?? null,
 
         contextReport: null,
         error: null,
-        notice: null,
-        suggestion: null,
+        notice: snapshot?.notice ?? null,
+        suggestion: snapshot?.suggestion ?? null,
         status: activeRunBySession.has(id) ? "streaming" : "ready",
       });
       syncQueued();
       syncPermissionState();
       markSessionAttentionRead(id);
+      // The reload replays the persisted transcript; keep it aside and swap it
+      // in once it is complete so the restored view is never duplicated.
+      let openCapture: TranscriptItem[] | null = null;
+      if (snapshot) {
+        openCapture = [];
+        openReplayCaptures.set(id, openCapture);
+      }
       try {
         const conn = await ensureConnection();
         const cwd = cwdForSession(id);
@@ -3296,6 +3403,16 @@ function createState(
           cwd,
           resolveMcpServers(),
         );
+        if (openCapture) {
+          const capturedReplay = openReplayCaptures.get(id) ?? openCapture;
+          openReplayCaptures.delete(id);
+          openCapture = null;
+          // Server-authoritative: the replay replaces the preview wholesale
+          // rather than being merged, because applyUpdate/appendText does not
+          // dedupe by messageId. Live chunks that arrive after the response are
+          // appended once to this already-reconciled view.
+          if (get().currentId === id) set({ items: capturedReplay });
+        }
         set((state) => {
           const current = state.usageBySession[id];
           const reset = resetTurn(current);
@@ -3359,6 +3476,7 @@ function createState(
           set({ status: "error", error: errorMessage(error) });
         }
       } finally {
+        if (openCapture) openReplayCaptures.delete(id);
         const needsRefresh =
           resumedLoads.delete(id) && get().currentId === id;
         release();
@@ -3624,15 +3742,13 @@ function createState(
         resolvePermissionsForSession(sessionId, {
           outcome: { outcome: "cancelled" },
         });
-        if (get().currentId === sessionId) {
-          set({
-            items: items.slice(0, lastUser + 1),
-            status: "streaming",
-            notice: null,
-            suggestion: null,
-            permission: null,
-          });
-        }
+        patchActiveSession(sessionId, {
+          items: items.slice(0, lastUser + 1),
+          status: "streaming",
+          notice: null,
+          suggestion: null,
+          permission: null,
+        });
         const response = await promptWithWatchdog(
           conn,
           sessionId,
@@ -3650,9 +3766,10 @@ function createState(
         void maybeSuggestQuestion(sessionId);
         }
       } catch (error) {
-        if (get().currentId === sessionId) {
-          set({ status: "error", error: errorMessage(error) });
-        }
+        patchActiveSession(sessionId, {
+          status: "error",
+          error: errorMessage(error),
+        });
       }
     },
 

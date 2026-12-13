@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lsp-diagnostics"
+description = "Enables the lsp_diagnostics command without any pre-configured scope."
+commands.allow = ["lsp_diagnostics"]
+
+[[permission]]
+identifier = "deny-lsp-diagnostics"
+description = "Denies the lsp_diagnostics command without any pre-configured scope."
+commands.deny = ["lsp_diagnostics"]

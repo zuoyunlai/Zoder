@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-snapshot-checkpoint"
+description = "Enables the snapshot_checkpoint command without any pre-configured scope."
+commands.allow = ["snapshot_checkpoint"]
+
+[[permission]]
+identifier = "deny-snapshot-checkpoint"
+description = "Denies the snapshot_checkpoint command without any pre-configured scope."
+commands.deny = ["snapshot_checkpoint"]

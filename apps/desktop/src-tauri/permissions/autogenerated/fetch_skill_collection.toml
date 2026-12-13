@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-fetch-skill-collection"
+description = "Enables the fetch_skill_collection command without any pre-configured scope."
+commands.allow = ["fetch_skill_collection"]
+
+[[permission]]
+identifier = "deny-fetch-skill-collection"
+description = "Denies the fetch_skill_collection command without any pre-configured scope."
+commands.deny = ["fetch_skill_collection"]
