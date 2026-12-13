@@ -325,7 +325,7 @@ describe("SessionList", () => {
     fireEvent.click(screen.getByText("复制 Session ID"));
 
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("s1"));
-    expect(screen.getByText("已复制")).toBeInTheDocument();
+    expect(await screen.findByText("已复制")).toBeInTheDocument();
   });
 
   it("archives a session from its row", () => {

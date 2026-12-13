@@ -89,7 +89,7 @@ describe("PermissionDialog", () => {
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith(permission.details),
     );
-    expect(screen.getByText("已复制")).toBeInTheDocument();
+    expect(await screen.findByText("已复制")).toBeInTheDocument();
   });
 
   it("localizes raw option ids sent by the agent", () => {

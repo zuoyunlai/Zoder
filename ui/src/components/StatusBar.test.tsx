@@ -88,7 +88,7 @@ describe("StatusBar", () => {
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith("32,000 / 128,000 (25%)"),
     );
-    expect(screen.getByText("已复制")).toBeInTheDocument();
+    expect(await screen.findByText("已复制")).toBeInTheDocument();
   });
 
   it("lists the context segments with token counts", () => {

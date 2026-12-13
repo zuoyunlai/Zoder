@@ -113,7 +113,7 @@ describe("McpSettings", () => {
       headers: { Authorization: "" },
     });
     expect(writeText.mock.calls[0][0]).not.toContain("Bearer token");
-    expect(screen.getByText("已复制")).toBeInTheDocument();
+    expect(await screen.findByText("已复制")).toBeInTheDocument();
   });
 
   it("rejects invalid import JSON", () => {

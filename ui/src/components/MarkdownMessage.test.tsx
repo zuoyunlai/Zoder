@@ -35,7 +35,7 @@ describe("MarkdownMessage", () => {
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith("const a = 1;"),
     );
-    expect(screen.getByText("已复制")).toBeInTheDocument();
+    expect(await screen.findByText("已复制")).toBeInTheDocument();
   });
 
   it("toggles wrapping for long code lines", () => {

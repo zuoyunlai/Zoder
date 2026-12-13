@@ -61,7 +61,7 @@ describe("MessageBubble", () => {
     fireEvent.click(screen.getByRole("button", { name: "复制消息" }));
 
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("**回答**"));
-    expect(screen.getByText("已复制")).toBeInTheDocument();
+    expect(await screen.findByText("已复制")).toBeInTheDocument();
   });
 
   it("quotes a message into the composer", () => {
