@@ -12,7 +12,7 @@
 
 use crate::backend::BackendTransport;
 use std::io::Read;
-use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -50,7 +50,8 @@ const SSH_ENV_WHITELIST: &[&str] = &[
 /// - `-F none` disables user ssh_config, so no `ProxyCommand`, `Match`, or
 ///   other directives from `~/.ssh/config` can alter the connection.
 /// - `BatchMode=yes` forbids every interactive prompt, so a passphrase or
-///   password challenge fails instead of waiting on a stdin that is null
+///   password challenge fails instead of blocking on the stdin pipe that a
+///   session child uses for the ACP byte stream
 ///   (NFR-001: no password entry may ever surface).
 /// - `StrictHostKeyChecking=yes` keeps host key verification on. `-F none` only
 ///   skips the *user* config, so the machine-wide config under `ProgramData`
@@ -257,10 +258,7 @@ impl SshError {
 ///
 /// The classification is pattern-based, and the order *is* the precedence:
 ///
-/// 1. `bootstrap.rs`'s `unreachable_stdin` helper child first, because its
-///    failure string mentions a missing path yet has nothing to do with OpenSSH.
-///    Matching it late would tell the user to install a client they already have.
-/// 2. The missing local client. Our own pre-check sentinel is unconditional:
+/// 1. The missing local client. Our own pre-check sentinel is unconditional:
 ///    we write that sentence, so it can only mean the client is missing. The
 ///    OS-level spellings are gated on a local spawn failure instead of being
 ///    origin-blind -- see the comment on that rule. Measured on this machine,
@@ -269,17 +267,13 @@ impl SshError {
 ///    `系统找不到指定的路径。 (os error 3)` only appears for a nonexistent
 ///    *absolute* path. Both families are listed because neither alone covers
 ///    the real cases.
-/// 3. Host key before authentication: a real dial that is refused on an unknown
+/// 2. Host key before authentication: a real dial that is refused on an unknown
 ///    host key prints both families of lines on one screen, and the broader
 ///    `Permission denied` rule would otherwise win.
-/// 4. Remote command missing, then the pre-existing timeout / unreachable rules.
+/// 3. Remote command missing, then the pre-existing timeout / unreachable rules.
 pub fn classify_ssh_error(stderr: &str) -> SshError {
     let lower = stderr.to_lowercase();
-    // (1) Our own stdin-provider helper process, not `ssh.exe`.
-    if lower.contains("stdin provider") {
-        return SshError::HostUnreachable;
-    }
-    // (2) No local OpenSSH client. The sentinel branch stays unconditional: that
+    // (1) No local OpenSSH client. The sentinel branch stays unconditional: that
     // sentence is ours, produced by `ssh_precheck`, so it can only mean the
     // client is missing.
     if lower.contains("没有 ssh.exe") || lower.contains("openssh 客户端") {
@@ -305,7 +299,7 @@ pub fn classify_ssh_error(stderr: &str) -> SshError {
     {
         return SshError::MissingSsh;
     }
-    // (3) Host key verification, ahead of the authentication rules.
+    // (2) Host key verification, ahead of the authentication rules.
     if lower.contains("host key verification failed")
         || lower.contains("no matching host key")
         || lower.contains("host key for")
@@ -325,7 +319,7 @@ pub fn classify_ssh_error(stderr: &str) -> SshError {
     {
         return SshError::AuthFailed;
     }
-    // (4) The tunnel worked; the command on the far side does not exist. The
+    // (3) The tunnel worked; the command on the far side does not exist. The
     //     remote shell's locale is not ours to choose, so the Chinese spelling
     //     is as load-bearing as the English one.
     if lower.contains("command not found")
@@ -453,6 +447,31 @@ pub fn build_ssh_command(
     Ok(command)
 }
 
+/// The session-arm variant of [`build_ssh_command`]: identical argv, environment
+/// and job handling, except that stdin is a real pipe instead of `NUL`.
+///
+/// The distinction is not cosmetic. `TECH.md` (:42, :97) makes the child's stdin
+/// the transport for Zoder's own ACP frames -- the direction every
+/// `initialize`, `session/new` and prompt travels in -- so a session child whose
+/// stdin is `NUL` can be read from but never written to. The dial probe, the
+/// one-shot remote commands and the interactive terminal child keep the null
+/// stdin: they send a command line and read a transcript back, and a live stdin
+/// there would only be another handle to keep sealed.
+///
+/// Split by purpose rather than switching `build_ssh_command` itself to
+/// `Stdio::piped()`: that function is the shared spawn site of
+/// `spawn_ssh`/`spawn_ssh_with_retry` (the probe at `bootstrap.rs`'s
+/// `run_remote_ssh_probe`, the terminal at `terminal.rs`), so a global change
+/// would silently alter three call sites to satisfy one.
+pub fn build_ssh_session_command(
+    profile: &BackendTransport,
+    env: &[(String, String)],
+) -> Result<Command, String> {
+    let mut command = build_ssh_command(profile, env)?;
+    command.stdin(Stdio::piped());
+    Ok(command)
+}
+
 /// Spawns the SSH child for a validated profile. The command is built from the
 /// hardened argv and the environment is filtered to the whitelist. Returns the
 /// raw `Child`; callers that need lifecycle management wrap it in
@@ -512,6 +531,7 @@ pub struct SshSupervisor {
     child: Option<Child>,
     job: Option<usize>,
     tree_managed: bool,
+    stdin: Option<ChildStdin>,
     stdout: Option<ChildStdout>,
     stderr: Option<ChildStderr>,
 }
@@ -522,6 +542,7 @@ impl SshSupervisor {
             child: None,
             job: None,
             tree_managed: false,
+            stdin: None,
             stdout: None,
             stderr: None,
         }
@@ -529,6 +550,10 @@ impl SshSupervisor {
 
     /// Spawns the SSH child from a validated profile, places it in a Job
     /// Object, and stores the pipes. A previous child is terminated first.
+    ///
+    /// This is the *session* arm, so it builds with
+    /// [`build_ssh_session_command`]: the pipes it retains are the ACP protocol
+    /// channel, and `take_stdin` must have something real to hand back.
     ///
     /// A successful return means only that `ssh.exe` started. Nothing here waits
     /// for a protocol byte, so a remote that lacks `goose acp` exits 127 moments
@@ -539,7 +564,7 @@ impl SshSupervisor {
         profile: &BackendTransport,
         env: &[(String, String)],
     ) -> Result<(), String> {
-        match build_ssh_command(profile, env) {
+        match build_ssh_session_command(profile, env) {
             Ok(command) => self.start_command(command),
             Err(error) => {
                 // Terminating ahead of the error is not incidental: a profile that
@@ -568,6 +593,7 @@ impl SshSupervisor {
             .spawn()
             .map_err(|e| format!("SSH spawn failed: {e}"))?;
 
+        let stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
 
@@ -582,6 +608,7 @@ impl SshSupervisor {
         self.child = Some(child);
         self.job = job;
         self.tree_managed = job.is_some();
+        self.stdin = stdin;
         self.stdout = stdout;
         self.stderr = stderr;
         Ok(())
@@ -603,6 +630,15 @@ impl SshSupervisor {
     /// Whether the child was placed in a job object at start.
     pub fn tree_managed(&self) -> bool {
         self.tree_managed
+    }
+
+    /// Hands the stdin pipe to the caller: the write half of the ACP channel
+    /// (`TECH.md` :42, :97), consumed by `bootstrap.rs`'s
+    /// `try_start_ssh_runtime` and thence by the ticket proxy's
+    /// `write_child_stdin`. `None` for a child built without a piped stdin, which
+    /// is why the session arm builds with [`build_ssh_session_command`].
+    pub fn take_stdin(&mut self) -> Option<ChildStdin> {
+        self.stdin.take()
     }
 
     /// Hands the stdout pipe to the caller (T003 will read NDJSON from it).
@@ -659,6 +695,10 @@ impl SshSupervisor {
         }
         crate::platform::close_child_job(self.job.take());
         self.tree_managed = false;
+        // Dropping the write end here is what closes the ACP channel's input, so
+        // a child that survives the kill still sees EOF instead of hanging on a
+        // held-open pipe.
+        self.stdin = None;
         self.stdout = None;
         self.stderr = None;
     }
@@ -1289,34 +1329,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_stdin_provider_failure_is_never_read_as_missing_openssh() {
-        // `bootstrap.rs`'s `unreachable_stdin` spawns cmd.exe. Its failure
-        // string mentions a missing path yet says nothing about OpenSSH, and the
-        // error surfaces through the same classifier. If the order flips, the
-        // user is told to install a client they already have.
-        let stdin_failure = "无法获取 stdin 管道：failed to spawn stdin provider: \
-                             系统找不到指定的路径。 (os error 3)";
-        assert_eq!(classify_ssh_error(stdin_failure), SshError::HostUnreachable);
-        assert_ne!(
-            classify_ssh_error(stdin_failure).type_tag(),
-            "missing_ssh",
-            "the helper child must not impersonate a missing OpenSSH"
-        );
-
-        // The opposite direction, without which a reversed implementation still
-        // passes the assertion above. Both carry a local spawn prefix: the
-        // unprefixed forms are the false-positive class pinned by the next test.
-        assert_eq!(
-            classify_ssh_error("SSH spawn failed: program not found").type_tag(),
-            "missing_ssh"
-        );
-        assert_eq!(
-            classify_ssh_error("SFTP spawn failed: 系统找不到指定的路径。 (os error 3)").type_tag(),
-            "missing_ssh"
-        );
-    }
-
     /// The OS fallback spellings are origin-blind on their own -- `os error 2`
     /// and `找不到指定的文件` are what any failed `CreateProcess` says, whoever
     /// asked for it. So they only count when a local spawn site put its prefix in
@@ -1620,6 +1632,118 @@ mod tests {
         // kills it and closes the job, so nothing outlives the test.
         supervisor.stop();
         std::fs::remove_dir_all(root).ok();
+    }
+
+    /// The other half of the session-stdin fix, and the half a shape lock cannot
+    /// reach: the handle `take_stdin` gives out must be the *child's* stdin, so a
+    /// byte written to it comes back on stdout. `acp_bridge.rs`'s
+    /// `answers_the_handshake_and_pumps_a_line_each_way` proves the bridge pumps a
+    /// line each way through a real `ChildStdin`; this proves the SSH supervisor can
+    /// supply one. `cmd.exe` stands in for `ssh.exe` for the same reason the stderr
+    /// tests do -- no test on this machine dials a host.
+    #[cfg(windows)]
+    #[test]
+    fn take_stdin_reaches_the_child_and_the_answer_comes_back() {
+        use std::io::{BufRead, Write};
+
+        // `set /p` blocks reading one line from stdin, `echo(!line!` writes it back.
+        let mut command = crate::platform::quiet_command("cmd.exe");
+        command
+            .args(["/v:on", "/d", "/c", "set /p line=& echo(!line!"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut supervisor = SshSupervisor::new();
+        supervisor
+            .start_command(command)
+            .expect("the ssh.exe stand-in must start");
+
+        let mut stdin = supervisor
+            .take_stdin()
+            .expect("a child with a piped stdin must retain the handle for the bridge");
+        let stdout = supervisor
+            .take_stdout()
+            .expect("a child with a piped stdout must retain the handle for the bridge");
+
+        // The read lives in a thread so a child that never answers fails the test
+        // instead of parking the whole suite on a pipe nobody writes to.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let mut reader = std::io::BufReader::new(stdout);
+            let read = reader.read_line(&mut line);
+            let _ = tx.send((read.is_ok(), line));
+        });
+
+        stdin
+            .write_all(b"{\"jsonrpc\":\"2.0\"}\n")
+            .and_then(|()| stdin.flush())
+            .expect("the ACP frame must be writable to the child's stdin");
+
+        let (read_ok, echoed) = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the child never echoed the frame back on stdout");
+        assert!(read_ok, "stdout reached EOF before a whole line");
+        assert_eq!(echoed.trim(), "{\"jsonrpc\":\"2.0\"}", "{echoed:?}");
+
+        // The handle moved out, so a second caller gets nothing -- which is what
+        // keeps a second writer off the same protocol channel.
+        assert!(supervisor.take_stdin().is_none());
+
+        supervisor.stop();
+    }
+
+    /// The split itself, locked from source: round R1/R2 of the whole-branch review
+    /// found the session child started with `Stdio::null()` while
+    /// `ChildStdioPipes` demanded a `ChildStdin`, so every client->agent frame went
+    /// to a pipe that ended at nothing. No test on this machine can dial a real
+    /// `ssh.exe`, so the shape of the two builders is what can be pinned here -- and
+    /// it is pinned *by purpose*, because `build_ssh_command` is also the dial probe
+    /// (`bootstrap.rs`) and the interactive terminal (`terminal.rs`) spawn site.
+    #[test]
+    fn the_session_builder_pipes_stdin_and_the_dial_builder_nulls_it() {
+        let source = production_source(include_str!("remote_ssh.rs"));
+        let session = body_of(&source, "pub fn build_ssh_session_command");
+        let dial = body_of(&source, "pub fn build_ssh_command");
+        let start = body_of(&source, "pub fn start(");
+        // `production_source` stops at the first `#[cfg(test)]` in the file, and one
+        // sits inside `start_command`'s own doc comment, so the pipe bookkeeping
+        // below it has to be reached through the module marker instead.
+        let whole = include_str!("remote_ssh.rs");
+        let before_tests = &whole[..whole
+            .find("#[cfg(test)]\nmod tests")
+            .expect("no test module to stop at")];
+        let spawn = body_of(before_tests, "fn start_command");
+
+        assert!(
+            session.contains(".stdin(Stdio::piped())"),
+            "the session arm must hand ssh.exe a real stdin pipe, or the bridge \
+             writes ACP frames nowhere: {session}"
+        );
+        assert!(
+            !session.contains("Stdio::null()"),
+            "the session builder went back to a null stdin: {session}"
+        );
+        assert!(
+            dial.contains(".stdin(Stdio::null())"),
+            "the shared dial builder lost its null stdin; the probe and the terminal \
+             are supposed to keep it: {dial}"
+        );
+        // Going through `build_ssh_command` keeps the environment whitelist and the
+        // OpenSSH pre-check; re-implementing the body would silently drop them.
+        assert!(
+            session.contains("build_ssh_command(profile, env)?"),
+            "the session builder must inherit the dial builder's guards"
+        );
+        assert!(
+            start.contains("build_ssh_session_command(profile, env)"),
+            "SshSupervisor::start builds the dial argv, so the session has no stdin \
+            to hand the bridge: {start}"
+        );
+        assert!(
+            spawn.contains("child.stdin.take()"),
+            "the supervisor spawns a child whose stdin it never retains"
+        );
     }
 
     /// The seam `bootstrap.rs`'s liveness tests use must not lose the prefix T019a's

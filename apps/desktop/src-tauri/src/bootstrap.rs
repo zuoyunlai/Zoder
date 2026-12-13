@@ -1748,8 +1748,8 @@ fn ssh_dial_cancelled(
 }
 
 /// Spawns an SSH child via `SshSupervisor` with the documented retry budget
-/// and creates an ACP bridge over its stdout. On success, returns the
-/// supervisor and bridge for the caller to store. On failure, the supervisor
+/// and creates an ACP bridge over its stdin/stdout pair. On success, returns
+/// the supervisor and bridge for the caller to store. On failure, the supervisor
 /// is dropped (killing the child) and the error is returned.
 ///
 /// `exiting` aborts the dial when the app shuts down; `user_cancel` is the
@@ -1785,19 +1785,20 @@ fn try_start_ssh_runtime(
                     supervisor.stop();
                     return Err(backend::SPAWN_CANCELLED.to_string());
                 }
+                // Both handles are the child's own. `TECH.md` makes the SSH
+                // channel's stdin/stdout the ACP transport, so the bridge's
+                // client-facing direction has to reach `ssh.exe`; a handle on any
+                // other process silently discards every frame the user sends and
+                // the tunnel dies on the first request.
+                let stdin = supervisor
+                    .take_stdin()
+                    .ok_or_else(|| "SSH 后端未提供标准输入管道".to_string())?;
                 let stdout = supervisor
                     .take_stdout()
                     .ok_or_else(|| "SSH 后端未提供标准输出管道".to_string())?;
 
-                // SshSupervisor does not expose a stdin pipe (the SSH child's
-                // stdin is null for security). The ACP bridge's child-stdio
-                // upstream reads NDJSON from stdout; WebSocket clients write
-                // through the bridge's own tunnel mechanisms.
                 let bridge = AcpBridge::start_child_stdio(ChildStdioPipes {
-                    stdin: unreachable_stdin().map_err(|error| {
-                        supervisor.stop();
-                        format!("无法获取 stdin 管道：{error}")
-                    })?,
+                    stdin,
                     stdout: std::io::BufReader::new(stdout),
                 })
                 .map_err(|error| {
@@ -1811,32 +1812,6 @@ fn try_start_ssh_runtime(
         }
     }
     Err(last_error)
-}
-
-/// Returns a `ChildStdin` that is never actually used for SSH connections
-/// (the SSH child's stdin is null). The ACP bridge's child-stdio upstream
-/// only writes to the child when it receives WebSocket frames, and for SSH
-/// the remote agent writes on stdout; the stdin pipe is a type-system
-/// requirement, not a data path.
-fn unreachable_stdin() -> Result<std::process::ChildStdin, String> {
-    // Create a minimal pipe: spawn a harmless child with piped stdin, then
-    // take the stdin handle. The child exits immediately.
-    let mut child = std::process::Command::new(
-        std::env::var("ComSpec").unwrap_or_else(|_| "cmd.exe".to_string()),
-    )
-    .args(["/c", "exit", "0"])
-    .stdin(std::process::Stdio::piped())
-    .stdout(std::process::Stdio::null())
-    .stderr(std::process::Stdio::null())
-    .spawn()
-    .map_err(|e| format!("failed to spawn stdin provider: {e}"))?;
-    let stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| "stdin was piped but not available".to_string())?;
-    // Wait for the child to exit (it exits immediately with `exit 0`).
-    let _ = child.wait();
-    Ok(stdin)
 }
 
 /// Queries the current remote connection state (T004).
@@ -2744,6 +2719,60 @@ mod tests {
         assert!(
             startup.contains("try_start_ssh_runtime(profile, &state.exiting, None)"),
             "the startup dial gained a user cancel, or lost `state.exiting`"
+        );
+    }
+
+    /// The SSH channel's stdin/stdout pair *is* the ACP transport (`TECH.md` :42,
+    /// :97), so both handles the ticket proxy is started with must come out of the
+    /// supervisor. Round R1/R2 of the whole-branch review found the write half
+    /// fabricated instead: `unreachable_stdin()` spawned a short-lived `cmd.exe`,
+    /// took its stdin and waited on the child, so the handle in `ChildStdioPipes`
+    /// pointed at a process that had already exited. Every client->agent frame —
+    /// `initialize` first of all — was written into a closed pipe, and the tunnel
+    /// died on the first request while the read half kept working, which is why no
+    /// symptom ever reached the log. The dial needs a live host and so is not
+    /// drivable from `cargo test`; this pins the wiring, and
+    /// `remote_ssh.rs`'s `take_stdin_reaches_the_child_and_the_answer_comes_back`
+    /// pins that the handle really reaches a child.
+    #[test]
+    fn the_ssh_bridge_is_started_from_the_child_s_own_pipes() {
+        let source = production_source(include_str!("bootstrap.rs"));
+        let dial = body_of(&source, "fn try_start_ssh_runtime(");
+
+        assert!(
+            dial.contains(".take_stdin()"),
+            "the bridge's write half is no longer the SSH child's stdin, so the \
+             session connects and then never answers: {dial}"
+        );
+        assert!(
+            dial.contains(".take_stdout()"),
+            "the bridge's read half is no longer the SSH child's stdout: {dial}"
+        );
+
+        // Whitespace-insensitive so rustfmt re-wrapping cannot break the lock, while
+        // still proving the *taken* handles are the ones handed over.
+        let handed_over: String = dial[dial
+            .find("AcpBridge::start_child_stdio")
+            .expect("the dial no longer starts the ticket proxy")..]
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert!(
+            handed_over.starts_with("AcpBridge::start_child_stdio(ChildStdioPipes{stdin,stdout:"),
+            "the bridge is not handed the child's stdin/stdout pair by name: {dial}"
+        );
+
+        // The fabricated pipe stays deleted. Its own tests could not catch it
+        // coming back, because the wiring above would still read plausibly.
+        assert!(
+            !source.contains("unreachable_stdin"),
+            "`unreachable_stdin` is back: a `ChildStdin` from any process other than \
+             the SSH child discards the user's frames"
+        );
+        assert!(
+            !source.contains("ComSpec"),
+            "a helper-process spawn returned to bootstrap.rs; the session pipes must \
+             come from the SSH child and nothing else"
         );
     }
 
