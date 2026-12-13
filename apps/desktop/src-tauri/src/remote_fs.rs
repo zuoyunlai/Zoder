@@ -1786,7 +1786,8 @@ pub async fn remote_fs_realpath(
 /// Turns a protocol-level failure plus the child's stderr into one message for
 /// the UI. The stderr is stripped of key paths and prompt lines before it
 /// leaves this function, then tagged with the same classification the
-/// connection banner already uses (NFR-005, FR-008).
+/// connection banner already uses (NFR-005, FR-008) -- except for `Unknown`,
+/// which leaves no `[tag]` at all, so an untagged message is itself the answer.
 fn describe_failure(reason: &str, stderr: &str) -> String {
     let detail = sanitize_stderr(stderr);
     let detail = detail.trim();

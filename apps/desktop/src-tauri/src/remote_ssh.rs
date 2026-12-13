@@ -176,7 +176,12 @@ fn ssh_in_path(dirs: impl Iterator<Item = std::path::PathBuf>) -> Option<std::pa
 /// or empty.
 ///
 /// It only asks whether a file named `ssh.exe` exists, not whether it runs, so a
-/// zero-byte or app-execution-alias stub passes the probe and fails at spawn.
+/// zero-byte or otherwise non-runnable image passes the probe and fails at spawn
+/// with OS error 193 (`%1 is not a valid Win32 application`) -- measured, see
+/// `docs/evaluation/remote-workspace-manual-verification-2026-12-13.md` section 6.
+/// The same file-name basis holds for the choice itself: Windows executes a literal
+/// `ssh.exe` here, so an extensionless `ssh` or an `ssh.com` in the same directory
+/// never diverts this probe from what `Command` would spawn (also measured).
 ///
 /// This only reads file metadata -- it never spawns `ssh -V` or opens the
 /// binary -- so probing costs a handful of `stat` calls and cannot be tricked

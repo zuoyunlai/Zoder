@@ -217,3 +217,37 @@ Zoder 里先开特性开关 `RemoteWorkspace`，新建 profile：host / user / p
 - 不构成「远程 ACP 会话端到端可用」（远端无 `goose`，ACP 层零触达）。
 - 不构成「界面横幅/取消按钮/复制按钮已在真机上看过」（无 GUI，全部标 `未验证`）。
 - 不构成「mid-dial 杀掉真实 ssh.exe 后无残留」（§二 第 5 行说明了为什么现有真机测试仍测不到那一半）。
+
+## 六、追加实测（2026-12-13 控制器，T021 复审的一条发现触发）
+
+复审对 `missing_ssh` 行提出：预检只匹配字面名 `ssh.exe`，而「Rust 的解析还会接受无扩展名的
+`ssh`，所以同一份 PATH ≠ 同一个文件」。**该说法经实测证否**，但实验同时暴露了另一件更值得记的事。
+
+仪器：`.build/pathext/` 下的独立小程序，全程不经 cargo、不碰仓库 target。`marker.exe` 只打印自己的
+`current_exe()`，被复制成不同候选名充当「假 ssh」；`probe3.exe` / `probe4.exe` 只做
+`Command::new("ssh")` + `env_clear()` + 显式 `PATH=<候选目录>` + `SystemRoot`，`output()` 后打印命中路径
+（`IMAGE=`）或错误。父进程 PATH 分两种条件跑：**未洗**＝本会话的 Git Bash PATH（`where.exe ssh` 给出
+`D:\Program Files\Git\usr\bin\ssh.exe` 与 `C:\Windows\System32\OpenSSH\ssh.exe` 两份）；
+**已洗**＝`C:\Windows\System32;C:\Windows`（洗后 `where.exe ssh` 报「找不到文件」，用来排除父 PATH 兜底）。
+
+| 用例 | 子 PATH 目录内容（先建的排前） | 父 PATH | 结果 |
+| --- | --- | --- | --- |
+| D1 | 只有无扩展名 `ssh`（`marker.exe` 的副本） | 未洗 | 打出真实 OpenSSH 的 usage —— 子 PATH 落空后解析继续往下走，从别处拿到了可执行文件（哪一份这条打印分辨不出） |
+| D1′ | 同上 | 已洗 | `SPAWN-ERR NotFound` |
+| D2 | 只有 `ssh.exe` | 两种都跑 | 命中 `...\d2\ssh.exe` |
+| D3 | `ssh` + `ssh.exe`（无扩展名先建） | 两种都跑 | 命中 **`ssh.exe`** |
+| D4 | `ssh.com` + `ssh.exe`（`.com` 先建） | 两种都跑 | 命中 **`ssh.exe`** |
+| D5 | 0 字节的 `ssh.exe` | 两种都跑 | `is_file()` = **true**（预检通过），spawn `SPAWN-ERR Uncategorized raw=Some(193)` |
+
+**三条结论**：
+1. 名字口径不分叉：D1′ 在候选目录里明明放着一个可跑的无扩展名 `ssh`（就是 `marker.exe`），仍然
+   `NotFound`；D3/D4 在同目录里明明先建了 `ssh` 与 `ssh.com`，命中的仍是 `ssh.exe`。所以
+   `ssh_in_path` 用字面 `ssh.exe` 匹配，不会挑到 Windows 不会执行的文件，也不会漏挑 Windows 会执行的那份。
+   复审担心的那个方向（「Rust 接受无扩展名 `ssh` ⇒ 预检与执行不同文件」）在此证否。
+2. 但「孩子显式 PATH 排第一」**不等于**「只搜孩子 PATH」：D1 未洗父 PATH 时打出了真实 usage，
+   说明子 PATH 落空后解析会继续（exe 目录 → system 目录 → windows 目录 → 父 PATH）。今天产品把进程
+   PATH 原样交给孩子，两者恒等，看不出差别；一旦哪天不再显式设 PATH，`missing_ssh` 那条判定就要重验。
+3. 预检只问「在不在」，不问「跑不跑得起来」，而且**定位到文件就不再兜底**：D5 的 0 字节 `ssh.exe`
+   在父 PATH 未洗（别处明明有可跑的 ssh）时照样 `raw=193`。所以「预检通过却起不来」是真实的、
+   不可被后续搜索自我修复的状态，成因落在被定位到的那份文件不是可执行映像——0 字节那一例是实测的；
+   「半截下载」「杀软就地替换」「商店执行别名」只是同类的可能实例，本片没有逐个复现，别按实测引用。
