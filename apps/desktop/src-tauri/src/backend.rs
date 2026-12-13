@@ -504,10 +504,11 @@ pub fn validate_profile(profile: &BackendProfile) -> Vec<String> {
                 // deletes whole, leaving a failure with neither tag nor detail.
                 // Skipped when the value is already refused above, so one bad field
                 // does not produce three messages.
-                if !contains_control_char(identity) && !identity.starts_with('-') {
-                    if !Path::new(identity).is_file() {
-                        problems.push("SSH 后端的私钥路径不存在，或不是普通文件".to_string());
-                    }
+                if !contains_control_char(identity)
+                    && !identity.starts_with('-')
+                    && !Path::new(identity).is_file()
+                {
+                    problems.push("SSH 后端的私钥路径不存在，或不是普通文件".to_string());
                 }
             }
             // TECH.md:48 -- `user` may not carry the `@` that `remote_ssh.rs` uses to
@@ -2735,7 +2736,8 @@ mod tests {
     #[test]
     fn rejects_ssh_fields_outside_the_spec_whitelist() {
         const SECRET: &str = "C:\\keys\\id_ed25519-secret";
-        let cases: [(&str, &str, fn(&mut BackendTransport)); 5] = [
+        type FieldEdit = fn(&mut BackendTransport);
+        let cases: [(&str, &str, FieldEdit); 5] = [
             ("用户名", "user", |transport| {
                 if let BackendTransport::Ssh { user, .. } = transport {
                     *user = "a@b".to_string();
