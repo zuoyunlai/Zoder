@@ -707,7 +707,10 @@ pub fn build_sftp_argv(profile: &BackendTransport) -> Vec<String> {
         return Vec::new();
     };
 
-    let mut argv = vec!["ssh".to_string(), "-T".to_string()];
+    // `-T` comes from `ssh_common_args`, like every other chain; it is not repeated
+    // here. The pin still holds because the shared list leads with it, and the
+    // subsystem shape below is what keeps the binary stream clean.
+    let mut argv = vec!["ssh".to_string()];
     argv.extend(common);
     argv.push("-s".to_string());
     argv.push(format!("{user}@{host}"));
@@ -1996,13 +1999,21 @@ mod tests {
         assert!(argv.contains(&"ProxyCommand=none".to_string()));
         assert!(argv.contains(&"ProxyJump=none".to_string()));
         assert!(argv.contains(&"ConnectTimeout=10".to_string()));
-        assert_eq!(ssh_common_args(&ssh_profile()).len() + 5, argv.len());
+        // Shape: `ssh` + the shared list + `-s` + destination + subsystem. The shared
+        // list contributes exactly `common.len()` elements -- no hidden extras.
+        assert_eq!(ssh_common_args(&ssh_profile()).len() + 4, argv.len());
 
         // A subsystem request replaces the remote command entirely, and exactly
         // one `-s` flag is present: nothing else may smuggle a subsystem name.
         assert!(!argv.contains(&"goose session".to_string()));
         assert_eq!(argv.iter().filter(|a| *a == "-s").count(), 1);
         assert_eq!(argv.iter().filter(|a| *a == SFTP_SUBSYSTEM).count(), 1);
+        // The TTY pin arrives exactly once, from `ssh_common_args`. A second literal
+        // here used to make it two: harmless to `ssh` (`ssh -G` reports the same
+        // config for `-T -T` as for `-T`, requesttty false either way) but it made the
+        // chain's shape differ from every other chain and hid behind the length
+        // constant above, so the count is pinned rather than assumed.
+        assert_eq!(argv.iter().filter(|a| *a == "-T").count(), 1);
     }
 
     #[test]
