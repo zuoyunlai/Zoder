@@ -501,6 +501,52 @@ mod tests {
         assert!(blocked_preview_ports(None, 0, None, None).is_empty());
     }
 
+    /// B7: the list is pure, so every test above still passes when the caller stops
+    /// feeding it. `preview_open` is the only caller in the crate, and the argument is
+    /// positional -- `sidecar_port` and `upstream_port` are not `Option<u16>`-swappable
+    /// with a compile error, and dropping one is a plain arity failure, but passing
+    /// `None` where the live upstream port belongs compiles forever. This is a wiring
+    /// lock for that one line and nothing more; no new helper, no new abstraction.
+    #[test]
+    fn the_preview_command_hands_the_active_upstream_port_to_the_block_list() {
+        let whole = include_str!("preview_proxy.rs");
+        let source = &whole[..whole
+            .find("#[cfg(test)]\nmod tests")
+            .expect("no test module to stop at")];
+        let open = &source[..source
+            .find("\nfn blocked_preview_ports(")
+            .expect("blocked_preview_ports is gone")];
+
+        let call = &open[open
+            .find("blocked_preview_ports(")
+            .expect("preview_open builds its block list without the shared helper")..];
+        let call = &call[..call
+            .find(");")
+            .expect("the call to blocked_preview_ports never closes")];
+
+        let args: Vec<String> = call[call.find('(').expect("no argument list") + 1..]
+            .split(',')
+            .map(|arg| arg.split_whitespace().collect::<Vec<_>>().join(" "))
+            // A trailing comma before the closing paren is rustfmt's, not an argument.
+            .filter(|arg| !arg.is_empty())
+            .collect();
+
+        assert_eq!(
+            args.len(),
+            4,
+            "the block list is built from {} arguments, not the four loopback listeners: {args:?}",
+            args.len()
+        );
+        assert_eq!(
+            args[3], "active_upstream_port(&state)",
+            "the upstream port left the fourth argument position: {args:?}"
+        );
+        assert!(
+            !args[..3].iter().any(|arg| arg.contains("upstream")),
+            "an upstream value was moved into a position that is not the fourth: {args:?}"
+        );
+    }
+
     #[test]
     fn forwards_a_registered_port_with_a_rewritten_path_and_host() {
         let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
