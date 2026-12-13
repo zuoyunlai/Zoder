@@ -172,7 +172,8 @@ fn ssh_in_path(dirs: impl Iterator<Item = std::path::PathBuf>) -> Option<std::pa
 
 /// Locates the system OpenSSH client by searching `PATH` -- the same list the
 /// children are handed verbatim, so this probe and `Command`'s own resolution of
-/// the bare `"ssh"` argv[0] share one basis. Returns `None` when `PATH` is absent
+/// the bare `"ssh"` argv[0] share one name basis (the loader's own extra fallbacks
+/// are the exception, described below). Returns `None` when `PATH` is absent
 /// or empty.
 ///
 /// It only asks whether a file named `ssh.exe` exists, not whether it runs: a

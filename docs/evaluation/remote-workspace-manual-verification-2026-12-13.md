@@ -214,7 +214,8 @@ Zoder 里先开特性开关 `RemoteWorkspace`，新建 profile：host / user / p
 ## 六、追加实测（2026-12-13 控制器，T021 复审的一条发现触发）
 
 复审对 `missing_ssh` 行提出：预检只匹配字面名 `ssh.exe`，而「Rust 的解析还会接受无扩展名的
-`ssh`，所以同一份 PATH ≠ 同一个文件」。**该说法经实测证否**，但实验同时暴露了另一件更值得记的事。
+`ssh`，所以同一份 PATH ≠ 同一个文件」。**这句话的名字口径那一半经实测证否**；目录口径确实另有偏差，
+但方向和原说法不同，见结论 4。
 
 仪器：`.build/pathext/` 下的独立小程序，全程不经 cargo、不碰仓库 target。`marker.exe` 只打印自己的
 `current_exe()`，被复制成不同候选名充当「假 ssh」；`probe3.exe` / `probe4.exe` 只做
@@ -222,6 +223,7 @@ Zoder 里先开特性开关 `RemoteWorkspace`，新建 profile：host / user / p
 （`IMAGE=`）或错误。父进程 PATH 分两种条件跑：**未洗**＝本会话的 Git Bash PATH（`where.exe ssh` 给出
 `D:\Program Files\Git\usr\bin\ssh.exe` 与 `C:\Windows\System32\OpenSSH\ssh.exe` 两份）；
 **已洗**＝`C:\Windows\System32;C:\Windows`（洗后 `where.exe ssh` 报「找不到文件」，用来排除父 PATH 兜底）。
+候选目录一律以绝对路径拼给孩子，所以「执行侧怎么处理 PATH 里的相对条目」这一条不在本仪器的覆盖范围内。
 
 | 用例 | 子 PATH 目录内容（先建的排前） | 父 PATH | 结果 |
 | --- | --- | --- | --- |
@@ -233,7 +235,9 @@ Zoder 里先开特性开关 `RemoteWorkspace`，新建 profile：host / user / p
 | D5 | 0 字节的 `ssh.exe` | 两种都跑 | `is_file()` = **true**（预检通过），spawn `SPAWN-ERR Uncategorized raw=Some(193)` |
 
 第二轮（E 组）把**仪器自己所在的目录**也放一份可跑的 `ssh.exe`（还是 `marker.exe` 的副本），用来顶出
-「exe 目录」这一环在链里的位置；跑完即删除，目录回到只有 `marker/probe*` 的状态：
+「exe 目录」这一环在链里的位置；跑完即删除，目录回到只有 `marker/probe*` 的状态。D 组与 E 组在复审后
+按同样布局重跑过一次，六个条件块的 stdout 原样存在 `.build/pathext/transcript-2026-12-13.txt`
+（`.build/` 已被忽略，需要逐字证据时去那儿看）：
 
 | 用例 | 条件 | 父 PATH | 结果 |
 | --- | --- | --- | --- |
@@ -247,8 +251,9 @@ Zoder 里先开特性开关 `RemoteWorkspace`，新建 profile：host / user / p
    `ssh_in_path` 用字面 `ssh.exe` 匹配，**不会挑中一个 Windows 根本不会去执行的名字**，也不会漏挑它
    会执行的那份——那份文件**跑不跑得起来是另一件事**（见 D5 与结论 3）。复审担心的那个方向
    （「Rust 接受无扩展名 `ssh` ⇒ 预检与执行不同文件」）在此证否。
-2. 兜底链里测到的是三段，不是整串：子 PATH **最先**（E2）；落空后落到 exe 目录（E1，且排在父 PATH 之前，
-   因为未洗父 PATH 那次也不再打真 usage）；父 PATH 在最后（D1 与 D1′ 的唯一变量就是它）。
+2. 兜底链里测到的是三段，不是整串：子 PATH **排在 exe 目录与父 `PATH` 之前**（E2）；落空后落到 exe
+   目录（E1，且排在父 PATH 之前，因为未洗父 PATH 那次也不再打真 usage）；父 PATH 在链里（D1 与 D1′
+   的唯一变量就是它）。
    **system 目录与 windows 目录的相对位置没有测**——测它得往 `System32` 放文件，本片不动系统目录。
    今天产品把进程 PATH 原样交给孩子，两者恒等；一旦哪天不再显式设 PATH，`missing_ssh` 的判定就要重验。
 3. 预检只问「在不在」，不问「跑不跑得起来」，而且**定位到文件就不再兜底**：D5 的 0 字节 `ssh.exe`
@@ -257,10 +262,14 @@ Zoder 里先开特性开关 `RemoteWorkspace`，新建 profile：host / user / p
    映像：0 字节那一例是实测的；`%1 is not a valid Win32 application` 是 193 的标准文案（仪器只打了
    `kind` + `raw`，界面实际措辞未观测）；「半截下载」「杀软就地替换」「商店执行别名」只是同类可能实例，
    本片没有逐个复现，别按实测引用。
-4. 因此产品侧的偏差只朝一个方向：`ssh_in_path` 既跳过 PATH 里的相对条目，也**不看 exe 目录**
-   （E1 证明执行会看），所以预检只会比实际执行**更保守**——报 `missing_ssh` 而其实起得来，不会反过来
-   放行不该放行的。Zoder 自己的 exe 目录由 `tauri.conf.json` 的 `externalBin` 决定装什么，当前只有
-   `zoder-engine`，所以这条今天不构成故障面，只是排障时别把「预检说没有」读成「起不来」。
+4. 因此已测到的偏差都在目录口径这一层，而且要分两问看：`ssh_in_path` 既跳过 PATH 里的相对条目，也
+   **不看 exe 目录**（E1 证明执行会看）。在「按这个**名字**能不能找到文件」这一问上，预检只会比实际
+   执行**更保守**——可能报 `missing_ssh` 而其实起得来。但「预检说有」只说明某处存在一个叫 `ssh.exe`
+   的文件：它既不保证预检定位的那一份就是最终起来的那一份（执行侧怎么处理 PATH 里的相对条目——
+   **未测**，仪器全程只喂绝对目录），更不保证那一份跑得起来（见结论 3 与 D5/E3）。
+   Zoder 的**安装**目录里我们只放 `tauri.conf.json` 的 `externalBin`（`:35-37`）列的 `zoder-engine`，
+   不放 `ssh.exe`，所以 exe 目录这一环今天不构成故障面；开发用的 `target/debug/` 不受这条管。
+   排障时别把「预检说没有」读成「起不来」，也别把「预检说有」读成「跑得起来」。
 
 ## 七、本片绝对不构成以下声明
 
