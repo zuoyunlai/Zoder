@@ -693,12 +693,15 @@ mod tests {
         assert!(argv.contains(&"goose session".to_string()));
     }
 
-    /// Defence in depth below the validator: whatever `validate_profile` does, the
-    /// hardened argv must never carry an option-leading injected value. The attack
-    /// shape is the glued `-oProxyCommand=...` (a single element); the legitimate one
-    /// is the separate `-o` + `ProxyCommand=none` pair `ssh_common_args` emits, so the
-    /// scan uses `strip_prefix` -- `argv` really does contain a bare `-o` element and
+    /// Pins the *shape* of the hardened argv, nothing more: the hardening options must
+    /// travel as separate `-o` + `KEY=value` elements, so no glued `-oProxyCommand...`
+    /// element may appear, and the `ProxyCommand=none` pair must still be there. The
+    /// scan uses `strip_prefix` because argv really does contain a bare `-o` element and
     /// slicing it would panic.
+    ///
+    /// This is NOT a second defence against hostile input -- it builds argv from a clean
+    /// profile, so nothing hostile ever reaches this branch. `build_ssh_argv` sanitises
+    /// nothing; see `build_ssh_argv_does_not_sanitise_an_option_leading_user`.
     #[test]
     fn build_ssh_argv_never_carries_an_injected_proxy_command() {
         let argv = build_ssh_argv(&ssh_profile());
@@ -707,11 +710,34 @@ mod tests {
             !argv.iter().any(|a| a
                 .strip_prefix("-o")
                 .is_some_and(|rest| rest.starts_with("ProxyCommand"))),
-            "an option-leading value must never reach argv"
+            "hardening options must reach argv as separate -o + KEY=value pairs, never glued"
         );
         assert!(argv
             .windows(2)
             .any(|w| w[0] == "-o" && w[1] == "ProxyCommand=none"));
+    }
+
+    /// Records a residual risk instead of asserting a defence. Fed an option-leading
+    /// `user` directly -- bypassing `validate_profile`, which is the ONLY barrier
+    /// (`backend.rs`, SSH branch) -- `build_ssh_argv` passes the hostile element through
+    /// verbatim, at the start of an argv element. The layer below the validator does not
+    /// sanitise, and this test says so out loud so a later refactor does not assume a
+    /// backstop here. If this ever turns red, someone added a second defence: check that
+    /// it is wanted, then rewrite the case to match (complexity tracking, not a fix).
+    #[test]
+    fn build_ssh_argv_does_not_sanitise_an_option_leading_user() {
+        const HOSTILE: &str = "-oProxyCommand=id>x";
+
+        let mut profile = ssh_profile();
+        if let BackendTransport::Ssh { user, .. } = &mut profile {
+            *user = HOSTILE.to_string();
+        }
+        let argv = build_ssh_argv(&profile);
+
+        assert!(
+            argv.iter().any(|a| a == &format!("{HOSTILE}@example.com")),
+            "argv layer is expected to be un-scrubbing, got {argv:?}"
+        );
     }
 
     #[test]

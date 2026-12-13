@@ -421,9 +421,28 @@ pub fn validate_profile(profile: &BackendProfile) -> Vec<String> {
                 if contains_control_char(value) {
                     problems.push(format!("SSH 后端的{label}包含控制字符"));
                 }
-                // NFR-002, checked on the raw value: `remote_ssh` puts `{user}@{host}`
-                // on one argv element, so an option-leading value is eaten by ssh's
-                // getopt instead of read as a hostname (AC-003's `-oProxyCommand=...`).
+                // NFR-002, checked on the raw value. Which fields are live vectors
+                // differs, and the rule is wider than the reachable ones on purpose:
+                // - `user` and `remote_command` are the real ones. `remote_ssh` pushes
+                //   them as the first character of their own argv elements
+                //   (`{user}@{host}`, then `remote_command`), so getopt reads the value
+                //   as an option rather than as a hostname (AC-003's `-oProxyCommand=`).
+                // - `host` sits behind `user` in the same element, and an empty/blank
+                //   `user` is refused above, so its `-` never reaches an element start.
+                //   `identity_file` is pushed as the *argument* of `-i`, which getopt
+                //   consumes as a value (`ssh -G` shows only "Identity file ... not
+                //   accessible"). `remote_workspace` never reaches this argv at all.
+                //   Those three are refused because NFR-002 names the fields and AC-003
+                //   names the `host=` shape -- depth for a future call site that puts one
+                //   in front of an element, not a claim that they are injectable today.
+                // The point of the rule is any option outside the hardening list: with the
+                // payload in the remote_command element, `ssh -G -F none -o BatchMode=yes
+                // -o ProxyCommand=none -p 2222 zoder@dev.example.com
+                // "-oUserKnownHostsFile=NUL@evil.example.com"` keeps `hostname
+                // dev.example.com` and silently swaps the known-hosts file, so nothing
+                // about the attack depends on the target moving. For options that ARE in
+                // `ssh_common_args`, the observed blocking is OpenSSH's first-value-wins
+                // ordering meeting our assembly order -- an accident, never a mitigation.
                 // Leading whitespace is out of this rule on purpose -- it cannot reach
                 // getopt, so it stays a spec change rather than a security patch.
                 if value.starts_with('-') {
@@ -434,6 +453,9 @@ pub fn validate_profile(profile: &BackendProfile) -> Vec<String> {
                 if contains_control_char(identity) {
                     problems.push("SSH 后端的私钥路径包含控制字符".to_string());
                 }
+                // Same rule, same reason; note this value travels as the argument of
+                // `-i`, so the check is NFR-002's field list plus depth, not a getopt
+                // vector -- see the bullet list in the loop above.
                 if identity.starts_with('-') {
                     problems.push("SSH 后端的私钥路径不能以 - 开头".to_string());
                 }
@@ -2545,11 +2567,31 @@ mod tests {
         );
     }
 
-    /// NFR-002 / AC-003: `remote_ssh` builds the ssh target as `{user}@{host}`, so a
-    /// value that starts with `-` arrives at ssh's getopt as an *option*, the
-    /// following remote-command element shifts into the hostname slot, and the
-    /// injected option takes effect. Every option-leading field value is refused,
-    /// and the sentence never echoes the value (NFR-005: it may be a key path).
+    /// NFR-002 / AC-003: every option-leading SSH field value is refused, and the
+    /// sentence never echoes the value (NFR-005: it may be a key path).
+    ///
+    /// The five fields are NOT five equivalent vectors, and a reviewer who can only
+    /// reproduce an injection from two of them has confirmed the code, not found a
+    /// fake test. Do not delete the unreachable cases -- they are the ones AC-003
+    /// and NFR-002 literally name.
+    ///
+    /// - `user` and `remote_command` -- TRUE vectors. Each starts its own argv element
+    ///   (`remote_ssh.rs` pushes `{user}@{host}`, then `remote_command`), so ssh's getopt
+    ///   eats the value as an option.
+    /// - `host` -- NOT a vector: a non-empty `user` always supplies the element's first
+    ///   character, and an empty/blank `user` is rejected by this same function, so a
+    ///   leading `-` here can never sit at an element start. Refused because AC-003
+    ///   names the `host=-oProxyCommand=...` shape.
+    /// - `identity_file` -- NOT a vector: it is pushed as the *argument* of `-i`, so
+    ///   getopt takes it as a value. Measured with `ssh -G`: only `Warning: Identity
+    ///   file ... not accessible`, with `user` and `hostname` unchanged. Refused as
+    ///   NFR-002's own field list, i.e. depth.
+    /// - `remote_workspace` -- never reaches the ssh argv at all; same depth rationale.
+    ///
+    /// Whether an injected option "takes effect" depends on which option it is, not on
+    /// this rule: options outside `ssh_common_args`' hardening list land silently (see
+    /// the comment on the check itself), and for listed ones the blocking is only
+    /// OpenSSH's first-value-wins ordering -- an accident, not a mitigation.
     #[test]
     fn rejects_option_leading_ssh_field_values() {
         const PAYLOAD: &str = "-oProxyCommand=id>x";
