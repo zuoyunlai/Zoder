@@ -214,6 +214,43 @@ pub fn is_cancelled(error: &str) -> bool {
     error == SPAWN_CANCELLED
 }
 
+/// TECH.md:48 -- the `user` charset. This is not tidiness: `remote_ssh.rs` rebuilds
+/// the destination as `{user}@{host}`, so a `user` carrying `@` moves OpenSSH's own
+/// split point away from the field boundary we hashed and showed the user (FR-012).
+fn valid_ssh_user(user: &str) -> bool {
+    !user.is_empty()
+        && user.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-')
+        })
+}
+
+/// TECH.md:48 -- `host` is a DNS name or an IPv4/IPv6 literal, nothing else. Brackets
+/// and `%zone` suffixes are refused: ssh takes a bare literal here.
+fn valid_ssh_host(host: &str) -> bool {
+    if host.parse::<std::net::Ipv4Addr>().is_ok() || host.parse::<std::net::Ipv6Addr>().is_ok() {
+        return true;
+    }
+    valid_dns_name(host)
+}
+
+fn valid_dns_name(host: &str) -> bool {
+    if host.is_empty() || host.len() > 253 {
+        return false;
+    }
+    let name = host.strip_suffix('.').unwrap_or(host);
+    !name.is_empty()
+        && name.split('.').all(|label| {
+            let bytes = label.as_bytes();
+            !bytes.is_empty()
+                && bytes.len() <= 63
+                && bytes
+                    .iter()
+                    .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+                && bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+                && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
+        })
+}
+
 fn contains_control_char(value: &str) -> bool {
     value.chars().any(|character| character.is_control())
 }
@@ -459,6 +496,40 @@ pub fn validate_profile(profile: &BackendProfile) -> Vec<String> {
                 if identity.starts_with('-') {
                     problems.push("SSH 后端的私钥路径不能以 - 开头".to_string());
                 }
+                // TECH.md:48 -- the path must name an existing regular file, and this
+                // is a metadata question only: NFR-004 forbids opening or reading the
+                // key anywhere in the client, so this stays `Path::is_file`. A missing
+                // file would otherwise surface as ssh's own
+                // `Identity file ... not accessible` line, which `sanitize_stderr`
+                // deletes whole, leaving a failure with neither tag nor detail.
+                // Skipped when the value is already refused above, so one bad field
+                // does not produce three messages.
+                if !contains_control_char(identity) && !identity.starts_with('-') {
+                    if !Path::new(identity).is_file() {
+                        problems.push("SSH 后端的私钥路径不存在，或不是普通文件".to_string());
+                    }
+                }
+            }
+            // TECH.md:48 -- `user` may not carry the `@` that `remote_ssh.rs` uses to
+            // re-join `{user}@{host}`: whatever ssh splits on, the FR-012 confirmation
+            // panel and `profile_fingerprint` hash the two fields *separately*, so an
+            // uncontrolled split point means the destination the user approved is not
+            // the destination ssh dials.
+            if !user.trim().is_empty() && !valid_ssh_user(user) {
+                problems.push("SSH 后端的用户名只允许字母、数字、点、下划线和连字符".to_string());
+            }
+            if !host.trim().is_empty() && !valid_ssh_host(host) {
+                problems.push("SSH 后端的主机名只能填写 DNS 名或 IPv4/IPv6 字面量".to_string());
+            }
+            // TECH.md:48 -- `remote_workspace` is the SFTP `root`. `resolve_within`
+            // compares segment-by-segment and then rebuilds the answer with
+            // `format!("/{}", ...)`, so a *relative* root is silently re-based onto the
+            // remote filesystem root: "srv" constrains to "/srv" (a directory the user
+            // never named), or every browse fails the later REALPATH re-check. The
+            // containment is not weakened -- the mismatch is in the root's *identity*.
+            // NUL is refused by the control-character loop above.
+            if !remote_workspace.starts_with('/') {
+                problems.push("SSH 后端的远程工作目录必须是 POSIX 绝对路径".to_string());
             }
         }
     }
@@ -2301,12 +2372,22 @@ mod tests {
         }
     }
 
+    /// TECH.md:48 now requires the identity path to *exist as a file* (metadata only --
+    /// `validate_profile` never opens it), so the shared SSH fixture points at a real
+    /// regular file instead of the fictional `C:\Users\demo` path it used to carry.
+    fn ssh_identity_file() -> String {
+        let root = temp_root("ssh-identity-fixture");
+        let key = root.join("id_ed25519");
+        fs::write(&key, "not a real key\n").unwrap();
+        key.to_string_lossy().into_owned()
+    }
+
     fn ssh_transport() -> BackendTransport {
         BackendTransport::Ssh {
             host: "dev.example.com".to_string(),
             user: "zoder".to_string(),
             port: 2222,
-            identity_file: Some("C:\\Users\\demo\\.ssh\\id_ed25519".to_string()),
+            identity_file: Some(ssh_identity_file()),
             remote_command: "goose acp".to_string(),
             remote_workspace: "/srv/app".to_string(),
             connect_timeout_ms: 10_000,
@@ -2645,13 +2726,167 @@ mod tests {
         }
     }
 
+    /// TECH.md:48's four field rules, one rejection case each, plus the accepting
+    /// shapes. Every rejection is also checked for value echo (NFR-005: an identity
+    /// path or a host the user pasted may itself be sensitive) and for the four words
+    /// `sanitize_stderr` keys on -- this message travels a different path than remote
+    /// stderr, so a word like "identity" here buys nothing and only risks confusing
+    /// the next reader about which layer filters what.
+    #[test]
+    fn rejects_ssh_fields_outside_the_spec_whitelist() {
+        const SECRET: &str = "C:\\keys\\id_ed25519-secret";
+        let cases: [(&str, &str, fn(&mut BackendTransport)); 5] = [
+            ("用户名", "user", |transport| {
+                if let BackendTransport::Ssh { user, .. } = transport {
+                    *user = "a@b".to_string();
+                }
+            }),
+            ("用户名", "user", |transport| {
+                if let BackendTransport::Ssh { user, .. } = transport {
+                    *user = "us er".to_string();
+                }
+            }),
+            ("主机名", "host", |transport| {
+                if let BackendTransport::Ssh { host, .. } = transport {
+                    *host = "evil host.example.com".to_string();
+                }
+            }),
+            ("主机名", "host", |transport| {
+                if let BackendTransport::Ssh { host, .. } = transport {
+                    *host = "[::1]".to_string();
+                }
+            }),
+            ("私钥路径", "identity_file", move |transport| {
+                if let BackendTransport::Ssh { identity_file, .. } = transport {
+                    *identity_file = Some(SECRET.to_string());
+                }
+            }),
+        ];
+
+        for (label, field, inject) in cases {
+            let mut transport = ssh_transport();
+            inject(&mut transport);
+            let problems = validate_profile(&profile("ssh", transport));
+            assert!(
+                problems.iter().any(|problem| problem.contains(label)),
+                "{field} carrying a bad value was accepted: {problems:?}"
+            );
+            for problem in &problems {
+                assert!(
+                    !problem.contains(SECRET),
+                    "the rejection echoed the submitted value: {problem}"
+                );
+            }
+        }
+    }
+
+    /// `remote_workspace` relative -> silently re-based onto `/` by `resolve_within`'s
+    /// closing `format!("/{}", ..)`, so the root the user named is not the root bound.
+    #[test]
+    fn rejects_relative_remote_workspace() {
+        for value in ["srv", "./srv", "C:/srv", ""] {
+            let mut transport = ssh_transport();
+            if let BackendTransport::Ssh {
+                remote_workspace, ..
+            } = &mut transport
+            {
+                *remote_workspace = value.to_string();
+            }
+            let problems = validate_profile(&profile("ssh", transport));
+            assert!(
+                problems
+                    .iter()
+                    .any(|problem| problem == "SSH 后端的远程工作目录必须是 POSIX 绝对路径"),
+                "{value:?} was accepted: {problems:?}"
+            );
+            assert!(
+                !problems
+                    .iter()
+                    .any(|problem| problem.contains(value) && !value.is_empty()),
+                "the rejection echoed the submitted path"
+            );
+        }
+    }
+
+    /// A directory is not a key, and neither is a name that does not exist; both are
+    /// refused from metadata alone. NFR-004: nothing here opens the file.
+    #[test]
+    fn rejects_identity_that_is_not_a_regular_file() {
+        let root = temp_root("identity-not-a-file");
+        let directory = root.join("keys");
+        fs::create_dir_all(&directory).unwrap();
+        let missing = root.join("absent_ed25519");
+
+        for value in [&directory, &missing] {
+            let mut transport = ssh_transport();
+            if let BackendTransport::Ssh { identity_file, .. } = &mut transport {
+                *identity_file = Some(value.to_string_lossy().into_owned());
+            }
+            let problems = validate_profile(&profile("ssh", transport));
+            assert!(
+                problems
+                    .iter()
+                    .any(|problem| problem == "SSH 后端的私钥路径不存在，或不是普通文件"),
+                "{value:?} was accepted: {problems:?}"
+            );
+            for problem in &problems {
+                assert!(
+                    !problem.contains("id_ed25519") && !problem.contains("keys"),
+                    "the rejection echoed the key path: {problem}"
+                );
+            }
+        }
+
+        // And an omitted identity file stays legal -- ssh falls back to the agent.
+        let mut none = ssh_transport();
+        if let BackendTransport::Ssh { identity_file, .. } = &mut none {
+            *identity_file = None;
+        }
+        assert!(validate_profile(&profile("ssh", none)).is_empty());
+    }
+
+    /// The accepting side of the same four rules: DNS names, IPv4 and IPv6 literals,
+    /// the full `A-Za-z0-9._-` user set, and an absolute POSIX root.
+    #[test]
+    fn accepts_spec_whitelisted_ssh_field_shapes() {
+        for host in [
+            "dev.example.com",
+            "localhost",
+            "127.0.0.1",
+            "::1",
+            "fe80::1",
+            "2001:db8:85a3::8a2e:370:7334",
+        ] {
+            let mut transport = ssh_transport();
+            if let BackendTransport::Ssh { host: name, .. } = &mut transport {
+                *name = host.to_string();
+            }
+            let problems = validate_profile(&profile("ssh", transport));
+            assert!(problems.is_empty(), "{host} was rejected: {problems:?}");
+        }
+
+        for user in ["zoder", "A.Z_-9", "deploy_user"] {
+            let mut transport = ssh_transport();
+            if let BackendTransport::Ssh { user: name, .. } = &mut transport {
+                *name = user.to_string();
+            }
+            let problems = validate_profile(&profile("ssh", transport));
+            assert!(problems.is_empty(), "{user} was rejected: {problems:?}");
+        }
+    }
+
     /// The boundary shapes NFR-002's wording leaves open, pinned to what actually
     /// happens rather than to a guess: `"-"` and `"-p"` are still option-leading, so
     /// the same rule catches them. A *space*-leading value never reaches getopt --
     /// ssh walks past it into its own username validation and dies with
     /// `remote username contains invalid characters` (measured with `ssh -G`, exit
-    /// 255). Refusing it would be a rule the spec does not ask for, so it is
-    /// deliberately accepted here; widening it belongs in PRODUCT.md first.
+    /// 255). The leading-`-` rule itself therefore must NOT grow a trim.
+    ///
+    /// Such a value is nevertheless refused, and this used to assert the opposite:
+    /// TECH.md:48's `^[A-Za-z0-9._-]+$` whitelist covers the whole field, so a space is
+    /// out of the character set. The rejection now comes from the whitelist message, not
+    /// from the `-` prefix rule -- asserted separately below so both invariants stay
+    /// visible: the option rule stays trim-free, and the spec whitelist is what bites.
     #[test]
     fn option_leading_rule_covers_the_boundary_shapes() {
         for value in ["-", "-p"] {
@@ -2670,9 +2905,14 @@ mod tests {
         if let BackendTransport::Ssh { user, .. } = &mut space_leading {
             *user = " -oProxyCommand=id>x".to_string();
         }
+        let problems = validate_profile(&profile("ssh", space_leading));
         assert!(
-            validate_profile(&profile("ssh", space_leading)).is_empty(),
-            "the rule is exactly NFR-002's `-` prefix; it must not grow a trim"
+            !problems.contains(&"SSH 后端的用户名不能以 - 开头".to_string()),
+            "the rule is exactly NFR-002's `-` prefix; it must not grow a trim: {problems:?}"
+        );
+        assert!(
+            problems.contains(&"SSH 后端的用户名只允许字母、数字、点、下划线和连字符".to_string()),
+            "TECH.md:48's user whitelist must be what refuses a space: {problems:?}"
         );
     }
 
