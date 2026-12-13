@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-backend-test-cancel"
+description = "Enables the backend_test_cancel command without any pre-configured scope."
+commands.allow = ["backend_test_cancel"]
+
+[[permission]]
+identifier = "deny-backend-test-cancel"
+description = "Denies the backend_test_cancel command without any pre-configured scope."
+commands.deny = ["backend_test_cancel"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remote-fs-realpath"
+description = "Enables the remote_fs_realpath command without any pre-configured scope."
+commands.allow = ["remote_fs_realpath"]
+
+[[permission]]
+identifier = "deny-remote-fs-realpath"
+description = "Denies the remote_fs_realpath command without any pre-configured scope."
+commands.deny = ["remote_fs_realpath"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-backend-env-set"
+description = "Enables the backend_env_set command without any pre-configured scope."
+commands.allow = ["backend_env_set"]
+
+[[permission]]
+identifier = "deny-backend-env-set"
+description = "Denies the backend_env_set command without any pre-configured scope."
+commands.deny = ["backend_env_set"]
