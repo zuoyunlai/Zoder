@@ -508,6 +508,55 @@ describe("BackendTrustDialog", () => {
     expect(screen.getByText("/srv/project")).toBeInTheDocument();
   });
 
+  it("describes an SSH backend without echoing its identity file", async () => {
+    // NFR-005, the SSH counterpart of the WebSocket token case above. `identityFile`
+    // is the one field on an SSH transport that names credential material, and the
+    // trust dialog is what the user reads before confirming an external backend.
+    // Driven with a real key path — a neutral string would stay green even if a
+    // future row started printing the field.
+    const sshProfile: BackendProfile = {
+      id: "dev",
+      name: "Dev box",
+      transport: {
+        kind: "ssh",
+        host: "dev.example.com",
+        user: "zoder",
+        port: 2222,
+        identityFile: "C:\\Users\\ops\\.ssh\\id_rsa",
+        remoteCommand: "goose acp",
+        remoteWorkspace: "/srv/project",
+        connectTimeoutMs: 5000,
+      },
+    };
+    invokeMock.mockImplementation((command: string) =>
+      command === "backend_test"
+        ? Promise.resolve({
+            ok: true,
+            problems: [],
+            resolved: "zoder@dev.example.com:2222",
+            hash: HASH,
+            confirmed: false,
+          })
+        : Promise.resolve(listView),
+    );
+
+    renderDialog(sshProfile);
+
+    expect(
+      await screen.findByText("zoder@dev.example.com:2222"),
+    ).toBeInTheDocument();
+    const rendered = document.body.textContent ?? "";
+    // Neither the path nor its basename reaches the screen.
+    expect(rendered).not.toContain("id_rsa");
+    expect(rendered).not.toContain(".ssh");
+    expect(rendered).not.toContain("C:\\Users\\ops");
+    // The rows a user actually needs are still there, so the guard above is not
+    // passing because the dialog rendered nothing.
+    expect(screen.getByText("远程目标")).toBeInTheDocument();
+    expect(screen.getByText("goose acp")).toBeInTheDocument();
+    expect(screen.getByText("/srv/project")).toBeInTheDocument();
+  });
+
   it("reports a rejected check, drops the pending badge and blocks confirming", async () => {
     invokeMock.mockRejectedValue(new Error("boom"));
 

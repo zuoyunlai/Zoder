@@ -305,6 +305,62 @@ describe("RemoteWorkspaceSettings", () => {
     expect(new Set(texts).size).toBe(7);
   });
 
+  it("keeps key material out of the probe's rendered and copied diagnostics", async () => {
+    // NFR-005. `identityFile` is the one field on an SSH profile that names a
+    // credential, and a failed probe is exactly when the user reads *and* copies
+    // the detail block. Both exits go through `redactErrorDetails`, so this pins
+    // them together: the screen and the clipboard, driven with real key-material
+    // shapes rather than a neutral string — a neutral string stays green even with
+    // the filter removed, which is the false green this branch already recorded.
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    serveProfiles([DEV_BOX]);
+    const list = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "remote_test") {
+        return Promise.resolve({
+          ok: false,
+          problems: [
+            'Load key "~/.ssh/id_ed25519": bad permissions',
+            "could not read C:\\Users\\ops\\.ssh\\id_rsa",
+            "-----BEGIN OPENSSH PRIVATE KEY-----",
+            "port 2222 refused the connection",
+          ],
+          reason: "identity file ~/.ssh/id_ed25519 was refused by the remote host",
+          elapsedMs: 42,
+        });
+      }
+      return list?.(command) ?? Promise.resolve(null);
+    });
+    render(<RemoteWorkspaceSettings />);
+
+    fireEvent.click(await screen.findByLabelText("测试 Dev box 的连接"));
+
+    expect(await screen.findByText("错误详情")).toBeInTheDocument();
+    const rendered = document.body.textContent ?? "";
+    // (a) No fragment of the key material survives — neither the path nor its
+    // basename, on either exit.
+    expect(rendered).not.toContain("id_ed25519");
+    expect(rendered).not.toContain("id_rsa");
+    expect(rendered).not.toContain(".ssh");
+    expect(rendered).not.toContain("OPENSSH PRIVATE KEY");
+    // (b) The benign diagnostic still reaches the screen verbatim: the fallback
+    // must not swallow the part of the message a user can act on.
+    expect(rendered).toContain("port 2222 refused the connection");
+
+    fireEvent.click(screen.getByRole("button", { name: "复制错误详情" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copied = writeText.mock.calls[0]?.[0] as string;
+    expect(copied).not.toContain("id_ed25519");
+    expect(copied).not.toContain("id_rsa");
+    expect(copied).not.toContain(".ssh");
+    expect(copied).not.toContain("OPENSSH PRIVATE KEY");
+    expect(copied).toContain("port 2222 refused the connection");
+  });
+
   it("refuses a dial while a probe is in flight on any row", async () => {
     // The dial and the probe share one cancel handle on the Rust side, so the
     // panel must not have both in flight — otherwise the cancel answers only
