@@ -1685,6 +1685,10 @@ const EN: Record<string, string> = {
   "协议版本 {version}": "Protocol version {version}",
   "错误详情": "Error details",
   "详细信息已隐去": "Details hidden",
+  "后端地址尚未就绪，请等待后端启动完成后重试":
+    "The backend address is not ready yet; wait for the backend to finish starting and try again.",
+  "后端地址无法解析，请从桌面端重新打开配对链接":
+    "The backend address cannot be parsed; reopen the pairing link from the desktop app.",
   "复制错误详情": "Copy error details",
   "正在加载…": "Loading…",
   "后端名称": "Backend name",

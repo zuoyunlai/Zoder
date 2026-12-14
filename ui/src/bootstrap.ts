@@ -36,6 +36,26 @@ function httpBaseUrl(acpUrl: string): string {
   return acpUrl.replace(/^ws/, "http");
 }
 
+/**
+ * `bootstrap.acpUrl` is legitimately empty while an external backend is still
+ * starting or its start failed (`bootstrap.rs`: "Empty while no ACP bridge is
+ * up"), and a pairing link can carry a value `new URL` rejects. Every dial path
+ * reads the field through here so the banner shows a sentence the user can act
+ * on instead of the runtime's English `TypeError: Invalid URL` (F-3).
+ */
+export function usableAcpUrl(acpUrl: string | undefined): string {
+  const url = acpUrl?.trim() ?? "";
+  if (!url) {
+    throw new Error(translate("后端地址尚未就绪，请等待后端启动完成后重试"));
+  }
+  try {
+    new URL(url);
+  } catch {
+    throw new Error(translate("后端地址无法解析，请从桌面端重新打开配对链接"));
+  }
+  return url;
+}
+
 async function applyRuntimeConfig(
   acpUrl: string,
   token: string,
@@ -47,7 +67,7 @@ async function exchangePairToken(acpUrl: string, token: string): Promise<string>
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    const httpUrl = new URL(acpUrl.replace(/^ws/, "http"));
+    const httpUrl = new URL(httpBaseUrl(usableAcpUrl(acpUrl)));
     let response: Response;
     try {
       response = await fetch(new URL("/pair", httpUrl).toString(), {

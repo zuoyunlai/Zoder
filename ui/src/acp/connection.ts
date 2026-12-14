@@ -13,6 +13,7 @@ import type {
   SetSessionConfigOptionResponse,
 } from "@agentclientprotocol/sdk";
 import { createWebSocketStream, type AcpSocket } from "./stream";
+import { usableAcpUrl } from "../bootstrap";
 import {
   scheduleRecipe,
   type CreateScheduleInput,
@@ -328,12 +329,16 @@ async function openSocket(
 }
 
 export async function connectAcp(options: ConnectOptions): Promise<AcpConnection> {
-  const parsed = new URL(options.acpUrl);
+  // Validated before `new URL`: an empty `acp_url` is a real backend state, and
+  // neither this constructor nor the WebSocket below may put its English
+  // TypeError on the banner (F-3).
+  const acpUrl = usableAcpUrl(options.acpUrl);
+  const parsed = new URL(acpUrl);
   const ticketAuth = parsed.hash === "#ticket-auth";
   if (ticketAuth) parsed.hash = "";
   const url = ticketAuth
     ? parsed.toString()
-    : `${options.acpUrl}?token=${encodeURIComponent(options.token)}`;
+    : `${acpUrl}?token=${encodeURIComponent(options.token)}`;
   const protocols = ticketAuth
     ? [`zoder-ticket.${options.token}`]
     : undefined;

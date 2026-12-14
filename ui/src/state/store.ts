@@ -4201,7 +4201,12 @@ export const useAppStore = create<AppState>()((set, get) =>
     get,
     async () => {
       const boot = await resolveBootstrap();
-      return connectAcp({ acpUrl: boot.acpUrl, token: boot.token });
+      // Empty is a real backend state, not a crash: `usableAcpUrl` turns it into
+      // the sentence the banner shows (F-3).
+      return connectAcp({
+        acpUrl: usableAcpUrl(boot.acpUrl),
+        token: boot.token,
+      });
     },
     resolveBootstrap,
   ),
