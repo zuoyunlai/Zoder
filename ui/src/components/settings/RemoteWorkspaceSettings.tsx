@@ -9,6 +9,7 @@ import { Check, Copy, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
 import { useFeature } from "../../features";
 import { logError } from "../../log";
+import { redactErrorDetails } from "../../redaction";
 import { useAppStore } from "../../state/store";
 import { deleteBackend, listBackends, saveBackend } from "../../backendAdmin";
 import {
@@ -201,9 +202,12 @@ function RemoteWorkspacePanel(): ReactElement {
   }
 
   async function copyProblems(id: string, view: RemoteTestView) {
-    const text = [...view.problems, view.reason ?? ""]
-      .filter((line) => line !== "")
-      .join("\n");
+    // Copying leaves the app, so it goes through the same filter as the render
+    // path — otherwise the "sanitized" panel leaks on one click.
+    const text = redactErrorDetails(
+      [...view.problems, view.reason ?? ""].filter((line) => line !== "").join("\n"),
+    );
+    if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
       setCopied(id);
@@ -504,7 +508,11 @@ function RemoteWorkspacePanel(): ReactElement {
                     </p>
                     {test.view.reason ? (
                       <p className="text-muted-foreground">
-                        {t("原因：{reason}", { reason: test.view.reason })}
+                        {t("原因：{reason}", {
+                          reason:
+                            redactErrorDetails(test.view.reason) ||
+                            t("详细信息已隐去"),
+                        })}
                       </p>
                     ) : null}
                     {test.view.problems.length > 0 ? (
@@ -514,7 +522,10 @@ function RemoteWorkspacePanel(): ReactElement {
                         </summary>
                         <ul className="mt-1 list-disc space-y-1 pl-4 text-destructive">
                           {test.view.problems.map((problem, index) => (
-                            <li key={`${index}-${problem}`}>{problem}</li>
+                            <li key={`${index}-${problem}`}>
+                              {redactErrorDetails(problem) ||
+                                t("详细信息已隐去")}
+                            </li>
                           ))}
                         </ul>
                         <button

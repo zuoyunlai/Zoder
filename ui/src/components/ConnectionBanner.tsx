@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AlertTriangle, Check, Copy } from "lucide-react";
 import { useT } from "../i18n";
+import { redactErrorDetails } from "../redaction";
 import type { RemoteErrorType } from "../remoteStatus";
 import type { ConnectionStatus } from "../state/store";
 
@@ -32,7 +33,9 @@ export function ConnectionBanner({
   const [copied, setCopied] = useState(false);
 
   async function copyError() {
-    const text = errorDetails || error;
+    // The copy button hands the same raw text to the clipboard, which leaves the
+    // app's own process; it is filtered on the way out just like the render path.
+    const text = redactErrorDetails(errorDetails || error || "");
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
@@ -143,11 +146,14 @@ export function resolveSshErrorMessage(
     case "unknown": {
       // The most likely shape on the default Windows path is exit 255 with an
       // empty stderr, so the fallback has to stand alone rather than prefix a
-      // blank detail.
-      const details = errorDetails?.trim();
+      // blank detail. The detail is the child's raw text: the Rust-side
+      // `sanitize_stderr` is keyword based and can let a key path through, so it
+      // is filtered again here (NFR-005) and an all-secret payload reads as the
+      // generic sentence instead of emptying the banner.
+      const details = redactErrorDetails(errorDetails?.trim() || "");
       return details || t("发生了未知错误。");
     }
     default:
-      return fallback || t("发生了未知错误。");
+      return redactErrorDetails(fallback || "") || t("发生了未知错误。");
   }
 }

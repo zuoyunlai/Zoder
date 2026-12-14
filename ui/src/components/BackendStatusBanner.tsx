@@ -1,5 +1,6 @@
 import { AlertTriangle } from "lucide-react";
 import { useT } from "../i18n";
+import { redactErrorDetails } from "../redaction";
 import type { BackendStatus } from "../state/store";
 
 export interface BackendStatusBannerProps {
@@ -32,7 +33,9 @@ export function BackendStatusBanner({
       <span className="flex-1">
         <span>{t("外部后端不可用")}</span>
         {status.reason ? (
-          <span className="ml-2 opacity-80">{status.reason}</span>
+          <span className="ml-2 opacity-80">
+            {redactErrorDetails(status.reason) || t("详细信息已隐去")}
+          </span>
         ) : null}
       </span>
       <button

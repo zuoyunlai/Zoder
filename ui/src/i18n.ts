@@ -1684,6 +1684,7 @@ const EN: Record<string, string> = {
   "智能体：{value}": "Agent: {value}",
   "协议版本 {version}": "Protocol version {version}",
   "错误详情": "Error details",
+  "详细信息已隐去": "Details hidden",
   "复制错误详情": "Copy error details",
   "正在加载…": "Loading…",
   "后端名称": "Backend name",
