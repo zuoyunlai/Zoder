@@ -140,6 +140,12 @@ describe("remote scope handover", () => {
     });
     const store = harness();
     await store.getState().connectRemote("one");
+    // The argument, not just the command name: a dial that reaches `remote_connect`
+    // carrying the *other* profile's id would leave the new session's label, path and
+    // supervisor all pointing at a host the user did not pick.
+    expect(calls("remote_connect").map(([, args]) => args)).toEqual([
+      { profileId: "one" },
+    ]);
     invokeMock.mockClear();
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "remote_connect") return "/srv/two";
@@ -152,6 +158,9 @@ describe("remote scope handover", () => {
     expect(names.indexOf("remote_disconnect")).toBeLessThan(
       names.indexOf("remote_connect"),
     );
+    expect(calls("remote_connect").map(([, args]) => args)).toEqual([
+      { profileId: "two" },
+    ]);
     expect(store.getState().workspace).toBe("/srv/two");
     expect(calls("remote_disconnect")).toHaveLength(1);
   });
