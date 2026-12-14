@@ -261,6 +261,50 @@ describe("backend-aware reconnect", () => {
     }
   });
 
+  it("cancels the pending backoff redial when the user takes the connection over", async () => {
+    vi.useFakeTimers();
+    try {
+      invokeMock.mockClear();
+      let calls = 0;
+      const first = new ReconnectConnection(["s1"]);
+      const store = createAppStore(
+        async () => {
+          calls += 1;
+          if (calls === 1) return first;
+          throw new Error("down");
+        },
+        async () => ({ ...LOCAL_BOOT }),
+      );
+
+      await store.getState().init();
+      expect(store.getState().status).toBe("ready");
+      expect(calls).toBe(1);
+
+      first.drop();
+      // Inside the first backoff window: a redial is armed and none has fired.
+      expect(store.getState().status).toBe("connecting");
+      expect(calls).toBe(1);
+
+      // The user acts before the backoff elapses. The action owns the
+      // connection now, so the armed redial must not fire on top of it.
+      await store.getState().newSession();
+
+      // Its own single dial failed, so the failure surfaces — and nothing else
+      // has dialed.
+      expect(calls).toBe(2);
+      expect(store.getState().status).toBe("error");
+
+      // The whole backoff budget elapses with nothing left to fire.
+      await advanceReconnect();
+
+      expect(calls).toBe(2);
+      expect(store.getState().status).toBe("error");
+      expect(restartCalls()).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("drops a reconnect that lands after the backend generation moved", async () => {
     vi.useFakeTimers();
     try {
