@@ -10,6 +10,7 @@ import {
 import { useT } from "../i18n";
 import { useCapability } from "../backendCapabilities";
 import { projectForPath, type Project } from "../projects";
+import { useAppStore } from "../state/store";
 import { formatSessionTime, isArchived } from "../sessionArchive";
 import { canonicalWorkspaceKey, workspaceName } from "../workspace";
 import { UnsupportedNotice } from "./UnsupportedNotice";
@@ -45,6 +46,9 @@ export function ArchiveManager({
   onUnarchiveWorkspace,
 }: ArchiveManagerProps) {
   const t = useT();
+  // Keys must be built and looked up under the same scope, or an archived remote
+  // workspace silently stops matching its own sessions after a scope switch.
+  const workspaceScope = useAppStore((state) => state.workspaceScope);
   const sessionOpsOff = useCapability("sessionOps") === "off";
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -68,7 +72,7 @@ export function ArchiveManager({
   const workspaceRows = useMemo<WorkspaceRow[]>(() => {
     const unique = new Map<string, string>();
     for (const path of archivedWorkspaces) {
-      const key = canonicalWorkspaceKey(path);
+      const key = canonicalWorkspaceKey(path, workspaceScope);
       if (!unique.has(key)) unique.set(key, path);
     }
     return [...unique.entries()].map(([key, path]) => ({
@@ -76,10 +80,11 @@ export function ArchiveManager({
       path,
       name: workspaceName(path),
       count: sessions.filter(
-        (session) => canonicalWorkspaceKey(session.cwd) === key,
+        (session) =>
+          canonicalWorkspaceKey(session.cwd, workspaceScope) === key,
       ).length,
     }));
-  }, [archivedWorkspaces, sessions]);
+  }, [archivedWorkspaces, sessions, workspaceScope]);
 
   const archivedWorkspaceKeys = useMemo(
     () => new Set(workspaceRows.map((row) => row.key)),
@@ -175,10 +180,11 @@ export function ArchiveManager({
                     {visibleSessions.map((session) => {
                       const title = session.title ?? session.sessionId;
                       const workspaceArchived = archivedWorkspaceKeys.has(
-                        canonicalWorkspaceKey(session.cwd),
+                        canonicalWorkspaceKey(session.cwd, workspaceScope),
                       );
                       const workspace =
-                        projectForPath(projects, session.cwd)?.name ??
+                        projectForPath(projects, session.cwd, workspaceScope)
+                          ?.name ??
                         workspaceName(session.cwd);
                       return (
                         <li

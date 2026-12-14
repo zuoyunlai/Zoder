@@ -191,7 +191,9 @@ export function RightPanel({
 
   useEffect(() => {
     const query = debouncedSearch.trim();
-    if (searchMode !== "files" || !onSearchFiles || !query) {
+    // Remote scope: `onSearchFiles` walks the local tree, so the box is disabled
+    // below and no query may fire here either (R3b F-08).
+    if (isRemote || searchMode !== "files" || !onSearchFiles || !query) {
       setResults([]);
       endSearch("files");
       setSearchError(null);
@@ -217,11 +219,11 @@ export function RightPanel({
     return () => {
       cancelled = true;
     };
-  }, [debouncedSearch, onSearchFiles, searchMode]);
+  }, [debouncedSearch, onSearchFiles, searchMode, isRemote]);
 
   useEffect(() => {
     const query = debouncedSearch.trim();
-    if (searchMode !== "content" || !query || !platform.fileSearch) {
+    if (isRemote || searchMode !== "content" || !query || !platform.fileSearch) {
       setMatches([]);
       endSearch("content");
       return;
@@ -251,11 +253,11 @@ export function RightPanel({
     return () => {
       cancelled = true;
     };
-  }, [searchMode, debouncedSearch, workspace, caseSensitive]);
+  }, [searchMode, debouncedSearch, workspace, caseSensitive, isRemote]);
 
   useEffect(() => {
     const query = debouncedSearch.trim();
-    if (searchMode !== "symbols" || !query || !symbolIndexEnabled) {
+    if (isRemote || searchMode !== "symbols" || !query || !symbolIndexEnabled) {
       setSymbolResults([]);
       endSearch("symbols");
       return;
@@ -282,7 +284,7 @@ export function RightPanel({
     return () => {
       cancelled = true;
     };
-  }, [searchMode, debouncedSearch, workspace, symbolIndexEnabled]);
+  }, [searchMode, debouncedSearch, workspace, symbolIndexEnabled, isRemote]);
 
   const searching = searchingMode === searchMode;
 
@@ -393,15 +395,22 @@ export function RightPanel({
                   }
                 }
               }}
-              placeholder={t(
-                searchMode === "content"
-                  ? "搜索文件内容"
-                  : searchMode === "symbols"
-                    ? "搜索符号"
-                    : "搜索文件",
-              )}
               aria-label={t("搜索文件")}
-              className="w-full rounded-md border border-input bg-background py-1.5 pl-7 pr-7 text-sm"
+              // Remote scope: the search commands are local-only, so the box is
+              // disabled in place of a dialog that would only repeat the refusal
+              // (R3b F-08). The reason is readable, not just a greyed control.
+              disabled={isRemote}
+              title={isRemote ? t("远程工作区模式下此功能不可用") : undefined}
+              placeholder={
+                isRemote
+                  ? t("远程工作区模式下此功能不可用")
+                  : searchMode === "content"
+                    ? t("搜索文件内容")
+                    : searchMode === "symbols"
+                      ? t("搜索符号")
+                      : t("搜索文件")
+              }
+              className="w-full rounded-md border border-input bg-background py-1.5 pl-7 pr-7 text-sm disabled:cursor-not-allowed disabled:opacity-60"
             />
             {search ? (
               <button

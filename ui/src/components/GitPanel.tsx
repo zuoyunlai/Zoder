@@ -41,6 +41,10 @@ export function GitPanel({ workspace }: { workspace: string }) {
 
   const refresh = useCallback(async () => {
     if (!workspace) return;
+    // The panel renders an empty state under a remote scope, but this effect-based
+    // fetch is not gated by it, so a remount (or any caller that mounts the panel
+    // outside the dock) still fired two commands the Rust side refuses (F-15).
+    if (isRemote) return;
     setLoading(true);
     setError(null);
     try {
@@ -57,7 +61,7 @@ export function GitPanel({ workspace }: { workspace: string }) {
     } finally {
       setLoading(false);
     }
-  }, [workspace]);
+  }, [workspace, isRemote]);
 
   useEffect(() => {
     setSelected(null);

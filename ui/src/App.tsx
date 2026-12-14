@@ -1654,13 +1654,14 @@ export default function App() {
 
   function archiveWorkspace(path: string) {
     if (
-      canonicalWorkspaceKey(path) === canonicalWorkspaceKey(workspace)
+      canonicalWorkspaceKey(path, workspaceScope) ===
+      canonicalWorkspaceKey(workspace, workspaceScope)
     ) {
       showToast(t("请先切换到其他工作区再归档或删除"));
       return;
     }
-    const key = canonicalWorkspaceKey(path);
-    const next = archivedWorkspaceKeys(archivedWorkspaces).has(key)
+    const key = canonicalWorkspaceKey(path, workspaceScope);
+    const next = archivedWorkspaceKeys(archivedWorkspaces, workspaceScope).has(key)
       ? archivedWorkspaces
       : [...archivedWorkspaces, normalizeWorkspacePath(path)];
     setArchivedWorkspaces(next);
@@ -1669,9 +1670,9 @@ export default function App() {
   }
 
   function deleteWorkspace(path: string) {
-    const key = canonicalWorkspaceKey(path);
+    const key = canonicalWorkspaceKey(path, workspaceScope);
     const project = projects.find(
-      (item) => canonicalWorkspaceKey(item.path) === key,
+      (item) => canonicalWorkspaceKey(item.path, workspaceScope) === key,
     );
     const name = project?.name ?? workspaceName(path);
     if (
@@ -1685,22 +1686,22 @@ export default function App() {
     }
     updateProjects(
       projects.filter(
-        (item) => canonicalWorkspaceKey(item.path) !== key,
+        (item) => canonicalWorkspaceKey(item.path, workspaceScope) !== key,
       ),
     );
     archiveWorkspace(path);
   }
 
   function unarchiveWorkspace(path: string) {
-    const key = canonicalWorkspaceKey(path);
+    const key = canonicalWorkspaceKey(path, workspaceScope);
     const next = archivedWorkspaces.filter(
-      (item) => canonicalWorkspaceKey(item) !== key,
+      (item) => canonicalWorkspaceKey(item, workspaceScope) !== key,
     );
     setArchivedWorkspaces(next);
     saveArchivedWorkspaces(next);
     if (
       !projects.some(
-        (item) => canonicalWorkspaceKey(item.path) === key,
+        (item) => canonicalWorkspaceKey(item.path, workspaceScope) === key,
       )
     ) {
       updateProjects([
@@ -1710,12 +1711,12 @@ export default function App() {
     }
   }
 
-  const archivedSet = archivedWorkspaceKeys(archivedWorkspaces);
+  const archivedSet = archivedWorkspaceKeys(archivedWorkspaces, workspaceScope);
   const visibleProjects = projects.filter(
-    (project) => !archivedSet.has(canonicalWorkspaceKey(project.path)),
+    (project) => !archivedSet.has(canonicalWorkspaceKey(project.path, workspaceScope)),
   );
   const visibleSessions = sessions.filter(
-    (session) => !archivedSet.has(canonicalWorkspaceKey(session.cwd)),
+    (session) => !archivedSet.has(canonicalWorkspaceKey(session.cwd, workspaceScope)),
   );
   const currentSessionIndex = visibleSessions.findIndex(
     (session) => session.sessionId === currentId,

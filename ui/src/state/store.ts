@@ -4042,7 +4042,16 @@ function createState(
           set({ notice: "该审批属于其他工作区，请先切换工作区" });
           return;
         }
-        await get().setWorkspace(cwd);
+        // `setWorkspace` is the *local* switcher: its own comment says every caller
+        // hands it a local path, it disconnects the remote session first, and it then
+        // persists under whatever scope is left — which is `local`. Feeding it a
+        // remote `session.cwd` therefore wrote the remote path into `zoder.workspace`
+        // (F-18). A remote session changes the workspace in memory only.
+        if (get().workspaceScope === "remote") {
+          await get().enterScope("remote", cwd);
+        } else {
+          await get().setWorkspace(cwd);
+        }
       }
       await get().openSession(item.sessionId);
       if (!isTransientAttentionKind(item.kind)) {

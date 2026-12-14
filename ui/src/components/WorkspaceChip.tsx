@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, Copy, Folder, FolderOpen, GitBranch, Plus } from "lucide-react";
 import { useT } from "../i18n";
+import { useAppStore } from "../state/store";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 export interface WorkspaceChipProps {
@@ -35,6 +36,7 @@ export function WorkspaceChip({
   onError,
 }: WorkspaceChipProps) {
   const t = useT();
+  const isRemote = useAppStore((state) => state.workspaceScope) === "remote";
   const rootRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [pathInput, setPathInput] = useState("");
@@ -202,25 +204,27 @@ export function WorkspaceChip({
               </div>
             </section>
 
-            <section className="border-b border-border py-1">
-              <p className="px-3 pb-1 pt-2 text-[11px] font-medium text-muted-foreground">
-                {t("输入路径")}
-              </p>
-              <div className="px-3 pb-2">
-                <input
-                  value={pathInput}
-                  onChange={(event) => setPathInput(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing) return;
-                    if (event.key === "Enter") void applyPath();
-                  }}
-                  placeholder={t("输入绝对路径（例如 /home/goose/workspace）")}
-                  aria-label={t("输入绝对路径（例如 /home/goose/workspace）")}
-                  disabled={busy}
-                  className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-xs outline-none"
-                />
-              </div>
-            </section>
+            {!isRemote ? (
+              <section className="border-b border-border py-1">
+                <p className="px-3 pb-1 pt-2 text-[11px] font-medium text-muted-foreground">
+                  {t("输入路径")}
+                </p>
+                <div className="px-3 pb-2">
+                  <input
+                    value={pathInput}
+                    onChange={(event) => setPathInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing) return;
+                      if (event.key === "Enter") void applyPath();
+                    }}
+                    placeholder={t("输入绝对路径（例如 /home/goose/workspace）")}
+                    aria-label={t("输入绝对路径（例如 /home/goose/workspace）")}
+                    disabled={busy}
+                    className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-xs outline-none"
+                  />
+                </div>
+              </section>
+            ) : null}
 
             {otherWorktrees.length > 0 ? (
               <section className="border-b border-border py-1">
@@ -311,7 +315,12 @@ export function WorkspaceChip({
             <button
               type="button"
               onClick={() => void pickFolder()}
-              disabled={busy}
+              // TECH.md:112 requires the local directory pickers to be *hidden*
+              // under a remote scope; `pick_workspace_folder` is not one of the
+              // guarded commands, so clicking it opened a local dialog and wrote
+              // a local path over the remote workspace.
+              disabled={busy || isRemote}
+              title={isRemote ? t("远程工作区模式下此功能不可用") : undefined}
               className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent disabled:opacity-50"
             >
               <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />

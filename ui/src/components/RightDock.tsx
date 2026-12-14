@@ -110,7 +110,9 @@ export function RightDock({
     ? t("远程工作区模式下此功能不可用")
     : undefined;
   const remoteDisabledModes: RightMode[] = isRemote
-    ? ["changes", "git", "terminal"]
+    ? // `preview_open` / `prepare_workspace_html` are local-scope commands, so the
+      // browser tab could only ever render a refusal (R3b F-14).
+      ["changes", "git", "terminal", "browser"]
     : [];
   const modes: RightMode[] = [
     "files",
