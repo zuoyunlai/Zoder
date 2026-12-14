@@ -3567,6 +3567,43 @@ function createState(
 
     async enterScope(scope: "local" | "remote", cwd: string) {
       cancelReconnect();
+      // Mirror `resetBackend`'s teardown order: the sessions, the side chat and the
+      // pending permission/elicitation promises all belong to the runtime being left
+      // behind, so they must not survive into the new scope (AC-011 / AC-009).
+      const old = connection;
+      const side = get().sideChat;
+      if (side) {
+        // Bump first: in-flight side chat work must not write after an await.
+        sideChatEpoch += 1;
+        resolvePermissionsForSession(side.sessionId, {
+          outcome: { outcome: "cancelled" },
+        });
+        rememberSideSession(null);
+        set({ sideChat: null });
+        if (old && side.sessionId) {
+          try {
+            await old.cancel(side.sessionId);
+          } catch {
+            // The run may already be finished.
+          }
+          if (old.deleteSession) {
+            try {
+              await old.deleteSession(side.sessionId);
+            } catch {
+              // Best effort: the child is being left behind and the stored id is
+              // already cleared, so a failed delete is not worth keeping.
+            }
+          }
+        }
+      }
+      rememberSideSession(null);
+      const abandonedTrust = trustResolver;
+      trustResolver = null;
+      abandonedTrust?.("cancelled");
+      connectEpoch += 1;
+      sideChatEpoch += 1;
+      resolveAllPermissions({ outcome: { outcome: "cancelled" } });
+      cancelPendingElicitations();
       if (connection) discardConnection(connection);
       connecting = null;
       closedSignal = null;
@@ -3583,12 +3620,15 @@ function createState(
         workspaceTrustLoaded: false,
         workspaceTrustPrompt: null,
         workspaceTrustError: null,
+        sessions: [],
         currentId: null,
         items: [],
         usage: null,
         contextReport: null,
         queued: 0,
         permission: null,
+        sideChat: null,
+        elicitation: null,
         error: null,
         notice: null,
       });
