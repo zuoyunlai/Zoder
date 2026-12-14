@@ -41,7 +41,7 @@ import {
   promptContent,
   type PromptAttachment,
 } from "../attachments";
-import { resolveBootstrap, type Bootstrap } from "../bootstrap";
+import { resolveBootstrap, usableAcpUrl, type Bootstrap } from "../bootstrap";
 import { forgetBranchSeed, recordBranchSeed } from "../branchSeeds";
 import { loadQueued, saveQueued } from "../queued";
 import { publishLocalEvent } from "../localEvents";
