@@ -21,7 +21,7 @@ import {
   Copy,
 } from "lucide-react";
 import type { DirEntry, DirListing } from "../workspace";
-import { useT } from "../i18n";
+import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
 import { logError } from "../log";
 import { workspaceName } from "../workspace";
 import { SessionRenameDialog } from "./SessionRenameDialog";
@@ -99,7 +99,7 @@ export function WorkspaceTree({
   const t = useT();
   const workspaceScope = useAppStore((state) => state.workspaceScope);
   const isRemote = workspaceScope === "remote";
-  const disabledReason = isRemote ? t("远程工作区模式下此功能不可用") : undefined;
+  const disabledReason = isRemote ? t(REMOTE_UNAVAILABLE_TEXT) : undefined;
   const listDirRef = useRef(listDir);
   listDirRef.current = listDir;
 

@@ -1823,6 +1823,12 @@ const EN: Record<string, string> = {
   "需要确认信任": "Trust confirmation needed",
 };
 
+/**
+ * 远程工作区 gate 共用的提示语。中文原句本身即 i18n key（见 EN 表同名条目），
+ * 手抄第二份会让同一含义静默分裂成两条文案，因此调用处只允许引用本常量。
+ */
+export const REMOTE_UNAVAILABLE_TEXT = "远程工作区模式下此功能不可用";
+
 export function hasEnglishTranslation(key: string): boolean {
   return key in EN;
 }

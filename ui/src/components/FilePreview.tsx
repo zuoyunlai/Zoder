@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ThemedToken } from "shiki";
 import { Check, Copy, ExternalLink, FolderOpen, Search } from "lucide-react";
-import { useT } from "../i18n";
+import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
 import { languageFromPath, tokenStyle, useHighlightedTokens } from "../highlight";
 import {
   setLineNumbersEnabled,
@@ -364,7 +364,7 @@ export function FilePreview({
         <button
           type="button"
           aria-label={t("用系统默认程序打开")}
-          title={isRemote ? t("远程工作区模式下此功能不可用") : t("用系统默认程序打开")}
+          title={isRemote ? t(REMOTE_UNAVAILABLE_TEXT) : t("用系统默认程序打开")}
           disabled={isRemote}
           onClick={() => void invoke("open_path", { path: fullPath })}
           className="rounded-md border border-border p-1 disabled:opacity-40"
@@ -376,7 +376,7 @@ export function FilePreview({
         <button
           type="button"
           aria-label={t("在文件夹显示")}
-          title={isRemote ? t("远程工作区模式下此功能不可用") : undefined}
+          title={isRemote ? t(REMOTE_UNAVAILABLE_TEXT) : undefined}
           disabled={isRemote}
           onClick={() => void invoke("reveal_path", { path: fullPath })}
           className="flex items-center gap-1 rounded-md border border-border px-2 py-0.5 disabled:opacity-40"
@@ -826,7 +826,7 @@ export function FilePreview({
                   type="button"
                   onClick={startEditing}
                   disabled={isRemote}
-                  title={isRemote ? t("远程工作区模式下此功能不可用") : undefined}
+                  title={isRemote ? t(REMOTE_UNAVAILABLE_TEXT) : undefined}
                   className="rounded-md border border-border px-2 py-0.5 disabled:opacity-40"
                 >
                   {t("编辑")}

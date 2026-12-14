@@ -5,7 +5,7 @@ import type {
   SubagentProgress,
   ToolOutcome,
 } from "../acp/transcript";
-import { useT } from "../i18n";
+import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
 import { useFeature } from "../features";
 import { useAppStore } from "../state/store";
 import { languageFromToolTitle } from "../highlight";
@@ -158,7 +158,7 @@ function ToolCallCardComponent({
             // local-scope commands, so the button could only ever produce a refusal
             // (R3b F-14). Disabled with the reason, no new dialog.
             disabled={isRemote}
-            title={isRemote ? t("远程工作区模式下此功能不可用") : t("预览")}
+            title={isRemote ? t(REMOTE_UNAVAILABLE_TEXT) : t("预览")}
             onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();

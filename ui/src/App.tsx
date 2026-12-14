@@ -53,7 +53,7 @@ import { resolveHandoff } from "./handoffs";
 import { StatusBar } from "./components/StatusBar";
 import type { ExtensionEntry } from "./extensions";
 import { useMediaQuery } from "./hooks/useMediaQuery";
-import { setLanguage, useT } from "./i18n";
+import { REMOTE_UNAVAILABLE_TEXT, setLanguage, useT } from "./i18n";
 import { mergeSlashCommands } from "./slashCommands";
 import { logError } from "./log";
 import { errorMessage } from "./errors";
@@ -1905,7 +1905,7 @@ export default function App() {
     // remote tree — but the user would be shown a raw backend refusal for a file the
     // panel is about to write. Stop before the read instead.
     if (useAppStore.getState().workspaceScope === "remote") {
-      showToast(t("远程工作区模式下此功能不可用"));
+      showToast(t(REMOTE_UNAVAILABLE_TEXT));
       return;
     }
     try {

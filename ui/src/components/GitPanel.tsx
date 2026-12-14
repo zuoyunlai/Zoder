@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { GitBranch, RefreshCw } from "lucide-react";
-import { useT } from "../i18n";
+import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
 import { logError } from "../log";
 import { useAppStore } from "../state/store";
 
@@ -123,7 +123,7 @@ export function GitPanel({ workspace }: { workspace: string }) {
       {isRemote ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-6">
           <p role="status" className="text-sm text-muted-foreground">
-            {t("远程工作区模式下此功能不可用")}
+            {t(REMOTE_UNAVAILABLE_TEXT)}
           </p>
         </div>
       ) : (

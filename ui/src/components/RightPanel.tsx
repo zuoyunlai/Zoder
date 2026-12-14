@@ -5,7 +5,7 @@ import {
   getPlatformCapabilities,
   type PlatformCapabilities,
 } from "../platform/policy";
-import { useT } from "../i18n";
+import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
 import type { DirListing } from "../workspace";
 import { searchWorkspaceSymbols, type WorkspaceSymbol } from "../symbols";
 import { FileOutline } from "./FileOutline";
@@ -400,10 +400,10 @@ export function RightPanel({
               // disabled in place of a dialog that would only repeat the refusal
               // (R3b F-08). The reason is readable, not just a greyed control.
               disabled={isRemote}
-              title={isRemote ? t("远程工作区模式下此功能不可用") : undefined}
+              title={isRemote ? t(REMOTE_UNAVAILABLE_TEXT) : undefined}
               placeholder={
                 isRemote
-                  ? t("远程工作区模式下此功能不可用")
+                  ? t(REMOTE_UNAVAILABLE_TEXT)
                   : searchMode === "content"
                     ? t("搜索文件内容")
                     : searchMode === "symbols"

@@ -14,7 +14,7 @@ import {
 import type { TranscriptItem } from "../acp/transcript";
 import { turnDiffs } from "../acp/turnDiff";
 import { useFeature } from "../features";
-import { useT } from "../i18n";
+import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
 import { effectiveBindings } from "../shortcuts/conflicts";
 import { DEFAULT_SHORTCUT_COMMANDS } from "../shortcuts/defaults";
 import { ariaBinding, labeledBindingHint } from "../shortcuts/format";
@@ -107,7 +107,7 @@ export function RightDock({
   const workspaceScope = useAppStore((state) => state.workspaceScope);
   const isRemote = workspaceScope === "remote";
   const remoteDisabledReason = isRemote
-    ? t("远程工作区模式下此功能不可用")
+    ? t(REMOTE_UNAVAILABLE_TEXT)
     : undefined;
   const remoteDisabledModes: RightMode[] = isRemote
     ? // `preview_open` / `prepare_workspace_html` are local-scope commands, so the

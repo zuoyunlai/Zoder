@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, Copy, Folder, FolderOpen, GitBranch, Plus } from "lucide-react";
-import { useT } from "../i18n";
+import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
 import { useAppStore } from "../state/store";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
@@ -320,7 +320,7 @@ export function WorkspaceChip({
               // guarded commands, so clicking it opened a local dialog and wrote
               // a local path over the remote workspace.
               disabled={busy || isRemote}
-              title={isRemote ? t("远程工作区模式下此功能不可用") : undefined}
+              title={isRemote ? t(REMOTE_UNAVAILABLE_TEXT) : undefined}
               className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent disabled:opacity-50"
             >
               <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />

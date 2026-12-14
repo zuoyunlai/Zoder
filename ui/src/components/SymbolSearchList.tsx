@@ -1,4 +1,4 @@
-import { useT } from "../i18n";
+import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
 import { symbolKindLabel, type WorkspaceSymbol } from "../symbols";
 import { useAppStore } from "../state/store";
 
@@ -19,7 +19,7 @@ export function SymbolSearchList({
     return (
       <div className="px-2 py-3 text-center">
         <p role="status" className="text-xs text-muted-foreground">
-          {t("远程工作区模式下此功能不可用")}
+          {t(REMOTE_UNAVAILABLE_TEXT)}
         </p>
       </div>
     );
