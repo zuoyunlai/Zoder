@@ -117,3 +117,38 @@ describe("per-backend workspace storage", () => {
     expect(loadLastSession("c:\\work", "alpha")).toBeNull();
   });
 });
+
+/**
+ * The remote branch of `canonicalWorkspaceKey` is what keeps two POSIX paths that differ
+ * only by Windows-style case or separators apart (TECH.md:108). It had no test at all:
+ * every case above runs the default `local` scope.
+ */
+describe("canonicalWorkspaceKey under remote scope", () => {
+  it("does not fold a remote path through the local rule", () => {
+    expect(canonicalWorkspaceKey("/srv/Proj", "remote")).toBe("/srv/Proj");
+    expect(canonicalWorkspaceKey("/srv/Proj", "local")).toBe("\\srv\\proj");
+    expect(canonicalWorkspaceKey("/srv/Proj", "remote")).not.toBe(
+      canonicalWorkspaceKey("/srv/Proj", "local"),
+    );
+  });
+
+  it("keeps remote paths that differ by case or separator style distinct", () => {
+    expect(canonicalWorkspaceKey("/srv/Proj", "remote")).not.toBe(
+      canonicalWorkspaceKey("/srv/proj", "remote"),
+    );
+    expect(canonicalWorkspaceKey("/srv/proj/", "remote")).not.toBe(
+      canonicalWorkspaceKey("/srv/proj", "remote"),
+    );
+    // The same spellings do collapse on the local side, which is the whole point of
+    // branching on scope rather than normalizing everywhere.
+    expect(canonicalWorkspaceKey("/srv/Proj", "local")).toBe(
+      canonicalWorkspaceKey("/srv/proj", "local"),
+    );
+  });
+
+  it("deduplicates remote archive keys only for byte-identical paths", () => {
+    expect(archivedWorkspaceKeys(["/srv/proj", "/srv/proj"], "remote").size).toBe(1);
+    expect(archivedWorkspaceKeys(["/srv/Proj", "/srv/proj"], "remote").size).toBe(2);
+    expect(archivedWorkspaceKeys(["/srv/Proj", "/srv/proj"], "local").size).toBe(1);
+  });
+});

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import { createProject } from "../projects";
+import { useAppStore } from "../state/store";
 import { ArchiveManager } from "./ArchiveManager";
 
 const projects = [createProject("C:\\work\\one", "One")];
@@ -121,6 +122,43 @@ describe("ArchiveManager", () => {
   it("deduplicates workspace paths that differ only in separators or case", () => {
     renderManager({ archivedWorkspaces: ["C:\\work\\old", "c:/work/old"] });
     expect(screen.getAllByLabelText("恢复工作区 old")).toHaveLength(1);
+  });
+
+  /**
+   * ArchiveManager is one of the two places the original defect survived a scope fix
+   * elsewhere: rows are deduplicated by key and sessions are counted by key, so dropping
+   * the scope argument at either call site merges remote spellings that TECH.md:108 says
+   * must stay apart, or loses the chat count under the surviving row.
+   */
+  it("keeps remote rows apart and still counts their chats under remote scope", () => {
+    useAppStore.setState({ workspaceScope: "remote" });
+    try {
+      renderManager({
+        archivedWorkspaces: ["/srv/Proj", "/srv/proj"],
+        sessions: [
+          {
+            sessionId: "r1",
+            cwd: "/srv/Proj",
+            title: "Archived R",
+            updatedAt: "2026-12-04T08:00:00Z",
+            _meta: { archivedAt: "2026-12-05T00:00:00Z" },
+          },
+        ] as SessionInfo[],
+      });
+
+      expect(screen.getAllByLabelText(/恢复工作区/)).toHaveLength(2);
+      // The second row survives under its own spelling: the local rule would have
+      // folded "/srv/proj" into the "/srv/Proj" row and left only one of the two.
+      expect(screen.getByText("proj")).toBeInTheDocument();
+      expect(screen.getByText("名下 1 个会话")).toBeInTheDocument();
+      expect(screen.getByText("Archived R")).toBeInTheDocument();
+      // Third scope-dependent call site: the chat row looks its workspace up in the
+      // archived key set, so a missing scope turns "restore is blocked" back on.
+      expect(screen.getByLabelText("恢复 Archived R")).toBeDisabled();
+      expect(screen.getByText("所在工作区已归档")).toBeInTheDocument();
+    } finally {
+      useAppStore.setState({ workspaceScope: "local" });
+    }
   });
 
   it("shows empty states when nothing is archived", () => {
