@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   getLanguage,
   hasEnglishTranslation,
+  REMOTE_UNAVAILABLE_TEXT,
   setLanguage,
   translate,
 } from "./i18n";
@@ -89,6 +90,36 @@ describe("i18n", () => {
       }
     }
     expect([...missing].sort()).toEqual([]);
+  });
+
+  /**
+   * The literal scan above only matches quoted keys and skips `i18n.ts` itself, so now
+   * that every remote gate renders `t(REMOTE_UNAVAILABLE_TEXT)` a split between the
+   * constant's value and the EN table is invisible to it. Pin the link from both ends.
+   */
+  it("has an English entry for the shared remote-unavailable constant", () => {
+    expect(hasEnglishTranslation(REMOTE_UNAVAILABLE_TEXT)).toBe(true);
+
+    setLanguage("en");
+    expect(translate(REMOTE_UNAVAILABLE_TEXT)).toBe(
+      "This feature is not available in remote workspace mode",
+    );
+    setLanguage("zh");
+    expect(translate(REMOTE_UNAVAILABLE_TEXT)).toBe(REMOTE_UNAVAILABLE_TEXT);
+  });
+
+  /**
+   * Structural lock for the other half of the same blind spot: a call site that re-inlines
+   * the sentence in its own file would render identically and no behavioural test can tell,
+   * so the ownership of the copy is checked on the source text instead.
+   */
+  it("keeps the remote-unavailable sentence owned by one exported constant", () => {
+    const handCopied: string[] = [];
+    for (const [file, text] of Object.entries(sources)) {
+      if (file.endsWith("/i18n.ts")) continue;
+      if (text.includes(REMOTE_UNAVAILABLE_TEXT)) handCopied.push(file);
+    }
+    expect(handCopied.sort()).toEqual([]);
   });
 });
 

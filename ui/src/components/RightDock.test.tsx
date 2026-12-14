@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { setFeatureEnabled } from "../features";
+import { REMOTE_UNAVAILABLE_TEXT } from "../i18n";
 import { resetAll, setBinding } from "../shortcuts/store";
 import { useAppStore } from "../state/store";
 import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
@@ -257,7 +258,7 @@ describe("RightDock remote disabled states", () => {
     expect(gitTab).toBeDisabled();
     expect(changesTab).toHaveAttribute(
       "title",
-      "远程工作区模式下此功能不可用",
+      REMOTE_UNAVAILABLE_TEXT,
     );
   });
 
@@ -267,7 +268,7 @@ describe("RightDock remote disabled states", () => {
     render(<RightDock {...props} mode="git" onModeChange={() => {}} />);
 
     expect(
-      screen.getByText("远程工作区模式下此功能不可用"),
+      screen.getByText(REMOTE_UNAVAILABLE_TEXT),
     ).toBeInTheDocument();
   });
 

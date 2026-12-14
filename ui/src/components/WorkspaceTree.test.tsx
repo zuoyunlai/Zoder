@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import type { ReactElement } from "react";
 import type { DirEntry, DirListing } from "../workspace";
+import { REMOTE_UNAVAILABLE_TEXT } from "../i18n";
 import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 import { useAppStore } from "../state/store";
 import { WorkspaceTree } from "./WorkspaceTree";
@@ -245,7 +246,7 @@ describe("WorkspaceTree", () => {
       expect(newFolder).toBeDisabled();
       expect(newFile).toHaveAttribute(
         "title",
-        "远程工作区模式下此功能不可用",
+        REMOTE_UNAVAILABLE_TEXT,
       );
     } finally {
       useAppStore.setState({ workspaceScope: "local" });
@@ -274,7 +275,7 @@ describe("WorkspaceTree", () => {
         screen.getByText("远程目录为只读浏览，新建、重命名与删除不可用"),
       ).toBeInTheDocument();
       expect(
-        screen.queryByText("远程工作区模式下此功能不可用"),
+        screen.queryByText(REMOTE_UNAVAILABLE_TEXT),
       ).not.toBeInTheDocument();
     } finally {
       useAppStore.setState({ workspaceScope: "local" });

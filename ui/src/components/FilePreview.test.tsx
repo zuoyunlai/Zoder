@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
+import { REMOTE_UNAVAILABLE_TEXT } from "../i18n";
 import { useAppStore } from "../state/store";
 import { FilePreview } from "./FilePreview";
 
@@ -717,7 +718,7 @@ describe("FilePreview", () => {
       expect(editButton).toBeDisabled();
       expect(editButton).toHaveAttribute(
         "title",
-        "远程工作区模式下此功能不可用",
+        REMOTE_UNAVAILABLE_TEXT,
       );
       // The visible line names the thing that is actually unavailable. It used to
       // repeat the blanket "此功能不可用", which became false copy the moment a

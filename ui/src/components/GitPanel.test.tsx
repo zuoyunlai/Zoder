@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { GitPanel } from "./GitPanel";
 import { RightDock } from "./RightDock";
+import { REMOTE_UNAVAILABLE_TEXT } from "../i18n";
 import { useAppStore } from "../state/store";
 
 const invoke = vi.fn(async (command: string) => {
@@ -64,7 +65,7 @@ describe("GitPanel", () => {
     render(<GitPanel workspace="C:/repo" />);
 
     expect(
-      screen.getByText("远程工作区模式下此功能不可用"),
+      screen.getByText(REMOTE_UNAVAILABLE_TEXT),
     ).toBeInTheDocument();
     expect(screen.queryByText("main")).not.toBeInTheDocument();
   });

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { REMOTE_UNAVAILABLE_TEXT } from "../i18n";
 import { useAppStore } from "../state/store";
 import { SymbolSearchList } from "./SymbolSearchList";
 
@@ -46,7 +47,7 @@ describe("SymbolSearchList", () => {
       render(<SymbolSearchList symbols={symbols} onOpen={onOpen} />);
 
       expect(
-        screen.getByText("远程工作区模式下此功能不可用"),
+        screen.getByText(REMOTE_UNAVAILABLE_TEXT),
       ).toBeInTheDocument();
       expect(screen.queryByText("greet")).not.toBeInTheDocument();
       expect(onOpen).not.toHaveBeenCalled();
