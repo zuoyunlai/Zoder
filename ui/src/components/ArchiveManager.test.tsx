@@ -161,6 +161,39 @@ describe("ArchiveManager", () => {
     }
   });
 
+  /**
+   * The chat row also looks its workspace up in the project list, and that
+   * lookup has to be scoped like every other key here: the local rule folds
+   * "/srv/Proj" onto "/srv/proj", so an unscoped lookup would answer with the
+   * project row and print its name where the remote path's own folder name
+   * belongs.
+   */
+  it("keeps the chat row's workspace lookup on the remote scope", () => {
+    useAppStore.setState({ workspaceScope: "remote" });
+    try {
+      renderManager({
+        archivedWorkspaces: [],
+        projects: [createProject("/srv/proj", "Custom Name")],
+        sessions: [
+          {
+            sessionId: "r1",
+            cwd: "/srv/Proj",
+            title: "Archived R",
+            updatedAt: "2026-12-04T08:00:00Z",
+            _meta: { archivedAt: "2026-12-05T00:00:00Z" },
+          },
+        ] as SessionInfo[],
+      });
+
+      // "/srv/Proj" and "/srv/proj" are two different directories on the
+      // remote host, so the chat row shows the path's own name.
+      expect(screen.getByText("Proj")).toBeInTheDocument();
+      expect(screen.queryByText("Custom Name")).not.toBeInTheDocument();
+    } finally {
+      useAppStore.setState({ workspaceScope: "local" });
+    }
+  });
+
   it("shows empty states when nothing is archived", () => {
     renderManager({
       sessions: [
