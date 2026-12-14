@@ -47,4 +47,23 @@ describe("tauri bootstrap", () => {
     expect(bootstrap.generation).toBe(5);
     expect(invokeMock).toHaveBeenCalledWith("bootstrap");
   });
+
+  it("never persists the desktop payload into the web session storage", async () => {
+    invokeMock.mockResolvedValue({
+      acpUrl: "ws://127.0.0.1:1/acp",
+      token: "ticket",
+      cwd: "C:\\work",
+      backendId: "alpha",
+      backendKind: "stdio",
+      generation: 3,
+    });
+
+    await resolveBootstrap();
+
+    // The desktop branch is a pass-through of the Rust payload; the two web
+    // branches are the only ones that write `zoder.bootstrap`, and they are
+    // the only ones that read it back through `storedBootstrap()`. The desktop
+    // path must not drop the pairing token into web storage on its way past.
+    expect(sessionStorage.getItem("zoder.bootstrap")).toBeNull();
+  });
 });
