@@ -1240,9 +1240,20 @@ function createState(
         bootstrap = resolved;
         rememberBackendScope(resolved);
         if (resolved.readOnly) set({ readOnly: true });
-        set({ workspaceScope: resolved.workspaceScope || "local" });
-        if (!get().workspace) {
-          const effectiveScope = resolved.workspaceScope || "local";
+        const effectiveScope = resolved.workspaceScope || "local";
+        // `workspaceScope` is derived on the Rust side by the single predicate
+        // `workspace_scope::remote_scope_declared`, so it is authoritative (F-9) —
+        // but it must never be applied on its own. Leaving the remote session's path
+        // in `workspace` under a `local` scope is exactly the "local scope + remote
+        // workspace" combination that lets the write panels target the wrong
+        // filesystem. The remote path is runtime state (`remoteWorkspacePath`); it is
+        // never inferred from the shape of a path string.
+        const staleRemotePath =
+          effectiveScope === "local" &&
+          !!remoteWorkspacePath &&
+          get().workspace === remoteWorkspacePath;
+        set({ workspaceScope: effectiveScope });
+        if (staleRemotePath || !get().workspace) {
           const workspace = loadWorkspace(
             resolved.cwd,
             resolved.backendId || BUNDLED_BACKEND_ID,
