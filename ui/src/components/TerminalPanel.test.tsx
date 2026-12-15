@@ -83,6 +83,7 @@ vi.mock("@xterm/addon-fit", () => ({
 
 import type { ReactElement } from "react";
 import { TerminalPanel } from "./TerminalPanel";
+import type { TerminalInfo } from "./TerminalPanel";
 import { resetAll, setBinding } from "../shortcuts/store";
 import { useAppStore } from "../state/store";
 import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
@@ -99,20 +100,7 @@ function renderPanel(ui: ReactElement) {
   return render(<ShortcutProvider commands={[]}>{ui}</ShortcutProvider>);
 }
 
-interface TestTerminalInfo {
-  id: string;
-  running: boolean;
-  exitCode: number | null;
-  cwd: string;
-  shell: string;
-  cols: number;
-  rows: number;
-  /** T012: "local" | "ssh". */
-  kind: string;
-  profileId: string | null;
-}
-
-const info: TestTerminalInfo = {
+const info: TerminalInfo = {
   id: "term-1",
   running: true,
   exitCode: null,
@@ -124,7 +112,7 @@ const info: TestTerminalInfo = {
   profileId: null,
 };
 
-const sshInfo: TestTerminalInfo = {
+const sshInfo: TerminalInfo = {
   ...info,
   id: "ssh-1",
   kind: "ssh",
@@ -133,7 +121,7 @@ const sshInfo: TestTerminalInfo = {
   shell: "ssh",
 };
 
-let terminalList: TestTerminalInfo[] = [];
+let terminalList: TerminalInfo[] = [];
 let startCount = 0;
 
 function snapshotIds(): string[] {

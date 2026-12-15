@@ -11,7 +11,7 @@ import { ariaBinding, labeledBindingHint } from "../shortcuts/format";
 import { useShortcutBindings } from "../shortcuts/store";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
-interface TerminalInfo {
+export interface TerminalInfo {
   id: string;
   running: boolean;
   exitCode: number | null;
