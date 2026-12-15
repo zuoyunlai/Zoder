@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { BRIDGE_AGENT_WS_URL } from "./ports.mjs";
 
 /**
  * External-backend path (EB T024): the port 4400 server is `fake-agent.mjs
@@ -14,8 +15,7 @@ import { expect, test } from "@playwright/test";
  * answer is fixed), case 2 expects goose-only surfaces hidden, and case 3
  * expects a child death the default fake never causes.
  */
-const bootstrap =
-  "/?acp=ws://127.0.0.1:4400/acp&token=test-token&cwd=C%3A%5C";
+const bootstrap = `/?acp=${BRIDGE_AGENT_WS_URL}&token=test-token&cwd=C%3A%5C`;
 
 const composerPlaceholder = "发送消息，/ 调用指令";
 

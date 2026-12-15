@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { FAKE_AGENT_WS_URL } from "./ports.mjs";
 
-const bootstrap =
-  "/?acp=ws://127.0.0.1:4399/acp&token=test-token&cwd=C%3A%5Cproj";
+const bootstrap = `/?acp=${FAKE_AGENT_WS_URL}&token=test-token&cwd=C%3A%5Cproj`;
 
 test.beforeEach(async ({ page }) => {
   await page.goto(bootstrap);

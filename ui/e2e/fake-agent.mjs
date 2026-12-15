@@ -2,9 +2,12 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, WebSocket } from "ws";
+import { BRIDGE_AGENT_PORT, FAKE_AGENT_PORT } from "./ports.mjs";
 
-const PORT = 4399;
-const BRIDGE_PORT = 4400;
+// The ports come from `ZODER_E2E_PORT` (see `ports.mjs`): unset keeps the
+// pinned 4399/4400 pair, one value moves both away from it.
+const PORT = FAKE_AGENT_PORT;
+const BRIDGE_PORT = BRIDGE_AGENT_PORT;
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "Content-Type",
