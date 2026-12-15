@@ -90,7 +90,9 @@ harness 描述重建）。
      `windir` 两者都替代不了。白名单现为六个成员。
   真实机制不是 DNS：`SystemRoot` 缺失时 ssh 子进程报的是 **Winsock provider 初始化失败**
   （GBK 文案「无法加载或初始化请求的服务提供程序。」，等价 `net helpmsg 10106`），
-  且它以**八进制转义的 ASCII** 形式出现在 stderr 里，任何 `contains()` 分类器都匹配不到原文。
+  且它以**八进制转义的 ASCII** 形式出现在 stderr 里，任何 `contains()` 分类器都匹配不到**这段中文机制描述**；
+  但 ssh 同时吐出的 ASCII 前缀 `Could not resolve hostname` 会命中 `remote_ssh.rs` 的分类器，
+  所以标签仍是 `unreachable`（见 `docs/runbook.md` §8 对应行），这正是它伪装成网络故障的机制。
   逐变量二分表与红/绿日志见收敛台账 A8 与 `.build/t020a-*.log`。
 - **一条已作废的数字**：早期 `ssh-timing.js` 里「sftp subsystem spawn+INIT」测得 `len 0`
   （服务端未回 VERSION 包）——因为该 harness 写完 INIT 立刻 `stdin.end()`，服务器在回包前就遇 EOF

@@ -74,6 +74,8 @@
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
 
+本分支三个规格（`external-backend` / `remote-workspace` / `keyboard-shortcuts`）在功能合入后仍标「草稿」，直到 `/spec-converge <id>` 收敛并把上表状态改为「已实现」；在此之前，行为以代码与各自 `PRODUCT.md` 为准，进度以 `TASKS.md` 勾选为准。
+
 ## 模板与校验
 
 - 模板：`_template/PRODUCT.md`、`_template/TECH.md`、`_template/TASKS.md`、`_template/checklists/requirements.md`。

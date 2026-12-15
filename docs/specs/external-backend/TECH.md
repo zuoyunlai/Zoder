@@ -7,7 +7,7 @@
 ## 现状代码
 
 - `apps/desktop/src-tauri/src/main.rs:80`：`initialize_backend` 在窗口创建前无条件启动内置 sidecar；失败时 `main.rs:239` 直接弹错并退出。
-- `apps/desktop/src-tauri/src/goose.rs:347`：`spawn_goose` 启动 `goose serve`；`configure_goose_command:433` 固定 host/port/scheduler，并注入 secret broker、provider 与工作区信任环境。
+- `apps/desktop/src-tauri/src/goose.rs:347`：`spawn_goose` 启动 `goose serve`；`configure_goose_command:433` 固定 host/port/scheduler，并注入 secret broker、provider 与 workspace trust 环境。
 - `apps/desktop/src-tauri/src/bootstrap.rs:15`：`bootstrap` 只返回本机代理 URL、票据和 `cwd`；`restart_backend:50` 只重启内置 sidecar。
 - `apps/desktop/src-tauri/src/acp_proxy.rs:33`：`AcpProxy` 的上游固定是“本机 sidecar 端口 + secret”，只接受 `/acp` 和一次性票据。
 - `ui/src/acp/connection.ts:282`：`connectAcp` 只支持 WebSocket；票据模式与 `?token=` 模式二选一；大量方法直接调用 `_goose/unstable/*`，没有能力探测。
@@ -61,6 +61,7 @@ struct BackendsFile {
 ```
 
 - 文件位于 `%LOCALAPPDATA%\Zoder\backends.json`，版本化、原子写，读取上限 64 KiB；损坏时备份为 `backends.corrupt-<ts>.json` 并回到内置后端。
+- `backends.json` 的 `version` 不等于当前 `BACKENDS_VERSION`（含从更高版本回退）时，Zoder **不做迁移**：整个文件被备份到同目录的 `backends.corrupt-<ts>.json`，活动文件回到「只有内置后端」的默认状态（`backend.rs:162-166`、测试 `unknown_version_is_backed_up_and_replaced_by_the_default`）。回退版本前请自行留存该文件；profile 的 token 与环境变量值在 Windows 凭据管理器里，不受影响。
 - 环境变量在 `backends.json` 只保存名字；值存入 Windows 凭据管理器（`zoder.backend.<profileId>.env.<name>`）。WebSocket token 同样存凭据管理器。
 - `trusted_hash` 是规范化后“命令 + 参数 + cwd + URL”的 SHA-256；命令或目标变化后必须重新确认（FR-012）。
 - 活动后端只能有一个；`active_id` 指向内置时走现有路径。
@@ -144,17 +145,17 @@ type CapabilityId =
   | "modes" | "configOptions" | "suggest" | "tools"
   | "contextReport" | "skills" | "recipes" | "extensions"
   | "apps" | "schedules" | "diagnostics" | "dictation"
-  | "runtimeConfig";
+  | "sessionOps" | "runtimeConfig";
 
 function availability(
   id: CapabilityId,
-  agent: AgentInfo | null,
+  agent: Implementation | null,
   caps: AgentCapabilities | null,
 ): "on" | "off" | "unknown";
 ```
 
 - 判定顺序：标准能力看 `agentCapabilities`；goose 专属能力看 `agentInfo.name === "goose"` 且方法探测成功；无法判定时先显示为 `unknown`，首次调用成功后再置 `on`。
-- `ui/src/acp/connection.ts` 增加 `safeRequest(name, params)`：捕获 JSON-RPC `-32601`/method not found，返回 `{ supported: false }`，由调用方隐藏入口并提示一次；不得把异常冒泡成全局错误。
+- `ui/src/acp/connection.ts` 增加 thunk 形式的 `safeRequest<T>(run: () => Promise<T>)`：只有 JSON-RPC `-32601`/method not found 解析为 `{ supported: false }`，其他错误（含 `-32800` 取消与普通异常）原样抛出，不冒泡成全局错误；是否记录能力探针由调用点（`gooseAction`/`gooseOptional`）决定，`safeRequest` 自身不记录。
 - 组件通过 `useCapability(id)` 或统一的 `featureGate` 隐藏/禁用入口；命令面板过滤不可用命令；设置页对被禁用项给出“当前后端不支持”。
 - 核心会话路径只调用标准方法；任何 goose 专属调用都必须经过 `safeRequest` 或显式能力判断。
 - `runtimeConfig` 只在后端提供 HTTP `/config.json` 时应用；失败静默忽略，不阻塞连接。
@@ -191,7 +192,7 @@ function availability(
 - [x] I. 规格先行：后端类型、能力降级、切换、密钥和错误行为均已写入 `PRODUCT.md`。
 - [x] II. 验证门禁：桥分帧、进程生命周期、能力门禁、UI 切换与手工 `goose acp`/`goose serve` 验证均已列出。
 - [x] III. 安全边界：外部命令需用户确认，参数数组启动，环境白名单，token 只进凭据管理器，桥只绑回环。
-- [x] IV. 补丁与依赖：不修改 goose 补丁；仅复用现有 crate（std、keyring、sha2、rustls/reqwest），不新增运行时依赖。
+- [x] IV. 补丁与依赖：不修改 goose 补丁；不新增第三方包（`Cargo.lock` 包数 579→579），直接依赖增加 `rustls`（0.23）与 `rustls-platform-verifier`（0.7）——两者原本已在锁文件内——`windows-sys` 增加 `Win32_Globalization` 特性（承重：用 OEM 代码页解 `where.exe` 输出，见 `backend.rs` 的预设依赖探测），另新增一条 `log` 特性边（共 3 行锁变化）；理由见「复杂度跟踪」。
 - [x] V. 许可证与来源：goose 仅作为 ACP 事实基线，未复制源码；兼容性文档注明来源与核实版本。
 - [x] VI. 界面与文案：后端设置、警告、错误、禁用状态齐全，文案走 `t()`。
 - [x] VII. 简单优先与可回滚：默认内置，特性开关关闭；外部配置可删除；桥保留内置上游路径。
@@ -241,3 +242,4 @@ function availability(
 | 新增通用子进程管理器与 ACP 桥上游抽象 | 外部 stdio 后端、SSH 与内置 sidecar 需要统一生命周期、票据与分帧 | 为每种后端各写一套进程/连接代码会重复安全逻辑，且切换时容易留下孤儿进程 |
 | 新增能力探测与 `safeRequest` 层 | 外部 ACP agent 不保证实现 goose 自定义方法 | 继续直接调用 `_goose/unstable/*` 会在外部后端上抛错，违背“核心可用、可选降级” |
 | 启动流程从“失败即退出”改为“外部失败可恢复” | 外部命令/网络失败不应阻止窗口打开与设置修正 | 保持失败即退出会让用户无法进入设置页修正配置 |
+| `rustls` 与 `rustls-platform-verifier` 升级为直接依赖（0.23.48 / 0.7.1，两者已在 `Cargo.lock` 内，包数 579 未变，仅新增一条 `log` 特性边） | 回环桥必须自己完成到远端 `wss://` 的 TLS 握手并持有裸流，才能按客户端原始 upgrade header 重放握手、注入 vault 里的 token，同时让密钥不进 WebView（TECH §7 未选方案） | 复用 `reqwest` 拿不到 `ClientConfig`/裸流，无法做手工升级与双向泵；改用 `rustls-native-certs + webpki` 要自写根证书加载与错误映射，且按官方说明会丢掉 OS 的信任/不信任决定与 OCSP/CRL 撤销（企业 MITM 根证书场景），并让本进程出现两套 TLS 信任策略；`ConfigVerifierExt::with_platform_verifier()` 依赖进程默认 provider，而本树同时编入 `aws-lc-rs` 与 `ring`（`Cargo.lock:3398,3401`），默认 provider 不明确 |
