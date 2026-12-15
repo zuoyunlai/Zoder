@@ -1325,6 +1325,100 @@ describe("BackendSettings", () => {
     );
   });
 
+  it("keeps key material out of the probe's rendered and copied diagnostics", async () => {
+    // NFR-005, defence in depth. The probe cannot carry key material today, but
+    // its exit is one `ssh` stderr away from it, and both exits (screen and
+    // clipboard) go through the same filter. Driven with real key-material
+    // shapes rather than a neutral string — a neutral string stays green with
+    // the filter removed, which is the false green this branch already recorded.
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    install({
+      profiles: [claudeProfile()],
+      test: (profile) => ({
+        ok: false,
+        problems: [
+          'Load key "~/.ssh/id_ed25519": bad permissions',
+          "could not read C:\\Users\\ops\\.ssh\\id_rsa",
+          "-----BEGIN OPENSSH PRIVATE KEY-----",
+          "port 2222 refused the connection",
+        ],
+        resolved: "C:\\bin\\claude.exe",
+        hash: hashOf(profile.transport),
+        confirmed: true,
+        reason: "identity file ~/.ssh/id_ed25519 was refused by the remote host",
+        elapsedMs: 5000,
+      }),
+    });
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "测试 Claude Code 的连接" }),
+    );
+
+    expect(await screen.findByText("错误详情")).toBeInTheDocument();
+    const rendered = document.body.textContent ?? "";
+    // (a) No fragment of the key material survives — neither the path nor its
+    // basename, on either exit.
+    expect(rendered).not.toContain("id_ed25519");
+    expect(rendered).not.toContain("id_rsa");
+    expect(rendered).not.toContain(".ssh");
+    expect(rendered).not.toContain("OPENSSH PRIVATE KEY");
+    // The reason line was dropped whole, so it reads as the hidden-detail
+    // sentence rather than as an empty reason.
+    expect(screen.getByText("原因：详细信息已隐去")).toBeInTheDocument();
+    // (b) The benign diagnostic still reaches the screen verbatim: the fallback
+    // must not swallow the part of the message a user can act on.
+    expect(rendered).toContain("port 2222 refused the connection");
+
+    fireEvent.click(screen.getByRole("button", { name: "复制错误详情" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copied = writeText.mock.calls[0]?.[0] as string;
+    expect(copied).not.toContain("id_ed25519");
+    expect(copied).not.toContain("id_rsa");
+    expect(copied).not.toContain(".ssh");
+    expect(copied).not.toContain("OPENSSH PRIVATE KEY");
+    expect(copied).toContain("port 2222 refused the connection");
+  });
+
+  it("keeps a benign probe diagnosis on the screen and in the clipboard", async () => {
+    // The other half of the filter: a diagnosis a user can act on must survive
+    // the fallback untouched, on the screen and in the clipboard.
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    install({
+      profiles: [claudeProfile()],
+      test: (profile) => ({
+        ok: false,
+        problems: ["无法启动外部进程"],
+        resolved: "C:\\bin\\claude.exe",
+        hash: hashOf(profile.transport),
+        confirmed: true,
+        reason: "握手失败",
+        elapsedMs: 5000,
+      }),
+    });
+    render(<BackendSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "测试 Claude Code 的连接" }),
+    );
+
+    expect(await screen.findByText("原因：握手失败")).toBeInTheDocument();
+    expect(screen.getByText("无法启动外部进程")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "复制错误详情" }));
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("无法启动外部进程\n握手失败"),
+    );
+  });
+
   it("cancels a live test only after it was issued", async () => {
     let resolveTest: (view: unknown) => void = () => {};
     const pending = new Promise((resolve) => {

@@ -35,8 +35,11 @@ export function ConnectionBanner({
   async function copyError() {
     // The copy button hands the same raw text to the clipboard, which leaves the
     // app's own process; it is filtered on the way out just like the render path.
-    const text = redactErrorDetails(errorDetails || error || "");
-    if (!text) return;
+    // When every line had to be dropped the banner falls back to a generic
+    // sentence, so the clipboard must carry that very sentence: returning
+    // silently left the user with neither a copied text nor a "已复制" hint.
+    const text =
+      redactErrorDetails(errorDetails || error || "") || t("发生了未知错误。");
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);

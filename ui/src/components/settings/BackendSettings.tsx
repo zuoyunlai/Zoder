@@ -10,6 +10,7 @@ import { Check, Copy, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
 import { useFeature } from "../../features";
 import { logError } from "../../log";
+import { redactErrorDetails } from "../../redaction";
 import { useAppStore } from "../../state/store";
 import { BUNDLED_BACKEND_ID } from "../../workspace";
 import {
@@ -1169,9 +1170,17 @@ export function BackendSettings(): ReactElement {
   }
 
   async function copyProblems(id: string, view: BackendTestView) {
-    const text = [...view.problems, view.reason ?? ""]
-      .filter((line) => line !== "")
-      .join("\n");
+    // The probe's own output is filtered on the way out, exactly like the render
+    // path: the clipboard leaves the app, so nothing may be copied merely
+    // because a backend command already looked at it (NFR-005). An emptied
+    // payload falls back to the same sentence the banner uses instead of
+    // silently leaving the user with an empty clipboard.
+    const text =
+      redactErrorDetails(
+        [...view.problems, view.reason ?? ""]
+          .filter((line) => line !== "")
+          .join("\n"),
+      ) || t("发生了未知错误。");
     try {
       await navigator.clipboard.writeText(text);
       setCopied(id);
@@ -1492,7 +1501,11 @@ export function BackendSettings(): ReactElement {
                   ) : null}
                   {test.view.reason ? (
                     <p className="text-muted-foreground">
-                      {t("原因：{reason}", { reason: test.view.reason })}
+                      {t("原因：{reason}", {
+                        reason:
+                          redactErrorDetails(test.view.reason) ||
+                          t("详细信息已隐去"),
+                      })}
                     </p>
                   ) : null}
                   {test.view.problems.length > 0 ? (
@@ -1502,7 +1515,10 @@ export function BackendSettings(): ReactElement {
                       </summary>
                       <ul className="mt-1 list-disc space-y-1 pl-4 text-destructive">
                         {test.view.problems.map((problem, index) => (
-                          <li key={`${index}-${problem}`}>{problem}</li>
+                          <li key={`${index}-${problem}`}>
+                            {redactErrorDetails(problem) ||
+                              t("详细信息已隐去")}
+                          </li>
                         ))}
                       </ul>
                       <button

@@ -204,10 +204,10 @@ function RemoteWorkspacePanel(): ReactElement {
   async function copyProblems(id: string, view: RemoteTestView) {
     // Copying leaves the app, so it goes through the same filter as the render
     // path — otherwise the "sanitized" panel leaks on one click.
-    const text = redactErrorDetails(
-      [...view.problems, view.reason ?? ""].filter((line) => line !== "").join("\n"),
-    );
-    if (!text) return;
+    const text =
+      redactErrorDetails(
+        [...view.problems, view.reason ?? ""].filter((line) => line !== "").join("\n"),
+      ) || t("发生了未知错误。");
     try {
       await navigator.clipboard.writeText(text);
       setCopied(id);

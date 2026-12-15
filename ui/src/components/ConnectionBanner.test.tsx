@@ -276,6 +276,37 @@ describe("ConnectionBanner", () => {
     }
   });
 
+  it("copies the banner's own fallback when every detail line was redacted", async () => {
+    // The render path falls back to a generic sentence when the details are
+    // dropped whole; the copy path used to return silently, so the user clicked
+    // and got neither a clipboard text nor a "已复制" hint. What is copied must
+    // be what is shown.
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(
+      <ConnectionBanner
+        status="error"
+        error={null}
+        errorType="unknown"
+        errorDetails="Identity file ~/.ssh/id_ed25519 not accessible"
+        onReconnect={() => {}}
+      />,
+    );
+
+    const shown = screen.getByText("发生了未知错误。");
+    expect(shown.textContent).toBe("发生了未知错误。");
+
+    fireEvent.click(screen.getByRole("button", { name: "复制" }));
+
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(shown.textContent),
+    );
+    expect(writeText).toHaveBeenCalledWith("发生了未知错误。");
+  });
+
   it("copies errorDetails when available", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {

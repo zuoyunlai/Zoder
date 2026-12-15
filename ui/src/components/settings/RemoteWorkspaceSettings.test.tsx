@@ -385,6 +385,40 @@ describe("RemoteWorkspaceSettings", () => {
     expect(copied).toContain("port 2222 refused the connection");
   });
 
+  it("copies a fallback sentence when the whole detail block was redacted", async () => {
+    // The copy button used to return silently when every line had to be
+    // dropped: the user clicked "复制错误详情" and nothing happened at all — no
+    // clipboard text and no "已复制" hint. The clipboard now carries the same
+    // fallback sentence the banner uses (an existing key; no new locale entry).
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    serveProfiles([DEV_BOX]);
+    const list = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "remote_test") {
+        return Promise.resolve({
+          ok: false,
+          problems: ["Identity file ~/.ssh/id_ed25519 not accessible"],
+          reason: "identity file ~/.ssh/id_ed25519 was refused by the remote host",
+          elapsedMs: 42,
+        });
+      }
+      return list?.(command) ?? Promise.resolve(null);
+    });
+    render(<RemoteWorkspaceSettings />);
+
+    fireEvent.click(await screen.findByLabelText("测试 Dev box 的连接"));
+    expect(await screen.findByText("错误详情")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "复制错误详情" }));
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("发生了未知错误。"),
+    );
+  });
+
   it("refuses a dial while a probe is in flight on any row", async () => {
     // The dial and the probe share one cancel handle on the Rust side, so the
     // panel must not have both in flight — otherwise the cancel answers only
