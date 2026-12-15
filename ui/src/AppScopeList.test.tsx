@@ -152,27 +152,29 @@ describe("App unarchive/visible-list workspace scope sensitivity", () => {
 
   /**
    * `App.tsx:1698` - the scope of the archived entries the unarchive filter
-   * compares against the key. Same two spellings as above: locally the
-   * surviving entry folds onto the key as well and leaves with it, remotely the
-   * surviving entry keeps its own spelling and stays.
+   * compares against the key. The restored row is the already-folded spelling
+   * `c:\srv\proj`, so the key at `App.tsx:1696` is the same under both scopes;
+   * the only difference comes from the surviving entry `C:\srv\Proj`: locally
+   * it folds onto the key and leaves with it, remotely it keeps its own
+   * spelling and stays.
    */
   it("keeps the archived entries' scope in the unarchive filter", () => {
     const seed: Seed = {
       projects: [],
-      archived: [CASED, FOLDED],
+      archived: [FOLDED, CASED],
       workspace: "",
     };
 
     mountApp("local", seed);
-    restoreWorkspace("Proj");
+    restoreWorkspace("proj");
     const localArchived = storedArchivedPaths();
 
     mountApp("remote", seed);
-    restoreWorkspace("Proj");
+    restoreWorkspace("proj");
     const remoteArchived = storedArchivedPaths();
 
     expect(localArchived).toEqual([]);
-    expect(remoteArchived).toEqual([FOLDED]);
+    expect(remoteArchived).toEqual([CASED]);
     expect(localArchived).not.toEqual(remoteArchived);
   });
 
@@ -183,6 +185,9 @@ describe("App unarchive/visible-list workspace scope sensitivity", () => {
    * locally the twin folds onto the restored path and is found, remotely the
    * twin keeps its own spelling and the project list differs between the two
    * scopes.
+   *
+   * remote 侧结果属未裁决语义（`App.tsx:1704` 的 scope 语义待规格裁决），
+   * 若规格裁定变化此处需同步。
    */
   it("keeps the project paths' scope on the unarchive project check", () => {
     const seed: Seed = {

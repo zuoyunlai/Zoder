@@ -192,6 +192,10 @@ describe("App archive/delete workspace scope sensitivity", () => {
    * remote rule the two spellings are two entries and the row is archived a
    * second time under its own spelling, under the folded rule the row is the
    * very entry that is already there.
+   *
+   * The local arm cannot trigger the action here — at local scope the archived
+   * collection filters this project out of the sidebar, so there is no row to
+   * archive — it only records the seed readback baseline.
    */
   it("keeps the archived row's scope when looking it up in the archive", () => {
     const seed: Seed = {

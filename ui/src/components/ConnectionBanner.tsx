@@ -18,7 +18,7 @@ export interface ConnectionBannerProps {
   onReconnect: () => void;
   /** Classified SSH error type (T011). Only meaningful when status is "error". */
   errorType?: SshErrorType | null;
-  /** Sanitized SSH stderr details (T011). */
+  /** SSH stderr details; this component redacts them at render time (T011). */
   errorDetails?: string | null;
 }
 

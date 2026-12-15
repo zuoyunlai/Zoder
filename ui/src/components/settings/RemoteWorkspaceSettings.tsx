@@ -207,7 +207,7 @@ function RemoteWorkspacePanel(): ReactElement {
     const text =
       redactErrorDetails(
         [...view.problems, view.reason ?? ""].filter((line) => line !== "").join("\n"),
-      ) || t("发生了未知错误。");
+      ) || t("详细信息已隐去");
     try {
       await navigator.clipboard.writeText(text);
       setCopied(id);

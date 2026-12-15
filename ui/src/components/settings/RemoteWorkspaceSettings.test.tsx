@@ -389,7 +389,8 @@ describe("RemoteWorkspaceSettings", () => {
     // The copy button used to return silently when every line had to be
     // dropped: the user clicked "复制错误详情" and nothing happened at all — no
     // clipboard text and no "已复制" hint. The clipboard now carries the same
-    // fallback sentence the banner uses (an existing key; no new locale entry).
+    // fallback sentence this panel renders when the whole block is redacted
+    // (an existing key; no new locale entry).
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText },
@@ -415,7 +416,7 @@ describe("RemoteWorkspaceSettings", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "复制错误详情" }));
     await waitFor(() =>
-      expect(writeText).toHaveBeenCalledWith("发生了未知错误。"),
+      expect(writeText).toHaveBeenCalledWith("详细信息已隐去"),
     );
   });
 
