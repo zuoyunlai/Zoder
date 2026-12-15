@@ -1,17 +1,18 @@
 /**
  * The three ports one e2e run needs, resolved from a single env var.
  *
- * `ZODER_E2E_PORT` used to move only the vite preview port, so the two
- * fake-agent servers stayed pinned to 4399/4400 and two worktrees running the
- * e2e lane in parallel fought over them.  The shapes below keep the defaults
- * byte-identical to the pinned ones while letting one value move all three:
+ * The defaults are preview 4173, fake agent 4399 and bridge 4400.
+ * `ZODER_E2E_PORT` lets one value move all three listeners off that default
+ * triple, so two worktrees running the e2e lane in parallel no longer fight
+ * over the same ports:
  *
  * - unset              -> preview 4173, fake agent 4399, bridge 4400
  * - `<n>`              -> preview `<n>`, fake agent `<n> + 1`, bridge `<n> + 2`
  * - `<p>,<f>,<b>`      -> the three ports spelled out, in that order
  *
  * The single-value form is what the presubmit gate uses (`ZODER_E2E_PORT=4520`
- * -> 4520/4521/4522), so one command moves every listener off the pinned pair.
+ * -> 4520/4521/4522), so one command moves every listener away from the
+ * default triple.
  */
 
 const DEFAULT_PREVIEW_PORT = 4173;

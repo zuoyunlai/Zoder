@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer, WebSocket } from "ws";
 import { BRIDGE_AGENT_PORT, FAKE_AGENT_PORT } from "./ports.mjs";
 
-// The ports come from `ZODER_E2E_PORT` (see `ports.mjs`): unset keeps the
-// pinned 4399/4400 pair, one value moves both away from it.
+// The ports come from `ZODER_E2E_PORT` (see `ports.mjs`): unset uses the
+// defaults 4399/4400, and a single value moves all three ports (preview too).
 const PORT = FAKE_AGENT_PORT;
 const BRIDGE_PORT = BRIDGE_AGENT_PORT;
 const CORS = {
