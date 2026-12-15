@@ -158,6 +158,8 @@ npm run test:engine-settings
 | 补丁应用失败 | 修 `patches/goose/`，不要改 `.build/goose`；再跑 `build-goose.ps1` |
 | e2e 端口被占用或报 `EACCES` | 先等上一次运行退出、结束残留的 `fake-agent` / `vite preview`；`EACCES` 多半是 Windows 把整段动态端口划给了 Hyper-V/WSL（`netsh int ipv4 show excludedportrange protocol=tcp`），保留段是动态的、换次重启可能变，别把某个端口当固定被保留。端口由 `ui/e2e/ports.mjs` 统一移动：不设 `ZODER_E2E_PORT` 时三个口分别是 `vite preview` 4173 / `fake-agent` 4399 / 桥 4400；设成单个端口 `<n>` 会**同时**移开三个口（依次 `<n>` / `<n>+1` / `<n>+2`）；要精确指定三口用逗号形态 `<preview>,<fake>,<bridge>`（如 `ZODER_E2E_PORT=4520,4521,4522`）。其他形态（非整数、越界、非一或三个值）会直接抛错 |
 | UI 构建报缺失翻译 | 在 `ui/src/i18n.ts` 同时补中英文；不要放宽 `i18n.test.ts` |
+| 填了非回环明文 `ws://` 的 WebSocket 后端地址被拒绝 | 刻意设计（FR-004）：只允许回环 `ws://127.0.0.1` 与 `wss://`，非回环明文 `ws://` 直接被拒且没有确认或覆盖开关；token 也不能放进 URL 查询串，只保存在凭据管理器中并由请求 header 携带 |
+| 从更高版本回退后后端列表只剩内置 goose | `backends.json` 的 `version` 不等于当前 `BACKENDS_VERSION` 时不做迁移：整个文件被备份为 `%LOCALAPPDATA%\Zoder\backends.corrupt-<ts>.json`，活动文件回到只有内置后端的默认状态；回退版本前先留存该文件，profile 的 token 与环境变量值在 Windows 凭据管理器里不受影响 |
 | 脱敏不一致 | 同步 `ui/src/redaction.ts`、`apps/desktop/src-tauri/src/redaction.rs`、`patches/goose/*-redact-token-patterns.patch` |
 | 本地控制连不上 | 确认服务已启动，读取 `%LOCALAPPDATA%\Zoder\local-control.json` 与 token 文件；不要打印 token |
 | 会话数据库损坏（`database disk image is malformed`） | 退出 Zoder；先运行 `node scripts/recover-sessions-db-pages.mjs` 试跑，确认恢复数量后加 `--apply`。原库与 WAL 会备份到同目录的 `recovery-pages-*` |
@@ -179,6 +181,10 @@ npm run test:engine-settings
 | 远程读取要等好几秒，或断开没有立刻返回 | 每个 SFTP 请求由 `REQUEST_TIMEOUT = 5 s` 兜住，所以最坏情况就是「一个请求超时」，`remote_disconnect` 同样是这个量级，别把它当死锁。通道会被复用（`SftpState::with_channel`），换 profile 或通道被判为不可信后重建，重建要重新拨一次 `ssh.exe`，因此首次列目录比后续慢是结构性的 |
 | 断开或取消后不确定有没有残留 `ssh.exe` | `(Get-Process ssh -ErrorAction SilentlyContinue).Path` 数一下。后端通道由 `SshSupervisor::stop`（kill + wait）收尾并挂在 job object 上，SFTP 通道在 `remote_disconnect` 里走 `SftpState::close_all`。若日志出现 `SSH child is not attached to a job object`，说明 job 没建上，进程树可能活过 Zoder（见 `remote_ssh.rs` 的 `tree_managed`） |
 | 想看 ssh 到底说了什么 / 连接横幅标签是 `unknown` | `unknown` 保留的就是脱敏后的 stderr 原文（文件树那条路径上它不长成标签，见上面 `subsystem request failed` 那一行）；消息尾部的 `[标签]` 只在识别出具名类别时才追加。日志在 `%LOCALAPPDATA%\Zoder\logs`（设置 → 日志 读的是同一处）；错误摘要可复制但不含密钥与 token（NFR-005）。需要更细的过程就只在系统终端手工跑一次 `ssh -v`，不要把私钥路径或 known_hosts 内容贴进工单；端口类问题（`EACCES`、保留段）交叉引用上面 e2e 端口那一行，同一份 `netsh` 口径不重复列 |
+
+### 如何复现评估报告里的数字
+
+评估报告的原始 harness 与日志在 git-ignored 的 `.build/` 里，仓库内读者无法直接取用；要复现 `docs/evaluation/` 里的数字，按对应报告「测量方法」一节的步骤自建同名脚本，并在同一台机器、同一份 `ssh.exe` 下重测（先用 `where.exe ssh` 钉住是哪一份）。换机器或换 `ssh.exe` 不要把结论直接迁移过去。
 
 ## 9. Agent 提交边界
 
