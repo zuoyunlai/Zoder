@@ -68,6 +68,9 @@
 | `bundles-catalog/` | 已实现 | 带哈希的技能/配方集合包与远程 catalog |
 | `integrated-terminal/` | 已实现 | 右侧 dock 集成终端（ConPTY + xterm.js） |
 | `integrated-terminal-tabs/` | 草稿 | 集成终端多标签（独立进程、标签栏与切换回放） |
+| `external-backend/` | 草稿 | 可执行任意本机命令的 profile + 非回环明文 ws 拒绝 |
+| `remote-workspace/` | 草稿 | 远端命令在远端用户权限内执行，Zoder 不加沙箱 |
+| `keyboard-shortcuts/` | 草稿 | 全局 keydown 接管 + WebView2 保留组合 |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
 

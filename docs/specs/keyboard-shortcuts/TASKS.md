@@ -1,0 +1,36 @@
+# 键盘快捷键 — Tasks
+
+- 关联规格：`docs/specs/keyboard-shortcuts/PRODUCT.md`、`TECH.md`
+- 说明：先建立注册表与分发器，再逐条迁移旧监听，避免同一组合键双触发。
+
+## Phase 1: 注册表与纯函数
+
+- [ ] T001 [FR-001] [FR-002] 新增 `ui/src/shortcuts/types.ts` 与 `ui/src/shortcuts/defaults.ts`，定义 `ShortcutBinding`、`ShortcutCommand`、作用域和首版默认绑定表。
+- [ ] T002 [FR-006] [NFR-005] 新增 `ui/src/shortcuts/normalize.ts`、`format.ts`，实现事件归一化、`formatBinding`、`ariaBinding` 与 `bindingKey`；补纯函数测试。
+- [ ] T003 [FR-004] 新增 `ui/src/shortcuts/conflicts.ts`，实现同作用域冲突检测、跨作用域提示与替换逻辑；补测试。
+- [ ] T004 [FR-005] [NFR-004] 新增 `ui/src/shortcuts/store.ts`，实现 `zoder.keybindings` 版本化覆盖、未知 id 过滤、单条/全部恢复；补测试。
+
+## Phase 2: 分发器与命令接入
+
+- [ ] T005 [FR-003] [FR-009] [FR-010] [FR-011] [NFR-001] [NFR-002] 新增 `ui/src/shortcuts/ShortcutProvider.tsx` 与 `useShortcutScope`，实现单一窗口监听、含 `chat` 的作用域栈、输入框/终端/文件树目标判定、终端焦点停止匹配、`Escape` 优先级、`event.defaultPrevented` 跳过与未匹配不拦截。
+- [ ] T006 [FR-001] [FR-007] 新增 `ui/src/shortcuts/useAppCommands.ts`，让 `ui/src/App.tsx:2071` 的 `paletteCommands` 与分发器共用命令定义；在 `ui/src/components/CommandPalette.tsx` 增加 `shortcut` 字段、`<kbd>` 提示与快捷键搜索。
+- [x] T007 [FR-002] [FR-013] 删除 `ui/src/App.tsx:1246` 的旧窗口监听，改为注册设置、新会话、命令面板、终端/文件 Dock、左侧栏、上下会话与停止生成命令；补“只触发一次”测试；在 `apps/desktop/src-tauri/tauri.conf.json` 设置 `browserAcceleratorKeys: false`，并逐项验证默认组合到达分发器。
+- [ ] T008 [FR-013] 将 `ui/src/components/ChatPane.tsx:186` 的 `Ctrl+F` 迁移为 `chat.find`，由 `ChatPane` 声明 `chat` 作用域。
+- [ ] T009 [FR-011] [FR-013] 将 `ui/src/components/TerminalPanel.tsx:311` 的 `Ctrl+Shift+T` 迁移为 terminal 作用域命令，新增关闭标签命令，并给终端容器加 `data-shortcut-scope="terminal"`。
+- [ ] T010 [FR-003] [FR-009] [FR-013] 将 `AttentionCenter.tsx`、`ContextInspector.tsx`、`FilePreview.tsx`、`WorkspaceChip.tsx`、`WorkspaceTree.tsx`、`SessionBranchChip.tsx` 的 `Escape`/局部监听改为 `useShortcutScope(..., { onEscape })`，保留必要的输入行为但不新增全局监听；全局分发器跳过 `defaultPrevented`。
+- [ ] T011 [FR-012] 在 `ShortcutProvider`/`useAppCommands` 中接入 `isEnabled`，覆盖只读、无会话、特性关闭等状态；命令面板同步过滤。
+
+## Phase 3: 设置、可发现性与无障碍
+
+- [ ] T012 [FR-005] [FR-008] [NFR-003] 新增 `ui/src/components/settings/KeyboardSettings.tsx`，在 `ui/src/components/SettingsDialog.tsx` 的 `SECTIONS` 注册 `keyboard`，实现搜索、录制、冲突提示、单条/全部恢复。
+- [ ] T013 [FR-006] [FR-008] 在按钮、菜单项与设置行补充 `aria-keyshortcuts`、`title` 与未绑定提示；确保 Windows 标签只显示 `Ctrl`。
+- [ ] T014 [NFR-003] 在 `ui/src/i18n.ts` 成对补齐命令标签、分类、快捷键分页、冲突与恢复文案；运行 i18n 测试。
+
+## Phase 4: 验证与回归
+
+- [ ] T015 [NFR-001] [NFR-002] [NFR-005] 增加分发器基准/计时测试，断言 1000 次分发 p95 < 50ms、窗口监听数量为 1、纯函数测试覆盖归一化/冲突/作用域/格式化。
+- [ ] T016 [FR-002] [FR-011] [FR-013] 在 `ui/src/components/ChatPane.test.tsx`、`TerminalPanel.test.tsx`、`App` 相关测试中覆盖默认绑定、终端 `Ctrl+C`/`Ctrl+K`/`Escape` 行为、`chat` scope、`Ctrl+F` 查找、`defaultPrevented` 与无重复触发；增加参数化默认绑定表测试。
+- [ ] T017 [FR-005] [NFR-004] 在 `KeyboardSettings.test.tsx` 覆盖搜索、录制、冲突、重启持久化、未知 id 忽略与恢复默认。
+- [ ] T018 [FR-007] 在 `ui/e2e/` 增加快捷键序列用例，覆盖设置、命令面板、新会话、终端标签；浏览器模式只跑核心子集。
+- [ ] T019 [FR-001] [FR-002] 在交付说明记录 `browserAcceleratorKeys: false`、WebView2 保留组合与输入法/键盘布局手工矩阵结果；运行 `npm --prefix ui test -- --run`、`npm --prefix ui run build` 与 `scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat`，提交前跑完整 presubmit。
+- [ ] T020 [FR-002] 为默认表补齐缺失动作：上下会话（基于可见会话计算并处理流式禁用）、文件 Dock 切换、重命名当前会话、终端标签 imperative handle 或 store 动作；每条补启用/禁用测试。
