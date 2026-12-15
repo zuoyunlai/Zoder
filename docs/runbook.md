@@ -64,6 +64,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat
 ```
 
+完整 `scripts/presubmit.ps1` 当前实测为 **22 步**：20 步无条件，再加 `ui e2e` 与 `patch compatibility`（`-SkipE2e` / `-SkipPatchCompat` 打开时省略对应步骤）。以后合并主干可能增步，判断是否跑完以脚本实际打印的 `== …` 步骤标题数为准，不要按固定 20 步判。
+
 验证结论只写实际跑过的命令和输出；没跑就不说“已验证”。
 
 ## 3. 重建 sidecar
@@ -84,6 +86,16 @@ powershell -File scripts/check-patch-compat.ps1 -Pinned
 4. 用临时文件 + 原子替换更新 `apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe`。
 
 不要直接改 `.build/goose`；补丁冲突时修 `patches/goose/` 下的 patch，再重跑构建。不要覆盖正在运行的二进制。
+
+**镜像与离线边界**：`check-patch-compat.ps1 -Pinned` 默认从 `https://github.com/aaif-goose/goose` 拉取（可用 `-RepoUrl` 覆盖），`build-goose.ps1` 则把 origin 硬编码为同一地址（`scripts/build-goose.ps1:56`，无 `-RepoUrl` 参数）。本机不改 remote、用 git 的 `insteadOf` 把上游地址重写到本地镜像（仅对继承该环境变量的 git 子进程生效，不落盘）：
+
+```powershell
+$env:GIT_CONFIG_COUNT = '1'
+$env:GIT_CONFIG_KEY_0 = 'url.file:///G:/Zoder/.build/goose.insteadOf'
+$env:GIT_CONFIG_VALUE_0 = 'https://github.com/aaif-goose/goose'
+```
+
+不要改 `.build/goose` 的 remote 来达到同样目的：缺少 `.git` 时 `build-goose.ps1` 会重新 `init` 并把 origin 设回硬编码地址。没有不设镜像也能离线的退路——既不放开 GitHub 也不设 `insteadOf` 时，两处取上游都会失败；该变量只影响本机取上游（补丁兼容与 sidecar 重建），不影响产品运行。
 
 ## 4. 可重复的补丁循环
 
@@ -144,7 +156,7 @@ npm run test:engine-settings
 |---|---|
 | `cargo test` 或安装包构建报文件被占用 | 退出 Zoder，确认 `zoder-engine.exe` 已结束 |
 | 补丁应用失败 | 修 `patches/goose/`，不要改 `.build/goose`；再跑 `build-goose.ps1` |
-| e2e 端口 4399 / 4173 被占用或报 `EACCES` | 先等上一次运行退出、结束残留的 `fake-agent` / `vite preview`；`EACCES` 多半是 Windows 把整段动态端口划给了 Hyper-V/WSL（`netsh int ipv4 show excludedportrange protocol=tcp`），改设 `ZODER_E2E_PORT` 到一个未保留的端口 |
+| e2e 端口被占用或报 `EACCES` | 先等上一次运行退出、结束残留的 `fake-agent` / `vite preview`；`EACCES` 多半是 Windows 把整段动态端口划给了 Hyper-V/WSL（`netsh int ipv4 show excludedportrange protocol=tcp`），保留段是动态的、换次重启可能变，别把某个端口当固定被保留。端口由 `ui/e2e/ports.mjs` 统一移动：不设 `ZODER_E2E_PORT` 时三个口分别是 `vite preview` 4173 / `fake-agent` 4399 / 桥 4400；设成单个端口 `<n>` 会**同时**移开三个口（依次 `<n>` / `<n>+1` / `<n>+2`）；要精确指定三口用逗号形态 `<preview>,<fake>,<bridge>`（如 `ZODER_E2E_PORT=4520,4521,4522`）。其他形态（非整数、越界、非一或三个值）会直接抛错 |
 | UI 构建报缺失翻译 | 在 `ui/src/i18n.ts` 同时补中英文；不要放宽 `i18n.test.ts` |
 | 脱敏不一致 | 同步 `ui/src/redaction.ts`、`apps/desktop/src-tauri/src/redaction.rs`、`patches/goose/*-redact-token-patterns.patch` |
 | 本地控制连不上 | 确认服务已启动，读取 `%LOCALAPPDATA%\Zoder\local-control.json` 与 token 文件；不要打印 token |
@@ -156,7 +168,7 @@ npm run test:engine-settings
 | `auth_failed` | 只允许密钥 / agent。`ssh_common_args` 带 `BatchMode=yes`，任何密码或口令提示都直接失败而不是弹框——习惯密码登录的人这条必然失败，这不是 bug |
 | `auth_failed` 但一点 ssh 原文都没有 | `sanitize_stderr` 丢掉含 `password` / `identity` / `passphrase` / `agent` 的**整行**，而远端的 `Permission denied (publickey,password).` 正好含 `password`，于是分类还在、正文没了。此时去远端 `/var/log/auth.log` 查，别在客户端凭标签猜 |
 | `auth_failed`，原文含 `WARNING: UNPROTECTED PRIVATE KEY FILE` 或 `Bad permissions. Try removing permissions for user: NT AUTHORITY\Authenticated Users (S-1-5-11) on file ...`，`ssh.exe` 退出码 255 且零协议字节 | System32 那份 OpenSSH 校验私钥文件 ACL，Git for Windows 那份不校验。命中的是哪份取决于 PATH 里排在前面的有 ssh.exe 的目录（见上面 `missing_ssh` 行，同一份口径不重复列）；只要命中的是 System32 那份，「命令行能连」就不代表「Zoder 能连」。修 ACL：`icacls C:\keys\id_ed25519 /inheritance:r /grant:r "$env:USERNAME:R"`（示例路径，别用真密钥截图进工单）。这条发生在认证之前，所以别去查主机可达性 |
-| `unreachable` | 先别查路由器。一批**本机侧**失败也落在这里：SSH 孩子只继承 `SSH_ENV_WHITELIST` 里的变量（成员以符号现值为准，本文不列），缺 `SystemRoot` 时 ssh 实际报的是 Winsock provider 初始化失败，但 `classify_ssh_error` 仍归 `unreachable`——这是已知误判，尚未修。对照做法：`where.exe ssh` 加一次裸 `ssh -v <user>@<host>`，看真实退出原因 |
+| `unreachable` | 先别查路由器。一批**本机侧**失败也落在这里：SSH 孩子只继承 `SSH_ENV_WHITELIST` 里的变量（成员以符号现值为准，本文不列；现为六个，含 `SystemRoot` 与 `PROGRAMDATA`）。缺 `SystemRoot` 时 ssh 实际报的是 Winsock provider 初始化失败（GBK 文案「无法加载或初始化请求的服务提供程序。」，以八进制转义的 ASCII 出现在 stderr，`contains()` 分类器匹配不到这段中文机制描述）；但 ssh 同时吐出的 ASCII 前缀 `Could not resolve hostname` 会命中 `remote_ssh.rs` 的分类器，所以标签仍是 `unreachable`——这正是它伪装成网络故障的机制，不是 DNS。该白名单缺口已于 A8（`995062d`）修好，当前产品路径不应再出现这类本机侧失败；若仍看到 `unreachable`，先核对真实退出原因：`where.exe ssh` 加一次裸 `ssh -v <user>@<host>` |
 | `timeout` / `remote_command_missing` | `timeout` 是握手没完成，先核对 `ConnectTimeout`（由配置的 `connect_timeout_ms` 换算成秒、下限 1s）。`remote_command_missing` 是隧道通了、远端命令不存在，实测原文如 `bash: 行 1: goose: 未找到命令`：`build_ssh_argv` 把「远程命令」交给 sshd，sshd 起的是非交互、非登录 shell（本地 stdin 是 null），所以 `.bashrc` / `.profile` 里的 PATH 导出通常不生效——把「远程命令」写成绝对路径最省事。SFTP 通道走的是 `-T ... -s` 子系统请求（`build_sftp_argv`），不受这条影响 |
 | 连上了但远程文件树打不开，报错带 `— ssh: subsystem request failed on channel 0` 且结尾**没有** `[标签]` | 远端 sshd 没有可用的 `Subsystem sftp`（`sftp-server` 未安装或路径不对）。这条**不会**被 `classify_ssh_error` 归到任何具名类别——`remote_fs.rs` 的 `describe_failure` 只在识别出具名类别时才往消息尾部追加 `[tag]`，所以「带 `— ssh: 正文` 却没有尾部标签」本身就是 `unknown` 的可见形态（连 `— ssh:` 都没有的是空 stderr 分支，那不能反推类别）；`remote_ssh.rs` 的 `the_pre_existing_rules_keep_their_precedence` 里有一条断言把它钉成 `unknown`。作为字面标签出现的 `unknown` 属于连接横幅（`errorType`），别把两者混成一处，也别把 `unknown` 直接读成「主机有问题」——先按原文查。到远端机器上（要 root）跑 `sshd -T` 找 `subsystem sftp` 行，缺就按发行版装上 / 启用 sftp-server（Debian 系是 `openssh-sftp-server`） |
 | 「后端配置已变更，请重新确认信任」 | 刻意设计（FR-012）：`profile_fingerprint` 覆盖传输种类、user、host、port、私钥路径、远程命令、远程工作目录，任一项改过都要在设置里重新点「确认信任」。未确认时「测试连接」只做静态校验，不起进程、不连接（见 `backend_test`），所以它拿不到远端版本信息是正常的 |
