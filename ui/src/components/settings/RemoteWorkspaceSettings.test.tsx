@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { setFeatureEnabled } from "../../features";
+import { setLanguage } from "../../i18n";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 
@@ -130,6 +131,29 @@ describe("RemoteWorkspaceSettings", () => {
     const { container } = render(<RemoteWorkspaceSettings />);
     expect(container.innerHTML).toBe("");
     expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  // R4c: the remote workspace panel is the remote surface, so its copy has to
+  // parse in English too. The EN entries are load-bearing: without them the
+  // empty state and the create entry keep their Chinese labels and the lookups
+  // below fail.
+  it("renders the English copy when the language is English", async () => {
+    serveProfiles([]);
+    setLanguage("en");
+    try {
+      render(<RemoteWorkspaceSettings />);
+
+      expect(
+        await screen.findByText("No SSH remote workspace profiles yet."),
+      ).toBeInTheDocument();
+      expect(
+        (
+          await screen.findAllByRole("button", { name: "New SSH profile" })
+        ).length,
+      ).toBeGreaterThan(0);
+    } finally {
+      setLanguage("zh");
+    }
   });
 
   it("lists saved SSH profiles with their target and actions", async () => {

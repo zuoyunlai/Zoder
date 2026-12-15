@@ -25,6 +25,7 @@ vi.mock("../../state/store", () => ({
 }));
 
 import { BackendSettings, BackendTrustDialog } from "./BackendSettings";
+import { setLanguage } from "../../i18n";
 import { ShortcutProvider } from "../../shortcuts/ShortcutProvider";
 import type { ShortcutCommand } from "../../shortcuts/types";
 import { findBackendPreset } from "../../backendPresets";
@@ -1776,6 +1777,23 @@ describe("BackendSettings", () => {
     if (saved.transport.kind === "stdio") {
       expect(saved.transport.command).toBe("C:\\node\\node.exe");
       expect(saved.transport.args).toEqual(NODE_WITH_NPX_CLI.args);
+    }
+  });
+
+  // R4c: the backend page is part of the remote surface, so its copy has to
+  // parse in English too. The EN entry is load-bearing: without it the action
+  // keeps its Chinese label and the lookup below fails.
+  it("renders the English copy when the language is English", async () => {
+    install({ activeId: "claude-code", profiles: [claudeProfile()] });
+    setLanguage("en");
+    try {
+      render(<BackendSettings />);
+
+      expect(
+        await screen.findByRole("button", { name: "Restore bundled backend" }),
+      ).toBeInTheDocument();
+    } finally {
+      setLanguage("zh");
     }
   });
 });

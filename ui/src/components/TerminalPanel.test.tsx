@@ -86,6 +86,7 @@ import { TerminalPanel } from "./TerminalPanel";
 import { resetAll, setBinding } from "../shortcuts/store";
 import { useAppStore } from "../state/store";
 import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
+import { setLanguage } from "../i18n";
 
 const WORKSPACE = "C:\\work";
 
@@ -766,5 +767,22 @@ describe("TerminalPanel", () => {
     expect(invokeMock).not.toHaveBeenCalledWith("terminal_stop", {
       id: "term-1",
     });
+  });
+
+  // R4c: the terminal panel is part of the remote surface, so its copy has to
+  // parse in English too. The EN entry is load-bearing: without it the notice
+  // keeps the Chinese sentence and the assertion below fails.
+  it("renders the English copy when the language is English", () => {
+    isTauriMock.mockReturnValue(false);
+    setLanguage("en");
+    try {
+      renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+
+      expect(
+        screen.getByText("The terminal is available in the desktop app only"),
+      ).toBeInTheDocument();
+    } finally {
+      setLanguage("zh");
+    }
   });
 });

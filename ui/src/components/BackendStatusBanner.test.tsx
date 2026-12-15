@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { BackendStatusBanner } from "./BackendStatusBanner";
 import type { BackendStatus } from "../state/store";
+import { setLanguage } from "../i18n";
 
 const externalError: BackendStatus = {
   generation: 2,
@@ -111,5 +112,30 @@ describe("BackendStatusBanner", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "恢复内置后端" }));
     expect(onRestoreBundled).toHaveBeenCalledTimes(1);
+  });
+
+  // R4c: the banner has to render English copy when the app runs in English.
+  // The EN entry is load-bearing: without it the alert keeps the Chinese
+  // sentence and the assertion below fails.
+  it("renders the English copy when the language is English", () => {
+    setLanguage("en");
+    try {
+      render(
+        <BackendStatusBanner
+          status={externalError}
+          onRetry={() => {}}
+          onRestoreBundled={() => {}}
+        />,
+      );
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "External backend unavailable",
+      );
+      expect(
+        screen.getByRole("button", { name: "Retry backend" }),
+      ).toBeInTheDocument();
+    } finally {
+      setLanguage("zh");
+    }
   });
 });

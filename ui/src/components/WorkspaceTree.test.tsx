@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import type { ReactElement } from "react";
 import type { DirEntry, DirListing } from "../workspace";
-import { REMOTE_UNAVAILABLE_TEXT } from "../i18n";
+import { REMOTE_UNAVAILABLE_TEXT, setLanguage } from "../i18n";
 import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 import { useAppStore } from "../state/store";
 import { WorkspaceTree } from "./WorkspaceTree";
@@ -491,6 +491,33 @@ describe("WorkspaceTree", () => {
         remoteState: "idle",
         remoteProfileId: null,
       });
+    }
+  });
+
+  // R4c: the workspace tree is part of the remote surface, so its toolbar copy
+  // has to parse in English too. The EN entries are load-bearing: without them
+  // the buttons keep the Chinese labels and the lookups below fail.
+  it("renders the English copy when the language is English", async () => {
+    setLanguage("en");
+    try {
+      renderTree(
+        <WorkspaceTree
+          root="C:/proj"
+          listDir={makeLoader()}
+          onOpenFile={() => {}}
+        />,
+      );
+      fireEvent.click(await screen.findByText("src"));
+      await screen.findByText("main.rs");
+
+      expect(
+        screen.getByRole("button", { name: "Refresh file tree" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Collapse" }),
+      ).toBeInTheDocument();
+    } finally {
+      setLanguage("zh");
     }
   });
 });

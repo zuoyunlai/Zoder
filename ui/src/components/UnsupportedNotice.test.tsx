@@ -3,6 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import type { InitializeResponse } from "@agentclientprotocol/sdk";
 import { resetCapabilityProbes } from "../backendCapabilities";
 import { useAppStore } from "../state/store";
+import { setLanguage } from "../i18n";
 import { UnsupportedNotice } from "./UnsupportedNotice";
 
 const GOOSE_INFO: InitializeResponse = {
@@ -58,5 +59,25 @@ describe("UnsupportedNotice", () => {
       "当前后端不支持该功能",
     );
     expect(screen.getByText("切换到内置后端后可用")).toBeInTheDocument();
+  });
+
+  // R4c: the notice is part of the remote surface, so its copy has to parse in
+  // English too. The EN entries are load-bearing: without them the status keeps
+  // the Chinese sentences and the assertions below fail.
+  it("renders the English copy when the language is English", () => {
+    useBackend(CLAUDE_INFO);
+    setLanguage("en");
+    try {
+      render(<UnsupportedNotice capability="diagnostics" />);
+
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "This feature is not supported by the current backend",
+      );
+      expect(
+        screen.getByText("Switch to the built-in backend to use it"),
+      ).toBeInTheDocument();
+    } finally {
+      setLanguage("zh");
+    }
   });
 });

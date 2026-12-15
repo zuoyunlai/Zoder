@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { ConnectionBanner, resolveSshErrorMessage } from "./ConnectionBanner";
 import type { SshErrorType } from "./ConnectionBanner";
-import { translate } from "../i18n";
+import { setLanguage, translate } from "../i18n";
 
 describe("ConnectionBanner", () => {
   afterEach(cleanup);
@@ -297,5 +297,30 @@ describe("ConnectionBanner", () => {
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith("Permission denied (publickey)"),
     );
+  });
+
+  // R4c: the remote surface has to parse its copy in English too. The EN entry
+  // is load-bearing here: without it the button falls back to the Chinese label
+  // and the lookup below fails, so the dictionary cannot silently lose the key.
+  it("renders the English copy when the language is English", () => {
+    setLanguage("en");
+    try {
+      render(
+        <ConnectionBanner
+          status="error"
+          error="连接已断开"
+          onReconnect={() => {}}
+        />,
+      );
+
+      expect(
+        screen.getByRole("button", { name: "Reconnect" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "重连" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      setLanguage("zh");
+    }
   });
 });
