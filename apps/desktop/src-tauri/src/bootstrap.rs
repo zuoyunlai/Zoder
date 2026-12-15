@@ -2174,7 +2174,7 @@ pub async fn remote_connect(
 /// The view both SSH-probe cancel paths answer with (AC-002).
 ///
 /// One place on purpose: a cancel can land either inside the retry loop or in the
-/// post-spawn banner poll, and the two must not drift into different wording — the
+/// post-spawn probe poll, and the two must not drift into different wording — the
 /// stdio probe's cancel arm in [`backend_test`] already uses these exact words.
 fn cancelled_remote_test_view() -> RemoteTestView {
     RemoteTestView {
@@ -2205,7 +2205,10 @@ fn run_remote_ssh_probe(
 
     match result {
         Ok(mut child) => {
-            // Wait briefly for SSH to connect (stderr banner or exit).
+            // Wait up to 3 s for the child to settle: exit 0 counts as
+            // connected, still running at the deadline counts as connected,
+            // and an early non-zero exit is a failure. stderr is not read
+            // until the child is reaped below.
             let wait_timeout = std::time::Duration::from_secs(3);
             let deadline = std::time::Instant::now() + wait_timeout;
             let mut connected = false;
@@ -2299,8 +2302,9 @@ fn ssh_probe_failure_view(raw: &str, reason: &str) -> RemoteTestView {
 /// Tests SSH connectivity without starting a full ACP session (T004).
 ///
 /// Validates the profile, checks the trusted hash, spawns an SSH child,
-/// waits briefly for the stderr banner, then kills the child and reports
-/// the result.
+/// waits briefly for an exit or a 3 s deadline (exit 0 or still running
+/// counts as ok, an early non-zero exit as failure), then kills the child,
+/// drains stderr and reports the result.
 #[tauri::command(async)]
 pub async fn remote_test(profile: backend::BackendProfile) -> RemoteTestView {
     // 1. Validate profile is SSH variant.
@@ -2334,7 +2338,7 @@ pub async fn remote_test(profile: backend::BackendProfile) -> RemoteTestView {
     }
 
     // 3. Spawn SSH and check connectivity. Wrap the blocking calls
-    //    (spawn_ssh_with_retry uses std::thread::sleep; the banner poll also
+    //    (spawn_ssh_with_retry uses std::thread::sleep; the probe poll also
     //    sleeps) in spawn_blocking so we do not block the tokio runtime.
     let started = std::time::Instant::now();
     let transport = profile.transport.clone();
@@ -3169,7 +3173,7 @@ mod tests {
     }
 
     /// The probe side of the same wiring: `remote_test` dials through the shared
-    /// slot, and the body honours a cancel raised while the banner poll is running.
+    /// slot, and the body honours a cancel raised while the probe poll is running.
     /// Without the second half the user's 取消 is answered by "子进程提前退出" — a
     /// failure invented out of nothing.
     #[test]
