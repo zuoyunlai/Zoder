@@ -542,4 +542,76 @@ describe("backend-aware reconnect", () => {
       vi.useRealTimers();
     }
   });
+
+  it("never starts the bundled sidecar when an external child is killed (scheduleReconnect, restart_backend, UI reset)", async () => {
+    vi.useFakeTimers();
+    try {
+      invokeMock.mockClear();
+      let dials = 0;
+      let upstreamDown = false;
+      const first = new ReconnectConnection(["s1"]);
+      const second = new ReconnectConnection(["s2"]);
+      const store = createAppStore(
+        async () => {
+          if (upstreamDown) throw new Error("down");
+          dials += 1;
+          return dials === 1 ? first : second;
+        },
+        async () => ({ ...LOCAL_BOOT }),
+      );
+
+      await store.getState().init();
+      store.getState().applyBackendStatus(OK_STATUS);
+      store.setState({ currentId: "s1" });
+      const sessionsBefore = store.getState().sessions;
+      const afterInit = invokeMock.mock.calls.length;
+
+      // Killing the external child runs scheduleReconnect: it redials only its
+      // own upstream, issues no backend command, and leaves UI state alone.
+      upstreamDown = true;
+      first.drop();
+      await advanceReconnect();
+      expect(store.getState().status).toBe("error");
+      expect(invokedCommands(afterInit)).toEqual([]);
+      expect(backendLifecycleCommands(0)).toEqual([]);
+      expect(store.getState().sessions).toBe(sessionsBefore);
+      expect(store.getState().currentId).toBe("s1");
+
+      // backend_restart: the user retry sends exactly one restart_backend for
+      // the external backend, never backend_select or a bundled sidecar start.
+      const beforeRetry = invokeMock.mock.calls.length;
+      await store.getState().retryBackend();
+      expect(invokedCommands(beforeRetry)).toEqual([["restart_backend"]]);
+      expect(store.getState().status).toBe("error");
+      expect(store.getState().sessions).toBe(sessionsBefore);
+      expect(store.getState().currentId).toBe("s1");
+
+      // UI reset waits for the recovered external runtime to report ready; an
+      // error snapshot on a new generation still does not reset it.
+      store.getState().applyBackendStatus({
+        generation: 2,
+        activeId: "local",
+        kind: "stdio",
+        state: "error",
+        reason: "child exited",
+      });
+      expect(store.getState().sessions).toBe(sessionsBefore);
+      expect(store.getState().currentId).toBe("s1");
+
+      upstreamDown = false;
+      store.getState().applyBackendStatus({ ...OK_STATUS, generation: 2 });
+      await settleUntil(() => store.getState().status === "ready");
+      expect(store.getState().backendStatus?.generation).toBe(2);
+      expect(sessionIds(store)).toEqual(["s2"]);
+      expect(store.getState().currentId).toBeNull();
+      expect(second.listCalls).toBe(1);
+      expect(dials).toBe(2);
+
+      // Around the whole killing/retry/reset path the only backend lifecycle
+      // command is the user's restart_backend; no bundled sidecar path runs.
+      expect(backendLifecycleCommands(beforeRetry)).toEqual(["restart_backend"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

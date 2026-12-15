@@ -105,6 +105,7 @@ import { visibleProviderOptions } from "./providers";
 import { applyThemeMode, loadThemeMode } from "./theme/mode";
 import type { DirEntry, DirListing } from "./workspace";
 import {
+  BUNDLED_BACKEND_ID,
   archivedWorkspaceKeys,
   canonicalWorkspaceKey,
   loadArchivedWorkspaces,
@@ -307,6 +308,7 @@ export default function App() {
   const sessions = useAppStore((state) => state.sessions);
   const workspace = useAppStore((state) => state.workspace);
   const workspaceScope = useAppStore((state) => state.workspaceScope);
+  const remoteProfileId = useAppStore((state) => state.remoteProfileId);
   const workspaceTrustPrompt = useAppStore(
     (state) => state.workspaceTrustPrompt,
   );
@@ -531,9 +533,19 @@ export default function App() {
   const [renameTarget, setRenameTarget] = useState<SessionInfo | null>(null);
   const [workspaceRenameTarget, setWorkspaceRenameTarget] =
     useState<Project | null>(null);
-  const [archivedWorkspaces, setArchivedWorkspaces] = useState<string[]>(
-    loadArchivedWorkspaces,
+  const activeBackendId = backendStatus?.activeId ?? BUNDLED_BACKEND_ID;
+  const archiveBackendId =
+    workspaceScope === "remote" && remoteProfileId
+      ? remoteProfileId
+      : activeBackendId;
+  const [archivedWorkspaces, setArchivedWorkspaces] = useState<string[]>(() =>
+    loadArchivedWorkspaces(archiveBackendId, workspaceScope),
   );
+  useEffect(() => {
+    setArchivedWorkspaces(
+      loadArchivedWorkspaces(archiveBackendId, workspaceScope),
+    );
+  }, [archiveBackendId, workspaceScope]);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
   const composerRef = useRef<ComposerHandle>(null);
@@ -1663,9 +1675,9 @@ export default function App() {
     const key = canonicalWorkspaceKey(path, workspaceScope);
     const next = archivedWorkspaceKeys(archivedWorkspaces, workspaceScope).has(key)
       ? archivedWorkspaces
-      : [...archivedWorkspaces, normalizeWorkspacePath(path)];
+      : [...archivedWorkspaces, normalizeWorkspacePath(path, workspaceScope)];
     setArchivedWorkspaces(next);
-    saveArchivedWorkspaces(next);
+    saveArchivedWorkspaces(next, archiveBackendId, workspaceScope);
     showToast(t("工作区已归档"));
   }
 
@@ -1698,7 +1710,7 @@ export default function App() {
       (item) => canonicalWorkspaceKey(item, workspaceScope) !== key,
     );
     setArchivedWorkspaces(next);
-    saveArchivedWorkspaces(next);
+    saveArchivedWorkspaces(next, archiveBackendId, workspaceScope);
     if (
       !projects.some(
         (item) => canonicalWorkspaceKey(item.path, workspaceScope) === key,
@@ -1706,7 +1718,7 @@ export default function App() {
     ) {
       updateProjects([
         ...projects,
-        createProject(normalizeWorkspacePath(path)),
+        createProject(normalizeWorkspacePath(path, workspaceScope)),
       ]);
     }
   }

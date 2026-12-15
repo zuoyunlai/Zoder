@@ -27,9 +27,9 @@ interface Seed {
  * can disagree at all: local lowercases and folds `/` to `\`, remote returns
  * the path verbatim.
  *
- * No scope's semantics are declared correct here: the remote archive/delete
- * semantics have no specification yet, so the assertions only pin that the two
- * scopes disagree, never which of them is right.
+ * These assertions pin the E16 ruling in docs/specs/remote-workspace/TECH.md:
+ * remote scope compares paths byte-for-byte (no case or slash folding), while
+ * local scope keeps the existing Windows folding rule.
  */
 
 /** `c:\srv\proj` - the spelling the local folding rule produces. */

@@ -107,8 +107,11 @@ export function loadArchivedWorkspaces(
 export function saveArchivedWorkspaces(
   paths: string[],
   backendId?: string,
+  scope: "local" | "remote" = "local",
 ): void {
-  archivedStorage(backendId).save(paths);
+  archivedStorage(backendId).save(
+    paths.map((path) => normalizeWorkspacePath(path, scope)),
+  );
 }
 
 export function loadWorkspace(

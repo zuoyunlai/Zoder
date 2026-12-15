@@ -33,7 +33,7 @@
 - [x] T016 [FR-007] 在 `remote_fs.rs` 实现 `list`、`read_text`、`stat`、`realpath` 命令并在 `main.rs` 注册；路径规范化、根内校验、500 条/200 KB/20 MB 限额与 5 秒超时；补“Zoder 不打开 identityFile”的测试。
 - [x] T017 [FR-007] 在 `ui/src/components/WorkspaceTree.tsx` 与 `FilePreview.tsx` 接入只读远程文件，禁用写入/删除/重命名入口；补充越界与超限测试。
 - [x] T017b [FR-001] [FR-002] [FR-005] [FR-008] [FR-009] [FR-010] [FR-011] 补齐远程连接面板：替换 `RemoteWorkspaceSettings.tsx` 占位、补 SSH profile 增删改复制表单（`BackendSettings.tsx:1428` 明确拒绝编辑 SSH）、订阅 `remote://changed`、store 保存 `remoteState`/`remoteProfileId`、把 `errorType`/`errorDetails` 回灌 `ConnectionBanner`、连接成功后成为 `enterScope` 的唯一调用方。（控制器新增：原计划无任务覆盖 AC-001/002/009/010 的驱动界面。）
-- [ ] T018 [NFR-008] 在局域网测试主机上记录 500 条目目录列取与文件读取耗时，写入 `docs/evaluation/` 或测试说明。（未勾原因：测量已在 WSL2 NAT 回环完成并写入 `docs/evaluation/remote-workspace-sftp-timing-2026-12-12.md`，但不是局域网物理主机，该文档也明确不得据此宣布 NFR-008 达标。）
+- [ ] T018 [NFR-008] 在局域网测试主机上记录 500 条目目录列取与文件读取耗时，写入 `docs/evaluation/` 或测试说明。（未勾原因：当前环境没有可用的局域网物理测试主机；已有测量仅为 WSL2 NAT 回环，记录在 `docs/evaluation/remote-workspace-sftp-timing-2026-12-12.md`，该文档明确不得据此宣布 NFR-008 达标。本任务保持未勾，待真实局域网测试主机复测后补记录。）
 - [x] T017c [FR-002] [AC-002] 让「连接中可取消」真的可取消：为 SSH 的 `remote_test` 与 `remote_connect` 提供可被外部举起的共享 cancel slot（现状 `bootstrap.rs:1782` 的 `AtomicBool` 是闭包局部，除该线程外无人能置位，`is_cancelled` 分支为死代码；`remote_connect` 完全没有取消通道），并在 `RemoteWorkspaceSettings.tsx` 的 connecting 态提供「取消」入口，取消后状态回到 `idle` 且本机不留 `ssh.exe` 子进程。（控制器复审 T017b 时发现：原计划把取消放在 T002/T020，但两者都只覆盖 stdio 探测与手工验证，没有任务负责 SSH 侧通道与按钮。执行位置在 T019 之后、T020 之前——T020 要手工验证「取消」，没有本任务就无从验证。）
 
 ## Phase 5: 验证与文档

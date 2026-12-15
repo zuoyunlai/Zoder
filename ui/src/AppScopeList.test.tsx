@@ -29,9 +29,9 @@ interface Seed {
  * can disagree at all: local lowercases and folds `/` to `\`, remote returns
  * the path verbatim.
  *
- * No scope's semantics are declared correct here: the remote archive/unarchive
- * semantics have no specification yet, so the assertions only pin that the two
- * scopes disagree, never which of them is right.
+ * These assertions pin the E16 ruling in docs/specs/remote-workspace/TECH.md:
+ * remote scope compares paths byte-for-byte (no case or slash folding), while
+ * local scope keeps the existing Windows folding rule.
  */
 
 /** `c:\srv\proj` - the spelling the local folding rule produces. */
@@ -186,8 +186,8 @@ describe("App unarchive/visible-list workspace scope sensitivity", () => {
    * twin keeps its own spelling and the project list differs between the two
    * scopes.
    *
-   * remote 侧结果属未裁决语义（`App.tsx:1704` 的 scope 语义待规格裁决），
-   * 若规格裁定变化此处需同步。
+   * remote 侧结果按 E16 裁决保留（`docs/specs/remote-workspace/TECH.md`
+   * 「已知限制与裁决记录」）：remote scope 逐字节比较，不折叠大小写/斜杠。
    */
   it("keeps the project paths' scope on the unarchive project check", () => {
     const seed: Seed = {

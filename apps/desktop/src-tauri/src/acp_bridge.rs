@@ -914,8 +914,11 @@ fn relay_remote_plain(
         Ok(false) => return Ok(()),
         Err(error) => return remote_failure(client, target, "handshake", &error),
     }
-    client.set_read_timeout(Some(TUNNEL_IDLE_TIMEOUT))?;
-    remote.set_read_timeout(None)?;
+    // Both plain sockets poll on a short timeout so a broker stop or idle
+    // reap can retire the tunnel even when the peer never hangs up. The idle
+    // decision itself belongs to the watchdog, not to this read timeout.
+    client.set_read_timeout(Some(REMOTE_PUMP_POLL))?;
+    remote.set_read_timeout(Some(REMOTE_PUMP_POLL))?;
 
     let done = Arc::new(AtomicBool::new(false));
     let activity = Arc::new(Mutex::new(Instant::now()));
@@ -931,6 +934,9 @@ fn relay_remote_plain(
     let to_remote = thread::spawn(move || {
         let mut buffer = [0u8; 8192];
         loop {
+            if upstream_done_flag.load(Ordering::SeqCst) {
+                break;
+            }
             match client_reader.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(read) => {
@@ -941,6 +947,15 @@ fn relay_remote_plain(
                         *last = Instant::now();
                     }
                 }
+                // A quiet client is not an error: the read timeout is the poll.
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                            | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(_) if upstream_done_flag.load(Ordering::SeqCst) => break,
                 Err(_) => break,
             }
         }
@@ -1306,10 +1321,23 @@ fn pump_raw<R: Read, W: Write>(
         if stop.load(Ordering::SeqCst) {
             return Ok(());
         }
-        let read = reader.read(&mut buffer)?;
-        if read == 0 {
-            return Ok(());
-        }
+        let read = match reader.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(read) => read,
+            // A quiet remote is not an error: the read timeout is the poll.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) =>
+            {
+                continue
+            }
+            Err(_) if stop.load(Ordering::SeqCst) => return Ok(()),
+            Err(error) => return Err(error),
+        };
         let mut guard = writer
             .lock()
             .map_err(|_| io::Error::other("client writer poisoned"))?;
@@ -4058,10 +4086,9 @@ mod tests {
     /// is no upstream process here for anyone else to have killed. Measured while writing
     /// this: with the flag removed the same fixture is never reaped at all -- a busy
     /// upstream keeps `activity` fresh, so the bound is "until the peer gives up", exactly
-    /// the hole `91f359c` closed. The relay's *return* is not timed: its client-side pump
-    /// sits in a blocking read and on Windows a same-socket `shutdown` does not wake a
-    /// pending recv, so the thread is released by the peer hanging up, after the tunnel
-    /// has already stopped carrying bytes.
+    /// the hole `91f359c` closed. The relay's *return* is also timed while the peer
+    /// stays connected: both plain pumps poll on a short read timeout, so the stop is
+    /// observed without waiting for a peer hangup.
     #[test]
     fn the_bridge_stop_ends_a_live_ws_tunnel() {
         // An upstream that completes the upgrade and then keeps the tunnel *busy*: a
@@ -4164,16 +4191,15 @@ mod tests {
             ended.unwrap_or("still open")
         );
 
-        // The relay's own return: its client-side pump is parked in a blocking read
-        // under `TUNNEL_IDLE_TIMEOUT` on this path, and on Windows a same-socket
-        // `shutdown` does not wake a pending recv, so the peer going away is what
-        // releases it. The tunnel stopped relaying at the tick above; this drains it.
+        // The relay's own return: the peer is still connected here, so a prompt
+        // return can only come from the plain pumps seeing the stop through the
+        // short read poll, not from a hangup waking a blocking recv.
         stop_sending.store(true, Ordering::SeqCst);
-        drop(probe);
-        let result = match outcome_rx.recv_timeout(Duration::from_secs(8)) {
+        let result = match outcome_rx.recv_timeout(Duration::from_secs(5)) {
             Ok(result) => result,
-            Err(_) => panic!("relay_remote_ws never returned after its client hung up"),
+            Err(_) => panic!("relay_remote_ws never returned after the bridge stopped"),
         };
+        drop(probe);
         assert!(
             result.is_ok(),
             "a bridge-stopped WS tunnel was reported as a failure: {:?}",

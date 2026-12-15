@@ -318,19 +318,17 @@ fn append_to_ring(ring: &Mutex<VecDeque<u8>>, chunk: &[u8]) {
     }
 }
 
-/// Drains whatever a pipe currently holds into the ring and the flush channel.
+/// Drains whatever a pipe currently holds and hands the bytes to `on_chunk`.
 /// Returns `false` once the pipe is finished with — broken/closed handle, EOF,
-/// or a flusher that no longer listens — so the caller stops polling it.
+/// or `on_chunk` rejecting the bytes — so the caller stops polling it.
 ///
 /// # Safety
 /// `handle` must be a live read end of a pipe that no other thread reads, and
 /// `buffer` must be the scratch slice this call is allowed to fill.
-unsafe fn drain_pipe(
-    handle: HANDLE,
-    buffer: &mut [u8],
-    ring: &Mutex<VecDeque<u8>>,
-    sender: &SyncSender<ReaderMessage>,
-) -> bool {
+unsafe fn drain_pipe<F>(handle: HANDLE, buffer: &mut [u8], on_chunk: F) -> bool
+where
+    F: FnOnce(&[u8]) -> bool,
+{
     let mut available: u32 = 0;
     // A peek keeps the read non-blocking: an idle pipe must never park the
     // thread that also has to notice the child exiting.
@@ -360,9 +358,55 @@ unsafe fn drain_pipe(
     if ok == 0 || read == 0 {
         return false;
     }
-    let chunk = &buffer[..read as usize];
+    on_chunk(&buffer[..read as usize])
+}
+
+/// Appends one chunk to the terminal's shared state. Empty chunks are not sent:
+/// a sanitized stderr line can disappear entirely.
+fn emit_terminal_chunk(
+    chunk: &[u8],
+    ring: &Mutex<VecDeque<u8>>,
+    sender: &SyncSender<ReaderMessage>,
+) -> bool {
+    if chunk.is_empty() {
+        return true;
+    }
     append_to_ring(ring, chunk);
     sender.send(ReaderMessage::Data(chunk.to_vec())).is_ok()
+}
+
+/// Buffers stderr until a newline and sanitizes each complete line before it
+/// reaches the ring or `terminal://output` (NFR-005). Splitting on bytes keeps a
+/// multi-byte UTF-8 sequence split across reads intact until its line is complete.
+fn feed_sanitized_stderr(
+    raw: &[u8],
+    tail: &mut Vec<u8>,
+    ring: &Mutex<VecDeque<u8>>,
+    sender: &SyncSender<ReaderMessage>,
+) -> bool {
+    tail.extend_from_slice(raw);
+    while let Some(end) = tail.iter().position(|byte| *byte == b'\n') {
+        let line: Vec<u8> = tail.drain(..=end).collect();
+        let sanitized = crate::remote_ssh::sanitize_stderr(&String::from_utf8_lossy(&line));
+        if !emit_terminal_chunk(sanitized.as_bytes(), ring, sender) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Flushes a final stderr line that never got a newline, sanitized the same way.
+fn flush_sanitized_stderr(
+    tail: &mut Vec<u8>,
+    ring: &Mutex<VecDeque<u8>>,
+    sender: &SyncSender<ReaderMessage>,
+) -> bool {
+    if tail.is_empty() {
+        return true;
+    }
+    let raw = std::mem::take(tail);
+    let sanitized = crate::remote_ssh::sanitize_stderr(&String::from_utf8_lossy(&raw));
+    emit_terminal_chunk(sanitized.as_bytes(), ring, sender)
 }
 
 /// Reads the child's exit status without blocking; the child lives behind its
@@ -859,7 +903,8 @@ fn create_ssh_terminal(
 }
 
 /// Pumps an SSH child's stdout/stderr into the same ring and `terminal://output`
-/// path a local terminal uses, then reports the exit through `terminal://exit`
+/// path a local terminal uses (stdout raw, stderr sanitized line by line),
+/// then reports the exit through `terminal://exit`
 /// (T012 finding d: nothing read the pipes, so the ring stayed empty, a full
 /// pipe stalled the child, and `running`/`exitCode` never changed).
 ///
@@ -893,6 +938,7 @@ where
             let mut buffer = vec![0u8; READ_CHUNK];
             let mut stdout = stdout;
             let mut stderr = stderr;
+            let mut stderr_tail: Vec<u8> = Vec::new();
             let mut code: Option<i32> = None;
             let mut draining_since: Option<Instant> = None;
             loop {
@@ -904,8 +950,11 @@ where
                     // SAFETY: this thread took the read half from the child and
                     // is its only reader; the buffer slice is in bounds and the
                     // child keeps the pipe alive.
-                    let alive =
-                        unsafe { drain_pipe(pipe.as_raw_handle(), &mut buffer, &ring, &sender) };
+                    let alive = unsafe {
+                        drain_pipe(pipe.as_raw_handle(), &mut buffer, |chunk| {
+                            emit_terminal_chunk(chunk, &ring, &sender)
+                        })
+                    };
                     if alive {
                         writers_open = true;
                     } else {
@@ -915,12 +964,16 @@ where
                 if let Some(pipe) = stderr.as_ref() {
                     // SAFETY: as above — a read half owned exclusively by this
                     // thread, drained into a buffer it also owns.
-                    let alive =
-                        unsafe { drain_pipe(pipe.as_raw_handle(), &mut buffer, &ring, &sender) };
+                    let alive = unsafe {
+                        drain_pipe(pipe.as_raw_handle(), &mut buffer, |chunk| {
+                            feed_sanitized_stderr(chunk, &mut stderr_tail, &ring, &sender)
+                        })
+                    };
                     if alive {
                         writers_open = true;
                     } else {
                         stderr = None;
+                        let _ = flush_sanitized_stderr(&mut stderr_tail, &ring, &sender);
                     }
                 }
                 match ssh_exit_status(&pump_child) {
@@ -940,6 +993,7 @@ where
                 }
                 std::thread::sleep(SSH_POLL_INTERVAL);
             }
+            let _ = flush_sanitized_stderr(&mut stderr_tail, &ring, &sender);
             let code = code.unwrap_or_else(|| wait_for_ssh_exit(&pump_child));
             let _ = sender.send(ReaderMessage::Exit(code));
         })
@@ -1785,6 +1839,44 @@ mod tests {
         let replayed = ring_text(&terminal);
         assert!(replayed.contains("on-stdout"), "{replayed:?}");
         assert!(replayed.contains("on-stderr"), "{replayed:?}");
+    }
+
+    #[test]
+    fn ssh_terminal_stderr_is_sanitized_before_the_ring_and_stream() {
+        let child = ssh_script_child(
+            r"echo on-stdout&& echo Identity file C:\Users\secret\.ssh\id_rsa not accessible 1>&2&& echo Password prompt 1>&2&& echo on-stderr 1>&2",
+        );
+        let terminal = create_ssh_terminal(
+            "ssh-stderr-sensitive".to_string(),
+            "/srv/app".to_string(),
+            "prod".to_string(),
+            Some(child),
+        );
+        let streamed = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&streamed);
+        let (tx, rx) = std::sync::mpsc::channel();
+        start_ssh_pump(
+            &terminal,
+            move |chunk| sink.lock().unwrap().extend_from_slice(chunk),
+            move |code| {
+                let _ = tx.send(code);
+            },
+        )
+        .unwrap();
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("ssh child produced no exit event");
+
+        let replayed = ring_text(&terminal);
+        let streamed = String::from_utf8_lossy(&streamed.lock().unwrap()).into_owned();
+        for output in [&replayed, &streamed] {
+            assert!(output.contains("on-stdout"), "{output:?}");
+            assert!(output.contains("on-stderr"), "{output:?}");
+            let lower = output.to_lowercase();
+            assert!(!lower.contains("identity"), "{output:?}");
+            assert!(!lower.contains("id_rsa"), "{output:?}");
+            assert!(!lower.contains("password"), "{output:?}");
+        }
+        assert_eq!(streamed, replayed);
     }
 
     #[test]

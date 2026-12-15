@@ -32,5 +32,5 @@
 - [ ] T016 [FR-002] [FR-011] [FR-013] 在 `ui/src/components/ChatPane.test.tsx`、`TerminalPanel.test.tsx`、`App` 相关测试中覆盖默认绑定、终端 `Ctrl+C`/`Ctrl+K`/`Escape` 行为、`chat` scope、`Ctrl+F` 查找、`defaultPrevented` 与无重复触发；增加参数化默认绑定表测试。
 - [ ] T017 [FR-005] [NFR-004] 在 `KeyboardSettings.test.tsx` 覆盖搜索、录制、冲突、重启持久化、未知 id 忽略与恢复默认。
 - [ ] T018 [FR-007] 在 `ui/e2e/` 增加快捷键序列用例，覆盖设置、命令面板、新会话、终端标签；浏览器模式只跑核心子集。
-- [ ] T019 [FR-001] [FR-002] 在交付说明记录 `browserAcceleratorKeys: false`、WebView2 保留组合与输入法/键盘布局手工矩阵结果；运行 `npm --prefix ui test -- --run`、`npm --prefix ui run build` 与 `scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat`，提交前跑完整 presubmit。
+- [ ] T019 [FR-001] [FR-002] 在交付说明记录 `browserAcceleratorKeys: false`、WebView2 保留组合与输入法/键盘布局手工矩阵结果；运行 `npm --prefix ui test -- --run`、`npm --prefix ui run build` 与 `scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat`，提交前跑完整 presubmit。（未勾原因：`docs/specs/keyboard-shortcuts/DELIVERY.md` 已如实记录配置位置、保留组合、自动测试覆盖与未验证项，UI 单测与构建已通过；但真机 WebView2 默认绑定逐项验证与输入法/键盘布局手工矩阵需要真实桌面 WebView2 和系统输入法/布局，当前自动化环境无法验证，不能伪造结果。补齐真机记录后再勾。）
 - [ ] T020 [FR-002] 为默认表补齐缺失动作：上下会话（基于可见会话计算并处理流式禁用）、文件 Dock 切换、重命名当前会话、终端标签 imperative handle 或 store 动作；每条补启用/禁用测试。

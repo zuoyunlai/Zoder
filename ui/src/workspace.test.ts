@@ -3,9 +3,11 @@ import {
   archivedWorkspaceKeys,
   canonicalWorkspaceKey,
   forgetLastSession,
+  loadArchivedWorkspaces,
   loadLastSession,
   loadWorkspace,
   normalizeWorkspacePath,
+  saveArchivedWorkspaces,
   saveLastSession,
   saveWorkspace,
 } from "./workspace";
@@ -115,6 +117,32 @@ describe("per-backend workspace storage", () => {
     expect(loadLastSession("c:\\work")).toBe("s1");
     expect(loadLastSession("c:\\work", "bundled")).toBe("s1");
     expect(loadLastSession("c:\\work", "alpha")).toBeNull();
+  });
+
+  it("keeps archived workspaces per backend namespace", () => {
+    saveArchivedWorkspaces(["C:\\alpha"]);
+    saveArchivedWorkspaces(["D:\\beta"], "beta");
+
+    expect(loadArchivedWorkspaces()).toEqual(["C:\\alpha"]);
+    expect(loadArchivedWorkspaces("beta")).toEqual(["D:\\beta"]);
+    expect(loadArchivedWorkspaces("alpha")).toEqual([]);
+    expect(window.localStorage.getItem("zoder.archivedWorkspaces:beta")).not.toBeNull();
+  });
+
+  it("normalizes archived paths with the given scope before saving and loading", () => {
+    saveArchivedWorkspaces(["\\\\?\\C:\\work"], "alpha");
+    expect(
+      JSON.parse(
+        window.localStorage.getItem("zoder.archivedWorkspaces:alpha") ?? "",
+      ).value,
+    ).toEqual(["C:\\work"]);
+    expect(loadArchivedWorkspaces("alpha")).toEqual(["C:\\work"]);
+
+    saveArchivedWorkspaces(["/srv/Proj/"], "remote-a", "remote");
+    expect(loadArchivedWorkspaces("remote-a", "remote")).toEqual(["/srv/Proj/"]);
+    expect(loadArchivedWorkspaces("remote-a", "remote")).not.toContain(
+      "\\srv\\proj\\",
+    );
   });
 });
 

@@ -105,7 +105,8 @@ enum Upstream {
 
 - `Bootstrap` 增加 `backendId`、`backendKind`、`workspaceScope`；远程时 `cwd` 为 `remoteWorkspace`，`workspaceScope = "remote:<profileId>:<posix-path>"`。
 - **主动切换**：连接/切换后端时，UI 必须调用 `enterScope(bootstrap.workspaceScope)`，即使 `store.workspace` 已有本地值也要覆盖为 `bootstrap.cwd`；不得沿用旧的本地 `cwd`。切换前取消该 scope 的运行、待处理审批与队列，并清除旧连接的 `currentId`/侧聊。
-- **每 scope 存储**：`ui/src/workspace.ts` 的 workspace、lastSession、archived 都改为按 scope 的 map；远程 key 不转小写、不替换斜杠，本地 key 保持现有行为。`canonicalWorkspaceKey` 增加 scope 参数，禁止把 `/home/a` 与 `C:\home\a` 合并。
+- **每后端与每 scope 存储**：`ui/src/workspace.ts` 的 workspace、lastSession、archived 存储键都按 `backendId` 用 `scopedKey` 隔离（`bundled` 无后缀，其它后端/远程 profile 加 `:<id>`）；远程 key 不转小写、不替换斜杠，本地 key 保持现有行为。`canonicalWorkspaceKey` 增加 scope 参数，禁止把 `/home/a` 与 `C:\home\a` 合并。
+- **归档集合命名空间与归一化（E15 裁决）**：归档集合按作用域命名空间读写：local scope 用活动 `backendId`（默认 `bundled`），remote scope 优先用 `remoteProfileId`、否则用活动 `backendId`；切换后端/profile 或进入/离开 remote scope 时重新加载对应的归档集合。归档、取消归档、去重、可见列表过滤与项目重建都统一使用当前 `workspaceScope` 归一化；写入存储前按当前 scope 归一化（local 去 verbatim 前缀，remote 原样保存）。本地与远程、不同后端的归档集合互不共享；未加后缀的旧本地存储仍归 `bundled` local。
 - **进程级门禁**：新增 `apps/desktop/src-tauri/src/workspace_scope.rs`，保存当前活动 scope；所有本地路径命令先调用 `require_local_scope()`，包括但不限于 `workspace_*`、`media::*`、`html_preview::*`、`workspace_watch::*`、`symbol_index::*`、`lsp::*`、`snapshots::*`、`preview_proxy::*`、Git/搜索/打开/在资源管理器中显示等命令。远程 scope 下拒绝并返回中文错误串：`require_local_scope()` 返回「此操作在远程工作区模式下不可用」（`workspace_scope.rs:51-53`），`require_remote_scope()` 返回「此操作只在远程工作区模式下可用」（同文件 `workspace_scope.rs:64-72`）。代码里没有名为 `RemoteWorkspaceUnsupported` 的错误标识或错误码，前端按普通命令失败处理；即使前端误调用也不会落到本地路径。
 - 远程模式下列表与详情隐藏或禁用：
   - `WorkspaceTree`、`FilePreview`、`SymbolSearchList`、`FileOutline`、`GitPanel`：显示“远程工作区暂不支持本地文件/Git 面板”的空状态；
@@ -120,6 +121,7 @@ enum Upstream {
 - `TerminalInfo` 增加 `kind: "local" | "ssh"` 与 `profileId`；前端标签显示 `SSH: <name>`。
 - 终端与 ACP 连接独立：ACP 断开不应杀死终端；终端退出只更新该标签。
 - 终端输出仍只进入 xterm 环形缓冲，不进入 ACP transcript（FR-006）。
+- stdout 原样进入环形缓冲与 `terminal://output`；stderr 按行缓冲并逐行经 `remote_ssh::sanitize_stderr` 脱敏后再进入同一路径，EOF/退出时冲刷未换行的尾行（E17，NFR-005）。
 
 ### 7. 阶段 B：只读远程文件（FR-007）
 
@@ -158,20 +160,12 @@ enum Upstream {
 - 阶段 B 的 SFTP 协议层会增加代码量与审计面；若远程 `sshd` 未启用 SFTP 子系统或版本过旧，需回退到不支持文件浏览。
 - 远程工作区信任不能复用本地 `workspace_trust` 注册表；首版以“用户显式连接并确认远程命令”为信任动作，必须避免把它当成对本地路径的信任。
 
-## 已知限制与待裁决（2026-12-15）
+## 已知限制与裁决记录（2026-12-15）
 
-- **隧道退役时 `relay_remote_plain` 的返回时延（已知限制）**：
-  - 触发条件：正在运行的 plain 隧道在运行时被置 `bridge_stop`（退役），但对端不挂断连接。
-  - 实际界：置位后字节立即停止流动（watchdog 发 FIN，`to_client` 收工），但 `relay_remote_plain` 的函数返回要等对端挂断——Windows 上同一 socket 的 `shutdown` 不会唤醒已挂起的 `recv`，该分支 client pump 的读等待是 `TUNNEL_IDLE_TIMEOUT`（30 分钟），不是 30 秒级 tick。实测 `drop(client)` 后 8 秒内返回 `Ok`；对端不挂断时 30 秒仍在 `join`。
-  - 泄漏面：线程 + 两个 socket 句柄，不含通道内容，不是安全面。
-  - 状态：已知限制，未在代码中修复（修复需要为 plain 支单独加一条短读超时，会重开 A2 的判定）。不得写成「已修复」或「安全缺陷」。
-- **归档集合的命名空间与归一化作用域（现状 + 待裁决）**：
-  - 归档写入用 `canonicalWorkspaceKey(path, workspaceScope)` 去重，但存进 localStorage 的是 `normalizeWorkspacePath(path)`（`ui/src/App.tsx:1663-1668`）；`loadArchivedWorkspaces`（`ui/src/workspace.ts:97-105`）默认以 local scope 归一化读回，且 `ui/src/App.tsx:535` 无参调用，所以读回永远按 local 处理。
-  - `ui/src/App.tsx:1714` 的 `archivedWorkspaceKeys(archivedWorkspaces, workspaceScope)` 用当前 scope 计算集合：存/取按 local、比对按当前 scope，在 remote scope 下可能对不上。
-  - `ui/src/App.tsx:1668` 的 `saveArchivedWorkspaces(next)` 不传 `backendId`，而 `archivedStorage(backendId)`（`ui/src/workspace.ts:79-81`）按 `backendId` 分命名空间，多个后端因此共用同一份归档集合。
-  - 待裁决：① 归档集合是否应按 `backendId` 分命名空间（对照 FR-010 命名空间策略）；② 归档集合的归一化作用域应跟当前 `workspaceScope`，还是固定为写入时的 scope；③ 在裁决前，「跨后端共享归档集合」是否可接受。
-- **remote scope 下归档/删除守卫的语义（现状 + 待裁决）**：`ui/src/App.tsx:1656-1659` 的守卫在 remote scope 下比较两个远端路径是否逐字节相同（`canonicalWorkspaceKey` 在 remote 下原样返回，`ui/src/workspace.ts:55-57`），因此 `/srv/Proj` 与 `/srv/proj` 在 remote 下视为两个目录、在 local 下视为同一目录；「归档/删除当前工作区」的守卫在两个 scope 下判定结果本就允许不同。待裁决：remote 目标是大小写不敏感文件系统时语义应如何。规格裁决前不改行为。
-- **SSH 终端 stderr 不走脱敏（现状 + 待裁决）**：`terminal.rs` 的 `start_ssh_pump`（`terminal.rs:869`）把 ssh stdout 与 stderr 读到的字节同样送入 xterm 环与 `terminal://output`，不经过 `sanitize_stderr`；`sanitize_stderr`（`remote_ssh.rs:395`）只被 `remote_fs.rs` 与 `bootstrap.rs` 的错误摘要路径调用，`terminal.rs` 里一次都没有。若 `ssh.exe` 打出 `Identity file …\.ssh\id_rsa not accessible` 这类可能含密钥路径的文本，它会以终端输出（不是错误串）的形式上屏。待裁决：终端输出是否也要过脱敏，或 SSH 档案是否该禁止 `Identity file` 这类 stderr。这里只记录现状，不替规格下结论。
+- **plain 隧道退役返回时延（E11，已修复）**：`relay_remote_plain` 给两端 socket 设 `REMOTE_PUMP_POLL`（100 ms）短读超时；`to_remote` 与 `pump_raw` 将 `WouldBlock|TimedOut|Interrupted` 当作轮询继续并检查 `done`，watchdog 置 `bridge_stop` 或 idle reap 后约一个 poll tick 内返回，不再等对端挂断。`the_bridge_stop_ends_a_live_ws_tunnel` 断言对端不挂断时 relay 及时返回且结果 `Ok`。
+- **归档集合的命名空间与归一化作用域（E15，已裁决并实现）**：按 §5「归档集合命名空间与归一化」执行——local 用活动 `backendId`、remote 优先用 `remoteProfileId` 否则活动 `backendId`；读写、去重与比较统一按当前 `workspaceScope` 归一化，写入前归一化；本地与远程、不同后端/配置的归档集合互不共享。
+- **remote scope 下归档/删除守卫的语义（E16，已裁决）**：保持逐字节比较，不改行为。`canonicalWorkspaceKey` 在 remote 下原样返回（§5：不转小写、不替换斜杠、不做尾部斜杠折叠），因为客户端无法得知远端文件系统是否大小写敏感；折叠会把 `/srv/Proj` 与 `/srv/proj` 误判为同一目录，而逐字节比较最多在大小写不敏感的远端文件系统上允许通过不同拼写归档/删除当前工作区的等价路径。这是已知取舍，不是缺陷；本地 scope 仍按 Windows 折叠规则比较。
+- **SSH 终端 stderr 脱敏（E17，已修复）**：NFR-005 同样约束 SSH 终端 stderr。`start_ssh_pump` 对 stdout 原样转发；stderr 按行缓冲并逐行调用 `remote_ssh::sanitize_stderr` 后写入 ring 与 `terminal://output`，EOF/退出时冲刷未换行的尾行。`ssh_terminal_stderr_is_sanitized_before_the_ring_and_stream` 覆盖敏感行丢弃与普通行保留。
 
 ## 测试
 
