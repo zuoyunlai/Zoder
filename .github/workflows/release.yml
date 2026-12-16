@@ -105,7 +105,12 @@ jobs:
 
       - name: Install cargo-cyclonedx
         shell: pwsh
-        run: cargo install --locked cargo-cyclonedx --version 0.5.10
+        run: |
+          $version = '0.5.10'
+          $installed = & cargo cyclonedx --version 2>$null
+          if ($LASTEXITCODE -ne 0 -or $installed -notmatch [regex]::Escape($version)) {
+            cargo install --locked cargo-cyclonedx --version $version --force
+          }
 
       - name: Generate SBOM
         shell: pwsh
