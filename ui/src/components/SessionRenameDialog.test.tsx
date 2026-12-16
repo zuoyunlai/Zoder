@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
-  render,
+  
   screen,
   waitFor,
 } from "@testing-library/react";
 import { SessionRenameDialog } from "./SessionRenameDialog";
+
+import { renderWithShortcuts as render } from "../test-utils";
 
 describe("SessionRenameDialog", () => {
   afterEach(cleanup);
@@ -51,6 +53,33 @@ describe("SessionRenameDialog", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("重命名失败");
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("restores focus to the opener when closed", () => {
+    const trigger = document.createElement("button");
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const view = render(
+      <SessionRenameDialog
+        open
+        initialTitle="旧名称"
+        onClose={() => {}}
+        onSubmit={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByRole("dialog").contains(document.activeElement),
+    ).toBe(true);
+    view.rerender(
+      <SessionRenameDialog
+        open={false}
+        initialTitle="旧名称"
+        onClose={() => {}}
+        onSubmit={vi.fn()}
+      />,
+    );
+    expect(trigger).toHaveFocus();
+    trigger.remove();
   });
 
   it("closes on Escape and consumes the key", () => {

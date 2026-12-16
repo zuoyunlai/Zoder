@@ -13,6 +13,8 @@ import { logError } from "../../log";
 import { redactErrorDetails } from "../../redaction";
 import { useAppStore } from "../../state/store";
 import { BUNDLED_BACKEND_ID } from "../../workspace";
+import { useShortcutScope } from "../../shortcuts/ShortcutProvider";
+import { localizeBackendMessage } from "../../backendMessages";
 import {
   backendEnvPresent,
   backendTokenPresent,
@@ -106,6 +108,12 @@ export function BackendTrustDialog({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const dialogRef = useRef<HTMLElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  useShortcutScope("dialog", {
+    onEscape: () => {
+      if (!saving) onCancel();
+    },
+  });
   // Keyed on the profile content, deterministically: a caller that rebuilds the
   // profile on every render must not retrigger the check (which would loop
   // through this component's own setState), and an equivalent profile with
@@ -114,10 +122,17 @@ export function BackendTrustDialog({
   const test =
     checked !== null && checked.key === profileKey ? checked.view : null;
 
-  // Focusable section + focus on mount, so Escape reaches the handler below even
-  // when nothing inside the dialog has been clicked yet.
   useEffect(() => {
+    openerRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     dialogRef.current?.focus();
+    return () => {
+      const opener = openerRef.current;
+      openerRef.current = null;
+      if (opener?.isConnected) opener.focus();
+    };
   }, []);
 
   useEffect(() => {
@@ -171,13 +186,6 @@ export function BackendTrustDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="backend-trust-title"
-        onKeyDown={(event) => {
-          if (event.key !== "Escape") return;
-          // Consume the key whether or not cancelling is allowed (FR-003).
-          event.preventDefault();
-          event.stopPropagation();
-          if (!saving) onCancel();
-        }}
         className="app-dialog w-full max-w-lg rounded-2xl p-6"
       >
         <h2 id="backend-trust-title" className="text-lg font-semibold">
@@ -254,7 +262,9 @@ export function BackendTrustDialog({
             <p className="font-medium">{t("检查未通过：")}</p>
             <ul className="mt-1 list-disc space-y-1 pl-4">
               {test.problems.map((problem, index) => (
-                <li key={`${index}-${problem}`}>{problem}</li>
+                <li key={`${index}-${problem}`}>
+                  {localizeBackendMessage(problem, t)}
+                </li>
               ))}
             </ul>
           </div>
@@ -262,13 +272,17 @@ export function BackendTrustDialog({
 
         {test?.reason ? (
           <p className="mt-3 text-xs text-muted-foreground">
-            {t("原因：{reason}", { reason: test.reason })}
+            {t("原因：{reason}", {
+              reason: localizeBackendMessage(test.reason, t),
+            })}
           </p>
         ) : null}
 
         {error ? (
           <p role="alert" className="mt-3 text-xs text-destructive">
-            {t("后端操作失败：{message}", { message: error })}
+            {t("后端操作失败：{message}", {
+              message: localizeBackendMessage(error, t),
+            })}
           </p>
         ) : null}
 
@@ -411,7 +425,14 @@ function BackendFormDialog({
 }): ReactElement | null {
   const t = useT();
   const dialogRef = useRef<HTMLElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
   const nextEnvKey = useRef(0);
+  useShortcutScope("dialog", {
+    onEscape: () => {
+      if (!saving) onCancel();
+    },
+    isEnabled: () => !hidden,
+  });
   const editingStdio = editing?.transport.kind === "stdio" ? editing.transport : null;
   const editingWs =
     editing?.transport.kind === "webSocket" ? editing.transport : null;
@@ -450,7 +471,16 @@ function BackendFormDialog({
   const resolveToken = useRef(0);
 
   useEffect(() => {
+    openerRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     dialogRef.current?.focus();
+    return () => {
+      const opener = openerRef.current;
+      openerRef.current = null;
+      if (opener?.isConnected) opener.focus();
+    };
   }, []);
 
   // One probe per dialog: the answer only depends on the machine, and the
@@ -676,13 +706,6 @@ function BackendFormDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="backend-form-title"
-        onKeyDown={(event) => {
-          if (event.key !== "Escape") return;
-          // Consume the key whether or not cancelling is allowed (FR-003).
-          event.preventDefault();
-          event.stopPropagation();
-          if (!saving) onCancel();
-        }}
         className="app-dialog max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl p-6"
       >
         <h2 id="backend-form-title" className="text-lg font-semibold">
@@ -984,7 +1007,9 @@ function BackendFormDialog({
             <p className="font-medium">{t("检查未通过：")}</p>
             <ul className="mt-1 list-disc space-y-1 pl-4">
               {problems.map((problem, index) => (
-                <li key={`${index}-${problem}`}>{problem}</li>
+                <li key={`${index}-${problem}`}>
+                  {localizeBackendMessage(problem, t)}
+                </li>
               ))}
             </ul>
           </div>
@@ -992,7 +1017,9 @@ function BackendFormDialog({
 
         {localError ?? error ? (
           <p role="alert" className="mt-3 text-xs text-destructive">
-            {t("后端操作失败：{message}", { message: localError ?? error ?? "" })}
+            {t("后端操作失败：{message}", {
+              message: localizeBackendMessage(localError ?? error ?? "", t),
+            })}
           </p>
         ) : null}
 
@@ -1175,12 +1202,19 @@ export function BackendSettings(): ReactElement {
     // because a backend command already looked at it (NFR-005). An emptied
     // payload falls back to the same sentence the banner uses instead of
     // silently leaving the user with an empty clipboard.
+    const redacted = redactErrorDetails(
+      [...view.problems, view.reason ?? ""]
+        .filter((line) => line !== "")
+        .join("\n"),
+    );
     const text =
-      redactErrorDetails(
-        [...view.problems, view.reason ?? ""]
-          .filter((line) => line !== "")
-          .join("\n"),
-      ) || t("发生了未知错误。");
+      redacted === ""
+        ? t("发生了未知错误。")
+        : redacted
+            .split(/\r?\n/)
+            .filter((line) => line !== "")
+            .map((line) => localizeBackendMessage(line, t))
+            .join("\n");
     try {
       await navigator.clipboard.writeText(text);
       setCopied(id);
@@ -1307,12 +1341,16 @@ export function BackendSettings(): ReactElement {
 
       {loadError ? (
         <p role="alert" className="text-xs text-destructive">
-          {t("后端操作失败：{message}", { message: loadError })}
+          {t("后端操作失败：{message}", {
+            message: localizeBackendMessage(loadError, t),
+          })}
         </p>
       ) : null}
       {error ? (
         <p role="alert" className="text-xs text-destructive">
-          {t("后端操作失败：{message}", { message: error })}
+          {t("后端操作失败：{message}", {
+            message: localizeBackendMessage(error, t),
+          })}
         </p>
       ) : null}
 
@@ -1463,7 +1501,9 @@ export function BackendSettings(): ReactElement {
 
               {test?.phase === "failed" ? (
                 <p role="alert" className="text-xs text-destructive">
-                  {t("后端操作失败：{message}", { message: test.message })}
+                  {t("后端操作失败：{message}", {
+                    message: localizeBackendMessage(test.message, t),
+                  })}
                 </p>
               ) : null}
 
@@ -1502,9 +1542,11 @@ export function BackendSettings(): ReactElement {
                   {test.view.reason ? (
                     <p className="text-muted-foreground">
                       {t("原因：{reason}", {
-                        reason:
+                        reason: localizeBackendMessage(
                           redactErrorDetails(test.view.reason) ||
-                          t("详细信息已隐去"),
+                            t("详细信息已隐去"),
+                          t,
+                        ),
                       })}
                     </p>
                   ) : null}
@@ -1516,8 +1558,11 @@ export function BackendSettings(): ReactElement {
                       <ul className="mt-1 list-disc space-y-1 pl-4 text-destructive">
                         {test.view.problems.map((problem, index) => (
                           <li key={`${index}-${problem}`}>
-                            {redactErrorDetails(problem) ||
-                              t("详细信息已隐去")}
+                            {localizeBackendMessage(
+                              redactErrorDetails(problem) ||
+                                t("详细信息已隐去"),
+                              t,
+                            )}
                           </li>
                         ))}
                       </ul>

@@ -6,6 +6,7 @@ import {
 } from "../backendCapabilities";
 import { useT } from "../i18n";
 import { createVersionedStorage } from "../settings/schema";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 export interface CommandHandoff {
   label: string;
@@ -76,6 +77,12 @@ export function CommandPalette({
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
+
+  useShortcutScope("dialog", {
+    onEscape: onClose,
+    isEnabled: () => open,
+    passthrough: ["palette.open"],
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -162,9 +169,6 @@ export function CommandPalette({
         event.preventDefault();
         run(command);
       }
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      onClose();
     }
   }
 

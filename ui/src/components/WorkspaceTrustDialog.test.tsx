@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent,  screen } from "@testing-library/react";
 import { WorkspaceTrustDialog } from "./WorkspaceTrustDialog";
+
+import { renderWithShortcuts as render } from "../test-utils";
 
 describe("WorkspaceTrustDialog", () => {
   afterEach(cleanup);
@@ -52,6 +54,33 @@ describe("WorkspaceTrustDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "不加载并打开" }));
 
     expect(onDecide).toHaveBeenCalledWith("untrusted");
+  });
+
+  it("restores focus to the opener when closed", () => {
+    const trigger = document.createElement("button");
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const view = render(
+      <WorkspaceTrustDialog
+        open
+        path="D:\\repo"
+        onDecide={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByRole("dialog").contains(document.activeElement),
+    ).toBe(true);
+    view.rerender(
+      <WorkspaceTrustDialog
+        open={false}
+        path="D:\\repo"
+        onDecide={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(trigger).toHaveFocus();
+    trigger.remove();
   });
 
   it("cancels with Escape", () => {

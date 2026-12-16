@@ -64,12 +64,11 @@ const SSH_ENV_WHITELIST: &[&str] = &[
 ///   SSH's flag takes seconds, with a 1-second floor so a sub-second value
 ///   cannot produce `ConnectTimeout=0` (which means "no limit").
 /// - `-T` forbids local TTY allocation, leaving stdin/stdout to the ACP byte
-///   stream (`TECH.md:75`). None of the three chains that consume this list
-///   (session spawn, dial probe, terminal) has a tty stdin today -- the session
-///   pipes it and the other two null it -- and no `-t`/`-tt` is ever emitted, so
-///   OpenSSH would not allocate a PTY anyway. The flag is therefore a *forward
-///   pin*: it makes the implicit contract explicit so that a later change to one
-///   of those stdio wirings cannot silently turn the protocol stream into an
+///   stream (`TECH.md:75`). Session spawn, the dial probe and the SFTP channel
+///   all consume this list as-is. The interactive terminal is the one exception:
+///   `build_ssh_terminal_argv` swaps this flag for `-t` and launches under ConPTY
+///   (`TECH.md` section 6). Keeping `-T` here means a later change to a
+///   non-terminal stdio wiring cannot silently turn the protocol stream into an
 ///   echo-translating terminal.
 /// - `ServerAliveInterval` / `ServerAliveCountMax` notice a half-open dial. A TCP
 ///   connection to a peer that vanished keeps accepting writes into the kernel
@@ -158,6 +157,35 @@ pub fn build_ssh_argv(profile: &BackendTransport) -> Vec<String> {
     argv
 }
 
+/// Builds the argv for an interactive ConPTY terminal. Identical hardening and
+/// connection options as [`build_ssh_argv`], with `-T` swapped for `-t` so
+/// OpenSSH allocates the remote PTY, and with the fixed workspace shell command
+/// as the final element after `--`.
+pub fn build_ssh_terminal_argv(
+    profile: &BackendTransport,
+    remote_shell_command: &str,
+) -> Vec<String> {
+    let mut common = ssh_common_args(profile);
+    if common.is_empty() {
+        return Vec::new();
+    }
+    let BackendTransport::Ssh { host, user, .. } = profile else {
+        return Vec::new();
+    };
+
+    match common.iter().position(|arg| arg == "-T") {
+        Some(index) => common[index] = "-t".to_string(),
+        None => common.insert(0, "-t".to_string()),
+    }
+
+    let mut argv = vec!["ssh".to_string()];
+    argv.extend(common);
+    argv.push("--".to_string());
+    argv.push(format!("{user}@{host}"));
+    argv.push(remote_shell_command.to_string());
+    argv
+}
+
 /// Filters an environment slice to only the whitelisted variables. Anything
 /// else is dropped: SSH children must not inherit provider API keys, the
 /// secret-broker token, or any other sensitive variable from Zoder's
@@ -179,6 +207,15 @@ pub fn filter_env_vars(env: &[(String, String)]) -> Vec<(String, String)> {
         })
         .cloned()
         .collect()
+}
+
+/// Whether an environment variable name belongs in an SSH child's allowlist.
+/// Shared by the `Command`-based spawn sites and the ConPTY terminal launch so
+/// the two paths cannot drift.
+pub fn is_ssh_env_allowed(name: &str) -> bool {
+    SSH_ENV_WHITELIST
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(name))
 }
 
 /// The sentence returned when no `ssh.exe` can be found (FR-008, AC-014).
@@ -901,6 +938,52 @@ mod tests {
         let profile = BackendTransport::Bundled;
         let argv = build_ssh_argv(&profile);
         assert!(argv.is_empty());
+    }
+
+    #[test]
+    fn build_ssh_terminal_argv_swaps_tty_flag_and_keeps_hardening() {
+        let profile = ssh_profile();
+        let command = "cd -- '/srv/o'\\''neil app' && exec \"${SHELL:-/bin/sh}\" -l";
+        let argv = build_ssh_terminal_argv(&profile, command);
+
+        assert_eq!(argv[0], "ssh");
+        assert_eq!(argv.iter().filter(|a| *a == "-t").count(), 1);
+        assert!(!argv.contains(&"-T".to_string()));
+        for flag in [
+            "BatchMode=yes",
+            "StrictHostKeyChecking=yes",
+            "ClearAllForwardings=yes",
+            "PermitLocalCommand=no",
+            "ProxyCommand=none",
+            "ProxyJump=none",
+            "ConnectTimeout=10",
+        ] {
+            assert!(argv.contains(&flag.to_string()), "missing {flag}: {argv:?}");
+        }
+        assert!(argv.windows(2).any(|w| w[0] == "-F" && w[1] == "none"));
+        assert!(argv
+            .windows(2)
+            .any(|w| w[0] == "-i" && w[1] == "/home/deploy/.ssh/id_ed25519"));
+        let separator = argv
+            .iter()
+            .position(|arg| arg == "--")
+            .expect("missing -- separator");
+        assert_eq!(argv[separator + 1], "deploy@example.com");
+        assert_eq!(argv[separator + 2], command);
+        assert_eq!(argv.len(), separator + 3);
+    }
+
+    #[test]
+    fn build_ssh_terminal_argv_non_ssh_profile_returns_empty() {
+        assert!(build_ssh_terminal_argv(&BackendTransport::Bundled, "x").is_empty());
+        assert!(build_ssh_terminal_argv(
+            &BackendTransport::WebSocket {
+                url: "wss://example.com/ws".to_string(),
+                token_ref: None,
+            },
+            "x",
+        )
+        .is_empty());
     }
 
     #[test]

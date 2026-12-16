@@ -41,3 +41,10 @@
 - [x] T019 [NFR-006] 在 `apps/desktop/src-tauri/src/platform.rs` 或 `remote_ssh.rs` 增加 `ssh.exe` 探测与“未找到 OpenSSH”错误；补充缺失场景测试。
 - [x] T020 [FR-002] [FR-008] 用真实 Linux 主机 + `goose acp` 手工验证密钥认证、未知主机密钥、认证失败、远端命令缺失、取消与断开，并在交付说明标注“已验证/未验证”。
 - [x] T021 [FR-001] 更新 `docs/runbook.md` 的 SSH 远程工作区排障步骤，并运行 `scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat`；提交前跑完整 presubmit。
+
+## Phase 6: 收敛
+
+- [x] T022 [FR-006] 按 TECH.md §6 实现真正交互式 SSH 终端：`terminal_start_ssh` 校验 POSIX 绝对工作目录后用 ConPTY 启动 `ssh.exe -t ... <固定 cd + shell 命令>`（POSIX 单引号转义），并让 `terminal_input`、`terminal_resize`、`terminal_restart`、关闭与清理对 SSH 终端可用；补参数、引号、输入、尺寸、重启与退出测试。per PRODUCT.md FR-006 与验收标准、TECH.md:118-123 (contradicts)
+- [x] T023 [FR-006] 在 UI 接入 SSH 终端用户入口：已连接远程工作区时可从终端面板/远程面板新建、重启、关闭 SSH 标签，标签显示 `SSH: <name>` 且输出不进入会话记录；补交互测试。per PRODUCT.md FR-006 与验收标准 (missing)
+- [x] T024 [FR-010] 将 SSH 相关用户可见文案（`backend.rs::validate_profile` 的 SSH 校验、`terminal.rs` 的拒绝文案、`RemoteWorkspaceSettings.tsx` 直接展示的后端消息）接入中英文成对翻译，禁止界面直接展示仅中文的 Rust 字符串；补中英文测试。per PRODUCT.md FR-010 与验收标准、RemoteWorkspaceSettings.tsx:593,687 (partial)
+- [x] T025 [FR-010] 让远程保存流程复用的 `BackendTrustDialog` 记录打开前焦点并在关闭或确认后恢复到触发元素，满足远程配置对话框焦点返回要求；补键盘测试（与 keyboard-shortcuts T022 共用同一修复）。per PRODUCT.md FR-010 与验收标准、BackendSettings.tsx:88-183 (partial)

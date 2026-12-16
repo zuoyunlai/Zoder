@@ -25,6 +25,8 @@ export interface ShortcutScopeOptions {
   isEnabled?: () => boolean;
   /** Commands owned by this component (e.g. chat.find's run in ChatPane, terminal.* in TerminalPanel). */
   commands?: ShortcutCommand[];
+  /** Base command ids that stay dispatchable while this dialog layer is modal. */
+  passthrough?: readonly string[];
 }
 
 export interface ShortcutProviderProps {
@@ -40,6 +42,8 @@ interface ScopeEntry {
 interface ScopeRegistry {
   /** Mount order: the last mounted entry is the top of the stack. */
   entries: ScopeEntry[];
+  /** Ephemeral key receiver used while a shortcut is being recorded. */
+  recorder: { current: ((event: KeyboardEvent) => void) | null };
   add(entry: ScopeEntry): void;
   remove(entry: ScopeEntry): void;
 }
@@ -55,6 +59,7 @@ function createScopeRegistry(): ScopeRegistry {
   const entries: ScopeEntry[] = [];
   return {
     entries,
+    recorder: { current: null },
     add(entry) {
       // Position is fixed at mount; a re-render must never move an entry in the stack.
       if (!entries.includes(entry)) entries.push(entry);
@@ -206,6 +211,12 @@ function dispatchKeyDown(
   registry: ScopeRegistry,
   state: { current: DispatchState },
 ): void {
+  // Recording owns the keyboard while active, before any command or dialog sees it.
+  const recorder = registry.recorder.current;
+  if (recorder !== null) {
+    recorder(event);
+    return;
+  }
   // A component that already handled the key must not be handled twice (FR-009).
   if (event.defaultPrevented) return;
   const binding = bindingFromEvent(event);
@@ -236,6 +247,10 @@ function dispatchKeyDown(
     const contributed = (dialog.options?.commands ?? []).map((command) =>
       withContribution(baseById.get(command.id), command),
     );
+    for (const id of dialog.options?.passthrough ?? []) {
+      const base = baseById.get(id);
+      if (base !== undefined) contributed.push(base);
+    }
     const command = findMatch(contributed, key, overrides, editable);
     if (command !== null) execute(command, event);
     return;
@@ -335,4 +350,37 @@ export function useShortcutScope(
       "useShortcutScope must be called inside a ShortcutProvider",
     );
   }
+}
+
+/**
+ * Routes recorded keydowns through the provider's single window listener.
+ * While active no command or dialog handles keys, and no second window listener
+ * is added (NFR-002).
+ */
+export function useShortcutRecorder(
+  active: boolean,
+  handler: ((event: KeyboardEvent) => void) | null,
+): void {
+  const registry = useContext(ShortcutScopeContext);
+  const handlerRef = useRef(handler);
+  useLayoutEffect(() => {
+    handlerRef.current = handler;
+  });
+  useLayoutEffect(() => {
+    if (registry === null) {
+      throw new Error(
+        "useShortcutRecorder must be called inside a ShortcutProvider",
+      );
+    }
+    if (!active || handlerRef.current === null) return;
+    const listener = (event: KeyboardEvent) => {
+      handlerRef.current?.(event);
+    };
+    registry.recorder.current = listener;
+    return () => {
+      if (registry.recorder.current === listener) {
+        registry.recorder.current = null;
+      }
+    };
+  }, [registry, active]);
 }

@@ -16,6 +16,7 @@ type SettingsModule = typeof import("./KeyboardSettings");
 
 interface StartedApp {
   KeyboardSettings: SettingsModule["KeyboardSettings"];
+  ShortcutProvider: typeof import("../../shortcuts/ShortcutProvider")["ShortcutProvider"];
   DEFAULT_SHORTCUT_COMMANDS: DefaultsModule["DEFAULT_SHORTCUT_COMMANDS"];
   store: StoreModule;
 }
@@ -31,7 +32,8 @@ async function startApp(): Promise<StartedApp> {
   const store = await import("../../shortcuts/store");
   const { DEFAULT_SHORTCUT_COMMANDS } = await import("../../shortcuts/defaults");
   const { KeyboardSettings } = await import("./KeyboardSettings");
-  return { KeyboardSettings, DEFAULT_SHORTCUT_COMMANDS, store };
+  const { ShortcutProvider } = await import("../../shortcuts/ShortcutProvider");
+  return { KeyboardSettings, ShortcutProvider, DEFAULT_SHORTCUT_COMMANDS, store };
 }
 
 /**
@@ -109,9 +111,9 @@ afterEach(() => {
 describe("KeyboardSettings across a restart", () => {
   it("shows a stored override and writes a new recording into the same envelope (AC-006)", async () => {
     writeStoredOverrides({ "session.new": [{ key: "q", ctrl: true }] });
-    const { KeyboardSettings, store } = await startApp();
+    const { KeyboardSettings, ShortcutProvider, store } = await startApp();
 
-    render(<KeyboardSettings />);
+    render(<ShortcutProvider commands={[]}><KeyboardSettings /></ShortcutProvider>);
 
     // Read path: the page reflects the config the previous run persisted.
     expect(store.getShortcutBindings()).toEqual({
@@ -141,9 +143,9 @@ describe("KeyboardSettings across a restart", () => {
       "session.new": [{ key: "q", ctrl: true }],
       "ghost.command": [{ key: "z" }],
     });
-    const { KeyboardSettings, DEFAULT_SHORTCUT_COMMANDS, store } = await startApp();
+    const { KeyboardSettings, ShortcutProvider, DEFAULT_SHORTCUT_COMMANDS, store } = await startApp();
 
-    render(<KeyboardSettings />);
+    render(<ShortcutProvider commands={[]}><KeyboardSettings /></ShortcutProvider>);
 
     // The stale id never reaches the page and never disturbs the valid override.
     // Row absence is structural (the page maps the registry); the snapshot below
@@ -178,10 +180,12 @@ describe("KeyboardSettings across a restart", () => {
     "renders every row at its default for %s (AC-016)",
     async (_label, raw) => {
       localStorage.setItem(STORAGE_KEY, raw);
-      const { KeyboardSettings, DEFAULT_SHORTCUT_COMMANDS, store } =
+      const { KeyboardSettings, ShortcutProvider, DEFAULT_SHORTCUT_COMMANDS, store } =
         await startApp();
 
-      expect(() => render(<KeyboardSettings />)).not.toThrow();
+      expect(() =>
+        render(<ShortcutProvider commands={[]}><KeyboardSettings /></ShortcutProvider>),
+      ).not.toThrow();
 
       expect(store.getShortcutBindings()).toEqual({});
       // The first-release registry has 13 rows; a corrupt config must not lose

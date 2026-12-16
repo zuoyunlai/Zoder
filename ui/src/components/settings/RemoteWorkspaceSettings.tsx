@@ -21,6 +21,8 @@ import { remoteTest } from "../../remoteAdmin";
 import { remoteDisplayError, type RemoteTestView } from "../../remoteStatus";
 import { resolveSshErrorMessage } from "../ConnectionBanner";
 import { BackendTrustDialog, slugify } from "./BackendSettings";
+import { useShortcutScope } from "../../shortcuts/ShortcutProvider";
+import { localizeBackendMessage } from "../../backendMessages";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -204,10 +206,19 @@ function RemoteWorkspacePanel(): ReactElement {
   async function copyProblems(id: string, view: RemoteTestView) {
     // Copying leaves the app, so it goes through the same filter as the render
     // path — otherwise the "sanitized" panel leaks on one click.
+    const redacted = redactErrorDetails(
+      [...view.problems, view.reason ?? ""]
+        .filter((line) => line !== "")
+        .join("\n"),
+    );
     const text =
-      redactErrorDetails(
-        [...view.problems, view.reason ?? ""].filter((line) => line !== "").join("\n"),
-      ) || t("详细信息已隐去");
+      redacted === ""
+        ? t("详细信息已隐去")
+        : redacted
+            .split(/\r?\n/)
+            .filter((line) => line !== "")
+            .map((line) => localizeBackendMessage(line, t))
+            .join("\n");
     try {
       await navigator.clipboard.writeText(text);
       setCopied(id);
@@ -292,13 +303,17 @@ function RemoteWorkspacePanel(): ReactElement {
 
       {loadError ? (
         <p role="alert" className="text-xs text-destructive">
-          {t("远程工作区操作失败：{message}", { message: loadError })}
+          {t("远程工作区操作失败：{message}", {
+            message: localizeBackendMessage(loadError, t),
+          })}
         </p>
       ) : null}
 
       {error ? (
         <p role="alert" className="text-xs text-destructive">
-          {t("远程工作区操作失败：{message}", { message: error })}
+          {t("远程工作区操作失败：{message}", {
+            message: localizeBackendMessage(error, t),
+          })}
         </p>
       ) : null}
 
@@ -487,7 +502,9 @@ function RemoteWorkspacePanel(): ReactElement {
 
                 {test?.phase === "failed" ? (
                   <p role="alert" className="text-xs text-destructive">
-                    {t("远程工作区操作失败：{message}", { message: test.message })}
+                    {t("远程工作区操作失败：{message}", {
+                      message: localizeBackendMessage(test.message, t),
+                    })}
                   </p>
                 ) : null}
 
@@ -509,9 +526,11 @@ function RemoteWorkspacePanel(): ReactElement {
                     {test.view.reason ? (
                       <p className="text-muted-foreground">
                         {t("原因：{reason}", {
-                          reason:
+                          reason: localizeBackendMessage(
                             redactErrorDetails(test.view.reason) ||
-                            t("详细信息已隐去"),
+                              t("详细信息已隐去"),
+                            t,
+                          ),
                         })}
                       </p>
                     ) : null}
@@ -523,8 +542,11 @@ function RemoteWorkspacePanel(): ReactElement {
                         <ul className="mt-1 list-disc space-y-1 pl-4 text-destructive">
                           {test.view.problems.map((problem, index) => (
                             <li key={`${index}-${problem}`}>
-                              {redactErrorDetails(problem) ||
-                                t("详细信息已隐去")}
+                              {localizeBackendMessage(
+                                redactErrorDetails(problem) ||
+                                  t("详细信息已隐去"),
+                                t,
+                              )}
                             </li>
                           ))}
                         </ul>
@@ -590,7 +612,7 @@ function RemoteWorkspacePanel(): ReactElement {
  * Validation stays in the backend. The form only refuses an empty required field
  * and a port outside 1–65535; the whitelist rules (control characters, values
  * starting with `-`, the POSIX absolute path) belong to
- * `backend::validate_profile`, whose Chinese message is what the user reads.
+ * `backend::validate_profile`; `backendMessages` localizes its sentences for display.
  */
 function SshProfileForm({
   draft,
@@ -620,12 +642,20 @@ function SshProfileForm({
   const dialogRef = useRef<HTMLElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
 
+  useShortcutScope("dialog", {
+    onEscape: () => {
+      if (!saving) onCancel();
+    },
+  });
+
   useEffect(() => {
     openerRef.current = document.activeElement as HTMLElement | null;
     dialogRef.current?.focus();
     // AC-010: closing hands focus back to the button that opened the dialog.
     return () => {
-      openerRef.current?.focus?.();
+      const opener = openerRef.current;
+      openerRef.current = null;
+      if (opener?.isConnected) opener.focus();
     };
   }, []);
 
@@ -754,12 +784,6 @@ function SshProfileForm({
         role="dialog"
         aria-modal="true"
         aria-labelledby="ssh-profile-title"
-        onKeyDown={(event) => {
-          if (event.key !== "Escape") return;
-          event.preventDefault();
-          event.stopPropagation();
-          if (!saving) onCancel();
-        }}
         className="app-dialog max-h-full w-full max-w-lg overflow-y-auto rounded-2xl p-6"
       >
         <h2 id="ssh-profile-title" className="text-lg font-semibold">
@@ -798,8 +822,10 @@ function SshProfileForm({
             role="alert"
             className="mt-3 list-disc space-y-1 pl-4 text-xs text-destructive"
           >
-            {problems.map((problem) => (
-              <li key={problem}>{problem}</li>
+            {problems.map((problem, index) => (
+              <li key={`${index}-${problem}`}>
+                {localizeBackendMessage(problem, t)}
+              </li>
             ))}
           </ul>
         ) : null}

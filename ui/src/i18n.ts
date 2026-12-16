@@ -1821,6 +1821,132 @@ const EN: Record<string, string> = {
   "取消连接": "Cancel connection",
   "取消连接 {name}": "Cancel the connection to {name}",
   "需要确认信任": "Trust confirmation needed",
+  "远程 SSH 终端，输出不会发送给模型":
+    "Remote SSH terminal; output is never sent to the model",
+  "请先连接远程工作区": "Connect to the remote workspace first",
+  "；": "; ",
+  "主机名": "Host name",
+  "后端 id 只能使用小写字母、数字、点、下划线和连字符，以字母或数字开头，不超过 {count} 个字符":
+    "A backend id may only contain lower-case letters, digits, dots, underscores and hyphens, start with a letter or digit, and use at most {count} characters",
+  "「{id}」是内置后端的保留 id，不能用作自定义后端":
+    "“{id}” is reserved for the built-in backend and cannot be used for a custom backend",
+  "后端名称不能为空": "Backend name is required",
+  "后端名称不能超过 {count} 个字符":
+    "Backend name must be at most {count} characters",
+  "后端名称包含控制字符": "Backend name contains control characters",
+  "stdio 后端的命令不能为空": "The stdio command is required",
+  "stdio 后端的命令包含控制字符":
+    "The stdio command contains control characters",
+  "stdio 后端的第 {index} 个参数包含控制字符":
+    "The stdio argument #{index} contains control characters",
+  "stdio 后端的工作目录包含控制字符":
+    "The stdio working directory contains control characters",
+  "环境变量名 {name} 不合法：不能为空，也不能包含 = 或 NUL":
+    "Invalid environment variable name {name}: it must not be empty or contain = or NUL",
+  "WebSocket 后端只支持 ws:// 或 wss://，当前是 {scheme}://":
+    "WebSocket backends only support ws:// or wss://; the URL uses {scheme}://",
+  "WebSocket URL 不能包含用户名或密码":
+    "The WebSocket URL must not include a username or password",
+  "WebSocket URL 不能包含片段（#）":
+    "The WebSocket URL must not include a fragment (#)",
+  "WebSocket URL 缺少主机名": "The WebSocket URL is missing a host name",
+  "WebSocket URL 不能在查询参数里携带 token；token 应保存在凭据里，这里只填引用名":
+    "The WebSocket URL must not carry a token in the query string; the token belongs in the credential store, so enter only the reference name here",
+  "明文 ws:// 只允许本机回环地址；远程后端请使用 wss://":
+    "Plain ws:// is only allowed for loopback addresses; use wss:// for remote backends",
+  "WebSocket URL 无法解析": "The WebSocket URL could not be parsed",
+  "token 引用不是合法的凭据名：只允许字母、数字和 . _ - :，长度 1–{max}；这里只能填引用名，不能填 token 明文":
+    "The token reference is not a valid credential name: use only letters, digits and . _ - :, length 1–{max}; enter only the reference name, never the token itself",
+  "SSH 后端的主机不能为空": "The SSH host is required",
+  "SSH 后端的用户名不能为空": "The SSH username is required",
+  "SSH 后端的端口必须在 1–65535 之间":
+    "The SSH port must be between 1 and 65535",
+  "SSH 后端的远程命令不能为空": "The SSH remote command is required",
+  "SSH 后端的{label}包含控制字符":
+    "The SSH backend field ({label}) contains control characters",
+  "SSH 后端的{label}不能以 - 开头":
+    "The SSH backend field ({label}) must not start with -",
+  "SSH 后端的私钥路径包含控制字符":
+    "The SSH identity file path contains control characters",
+  "SSH 后端的私钥路径不能以 - 开头":
+    "The SSH identity file path must not start with -",
+  "SSH 后端的私钥路径不存在，或不是普通文件":
+    "The SSH identity file does not exist or is not a regular file",
+  "SSH 后端的用户名只允许字母、数字、点、下划线和连字符":
+    "The SSH username may only contain letters, digits, dots, underscores and hyphens",
+  "SSH 后端的主机名只能填写 DNS 名或 IPv4/IPv6 字面量":
+    "The SSH host must be a DNS name or an IPv4/IPv6 literal",
+  "SSH 后端的远程工作目录必须是 POSIX 绝对路径":
+    "The SSH remote workspace must be an absolute POSIX path",
+  "「{id}」是内置后端，不能删除":
+    "“{id}” is the built-in backend and cannot be deleted",
+  "不存在的后端配置 id：{id}": "No backend profile with id “{id}” exists",
+  "无法读取后端配置：{error}": "Could not read the backend configuration: {error}",
+  "无法序列化后端配置：{error}":
+    "Could not serialize the backend configuration: {error}",
+  "后端配置超过 64 KiB 上限":
+    "The backend configuration exceeds the 64 KiB limit",
+  "无法创建数据目录：{error}": "Could not create the data directory: {error}",
+  "无法写入后端配置：{error}": "Could not write the backend configuration: {error}",
+  "外部后端在握手前关闭了连接":
+    "The external backend closed the connection before the handshake",
+  "外部后端输出过多": "The external backend produced too much output",
+  "外部后端未提供标准输入输出管道":
+    "The external backend did not provide stdio pipes",
+  "无法解析握手响应": "The handshake response could not be parsed",
+  "未知错误": "Unknown error",
+  "无法启动握手进程": "Could not start the handshake process",
+  "外部后端启动失败：{error}":
+    "The external backend failed to start: {error}",
+  "无法定位工作区：{error}": "Could not resolve the workspace: {error}",
+  "工作区不是目录": "The workspace is not a directory",
+  "SSH 远程工作目录必须是 POSIX 绝对路径":
+    "The SSH remote workspace must be an absolute POSIX path",
+  "SSH 远程工作目录包含控制字符":
+    "The SSH remote workspace contains control characters",
+  "SSH 后端配置缺少传输信息":
+    "The SSH backend profile is missing transport details",
+  "terminal_start_ssh 仅支持 SSH 后端配置":
+    "terminal_start_ssh only supports SSH backend profiles",
+  "后端配置已变更，请重新确认信任":
+    "The backend profile changed; confirm trust again",
+  "终端数量已达上限": "The terminal limit has been reached",
+  "终端未启动": "The terminal is not running",
+  "单次终端输入超过 64 KB": "A single terminal input exceeds 64 KB",
+  "SSH 终端不支持直接输入": "SSH terminals do not support direct input",
+  "SSH 终端不支持调整尺寸": "SSH terminals do not support resizing",
+  "无法创建终端输入管道": "Could not create the terminal input pipe",
+  "无法创建终端输出管道": "Could not create the terminal output pipe",
+  "无法创建终端错误输出管道":
+    "Could not create the terminal error output pipe",
+  "无法创建终端会话（HRESULT {result}）":
+    "Could not create the terminal session (HRESULT {result})",
+  "无法初始化终端属性": "Could not initialize terminal attributes",
+  "无法绑定终端属性": "Could not bind terminal attributes",
+  "无法启动终端进程（错误 {error}）":
+    "Could not start the terminal process (error {error})",
+  "无法复制终端进程句柄：{error}":
+    "Could not duplicate the terminal process handle: {error}",
+  "无法启动终端读取线程：{error}":
+    "Could not start the terminal reader thread: {error}",
+  "无法启动终端输出线程：{error}":
+    "Could not start the terminal output thread: {error}",
+  "无法启动 SSH 输出线程：{error}":
+    "Could not start the SSH output thread: {error}",
+  "无法启动 SSH 刷新线程：{error}":
+    "Could not start the SSH flush thread: {error}",
+  "终端状态不可用": "Terminal state is unavailable",
+  "仅 SSH 终端支持输出线程": "Only SSH terminals support an output thread",
+  "无法复制终端输入句柄": "Could not duplicate the terminal input handle",
+  "无法写入终端": "Could not write to the terminal",
+  "终端未接受输入": "The terminal did not accept input",
+  "无法调整终端尺寸（HRESULT {result}）":
+    "Could not resize the terminal (HRESULT {result})",
+  "SSH 终端缺少后端配置引用":
+    "The SSH terminal is missing its backend profile reference",
+  "终端缓冲不可用": "Terminal buffer is unavailable",
+  "未找到 OpenSSH 客户端：PATH 中没有 ssh.exe，请安装 Windows OpenSSH 客户端后重试":
+    "OpenSSH client not found: no ssh.exe on PATH. Install the Windows OpenSSH client and retry.",
 };
 
 /**

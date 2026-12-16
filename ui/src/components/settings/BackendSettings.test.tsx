@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
 import {
   act,
   cleanup,
   fireEvent,
-  render,
+  
   screen,
   waitFor,
   within,
@@ -26,7 +27,7 @@ vi.mock("../../state/store", () => ({
 
 import { BackendSettings, BackendTrustDialog } from "./BackendSettings";
 import { setLanguage } from "../../i18n";
-import { ShortcutProvider } from "../../shortcuts/ShortcutProvider";
+import { ShortcutProvider, useShortcutScope } from "../../shortcuts/ShortcutProvider";
 import type { ShortcutCommand } from "../../shortcuts/types";
 import { findBackendPreset } from "../../backendPresets";
 import type {
@@ -36,6 +37,8 @@ import type {
   BackendTransport,
   DependencyProbeView,
 } from "../../backendProfiles";
+
+import { renderWithShortcuts as render } from "../../test-utils";
 
 const WARNING =
   "外部智能体以你的身份运行，不受 Zoder 的工作区信任与命令策略保护。";
@@ -250,20 +253,31 @@ describe("BackendTrustDialog", () => {
     expect(saveCalls()).toHaveLength(0);
   });
 
+  it("restores focus to the opener when it closes", () => {
+    const trigger = document.createElement("button");
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const view = render(
+      <BackendTrustDialog
+        profile={stdioProfile}
+        onCancel={() => {}}
+        onConfirmed={() => {}}
+      />,
+    );
+    expect(screen.getByRole("dialog")).toHaveFocus();
+    view.unmount();
+    expect(trigger).toHaveFocus();
+    trigger.remove();
+  });
+
   it("takes focus on mount so Escape reaches the dialog", () => {
     const { onCancel } = renderDialog();
 
     const dialog = screen.getByRole("dialog");
     expect(document.activeElement).toBe(dialog);
 
-    const onWindowKeyDown = vi.fn();
-    window.addEventListener("keydown", onWindowKeyDown);
-    try {
-      expect(fireEvent.keyDown(dialog, { key: "Escape" })).toBe(false);
-    } finally {
-      window.removeEventListener("keydown", onWindowKeyDown);
-    }
-    expect(onWindowKeyDown).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(dialog, { key: "Escape" })).toBe(false);
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
@@ -293,24 +307,34 @@ describe("BackendTrustDialog", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it("stops the key before an enclosing dialog handler", () => {
-    const parentSpy = vi.fn();
+  it("closes only the top dialog layer and ignores an enclosing dialog scope", () => {
+    const outerSpy = vi.fn();
+    function OuterScope() {
+      useShortcutScope("dialog", { onEscape: outerSpy });
+      return null;
+    }
+    function OuterDialog({ children }: { children: ReactNode }) {
+      return (
+        <div>
+          <OuterScope />
+          {children}
+        </div>
+      );
+    }
     render(
-      <div onKeyDown={parentSpy}>
+      <OuterDialog>
         <BackendTrustDialog
           profile={stdioProfile}
           onCancel={() => {}}
           onConfirmed={() => {}}
         />
-      </div>,
+      </OuterDialog>,
     );
 
-    // React bubbles through the tree, so an unstopped key would reach the layer
-    // that holds this dialog — the real hierarchy, unlike the window spy above.
     expect(
       fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
     ).toBe(false);
-    expect(parentSpy).not.toHaveBeenCalled();
+    expect(outerSpy).not.toHaveBeenCalled();
   });
 
   it("consumes Escape while saving without cancelling", async () => {
@@ -1871,6 +1895,63 @@ describe("BackendSettings", () => {
     if (saved.transport.kind === "stdio") {
       expect(saved.transport.command).toBe("C:\\node\\node.exe");
       expect(saved.transport.args).toEqual(NODE_WITH_NPX_CLI.args);
+    }
+  });
+
+  it("localizes backend validation and operation errors in English", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    install({
+      profiles: [claudeProfile()],
+      test: (profile) => ({
+        ok: false,
+        problems: ["后端名称不能为空", "SSH 后端的用户名不能以 - 开头"],
+        resolved: "C:\\bin\\claude.exe",
+        hash: hashOf(profile.transport),
+        confirmed: true,
+        reason: "明文 ws:// 只允许本机回环地址；远程后端请使用 wss://",
+        elapsedMs: 5,
+      }),
+    });
+    setLanguage("en");
+    try {
+      render(<BackendSettings />);
+
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: "Test the Claude Code connection",
+        }),
+      );
+
+      expect(
+        await screen.findByText("Backend name is required"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("The SSH backend field (Username) must not start with -"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "Reason: Plain ws:// is only allowed for loopback addresses; use wss:// for remote backends",
+        ),
+      ).toBeInTheDocument();
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Copy error details" }),
+      );
+      await waitFor(() =>
+        expect(writeText).toHaveBeenCalledWith(
+          [
+            "Backend name is required",
+            "The SSH backend field (Username) must not start with -",
+            "Plain ws:// is only allowed for loopback addresses; use wss:// for remote backends",
+          ].join("\n"),
+        ),
+      );
+    } finally {
+      setLanguage("zh");
     }
   });
 

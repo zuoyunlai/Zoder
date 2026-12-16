@@ -24,7 +24,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("core chat works against a minimal stdio agent", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   const composer = page.getByPlaceholder(composerPlaceholder);
   // A prompt only the child can answer: the default (4399) fake always replies
   // `你好` + `完成` whatever it is sent, so `stdin-check完成` can only come
@@ -40,7 +40,7 @@ test("core chat works against a minimal stdio agent", async ({ page }) => {
 test("goose-only surfaces stay hidden for a non-goose agent", async ({
   page,
 }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
 
   // Core conversation is usable ...
   await expect(page.getByPlaceholder(composerPlaceholder)).toBeVisible();
@@ -58,7 +58,7 @@ test("goose-only surfaces stay hidden for a non-goose agent", async ({
 });
 
 test("surfaces a child death and retries", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   const composer = page.getByPlaceholder(composerPlaceholder);
   await composer.fill("你好");
   await composer.press("Enter");
@@ -101,7 +101,7 @@ test("surfaces a child death and retries", async ({ page }) => {
     page.getByRole("alert").filter({ hasText: "Method not found" }),
   ).toBeVisible();
 
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   await composer.fill("重试");
   await composer.press("Enter");
 

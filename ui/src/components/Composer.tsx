@@ -1392,7 +1392,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   ) : null}
                   <button
                     type="button"
-                    aria-label={t("停止")}
+                    aria-label={labeledBindingHint(
+                      t("停止"),
+                      stopBindings,
+                      t("未绑定"),
+                    )}
                     title={labeledBindingHint(
                       t("停止"),
                       stopBindings,

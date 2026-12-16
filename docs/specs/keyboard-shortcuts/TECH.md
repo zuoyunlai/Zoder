@@ -69,7 +69,7 @@ interface ShortcutCommand extends ShortcutCommandMeta {
 - `session.prev/next` 需要从 `sessions`/可见会话计算目标并调用 `openSession`；流式生成时若 `openSession` 会早退，则命令保持禁用。
 - `dock.files` 需要新增 App 级命令，切换到 `RightDock` 的 `files` 模式。
 - `session.rename` 需要“重命名当前会话”动作，而不是只打开 `SessionRenameDialog` 的 `renameTarget`。
-- `terminal.new-tab/close-tab` 需要把 `TerminalPanel` 的 `createTab`/`closeTab` 暴露为 imperative handle 或上移到 store，注册表不能直接引用组件局部函数。
+- `terminal.new-tab/close-tab` 由 `TerminalPanel` 通过 `useShortcutScope("terminal", { commands })` 贡献 `createTab`/`closeTab` 行为；注册表保留命令元数据与默认绑定，分发器把组件贡献合并进 terminal 作用域，不新增 imperative handle 或上移到 store。
 
 ### 2. 归一化与格式化（FR-006、NFR-005）
 
@@ -139,7 +139,7 @@ const scopeStack: ScopeEntry[] = []; // 由 useShortcutScope 压栈/出栈
 - 新增 `ui/src/components/settings/KeyboardSettings.tsx`：
   - 搜索框按命令名/分类过滤；
   - 每行显示命令、当前绑定、来源（默认/自定义/未绑定）、录制与恢复按钮；
-  - 录制时临时监听 `keydown`，按 `Escape` 取消，按合法组合保存；冲突即时提示；
+  - 录制经 `useShortcutRecorder` 走统一分发器（不新增窗口级 `keydown` 监听），按 `Escape` 取消，按合法组合保存；冲突即时提示；
   - “恢复全部默认”需要二次确认；
   - 在 `SettingsDialog.tsx` 的 `SECTIONS` 增加 `keyboard`，图标可用 `Keyboard`，keywords 包含“快捷键/shortcut/keybinding”。
 

@@ -84,23 +84,31 @@ describe("SessionList", () => {
   it("advertises the new-session and rename keys on their controls", () => {
     renderList();
 
-    const cta = screen.getByRole("button", { name: "新建会话" });
+    const cta = screen.getByRole("button", { name: "新建会话 (Ctrl+N)" });
     expect(cta).toHaveAttribute("title", "新建会话 (Ctrl+N)");
+    expect(cta).toHaveAttribute("aria-label", "新建会话 (Ctrl+N)");
     expect(cta).toHaveAttribute("aria-keyshortcuts", "Control+N");
 
-    const groupPlus = screen.getByRole("button", { name: "在 One 新建会话" });
+    const groupPlus = screen.getByRole("button", {
+      name: "在 One 新建会话 (Ctrl+N)",
+    });
     expect(groupPlus).toHaveAttribute(
       "title",
       "在此工作区新建会话 (Ctrl+N)",
+    );
+    expect(groupPlus).toHaveAttribute(
+      "aria-label",
+      "在 One 新建会话 (Ctrl+N)",
     );
     expect(groupPlus).toHaveAttribute("aria-keyshortcuts", "Control+N");
 
     fireEvent.click(screen.getByRole("button", { name: "会话操作 Alpha" }));
     const rename = within(screen.getByTestId("session-menu")).getByRole(
       "button",
-      { name: "重命名" },
+      { name: "重命名 (F2)" },
     );
     expect(rename).toHaveAttribute("title", "重命名 (F2)");
+    expect(rename).toHaveAttribute("aria-label", "重命名 (F2)");
     expect(rename).toHaveAttribute("aria-keyshortcuts", "F2");
   });
 
@@ -108,14 +116,21 @@ describe("SessionList", () => {
     setBinding("session.new", null);
     renderList();
 
-    const cta = screen.getByRole("button", { name: "新建会话" });
+    const cta = screen.getByRole("button", { name: "新建会话 (未绑定)" });
     expect(cta).toHaveAttribute("title", "新建会话 (未绑定)");
+    expect(cta).toHaveAttribute("aria-label", "新建会话 (未绑定)");
     expect(cta).not.toHaveAttribute("aria-keyshortcuts");
 
-    const groupPlus = screen.getByRole("button", { name: "在 One 新建会话" });
+    const groupPlus = screen.getByRole("button", {
+      name: "在 One 新建会话 (未绑定)",
+    });
     expect(groupPlus).toHaveAttribute(
       "title",
       "在此工作区新建会话 (未绑定)",
+    );
+    expect(groupPlus).toHaveAttribute(
+      "aria-label",
+      "在 One 新建会话 (未绑定)",
     );
     expect(groupPlus).not.toHaveAttribute("aria-keyshortcuts");
   });
@@ -193,7 +208,7 @@ describe("SessionList", () => {
     const onNewProject = vi.fn();
     renderList({ onNewSession, onNewProject });
 
-    fireEvent.click(screen.getByRole("button", { name: "在 One 新建会话" }));
+    fireEvent.click(screen.getByRole("button", { name: /^在 One 新建会话/ }));
     expect(onNewSession).toHaveBeenCalledWith(one);
 
     fireEvent.click(screen.getByRole("button", { name: "新建工作区" }));

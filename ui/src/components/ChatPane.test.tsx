@@ -143,13 +143,13 @@ describe("ChatPane", () => {
     );
 
     fireEvent.keyDown(window, { key: "f", ctrlKey: true });
-    const input = screen.getByLabelText("在会话中查找");
+    const input = screen.getByLabelText("在会话中查找 (Ctrl+F)");
     fireEvent.change(input, { target: { value: "回答" } });
 
     expect(screen.getByText("第 1 / 1 个")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "关闭查找" }));
-    expect(screen.queryByLabelText("在会话中查找")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^在会话中查找/)).not.toBeInTheDocument();
   });
 
   it("advertises Ctrl+F on the find input", () => {
@@ -163,7 +163,7 @@ describe("ChatPane", () => {
     );
 
     fireEvent.keyDown(window, { key: "f", ctrlKey: true });
-    const input = screen.getByLabelText("在会话中查找");
+    const input = screen.getByLabelText("在会话中查找 (Ctrl+F)");
     expect(input).toHaveAttribute("title", "在会话中查找 (Ctrl+F)");
     expect(input).toHaveAttribute("aria-keyshortcuts", "Control+F");
   });
@@ -189,7 +189,7 @@ describe("ChatPane", () => {
     // preventDefault ran, so the browser's own find dialog cannot also open.
     expect(notPrevented).toBe(false);
     // One press, one panel: a second dispatch row would render two find inputs.
-    expect(screen.getAllByLabelText("在会话中查找")).toHaveLength(1);
+    expect(screen.getAllByLabelText(/^在会话中查找/)).toHaveLength(1);
   });
 
   it("no longer opens find with Ctrl+F after unmount", () => {
@@ -205,7 +205,7 @@ describe("ChatPane", () => {
     unmount();
     fireEvent.keyDown(window, { key: "f", ctrlKey: true });
 
-    expect(screen.queryByLabelText("在会话中查找")).toBeNull();
+    expect(screen.queryByLabelText(/^在会话中查找/)).toBeNull();
   });
 
   it("sends on Enter and clears the composer", () => {
@@ -258,7 +258,7 @@ describe("ChatPane", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "停止" }));
+    fireEvent.click(screen.getByRole("button", { name: "停止 (Escape)" }));
     expect(onCancel).toHaveBeenCalled();
   });
 

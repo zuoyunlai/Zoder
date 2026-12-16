@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent,  screen, waitFor } from "@testing-library/react";
 
 import { setFeatureEnabled } from "../../features";
 import { setLanguage } from "../../i18n";
@@ -20,6 +20,8 @@ import { useAppStore } from "../../state/store";
 import { RemoteWorkspaceSettings } from "./RemoteWorkspaceSettings";
 import type { BackendProfile, BackendTransport } from "../../backendProfiles";
 import type { RemoteStatusView } from "../../remoteStatus";
+
+import { renderWithShortcuts as render } from "../../test-utils";
 
 type Ssh = Extract<BackendTransport, { kind: "ssh" }>;
 
@@ -507,6 +509,174 @@ describe("RemoteWorkspaceSettings", () => {
     expect(screen.queryByLabelText(/取消连接/)).toBeNull();
     expect(await screen.findByLabelText("连接 Dev box")).toBeDisabled();
     expect(useAppStore.getState().remoteState).toBe("connecting");
+  });
+
+  it("localizes backend validation messages in English", async () => {
+    serveProfiles([DEV_BOX]);
+    const list = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "remote_test") {
+        return Promise.resolve({
+          ok: false,
+          problems: [
+            "SSH 后端的用户名不能以 - 开头",
+            "SSH 后端的私钥路径不存在，或不是普通文件",
+          ],
+          reason: "SSH 后端的远程工作目录必须是 POSIX 绝对路径",
+          elapsedMs: 8,
+        });
+      }
+      return list?.(command) ?? Promise.resolve(null);
+    });
+    setLanguage("en");
+    try {
+      render(<RemoteWorkspaceSettings />);
+
+      fireEvent.click(
+        await screen.findByLabelText("Test the Dev box connection"),
+      );
+
+      expect(
+        await screen.findByText(
+          "The SSH backend field (Username) must not start with -",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "The SSH identity file does not exist or is not a regular file",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "Reason: The SSH remote workspace must be an absolute POSIX path",
+        ),
+      ).toBeInTheDocument();
+    } finally {
+      setLanguage("zh");
+    }
+  });
+
+  it("localizes a rejected SSH save in the form", async () => {
+    serveProfiles([]);
+    const list = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation((command: string, payload?: unknown) => {
+      if (command === "backend_save") {
+        return Promise.reject(new Error("后端名称不能为空"));
+      }
+      return list?.(command, payload) ?? Promise.resolve(null);
+    });
+    setLanguage("en");
+    try {
+      render(<RemoteWorkspaceSettings />);
+      const [create] = await screen.findAllByRole("button", {
+        name: "New SSH profile",
+      });
+      fireEvent.click(create);
+
+      fireEvent.change(screen.getByLabelText("Name"), {
+        target: { value: "Box" },
+      });
+      fireEvent.change(screen.getByLabelText("Host"), {
+        target: { value: "host.example.com" },
+      });
+      fireEvent.change(screen.getByLabelText("Username"), {
+        target: { value: "zoder" },
+      });
+      fireEvent.change(screen.getByLabelText("Port"), {
+        target: { value: "22" },
+      });
+      fireEvent.change(screen.getByLabelText("Remote start command"), {
+        target: { value: "goose acp" },
+      });
+      fireEvent.change(screen.getByLabelText("Remote workspace directory"), {
+        target: { value: "/srv/app" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("Backend name is required");
+      expect(/\p{Script=Han}/u.test(alert.textContent ?? "")).toBe(false);
+    } finally {
+      setLanguage("zh");
+    }
+  });
+
+  it("moves focus into the SSH form and returns it to the opener on Escape", async () => {
+    serveProfiles([]);
+    render(<RemoteWorkspaceSettings />);
+    const [create] = await screen.findAllByRole("button", {
+      name: "新建 SSH 配置",
+    });
+    create.focus();
+    expect(create).toHaveFocus();
+
+    fireEvent.click(create);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveFocus();
+
+    expect(fireEvent.keyDown(dialog, { key: "Escape" })).toBe(false);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(create).toHaveFocus();
+  });
+
+  it("restores focus to the opener after the remote trust dialog closes", async () => {
+    serveProfiles([]);
+    const list = invokeMock.getMockImplementation();
+    const savedView = {
+      version: 1,
+      activeId: "bundled",
+      profiles: [{ ...DEV_BOX, id: "box", name: "Box" }],
+    };
+    invokeMock.mockImplementation((command: string, payload?: unknown) => {
+      if (command === "backend_save") return Promise.resolve(savedView);
+      if (command === "backend_test") {
+        return Promise.resolve({
+          ok: true,
+          problems: [],
+          resolved: null,
+          hash: "abc",
+          confirmed: false,
+        });
+      }
+      return list?.(command, payload) ?? Promise.resolve(null);
+    });
+    render(<RemoteWorkspaceSettings />);
+    const [create] = await screen.findAllByRole("button", {
+      name: "新建 SSH 配置",
+    });
+    create.focus();
+    fireEvent.click(create);
+    await screen.findByRole("dialog");
+
+    fireEvent.change(screen.getByLabelText("名称"), {
+      target: { value: "Box" },
+    });
+    fireEvent.change(screen.getByLabelText("主机"), {
+      target: { value: "host.example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("用户名"), {
+      target: { value: "zoder" },
+    });
+    fireEvent.change(screen.getByLabelText("端口"), {
+      target: { value: "22" },
+    });
+    fireEvent.change(screen.getByLabelText("远程启动命令"), {
+      target: { value: "goose acp" },
+    });
+    fireEvent.change(screen.getByLabelText("远程工作目录"), {
+      target: { value: "/srv/app" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    const trustDialog = await screen.findByRole("dialog", {
+      name: "确认外部后端“Box”",
+    });
+    expect(trustDialog).toHaveAttribute("aria-modal", "true");
+    expect(trustDialog).toHaveFocus();
+
+    fireEvent.keyDown(trustDialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(create).toHaveFocus();
   });
 
   it("offers no cancel entry while idle or connected", async () => {

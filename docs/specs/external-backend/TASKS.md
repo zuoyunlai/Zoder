@@ -55,3 +55,7 @@
 - [x] T033 [FR-016] 用已安装的四个后端手工验证预设：`goose acp`、Claude Code 适配器、`codex-acp`、`gemini --acp`；记录成功/失败、实际能力与 Windows 运行条件。
 - [x] T034 [FR-017] 在 `ui/src/state/store.ts` 增加 `resolveMcpServers(backendId)`，外部/SSH 后端默认不发送本地 stdio MCP 条目；在 `ui/src/mcp.ts` 与 `session/new`/`session/load` 调用点接入并补测试。
 - [x] T035 [FR-015] 增加“杀死外部子进程后不启动内置 sidecar”的测试，覆盖 `scheduleReconnect`、`backend_restart` 与 UI 状态重置。证据：`ui/src/state/reconnect.test.ts:546`（`never starts the bundled sidecar when an external child is killed (scheduleReconnect, restart_backend, UI reset)`）；`apps/desktop/src-tauri/src/bootstrap.rs:4049`、`:4122`、`:4187`、`:4224` 的 `restart_external_*` 测试分别覆盖重启外部 stdio/SSH、缺失 profile 与 profile 变为 bundled，均断言不启动内置 sidecar。
+
+## Phase 7: 收敛
+
+- [x] T036 [FR-013] 将后端配置校验与操作错误（`backend.rs` 的 `validate_profile`/保存删除选择错误、`BackendSettings.tsx` 直接渲染的 `problems`/`error`）接入中英文成对文案或本地化键映射，确保中英文界面都可用；补 i18n 与组件测试。per PRODUCT.md FR-013 与验收标准、BackendSettings.tsx:256,271,982,993,1315 (partial)

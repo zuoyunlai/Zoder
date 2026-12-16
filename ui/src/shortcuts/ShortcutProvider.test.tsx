@@ -458,6 +458,44 @@ describe("ShortcutProvider", () => {
     expect(topEscape).not.toHaveBeenCalled();
   });
 
+  it("lets a dialog declare a global command passthrough", () => {
+    const paletteRun = vi.fn();
+    const otherRun = vi.fn();
+    function Dialog(): ReactElement {
+      useShortcutScope("dialog", { passthrough: ["palette.open"] });
+      return <input aria-label="field" />;
+    }
+    render(
+      <ShortcutProvider
+        commands={[
+          command({
+            id: "palette.open",
+            defaultBindings: [{ key: "k", ctrl: true }],
+            allowInInput: true,
+            run: paletteRun,
+          }),
+          command({
+            id: "global.other",
+            defaultBindings: [{ key: "j", ctrl: true }],
+            allowInInput: true,
+            run: otherRun,
+          }),
+        ]}
+      >
+        <Dialog />
+      </ShortcutProvider>,
+    );
+    const input = screen.getByLabelText("field");
+
+    const allowed = fireEvent.keyDown(input, { key: "k", ctrlKey: true });
+    expect(paletteRun).toHaveBeenCalledTimes(1);
+    expect(allowed).toBe(false);
+
+    const blocked = fireEvent.keyDown(input, { key: "j", ctrlKey: true });
+    expect(otherRun).not.toHaveBeenCalled();
+    expect(blocked).toBe(true);
+  });
+
   it("keeps a controlled input inside a dialog usable", () => {
     const paletteRun = vi.fn();
     function Dialog(): ReactElement {

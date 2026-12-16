@@ -14,6 +14,7 @@ import {
   resetBinding,
   useShortcutBindings,
 } from "../../shortcuts/store";
+import { useShortcutRecorder } from "../../shortcuts/ShortcutProvider";
 import type {
   ShortcutBinding,
   ShortcutCommandMeta,
@@ -82,31 +83,23 @@ export function KeyboardSettings() {
   const submitRef = useRef(submit);
   submitRef.current = submit;
 
-  useEffect(() => {
-    if (recordingId === null) return;
-    const commandId = recordingId;
-
-    function onKeyDown(event: KeyboardEvent) {
-      // Capture phase on window: the dispatcher listens in the bubble phase, so a
-      // recorded Ctrl+K never opens the palette and Escape never closes the dialog.
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.key === "Escape") {
-        setRecordingId(null);
-        return;
-      }
-      const binding = bindingFromEvent(event);
-      // Bare modifiers, IME composition, auto-repeat and AltGr keep waiting.
-      if (binding === null) return;
+  useShortcutRecorder(recordingId !== null, (event) => {
+    // Handled inside the provider's single window listener: a recorded Ctrl+K
+    // never opens the palette and Escape never closes the dialog.
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.key === "Escape") {
       setRecordingId(null);
-      submitRef.current(commandId, [binding]);
+      return;
     }
-
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [recordingId]);
+    const binding = bindingFromEvent(event);
+    // Bare modifiers, IME composition, auto-repeat and AltGr keep waiting.
+    if (binding === null) return;
+    const commandId = recordingId;
+    if (commandId === null) return;
+    setRecordingId(null);
+    submitRef.current(commandId, [binding]);
+  });
 
   // A query change can hide the row being recorded; the swallowed keys cannot
   // reach the search box, so this only covers programmatic/paste changes.

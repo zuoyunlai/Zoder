@@ -211,13 +211,22 @@ export function SessionList({
   } | null>(null);
 
   /** Title and `aria-keyshortcuts` for a control that triggers `commandId` (FR-008). */
-  function shortcutHint(commandId: string, label: string) {
+  function shortcutHint(
+    commandId: string,
+    label: string,
+    accessibleLabel: string = label,
+  ) {
     const meta = DEFAULT_SHORTCUT_COMMANDS.find(
       (command) => command.id === commandId,
     );
     const bindings = meta ? effectiveBindings(meta, shortcutBindings) : [];
     return {
       title: labeledBindingHint(label, bindings, t("未绑定")),
+      "aria-label": labeledBindingHint(
+        accessibleLabel,
+        bindings,
+        t("未绑定"),
+      ),
       // Hyphenated on purpose: React drops the camelCase aria-* keys it does not map.
       "aria-keyshortcuts":
         bindings.length > 0 ? bindings.map(ariaBinding).join(" ") : undefined,
@@ -487,8 +496,11 @@ export function SessionList({
                 </button>
                 <button
                   type="button"
-                  aria-label={t("在 {name} 新建会话", { name: group.name })}
-                  {...shortcutHint("session.new", t("在此工作区新建会话"))}
+                  {...shortcutHint(
+                    "session.new",
+                    t("在此工作区新建会话"),
+                    t("在 {name} 新建会话", { name: group.name }),
+                  )}
                   onClick={() =>
                     onNewSession(group.project ?? createProject(group.path))
                   }

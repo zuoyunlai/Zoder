@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PermissionOption } from "@agentclientprotocol/sdk";
 import { Check, Copy } from "lucide-react";
 import { useT } from "../i18n";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 export interface PermissionDialogProps {
   permission: {
@@ -55,6 +56,8 @@ export function PermissionDialog({
   const t = useT();
   const firstAllow = useRef<HTMLButtonElement | null>(null);
   const [detailsCopied, setDetailsCopied] = useState(false);
+  const openerRef = useRef<HTMLElement | null>(null);
+  useShortcutScope("dialog", { onEscape: onReject });
   const firstAllowIndex = permission.options.findIndex(
     (option) => !isReject(option),
   );
@@ -71,6 +74,18 @@ export function PermissionDialog({
   }
 
   useEffect(() => {
+    openerRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    return () => {
+      const opener = openerRef.current;
+      openerRef.current = null;
+      opener?.focus?.();
+    };
+  }, []);
+
+  useEffect(() => {
     firstAllow.current?.focus();
   }, [permission]);
 
@@ -81,12 +96,6 @@ export function PermissionDialog({
         aria-modal="true"
         aria-labelledby="permission-dialog-title"
         tabIndex={-1}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            onReject();
-          }
-        }}
         className="app-dialog w-full max-w-md rounded-2xl p-6"
       >
         <div className="flex items-center gap-2">

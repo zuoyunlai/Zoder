@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../platform/policy";
 import { BookOpen, Bot, Cable, CalendarClock, Check, Copy, Cpu, FileText, FolderLock, FolderOpen, GraduationCap, History, Info, Keyboard, Languages, LayoutGrid, ListChecks, Lock, MessageSquare, Package, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Users, Webhook, X } from "lucide-react";
@@ -277,11 +278,26 @@ export function SettingsDialog({
   const [navQuery, setNavQuery] = useState("");
   const contentRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  useShortcutScope("dialog", {
+    onEscape: onClose,
+    isEnabled: () => open,
+    passthrough: ["palette.open"],
+  });
 
   useEffect(() => {
-    // Escape only reaches the subtree handler from inside it; the dialog must
-    // hold focus while open (FR-003).
-    if (open) dialogRef.current?.focus();
+    if (!open) return;
+    openerRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    dialogRef.current?.focus();
+    return () => {
+      const opener = openerRef.current;
+      openerRef.current = null;
+      opener?.focus?.();
+    };
   }, [open]);
 
   useEffect(() => {
@@ -327,12 +343,6 @@ export function SettingsDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-dialog-title"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            onClose();
-          }
-        }}
         className="app-dialog flex h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl md:flex-row"
       >
         <aside className="app-scroll flex max-h-[40vh] shrink-0 flex-col overflow-y-auto border-b border-border/70 bg-sidebar/70 md:max-h-none md:w-56 md:border-b-0 md:border-r">

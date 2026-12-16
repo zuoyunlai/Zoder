@@ -33,4 +33,11 @@
 - [x] T017 [FR-005] [NFR-004] 在 `KeyboardSettings.test.tsx` 覆盖搜索、录制、冲突、重启持久化、未知 id 忽略与恢复默认。
 - [x] T018 [FR-007] 在 `ui/e2e/` 增加快捷键序列用例，覆盖设置、命令面板、新会话、终端标签；浏览器模式只跑核心子集。
 - [ ] T019 [FR-001] [FR-002] 在交付说明记录 `browserAcceleratorKeys: false`、WebView2 保留组合与输入法/键盘布局手工矩阵结果；运行 `npm --prefix ui test -- --run`、`npm --prefix ui run build` 与 `scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat`，提交前跑完整 presubmit。（未勾原因：`docs/specs/keyboard-shortcuts/DELIVERY.md` 已如实记录配置位置、保留组合、自动测试覆盖与未验证项，UI 单测与构建已通过；但真机 WebView2 默认绑定逐项验证与输入法/键盘布局手工矩阵需要真实桌面 WebView2 和系统输入法/布局，当前自动化环境无法验证，不能伪造结果。补齐真机记录后再勾。）
-- [x] T020 [FR-002] 为默认表补齐缺失动作：上下会话（基于可见会话计算并处理流式禁用）、文件 Dock 切换、重命名当前会话、终端标签 imperative handle 或 store 动作；每条补启用/禁用测试。
+- [x] T020 [FR-002] 为默认表补齐缺失动作：上下会话（基于可见会话计算并处理流式禁用）、文件 Dock 切换、重命名当前会话、终端标签由 `TerminalPanel` 以 terminal scope contribution（`useShortcutScope("terminal", { commands })`）贡献创建/关闭动作；每条补启用/禁用测试。
+
+## Phase 5: 收敛
+
+- [x] T021 [NFR-002] 消除录制快捷键时的第二个窗口级 `keydown` 监听：让 `KeyboardSettings` 录制改走统一分发器（或等效单监听模式），保证任意时刻窗口级 `keydown` 监听数为 1，并补监听计数测试。per PRODUCT.md NFR-002 与验收标准、TECH.md:142 (contradicts)
+- [x] T022 [FR-003] 统一剩余弹层（`SettingsDialog`、`BackendTrustDialog`、`BackendSettings` 表单、`PermissionDialog`、`SessionRenameDialog`、`NewProjectDialog`、`WorkspaceTrustDialog`、`ArchiveManager` 等）的 Escape 关闭路径到 `useShortcutScope("dialog")`，保存打开前焦点并在关闭后恢复到触发元素，补组件与叠层测试。per PRODUCT.md FR-003 与验收标准、TECH.md:87-98,151 (partial)
+- [x] T023 [FR-006] 使常用动作按钮的可访问名称包含快捷键说明（当前 `title`/`aria-keyshortcuts` 不进入 accessible name），同时保留 `aria-keyshortcuts` 与可读提示，补可访问性测试。per PRODUCT.md FR-006 与验收标准 (partial)
+- [x] T024 [FR-013] 同步 `docs/specs/keyboard-shortcuts/TECH.md:72` 与 `TASKS.md` T020 中终端标签“imperative handle 或上移到 store”的过时描述到已实现的 terminal scope contribution 机制。per TECH.md:72 / TASKS.md:36 与 TerminalPanel.tsx:393 (contradicts)

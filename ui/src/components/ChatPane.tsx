@@ -293,7 +293,11 @@ export function ChatPane({
               }
             }}
             placeholder={t("在会话中查找")}
-            aria-label={t("在会话中查找")}
+            aria-label={labeledBindingHint(
+              t("在会话中查找"),
+              findBindings,
+              t("未绑定"),
+            )}
             title={labeledBindingHint(
               t("在会话中查找"),
               findBindings,

@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { renderWithShortcuts as render } from "../test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SideChatState } from "../state/store";
 import { setLanguage } from "../i18n";

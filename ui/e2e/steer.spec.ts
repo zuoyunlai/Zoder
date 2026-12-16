@@ -5,7 +5,7 @@ const bootstrap = `/?acp=${FAKE_AGENT_WS_URL}&token=test-token&cwd=C%3A%5Cproj`;
 
 test.beforeEach(async ({ page }) => {
   await page.goto(bootstrap);
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
 });
 
 test("drops attachments when starting another chat", async ({ page }) => {
@@ -16,7 +16,7 @@ test("drops attachments when starting another chat", async ({ page }) => {
   });
   await expect(page.getByText("notes.txt", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
 
   await expect(page.getByText("notes.txt", { exact: true })).toHaveCount(0);
 });

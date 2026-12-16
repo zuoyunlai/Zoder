@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useT } from "../i18n";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 export interface WorkspaceTrustDialogProps {
   open: boolean;
@@ -18,9 +19,25 @@ export function WorkspaceTrustDialog({
 }: WorkspaceTrustDialogProps) {
   const t = useT();
   const trustRef = useRef<HTMLButtonElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  useShortcutScope("dialog", {
+    onEscape: onCancel,
+    isEnabled: () => open,
+  });
 
   useEffect(() => {
-    if (open) trustRef.current?.focus();
+    if (!open) return;
+    openerRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    trustRef.current?.focus();
+    return () => {
+      const opener = openerRef.current;
+      openerRef.current = null;
+      opener?.focus?.();
+    };
   }, [open]);
 
   if (!open) return null;
@@ -31,13 +48,6 @@ export function WorkspaceTrustDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="workspace-trust-title"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            // Consume the key so the window dispatcher skips it (FR-003).
-            event.preventDefault();
-            onCancel();
-          }
-        }}
         className="app-dialog w-full max-w-md rounded-2xl p-6"
       >
         <h2 id="workspace-trust-title" className="text-lg font-semibold">

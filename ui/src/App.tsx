@@ -1744,8 +1744,11 @@ export default function App() {
       (command) => command.id === commandId,
     );
     const bindings = meta ? effectiveBindings(meta, shortcutBindings) : [];
+    const hint = labeledBindingHint(label, bindings, t("未绑定"));
     return {
-      title: labeledBindingHint(label, bindings, t("未绑定")),
+      title: hint,
+      // Accessible names include the shortcut hint (FR-006), unlike `title` alone.
+      "aria-label": hint,
       // Hyphenated on purpose: React drops the camelCase aria-* keys it does not map.
       "aria-keyshortcuts":
         bindings.length > 0 ? bindings.map(ariaBinding).join(" ") : undefined,
@@ -1769,7 +1772,6 @@ export default function App() {
         <button
           type="button"
           onClick={() => setLeftOpen(false)}
-          aria-label={t("收起左侧栏")}
           {...shortcutHint("sidebar.toggle", t("收起左侧栏"))}
           className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
@@ -1814,7 +1816,6 @@ export default function App() {
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            aria-label={t("设置")}
             {...shortcutHint("app.settings", t("设置"))}
             className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
           >
@@ -2335,7 +2336,6 @@ export default function App() {
               <button
                 type="button"
                 onClick={toggleLeft}
-                aria-label={leftOpen ? t("收起左侧栏") : t("打开左侧栏")}
                 {...shortcutHint(
                   "sidebar.toggle",
                   leftOpen ? t("收起左侧栏") : t("打开左侧栏"),

@@ -123,6 +123,7 @@ const sshInfo: TerminalInfo = {
 
 let terminalList: TerminalInfo[] = [];
 let startCount = 0;
+let sshStartCount = 0;
 
 function snapshotIds(): string[] {
   return invokeMock.mock.calls
@@ -139,7 +140,14 @@ describe("TerminalPanel", () => {
     isTauriMock.mockReturnValue(true);
     terminalList = [];
     startCount = 0;
-    useAppStore.setState({ terminalTabs: [], activeTerminalId: null });
+    sshStartCount = 0;
+    useAppStore.setState({
+      terminalTabs: [],
+      activeTerminalId: null,
+      workspaceScope: "local",
+      remoteProfileId: null,
+      remoteState: "idle",
+    });
     invokeMock.mockImplementation(async (command: string, args?: unknown) => {
       if (command === "terminal_list") return terminalList;
       if (command === "terminal_start") {
@@ -148,9 +156,26 @@ describe("TerminalPanel", () => {
       }
       if (command === "terminal_snapshot") return "history";
       if (command === "terminal_resize") return info;
+      if (command === "backend_list") {
+        return {
+          activeId: "bundled",
+          profiles: [{ id: "prod", name: "Production" }],
+        };
+      }
+      if (command === "terminal_start_ssh") {
+        sshStartCount += 1;
+        const started = args as { profileId: string; workspace: string };
+        return {
+          ...sshInfo,
+          id: `ssh-${sshStartCount}`,
+          profileId: started.profileId,
+          cwd: started.workspace,
+        };
+      }
       if (command === "terminal_restart") {
         const restarted = args as { id: string; workspace: string };
-        return { ...info, id: restarted.id, cwd: restarted.workspace };
+        const base = restarted.id === "ssh-1" ? sshInfo : info;
+        return { ...base, id: restarted.id, cwd: restarted.workspace };
       }
       return undefined;
     });
@@ -165,14 +190,23 @@ describe("TerminalPanel", () => {
     renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
 
-    const newTab = screen.getByRole("button", { name: "新建终端" });
+    const newTab = screen.getByRole("button", {
+      name: "新建终端 (Ctrl+Shift+T)",
+    });
     expect(newTab).toHaveAttribute("title", "新建终端 (Ctrl+Shift+T)");
+    expect(newTab).toHaveAttribute("aria-label", "新建终端 (Ctrl+Shift+T)");
     expect(newTab).toHaveAttribute("aria-keyshortcuts", "Control+Shift+T");
 
     const title = screen.getAllByRole("tab")[0].textContent ?? "";
-    const close = screen.getByRole("button", { name: `关闭终端 ${title}` });
+    const close = screen.getByRole("button", {
+      name: `关闭终端 ${title} (Ctrl+Shift+W)`,
+    });
     expect(close).toHaveAttribute(
       "title",
+      `关闭终端 ${title} (Ctrl+Shift+W)`,
+    );
+    expect(close).toHaveAttribute(
+      "aria-label",
       `关闭终端 ${title} (Ctrl+Shift+W)`,
     );
     expect(close).toHaveAttribute("aria-keyshortcuts", "Control+Shift+W");
@@ -185,12 +219,20 @@ describe("TerminalPanel", () => {
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
 
     const title = screen.getAllByRole("tab")[0].textContent ?? "";
-    const close = screen.getByRole("button", { name: `关闭终端 ${title}` });
+    const close = screen.getByRole("button", {
+      name: `关闭终端 ${title} (未绑定)`,
+    });
     expect(close).toHaveAttribute("title", `关闭终端 ${title} (未绑定)`);
+    expect(close).toHaveAttribute(
+      "aria-label",
+      `关闭终端 ${title} (未绑定)`,
+    );
     expect(close).not.toHaveAttribute("aria-keyshortcuts");
 
     // The sibling command keeps its own key.
-    const newTab = screen.getByRole("button", { name: "新建终端" });
+    const newTab = screen.getByRole("button", {
+      name: "新建终端 (Ctrl+Shift+T)",
+    });
     expect(newTab).toHaveAttribute("title", "新建终端 (Ctrl+Shift+T)");
   });
 
@@ -318,7 +360,7 @@ describe("TerminalPanel", () => {
     renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
 
-    fireEvent.click(screen.getAllByRole("button", { name: "新建终端" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /^新建终端/ })[0]);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
     expect(screen.getAllByRole("tab")[1]).toHaveAttribute(
       "aria-selected",
@@ -334,9 +376,8 @@ describe("TerminalPanel", () => {
       "true",
     );
 
-    const title = first.textContent ?? "";
     fireEvent.click(
-      screen.getByRole("button", { name: `关闭终端 ${title}` }),
+      screen.getAllByRole("button", { name: /^关闭终端 / })[0],
     );
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("terminal_stop", {
@@ -349,7 +390,7 @@ describe("TerminalPanel", () => {
   it("marks tabs with independent exit codes", async () => {
     renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
-    fireEvent.click(screen.getAllByRole("button", { name: "新建终端" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /^新建终端/ })[0]);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
 
     listeners.get("terminal://exit")?.({ payload: { id: "term-1", code: 2 } });
@@ -376,14 +417,14 @@ describe("TerminalPanel", () => {
 
     expect(await screen.findByText("最多 8 个终端")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "新建终端" }),
+      screen.getByRole("button", { name: /^新建终端/ }),
     ).toBeDisabled();
   });
 
   it("moves between tabs with the arrow keys and opens one with the shortcut", async () => {
     renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
-    fireEvent.click(screen.getAllByRole("button", { name: "新建终端" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /^新建终端/ })[0]);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
 
     const first = screen.getAllByRole("tab")[0];
@@ -411,7 +452,7 @@ describe("TerminalPanel", () => {
   it("closes the active tab with Ctrl+Shift+W inside the terminal", async () => {
     renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
-    fireEvent.click(screen.getAllByRole("button", { name: "新建终端" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /^新建终端/ })[0]);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
 
     const [firstTab, active] = screen.getAllByRole("tab");
@@ -519,7 +560,7 @@ describe("TerminalPanel", () => {
   it("keeps tabs and processes across ten remounts", async () => {
     const view = renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
-    fireEvent.click(screen.getAllByRole("button", { name: "新建终端" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /^新建终端/ })[0]);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
     terminalList = [
       { ...info, id: "term-1", running: true },
@@ -550,7 +591,7 @@ describe("TerminalPanel", () => {
       await screen.findByText(/终端启动失败：.*no conpty/),
     ).toBeInTheDocument();
     expect(
-      screen.getAllByRole("button", { name: "新建终端" }).length,
+      screen.getAllByRole("button", { name: /^新建终端/ }).length,
     ).toBeGreaterThan(0);
   });
 
@@ -568,10 +609,10 @@ describe("TerminalPanel", () => {
     expect(badge).toHaveTextContent("SSH");
     const tab = screen.getByRole("tab");
     expect(tab).toHaveTextContent("SSH");
-    expect(tab).toHaveTextContent("prod");
+    expect(tab).toHaveTextContent("SSH: prod");
     // The header names the profile and keeps the POSIX cwd untouched (FR-006).
     expect(
-      screen.getAllByText(/SSH · prod · \/srv\/app/).length,
+      screen.getAllByText(/SSH: prod · \/srv\/app/).length,
     ).toBeGreaterThan(0);
   });
 
@@ -611,7 +652,9 @@ describe("TerminalPanel", () => {
     const tabs = screen.getAllByRole("tab");
     expect(tabs).toHaveLength(2);
     expect(
-      screen.getByRole("button", { name: "关闭终端 SSH prod" }),
+      screen.getByRole("button", {
+        name: "关闭终端 SSH: prod (Ctrl+Shift+W)",
+      }),
     ).toBeInTheDocument();
 
     fireEvent.click(tabs[1]);
@@ -624,7 +667,7 @@ describe("TerminalPanel", () => {
     );
   });
 
-  it("hides the restart button for an exited ssh terminal", async () => {
+  it("restarts an exited ssh terminal through the shared restart path", async () => {
     terminalList = [{ ...sshInfo, running: false, exitCode: 0 }];
     useAppStore.setState({
       terminalTabs: [{ id: "ssh-1", title: "prod", workspace: "/srv/app" }],
@@ -634,10 +677,18 @@ describe("TerminalPanel", () => {
     renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await screen.findByTestId("terminal-ssh-badge");
 
-    // T012 rejects `terminal_restart` for SSH, so the panel offers no restart.
-    expect(screen.queryByRole("button", { name: "重启" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "重启" }));
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("terminal_restart", {
+        id: "ssh-1",
+        workspace: "/srv/app",
+      }),
+    );
     expect(
-      screen.getByRole("button", { name: "关闭终端 SSH prod" }),
+      screen.getByRole("button", {
+        name: "关闭终端 SSH: prod (Ctrl+Shift+W)",
+      }),
     ).toBeInTheDocument();
   });
 
@@ -674,7 +725,7 @@ describe("TerminalPanel", () => {
     // The shared replay path is used for the new SSH tab as well.
     await waitFor(() => expect(snapshotIds()).toContain("ssh-1"));
     expect(
-      screen.getAllByText(/SSH · prod · \/srv\/app/).length,
+      screen.getAllByText(/SSH: prod · \/srv\/app/).length,
     ).toBeGreaterThan(0);
   });
 
@@ -725,9 +776,9 @@ describe("TerminalPanel", () => {
       expect(screen.getByRole("tab")).toHaveTextContent("退出码 127"),
     );
     expect(screen.getAllByText("退出码 127").length).toBeGreaterThan(1);
-    // The exit keeps the SSH identity, so restart stays hidden (finding e).
+    // The exit keeps the SSH identity, and the restart path stays available.
     expect(screen.getByTestId("terminal-ssh-badge")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "重启" })).toBeNull();
+    expect(screen.getByRole("button", { name: "重启" })).toBeInTheDocument();
   });
 
   it("closes_an_ssh_tab_without_touching_the_local_one", async () => {
@@ -740,7 +791,9 @@ describe("TerminalPanel", () => {
     await screen.findByTestId("terminal-ssh-badge");
 
     fireEvent.click(
-      screen.getByRole("button", { name: "关闭终端 SSH prod" }),
+      screen.getByRole("button", {
+        name: "关闭终端 SSH: prod (Ctrl+Shift+W)",
+      }),
     );
 
     // Closing routes through `terminal_stop`, which kills and waits the child.
@@ -755,6 +808,88 @@ describe("TerminalPanel", () => {
     expect(invokeMock).not.toHaveBeenCalledWith("terminal_stop", {
       id: "term-1",
     });
+  });
+
+  it("starts an ssh tab when the workspace scope is remote", async () => {
+    useAppStore.setState({
+      workspace: "/srv/app",
+      workspaceScope: "remote",
+      remoteState: "connected",
+      remoteProfileId: "prod",
+    });
+    renderPanel(<TerminalPanel workspace="/srv/app" />);
+
+    const tab = await screen.findByRole("tab");
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("terminal_start_ssh", {
+        profileId: "prod",
+        workspace: "/srv/app",
+      }),
+    );
+    expect(
+      invokeMock.mock.calls.some(([command]) => command === "terminal_start"),
+    ).toBe(false);
+    expect(tab).toHaveTextContent("SSH: Production");
+    expect(screen.getByTestId("terminal-ssh-badge")).toHaveTextContent("SSH:");
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /^新建终端/ })[0],
+    );
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
+    expect(
+      invokeMock.mock.calls.filter(
+        ([command]) => command === "terminal_start_ssh",
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("refuses to start an ssh tab before a remote workspace is connected", async () => {
+    setLanguage("en");
+    try {
+      useAppStore.setState({
+        workspace: "/srv/app",
+        workspaceScope: "remote",
+        remoteState: "idle",
+        remoteProfileId: null,
+      });
+      renderPanel(<TerminalPanel workspace="/srv/app" />);
+
+      expect(
+        await screen.findByText(/Connect to the remote workspace first/),
+      ).toBeInTheDocument();
+      expect(
+        invokeMock.mock.calls.some(
+          ([command]) =>
+            command === "terminal_start_ssh" || command === "terminal_start",
+        ),
+      ).toBe(false);
+    } finally {
+      setLanguage("zh");
+    }
+  });
+
+  it("keeps ssh terminal output out of the session transcript", async () => {
+    terminalList = [sshInfo];
+    useAppStore.setState({
+      terminalTabs: [sshTab],
+      activeTerminalId: "ssh-1",
+    });
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+    await waitFor(() => expect(terminalState.instances).toHaveLength(1));
+    await waitFor(() => expect(listeners.has("terminal://output")).toBe(true));
+    const itemsBefore = useAppStore.getState().items;
+    const stateBefore = JSON.stringify(useAppStore.getState().items);
+
+    listeners.get("terminal://output")?.({
+      payload: { id: "ssh-1", data: "secret remote output" },
+    });
+    listeners.get("terminal://exit")?.({
+      payload: { id: "ssh-1", code: 0 },
+    });
+
+    expect(terminalState.instances[0].writes).toContain("secret remote output");
+    expect(useAppStore.getState().items).toBe(itemsBefore);
+    expect(JSON.stringify(useAppStore.getState().items)).toBe(stateBefore);
   });
 
   // R4c: the terminal panel is part of the remote surface, so its copy has to

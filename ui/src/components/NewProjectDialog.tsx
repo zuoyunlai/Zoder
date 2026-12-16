@@ -4,6 +4,7 @@ import { getPlatformCapabilities } from "../platform/policy";
 import { useT } from "../i18n";
 import { workspaceName } from "../workspace";
 import { createVersionedStorage } from "../settings/schema";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 const RECENT_PROJECTS_KEY = "zoder.recentProjects";
 const MAX_RECENT_PROJECTS = 5;
@@ -55,9 +56,19 @@ export function NewProjectDialog({
   const [busy, setBusy] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
   const nameRef = useRef<HTMLInputElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  useShortcutScope("dialog", {
+    onEscape: onClose,
+    isEnabled: () => open,
+  });
 
   useEffect(() => {
     if (!open) return;
+    openerRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     setName("");
     setPath("");
     setNameEdited(false);
@@ -65,6 +76,11 @@ export function NewProjectDialog({
     setBusy(false);
     setRecent(loadRecentProjects());
     nameRef.current?.focus();
+    return () => {
+      const opener = openerRef.current;
+      openerRef.current = null;
+      opener?.focus?.();
+    };
   }, [open]);
 
   if (!open) return null;
@@ -97,12 +113,6 @@ export function NewProjectDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-project-title"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            onClose();
-          }
-        }}
         className="app-dialog w-full max-w-md rounded-2xl p-6"
       >
         <h2 id="new-project-title" className="text-lg font-semibold">

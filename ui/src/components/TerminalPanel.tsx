@@ -10,6 +10,8 @@ import { effectiveBindings } from "../shortcuts/conflicts";
 import { ariaBinding, labeledBindingHint } from "../shortcuts/format";
 import { useShortcutBindings } from "../shortcuts/store";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
+import { listBackends } from "../backendAdmin";
+import { localizeBackendMessage } from "../backendMessages";
 
 export interface TerminalInfo {
   id: string;
@@ -92,9 +94,17 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
 
   const activeTab = tabs.find((tab) => tab.id === activeId) ?? null;
   const activeRuntime = activeId ? runtime[activeId] : undefined;
-  // T012 exposes `kind`/`profileId`; an SSH terminal cannot be restarted (FR-006
-  // restart stays with T014), so the panel only offers stop/close for it.
   const activeIsSsh = activeRuntime?.kind === "ssh";
+
+  async function remoteProfileName(profileId: string): Promise<string> {
+    try {
+      const list = await listBackends();
+      const name = list.profiles.find((profile) => profile.id === profileId)?.name;
+      return name && name.trim() !== "" ? name : profileId;
+    } catch {
+      return profileId;
+    }
+  }
 
   async function createTab(targetWorkspace: string) {
     if (!targetWorkspace) {
@@ -103,6 +113,37 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
     }
     if (useAppStore.getState().terminalTabs.length >= MAX_TABS) {
       setError(t("最多 {count} 个终端").replace("{count}", String(MAX_TABS)));
+      return;
+    }
+    const state = useAppStore.getState();
+    if (state.workspaceScope === "remote") {
+      const profileId = state.remoteProfileId;
+      if (!profileId) {
+        setError(t("请先连接远程工作区"));
+        return;
+      }
+      setStarting(true);
+      setError(null);
+      try {
+        const started = await invoke<TerminalInfo>("terminal_start_ssh", {
+          profileId,
+          workspace: targetWorkspace,
+        });
+        const title = await remoteProfileName(profileId);
+        addTerminalTab({
+          id: started.id,
+          title,
+          workspace: targetWorkspace,
+        });
+        setRuntime((previous) => ({
+          ...previous,
+          [started.id]: runtimeFromInfo(started),
+        }));
+      } catch (failure) {
+        setError(String(failure));
+      } finally {
+        setStarting(false);
+      }
       return;
     }
     setStarting(true);
@@ -511,7 +552,7 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
           const badge = t("SSH");
           // The close button names the tab exactly as the tab reads, so the
           // accessible name and the visible label never drift apart.
-          const displayTitle = isSsh ? `${badge} ${tab.title}` : tab.title;
+          const displayTitle = isSsh ? `${badge}: ${tab.title}` : tab.title;
           const closeLabel = t("关闭终端 {title}").replace(
             "{title}",
             displayTitle,
@@ -541,7 +582,7 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
                     className="rounded border border-border px-1 text-[10px] text-muted-foreground"
                     data-testid="terminal-ssh-badge"
                   >
-                    {badge}{" "}
+                    {badge}:{" "}
                   </span>
                 ) : null}
                 <span className="max-w-36 truncate">{tab.title}</span>
@@ -558,7 +599,11 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
               </button>
               <button
                 type="button"
-                aria-label={closeLabel}
+                aria-label={labeledBindingHint(
+                  closeLabel,
+                  closeTabBindings,
+                  t("未绑定"),
+                )}
                 title={labeledBindingHint(
                   closeLabel,
                   closeTabBindings,
@@ -579,7 +624,11 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         })}
         <button
           type="button"
-          aria-label={t("新建终端")}
+          aria-label={labeledBindingHint(
+            t("新建终端"),
+            newTabBindings,
+            t("未绑定"),
+          )}
           title={labeledBindingHint(t("新建终端"), newTabBindings, t("未绑定"))}
           aria-keyshortcuts={
             newTabBindings.length > 0
@@ -603,9 +652,7 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         <div className="flex items-center gap-2 border-b border-border px-2 py-1 text-[11px] text-muted-foreground">
           <span className="min-w-0 flex-1 truncate" title={activeTab.workspace}>
             {activeIsSsh
-              ? `${t("SSH")}${
-                  activeRuntime?.profileId ? ` · ${activeRuntime.profileId}` : ""
-                } · ${activeTab.workspace}`
+              ? `${t("SSH")}: ${activeTab.title} · ${activeTab.workspace}`
               : `PowerShell · ${activeTab.workspace}`}
           </span>
           {activeRuntime && !activeRuntime.running ? (
@@ -618,15 +665,13 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
                 : t("已退出")}
             </span>
           ) : null}
-          {activeRuntime?.running || !activeIsSsh ? (
-            <button
-              type="button"
-              onClick={() => void (activeRuntime?.running ? stop() : restart())}
-              className="rounded border border-border px-1.5 py-0.5 hover:text-foreground"
-            >
-              {activeRuntime?.running ? t("停止") : t("重启")}
-            </button>
-          ) : null}
+          <button
+            type="button"
+            onClick={() => void (activeRuntime?.running ? stop() : restart())}
+            className="rounded border border-border px-1.5 py-0.5 hover:text-foreground"
+          >
+            {activeRuntime?.running ? t("停止") : t("重启")}
+          </button>
           <button
             type="button"
             onClick={() => termRef.current?.clear()}
@@ -639,19 +684,18 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
 
       {error ? (
         <div className="px-2 py-1 text-[11px] text-destructive">
-          {t("终端启动失败：{message}").replace("{message}", error)}
+          {t("终端启动失败：{message}").replace(
+            "{message}",
+            localizeBackendMessage(error, t),
+          )}
           {activeTab ? (
-            // An SSH terminal has no restart path yet (T012 finding e), so the
-            // retry only appears for a local terminal.
-            activeIsSsh ? null : (
-              <button
-                type="button"
-                onClick={() => void restart()}
-                className="ml-2 rounded border border-border px-1.5 py-0.5 hover:text-foreground"
-              >
-                {t("重启")}
-              </button>
-            )
+            <button
+              type="button"
+              onClick={() => void restart()}
+              className="ml-2 rounded border border-border px-1.5 py-0.5 hover:text-foreground"
+            >
+              {t("重启")}
+            </button>
           ) : (
             <button
               type="button"

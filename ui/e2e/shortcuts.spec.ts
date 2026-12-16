@@ -5,7 +5,7 @@ const bootstrap = `/?acp=${FAKE_AGENT_WS_URL}&token=test-token&cwd=C%3A%5C`;
 
 test.beforeEach(async ({ page }) => {
   await page.goto(bootstrap);
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
 });
 
 test("opens settings with Ctrl+, and closes it with Escape", async ({
@@ -83,7 +83,7 @@ test("opens the terminal dock with Ctrl+J in the browser subset", async ({
     );
   });
   await page.reload();
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
 
   await page.keyboard.press("Control+j");
   await expect(page.getByText("终端仅桌面端可用")).toBeVisible();

@@ -8,7 +8,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("forks a chat from a user message and switches back", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   const composer = page.getByPlaceholder("发送消息，/ 调用指令");
   await composer.fill("hello");
   await composer.press("Enter");

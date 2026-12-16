@@ -3,7 +3,7 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
+  
   screen,
   within,
 } from "@testing-library/react";
@@ -12,6 +12,8 @@ import { DEFAULT_SHORTCUT_COMMANDS } from "../../shortcuts/defaults";
 import { formatBinding } from "../../shortcuts/format";
 import { getShortcutBindings, resetAll, setBinding } from "../../shortcuts/store";
 import { KeyboardSettings } from "./KeyboardSettings";
+
+import { renderWithShortcuts as render } from "../../test-utils";
 
 function rowOf(commandId: string): HTMLElement {
   const row = document.querySelector<HTMLElement>(
@@ -53,6 +55,7 @@ afterEach(() => {
   resetAll();
   setLanguage("zh");
   localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 describe("KeyboardSettings", () => {
@@ -158,6 +161,39 @@ describe("KeyboardSettings", () => {
     const after = press({ key: "q", ctrlKey: true });
     expect(after.defaultPrevented).toBe(false);
     expect(getShortcutBindings()).toEqual({});
+  });
+
+  it("records through the single window keydown listener (NFR-002)", () => {
+    const add = vi.spyOn(window, "addEventListener");
+    const remove = vi.spyOn(window, "removeEventListener");
+    const count = (calls: unknown[][]) =>
+      calls.filter(([type]) => type === "keydown").length;
+
+    const view = render(<KeyboardSettings />);
+    expect(count(add.mock.calls)).toBe(1);
+
+    add.mockClear();
+    remove.mockClear();
+    fireEvent.click(
+      within(rowOf("session.new")).getByRole("button", { name: "录制" }),
+    );
+    press({ key: "q", ctrlKey: true });
+    expect(getShortcutBindings()).toEqual({
+      "session.new": [{ key: "q", ctrl: true }],
+    });
+    expect(count(add.mock.calls)).toBe(0);
+    expect(count(remove.mock.calls)).toBe(0);
+
+    // Cancel path must not register a second listener either.
+    fireEvent.click(
+      within(rowOf("session.new")).getByRole("button", { name: "录制" }),
+    );
+    press({ key: "Escape" });
+    expect(count(add.mock.calls)).toBe(0);
+    expect(count(remove.mock.calls)).toBe(0);
+
+    view.unmount();
+    expect(count(remove.mock.calls)).toBe(1);
   });
 
   it("swallows recorded keys so no other window listener sees them", () => {

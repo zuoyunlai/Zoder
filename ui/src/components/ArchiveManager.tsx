@@ -8,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import { useT } from "../i18n";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 import { useCapability } from "../backendCapabilities";
 import { projectForPath, type Project } from "../projects";
 import { useAppStore } from "../state/store";
@@ -52,11 +53,26 @@ export function ArchiveManager({
   const sessionOpsOff = useCapability("sessionOps") === "off";
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  useShortcutScope("dialog", {
+    onEscape: onClose,
+    isEnabled: () => open,
+  });
 
   useEffect(() => {
     if (!open) return;
+    openerRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     setQuery("");
     searchRef.current?.focus();
+    return () => {
+      const opener = openerRef.current;
+      openerRef.current = null;
+      opener?.focus?.();
+    };
   }, [open]);
 
   const archivedSessions = useMemo(
@@ -115,13 +131,6 @@ export function ArchiveManager({
         role="dialog"
         aria-modal="true"
         aria-labelledby="archive-manager-title"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            // Consume the key so the window dispatcher skips it (FR-003).
-            event.preventDefault();
-            onClose();
-          }
-        }}
         className="app-dialog flex max-h-[80vh] w-full max-w-2xl flex-col rounded-2xl p-6"
       >
         <div className="flex items-start justify-between gap-3">

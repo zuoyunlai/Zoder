@@ -8,7 +8,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("streams a reply and renders a tool card", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   await page.getByPlaceholder("发送消息，/ 调用指令").fill("你好");
   await page.keyboard.press("Enter");
 
@@ -27,7 +27,7 @@ test("restores a session through session/load", async ({ page }) => {
 test("asks for permission before continuing a dangerous turn", async ({
   page,
 }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   await page.getByPlaceholder("发送消息，/ 调用指令").fill("danger");
   await page.keyboard.press("Enter");
 

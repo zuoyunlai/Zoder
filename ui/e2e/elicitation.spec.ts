@@ -8,7 +8,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function startAsking(page: import("@playwright/test").Page) {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   const composer = page.getByPlaceholder("发送消息，/ 调用指令");
   await composer.fill("ask");
   await composer.press("Enter");

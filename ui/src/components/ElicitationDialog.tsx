@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CreateElicitationRequest } from "@agentclientprotocol/sdk";
 import { useT } from "../i18n";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 interface LooseProperty {
   type?: string;
@@ -94,6 +95,8 @@ export function ElicitationDialog({
 }: ElicitationDialogProps) {
   const t = useT();
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  useShortcutScope("dialog", { onEscape: onCancel });
   const isForm = request.mode === "form";
   const schema: LooseSchema = isForm
     ? (((request as { requestedSchema?: LooseSchema }).requestedSchema ??
@@ -103,8 +106,18 @@ export function ElicitationDialog({
     initialValues(schema),
   );
 
-  // The key handler only sees keys aimed inside this subtree, so the dialog
-  // must hold focus; otherwise Escape reaches the dispatcher (FR-003).
+  useEffect(() => {
+    openerRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    return () => {
+      const opener = openerRef.current;
+      openerRef.current = null;
+      opener?.focus?.();
+    };
+  }, []);
+
   useEffect(() => {
     dialogRef.current?.focus();
   }, [request]);
@@ -140,13 +153,6 @@ export function ElicitationDialog({
         aria-label={t("需要补充信息")}
         ref={dialogRef}
         tabIndex={-1}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            // Consume the key so the dispatcher cannot stop the turn (FR-003).
-            event.preventDefault();
-            onCancel();
-          }
-        }}
         className="app-dialog w-[32rem] max-w-full rounded-2xl p-4"
       >
         <h2 className="text-sm font-medium">

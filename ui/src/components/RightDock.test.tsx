@@ -60,12 +60,18 @@ describe("RightDock shortcut hints", () => {
 
     render(<RightDock {...props} mode="browser" onModeChange={() => {}} />);
 
-    const filesTab = screen.getByRole("button", { name: "文件" });
+    const filesTab = screen.getByRole("button", {
+      name: "文件 (Ctrl+Shift+E)",
+    });
     expect(filesTab).toHaveAttribute("title", "文件 (Ctrl+Shift+E)");
+    expect(filesTab).toHaveAttribute("aria-label", "文件 (Ctrl+Shift+E)");
     expect(filesTab).toHaveAttribute("aria-keyshortcuts", "Control+Shift+E");
 
-    const terminalTab = screen.getByRole("button", { name: "终端" });
+    const terminalTab = screen.getByRole("button", {
+      name: "终端 (Ctrl+J)",
+    });
     expect(terminalTab).toHaveAttribute("title", "终端 (Ctrl+J)");
+    expect(terminalTab).toHaveAttribute("aria-label", "终端 (Ctrl+J)");
     expect(terminalTab).toHaveAttribute("aria-keyshortcuts", "Control+J");
 
     // Tabs without a command keep a plain title and no key attribute.
@@ -79,8 +85,9 @@ describe("RightDock shortcut hints", () => {
 
     render(<RightDock {...props} mode="browser" onModeChange={() => {}} />);
 
-    const filesTab = screen.getByRole("button", { name: "文件" });
+    const filesTab = screen.getByRole("button", { name: "文件 (未绑定)" });
     expect(filesTab).toHaveAttribute("title", "文件 (未绑定)");
+    expect(filesTab).toHaveAttribute("aria-label", "文件 (未绑定)");
     expect(filesTab).not.toHaveAttribute("aria-keyshortcuts");
   });
 
@@ -247,16 +254,23 @@ describe("RightDock remote disabled states", () => {
     useAppStore.setState({ workspaceScope: "local" });
   });
 
-  it("disables git, changes and terminal tabs in remote scope", () => {
+  it("disables git and changes tabs in remote scope but keeps the terminal tab", () => {
+    setFeatureEnabled("Terminal", true);
     useAppStore.setState({ workspaceScope: "remote" });
 
     render(<RightDock {...props} mode="files" onModeChange={() => {}} />);
 
     const changesTab = screen.getByRole("button", { name: "代码变更" });
     const gitTab = screen.getByRole("button", { name: "Git" });
+    const terminalTab = screen.getByRole("button", { name: /^终端/ });
     expect(changesTab).toBeDisabled();
     expect(gitTab).toBeDisabled();
     expect(changesTab).toHaveAttribute(
+      "title",
+      REMOTE_UNAVAILABLE_TEXT,
+    );
+    expect(terminalTab).toBeEnabled();
+    expect(terminalTab).not.toHaveAttribute(
       "title",
       REMOTE_UNAVAILABLE_TEXT,
     );

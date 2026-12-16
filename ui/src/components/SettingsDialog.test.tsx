@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent,  screen, waitFor } from "@testing-library/react";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
@@ -12,6 +12,8 @@ import { setUpdateChannel } from "../preferences";
 import { setFeatureEnabled } from "../features";
 import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 import type { ShortcutCommand } from "../shortcuts/types";
+
+import { renderWithShortcuts as render } from "../test-utils";
 
 describe("SettingsDialog", () => {
   beforeEach(() => {
@@ -96,7 +98,7 @@ describe("SettingsDialog", () => {
   it("takes focus when it opens", () => {
     render(<SettingsDialog open onClose={() => {}} />);
 
-    // Escape only reaches the subtree handler from inside it (FR-003).
+    // The shared dialog scope relies on focus staying inside the dialog (FR-003).
     expect(document.activeElement).toBe(screen.getByRole("dialog"));
   });
 
@@ -130,6 +132,20 @@ describe("SettingsDialog", () => {
       fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
     ).toBe(false);
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it("restores focus to the opener when it closes", () => {
+    const trigger = document.createElement("button");
+    trigger.textContent = "open settings";
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const view = render(<SettingsDialog open onClose={() => {}} />);
+    expect(screen.getByRole("dialog")).toHaveFocus();
+
+    view.rerender(<SettingsDialog open={false} onClose={() => {}} />);
+    expect(trigger).toHaveFocus();
+    trigger.remove();
   });
 
   it("restores the last opened section", () => {

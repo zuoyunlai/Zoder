@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent,  screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import { createProject } from "../projects";
 import { useAppStore } from "../state/store";
 import { ArchiveManager } from "./ArchiveManager";
+
+import { renderWithShortcuts as render } from "../test-utils";
 
 const projects = [createProject("C:\\work\\one", "One")];
 const sessions = [
@@ -220,5 +222,30 @@ describe("ArchiveManager", () => {
       fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
     ).toBe(false);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("restores focus to the opener when closed", () => {
+    const trigger = document.createElement("button");
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const view = renderManager();
+    expect(
+      screen.getByRole("dialog").contains(document.activeElement),
+    ).toBe(true);
+    view.rerender(
+      <ArchiveManager
+        open={false}
+        onClose={() => {}}
+        sessions={[]}
+        projects={[]}
+        archivedWorkspaces={[]}
+        onOpenSession={() => {}}
+        onUnarchiveSession={() => {}}
+        onDeleteSession={() => {}}
+        onUnarchiveWorkspace={() => {}}
+      />,
+    );
+    expect(trigger).toHaveFocus();
+    trigger.remove();
   });
 });

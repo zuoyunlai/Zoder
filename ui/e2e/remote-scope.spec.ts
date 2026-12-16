@@ -35,7 +35,7 @@ test("local scope keeps the local-only dock entries enabled", async ({
   page,
 }) => {
   await page.goto(bootstrap);
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   await expect(page.getByText("从这里开始")).toBeVisible();
 
   // The Git entry keeps its normal hint, stays enabled, and the remote reason
@@ -49,7 +49,7 @@ test("remote scope disables the local-only dock entries and shows the reason", a
   page,
 }) => {
   await openRemoteScope(page);
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   await expect(page.getByText("从这里开始")).toBeVisible();
 
   // The home entries for the local-only surfaces carry the reason and refuse
@@ -59,7 +59,7 @@ test("remote scope disables the local-only dock entries and shows the reason", a
   await expect(page.getByRole("button", { name: /^Git/ })).toBeDisabled();
 
   // The dock tabs are disabled as well and name the reason in their tooltip.
-  await page.getByRole("button", { name: "文件", exact: true }).click();
+  await page.getByRole("button", { name: /^文件/ }).click();
   const gitTab = page.getByRole("button", { name: "Git", exact: true });
   await expect(gitTab).toBeDisabled();
   await expect(gitTab).toHaveAttribute("title", REMOTE_UNAVAILABLE);

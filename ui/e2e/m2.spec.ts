@@ -8,7 +8,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("switches provider and refreshes the model options", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
 
   const model = page.getByRole("button", { name: "模型", exact: true });
   await expect(model).toHaveAttribute("title", "DeepSeek/fake-1");

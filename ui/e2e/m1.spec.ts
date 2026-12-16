@@ -12,7 +12,7 @@ test("shows the workspace name from bootstrap", async ({ page }) => {
 });
 
 test("renders a tool diff", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   await page.getByPlaceholder("发送消息，/ 调用指令").fill("你好");
   await page.keyboard.press("Enter");
 

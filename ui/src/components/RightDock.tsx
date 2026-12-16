@@ -111,8 +111,9 @@ export function RightDock({
     : undefined;
   const remoteDisabledModes: RightMode[] = isRemote
     ? // `preview_open` / `prepare_workspace_html` are local-scope commands, so the
-      // browser tab could only ever render a refusal (R3b F-14).
-      ["changes", "git", "terminal", "browser"]
+      // browser tab could only ever render a refusal (R3b F-14). The terminal tab
+      // is remote-capable: its panel starts an SSH terminal when scope is remote.
+      ["changes", "git", "browser"]
     : [];
   const modes: RightMode[] = [
     "files",
@@ -131,8 +132,10 @@ export function RightDock({
       (command) => command.id === commandId,
     );
     const bindings = meta ? effectiveBindings(meta, shortcutBindings) : [];
+    const hint = labeledBindingHint(label, bindings, t("未绑定"));
     return {
-      title: labeledBindingHint(label, bindings, t("未绑定")),
+      title: hint,
+      "aria-label": hint,
       // Hyphenated on purpose: React drops the camelCase aria-* keys it does not map.
       "aria-keyshortcuts":
         bindings.length > 0 ? bindings.map(ariaBinding).join(" ") : undefined,
@@ -200,13 +203,13 @@ export function RightDock({
                 : undefined
             }
             description={
-              isRemote
-                ? remoteDisabledReason
-                : terminalEnabled
-                  ? t("应用内 shell，输出不会发送给模型")
-                  : t("在「设置 → 功能」中开启集成终端")
+              terminalEnabled
+                ? isRemote
+                  ? t("远程 SSH 终端，输出不会发送给模型")
+                  : t("应用内 shell，输出不会发送给模型")
+                : t("在「设置 → 功能」中开启集成终端")
             }
-            disabled={!terminalEnabled || isRemote}
+            disabled={!terminalEnabled}
             onClick={() => onModeChange("terminal")}
           />
         </div>
@@ -255,12 +258,14 @@ export function RightDock({
               <button
                 key={value}
                 type="button"
-                aria-label={label}
                 disabled={modeDisabled}
                 {...(dockCommandId === null
-                  ? { title: modeDisabled ? remoteDisabledReason : label }
+                  ? {
+                      title: modeDisabled ? remoteDisabledReason : label,
+                      "aria-label": label,
+                    }
                   : modeDisabled
-                    ? { title: remoteDisabledReason }
+                    ? { title: remoteDisabledReason, "aria-label": label }
                     : shortcutHint(dockCommandId, label))}
                 aria-pressed={mode === value}
                 onClick={() => onModeChange(value)}
@@ -360,6 +365,7 @@ function CloseButton({ label, onClick }: { label: string; onClick: () => void })
 /** Title plus the matching `aria-keyshortcuts` value for one control. */
 interface ShortcutHint {
   title: string;
+  "aria-label"?: string;
   "aria-keyshortcuts"?: string;
 }
 
@@ -383,6 +389,7 @@ function HomeItem({
       type="button"
       disabled={disabled}
       title={hint?.title}
+      aria-label={hint?.["aria-label"]}
       aria-keyshortcuts={hint?.["aria-keyshortcuts"]}
       onClick={onClick}
       className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-foreground transition-colors hover:bg-accent disabled:cursor-default disabled:text-muted-foreground/60 disabled:hover:bg-transparent"

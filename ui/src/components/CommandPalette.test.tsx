@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent,  screen } from "@testing-library/react";
 import { resetCapabilityProbes } from "../backendCapabilities";
 import { setLanguage } from "../i18n";
 import { useAppStore } from "../state/store";
 import { CommandPalette, type Command } from "./CommandPalette";
+
+import { renderWithShortcuts as render } from "../test-utils";
 
 const commands: Command[] = [
   {

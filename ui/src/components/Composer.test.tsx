@@ -326,8 +326,9 @@ describe("Composer", () => {
   it("advertises the stop key on the streaming stop button", () => {
     render(<Harness onSend={() => {}} streaming />);
 
-    const stop = screen.getByRole("button", { name: "停止" });
+    const stop = screen.getByRole("button", { name: "停止 (Escape)" });
     expect(stop).toHaveAttribute("title", "停止 (Escape)");
+    expect(stop).toHaveAttribute("aria-label", "停止 (Escape)");
     expect(stop).toHaveAttribute("aria-keyshortcuts", "Escape");
   });
 
