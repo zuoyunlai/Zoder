@@ -134,6 +134,15 @@ describe("AgentSettings", () => {
     });
   });
 
+  it("does not show the obsolete external backend placeholder", async () => {
+    render(<AgentSettings />);
+    await screen.findByRole("button", { name: "恢复默认设置" });
+
+    expect(screen.queryByText("外部后端（ACP）")).not.toBeInTheDocument();
+    expect(screen.queryByText("使用外部后端")).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "使用外部后端" })).not.toBeInTheDocument();
+  });
+
   it("clears the tool cutoff when tool-pair compression is off", async () => {
     render(<AgentSettings />);
     const toggle = await screen.findByRole("checkbox", {

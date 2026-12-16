@@ -440,22 +440,6 @@ export function AgentSettings() {
           </p>
         ) : null}
       </section>
-
-      <section className="rounded-lg border border-border bg-background/60 p-4">
-        <h3 className="flex items-center gap-2 text-sm font-medium">
-          {t("外部后端（ACP）")}
-          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-            {t("暂不支持")}
-          </span>
-        </h3>
-        <p className="mt-1 text-xs text-muted-foreground">
-          {t("默认启动本地内置后端；连接外部 ACP 后端的能力尚未提供。")}
-        </p>
-        <label className="mt-3 flex items-center justify-between gap-3 text-sm opacity-60">
-          <span>{t("使用外部后端")}</span>
-          <input type="checkbox" disabled className="h-4 w-4" />
-        </label>
-      </section>
     </div>
   );
 }

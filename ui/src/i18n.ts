@@ -1393,13 +1393,9 @@ const EN: Record<string, string> = {
   "重试超时": "Retry timeout",
   "失败超时": "Failure timeout",
   "停止钩子阻止上限": "Stop hook block cap",
-  "外部后端（ACP）": "External backend (ACP)",
   "外部后端不可用": "External backend unavailable",
   "重试后端": "Retry backend",
   "恢复内置后端": "Restore bundled backend",
-  "默认启动本地内置后端；连接外部 ACP 后端的能力尚未提供。":
-    "The local backend is started by default; connecting to an external ACP backend is not available yet.",
-  "使用外部后端": "Use an external backend",
   "控制智能体的轮次、上下文压缩与命令识别。":
     "Control turns, context compaction, and command recognition.",
   "识别斜杠命令": "Recognize slash commands",
