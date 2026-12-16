@@ -63,6 +63,13 @@ describe("errorMessage", () => {
     );
   });
 
+  it("keeps other -32000 server errors unchanged", () => {
+    const error = Object.assign(new Error("backend exploded"), {
+      code: -32000,
+    });
+    expect(errorMessage(error)).toBe("backend exploded");
+  });
+
   it("maps common provider limit errors", () => {
     expect(
       errorMessage(new Error("Rate limit exceeded, please retry later")),

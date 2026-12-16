@@ -10,14 +10,8 @@ const CONTEXT_LIMIT_COPY =
 const NETWORK_ERROR_COPY = "网络连接异常，请检查网络后重试。";
 const TURN_FAILED_COPY = "本轮处理失败，请稍后重试。";
 
-const AUTH_REQUIRED_CODE = -32000;
-
 function errorData(error: unknown): unknown {
   return error instanceof Error ? (error as { data?: unknown }).data : undefined;
-}
-
-function errorCode(error: unknown): unknown {
-  return error instanceof Error ? (error as { code?: unknown }).code : undefined;
 }
 
 function isCreditsExhausted(data: unknown, message: string): boolean {
@@ -28,8 +22,7 @@ function isCreditsExhausted(data: unknown, message: string): boolean {
   return /add more credits|insufficient balance/i.test(message);
 }
 
-function isAuthRequired(code: unknown, message: string): boolean {
-  if (code === AUTH_REQUIRED_CODE) return true;
+function isAuthRequired(message: string): boolean {
   return /authentication required|invalid api key|incorrect api key/i.test(
     message,
   );
@@ -51,7 +44,7 @@ export function errorMessage(error: unknown): string {
   if (isCreditsExhausted(data, message)) {
     return translate(CREDITS_EXHAUSTED_COPY);
   }
-  if (isAuthRequired(errorCode(error), message)) {
+  if (isAuthRequired(message)) {
     return translate(AUTH_REQUIRED_COPY);
   }
   if (/rate limit|too many requests/i.test(message)) {
