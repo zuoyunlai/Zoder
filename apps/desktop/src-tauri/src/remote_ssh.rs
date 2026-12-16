@@ -1854,7 +1854,7 @@ mod tests {
     fn the_two_stderr_drains_share_one_implementation() {
         // `production_source` stops at the first `#[cfg(test)]` in the file, which sits in
         // a doc comment above both drains, so the module marker is the stop that works.
-        let whole = include_str!("remote_ssh.rs");
+        let whole = include_str!("remote_ssh.rs").replace("\r\n", "\n");
         let source = &whole[..whole
             .find("#[cfg(test)]\nmod tests")
             .expect("no test module to stop at")];
@@ -2013,7 +2013,7 @@ mod tests {
         // `production_source` stops at the first `#[cfg(test)]` in the file, and one
         // sits inside `start_command`'s own doc comment, so the pipe bookkeeping
         // below it has to be reached through the module marker instead.
-        let whole = include_str!("remote_ssh.rs");
+        let whole = include_str!("remote_ssh.rs").replace("\r\n", "\n");
         let before_tests = &whole[..whole
             .find("#[cfg(test)]\nmod tests")
             .expect("no test module to stop at")];

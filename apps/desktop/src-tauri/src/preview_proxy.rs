@@ -509,7 +509,7 @@ mod tests {
     /// lock for that one line and nothing more; no new helper, no new abstraction.
     #[test]
     fn the_preview_command_hands_the_active_upstream_port_to_the_block_list() {
-        let whole = include_str!("preview_proxy.rs");
+        let whole = include_str!("preview_proxy.rs").replace("\r\n", "\n");
         let source = &whole[..whole
             .find("#[cfg(test)]\nmod tests")
             .expect("no test module to stop at")];
