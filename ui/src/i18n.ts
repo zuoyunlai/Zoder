@@ -6,6 +6,28 @@ export type Language = "zh" | "en";
 const STORAGE_KEY = "zoder.language";
 
 const EN: Record<string, string> = {
+  "模型服务额度不足，请确认服务商账户余额后重新发送。":
+    "The model provider is out of credits. Check the provider account balance, then resend your message.",
+  "需要登录模型服务商，请检查设置中的 API Key 与账户状态后重试。":
+    "Sign in to the model provider. Check the API key and account status in Settings, then retry.",
+  "模型服务请求过于频繁（被限流），请稍后重试。":
+    "The model provider is rate limiting requests. Wait a moment, then retry.",
+  "输入超出模型上下文上限，请压缩上下文或减少附件后重试。":
+    "The input exceeds the model's context limit. Compact the conversation or remove attachments, then retry.",
+  "网络连接异常，请检查网络后重试。":
+    "The network connection failed. Check your network, then retry.",
+  "本轮处理失败，请稍后重试。": "This turn failed. Try again later.",
+  "已超过自动压缩阈值（{tokens}k tokens），正在压缩上下文…":
+    "Exceeded the auto-compact threshold ({tokens}k tokens). Compacting the conversation…",
+  "正在压缩上下文…": "Compacting the conversation…",
+  "上下文压缩完成": "Conversation compacted.",
+  "正在加载本地模型 {model}…": "Loading local model {model}…",
+  "目标：{goal}": "Goal: {goal}",
+  "持续目标：{goal}": "Grind: {goal}",
+  "停止钩子「{plugin}」阻止了本轮结束。":
+    "Stop hook \"{plugin}\" blocked ending this turn.",
+  "停止钩子连续超过 {times} 次阻止本轮结束，已强制结束以避免死循环。可设置 GOOSE_STOP_HOOK_BLOCK_CAP 提高上限。":
+    "Stop hooks blocked the turn from ending more than {times} consecutive times. The turn was ended to avoid an infinite loop; set GOOSE_STOP_HOOK_BLOCK_CAP to raise the limit.",
   "自动": "Auto",
   "完全权限": "Full access",
   "审批": "Approve",

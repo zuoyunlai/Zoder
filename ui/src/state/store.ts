@@ -58,6 +58,7 @@ import {
 } from "../preferences";
 import { harnessStatusLine } from "../harnessStatus";
 import { errorMessage } from "../errors";
+import { localizeEngineNotice } from "../engineNotices";
 import {
   compareSkillsLock,
   loadSkillsLock,
@@ -1405,10 +1406,11 @@ function createState(
           ) {
             const message = update.status.message;
             const oauthUrl = parseOAuthUrl(message);
+            const notice = localizeEngineNotice(message);
             set(
               oauthUrl
-                ? { notice: message, oauth: { url: oauthUrl } }
-                : { notice: message },
+                ? { notice, oauth: { url: oauthUrl } }
+                : { notice },
             );
           }
         });
