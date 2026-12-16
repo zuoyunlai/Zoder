@@ -12,7 +12,77 @@ pub const GOOSE_MODEL: &str = "deepseek-chat";
 /// Cold starts on encrypted or redirected profiles can take longer than 6s.
 pub const SIDECAR_READY_TIMEOUT: Duration = Duration::from_secs(10);
 
-pub struct GooseState {
+/// The backend the app intends to run. `kind` uses the same strings as
+/// `backend::transport_kind`: "stdio" | "websocket" | "ssh".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActiveBackend {
+    Bundled,
+    External { id: String, kind: &'static str },
+}
+
+impl ActiveBackend {
+    /// `"bundled"` for the built-in sidecar, the profile id otherwise.
+    pub fn id(&self) -> &str {
+        match self {
+            ActiveBackend::Bundled => crate::backend::BUNDLED_ID,
+            ActiveBackend::External { id, .. } => id,
+        }
+    }
+
+    /// `"bundled"` for the built-in sidecar, the transport kind otherwise.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            ActiveBackend::Bundled => "bundled",
+            ActiveBackend::External { kind, .. } => kind,
+        }
+    }
+
+    pub fn is_external(&self) -> bool {
+        matches!(self, ActiveBackend::External { .. })
+    }
+}
+
+/// Runtime health of the active backend, serialized for the UI as
+/// `{"state":"starting" | "ready" | "error","reason"?:string}`.
+///
+/// `reason` is the variant's payload rather than a separate field so the wire
+/// shape stays the contract while the code keeps the explanation with the state.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum BackendRunStatus {
+    Starting,
+    Ready,
+    Error { reason: String },
+}
+
+impl BackendRunStatus {
+    pub fn error(reason: impl Into<String>) -> Self {
+        BackendRunStatus::Error {
+            reason: reason.into(),
+        }
+    }
+
+    /// `"starting" | "ready" | "error"`, the same strings serde writes.
+    pub fn name(&self) -> &'static str {
+        match self {
+            BackendRunStatus::Starting => "starting",
+            BackendRunStatus::Ready => "ready",
+            BackendRunStatus::Error { .. } => "error",
+        }
+    }
+
+    /// The failure explanation, for the status view's `reason` field.
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            BackendRunStatus::Error { reason } => Some(reason.as_str()),
+            _ => None,
+        }
+    }
+}
+
+/// Everything the desktop backend needs at runtime: the bundled sidecar fields,
+/// plus which backend is supposed to run and how healthy it is.
+pub struct BackendState {
     pub port: std::sync::Arc<std::sync::atomic::AtomicU16>,
     pub token: String,
     pub broker_url: String,
@@ -20,13 +90,118 @@ pub struct GooseState {
     pub cwd: String,
     pub home: PathBuf,
     pub pid_file: PathBuf,
-    /// Loopback proxy handing the WebView a per-run ticket instead of `token`.
-    pub proxy: crate::acp_proxy::AcpProxy,
+    /// Loopback bridge handing the WebView a per-run ticket instead of `token`.
+    /// `None` while no bridge is up: an external backend is still starting, or
+    /// its start failed.
+    pub proxy: std::sync::RwLock<Option<crate::acp_bridge::AcpBridge>>,
     pub child: Mutex<Option<Child>>,
     /// Set when the app starts shutting down; in-flight restarts abort.
     pub exiting: std::sync::atomic::AtomicBool,
     /// Keeps the Job Object handle alive so the sidecar dies with the app.
     pub job: Mutex<Option<usize>>,
+    /// Bumped on every change of the effective backend (the active id plus the
+    /// active profile's transport): a select, a delete of the active profile that
+    /// falls back to bundled, and a save that replaces the active profile's
+    /// transport. A reconnect that started against an older backend is dropped
+    /// instead of applied. This is the *public* epoch; runtime ownership is
+    /// tracked separately by `apply_epoch` below, so a file-level bump never
+    /// invalidates an in-flight start.
+    pub backend_generation: std::sync::atomic::AtomicU64,
+    /// The private runtime-ownership epoch. Bumped **only** by
+    /// `bootstrap::switch_runtime`, under `RUNTIME_APPLY`, at the start of every
+    /// switch; read only by that module's apply guard. It exists to invalidate a
+    /// startup apply that began before a switch took the runtime over, so a
+    /// file-level change to `backends.json` cannot poison an in-flight start.
+    /// Never exposed to the UI: `backend_generation` stays the public reconnect
+    /// epoch. Initialized to 0.
+    pub apply_epoch: std::sync::atomic::AtomicU64,
+    /// The backend this process intends to run; initialized from `backends.json`
+    /// by startup and changed only by a switch.
+    pub active: std::sync::RwLock<ActiveBackend>,
+    /// Runtime health of `active`; the UI reads it through `backend_status`.
+    pub status: std::sync::RwLock<BackendRunStatus>,
+    /// The running stdio backend, if any. Stopping or dropping the supervisor
+    /// terminates its process tree (EB T003).
+    pub external: Mutex<Option<crate::backend::StdioSupervisor>>,
+    /// Remote connection state for the `remote://changed` event (T004).
+    pub remote_state: std::sync::RwLock<crate::bootstrap::RemoteConnectionState>,
+    /// Human-readable reason for the current remote state (T004).
+    pub remote_reason: std::sync::RwLock<Option<String>>,
+    /// The running SSH child for remote connections (T004).
+    pub remote_ssh_child: Mutex<Option<crate::remote_ssh::SshSupervisor>>,
+    /// The profile id of the active remote connection (T004). Set by
+    /// `remote_connect` on success, cleared by `remote_disconnect`.
+    pub remote_profile_id: std::sync::RwLock<Option<String>>,
+    /// Classified SSH error type for UI display (T011). Only meaningful when
+    /// `remote_state` is `Error`.
+    pub remote_error_type: std::sync::RwLock<Option<String>>,
+    /// Sanitized SSH stderr for UI display (T011). Only meaningful when
+    /// `remote_state` is `Error`.
+    pub remote_error_details: std::sync::RwLock<Option<String>>,
+}
+
+impl BackendState {
+    pub fn active_backend(&self) -> ActiveBackend {
+        self.active
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub fn set_active(&self, active: ActiveBackend) {
+        *self
+            .active
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = active;
+    }
+
+    pub fn run_status(&self) -> BackendRunStatus {
+        self.status
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub fn set_status(&self, status: BackendRunStatus) {
+        *self
+            .status
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = status;
+    }
+
+    /// The loopback port of the running bridge, when one is up.
+    pub fn proxy_port(&self) -> Option<u16> {
+        self.proxy
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .map(|bridge| bridge.port)
+    }
+
+    /// What the WebView dials: the bridge port plus its per-run ticket.
+    pub fn acp_target(&self) -> Option<(u16, String)> {
+        self.proxy
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .map(|bridge| (bridge.port, bridge.ticket.clone()))
+    }
+
+    pub fn set_proxy(&self, bridge: Option<crate::acp_bridge::AcpBridge>) {
+        *self
+            .proxy
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = bridge;
+    }
+
+    /// Takes the bridge out; dropping it stops the loopback listener and with it
+    /// every tunnel that pointed at the old upstream.
+    pub fn take_proxy(&self) -> Option<crate::acp_bridge::AcpBridge> {
+        self.proxy
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
 }
 
 use rand::TryRngCore;

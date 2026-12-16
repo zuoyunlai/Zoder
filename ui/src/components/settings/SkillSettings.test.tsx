@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -60,6 +59,7 @@ vi.mock("../../skillProbe", () => ({
 }));
 
 import { SkillSettings } from "./SkillSettings";
+import { renderWithShortcuts as render } from "../../test-utils";
 import {
   configurePlatformCapabilities,
   resetPlatformCapabilities,

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-backend-token-set"
+description = "Enables the backend_token_set command without any pre-configured scope."
+commands.allow = ["backend_token_set"]
+
+[[permission]]
+identifier = "deny-backend-token-set"
+description = "Denies the backend_token_set command without any pre-configured scope."
+commands.deny = ["backend_token_set"]

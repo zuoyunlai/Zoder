@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { StatusBar } from "./StatusBar";
+import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 import { emptyUsageTotals } from "../usage";
 const report = {
   model: {
@@ -22,24 +24,32 @@ const report = {
   autoCompactionPending: true,
 };
 
+/**
+ * StatusBar mounts ContextInspector, which contributes a `dialog` entry through
+ * `useShortcutScope`; that hook requires a provider. `commands={[]}` is enough.
+ */
+function renderBar(ui: ReactElement) {
+  return render(<ShortcutProvider commands={[]}>{ui}</ShortcutProvider>);
+}
+
 describe("StatusBar", () => {
   afterEach(cleanup);
 
   it("shows connection state and model", () => {
-    render(<StatusBar status="ready" model="deepseek-chat" usage={null} />);
+    renderBar(<StatusBar status="ready" model="deepseek-chat" usage={null} />);
 
     expect(screen.getByText("就绪")).toBeInTheDocument();
     expect(screen.getByText("deepseek-chat")).toBeInTheDocument();
   });
 
   it("shows when the symbol index is building", () => {
-    render(<StatusBar status="ready" usage={null} indexing />);
+    renderBar(<StatusBar status="ready" usage={null} indexing />);
 
     expect(screen.getByText("符号索引中…")).toBeInTheDocument();
   });
 
   it("shows context usage with a percentage", () => {
-    render(
+    renderBar(
       <StatusBar
         status="streaming"
         usage={{ used: 32_000, size: 128_000 }}
@@ -59,7 +69,7 @@ describe("StatusBar", () => {
       configurable: true,
     });
     const onLoadContextReport = vi.fn();
-    render(
+    renderBar(
       <StatusBar
         status="ready"
         usage={{ used: 32_000, size: 128_000 }}
@@ -78,11 +88,11 @@ describe("StatusBar", () => {
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith("32,000 / 128,000 (25%)"),
     );
-    expect(screen.getByText("已复制")).toBeInTheDocument();
+    expect(await screen.findByText("已复制")).toBeInTheDocument();
   });
 
   it("lists the context segments with token counts", () => {
-    render(
+    renderBar(
       <StatusBar
         status="ready"
         usage={{ used: 32_000, size: 128_000 }}
@@ -98,7 +108,7 @@ describe("StatusBar", () => {
   });
 
   it("opens the context inspector from the composition popover", () => {
-    render(
+    renderBar(
       <StatusBar
         status="ready"
         usage={{ used: 32_000, size: 128_000 }}
@@ -121,7 +131,7 @@ describe("StatusBar", () => {
   });
 
   it("explains when the provider manages the context", () => {
-    render(
+    renderBar(
       <StatusBar
         status="ready"
         usage={{ used: 32_000, size: 128_000 }}
@@ -143,7 +153,7 @@ describe("StatusBar", () => {
   });
 
   it("warns when the context window is nearly full", () => {
-    render(
+    renderBar(
       <StatusBar status="ready" usage={{ used: 96_000, size: 100_000 }} />,
     );
 
@@ -154,7 +164,7 @@ describe("StatusBar", () => {
 
   it("offers to undo the last turn's files", () => {
     const onUndoFiles = vi.fn();
-    render(
+    renderBar(
       <StatusBar status="ready" usage={null} onUndoFiles={onUndoFiles} />,
     );
 
@@ -183,7 +193,7 @@ describe("StatusBar", () => {
       estimated: true,
       elapsedMs: 12000,
     };
-    render(
+    renderBar(
       <StatusBar
         status="ready"
         usage={null}
@@ -206,7 +216,7 @@ describe("StatusBar", () => {
       input: 10,
       output: 5,
     };
-    render(
+    renderBar(
       <StatusBar
         status="ready"
         usage={null}

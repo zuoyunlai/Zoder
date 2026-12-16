@@ -323,6 +323,15 @@ describe("Composer", () => {
     expect(composer).toHaveValue("");
   });
 
+  it("advertises the stop key on the streaming stop button", () => {
+    render(<Harness onSend={() => {}} streaming />);
+
+    const stop = screen.getByRole("button", { name: "停止 (Escape)" });
+    expect(stop).toHaveAttribute("title", "停止 (Escape)");
+    expect(stop).toHaveAttribute("aria-label", "停止 (Escape)");
+    expect(stop).toHaveAttribute("aria-keyshortcuts", "Escape");
+  });
+
   it("inserts a newline on Shift+Enter instead of sending", () => {
     const onSend = vi.fn();
     render(<Harness onSend={onSend} />);

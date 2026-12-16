@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-backend-env-present"
+description = "Enables the backend_env_present command without any pre-configured scope."
+commands.allow = ["backend_env_present"]
+
+[[permission]]
+identifier = "deny-backend-env-present"
+description = "Denies the backend_env_present command without any pre-configured scope."
+commands.deny = ["backend_env_present"]

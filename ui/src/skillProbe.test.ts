@@ -33,7 +33,7 @@ function stubConnection(
 ): AcpConnection {
   let handler = (_notification: SessionNotification) => {};
   return {
-    initialize: vi.fn(async () => ({})),
+    initialize: vi.fn(async () => ({ protocolVersion: 1 })),
     onSessionUpdate: (next: (notification: SessionNotification) => void) => {
       handler = next;
     },

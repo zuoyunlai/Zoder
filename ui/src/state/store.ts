@@ -3,7 +3,9 @@ import { isTauri } from "@tauri-apps/api/core";
 import type {
   CreateElicitationRequest,
   CreateElicitationResponse,
+  InitializeResponse,
   ListSessionsResponse,
+  McpServer,
   PermissionOption,
   RequestPermissionRequest,
   RequestPermissionResponse,
@@ -19,7 +21,13 @@ import type {
 } from "../acp/connection";
 import { parseOAuthUrl } from "../mcpAuth";
 import { redactText } from "../redaction";
-import { connectAcp } from "../acp/connection";
+import { connectAcp, safeRequest } from "../acp/connection";
+import {
+  effectiveAvailability,
+  recordCapabilityProbe,
+  type Availability,
+  type CapabilityId,
+} from "../backendCapabilities";
 import {
   applyNativeSubagent,
   applyUpdate,
@@ -33,7 +41,7 @@ import {
   promptContent,
   type PromptAttachment,
 } from "../attachments";
-import { resolveBootstrap, type Bootstrap } from "../bootstrap";
+import { resolveBootstrap, usableAcpUrl, type Bootstrap } from "../bootstrap";
 import { forgetBranchSeed, recordBranchSeed } from "../branchSeeds";
 import { loadQueued, saveQueued } from "../queued";
 import { publishLocalEvent } from "../localEvents";
@@ -60,12 +68,25 @@ import { harnessStatusLine } from "../harnessStatus";
 import { errorMessage } from "../errors";
 import { localizeEngineNotice } from "../engineNotices";
 import {
+  cancelRemoteConnect as cancelRemoteDial,
+  remoteConnect,
+  remoteDisconnect,
+} from "../remoteAdmin";
+import {
+  normalizeRemoteState,
+  remoteErrorFrom,
+  remoteProfileIdFrom,
+  type RemoteConnectionState,
+  type RemoteErrorInfo,
+  type RemoteStatusView,
+} from "../remoteStatus";
+import {
   compareSkillsLock,
   loadSkillsLock,
   type SkillLockStatus,
 } from "../skillsLock";
 import { logError } from "../log";
-import { loadMcpServers, toAcpMcpServers } from "../mcp";
+import { toAcpMcpServersForBackend } from "../mcp";
 import {
   loadLastModel,
   loadLastProvider,
@@ -73,6 +94,7 @@ import {
   saveLastProvider,
 } from "../providers";
 import {
+  BUNDLED_BACKEND_ID,
   forgetLastSession,
   loadLastSession,
   loadWorkspace,
@@ -125,6 +147,19 @@ import {
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
+/**
+ * Runtime view of the desktop backend, mirroring Rust's `BackendStatusView`.
+ * `generation` changes whenever the runtime is replaced, so a new `ready`
+ * generation means the UI must clear and re-init (FR-009).
+ */
+export interface BackendStatus {
+  generation: number;
+  activeId: string;
+  kind: string; // "bundled" | "stdio" | "websocket" | "ssh"
+  state: "starting" | "ready" | "error";
+  reason?: string;
+}
+
 export interface Usage {
   used: number;
   size: number;
@@ -152,9 +187,25 @@ export interface SideChatState {
 
 export interface AppState {
   status: ConnectionStatus;
+  backendStatus: BackendStatus | null;
+  /**
+   * InitializeResponse of the last successful handshake (FR-006): may still
+   * describe the previous runtime while a switch is failing or erroring. Null
+   * before the first successful handshake.
+   */
+  backendInfo: InitializeResponse | null;
   readOnly: boolean;
   sessions: SessionInfo[];
   workspace: string;
+  workspaceScope: "local" | "remote";
+  /**
+   * Remote workspace connection, mirrored from `RemoteStatusView` (FR-002).
+   * Runtime state only: the ssh child dies with the process, so a restart is
+   * always `idle` and nothing here joins a persisted schema.
+   */
+  remoteState: RemoteConnectionState;
+  remoteProfileId: string | null;
+  remoteError: RemoteErrorInfo | null;
   workspaceTrust: WorkspaceTrust | "unknown";
   workspaceTrustLoaded: boolean;
   workspaceTrustPrompt: { path: string } | null;
@@ -183,6 +234,22 @@ export interface AppState {
   terminalTabs: TerminalTab[];
   activeTerminalId: string | null;
   init(): Promise<void>;
+  resetBackend(): Promise<void>;
+  applyBackendStatus(status: BackendStatus): void;
+  retryBackend(): Promise<void>;
+  restoreBundledBackend(): Promise<void>;
+  /** Mirrors one `remote://changed` payload (FR-002) and follows it with the scope. */
+  applyRemoteStatus(view: RemoteStatusView): void;
+  /** Connects a profile and enters its remote scope; resolves success. */
+  connectRemote(profileId: string): Promise<boolean>;
+  /** Stops the ssh child first, then hands the scope back to local (FR-011). */
+  disconnectRemote(): Promise<void>;
+  /**
+   * Raises the user's cancel for the dial in flight (T017c, FR-002 / AC-002) by
+   * reusing the probe's shared cancel slot. State changes only when Rust says so:
+   * this never optimistically claims the dial stopped (AC-002).
+   */
+  cancelRemoteConnect(): Promise<void>;
   newSession(recipeId?: string): Promise<void>;
   openSession(id: string): Promise<void>;
   openSideChat(): Promise<void>;
@@ -249,6 +316,7 @@ export interface AppState {
     entries: Array<{ toolName: string; permission: ToolPermissionLevel }>,
   ): Promise<void>;
   setWorkspace(path: string): Promise<void>;
+  enterScope(scope: "local" | "remote", cwd: string): Promise<void>;
   answerWorkspaceTrust(
     decision: "trusted" | "untrusted" | "cancelled",
   ): Promise<void>;
@@ -452,9 +520,41 @@ function createState(
   let reconnectAttempt = 0;
   let backendRestartAttempted = false;
   let actionEpoch = 0;
+  // Bumped by resetBackend: attempts started before a backend switch must not
+  // publish their connection, bootstrap, sessions or status afterwards.
+  let connectEpoch = 0;
   let reconnectInterrupted = false;
   const discardedConnections = new WeakSet<AcpConnection>();
   let initRetryActive = false;
+  // Last backend runtime the UI has seen, as `activeId:kind:generation`. A
+  // different value on a non-error status means the runtime was replaced and
+  // the cached UI state belongs to the old one (FR-009).
+  let runtimeKey: string | null = null;
+  // The `{scope, workspace}` pair the app was on before a remote session claimed
+  // it. It stays in memory because `saveWorkspace` is keyed by backend id alone:
+  // without a copy, returning from a remote session would have nothing to restore
+  // and the remote directory would remain as the local record (FR-011, AC-011).
+  // The *scope* is captured alongside the path because the pre-dial scope is not
+  // always "local" — `bootstrap()` derives `workspace_scope` from the active backend's
+  // kind, so an SSH backend rests in "remote" on its own — and handing that back as
+  // "local" would unlock the write panels against a backend still serving a remote
+  // directory.
+  let scopeBeforeRemote: { scope: "local" | "remote"; workspace: string } | null = null;
+  // The path `remote_connect` handed back for the current session. Non-null is the
+  // only signal that a *feature* session is live, as opposed to the scope an SSH
+  // backend derives for itself.
+  let remoteWorkspacePath: string | null = null;
+  // Marks the dial in flight as one the user asked to cancel, so `connectRemote`'s
+  // catch can tell a cancel from a failure (T017c, AC-002). A marker rather than a
+  // read of the rejection because `remote_connect` settles twice over, in no
+  // guaranteed order: Rust both emits `remote://changed` on idle and returns
+  // `Err(SPAWN_CANCELLED)`, and this side reacts to whichever lands first. The
+  // alternative is matching Rust's `"backend start cancelled"` literal, which no test
+  // can watch drift. Reset at the start of every dial and consumed by that dial's
+  // catch; a dial the cancel lost the race against and which then *succeeded* leaves
+  // it standing — nothing clears it on the success path. That is harmless only because
+  // the next dial resets before anything reads it, not because the marker expires.
+  let dialCancelRequested = false;
   const activeRunBySession = new Map<string, string>();
   const hiddenSessionIds = new Set<string>();
   const SIDE_CHAT_KEY = "zoder.sideChat.session";
@@ -721,7 +821,9 @@ function createState(
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const suggestion = await Promise.race([
-        conn.suggestQuestion(sessionId, context),
+        gooseOptional<string | null>("suggest", null, () =>
+          conn.suggestQuestion!(sessionId, context),
+        ),
         new Promise<null>((resolve) => {
           timer = setTimeout(() => resolve(null), 15_000);
         }),
@@ -761,6 +863,49 @@ function createState(
     }
   }
 
+  function externalBackendKind(kind?: string): boolean {
+    return kind === "stdio" || kind === "websocket" || kind === "ssh";
+  }
+
+  /**
+   * The last scope that was actually read. A failed `bootstrapProvider()` call
+   * must not make an external backend look bundled, so the reconnect path reuses
+   * this instead of falling back to "unknown" (FR-015).
+   */
+  let lastReconnectScope: { kind?: string; generation?: number } | null = null;
+
+  /**
+   * Records a successful bootstrap read for the reconnect path. Every reader
+   * feeds it, so one failing read never discards what another one just learned.
+   */
+  function rememberBackendScope(resolved: Bootstrap) {
+    lastReconnectScope = {
+      kind: resolved.backendKind,
+      generation: resolved.generation,
+    };
+  }
+
+  /**
+   * The backend a reconnect attempt is talking to. `undefined` fields mean the
+   * source cannot tell (web pairing, legacy payloads, a failed read before any
+   * successful one) and every kind/generation check below then behaves exactly
+   * as before.
+   */
+  async function reconnectScope(): Promise<{
+    kind?: string;
+    generation?: number;
+  }> {
+    try {
+      const boot = await bootstrapProvider();
+      rememberBackendScope(boot);
+      return { kind: boot.backendKind, generation: boot.generation };
+    } catch {
+      // Fail closed: keep the last known scope, so a read failure can never turn
+      // an external backend into a bundled one and restart it behind the user.
+      return lastReconnectScope ?? {};
+    }
+  }
+
   function cwdForSession(id: string): string {
     const info = get().sessions.find((session) => session.sessionId === id);
     return info?.cwd || get().workspace;
@@ -778,18 +923,29 @@ function createState(
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       const epoch = actionEpoch;
+      const sessionEpoch = connectEpoch;
       void (async () => {
+        // Captured before dialing: the failure path must know whether the
+        // backend this attempt targets is the bundled one.
+        const attemptScope = await reconnectScope();
         let conn: AcpConnection;
+        let info: InitializeResponse;
         try {
           conn = await ensureConnection();
-          await conn.initialize();
+          info = await conn.initialize();
         } catch {
           if (epoch !== actionEpoch) return;
           // Only connection-level failures restart the shared backend. A
           // failing session reload below must not, or a deleted workspace or
           // stale session would kill and respawn the sidecar forever.
           reconnectAttempt += 1;
-          if (!backendRestartAttempted) {
+          // An external backend is never restarted behind the user's back
+          // (FR-015): it keeps redialing its own upstream and surfaces `error`
+          // once the delays are exhausted.
+          if (
+            !backendRestartAttempted &&
+            !externalBackendKind(attemptScope.kind)
+          ) {
             backendRestartAttempted = true;
             await tryRestartBackend();
           }
@@ -801,11 +957,23 @@ function createState(
         // connection now, so do not reload over it or reset its status.
         if (epoch !== actionEpoch) return;
 
+        // TECH.md:107: a reconnect that landed after the backend was replaced
+        // belongs to the old one. Additive to the epoch guards above; without a
+        // generation on either side the check is a no-op.
+        const currentScope = await reconnectScope();
+        if (
+          typeof attemptScope.generation === "number" &&
+          typeof currentScope.generation === "number" &&
+          attemptScope.generation !== currentScope.generation
+        ) {
+          return;
+        }
+
         reconnectAttempt = 0;
         backendRestartAttempted = false;
-        set({ status: "ready", error: null });
+        set({ status: "ready", error: null, backendInfo: info });
 
-        await loadSessions(conn);
+        await loadSessions(conn, sessionEpoch);
         if (epoch !== actionEpoch) return;
         const currentId = get().currentId;
         if (!currentId) return;
@@ -815,7 +983,7 @@ function createState(
             await conn.loadSession(
               currentId,
               cwdForSession(currentId),
-              toAcpMcpServers(loadMcpServers()),
+              resolveMcpServers(),
             );
           } catch (error) {
             set({ error: errorMessage(error) });
@@ -1050,19 +1218,64 @@ function createState(
     return pending;
   }
 
+  function backendScope(): string {
+    return bootstrap?.backendId || BUNDLED_BACKEND_ID;
+  }
+
+  /**
+   * MCP entries for `session/new`/`session/load`. `bootstrap` is authoritative
+   * once connected, so the current scope decides it; only the bundled backend
+   * inherits the local set (FR-017/AC-018).
+   */
+  function resolveMcpServers(backendId: string = backendScope()): McpServer[] {
+    return toAcpMcpServersForBackend(backendId);
+  }
+
   async function ensureConnection(): Promise<AcpConnection> {
     if (connection) return connection;
     if (!connecting) {
+      const epoch = connectEpoch;
       connecting = (async () => {
-        bootstrap = await bootstrapProvider();
-        if (bootstrap.readOnly) set({ readOnly: true });
-        if (!get().workspace) {
-          const workspace = loadWorkspace(bootstrap.cwd);
+        const resolved = await bootstrapProvider();
+        if (epoch !== connectEpoch) throw new Error("后端已切换，连接已取消");
+        bootstrap = resolved;
+        rememberBackendScope(resolved);
+        if (resolved.readOnly) set({ readOnly: true });
+        const effectiveScope = resolved.workspaceScope || "local";
+        // `workspaceScope` is derived on the Rust side by the single predicate
+        // `workspace_scope::remote_scope_declared`, so it is authoritative (F-9) —
+        // but it must never be applied on its own. Leaving the remote session's path
+        // in `workspace` under a `local` scope is exactly the "local scope + remote
+        // workspace" combination that lets the write panels target the wrong
+        // filesystem. The remote path is runtime state (`remoteWorkspacePath`); it is
+        // never inferred from the shape of a path string.
+        const staleRemotePath =
+          effectiveScope === "local" &&
+          !!remoteWorkspacePath &&
+          get().workspace === remoteWorkspacePath;
+        set({ workspaceScope: effectiveScope });
+        if (staleRemotePath || !get().workspace) {
+          const workspace = loadWorkspace(
+            resolved.cwd,
+            resolved.backendId || BUNDLED_BACKEND_ID,
+            effectiveScope,
+          );
           set({ workspace });
           void warmSnapshots(workspace);
           if (isTauri()) void get().refreshWorkspaceTrust();
         }
         const conn = await connectionFactory();
+        if (epoch !== connectEpoch) {
+          // The reset owns this epoch's connection; close ours without touching
+          // the newer `connecting` promise, and fail the abandoned attempt.
+          discardedConnections.add(conn);
+          try {
+            conn.close();
+          } catch {
+            // The socket may already be closed.
+          }
+          throw new Error("后端已切换，连接已取消");
+        }
         let rejectClosed: ((error: Error) => void) | null = null;
         const closed = new Promise<never>((_, reject) => {
           rejectClosed = reject;
@@ -1533,11 +1746,64 @@ function createState(
         void cleanupStaleSideSession(conn);
         return conn;
       })().catch((error) => {
-        connecting = null;
+        if (epoch === connectEpoch) connecting = null;
         throw error;
       });
     }
     return connecting;
+  }
+
+  /**
+   * Effective capability of the tracked handshake plus the probe the last call
+   * recorded (TECH.md §5, compat §3/§6). `unknown` still attempts: only a
+   * deterministic `off` or a failed probe stops the request.
+   */
+  function backendAvailability(family: CapabilityId): Availability {
+    const info = get().backendInfo;
+    return effectiveAvailability(
+      family,
+      info?.agentInfo ?? null,
+      info?.agentCapabilities ?? null,
+    );
+  }
+
+  /**
+   * User-initiated goose action: unsupported means the same localized error the
+   * absent-method branch already throws, so callers keep their catch behavior.
+   * `family: null` covers methods with no capability row yet.
+   */
+  async function gooseAction<T>(
+    family: CapabilityId | null,
+    label: string,
+    call: () => Promise<T>,
+  ): Promise<T> {
+    if (family && backendAvailability(family) === "off") {
+      throw new Error(`当前后端不支持${label}`);
+    }
+    const result = await safeRequest(call);
+    if (!result.supported) {
+      if (family) recordCapabilityProbe(family, false);
+      throw new Error(`当前后端不支持${label}`);
+    }
+    return result.result;
+  }
+
+  /**
+   * Passive goose fetch: unsupported means the caller's fallback, with no error
+   * banner — the semantics the optional features already had.
+   */
+  async function gooseOptional<T>(
+    family: CapabilityId | null,
+    fallback: T,
+    call: () => Promise<T>,
+  ): Promise<T> {
+    if (family && backendAvailability(family) === "off") return fallback;
+    const result = await safeRequest(call);
+    if (!result.supported) {
+      if (family) recordCapabilityProbe(family, false);
+      return fallback;
+    }
+    return result.result;
   }
 
   function discardConnection(conn: AcpConnection) {
@@ -1554,8 +1820,12 @@ function createState(
 
   const CONNECT_RETRY_DELAYS_MS = [250, 500, 1000, 2000, 3000, 5000];
 
-  async function connectWithRetry(): Promise<AcpConnection> {
+  async function connectWithRetry(): Promise<{
+    conn: AcpConnection;
+    info: InitializeResponse;
+  }> {
     initRetryActive = true;
+    const epoch = connectEpoch;
     try {
       let lastError: unknown = null;
       for (
@@ -1566,10 +1836,12 @@ function createState(
         let conn: AcpConnection | null = null;
         try {
           conn = await ensureConnection();
-          await conn.initialize();
-          return conn;
+          const info = await conn.initialize();
+          return { conn, info };
         } catch (error) {
           lastError = error;
+          // A reset owns the retry now; do not redial the abandoned backend.
+          if (epoch !== connectEpoch) break;
           if (conn) discardConnection(conn);
           if (attempt === CONNECT_RETRY_DELAYS_MS.length) break;
           await new Promise((resolve) =>
@@ -1585,10 +1857,12 @@ function createState(
     }
   }
 
-  async function loadSessions(conn: AcpConnection) {
+  async function loadSessions(conn: AcpConnection, epoch: number) {
+    const stale = () => epoch !== connectEpoch;
     try {
       if (conn.listAllSessions) {
         const result = (await conn.listAllSessions()) as ListSessionsResponse;
+        if (stale()) return;
         set({
           sessions: (result.sessions ?? []).filter(
             (session) => !hiddenSessionIds.has(session.sessionId),
@@ -1598,6 +1872,7 @@ function createState(
         const result = (await conn.listSessions(
           get().workspace,
         )) as ListSessionsResponse;
+        if (stale()) return;
         set({
           sessions: (result.sessions ?? []).filter(
             (session) => !hiddenSessionIds.has(session.sessionId),
@@ -1605,6 +1880,7 @@ function createState(
         });
       }
     } catch (error) {
+      if (stale()) return;
       set({ error: errorMessage(error) });
     }
   }
@@ -1614,6 +1890,7 @@ function createState(
     attachments: PromptAttachment[] = [],
   ) {
     cancelReconnect();
+    const sessionEpoch = connectEpoch;
     const startWorkspace = get().workspace;
     let sessionId: string | null = get().currentId;
     let checkpoint: Promise<string | null> | null = null;
@@ -1707,7 +1984,7 @@ function createState(
           ),
         }));
       }
-      await loadSessions(conn);
+      await loadSessions(conn, sessionEpoch);
       activeRunBySession.delete(sessionId);
       if (get().currentId === sessionId) {
         if (get().status === "streaming") {
@@ -1776,11 +2053,42 @@ function createState(
     }
   }
 
+  /**
+   * Releases the scope a remote session claimed, however it ended: a disconnect
+   * event, a failed dial, or an explicit user action. Idempotent — the snapshot is
+   * taken once at dial time and dropped here, so the `remote://changed` handler and
+   * a command's own follow-up cannot switch twice.
+   */
+  async function releaseRemoteScope(): Promise<void> {
+    remoteWorkspacePath = null;
+    const before = scopeBeforeRemote;
+    scopeBeforeRemote = null;
+    if (!before) {
+      // None of our sessions ever claimed the scope. `bootstrap()` derives
+      // `workspace_scope` from the active backend's kind, so an SSH backend rests in
+      // "remote" of its own accord, and rewriting that to "local" would free the write
+      // panels against a directory the backend is still serving.
+      return;
+    }
+    if (get().workspaceScope === before.scope && get().workspace === before.workspace) return;
+    if (!before.workspace) {
+      set({ workspaceScope: before.scope });
+      return;
+    }
+    await get().enterScope(before.scope, before.workspace);
+  }
+
   return {
     status: "connecting",
+    backendStatus: null,
+    backendInfo: null,
     readOnly: false,
     sessions: [],
     workspace: "",
+    workspaceScope: "local",
+    remoteState: "idle",
+    remoteProfileId: null,
+    remoteError: null,
     workspaceTrust: "unknown",
     workspaceTrustLoaded: false,
     workspaceTrustPrompt: null,
@@ -1809,13 +2117,19 @@ function createState(
 
     async init() {
       cancelReconnect();
+      const epoch = connectEpoch;
       set({ status: "connecting", error: null });
       try {
-        const conn = await connectWithRetry();
-        await loadSessions(conn);
+        const { conn, info } = await connectWithRetry();
+        if (epoch !== connectEpoch) return;
+        // Only the winning attempt may write: a superseded handshake belongs
+        // to a backend that is already being torn down.
+        set({ backendInfo: info });
+        await loadSessions(conn, epoch);
+        if (epoch !== connectEpoch) return;
         let currentId = get().currentId;
         if (!currentId) {
-          const saved = loadLastSession(get().workspace);
+          const saved = loadLastSession(get().workspace, backendScope(), get().workspaceScope);
           const session = get().sessions.find(
             (item) => item.sessionId === saved,
           ) as { _meta?: { archivedAt?: string } } | undefined;
@@ -1826,13 +2140,307 @@ function createState(
         if (currentId) {
           await get().openSession(currentId);
         }
+        if (epoch !== connectEpoch) return;
         if (get().status !== "error") {
           set({ status: "ready" });
           void get().checkSkillsLock();
         }
       } catch (error) {
+        if (epoch !== connectEpoch) return;
         set({ status: "error", error: errorMessage(error) });
       }
+    },
+
+    async resetBackend() {
+      cancelReconnect();
+      // Tear the side chat down on the outgoing connection itself. Going
+      // through closeSideChat would await ensureConnection, which can sit in
+      // the reconnect retry budget and stall the switch on the old backend.
+      const old = connection;
+      const side = get().sideChat;
+      if (side) {
+        // Bump first: in-flight side chat work must not write after an await.
+        sideChatEpoch += 1;
+        resolvePermissionsForSession(side.sessionId, {
+          outcome: { outcome: "cancelled" },
+        });
+        rememberSideSession(null);
+        set({ sideChat: null });
+        if (old && side.sessionId) {
+          try {
+            await old.cancel(side.sessionId);
+          } catch {
+            // The run may already be finished.
+          }
+          if (old.deleteSession) {
+            try {
+              await old.deleteSession(side.sessionId);
+            } catch {
+              // Best effort: the child is being torn down and the stored id is
+              // already cleared, so a failed delete is not worth keeping.
+            }
+          }
+        }
+      }
+      rememberSideSession(null);
+      const abandonedTrust = trustResolver;
+      trustResolver = null;
+      abandonedTrust?.("cancelled");
+      connectEpoch += 1;
+      sideChatEpoch += 1;
+      resolveAllPermissions({ outcome: { outcome: "cancelled" } });
+      cancelPendingElicitations();
+      if (connection) discardConnection(connection);
+      connecting = null;
+      closedSignal = null;
+      activeRunBySession.clear();
+      runningSessions.clear();
+      pendingSteerMessages.clear();
+      hiddenSessionIds.clear();
+      queuedBySession.clear();
+      saveQueued(queuedBySession);
+      set({
+        status: "connecting",
+        // The info belongs to the runtime being left behind.
+        backendInfo: null,
+        sessions: [],
+        workspace: "",
+        workspaceTrust: "unknown",
+        workspaceTrustLoaded: false,
+        workspaceTrustPrompt: null,
+        workspaceTrustError: null,
+        currentId: null,
+        items: [],
+        usage: null,
+        usageBySession: {},
+        contextReport: null,
+        queued: 0,
+        running: [],
+        permission: null,
+        sideChat: null,
+        modes: null,
+        configOptions: null,
+        error: null,
+        notice: null,
+        suggestion: null,
+        elicitation: null,
+      });
+      await get().init();
+    },
+
+    /**
+     * Single ingestion point for `backend_status` and `backend://changed`.
+     * An `error` status only surfaces the banner (FR-015); every other status
+     * with a new runtime key means the backend was replaced, so the cached
+     * connection, sessions and selection must be dropped (FR-009).
+     */
+    applyBackendStatus(status) {
+      set({ backendStatus: status });
+      if (status.state === "error") return;
+      const key = `${status.activeId}:${status.kind}:${status.generation}`;
+      if (runtimeKey === null) {
+        runtimeKey = key;
+        return;
+      }
+      // A `starting` snapshot can still carry the old generation while the
+      // profile file already names the new target, so it is not evidence of a
+      // replacement: wait for the ready/error that ends the switch.
+      if (status.state === "starting") return;
+      if (runtimeKey === key) return;
+      runtimeKey = key;
+      void get().resetBackend();
+    },
+
+    async retryBackend() {
+      const core = await import("@tauri-apps/api/core");
+      if (!core.isTauri()) return;
+      try {
+        await core.invoke("restart_backend");
+      } catch (error) {
+        logError("backend-retry", error);
+      }
+    },
+
+    async restoreBundledBackend() {
+      const core = await import("@tauri-apps/api/core");
+      if (!core.isTauri()) return;
+      try {
+        await core.invoke("backend_select", { id: BUNDLED_BACKEND_ID });
+      } catch (error) {
+        logError("backend-restore-bundled", error);
+      }
+    },
+
+    applyRemoteStatus(view) {
+      const state = normalizeRemoteState(view.state);
+      set({
+        remoteState: state,
+        remoteProfileId: remoteProfileIdFrom(view),
+        remoteError: remoteErrorFrom(view),
+      });
+      if (state === "connected") {
+        // The path only comes from the `remote_connect` result, never from the
+        // profile: an edited-but-unused `remoteWorkspace` would otherwise be
+        // adopted silently. When the promise has not resolved yet, `connectRemote`
+        // performs the same call with the path it was handed.
+        if (remoteWorkspacePath) {
+          void get().enterScope("remote", remoteWorkspacePath);
+        }
+        return;
+      }
+      if (state === "idle") {
+        void releaseRemoteScope();
+      }
+    },
+
+    async connectRemote(profileId) {
+      if (!isTauri()) return false;
+      if (get().remoteState === "connecting") return false;
+      // Leaving a remote session for another one, or retrying the same profile:
+      // the old ssh child must not outlive the session it was authorised for
+      // (FR-011, AC-002). `remote_disconnect` is idempotent, so an idle state
+      // costs one no-op round trip. The trigger is a *feature* session, not the
+      // scope: `bootstrap()` derives `workspace_scope` from the active backend's kind, so
+      // an SSH backend rests in `workspaceScope: "remote"` on its own, and its supervisor
+      // sits in the very slot `remote_disconnect` empties (its `take_proxy()` and the
+      // `remote_ssh_child` take) — dialling from that state used to kill the backend the
+      // user was running.
+      if (remoteWorkspacePath || get().remoteState === "connected") {
+        await get().disconnectRemote();
+      }
+      // Snapshot what the UI was on — the scope included — before this session
+      // claims it. Taken after the handover above so that a reconnect captures the
+      // restored state rather than the previous session's.
+      const { workspaceScope, workspace } = get();
+      scopeBeforeRemote ??= { scope: workspaceScope, workspace };
+      dialCancelRequested = false;
+      set({
+        remoteState: "connecting",
+        remoteProfileId: profileId,
+        remoteError: null,
+      });
+      try {
+        const path = await remoteConnect(profileId);
+        remoteWorkspacePath = path;
+        // FR-005: entering the remote scope is unconditional, even when a local
+        // workspace was already open.
+        await get().enterScope("remote", path);
+        set({
+          remoteState: "connected",
+          remoteProfileId: profileId,
+          remoteError: null,
+        });
+        return true;
+      } catch {
+        // Consumed once, so a marker raised by a dial that already ended cannot
+        // also excuse the next one's failure.
+        const cancelled = dialCancelRequested;
+        dialCancelRequested = false;
+        // Never inspect the rejection here. Post-spawn it is the child's raw
+        // stderr, and pre-spawn it is backend validation text — the UI cannot tell
+        // them apart, so the store cannot either, and NFR-005 forbids guessing.
+        // Every refusal the user is supposed to see is classified on the Rust side
+        // and arrives through `remote://changed`; this fallback only fires when no
+        // classified error has been applied yet, because `remote_connect` emits
+        // `connecting` before it can ever fail.
+        if (get().remoteState !== "error") {
+          set(
+            cancelled
+              ? // The user cancelled and this rejection beat the idle event. Settling
+                // on `idle` with no error mirrors what Rust itself did — the
+                // `is_cancelled` arm runs `set_remote_state(Idle, None)` — so AC-002
+                // holds whichever side of the race arrived first. The profile id goes
+                // with it: an `idle` that still names a session would leave that row
+                // claiming to be the dialling one, which is the same half-written state
+                // the event path avoids by `remoteProfileIdFrom` returning null on idle.
+                {
+                  remoteState: "idle",
+                  remoteProfileId: null,
+                  remoteError: null,
+                }
+              : {
+                  remoteState: "error",
+                  remoteError: { type: "unknown", details: null, reason: null },
+                },
+          );
+        }
+        // A dial that got as far as spawning leaves an authorised ssh child behind
+        // if only the scope is rolled back. `remoteWorkspacePath` is set exactly
+        // when `remote_connect` resolved, so it is the honest signal that there is
+        // something to stop.
+        if (remoteWorkspacePath) {
+          try {
+            await remoteDisconnect();
+          } catch (disconnectError) {
+            logError("remote-disconnect-after-failure", disconnectError);
+          }
+        }
+        await releaseRemoteScope();
+        return false;
+      }
+    },
+
+    async cancelRemoteConnect() {
+      if (!isTauri()) return;
+      // Only a dial actually in flight has something for this to stop. The Rust slot
+      // is single-shot and the probes register in that same slot, so a cancel raised
+      // while idle or connected would spend the handle the next run is waiting on.
+      //
+      // A repeat press is allowed deliberately. `backend_test_cancel` takes the flag out
+      // of the slot, so a second press cannot cancel the *same* run twice — and a cancel
+      // that arrived *before* `remote_connect` registered its flag (bootstrap.rs) reached
+      // nothing at all, so pressing again is the user's only way out of that dial.
+      // Refusing the retry on the strength of the first click is what would strand the
+      // panel on `connecting` until the connect timeout, the very failure this control
+      // exists for. "Only way out" is not the same as "inert", though: the repeat press
+      // is harmless only while nothing new registered in between, and the slot holds
+      // whichever run registered last, including a stdio probe started from the 后端 tab.
+      // Cross-tab exclusion is not implemented — see `TEST_CANCEL` in bootstrap.rs.
+      if (get().remoteState !== "connecting") return;
+      // Set before the command goes out: `remote_connect` can reject on a later
+      // microtask than the one this call resolves on, and the catch above is what
+      // turns that rejection into `idle` rather than `error/unknown`.
+      dialCancelRequested = true;
+      // Deliberately no optimistic `set` here. Rust owns the connection state; a
+      // dial that ignores the cancel because it was past its last check would leave
+      // the UI claiming an idle session with a live ssh child (AC-002).
+      try {
+        await cancelRemoteDial();
+      } catch (error) {
+        // The command never reached the backend, so nothing was cancelled and the
+        // dial's own outcome stands — it must not be excused by a click that failed.
+        dialCancelRequested = false;
+        logError("remote-connect-cancel", error);
+      }
+    },
+
+    async disconnectRemote() {
+      // The scope handover runs whether or not the stop succeeded — pinning the UI
+      // to a remote directory is the worse failure. What must not be faked is the
+      // claim of a clean idle: if `remote_disconnect` failed, the child may still be
+      // alive, and an "未连接" banner with no retry button hides that. Reported
+      // through the existing error fields rather than new state, because the store
+      // has no `t()` and must not own copy (FR-010).
+      let stopped = true;
+      if (isTauri()) {
+        try {
+          await remoteDisconnect();
+        } catch (error) {
+          stopped = false;
+          logError("remote-disconnect", error);
+        }
+      }
+      set(
+        stopped
+          ? { remoteState: "idle", remoteProfileId: null, remoteError: null }
+          : {
+              remoteState: "error",
+              remoteError: { type: "unknown", details: null, reason: null },
+            },
+      );
+      // Ordered on purpose: the child is stopped before the scope is handed back,
+      // so no ssh process survives the session that authorised it (AC-002).
+      await releaseRemoteScope();
     },
 
     async openSideChat() {
@@ -1841,6 +2449,7 @@ function createState(
       const currentId = get().currentId;
       if (!currentId || !get().workspace) return;
       const epoch = ++sideChatEpoch;
+      const sessionEpoch = connectEpoch;
       set({
         sideChat: {
           sessionId: "",
@@ -1889,7 +2498,7 @@ function createState(
             permission: null,
           },
         });
-        await loadSessions(conn);
+        await loadSessions(conn, sessionEpoch);
       } catch (error) {
         if (epoch !== sideChatEpoch) return;
         set({
@@ -1906,6 +2515,7 @@ function createState(
 
     async closeSideChat() {
       const side = get().sideChat;
+      const sessionEpoch = connectEpoch;
       sideChatEpoch += 1;
       set({ sideChat: null });
       if (!side || !side.sessionId) return;
@@ -1929,7 +2539,7 @@ function createState(
         }
         try {
           await conn.deleteSession(id);
-          await loadSessions(conn);
+          await loadSessions(conn, sessionEpoch);
         } catch {
           hiddenSessionIds.add(id);
           rememberSideSession(id);
@@ -2073,7 +2683,7 @@ function createState(
         const conn = await ensureConnection();
         const created = await conn.newSession(
           get().workspace,
-          toAcpMcpServers(loadMcpServers()),
+          resolveMcpServers(),
           recipeId,
         );
         set({
@@ -2137,13 +2747,16 @@ function createState(
     },
 
     async renameSession(id, title) {
+      const sessionEpoch = connectEpoch;
       try {
         const conn = await ensureConnection();
         if (!conn.renameSession) {
           throw new Error("当前后端不支持重命名会话");
         }
-        await conn.renameSession(id, title);
-        await loadSessions(conn);
+        await gooseAction("sessionOps", "重命名会话", () =>
+          conn.renameSession!(id, title),
+        );
+        await loadSessions(conn, sessionEpoch);
       } catch (error) {
         set({ error: errorMessage(error) });
         throw error;
@@ -2151,6 +2764,7 @@ function createState(
     },
 
     async forkFromMessage(itemId) {
+      const sessionEpoch = connectEpoch;
       const item = get().items.find((entry) => entry.id === itemId);
       if (
         !item ||
@@ -2177,7 +2791,7 @@ function createState(
         if (seedCount > 0) {
           recordBranchSeed(forked.sessionId, seedCount);
         }
-        await loadSessions(conn);
+        await loadSessions(conn, sessionEpoch);
         const source = get().sessions.find(
           (session) => session.sessionId === currentId,
         );
@@ -2188,9 +2802,11 @@ function createState(
           forked.sessionId,
         );
         if (conn.renameSession) {
-          await conn.renameSession(forked.sessionId, name);
+          await gooseOptional("sessionOps", undefined, () =>
+            conn.renameSession!(forked.sessionId, name),
+          );
         }
-        await loadSessions(conn);
+        await loadSessions(conn, sessionEpoch);
         await get().openSession(forked.sessionId);
         set({ notice: "已创建分支" });
       } catch (error) {
@@ -2199,14 +2815,17 @@ function createState(
     },
 
     async moveSession(id, workingDir) {
+      const sessionEpoch = connectEpoch;
       try {
         const conn = await ensureConnection();
         if (!conn.updateSessionWorkingDir) {
           throw new Error("当前后端不支持移动会话");
         }
-        await conn.updateSessionWorkingDir(id, workingDir);
-        forgetLastSession(id);
-        await loadSessions(conn);
+        await gooseAction("sessionOps", "移动会话", () =>
+          conn.updateSessionWorkingDir!(id, workingDir),
+        );
+        forgetLastSession(id, backendScope());
+        await loadSessions(conn, sessionEpoch);
       } catch (error) {
         set({ error: errorMessage(error) });
         throw error;
@@ -2214,6 +2833,7 @@ function createState(
     },
 
     async deleteSession(id) {
+      const sessionEpoch = connectEpoch;
       try {
         const conn = await ensureConnection();
         if (!conn.deleteSession) {
@@ -2226,10 +2846,10 @@ function createState(
         });
         attentionItems = removeAttentionForSession(attentionItems, id);
         publishAttention();
-        forgetLastSession(id);
+        forgetLastSession(id, backendScope());
         forgetBranchSeed(id);
         const removingCurrent = get().currentId === id;
-        await loadSessions(conn);
+        await loadSessions(conn, sessionEpoch);
         if (removingCurrent) {
           queuedBySession.delete(id);
           activeRunBySession.delete(id);
@@ -2253,21 +2873,24 @@ function createState(
     },
 
     async archiveSession(id) {
+      const sessionEpoch = connectEpoch;
       try {
         const conn = await ensureConnection();
         if (!conn.archiveSession) {
           throw new Error("当前后端不支持归档会话");
         }
         await quiesceSession(id);
-        await conn.archiveSession(id);
+        await gooseAction("sessionOps", "归档会话", () =>
+          conn.archiveSession!(id),
+        );
         resolvePermissionsForSession(id, {
           outcome: { outcome: "cancelled" },
         });
         attentionItems = removeAttentionForSession(attentionItems, id);
         publishAttention();
-        forgetLastSession(id);
+        forgetLastSession(id, backendScope());
         const archivingCurrent = get().currentId === id;
-        await loadSessions(conn);
+        await loadSessions(conn, sessionEpoch);
         if (archivingCurrent) {
           queuedBySession.delete(id);
           activeRunBySession.delete(id);
@@ -2291,13 +2914,16 @@ function createState(
     },
 
     async unarchiveSession(id) {
+      const sessionEpoch = connectEpoch;
       try {
         const conn = await ensureConnection();
         if (!conn.unarchiveSession) {
           throw new Error("当前后端不支持恢复会话");
         }
-        await conn.unarchiveSession(id);
-        await loadSessions(conn);
+        await gooseAction("sessionOps", "恢复会话", () =>
+          conn.unarchiveSession!(id),
+        );
+        await loadSessions(conn, sessionEpoch);
       } catch (error) {
         set({ error: errorMessage(error) });
       }
@@ -2305,7 +2931,9 @@ function createState(
 
     async exportSession(id, format) {
       const conn = await ensureConnection();
-      if (!conn.exportSession) {
+      // Static `off` short-circuits before the idle wait: the user should not
+      // sit through 15s of awaitIdle to learn the backend cannot export.
+      if (!conn.exportSession || backendAvailability("sessionOps") === "off") {
         throw new Error("当前后端不支持导出会话");
       }
       const idle = await awaitIdle(id, 15000);
@@ -2313,7 +2941,9 @@ function createState(
         set({ notice: "导出时回复仍在生成，内容可能不完整" });
       }
       try {
-        return await conn.exportSession(id, format);
+        return await gooseAction("sessionOps", "导出会话", () =>
+          conn.exportSession!(id, format),
+        );
       } catch (error) {
         set({ error: errorMessage(error) });
         throw error;
@@ -2338,7 +2968,7 @@ function createState(
       if (!conn.listSchedules) {
         throw new Error("当前后端不支持定时计划");
       }
-      return conn.listSchedules();
+      return gooseAction("schedules", "定时计划", () => conn.listSchedules!());
     },
 
     async createSchedule(input) {
@@ -2346,7 +2976,9 @@ function createState(
       if (!conn.createSchedule) {
         throw new Error("当前后端不支持定时计划");
       }
-      await conn.createSchedule(input);
+      await gooseAction("schedules", "定时计划", () =>
+        conn.createSchedule!(input),
+      );
     },
 
     async updateSchedule(id, cron) {
@@ -2354,7 +2986,9 @@ function createState(
       if (!conn.updateSchedule) {
         throw new Error("当前后端不支持定时计划");
       }
-      await conn.updateSchedule(id, cron);
+      await gooseAction("schedules", "定时计划", () =>
+        conn.updateSchedule!(id, cron),
+      );
     },
 
     async deleteSchedule(id) {
@@ -2362,7 +2996,9 @@ function createState(
       if (!conn.deleteSchedule) {
         throw new Error("当前后端不支持定时计划");
       }
-      await conn.deleteSchedule(id);
+      await gooseAction("schedules", "定时计划", () =>
+        conn.deleteSchedule!(id),
+      );
     },
 
     async pauseSchedule(id) {
@@ -2370,7 +3006,7 @@ function createState(
       if (!conn.pauseSchedule) {
         throw new Error("当前后端不支持定时计划");
       }
-      await conn.pauseSchedule(id);
+      await gooseAction("schedules", "定时计划", () => conn.pauseSchedule!(id));
     },
 
     async unpauseSchedule(id) {
@@ -2378,7 +3014,9 @@ function createState(
       if (!conn.unpauseSchedule) {
         throw new Error("当前后端不支持定时计划");
       }
-      await conn.unpauseSchedule(id);
+      await gooseAction("schedules", "定时计划", () =>
+        conn.unpauseSchedule!(id),
+      );
     },
 
     async runScheduleNow(id) {
@@ -2386,7 +3024,9 @@ function createState(
       if (!conn.runScheduleNow) {
         throw new Error("当前后端不支持定时计划");
       }
-      return conn.runScheduleNow(id);
+      return gooseAction("schedules", "定时计划", () =>
+        conn.runScheduleNow!(id),
+      );
     },
 
     async listScheduleSessions(id, limit = 5) {
@@ -2394,10 +3034,12 @@ function createState(
       if (!conn.listScheduleSessions) {
         return [];
       }
-      const result = (await conn.listScheduleSessions(
-        id,
-        limit,
-      )) as ListSessionsResponse;
+      const result = await gooseOptional<ListSessionsResponse>(
+        "schedules",
+        { sessions: [] },
+        async () =>
+          (await conn.listScheduleSessions!(id, limit)) as ListSessionsResponse,
+      );
       return result.sessions ?? [];
     },
 
@@ -2406,7 +3048,7 @@ function createState(
       if (!conn.listRecipes) {
         throw new Error("当前后端不支持配方");
       }
-      return conn.listRecipes();
+      return gooseAction("recipes", "配方", () => conn.listRecipes!());
     },
 
     async saveRecipe(recipe, id) {
@@ -2414,7 +3056,9 @@ function createState(
       if (!conn.saveRecipe) {
         throw new Error("当前后端不支持配方");
       }
-      const saved = await conn.saveRecipe(recipe, id);
+      const saved = await gooseAction("recipes", "配方", () =>
+        conn.saveRecipe!(recipe, id),
+      );
       return saved.id;
     },
 
@@ -2423,7 +3067,9 @@ function createState(
       if (!conn.decodeRecipe) {
         throw new Error("当前后端不支持配方");
       }
-      return conn.decodeRecipe(deeplink);
+      return gooseAction("recipes", "配方", () =>
+        conn.decodeRecipe!(deeplink),
+      );
     },
 
     async parseRecipe(content) {
@@ -2431,7 +3077,7 @@ function createState(
       if (!conn.parseRecipe) {
         throw new Error("当前后端不支持配方");
       }
-      return conn.parseRecipe(content);
+      return gooseAction("recipes", "配方", () => conn.parseRecipe!(content));
     },
 
     async encodeRecipe(recipe) {
@@ -2439,7 +3085,7 @@ function createState(
       if (!conn.encodeRecipe) {
         throw new Error("当前后端不支持配方");
       }
-      return conn.encodeRecipe(recipe);
+      return gooseAction("recipes", "配方", () => conn.encodeRecipe!(recipe));
     },
 
     async recipeToYaml(recipe) {
@@ -2447,7 +3093,7 @@ function createState(
       if (!conn.recipeToYaml) {
         throw new Error("当前后端不支持配方");
       }
-      return conn.recipeToYaml(recipe);
+      return gooseAction("recipes", "配方", () => conn.recipeToYaml!(recipe));
     },
 
     async deleteRecipe(id) {
@@ -2455,7 +3101,7 @@ function createState(
       if (!conn.deleteRecipe) {
         throw new Error("当前后端不支持配方");
       }
-      await conn.deleteRecipe(id);
+      await gooseAction("recipes", "配方", () => conn.deleteRecipe!(id));
     },
 
     async listExtensions() {
@@ -2463,7 +3109,7 @@ function createState(
       if (!conn.listExtensions) {
         throw new Error("当前后端不支持扩展管理");
       }
-      return conn.listExtensions();
+      return gooseAction("extensions", "扩展管理", () => conn.listExtensions!());
     },
 
     async setExtensionEnabled(configKey, enabled) {
@@ -2471,7 +3117,9 @@ function createState(
       if (!conn.setExtensionEnabled) {
         throw new Error("当前后端不支持扩展管理");
       }
-      await conn.setExtensionEnabled(configKey, enabled);
+      await gooseAction("extensions", "扩展管理", () =>
+        conn.setExtensionEnabled!(configKey, enabled),
+      );
     },
 
     async addExtension(extension, enabled) {
@@ -2479,7 +3127,9 @@ function createState(
       if (!conn.addExtension) {
         throw new Error("当前后端不支持扩展管理");
       }
-      await conn.addExtension(extension, enabled);
+      await gooseAction("extensions", "扩展管理", () =>
+        conn.addExtension!(extension, enabled),
+      );
     },
 
     async removeExtension(configKey) {
@@ -2487,7 +3137,9 @@ function createState(
       if (!conn.removeExtension) {
         throw new Error("当前后端不支持扩展管理");
       }
-      await conn.removeExtension(configKey);
+      await gooseAction("extensions", "扩展管理", () =>
+        conn.removeExtension!(configKey),
+      );
     },
 
     async listSkills() {
@@ -2495,18 +3147,23 @@ function createState(
       if (!conn.listSkills) {
         throw new Error("当前后端不支持技能");
       }
-      return conn.listSkills(get().workspace);
+      return gooseAction("skills", "技能", () =>
+        conn.listSkills!(get().workspace),
+      );
     },
 
     async listSkillLayers() {
       const conn = await ensureConnection();
-      if (conn.listSkillLayers) {
-        return conn.listSkillLayers(get().workspace);
-      }
-      if (conn.listSkills) {
-        return conn.listSkills(get().workspace);
-      }
-      throw new Error("当前后端不支持技能");
+      // One request: layered list preferred, plain list as the older fallback.
+      return gooseAction("skills", "技能", async () => {
+        if (conn.listSkillLayers) {
+          return conn.listSkillLayers(get().workspace);
+        }
+        if (conn.listSkills) {
+          return conn.listSkills(get().workspace);
+        }
+        throw new Error("当前后端不支持技能");
+      });
     },
 
     async createSkill(input) {
@@ -2514,7 +3171,9 @@ function createState(
       if (!conn.createSkill) {
         throw new Error("当前后端不支持技能");
       }
-      await conn.createSkill(input, get().workspace);
+      await gooseAction("skills", "技能", () =>
+        conn.createSkill!(input, get().workspace),
+      );
     },
 
     async updateSkill(entry, input) {
@@ -2522,7 +3181,7 @@ function createState(
       if (!conn.updateSkill) {
         throw new Error("当前后端不支持技能");
       }
-      await conn.updateSkill(entry, input);
+      await gooseAction("skills", "技能", () => conn.updateSkill!(entry, input));
     },
 
     async deleteSkill(entry) {
@@ -2530,7 +3189,7 @@ function createState(
       if (!conn.deleteSkill) {
         throw new Error("当前后端不支持技能");
       }
-      await conn.deleteSkill(entry);
+      await gooseAction("skills", "技能", () => conn.deleteSkill!(entry));
     },
 
     async exportSkill(entry) {
@@ -2538,7 +3197,7 @@ function createState(
       if (!conn.exportSkill) {
         throw new Error("当前后端不支持技能");
       }
-      return conn.exportSkill(entry);
+      return gooseAction("skills", "技能", () => conn.exportSkill!(entry));
     },
 
     async importSkill(data, global) {
@@ -2546,7 +3205,9 @@ function createState(
       if (!conn.importSkill) {
         throw new Error("当前后端不支持技能");
       }
-      const imported = await conn.importSkill(data, get().workspace, global);
+      const imported = await gooseAction("skills", "技能", () =>
+        conn.importSkill!(data, get().workspace, global),
+      );
       return imported;
     },
 
@@ -2555,7 +3216,7 @@ function createState(
       if (!conn.listApps) {
         throw new Error("当前后端不支持应用");
       }
-      return conn.listApps();
+      return gooseAction("apps", "应用", () => conn.listApps!());
     },
 
     async importApp(html) {
@@ -2563,7 +3224,9 @@ function createState(
       if (!conn.importApp) {
         throw new Error("当前后端不支持应用");
       }
-      const result = await conn.importApp(html);
+      const result = await gooseAction("apps", "应用", () =>
+        conn.importApp!(html),
+      );
       return result.name;
     },
 
@@ -2572,7 +3235,7 @@ function createState(
       if (!conn.exportApp) {
         throw new Error("当前后端不支持应用");
       }
-      return conn.exportApp(name);
+      return gooseAction("apps", "应用", () => conn.exportApp!(name));
     },
 
     async deleteApp(name) {
@@ -2580,7 +3243,7 @@ function createState(
       if (!conn.deleteApp) {
         throw new Error("当前后端不支持应用");
       }
-      await conn.deleteApp(name);
+      await gooseAction("apps", "应用", () => conn.deleteApp!(name));
     },
 
     async listSlashCommands() {
@@ -2589,13 +3252,17 @@ function createState(
         return [];
       }
       try {
-        const commands = await conn.listSlashCommands(
-          get().workspace,
-          get().currentId ?? undefined,
+        const commands = await gooseOptional<SlashCommand[]>(null, [], () =>
+          conn.listSlashCommands!(get().workspace, get().currentId ?? undefined),
         );
         if (!conn.listSkills) return commands;
         try {
-          const skills = await conn.listSkills(get().workspace);
+          const skills = await gooseOptional<SkillEntry[] | null>(
+            "skills",
+            null,
+            () => conn.listSkills!(get().workspace),
+          );
+          if (!skills) return commands;
           return filterUserInvocableCommands(commands, skills);
         } catch {
           return commands;
@@ -2609,7 +3276,9 @@ function createState(
       try {
         const conn = await ensureConnection();
         if (!conn.listTools) return [];
-        return await conn.listTools(sessionId);
+        return await gooseOptional<ToolListItem[]>("tools", [], () =>
+          conn.listTools!(sessionId),
+        );
       } catch (error) {
         set({ error: errorMessage(error) });
         return [];
@@ -2620,7 +3289,9 @@ function createState(
       try {
         const conn = await ensureConnection();
         if (!conn.listAgentMentions) return [];
-        return await conn.listAgentMentions(options);
+        return await gooseOptional<AgentMention[]>(null, [], () =>
+          conn.listAgentMentions!(options),
+        );
       } catch {
         return [];
       }
@@ -2632,7 +3303,12 @@ function createState(
       try {
         const conn = await ensureConnection();
         if (!conn.getContextReport) return;
-        const report = await conn.getContextReport(id);
+        const report = await gooseOptional<ContextReport | undefined>(
+          "contextReport",
+          undefined,
+          () => conn.getContextReport!(id),
+        );
+        if (!report) return;
         if (get().currentId === id) set({ contextReport: report });
       } catch {
         // The status bar keeps showing the usage number when the report fails.
@@ -2643,7 +3319,11 @@ function createState(
       try {
         const conn = await ensureConnection();
         if (!conn.setToolPermissions) return;
-        await conn.setToolPermissions(entries);
+        const applied = await gooseOptional<boolean>("tools", false, async () => {
+          await conn.setToolPermissions!(entries);
+          return true;
+        });
+        if (!applied) return;
         set({ notice: "工具权限已更新" });
       } catch (error) {
         set({ error: errorMessage(error) });
@@ -2659,7 +3339,7 @@ function createState(
         await conn.loadSession(
           id,
           cwdForSession(id),
-          toAcpMcpServers(loadMcpServers()),
+          resolveMcpServers(),
         );
         return replayCaptures.get(id) ?? items;
       } finally {
@@ -2734,7 +3414,7 @@ function createState(
         const loaded = await conn.loadSession(
           id,
           cwd,
-          toAcpMcpServers(loadMcpServers()),
+          resolveMcpServers(),
         );
         if (openCapture) {
           const capturedReplay = openReplayCaptures.get(id) ?? openCapture;
@@ -2785,7 +3465,7 @@ function createState(
           modes: loaded.modes ?? get().modes,
           configOptions,
         });
-        saveLastSession(cwd, id);
+        saveLastSession(cwd, id, backendScope(), get().workspaceScope);
         if (
           !resumed &&
           get().currentId === id &&
@@ -2824,6 +3504,20 @@ function createState(
 
     async setWorkspace(path: string) {
       if (get().status === "streaming") return;
+      // Every caller of this hands over a *local* path (folder picker, recent
+      // project, new project). Under a live remote session that would leave
+      // `workspace` local while the scope stayed "remote", and the panels gate on
+      // scope — so a real folder would render read-only and the remote row would
+      // name a path it is not serving. FR-011 makes the switch itself the
+      // disconnect, in that order: the child has to die before the scope moves.
+      // The trigger is `remoteWorkspacePath`, not the scope: `bootstrap()` reports
+      // `workspace_scope` from the active backend's kind, so an SSH backend sits
+      // in "remote" permanently with `remoteState` still `idle`, and its
+      // supervisor — stored by the SSH branch of `apply_external_locked` — occupies the
+      // same slot `remote_disconnect` empties. Gating on scope would kill a backend the
+      // user never asked to drop. This path is set only by `connectRemote` when
+      // `remote_connect` resolves, and cleared by `releaseRemoteScope`.
+      if (remoteWorkspacePath) await get().disconnectRemote();
       if (get().sideChat) void get().closeSideChat();
 
       let trust: WorkspaceTrust | "unknown" = "unknown";
@@ -2843,7 +3537,7 @@ function createState(
         }
       }
 
-      saveWorkspace(path);
+      saveWorkspace(path, backendScope(), get().workspaceScope);
       resolveAllPermissions({ outcome: { outcome: "cancelled" } });
       if (connection) {
         for (const sessionId of activeRunBySession.keys()) {
@@ -2882,6 +3576,82 @@ function createState(
       } catch (error) {
         set({ status: "error", error: errorMessage(error) });
       }
+    },
+
+    async enterScope(scope: "local" | "remote", cwd: string) {
+      cancelReconnect();
+      // Mirror `resetBackend`'s teardown order: the sessions, the side chat and the
+      // pending permission/elicitation promises all belong to the runtime being left
+      // behind, so they must not survive into the new scope (AC-011 / AC-009).
+      const old = connection;
+      const side = get().sideChat;
+      if (side) {
+        // Bump first: in-flight side chat work must not write after an await.
+        sideChatEpoch += 1;
+        resolvePermissionsForSession(side.sessionId, {
+          outcome: { outcome: "cancelled" },
+        });
+        rememberSideSession(null);
+        set({ sideChat: null });
+        if (old && side.sessionId) {
+          try {
+            await old.cancel(side.sessionId);
+          } catch {
+            // The run may already be finished.
+          }
+          if (old.deleteSession) {
+            try {
+              await old.deleteSession(side.sessionId);
+            } catch {
+              // Best effort: the child is being left behind and the stored id is
+              // already cleared, so a failed delete is not worth keeping.
+            }
+          }
+        }
+      }
+      rememberSideSession(null);
+      const abandonedTrust = trustResolver;
+      trustResolver = null;
+      abandonedTrust?.("cancelled");
+      connectEpoch += 1;
+      sideChatEpoch += 1;
+      resolveAllPermissions({ outcome: { outcome: "cancelled" } });
+      cancelPendingElicitations();
+      if (connection) discardConnection(connection);
+      connecting = null;
+      closedSignal = null;
+      activeRunBySession.clear();
+      runningSessions.clear();
+      pendingSteerMessages.clear();
+      hiddenSessionIds.clear();
+      queuedBySession.clear();
+      syncRunning();
+      set({
+        workspaceScope: scope,
+        workspace: cwd,
+        workspaceTrust: "unknown",
+        workspaceTrustLoaded: false,
+        workspaceTrustPrompt: null,
+        workspaceTrustError: null,
+        sessions: [],
+        currentId: null,
+        items: [],
+        usage: null,
+        contextReport: null,
+        queued: 0,
+        permission: null,
+        sideChat: null,
+        elicitation: null,
+        error: null,
+        notice: null,
+      });
+      // `zoder.workspace` is keyed by backend id only (`workspace.ts:scopedKey`),
+      // so writing the remote path here would overwrite the local workspace in the
+      // same slot. On the next boot the scope is `local` again — the ssh child died
+      // with the app — and `ensureConnection` would open the remote path as a local
+      // directory, with nothing left to recover from (FR-011 / AC-011). The remote
+      // path is runtime state; `remoteWorkspacePath` already holds it.
+      if (scope === "local") saveWorkspace(cwd, backendScope(), scope);
     },
 
     async answerWorkspaceTrust(decision) {
@@ -2982,7 +3752,9 @@ function createState(
             )
           : null;
         if (statusLine) blocks.unshift({ type: "text", text: statusLine });
-        await conn.steer(sessionId, blocks, runId);
+        await gooseAction("sessionOps", "插话", () =>
+          conn.steer!(sessionId, blocks, runId),
+        );
         set({ notice: "已插话，将在下一步生效" });
       } catch {
         // The run may have finished between the update and this request.
@@ -2996,6 +3768,7 @@ function createState(
     async regenerate() {
       if (get().status === "streaming") return;
       cancelReconnect();
+      const sessionEpoch = connectEpoch;
       const items = get().items;
       let lastUser = -1;
       for (let index = items.length - 1; index >= 0; index -= 1) {
@@ -3016,7 +3789,9 @@ function createState(
         const conn = await ensureConnection();
         // Drop the stored user message and the reply after it; the prompt
         // below writes the message again exactly once.
-        await conn.truncateLastUser?.(sessionId);
+        await gooseAction("sessionOps", "重试上一条", async () => {
+          await conn.truncateLastUser?.(sessionId);
+        });
         resolvePermissionsForSession(sessionId, {
           outcome: { outcome: "cancelled" },
         });
@@ -3034,7 +3809,7 @@ function createState(
         );
         if (get().currentId === sessionId) {
           if (get().status === "streaming") {
-            await loadSessions(conn);
+            await loadSessions(conn, sessionEpoch);
             set({ status: "ready" });
           }
           activeRunBySession.delete(sessionId);
@@ -3117,7 +3892,12 @@ function createState(
         }
         const provider =
           getDictationProvider() === "model" ? "model" : "openai";
-        const config = await conn.dictationConfig();
+        const config = await gooseOptional("dictation", null, () =>
+          conn.dictationConfig!(),
+        );
+        if (!config) {
+          return { ready: false, message: "当前后端不支持语音输入" };
+        }
         if (config.providers[provider]?.configured) {
           return { ready: true, message: "" };
         }
@@ -3143,7 +3923,9 @@ function createState(
       }
       const provider =
         getDictationProvider() === "model" ? "model" : "openai";
-      return conn.transcribeDictation(audio, mimeType, provider);
+      return gooseAction("dictation", "语音输入", () =>
+        conn.transcribeDictation!(audio, mimeType, provider),
+      );
     },
 
     async checkSkillsLock() {
@@ -3155,7 +3937,15 @@ function createState(
         if (!lock) return [];
         const conn = await ensureConnection();
         if (!conn.listSkills) return [];
-        const skills = await conn.listSkills(workspace);
+        // `null` fallback: a backend without the skills family must skip the
+        // compare entirely. Comparing `[]` would report every locked skill as
+        // missing and raise a drift notice on every connect.
+        const skills = await gooseOptional<SkillEntry[] | null>(
+          "skills",
+          null,
+          () => conn.listSkills!(workspace),
+        );
+        if (!skills) return [];
         const statuses = await compareSkillsLock(skills, lock);
         const drift = statuses.filter((status) => status.state !== "locked");
         if (drift.length > 0) {
@@ -3175,7 +3965,9 @@ function createState(
       if (!conn.getDiagnostics) {
         throw new Error("当前后端不支持诊断");
       }
-      return conn.getDiagnostics(sessionId, level);
+      return gooseAction("diagnostics", "诊断", () =>
+        conn.getDiagnostics!(sessionId, level),
+      );
     },
 
     rejectPermission() {
@@ -3246,13 +4038,22 @@ function createState(
       const cwd = session?.cwd;
       if (
         cwd &&
-        normalizeWorkspacePath(cwd) !== normalizeWorkspacePath(get().workspace)
+        normalizeWorkspacePath(cwd, get().workspaceScope) !== normalizeWorkspacePath(get().workspace, get().workspaceScope)
       ) {
         if (item.kind === "permission") {
           set({ notice: "该审批属于其他工作区，请先切换工作区" });
           return;
         }
-        await get().setWorkspace(cwd);
+        // `setWorkspace` is the *local* switcher: its own comment says every caller
+        // hands it a local path, it disconnects the remote session first, and it then
+        // persists under whatever scope is left — which is `local`. Feeding it a
+        // remote `session.cwd` therefore wrote the remote path into `zoder.workspace`
+        // (F-18). A remote session changes the workspace in memory only.
+        if (get().workspaceScope === "remote") {
+          await get().enterScope("remote", cwd);
+        } else {
+          await get().setWorkspace(cwd);
+        }
       }
       await get().openSession(item.sessionId);
       if (!isTransientAttentionKind(item.kind)) {
@@ -3396,10 +4197,12 @@ export function nextBranchName(
 
 export function createAppStore(
   connectionFactory: () => Promise<AcpConnection>,
-  bootstrap: Bootstrap,
+  bootstrap: Bootstrap | (() => Promise<Bootstrap>),
 ) {
+  const provider =
+    typeof bootstrap === "function" ? bootstrap : async () => bootstrap;
   return create<AppState>()((set, get) =>
-    createState(set, get, connectionFactory, async () => bootstrap),
+    createState(set, get, connectionFactory, provider),
   );
 }
 
@@ -3409,7 +4212,12 @@ export const useAppStore = create<AppState>()((set, get) =>
     get,
     async () => {
       const boot = await resolveBootstrap();
-      return connectAcp({ acpUrl: boot.acpUrl, token: boot.token });
+      // Empty is a real backend state, not a crash: `usableAcpUrl` turns it into
+      // the sentence the banner shows (F-3).
+      return connectAcp({
+        acpUrl: usableAcpUrl(boot.acpUrl),
+        token: boot.token,
+      });
     },
     resolveBootstrap,
   ),

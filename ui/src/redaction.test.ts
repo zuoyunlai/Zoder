@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { redactText } from "./redaction";
+import { redactErrorDetails, redactText } from "./redaction";
 
 const cases: Array<[string, string]> = [
   ["anthropic", "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"],
@@ -53,5 +53,59 @@ describe("redactText", () => {
 
     expect(output).toContain("*".repeat(40));
     expect(elapsed).toBeLessThan(100);
+  });
+});
+
+/**
+ * `redactErrorDetails` is the last-mile filter for backend error text that reaches the
+ * screen or the clipboard (NFR-005). Both sides have to be pinned: credential-shaped input
+ * must be eaten by one of the three rules, and ordinary diagnostics must arrive unchanged.
+ * The second side is the one a filter can silently violate, so each case below states the
+ * exact expected string instead of only checking for absence.
+ */
+describe("redactErrorDetails", () => {
+  it("drops the whole line that names a passphrase, keeps the lines beside it", () => {
+    const output = redactErrorDetails(
+      [
+        "Connection timed out during banner exchange",
+        'Load key "/home/deploy/.ssh/deploy_key": incorrect passphrase supplied',
+        "Enter passphrase for key '/home/deploy/.ssh/deploy_key':",
+      ].join("\n"),
+    );
+    expect(output).toBe("Connection timed out during banner exchange");
+  });
+
+  it("masks a credential value and keeps the diagnostic that carries it", () => {
+    expect(
+      redactErrorDetails("bootstrap refused: credential=AbC123def456 retry in 30s"),
+    ).toBe("bootstrap refused: credential=*** retry in 30s");
+    expect(
+      redactErrorDetails('engine returned "token: zzz-keep-me" at stage 4'),
+    ).toBe('engine returned "token: ***" at stage 4');
+  });
+
+  it("masks paths that point at key material, in both path shapes", () => {
+    expect(redactErrorDetails("Could not stat /home/deploy/.ssh/deploy_key")).toBe(
+      "Could not stat ***",
+    );
+    expect(redactErrorDetails("unable to read C:\\Users\\ops\\id_rsa for host pinning")).toBe(
+      "unable to read *** for host pinning",
+    );
+    expect(redactErrorDetails("failed to parse server.pem")).toBe("failed to parse ***");
+  });
+
+  it("leaves benign diagnostics byte-identical", () => {
+    const benign = [
+      'reason: "握手失败"',
+      "Some unexpected SSH error",
+      "Connection closed by 10.0.0.8 port 22",
+      "workspace /srv/projects/app is browse-only",
+    ].join("\n");
+    expect(redactErrorDetails(benign)).toBe(benign);
+  });
+
+  it("returns an empty string when no line survives, so callers keep their own copy", () => {
+    expect(redactErrorDetails("Enter passphrase for key '/home/deploy/.ssh/id_rsa':")).toBe("");
+    expect(redactErrorDetails("")).toBe("");
   });
 });

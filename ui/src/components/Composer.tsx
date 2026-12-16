@@ -44,6 +44,15 @@ import {
   type SlashCommand,
 } from "../slashCommands";
 import { directoryAttachmentSummary } from "../contextChips";
+import { effectiveBindings } from "../shortcuts/conflicts";
+import { DEFAULT_SHORTCUT_COMMANDS } from "../shortcuts/defaults";
+import { ariaBinding, labeledBindingHint } from "../shortcuts/format";
+import { useShortcutBindings } from "../shortcuts/store";
+
+/** Resolved once: the stop button's hint is read on every render while streaming. */
+const STOP_COMMAND = DEFAULT_SHORTCUT_COMMANDS.find(
+  (command) => command.id === "session.stop",
+);
 
 export interface ComposerOption {
   value: string;
@@ -156,6 +165,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   ref,
 ) {
   const t = useT();
+  const shortcutBindings = useShortcutBindings();
+  const stopBindings = STOP_COMMAND
+    ? effectiveBindings(STOP_COMMAND, shortcutBindings)
+    : [];
   const language = useLanguage();
   const spellCheck = useSpellCheckEnabled();
   const suggestion = useAppStore((state) => state.suggestion);
@@ -1379,8 +1392,21 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   ) : null}
                   <button
                     type="button"
-                    aria-label={t("停止")}
-                    title={t("停止")}
+                    aria-label={labeledBindingHint(
+                      t("停止"),
+                      stopBindings,
+                      t("未绑定"),
+                    )}
+                    title={labeledBindingHint(
+                      t("停止"),
+                      stopBindings,
+                      t("未绑定"),
+                    )}
+                    aria-keyshortcuts={
+                      stopBindings.length > 0
+                        ? stopBindings.map(ariaBinding).join(" ")
+                        : undefined
+                    }
                     onClick={onCancel}
                     className="ml-1 flex h-8 w-8 items-center justify-center rounded-full bg-muted text-foreground hover:bg-accent/80"
                   >

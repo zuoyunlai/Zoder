@@ -1,14 +1,14 @@
 import { expect, test } from "@playwright/test";
+import { FAKE_AGENT_WS_URL } from "./ports.mjs";
 
-const bootstrap =
-  "/?acp=ws://127.0.0.1:4399/acp&token=test-token&cwd=C%3A%5C";
+const bootstrap = `/?acp=${FAKE_AGENT_WS_URL}&token=test-token&cwd=C%3A%5C`;
 
 test.beforeEach(async ({ page }) => {
   await page.goto(bootstrap);
 });
 
 async function startAsking(page: import("@playwright/test").Page) {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   const composer = page.getByPlaceholder("发送消息，/ 调用指令");
   await composer.fill("ask");
   await composer.press("Enter");

@@ -1,4 +1,4 @@
-import type { DirEntry } from "../workspace";
+import type { DirEntry, DirListing } from "../workspace";
 import { loadPreviewForMeta, readFileMeta } from "./registry";
 
 const PRELOADABLE_KINDS = new Set(["text", "markdown", "image"]);
@@ -41,26 +41,38 @@ export function neighborPaths(
 export interface PreloadNeighborOptions {
   radius?: number;
   signal?: AbortSignal;
+  /**
+   * Present when the listing comes from a remote workspace session. Neighbor
+   * preloading is skipped outright in that case (see the body): every preload is
+   * an SFTP round trip, and `with_channel` may open a fresh ssh channel for it.
+   */
+  remote?: string | null;
 }
 
 export async function preloadNeighborPreviews(
   workspace: string,
   currentPath: string,
-  listDir: (relative: string) => Promise<DirEntry[]>,
+  listDir: (relative: string) => Promise<DirListing>,
   options: PreloadNeighborOptions = {},
 ): Promise<string[]> {
-  const { radius = 1, signal } = options;
+  const { radius = 1, signal, remote } = options;
   if (signal?.aborted) return [];
+  // FR-007 is read-on-demand. A radius of 1 means two extra `remote_fs_stat`
+  // calls plus up to two body reads per click, and remote reads have no server-side
+  // cancellation (`signal` only means "the UI stopped caring"), so speculative
+  // prefetch would pile up unread SFTP traffic behind every selection. Local
+  // preloading is untouched.
+  if (remote) return [];
 
-  let entries: DirEntry[];
+  let listing: DirListing;
   try {
-    entries = await listDir(parentDirectory(currentPath));
+    listing = await listDir(parentDirectory(currentPath));
   } catch {
     return [];
   }
   if (signal?.aborted) return [];
 
-  const paths = neighborPaths(entries, currentPath, radius);
+  const paths = neighborPaths(listing.entries, currentPath, radius);
   const loaded: string[] = [];
   let cursor = 0;
 

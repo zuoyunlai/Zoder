@@ -265,6 +265,15 @@ powershell -File scripts/build-installer.ps1
 - 只读开关与能力分组在服务运行期间锁定，修改后需停止再启动；
 - `scripts/zoderctl.ps1 capabilities` 可查看当前模式和每个方法的 `readOnly` / `destructive` 注解。
 
+## 外部后端与远程工作区
+
+设置 → 后端可接入外部 ACP 智能体与 SSH 远程工作区；对应特性开关默认关闭。
+
+- WebSocket 后端只接受 `wss://`，或回环上的 `ws://127.0.0.1`。非回环的明文 `ws://` 会被**直接拒绝且没有绕过开关**；token 不能放在 URL 查询串里，只保存在凭据管理中。
+- 远程工作区**不是沙箱**：远端命令以该 SSH 用户的权限执行，Zoder 不加第二层隔离。客户端只把 SFTP 路径收敛在工作区根内，挡的是软链与 `..` 造成的意外越界，**不挡恶意远端主机**；远程文件浏览为只读。
+- 主机密钥校验由 `ssh.exe` 承担（`StrictHostKeyChecking=yes`）：首次连接必须自行经带外渠道确认指纹，known_hosts 里只有 `ssh.exe` 登记的条目才生效；Zoder 自己不保存也不比对主机指纹。
+- 远程终端目前只有后端命令与面板展示壳，UI 尚未接入调用入口，暂不可用。
+
 ## 测试
 
 ```powershell
@@ -273,7 +282,7 @@ npm --prefix ui run test:e2e
 cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 ```
 
-端到端测试使用 `ui/e2e/fake-agent.mjs`（端口 4399）和 `vite preview`（端口 5183），不依赖真实 API Key。
+端到端测试使用 `ui/e2e/fake-agent.mjs` 和 `vite preview`，不依赖真实 API Key。不设 `ZODER_E2E_PORT` 时三个端口分别是 preview 4173 / fake-agent 4399 / 桥 4400；设成单个端口 `<n>` 会同时移开三个口（`<n>` / `<n>+1` / `<n>+2`），也可用 `<preview>,<fake>,<bridge>` 逗号形态精确指定。Windows 动态保留端口段时用它避开，见 `docs/runbook.md` §8。
 
 引擎设置以 `ui/src/settings/engine.json` 为唯一清单，生成文档见 [docs/engine-settings.md](docs/engine-settings.md)；`npm run check:engine-settings` 校验清单、i18n 与文档一致性，`npm run test:engine-settings` 覆盖清单规则。
 

@@ -10,7 +10,7 @@ vi.mock("./registry", () => ({
   loadPreviewForMeta: loadPreviewForMetaMock,
 }));
 
-import type { DirEntry } from "../workspace";
+import type { DirEntry, DirListing } from "../workspace";
 import { neighborPaths, parentDirectory, preloadNeighborPreviews } from "./neighbors";
 
 const entries: DirEntry[] = [
@@ -26,6 +26,10 @@ const entries: DirEntry[] = [
 function meta(kind: string, path: string, size = 1) {
   return { path, mime: "text/plain", kind, size, mtimeMs: 1 };
 }
+
+// `preloadNeighborPreviews` takes the tree's listing provider, which carries the
+// backend's truncation flag alongside the entries. Local listings have no cap.
+const listing = (entries: DirEntry[]): DirListing => ({ entries, truncated: false });
 
 afterEach(() => {
   readFileMetaMock.mockReset();
@@ -64,7 +68,7 @@ describe("preloadNeighborPreviews", () => {
     });
     loadPreviewForMetaMock.mockResolvedValue({});
 
-    const loaded = await preloadNeighborPreviews("G:/w", "b.png", async () => entries);
+    const loaded = await preloadNeighborPreviews("G:/w", "b.png", async () => listing(entries));
 
     expect(loaded).toEqual(["a.txt"]);
     expect(loadPreviewForMetaMock).toHaveBeenCalledTimes(1);
@@ -83,7 +87,7 @@ describe("preloadNeighborPreviews", () => {
     const loaded = await preloadNeighborPreviews(
       "G:/w",
       "b.png",
-      async () => single,
+      async () => listing(single),
     );
 
     expect(loaded).toEqual([]);
@@ -91,7 +95,7 @@ describe("preloadNeighborPreviews", () => {
   });
 
   it("stops before listing when already aborted", async () => {
-    const listDir = vi.fn(async () => entries);
+    const listDir = vi.fn(async () => listing(entries));
     const controller = new AbortController();
     controller.abort();
 
@@ -121,7 +125,7 @@ describe("preloadNeighborPreviews", () => {
     const run = preloadNeighborPreviews(
       "G:/w",
       "b.png",
-      async () => single,
+      async () => listing(single),
       { signal: controller.signal },
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -158,10 +162,41 @@ describe("preloadNeighborPreviews", () => {
     const loaded = await preloadNeighborPreviews(
       "G:/w",
       "c.mp4",
-      async () => entries,
+      async () => listing(entries),
       { radius: 2 },
     );
 
     expect(loaded.sort()).toEqual(["b.png", "e.md"]);
+  });
+});
+
+
+describe("preloadNeighborPreviews remote scope", () => {
+  it("skips a remote listing entirely", async () => {
+    // Every preload would be its own SFTP round trip, and a remote read cannot be
+    // cancelled server-side, so speculative prefetch piles up unread traffic behind
+    // each selection. FR-007 is read-on-demand.
+    const listDir = vi.fn(async () => listing(entries));
+    const loaded = await preloadNeighborPreviews(
+      "/srv/proj",
+      "/srv/proj/c.mp4",
+      listDir,
+      { radius: 2, remote: "p1" },
+    );
+    expect(loaded).toEqual([]);
+    expect(listDir).not.toHaveBeenCalled();
+    expect(readFileMetaMock).not.toHaveBeenCalled();
+  });
+
+  it("still preloads when the session is local", async () => {
+    readFileMetaMock.mockResolvedValue(meta("text", "b.png"));
+    loadPreviewForMetaMock.mockResolvedValue({});
+    const loaded = await preloadNeighborPreviews(
+      "G:/w",
+      "c.mp4",
+      async () => listing(entries),
+      { radius: 1, remote: null },
+    );
+    expect(loaded.sort()).toEqual(["b.png", "d.pdf"]);
   });
 });

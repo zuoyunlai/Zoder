@@ -9,6 +9,24 @@ export interface Bootstrap {
   acpUrl: string;
   token: string;
   cwd: string;
+  /** Absent on the web pairing path; treated as the bundled backend. */
+  backendId?: string;
+  /**
+   * `"bundled" | "stdio" | "websocket" | "ssh"`. Absent on the web pairing path
+   * and in legacy stored payloads; treated as the bundled backend there.
+   */
+  backendKind?: string;
+  /**
+   * `"local"` for every non-SSH backend (the working directory lives on this
+   * machine); `"remote"` for SSH backends (FR-004). Absent on the web pairing
+   * path and in legacy stored payloads; treated as `"local"` there.
+   */
+  workspaceScope?: "local" | "remote";
+  /**
+   * Public reconnect epoch carried from the desktop backend. A reconnect whose
+   * generation no longer matches is dropped (TECH.md:107). Absent off desktop.
+   */
+  generation?: number;
   readOnly?: boolean;
 }
 
@@ -16,6 +34,26 @@ const STORAGE_KEY = "zoder.bootstrap";
 
 function httpBaseUrl(acpUrl: string): string {
   return acpUrl.replace(/^ws/, "http");
+}
+
+/**
+ * `bootstrap.acpUrl` is legitimately empty while an external backend is still
+ * starting or its start failed (`bootstrap.rs`: "Empty while no ACP bridge is
+ * up"), and a pairing link can carry a value `new URL` rejects. Every dial path
+ * reads the field through here so the banner shows a sentence the user can act
+ * on instead of the runtime's English `TypeError: Invalid URL` (F-3).
+ */
+export function usableAcpUrl(acpUrl: string | undefined): string {
+  const url = acpUrl?.trim() ?? "";
+  if (!url) {
+    throw new Error(translate("后端地址尚未就绪，请等待后端启动完成后重试"));
+  }
+  try {
+    new URL(url);
+  } catch {
+    throw new Error(translate("后端地址无法解析，请从桌面端重新打开配对链接"));
+  }
+  return url;
 }
 
 async function applyRuntimeConfig(
@@ -29,7 +67,7 @@ async function exchangePairToken(acpUrl: string, token: string): Promise<string>
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    const httpUrl = new URL(acpUrl.replace(/^ws/, "http"));
+    const httpUrl = new URL(httpBaseUrl(usableAcpUrl(acpUrl)));
     let response: Response;
     try {
       response = await fetch(new URL("/pair", httpUrl).toString(), {
@@ -68,6 +106,18 @@ export function storedBootstrap(): Bootstrap | null {
       acpUrl: parsed.acpUrl,
       token: parsed.token,
       cwd: typeof parsed.cwd === "string" ? parsed.cwd : "",
+      ...(typeof parsed.backendId === "string"
+        ? { backendId: parsed.backendId }
+        : {}),
+      ...(typeof parsed.backendKind === "string"
+        ? { backendKind: parsed.backendKind }
+        : {}),
+      ...(parsed.workspaceScope === "local" || parsed.workspaceScope === "remote"
+        ? { workspaceScope: parsed.workspaceScope }
+        : {}),
+      ...(typeof parsed.generation === "number"
+        ? { generation: parsed.generation }
+        : {}),
       ...(parsed.readOnly ? { readOnly: true } : {}),
     };
   } catch {

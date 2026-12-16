@@ -26,10 +26,15 @@ import {
   Trash2,
 } from "lucide-react";
 import { createProject, type Project } from "../projects";
+import { useCapability } from "../backendCapabilities";
 import { createVersionedStorage } from "../settings/schema";
 import { useT } from "../i18n";
 import { normalizeWorkspacePath, workspaceName } from "../workspace";
 import { isArchived } from "../sessionArchive";
+import { effectiveBindings } from "../shortcuts/conflicts";
+import { DEFAULT_SHORTCUT_COMMANDS } from "../shortcuts/defaults";
+import { ariaBinding, labeledBindingHint } from "../shortcuts/format";
+import { useShortcutBindings } from "../shortcuts/store";
 import type { AttentionKind } from "../state/attention";
 
 export interface SessionListProps {
@@ -183,6 +188,8 @@ export function SessionList({
   canCreateProject = true,
 }: SessionListProps) {
   const t = useT();
+  const sessionOpsOff = useCapability("sessionOps") === "off";
+  const shortcutBindings = useShortcutBindings();
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
   const [menuFor, setMenuFor] = useState<{
     group: SessionGroup;
@@ -202,6 +209,29 @@ export function SessionList({
     top: number;
     left: number;
   } | null>(null);
+
+  /** Title and `aria-keyshortcuts` for a control that triggers `commandId` (FR-008). */
+  function shortcutHint(
+    commandId: string,
+    label: string,
+    accessibleLabel: string = label,
+  ) {
+    const meta = DEFAULT_SHORTCUT_COMMANDS.find(
+      (command) => command.id === commandId,
+    );
+    const bindings = meta ? effectiveBindings(meta, shortcutBindings) : [];
+    return {
+      title: labeledBindingHint(label, bindings, t("未绑定")),
+      "aria-label": labeledBindingHint(
+        accessibleLabel,
+        bindings,
+        t("未绑定"),
+      ),
+      // Hyphenated on purpose: React drops the camelCase aria-* keys it does not map.
+      "aria-keyshortcuts":
+        bindings.length > 0 ? bindings.map(ariaBinding).join(" ") : undefined,
+    };
+  }
 
   function togglePin(id: string) {
     setPinned((previous) => {
@@ -364,6 +394,7 @@ export function SessionList({
             }
           }}
           disabled={!activeGroup}
+          {...shortcutHint("session.new", t("新建会话"))}
           className="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-primary-surface px-3 py-2 text-sm font-medium text-primary-surface-foreground shadow-sm transition-colors hover:bg-[var(--primary-surface-hover)] disabled:opacity-50"
         >
           <MessageSquarePlus className="h-4 w-4" />
@@ -465,8 +496,11 @@ export function SessionList({
                 </button>
                 <button
                   type="button"
-                  aria-label={t("在 {name} 新建会话", { name: group.name })}
-                  title={t("在此工作区新建会话")}
+                  {...shortcutHint(
+                    "session.new",
+                    t("在此工作区新建会话"),
+                    t("在 {name} 新建会话", { name: group.name }),
+                  )}
                   onClick={() =>
                     onNewSession(group.project ?? createProject(group.path))
                   }
@@ -615,15 +649,17 @@ export function SessionList({
                               >
                                 <MoreHorizontal className="h-3.5 w-3.5" />
                               </button>
-                              <button
-                                type="button"
-                                aria-label={t("归档 {title}", { title })}
-                                title={t("归档会话")}
-                                onClick={() => onArchive(session)}
-                                className="rounded p-1 text-muted-foreground hover:text-foreground"
-                              >
-                                <Archive className="h-3.5 w-3.5" />
-                              </button>
+                              {sessionOpsOff ? null : (
+                                <button
+                                  type="button"
+                                  aria-label={t("归档 {title}", { title })}
+                                  title={t("归档会话")}
+                                  onClick={() => onArchive(session)}
+                                  className="rounded p-1 text-muted-foreground hover:text-foreground"
+                                >
+                                  <Archive className="h-3.5 w-3.5" />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 aria-label={
@@ -654,6 +690,7 @@ export function SessionList({
           );
         })}
         {onManageArchives &&
+        !sessionOpsOff &&
         (archivedCount > 0 || archivedWorkspaces.length > 0) ? (
           <li className="mb-2 mt-2 border-t border-border pt-2">
             <button
@@ -782,17 +819,20 @@ export function SessionList({
             <Pin className="h-3.5 w-3.5" />
             {menuSessionPinned ? t("取消置顶") : t("置顶会话")}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSessionMenu(null);
-              onRename(sessionMenu.session);
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-            {t("重命名")}
-          </button>
+          {sessionOpsOff ? null : (
+            <button
+              type="button"
+              onClick={() => {
+                setSessionMenu(null);
+                onRename(sessionMenu.session);
+              }}
+              {...shortcutHint("session.rename", t("重命名"))}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              {t("重命名")}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -804,17 +844,21 @@ export function SessionList({
             <Copy className="h-3.5 w-3.5" />
             {t("复制 Session ID")}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSessionMenu(null);
-              onExport(sessionMenu.session);
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
-          >
-            <Download className="h-3.5 w-3.5" />
-            {t("导出 Markdown")}
-          </button>
+          {sessionOpsOff ? null : (
+            <button
+              type="button"
+              onClick={() => {
+                setSessionMenu(null);
+                onExport(sessionMenu.session);
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {t("导出 Markdown")}
+            </button>
+          )}
+          {/* HTML exports render the loaded session locally, so they work on
+              every backend; only the Markdown export is a goose extension. */}
           <button
             type="button"
             onClick={() => {
@@ -837,64 +881,70 @@ export function SessionList({
             <Save className="h-3.5 w-3.5" />
             {t("导出为 HTML 到…")}
           </button>
-          <button
-            type="button"
-            onClick={() => setMoveMenuOpen((open) => !open)}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
-          >
-            <FolderOpen className="h-3.5 w-3.5" />
-            <span className="flex-1">{t("移动到工作区")}</span>
-            <ChevronRight className="h-3 w-3 text-muted-foreground" />
-          </button>
-          {moveMenuOpen ? (
-            <div className="ml-6 border-l border-border pl-1">
-              {workspaces.filter(
-                (workspace) =>
-                  normalizeWorkspacePath(workspace.path) !==
-                  normalizeWorkspacePath(sessionMenu.session.cwd),
-              ).length === 0 ? (
-                <p className="px-3 py-1 text-xs text-muted-foreground">
-                  {t("没有其他工作区")}
-                </p>
-              ) : (
-                workspaces
-                  .filter(
+          {sessionOpsOff ? null : (
+            <>
+              <button
+                type="button"
+                onClick={() => setMoveMenuOpen((open) => !open)}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                <span className="flex-1">{t("移动到工作区")}</span>
+                <ChevronRight className="h-3 w-3 text-muted-foreground" />
+              </button>
+              {moveMenuOpen ? (
+                <div className="ml-6 border-l border-border pl-1">
+                  {workspaces.filter(
                     (workspace) =>
                       normalizeWorkspacePath(workspace.path) !==
                       normalizeWorkspacePath(sessionMenu.session.cwd),
-                  )
-                  .map((workspace) => (
-                    <button
-                      key={workspace.path}
-                      type="button"
-                      onClick={() => {
-                        setSessionMenu(null);
-                        setMoveMenuOpen(false);
-                        onMoveSession?.(
-                          sessionMenu.session.sessionId,
-                          workspace.path,
-                        );
-                      }}
-                      className="flex w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-accent"
-                    >
-                      {workspace.name}
-                    </button>
-                  ))
-              )}
-            </div>
-          ) : null}
+                  ).length === 0 ? (
+                    <p className="px-3 py-1 text-xs text-muted-foreground">
+                      {t("没有其他工作区")}
+                    </p>
+                  ) : (
+                    workspaces
+                      .filter(
+                        (workspace) =>
+                          normalizeWorkspacePath(workspace.path) !==
+                          normalizeWorkspacePath(sessionMenu.session.cwd),
+                      )
+                      .map((workspace) => (
+                        <button
+                          key={workspace.path}
+                          type="button"
+                          onClick={() => {
+                            setSessionMenu(null);
+                            setMoveMenuOpen(false);
+                            onMoveSession?.(
+                              sessionMenu.session.sessionId,
+                              workspace.path,
+                            );
+                          }}
+                          className="flex w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-accent"
+                        >
+                          {workspace.name}
+                        </button>
+                      ))
+                  )}
+                </div>
+              ) : null}
+            </>
+          )}
           <div className="my-1 border-t border-border" />
-          <button
-            type="button"
-            onClick={() => {
-              setSessionMenu(null);
-              onArchive(sessionMenu.session);
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
-          >
-            <Archive className="h-3.5 w-3.5" />
-            {t("归档会话")}
-          </button>
+          {sessionOpsOff ? null : (
+            <button
+              type="button"
+              onClick={() => {
+                setSessionMenu(null);
+                onArchive(sessionMenu.session);
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+            >
+              <Archive className="h-3.5 w-3.5" />
+              {t("归档会话")}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

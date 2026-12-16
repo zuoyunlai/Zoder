@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { CalendarClock, History, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
+import { useCapability } from "../../backendCapabilities";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
 import { errorMessage } from "../../errors";
 import { describeCron, scheduleNameError, type ScheduledJob } from "../../schedules";
+import { UnsupportedNotice } from "../UnsupportedNotice";
 
 const CRON_PRESETS = [
   { label: "每小时", cron: "0 * * * *" },
@@ -50,6 +52,7 @@ export function ScheduleSettings({
   const listScheduleSessions = useAppStore(
     (state) => state.listScheduleSessions,
   );
+  const disabled = useCapability("schedules") === "off";
 
   const [jobs, setJobs] = useState<ScheduledJob[]>([]);
   const [runSessions, setRunSessions] = useState<
@@ -81,8 +84,9 @@ export function ScheduleSettings({
   }
 
   useEffect(() => {
+    if (disabled) return;
     void refresh();
-  }, []);
+  }, [disabled]);
 
   async function create() {
     const id = draft.id.trim();
@@ -204,6 +208,23 @@ export function ScheduleSettings({
     const needle = query.trim().toLowerCase();
     return !needle || job.id.toLowerCase().includes(needle);
   });
+
+  if (disabled) {
+    return (
+      <div className="space-y-5">
+        <div>
+          <h3 className="flex items-center gap-2 text-sm font-medium">
+            <CalendarClock className="h-4 w-4 text-muted-foreground" />
+            {t("定时计划")}
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t("按 CRON 表达式定时执行提示词；任务在应用启动期间由内置后端调度。")}
+          </p>
+        </div>
+        <UnsupportedNotice capability="schedules" />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">

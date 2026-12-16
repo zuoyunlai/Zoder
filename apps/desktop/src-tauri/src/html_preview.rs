@@ -115,10 +115,12 @@ pub struct HtmlState {
 
 #[tauri::command]
 pub fn prepare_workspace_html(
+    backend: tauri::State<'_, crate::goose::BackendState>,
     state: tauri::State<'_, HtmlState>,
     workspace: String,
     relative: String,
 ) -> Result<String, String> {
+    crate::workspace_scope::require_local_scope(&backend)?;
     let entry =
         resolve_html_path(Path::new(&workspace), &relative).map_err(|error| error.to_string())?;
 
@@ -137,12 +139,15 @@ pub fn prepare_workspace_html(
 }
 
 #[tauri::command]
-pub fn release_workspace_html(state: tauri::State<'_, HtmlState>) {
+pub fn release_workspace_html(state: tauri::State<'_, HtmlState>) -> Result<(), String> {
+    // R5 F3: unguarded on purpose; releases the app's own ticket server, takes no
+    // path, so nothing can fall back to the local filesystem.
     if let Ok(guard) = state.server.lock() {
         if let Some(server) = guard.as_ref() {
             server.clear();
         }
     }
+    Ok(())
 }
 
 /// Serves exported app HTML from a ticket origin. The app bundle relies on
@@ -158,10 +163,12 @@ fn cleanup_app_previews(root: &Path) {
 
 #[tauri::command]
 pub fn prepare_app_html(
+    backend: tauri::State<'_, crate::goose::BackendState>,
     state: tauri::State<'_, HtmlState>,
     name: String,
     html: String,
 ) -> Result<String, String> {
+    crate::workspace_scope::require_local_scope(&backend)?;
     if html.len() as u64 > MAX_HTML_BYTES {
         return Err("应用页面超过 5 MB".to_string());
     }
@@ -186,13 +193,17 @@ pub fn prepare_app_html(
 }
 
 #[tauri::command]
-pub fn release_app_html(state: tauri::State<'_, HtmlState>) {
+pub fn release_app_html(state: tauri::State<'_, HtmlState>) -> Result<(), String> {
+    // R5 F3: unguarded on purpose. Below this is `cleanup_app_previews`, so a refusal
+    // left exported app HTML -- which can carry session data -- in %TEMP% for the
+    // whole session.
     if let Ok(guard) = state.app_server.lock() {
         if let Some(server) = guard.as_ref() {
             server.clear();
         }
     }
     cleanup_app_previews(&app_preview_root());
+    Ok(())
 }
 
 fn fnv_hex(value: &str) -> String {

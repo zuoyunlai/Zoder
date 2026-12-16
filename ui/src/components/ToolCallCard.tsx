@@ -5,8 +5,9 @@ import type {
   SubagentProgress,
   ToolOutcome,
 } from "../acp/transcript";
-import { useT } from "../i18n";
+import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
 import { useFeature } from "../features";
+import { useAppStore } from "../state/store";
 import { languageFromToolTitle } from "../highlight";
 import { detectLocalPreviewUrl } from "../preview";
 import { HighlightedCode } from "./HighlightedCode";
@@ -74,6 +75,7 @@ function ToolCallCardComponent({
   const t = useT();
   const subagentEnabled = useFeature("SubagentTasks");
   const previewEnabled = useFeature("Preview");
+  const isRemote = useAppStore((state) => state.workspaceScope) === "remote";
   const visibleSubagent = subagentEnabled ? subagent : undefined;
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -152,13 +154,17 @@ function ToolCallCardComponent({
           <button
             type="button"
             aria-label={t("预览")}
-            title={t("预览")}
+            // Remote scope: `preview_open` and `prepare_workspace_html` are
+            // local-scope commands, so the button could only ever produce a refusal
+            // (R3b F-14). Disabled with the reason, no new dialog.
+            disabled={isRemote}
+            title={isRemote ? t(REMOTE_UNAVAILABLE_TEXT) : t("预览")}
             onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();
               onPreview(previewTarget.port);
             }}
-            className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+            className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
           >
             {t("预览")}
           </button>

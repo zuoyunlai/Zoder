@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
-  render,
+  
   screen,
   waitFor,
 } from "@testing-library/react";
 import { PermissionDialog } from "./PermissionDialog";
+
+import { renderWithShortcuts as render } from "../test-utils";
 
 const permission = {
   title: "shell · rm -rf temp",
@@ -47,7 +49,9 @@ describe("PermissionDialog", () => {
       />,
     );
 
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
+    ).toBe(false);
     expect(onReject).toHaveBeenCalled();
   });
 
@@ -87,7 +91,7 @@ describe("PermissionDialog", () => {
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith(permission.details),
     );
-    expect(screen.getByText("已复制")).toBeInTheDocument();
+    expect(await screen.findByText("已复制")).toBeInTheDocument();
   });
 
   it("localizes raw option ids sent by the agent", () => {
@@ -145,5 +149,23 @@ describe("PermissionDialog", () => {
     );
 
     expect(screen.getByText("工具调用")).toBeInTheDocument();
+  });
+
+  it("restores focus to the opener when it closes", () => {
+    const trigger = document.createElement("button");
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const view = render(
+      <PermissionDialog
+        permission={permission}
+        onAllow={() => {}}
+        onReject={() => {}}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "允许一次" })).toHaveFocus();
+    view.unmount();
+    expect(trigger).toHaveFocus();
+    trigger.remove();
   });
 });

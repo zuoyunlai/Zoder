@@ -1,14 +1,14 @@
 import { expect, test } from "@playwright/test";
+import { FAKE_AGENT_WS_URL } from "./ports.mjs";
 
-const bootstrap =
-  "/?acp=ws://127.0.0.1:4399/acp&token=test-token&cwd=C%3A%5C";
+const bootstrap = `/?acp=${FAKE_AGENT_WS_URL}&token=test-token&cwd=C%3A%5C`;
 
 test.beforeEach(async ({ page }) => {
   await page.goto(bootstrap);
 });
 
 test("streams a reply and renders a tool card", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   await page.getByPlaceholder("发送消息，/ 调用指令").fill("你好");
   await page.keyboard.press("Enter");
 
@@ -27,7 +27,7 @@ test("restores a session through session/load", async ({ page }) => {
 test("asks for permission before continuing a dangerous turn", async ({
   page,
 }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   await page.getByPlaceholder("发送消息，/ 调用指令").fill("danger");
   await page.keyboard.press("Enter");
 

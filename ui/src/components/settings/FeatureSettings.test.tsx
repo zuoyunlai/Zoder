@@ -1,5 +1,19 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+
+const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => true,
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+
 import {
   FEATURE_DEFINITIONS,
   isFeatureEnabled,
@@ -12,6 +26,12 @@ import { FeatureSettings } from "./FeatureSettings";
 describe("FeatureSettings", () => {
   beforeEach(() => {
     localStorage.clear();
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue({
+      version: 1,
+      activeId: "bundled",
+      profiles: [],
+    });
     for (const feature of FEATURE_DEFINITIONS) {
       setFeatureEnabled(feature.id, feature.defaultValue);
     }
@@ -71,5 +91,46 @@ describe("FeatureSettings", () => {
 
     expect(extensionRegistry.disabled()).not.toContain("test.extension");
     dispose();
+  });
+
+  it("switches back to the bundled backend before turning external backends off", async () => {
+    setFeatureEnabled("ExternalBackend", true);
+
+    render(<FeatureSettings />);
+    const toggle = screen.getByRole("checkbox", { name: "外部 ACP 后端" });
+    expect(toggle).toBeChecked();
+
+    fireEvent.click(toggle);
+
+    await waitFor(() => expect(isFeatureEnabled("ExternalBackend")).toBe(false));
+    expect(invokeMock).toHaveBeenCalledWith("backend_select", {
+      id: "bundled",
+    });
+    expect(screen.getByRole("checkbox", { name: "外部 ACP 后端" })).not.toBeChecked();
+  });
+
+  it("keeps external backends on when the switch back fails", async () => {
+    setFeatureEnabled("ExternalBackend", true);
+    invokeMock.mockRejectedValue(new Error("应用正在退出"));
+
+    render(<FeatureSettings />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "外部 ACP 后端" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "无法切回内置后端：应用正在退出；外部后端开关保持开启。",
+    );
+    expect(isFeatureEnabled("ExternalBackend")).toBe(true);
+    expect(
+      screen.getByRole("checkbox", { name: "外部 ACP 后端" }),
+    ).toBeChecked();
+  });
+
+  it("turns external backends on without touching the runtime", () => {
+    render(<FeatureSettings />);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "外部 ACP 后端" }));
+
+    expect(isFeatureEnabled("ExternalBackend")).toBe(true);
+    expect(invokeMock).not.toHaveBeenCalled();
   });
 });

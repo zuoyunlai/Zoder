@@ -6,13 +6,22 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import type { InitializeResponse } from "@agentclientprotocol/sdk";
 
 const token = "ghp_1234567890abcdefghijklmnopqrstuvwxyz";
+
+const CLAUDE_INFO: InitializeResponse = {
+  protocolVersion: 1,
+  agentInfo: { name: "claude", version: "1.0.0" },
+  agentCapabilities: {},
+};
 
 const { storeState } = vi.hoisted(() => ({
   storeState: {
     currentId: "s1" as string | null,
     getDiagnostics: vi.fn(),
+    backendInfo: null as unknown,
+    backendStatus: null as unknown,
   },
 }));
 
@@ -21,6 +30,7 @@ vi.mock("../../state/store", () => ({
     selector(storeState),
 }));
 
+import { resetCapabilityProbes } from "../../backendCapabilities";
 import { DiagnosticsSettings } from "./DiagnosticsSettings";
 
 const report = {
@@ -43,11 +53,16 @@ const report = {
 describe("DiagnosticsSettings", () => {
   beforeEach(() => {
     storeState.currentId = "s1";
+    storeState.backendInfo = null;
+    storeState.backendStatus = null;
     storeState.getDiagnostics.mockReset();
     storeState.getDiagnostics.mockResolvedValue(report);
   });
 
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    resetCapabilityProbes();
+  });
 
   it("generates a summary and a full report", async () => {
     render(<DiagnosticsSettings />);
@@ -94,5 +109,23 @@ describe("DiagnosticsSettings", () => {
       screen.getByRole("button", { name: "生成摘要" }),
     ).toBeDisabled();
     expect(screen.getByText("请先选择会话")).toBeInTheDocument();
+  });
+
+  it("explains the unsupported backend instead of loading a report", () => {
+    storeState.backendInfo = CLAUDE_INFO;
+    storeState.backendStatus = {
+      generation: 1,
+      activeId: "claude",
+      kind: "bundled",
+      state: "ready",
+    };
+    render(<DiagnosticsSettings />);
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "当前后端不支持该功能",
+    );
+    expect(
+      screen.queryByRole("button", { name: "生成摘要" }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -1,4 +1,4 @@
-use crate::goose::GooseState;
+use crate::goose::BackendState;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;
@@ -240,12 +240,23 @@ pub fn matching_root(goose_home: &Path, workspace: &str) -> Option<PathBuf> {
         .map(|(root, _)| PathBuf::from(root))
 }
 
+/// The registry is local filesystem state (TECH.md:159: remote trust must not
+/// reuse this registry), so all three commands run behind the local-scope guard.
+/// `normalize_key` canonicalizes with a local fallback, so a POSIX remote path
+/// handed to it becomes a *local* root that `matching_root` then trusts forever
+/// (`/home/u/p` becomes `C:\home\u\p` on Windows). The bodies take `&BackendState`
+/// rather than `tauri::State` so a unit test can hold both halves of the scope.
 #[tauri::command]
 pub fn workspace_trust_status(
-    state: tauri::State<'_, GooseState>,
+    state: tauri::State<'_, BackendState>,
     workspace: String,
 ) -> Result<Option<String>, String> {
-    status(&state.home, &workspace).map(|value| {
+    trust_status(&state, &workspace)
+}
+
+fn trust_status(state: &BackendState, workspace: &str) -> Result<Option<String>, String> {
+    crate::workspace_scope::require_local_scope(state)?;
+    status(&state.home, workspace).map(|value| {
         value.map(|value| match value {
             TrustValue::Trusted => "trusted".to_string(),
             TrustValue::Untrusted => "untrusted".to_string(),
@@ -255,17 +266,27 @@ pub fn workspace_trust_status(
 
 #[tauri::command]
 pub fn set_workspace_trust(
-    state: tauri::State<'_, GooseState>,
+    state: tauri::State<'_, BackendState>,
     workspace: String,
     trusted: bool,
 ) -> Result<(), String> {
-    set(&state.home, &workspace, trusted)
+    set_trust(&state, &workspace, trusted)
+}
+
+fn set_trust(state: &BackendState, workspace: &str, trusted: bool) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(state)?;
+    set(&state.home, workspace, trusted)
 }
 
 #[tauri::command]
 pub fn list_workspace_trust(
-    state: tauri::State<'_, GooseState>,
+    state: tauri::State<'_, BackendState>,
 ) -> Result<Vec<TrustEntry>, String> {
+    list_trust(&state)
+}
+
+fn list_trust(state: &BackendState) -> Result<Vec<TrustEntry>, String> {
+    crate::workspace_scope::require_local_scope(state)?;
     list(&state.home)
 }
 
@@ -439,5 +460,60 @@ mod tests {
             status(&dir, dir.join("outside").to_str().unwrap()).unwrap(),
             Some(TrustValue::Trusted)
         );
+    }
+
+    /// R5 F2: these three were the only local-filesystem commands in the package
+    /// without the scope guard. `normalize_key` canonicalizes with a local
+    /// fallback, so a remote workspace's path became a *local* root that
+    /// `matching_root` then trusted forever -- exactly the reuse TECH.md:159
+    /// forbids. Before the guard was added, the same calls wrote the registry.
+    #[test]
+    fn remote_scope_never_writes_the_local_trust_registry() {
+        let temp = tempdir();
+        let mut state = crate::workspace_scope::test_backend_state();
+        state.home = temp.to_path_buf();
+        let remote = "/home/u/project";
+
+        // Two ways to declare a remote workspace: an SSH profile selected but not
+        // dialled, and a live remote session on the bundled backend.
+        for ssh_profile_selected in [true, false] {
+            state.set_active(if ssh_profile_selected {
+                crate::goose::ActiveBackend::External {
+                    id: "ssh-dev".to_string(),
+                    kind: "ssh",
+                }
+            } else {
+                crate::goose::ActiveBackend::Bundled
+            });
+            *state
+                .remote_state
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                crate::bootstrap::RemoteConnectionState::Connected;
+
+            assert!(set_trust(&state, remote, true).is_err());
+            assert!(trust_status(&state, remote).is_err());
+            assert!(list_trust(&state).is_err());
+            assert!(
+                !trust_path(&temp).exists(),
+                "a remote scope still wrote {}",
+                trust_path(&temp).display()
+            );
+        }
+
+        // The guard is scope-only: the same call under a local scope still lands,
+        // so this cannot be read as the registry having stopped working.
+        *state
+            .remote_state
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            crate::bootstrap::RemoteConnectionState::Idle;
+        state.set_active(crate::goose::ActiveBackend::Bundled);
+        set_trust(&state, remote, true).expect("local scope still trusts");
+        assert!(trust_path(&temp).exists());
+        assert!(list_trust(&state)
+            .expect("list is readable locally")
+            .iter()
+            .any(|entry| entry.path == normalize_key(Path::new(remote))));
     }
 }

@@ -5,8 +5,15 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { Plus, X } from "lucide-react";
 import { useT } from "../i18n";
 import { useAppStore } from "../state/store";
+import { DEFAULT_SHORTCUT_COMMANDS } from "../shortcuts/defaults";
+import { effectiveBindings } from "../shortcuts/conflicts";
+import { ariaBinding, labeledBindingHint } from "../shortcuts/format";
+import { useShortcutBindings } from "../shortcuts/store";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
+import { listBackends } from "../backendAdmin";
+import { localizeBackendMessage } from "../backendMessages";
 
-interface TerminalInfo {
+export interface TerminalInfo {
   id: string;
   running: boolean;
   exitCode: number | null;
@@ -14,6 +21,10 @@ interface TerminalInfo {
   shell: string;
   cols: number;
   rows: number;
+  /** T012: "local" | "ssh". Absent on older payloads, which are always local. */
+  kind?: string;
+  /** T012: the backend profile an SSH terminal belongs to; null for local. */
+  profileId?: string | null;
 }
 
 type Xterm = import("@xterm/xterm").Terminal;
@@ -22,9 +33,31 @@ const INPUT_CHUNK_CHARS = 8 * 1024;
 const MAX_TABS = 8;
 let tabCounter = 0;
 
+/**
+ * Registry rows for the `terminal` scope. `run` is bound in the panel, while bindings,
+ * scope and `allowInTerminal` come from the registry so rebinding keeps working.
+ */
+const TERMINAL_NEW_TAB = DEFAULT_SHORTCUT_COMMANDS.find(
+  (command) => command.id === "terminal.new-tab",
+);
+const TERMINAL_CLOSE_TAB = DEFAULT_SHORTCUT_COMMANDS.find(
+  (command) => command.id === "terminal.close-tab",
+);
+
 interface RuntimeState {
   running: boolean;
   exitCode: number | null;
+  kind: string;
+  profileId: string | null;
+}
+
+function runtimeFromInfo(info: TerminalInfo): RuntimeState {
+  return {
+    running: info.running,
+    exitCode: info.exitCode ?? null,
+    kind: info.kind ?? "local",
+    profileId: info.profileId ?? null,
+  };
 }
 
 export function TerminalPanel({ workspace }: { workspace: string }) {
@@ -50,9 +83,28 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const desktop = isTauri();
+  const shortcutBindings = useShortcutBindings();
+  // Same registry rows the scope below contributes, so a rebind moves the tooltip too.
+  const newTabBindings = TERMINAL_NEW_TAB
+    ? effectiveBindings(TERMINAL_NEW_TAB, shortcutBindings)
+    : [];
+  const closeTabBindings = TERMINAL_CLOSE_TAB
+    ? effectiveBindings(TERMINAL_CLOSE_TAB, shortcutBindings)
+    : [];
 
   const activeTab = tabs.find((tab) => tab.id === activeId) ?? null;
   const activeRuntime = activeId ? runtime[activeId] : undefined;
+  const activeIsSsh = activeRuntime?.kind === "ssh";
+
+  async function remoteProfileName(profileId: string): Promise<string> {
+    try {
+      const list = await listBackends();
+      const name = list.profiles.find((profile) => profile.id === profileId)?.name;
+      return name && name.trim() !== "" ? name : profileId;
+    } catch {
+      return profileId;
+    }
+  }
 
   async function createTab(targetWorkspace: string) {
     if (!targetWorkspace) {
@@ -61,6 +113,37 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
     }
     if (useAppStore.getState().terminalTabs.length >= MAX_TABS) {
       setError(t("最多 {count} 个终端").replace("{count}", String(MAX_TABS)));
+      return;
+    }
+    const state = useAppStore.getState();
+    if (state.workspaceScope === "remote") {
+      const profileId = state.remoteProfileId;
+      if (!profileId) {
+        setError(t("请先连接远程工作区"));
+        return;
+      }
+      setStarting(true);
+      setError(null);
+      try {
+        const started = await invoke<TerminalInfo>("terminal_start_ssh", {
+          profileId,
+          workspace: targetWorkspace,
+        });
+        const title = await remoteProfileName(profileId);
+        addTerminalTab({
+          id: started.id,
+          title,
+          workspace: targetWorkspace,
+        });
+        setRuntime((previous) => ({
+          ...previous,
+          [started.id]: runtimeFromInfo(started),
+        }));
+      } catch (failure) {
+        setError(String(failure));
+      } finally {
+        setStarting(false);
+      }
       return;
     }
     setStarting(true);
@@ -77,10 +160,7 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
       });
       setRuntime((previous) => ({
         ...previous,
-        [started.id]: {
-          running: started.running,
-          exitCode: started.exitCode ?? null,
-        },
+        [started.id]: runtimeFromInfo(started),
       }));
     } catch (failure) {
       setError(String(failure));
@@ -164,6 +244,8 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
               [event.payload.id]: {
                 running: false,
                 exitCode: event.payload.code,
+                kind: previous[event.payload.id]?.kind ?? "local",
+                profileId: previous[event.payload.id]?.profileId ?? null,
               },
             }));
           },
@@ -215,13 +297,7 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         const known = new Map(infos.map((info) => [info.id, info]));
         setRuntime(
           Object.fromEntries(
-            infos.map((info) => [
-              info.id,
-              {
-                running: info.running,
-                exitCode: info.exitCode ?? null,
-              },
-            ]),
+            infos.map((info) => [info.id, runtimeFromInfo(info)]),
           ),
         );
         const state = useAppStore.getState();
@@ -244,6 +320,52 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
       cancelled = true;
     };
   }, [ready, desktop]);
+
+  // An SSH terminal can be started outside this panel (terminal_start_ssh), so
+  // the tab bar re-reads `kind`/`profileId` whenever the tab set changes. This
+  // only refreshes the badge metadata: it never adds, removes or stops a tab.
+  const tabIdKey = tabs.map((tab) => tab.id).join("\n");
+  useEffect(() => {
+    if (!ready || !desktop) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const infos = await invoke<TerminalInfo[]>("terminal_list");
+        if (cancelled) return;
+        setRuntime((previous) => {
+          let changed = false;
+          const next = { ...previous };
+          for (const item of infos) {
+            const current = next[item.id];
+            const kind = item.kind ?? "local";
+            const profileId = item.profileId ?? null;
+            if (
+              current &&
+              current.kind === kind &&
+              current.profileId === profileId
+            ) {
+              continue;
+            }
+            next[item.id] = current
+              ? { ...current, kind, profileId }
+              : {
+                  running: item.running,
+                  exitCode: item.exitCode ?? null,
+                  kind,
+                  profileId,
+                };
+            changed = true;
+          }
+          return changed ? next : previous;
+        });
+      } catch {
+        // A failed refresh keeps the last known badges.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, desktop, tabIdKey]);
 
   async function replaySnapshot(id: string, term: Xterm): Promise<boolean> {
     const token = ++replayTokenRef.current;
@@ -306,17 +428,35 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
     };
   }, [ready, activeId]);
 
-  useEffect(() => {
-    if (!desktop) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "t") {
-        event.preventDefault();
-        void createTab(workspaceRef.current);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [desktop]);
+  // Ctrl+Shift+T/W belong to the dispatcher (FR-011, FR-013): this panel owns the
+  // `terminal` scope while mounted. The spread rows carry `allowInTerminal`, so no
+  // other scope can intercept a key while the terminal has focus.
+  useShortcutScope("terminal", {
+    commands: desktop
+      ? [
+          ...(TERMINAL_NEW_TAB === undefined
+            ? []
+            : [
+                {
+                  ...TERMINAL_NEW_TAB,
+                  run: () => {
+                    void createTab(workspaceRef.current);
+                  },
+                },
+              ]),
+          ...(TERMINAL_CLOSE_TAB === undefined
+            ? []
+            : [
+                {
+                  ...TERMINAL_CLOSE_TAB,
+                  run: () => {
+                    if (activeId !== null) void closeTab(activeId);
+                  },
+                },
+              ]),
+        ]
+      : [],
+  });
 
   async function restart() {
     if (!activeTab) return;
@@ -328,10 +468,7 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
       });
       setRuntime((previous) => ({
         ...previous,
-        [activeTab.id]: {
-          running: restarted.running,
-          exitCode: restarted.exitCode ?? null,
-        },
+        [activeTab.id]: runtimeFromInfo(restarted),
       }));
       const term = termRef.current;
       if (term) {
@@ -354,6 +491,8 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         [activeId]: {
           running: false,
           exitCode: previous[activeId]?.exitCode ?? null,
+          kind: previous[activeId]?.kind ?? "local",
+          profileId: previous[activeId]?.profileId ?? null,
         },
       }));
     } catch (failure) {
@@ -397,7 +536,10 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      data-shortcut-scope="terminal"
+    >
       <div
         role="tablist"
         aria-label={t("终端标签")}
@@ -406,6 +548,15 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         {tabs.map((tab, index) => {
           const selected = tab.id === activeId;
           const state = runtime[tab.id];
+          const isSsh = state?.kind === "ssh";
+          const badge = t("SSH");
+          // The close button names the tab exactly as the tab reads, so the
+          // accessible name and the visible label never drift apart.
+          const displayTitle = isSsh ? `${badge}: ${tab.title}` : tab.title;
+          const closeLabel = t("关闭终端 {title}").replace(
+            "{title}",
+            displayTitle,
+          );
           return (
             <div
               key={tab.id}
@@ -426,6 +577,14 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
                 onKeyDown={(event) => onTabKeyDown(event, index)}
                 className="flex items-center gap-1 px-2 py-1 text-[11px]"
               >
+                {isSsh ? (
+                  <span
+                    className="rounded border border-border px-1 text-[10px] text-muted-foreground"
+                    data-testid="terminal-ssh-badge"
+                  >
+                    {badge}:{" "}
+                  </span>
+                ) : null}
                 <span className="max-w-36 truncate">{tab.title}</span>
                 {state && !state.running ? (
                   <span className="text-[10px] text-muted-foreground">
@@ -440,8 +599,21 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
               </button>
               <button
                 type="button"
-                aria-label={t("关闭终端 {title}").replace("{title}", tab.title)}
-                title={t("关闭终端 {title}").replace("{title}", tab.title)}
+                aria-label={labeledBindingHint(
+                  closeLabel,
+                  closeTabBindings,
+                  t("未绑定"),
+                )}
+                title={labeledBindingHint(
+                  closeLabel,
+                  closeTabBindings,
+                  t("未绑定"),
+                )}
+                aria-keyshortcuts={
+                  closeTabBindings.length > 0
+                    ? closeTabBindings.map(ariaBinding).join(" ")
+                    : undefined
+                }
                 onClick={() => void closeTab(tab.id)}
                 className="rounded p-0.5 text-muted-foreground hover:text-foreground"
               >
@@ -452,8 +624,17 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         })}
         <button
           type="button"
-          aria-label={t("新建终端")}
-          title={t("新建终端")}
+          aria-label={labeledBindingHint(
+            t("新建终端"),
+            newTabBindings,
+            t("未绑定"),
+          )}
+          title={labeledBindingHint(t("新建终端"), newTabBindings, t("未绑定"))}
+          aria-keyshortcuts={
+            newTabBindings.length > 0
+              ? newTabBindings.map(ariaBinding).join(" ")
+              : undefined
+          }
           disabled={starting || tabs.length >= MAX_TABS}
           onClick={() => void createTab(workspace)}
           className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
@@ -470,7 +651,9 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
       {activeTab ? (
         <div className="flex items-center gap-2 border-b border-border px-2 py-1 text-[11px] text-muted-foreground">
           <span className="min-w-0 flex-1 truncate" title={activeTab.workspace}>
-            PowerShell · {activeTab.workspace}
+            {activeIsSsh
+              ? `${t("SSH")}: ${activeTab.title} · ${activeTab.workspace}`
+              : `PowerShell · ${activeTab.workspace}`}
           </span>
           {activeRuntime && !activeRuntime.running ? (
             <span>
@@ -501,7 +684,10 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
 
       {error ? (
         <div className="px-2 py-1 text-[11px] text-destructive">
-          {t("终端启动失败：{message}").replace("{message}", error)}
+          {t("终端启动失败：{message}").replace(
+            "{message}",
+            localizeBackendMessage(error, t),
+          )}
           {activeTab ? (
             <button
               type="button"

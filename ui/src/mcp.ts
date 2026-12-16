@@ -1,5 +1,6 @@
 import type { McpServer } from "@agentclientprotocol/sdk";
 import { createVersionedStorage } from "./settings/schema";
+import { BUNDLED_BACKEND_ID } from "./workspace";
 
 export type McpTransport = "stdio" | "http";
 
@@ -90,6 +91,22 @@ export function toAcpMcpServers(servers: McpServerConfig[]): McpServer[] {
       env: Object.entries(server.env).map(([name, value]) => ({ name, value })),
     } as McpServer;
   });
+}
+
+/**
+ * MCP configuration handed to `session/new`/`session/load`. Only the bundled
+ * backend inherits the user's local set; an external or remote backend gets the
+ * empty list until the user explicitly confirms entries for that backend, so no
+ * local command, `env`, HTTP header or path can leak off-machine (FR-017/AC-018).
+ */
+export function toAcpMcpServersForBackend(
+  backendId: string,
+  servers?: McpServerConfig[],
+): McpServer[] {
+  // Read storage only on the bundled path: an external backend must not even
+  // touch the local set, not merely discard it.
+  if (backendId !== BUNDLED_BACKEND_ID) return [];
+  return toAcpMcpServers(servers ?? loadMcpServers());
 }
 
 export function parseArgs(value: string): string[] {

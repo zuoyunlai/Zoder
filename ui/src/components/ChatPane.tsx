@@ -12,6 +12,11 @@ import type { SlashCommand } from "../slashCommands";
 import type { PromptAttachment } from "../attachments";
 import { transcriptText, type TranscriptItem } from "../acp/transcript";
 import { turnDiffs } from "../acp/turnDiff";
+import { DEFAULT_SHORTCUT_COMMANDS } from "../shortcuts/defaults";
+import { effectiveBindings } from "../shortcuts/conflicts";
+import { ariaBinding, labeledBindingHint } from "../shortcuts/format";
+import { useShortcutBindings } from "../shortcuts/store";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 import { Composer } from "./Composer";
 import { SubagentPanel } from "./SubagentPanel";
 import { TaskLedger } from "./TaskLedger";
@@ -71,6 +76,11 @@ export interface ChatPaneProps {
 
 const PARSE_ERROR_MARKER = "The tool call could not be parsed";
 
+/** Registry metadata for the search command; `run` is bound here, to this pane's state. */
+const CHAT_FIND_META = DEFAULT_SHORTCUT_COMMANDS.find(
+  (command) => command.id === "chat.find",
+);
+
 export function degradationReason(items: TranscriptItem[]): string | null {
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index];
@@ -127,6 +137,11 @@ export function ChatPane({
   readOnly = false,
 }: ChatPaneProps) {
   const t = useT();
+  const shortcutBindings = useShortcutBindings();
+  // One registry row feeds both this hint and the scope contribution further down.
+  const findBindings = CHAT_FIND_META
+    ? effectiveBindings(CHAT_FIND_META, shortcutBindings)
+    : [];
   const storeItems = useAppStore((state) => state.items);
   const items = useDeferredValue(itemsProp ?? storeItems);
   const derivedLastUser = useMemo(() => {
@@ -183,18 +198,6 @@ export function ChatPane({
   }, [items, pinned, streaming]);
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey)) return;
-      if (event.key.toLowerCase() !== "f") return;
-      event.preventDefault();
-      setFindOpen(true);
-      requestAnimationFrame(() => findInputRef.current?.select());
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  useEffect(() => {
     if (!findOpen || findMatches.length === 0) return;
     setFindIndex(0);
     const target = listRef.current?.querySelector(
@@ -203,6 +206,23 @@ export function ChatPane({
     target?.scrollIntoView?.({ block: "center" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [findQuery, findOpen]);
+
+  // Ctrl+F belongs to the dispatcher (FR-013): the pane owns the `chat` scope while it
+  // is mounted, and the registry row supplies id, binding and allowInInput.
+  useShortcutScope("chat", {
+    commands:
+      CHAT_FIND_META === undefined
+        ? []
+        : [
+            {
+              ...CHAT_FIND_META,
+              run: () => {
+                setFindOpen(true);
+                requestAnimationFrame(() => findInputRef.current?.select());
+              },
+            },
+          ],
+  });
 
   function jumpTo(index: number) {
     if (findMatches.length === 0) return;
@@ -273,7 +293,21 @@ export function ChatPane({
               }
             }}
             placeholder={t("在会话中查找")}
-            aria-label={t("在会话中查找")}
+            aria-label={labeledBindingHint(
+              t("在会话中查找"),
+              findBindings,
+              t("未绑定"),
+            )}
+            title={labeledBindingHint(
+              t("在会话中查找"),
+              findBindings,
+              t("未绑定"),
+            )}
+            aria-keyshortcuts={
+              findBindings.length > 0
+                ? findBindings.map(ariaBinding).join(" ")
+                : undefined
+            }
             className="min-w-0 flex-1 bg-transparent text-xs outline-none"
           />
           <span className="shrink-0 text-[11px] text-muted-foreground">

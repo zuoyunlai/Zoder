@@ -1,4 +1,4 @@
-use crate::goose::GooseState;
+use crate::goose::BackendState;
 use serde::{Deserialize, Serialize};
 use similar::{DiffOp, TextDiff};
 use std::collections::{HashMap, HashSet};
@@ -527,32 +527,36 @@ fn mark_raced_store(store: &Store, session_id: &str, checkpoint_id: &str) -> Res
 }
 
 #[tauri::command]
-pub fn snapshot_status(state: State<'_, GooseState>, workspace: String) -> SnapshotStatus {
+pub fn snapshot_status(
+    state: State<'_, BackendState>,
+    workspace: String,
+) -> Result<SnapshotStatus, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     if workspace.trim().is_empty() {
-        return SnapshotStatus {
+        return Ok(SnapshotStatus {
             available: false,
             reason: Some("未选择工作区".to_string()),
-        };
+        });
     }
     if !git_available() {
-        return SnapshotStatus {
+        return Ok(SnapshotStatus {
             available: false,
             reason: Some("未找到 git".to_string()),
-        };
+        });
     }
-    let _ = state;
-    SnapshotStatus {
+    Ok(SnapshotStatus {
         available: true,
         reason: None,
-    }
+    })
 }
 
 #[tauri::command]
 pub async fn snapshot_checkpoint(
-    state: State<'_, GooseState>,
+    state: State<'_, BackendState>,
     workspace: String,
     session_id: String,
 ) -> Result<Option<String>, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
@@ -566,11 +570,12 @@ pub async fn snapshot_checkpoint(
 
 #[tauri::command]
 pub async fn snapshot_finish(
-    state: State<'_, GooseState>,
+    state: State<'_, BackendState>,
     workspace: String,
     session_id: String,
     checkpoint_id: String,
 ) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
@@ -584,11 +589,12 @@ pub async fn snapshot_finish(
 
 #[tauri::command]
 pub async fn snapshot_mark_raced(
-    state: State<'_, GooseState>,
+    state: State<'_, BackendState>,
     workspace: String,
     session_id: String,
     checkpoint_id: String,
 ) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
@@ -603,7 +609,11 @@ pub async fn snapshot_mark_raced(
 /// Prepares the store when a workspace opens: the one-time large-file scan and
 /// a staged tree so the first turn's checkpoint does not pay for either.
 #[tauri::command]
-pub async fn snapshot_warm(state: State<'_, GooseState>, workspace: String) -> Result<(), String> {
+pub async fn snapshot_warm(
+    state: State<'_, BackendState>,
+    workspace: String,
+) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
@@ -1021,11 +1031,12 @@ fn checked_target(store: &Store, relative: &str) -> Option<PathBuf> {
 
 #[tauri::command]
 pub async fn snapshot_plan_undo(
-    state: State<'_, GooseState>,
+    state: State<'_, BackendState>,
     workspace: String,
     session_id: String,
     checkpoint_id: Option<String>,
 ) -> Result<SnapshotPlan, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
@@ -1146,12 +1157,13 @@ fn undo_store(
 
 #[tauri::command]
 pub async fn snapshot_undo(
-    state: State<'_, GooseState>,
+    state: State<'_, BackendState>,
     workspace: String,
     session_id: String,
     checkpoint_id: Option<String>,
     force: bool,
 ) -> Result<UndoResult, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
@@ -1202,10 +1214,11 @@ fn restore_overwritten_store(store: &Store, checkpoint_id: &str) -> Result<u32, 
 
 #[tauri::command]
 pub async fn snapshot_restore_overwritten(
-    state: State<'_, GooseState>,
+    state: State<'_, BackendState>,
     workspace: String,
     checkpoint_id: String,
 ) -> Result<u32, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;

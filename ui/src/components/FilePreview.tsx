@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ThemedToken } from "shiki";
 import { Check, Copy, ExternalLink, FolderOpen, Search } from "lucide-react";
-import { useT } from "../i18n";
+import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
 import { languageFromPath, tokenStyle, useHighlightedTokens } from "../highlight";
 import {
   setLineNumbersEnabled,
@@ -13,6 +13,8 @@ import {
 import { MarkdownMessage } from "./MarkdownMessage";
 import { HighlightedCode, TokenLine } from "./HighlightedCode";
 import type { FileMeta } from "../filePreview/registry";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
+import { useAppStore } from "../state/store";
 
 export interface FileSelection {
   text: string;
@@ -58,6 +60,8 @@ export function FilePreview({
   onDirtyChange,
 }: FilePreviewProps) {
   const t = useT();
+  const workspaceScope = useAppStore((state) => state.workspaceScope);
+  const isRemote = workspaceScope === "remote";
   const lineNumbers = useLineNumbersEnabled();
   const wrapLines = useWrapLinesEnabled();
   const [editing, setEditing] = useState(false);
@@ -119,14 +123,12 @@ export function FilePreview({
     setImageError(false);
   }, [image]);
 
-  useEffect(() => {
-    if (!zoomed) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setZoomed(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [zoomed]);
+  // Escape leaves the zoom overlay through the dispatcher; the find box and the
+  // editing textarea keep their own local Escape handling (they preventDefault).
+  useShortcutScope("dialog", {
+    onEscape: () => setZoomed(false),
+    isEnabled: () => zoomed,
+  });
 
   useEffect(() => {
     if (editing) editorRef.current?.focus();
@@ -311,9 +313,13 @@ export function FilePreview({
   const bytes = new TextEncoder().encode(content).length;
   const sizeLabel = formatBytes(bytes);
 
-  const fullPath = workspace
-    ? `${workspace.replace(/[\/]+$/, "")}${workspace.includes("\\") ? "\\" : "/"}${path}`
-    : path;
+  // A remote selection path is already the absolute, backend-confined path, so it is
+  // its own "full path"; the UI must not join prefixes of its own (SC-003).
+  const fullPath = isRemote
+    ? path
+    : workspace
+      ? `${workspace.replace(/[\/]+$/, "")}${workspace.includes("\\") ? "\\" : "/"}${path}`
+      : path;
 
   async function copyPath() {
     try {
@@ -350,13 +356,18 @@ export function FilePreview({
         )}
         {pathCopied ? t("已复制") : t("复制路径")}
       </button>
+      {/* `open_path` and `reveal_path` hand the path to the local shell and are
+          guarded by `require_local_scope` (workspace.rs:2147/2168): offering them for
+          a remote path only produces a refusal, so they stay visible but disabled with
+          the reason, like the tree's write entries. */}
       {workspace ? (
         <button
           type="button"
           aria-label={t("用系统默认程序打开")}
-          title={t("用系统默认程序打开")}
+          title={isRemote ? t(REMOTE_UNAVAILABLE_TEXT) : t("用系统默认程序打开")}
+          disabled={isRemote}
           onClick={() => void invoke("open_path", { path: fullPath })}
-          className="rounded-md border border-border p-1"
+          className="rounded-md border border-border p-1 disabled:opacity-40"
         >
           <ExternalLink className="h-3.5 w-3.5" />
         </button>
@@ -365,8 +376,10 @@ export function FilePreview({
         <button
           type="button"
           aria-label={t("在文件夹显示")}
+          title={isRemote ? t(REMOTE_UNAVAILABLE_TEXT) : undefined}
+          disabled={isRemote}
           onClick={() => void invoke("reveal_path", { path: fullPath })}
-          className="flex items-center gap-1 rounded-md border border-border px-2 py-0.5"
+          className="flex items-center gap-1 rounded-md border border-border px-2 py-0.5 disabled:opacity-40"
         >
           <FolderOpen className="h-3 w-3" />
           {t("在文件夹显示")}
@@ -668,6 +681,13 @@ export function FilePreview({
           <p className="text-sm text-muted-foreground">
             {t("暂不支持预览此文件类型。")}
           </p>
+          {isRemote ? (
+            // FR-007 asks for metadata only: the remote commands read text and never
+            // transfer bytes, so this is the image / pdf / media case.
+            <p className="text-xs text-muted-foreground">
+              {t("远程工作区只读取文本内容，此处仅显示元信息。")}
+            </p>
+          ) : null}
           <p className="text-xs text-muted-foreground">
             {meta.mime} · {formatBytes(meta.size)}
           </p>
@@ -805,7 +825,9 @@ export function FilePreview({
                 <button
                   type="button"
                   onClick={startEditing}
-                  className="rounded-md border border-border px-2 py-0.5"
+                  disabled={isRemote}
+                  title={isRemote ? t(REMOTE_UNAVAILABLE_TEXT) : undefined}
+                  className="rounded-md border border-border px-2 py-0.5 disabled:opacity-40"
                 >
                   {t("编辑")}
                 </button>
@@ -886,6 +908,14 @@ export function FilePreview({
         </div>
       ) : null}
 
+      {isRemote ? (
+        // The blanket "此功能不可用" line used to sit here while remote browsing did not
+        // exist. Now that a remote body renders, it would be false copy: what stays
+        // unavailable is the write path, so say exactly that.
+        <p role="status" className="px-3 py-1 text-xs text-muted-foreground">
+          {t("远程文件为只读浏览，编辑与保存不可用")}
+        </p>
+      ) : null}
       {error ? (
         <p role="alert" className="px-3 py-1 text-xs text-destructive">
           {error}
@@ -902,6 +932,10 @@ export function FilePreview({
           ref={editorRef}
           aria-label={t("文件内容")}
           value={draft}
+          // Disabling the "编辑" button is what keeps a remote session from entering
+          // this branch at all; the textarea says so too, so a future entry point
+          // cannot hand the user an editor whose saves the backend will refuse.
+          readOnly={isRemote}
           onChange={(event) => setDraft(event.target.value)}
           onSelect={captureEditorSelection}
           onKeyDown={(event) => {

@@ -360,8 +360,15 @@ fn collect_hooks_with(workspace: &str, home: Option<&Path>) -> Vec<HookInfo> {
 }
 
 #[tauri::command]
-pub fn list_hooks(workspace: String) -> Vec<HookInfo> {
-    collect_hooks(&workspace)
+pub fn list_hooks(
+    backend: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+) -> Result<Vec<HookInfo>, String> {
+    // FR-005: same shape as `list_claude_agents` -- it walks the local workspace and
+    // home directory for hook definitions, so under a declared-remote scope it would
+    // describe the wrong machine. Rejected invokes are already handled by the caller.
+    crate::workspace_scope::require_local_scope(&backend)?;
+    Ok(collect_hooks(&workspace))
 }
 
 #[cfg(test)]

@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
-  render,
+  
   screen,
   waitFor,
 } from "@testing-library/react";
 import { NewProjectDialog } from "./NewProjectDialog";
+
+import { renderWithShortcuts as render } from "../test-utils";
 
 describe("NewProjectDialog", () => {
   beforeEach(() => {
@@ -102,6 +104,33 @@ describe("NewProjectDialog", () => {
     await waitFor(() =>
       expect(onSubmit).toHaveBeenCalledWith("demo", "G:\\projects\\demo"),
     );
+  });
+
+  it("restores focus to the opener when closed", () => {
+    const trigger = document.createElement("button");
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const view = render(
+      <NewProjectDialog open onClose={() => {}} onSubmit={vi.fn()} />,
+    );
+    expect(
+      screen.getByRole("dialog").contains(document.activeElement),
+    ).toBe(true);
+    view.rerender(
+      <NewProjectDialog open={false} onClose={() => {}} onSubmit={vi.fn()} />,
+    );
+    expect(trigger).toHaveFocus();
+    trigger.remove();
+  });
+
+  it("closes on Escape and consumes the key", () => {
+    const onClose = vi.fn();
+    render(<NewProjectDialog open onClose={onClose} onSubmit={vi.fn()} />);
+
+    expect(
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }),
+    ).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("requires a directory", async () => {

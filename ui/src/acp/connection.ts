@@ -4,6 +4,7 @@ import type {
   CreateElicitationRequest,
   CreateElicitationResponse,
   ForkSessionResponse,
+  InitializeResponse,
   LoadSessionResponse,
   McpServer,
   NewSessionResponse,
@@ -12,6 +13,7 @@ import type {
   SetSessionConfigOptionResponse,
 } from "@agentclientprotocol/sdk";
 import { createWebSocketStream, type AcpSocket } from "./stream";
+import { usableAcpUrl } from "../bootstrap";
 import {
   scheduleRecipe,
   type CreateScheduleInput,
@@ -99,7 +101,7 @@ export interface ContextReport {
 }
 
 export interface AcpConnection {
-  initialize(): Promise<unknown>;
+  initialize(): Promise<InitializeResponse>;
   listSessions(cwd: string): Promise<unknown>;
   listAllSessions?: () => Promise<unknown>;
   searchSessions?: (query: string) => Promise<unknown>;
@@ -243,6 +245,44 @@ export interface AcpConnection {
   close(): void;
 }
 
+/** JSON-RPC error code for "The method does not exist / is not available". */
+const METHOD_NOT_FOUND_CODE = -32601;
+
+export type SafeRequestResult<T> =
+  | { supported: true; result: T }
+  | { supported: false };
+
+/**
+ * Runs a backend call that only some agents implement (FR-007).
+ *
+ * A rejection whose error carries JSON-RPC `code: -32601` resolves to
+ * `{ supported: false }`, so callers can hide the entry point instead of
+ * letting the failure bubble up as a global error. Anything else — server
+ * errors, cancels (`-32800`), plain throws — is rethrown untouched.
+ *
+ * `code` is duck-typed rather than checked with `instanceof RequestError`:
+ * the SDK class may be duplicated across module copies, and the check must
+ * also cover non-`Error` JSON-RPC payloads. A string `"-32601"` does not
+ * match. Recording the capability probe stays the caller's job (T016), since
+ * only the call site knows which `CapabilityId` the request belongs to.
+ */
+export async function safeRequest<T>(
+  run: () => Promise<T>,
+): Promise<SafeRequestResult<T>> {
+  try {
+    return { supported: true, result: await run() };
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      (error as { code?: unknown }).code === METHOD_NOT_FOUND_CODE
+    ) {
+      return { supported: false };
+    }
+    throw error;
+  }
+}
+
 async function openSocket(
   WebSocketCtor: typeof WebSocket,
   url: string,
@@ -289,12 +329,16 @@ async function openSocket(
 }
 
 export async function connectAcp(options: ConnectOptions): Promise<AcpConnection> {
-  const parsed = new URL(options.acpUrl);
+  // Validated before `new URL`: an empty `acp_url` is a real backend state, and
+  // neither this constructor nor the WebSocket below may put its English
+  // TypeError on the banner (F-3).
+  const acpUrl = usableAcpUrl(options.acpUrl);
+  const parsed = new URL(acpUrl);
   const ticketAuth = parsed.hash === "#ticket-auth";
   if (ticketAuth) parsed.hash = "";
   const url = ticketAuth
     ? parsed.toString()
-    : `${options.acpUrl}?token=${encodeURIComponent(options.token)}`;
+    : `${acpUrl}?token=${encodeURIComponent(options.token)}`;
   const protocols = ticketAuth
     ? [`zoder-ticket.${options.token}`]
     : undefined;

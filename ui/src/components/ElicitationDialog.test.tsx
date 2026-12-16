@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent,  screen } from "@testing-library/react";
 import { ElicitationDialog } from "./ElicitationDialog";
+import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
+import type { ShortcutCommand } from "../shortcuts/types";
+
+import { renderWithShortcuts as render } from "../test-utils";
 
 const request = {
   mode: "form",
@@ -144,6 +148,78 @@ describe("ElicitationDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("restores focus to the opener when it closes", () => {
+    const trigger = document.createElement("button");
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const view = render(
+      <ElicitationDialog
+        request={request}
+        onSubmit={onSubmit}
+        onDecline={onDecline}
+        onCancel={onCancel}
+      />,
+    );
+    expect(screen.getByRole("dialog")).toHaveFocus();
+    view.unmount();
+    expect(trigger).toHaveFocus();
+    trigger.remove();
+  });
+
+  it("closes on Escape and consumes the key", () => {
+    render(
+      <ElicitationDialog
+        request={request}
+        onSubmit={onSubmit}
+        onDecline={onDecline}
+        onCancel={onCancel}
+      />,
+    );
+
+    // A consumed key makes `fireEvent` report `false`.
+    const dialog = screen.getByRole("dialog");
+    // Focus must land inside the dialog on mount: a key aimed elsewhere never
+    // reaches this handler and would stop the turn instead (FR-003).
+    expect(document.activeElement).toBe(dialog);
+    expect(
+      fireEvent.keyDown(document.activeElement as HTMLElement, {
+        key: "Escape",
+      }),
+    ).toBe(false);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the global Escape command alone once it consumes the key", () => {
+    const run = vi.fn();
+    const stop: ShortcutCommand = {
+      id: "session.stop",
+      scope: "global",
+      defaultBindings: [{ key: "Escape" }],
+      labelKey: "停止生成",
+      categoryKey: "会话",
+      run,
+    };
+    render(
+      <ShortcutProvider commands={[stop]}>
+        <ElicitationDialog
+          request={request}
+          onSubmit={onSubmit}
+          onDecline={onDecline}
+          onCancel={onCancel}
+        />
+      </ShortcutProvider>,
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(document.activeElement).toBe(dialog);
+    expect(
+      fireEvent.keyDown(document.activeElement as HTMLElement, {
+        key: "Escape",
+      }),
+    ).toBe(false);
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("warns about unsupported field types without crashing", () => {

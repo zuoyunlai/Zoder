@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  InitializeResponse,
   PromptResponse,
   SessionInfo,
   SessionNotification,
@@ -8,6 +9,7 @@ import type {
 import type { AcpConnection } from "../acp/connection";
 import { transcriptText } from "../acp/transcript";
 import { branchSeed } from "../branchSeeds";
+import { saveMcpServers, type McpServerConfig } from "../mcp";
 import {
   setModelStatusLineEnabled,
   setNextQuestionEnabled,
@@ -67,6 +69,14 @@ beforeEach(() => {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+/** Full `initialize` handshake result, shaped like goose's (FR-006). */
+const INITIALIZE_PAYLOAD: InitializeResponse = {
+  protocolVersion: 1,
+  agentInfo: { name: "goose", version: "1.61.1" },
+  agentCapabilities: { loadSession: true },
+  authMethods: [{ id: "token", name: "Token" }],
+};
+
 class FakeConnection implements AcpConnection {
   loads = 0;
   failLoads = false;
@@ -91,6 +101,7 @@ class FakeConnection implements AcpConnection {
   movedTo: string | null = null;
   recipeId: string | null = null;
   createdServers: unknown[] = [];
+  loadedServers: unknown[] = [];
   private updateHandler = (_notification: SessionNotification) => {};
   private customHandler = (_params: unknown) => {};
   private replay: SessionUpdate[] = [
@@ -106,14 +117,15 @@ class FakeConnection implements AcpConnection {
 
   initializeCalls = 0;
   failInitializeCount = 0;
+  initializeResult: InitializeResponse = INITIALIZE_PAYLOAD;
 
-  async initialize() {
+  async initialize(): Promise<InitializeResponse> {
     this.initializeCalls += 1;
     if (this.failInitializeCount > 0) {
       this.failInitializeCount -= 1;
       throw new Error("sidecar not ready");
     }
-    return { protocolVersion: 1 };
+    return this.initializeResult;
   }
 
   sessionList: Array<Record<string, unknown>> = [
@@ -176,7 +188,12 @@ class FakeConnection implements AcpConnection {
     this.sessionReplays.set(sessionId, updates);
   }
 
-  async loadSession(sessionId?: string) {
+  async loadSession(
+    sessionId?: string,
+    _cwd?: string,
+    mcpServers?: unknown[],
+  ) {
+    this.loadedServers = mcpServers ?? [];
     this.loads += 1;
     if (this.holdLoads) {
       this.holdLoads = false;
@@ -389,6 +406,21 @@ function makeReconnectStore(first: FakeConnection, second: FakeConnection) {
   });
 }
 
+/** A store bound to a named backend, as the desktop backend reports it. */
+function makeScopedStore(
+  connection: FakeConnection,
+  backendId: string,
+  backendKind = "stdio",
+) {
+  return createAppStore(async () => connection, {
+    acpUrl: "ws://127.0.0.1:1/acp",
+    token: "token",
+    cwd: "C:\\",
+    backendId,
+    backendKind,
+  });
+}
+
 describe("app store sessions", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -416,6 +448,82 @@ describe("app store sessions", () => {
 
       expect(conn.initializeCalls).toBe(3);
       expect(store.getState().status).toBe("ready");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stores the typed initialize result as backendInfo", async () => {
+    const conn = new FakeConnection();
+    const store = makeStore(conn);
+    expect(store.getState().backendInfo).toBeNull();
+
+    await store.getState().init();
+
+    expect(store.getState().backendInfo).toEqual(INITIALIZE_PAYLOAD);
+  });
+
+  it("stores backendInfo from the attempt that finally handshakes", async () => {
+    vi.useFakeTimers();
+    try {
+      const conn = new FakeConnection();
+      conn.failInitializeCount = 1;
+      const store = makeStore(conn);
+
+      const init = store.getState().init();
+      await vi.advanceTimersByTimeAsync(1000);
+      await init;
+
+      expect(conn.initializeCalls).toBe(2);
+      expect(store.getState().backendInfo).toEqual(INITIALIZE_PAYLOAD);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("replaces backendInfo with the payload of the new backend", async () => {
+    const first = new FakeConnection();
+    const second = new FakeConnection();
+    second.initializeResult = {
+      ...INITIALIZE_PAYLOAD,
+      agentInfo: { name: "goose", version: "1.62.0" },
+    };
+    const store = makeReconnectStore(first, second);
+
+    await store.getState().init();
+    expect(store.getState().backendInfo).toEqual(INITIALIZE_PAYLOAD);
+
+    await store.getState().resetBackend();
+
+    expect(store.getState().backendInfo).toEqual(second.initializeResult);
+    expect(store.getState().backendInfo?.agentInfo?.version).toBe("1.62.0");
+  });
+
+  it("keeps no backendInfo when the replacement runtime never handshakes", async () => {
+    vi.useFakeTimers();
+    try {
+      class FailingInitializeConnection extends FakeConnection {
+        async initialize(): Promise<never> {
+          this.initializeCalls += 1;
+          throw new Error("sidecar not ready");
+        }
+      }
+      const first = new FakeConnection();
+      const failing = new FailingInitializeConnection();
+      const store = makeReconnectStore(first, failing);
+
+      await store.getState().init();
+      expect(store.getState().backendInfo).toEqual(INITIALIZE_PAYLOAD);
+
+      const reset = store.getState().resetBackend();
+      await vi.advanceTimersByTimeAsync(60_000);
+      await reset;
+
+      // The retry budget was spent and the replacement never handshook: the
+      // reset's clear must survive instead of falling back to the old payload.
+      expect(failing.initializeCalls).toBeGreaterThan(1);
+      expect(store.getState().backendInfo).toBeNull();
+      expect(store.getState().status).toBe("error");
     } finally {
       vi.useRealTimers();
     }
@@ -1155,6 +1263,48 @@ describe("app store sessions", () => {
     await first;
     await expect(exporting).resolves.toBe("data");
     expect(connection.exported).toEqual(["s2:markdown"]);
+  });
+
+  it("refuses export before waiting when the backend cannot export", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    // Non-goose handshake: `sessionOps` is deterministically off.
+    store.setState({
+      backendInfo: {
+        protocolVersion: 1,
+        agentInfo: { name: "claude", version: "1.0.0" },
+        agentCapabilities: {},
+      },
+    });
+
+    const first = store.getState().send("first");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+
+    // A deadline far below the 15s idle wait still proves the short-circuit while
+    // leaving a loaded machine room to schedule the rejection before it fires.
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    const outcome = await Promise.race([
+      store
+        .getState()
+        .exportSession("s2", "markdown")
+        .then(
+          () => "exported",
+          (error: Error) => error.message,
+        ),
+      new Promise((resolve) => {
+        deadline = setTimeout(() => resolve("still waiting"), 2000);
+      }),
+    ]);
+    clearTimeout(deadline);
+    // The static `off` answer must short-circuit the 15s idle wait.
+    expect(outcome).toBe("当前后端不支持导出会话");
+    expect(connection.exported).toHaveLength(0);
+
+    connection.releasePendingPrompt();
+    await first;
   });
 
   it("restores queued follow-ups when the store is recreated", async () => {
@@ -2134,6 +2284,68 @@ describe("app store reconnection", () => {
     vi.useRealTimers();
   });
 
+  it("stores the backendInfo of the reconnect handshake", async () => {
+    vi.useFakeTimers();
+    const first = new FakeConnection();
+    const second = new FakeConnection();
+    second.initializeResult = {
+      ...INITIALIZE_PAYLOAD,
+      agentInfo: { name: "goose", version: "1.62.0" },
+    };
+    const store = makeReconnectStore(first, second);
+
+    await store.getState().init();
+    expect(store.getState().backendInfo).toEqual(INITIALIZE_PAYLOAD);
+
+    first.emitClosed();
+    await vi.advanceTimersByTimeAsync(1100);
+
+    expect(store.getState().status).toBe("ready");
+    expect(store.getState().backendInfo).toEqual(second.initializeResult);
+    vi.useRealTimers();
+  });
+
+  it("does not store backendInfo from a superseded reconnect attempt", async () => {
+    vi.useFakeTimers();
+    try {
+      const first = new FakeConnection();
+      const second = new FakeConnection();
+      second.initializeResult = {
+        ...INITIALIZE_PAYLOAD,
+        agentInfo: { name: "goose", version: "1.62.0" },
+      };
+      let releaseInitialize!: () => void;
+      const handshake = new Promise<InitializeResponse>((resolve) => {
+        releaseInitialize = () => resolve(second.initializeResult);
+      });
+      second.initialize = async () => {
+        second.initializeCalls += 1;
+        return handshake;
+      };
+      const store = makeReconnectStore(first, second);
+
+      await store.getState().init();
+      expect(store.getState().backendInfo).toEqual(INITIALIZE_PAYLOAD);
+
+      first.emitClosed();
+      await vi.advanceTimersByTimeAsync(1100);
+      // The reconnect attempt has dialed and is parked inside `initialize`.
+      expect(second.initializeCalls).toBe(1);
+
+      // A session switch owns the connection now, so the pending handshake is
+      // superseded: its payload must never reach `backendInfo`.
+      await store.getState().openSession("s2");
+
+      releaseInitialize();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(store.getState().backendInfo).toEqual(INITIALIZE_PAYLOAD);
+      expect(store.getState().backendInfo?.agentInfo?.version).toBe("1.61.1");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("sends a message queued before the connection dropped", async () => {
     vi.useFakeTimers();
     const first = new FakeConnection();
@@ -2579,6 +2791,292 @@ describe("app store oauth prompts", () => {
 
     store.getState().dismissOAuth();
     expect(store.getState().oauth).toBeNull();
+  });
+});
+
+describe("app store per-backend MCP configuration", () => {
+  /** Local stdio + http entries: command, args, env and an HTTP header. */
+  const LOCAL_SERVERS: McpServerConfig[] = [
+    {
+      name: "filesystem",
+      transport: "stdio",
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-filesystem", "C:/work/secret-project"],
+      url: "",
+      headers: {},
+      env: { GITHUB_TOKEN: "local-secret" },
+    },
+    {
+      name: "remote",
+      transport: "http",
+      command: "",
+      args: [],
+      url: "https://mcp.example.com/acp",
+      headers: { Authorization: "Bearer local-secret" },
+      env: {},
+    },
+  ];
+
+  const BUNDLED_PAYLOAD = [
+    {
+      name: "filesystem",
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-filesystem", "C:/work/secret-project"],
+      env: [{ name: "GITHUB_TOKEN", value: "local-secret" }],
+    },
+    {
+      type: "http",
+      name: "remote",
+      url: "https://mcp.example.com/acp",
+      headers: [{ name: "Authorization", value: "Bearer local-secret" }],
+    },
+  ];
+
+  function expectNoLocalLeak(payload: unknown[]) {
+    // Scan the captured payload first, so the check still discriminates if the
+    // emptiness assertion below ever stops covering the leak on its own.
+    const wire = JSON.stringify(payload);
+    expect(wire).not.toContain("npx");
+    expect(wire).not.toContain("local-secret");
+    expect(wire).not.toContain("Authorization");
+    expect(wire).not.toContain("secret-project");
+    expect(wire).not.toContain("mcp.example.com");
+    expect(payload).toEqual([]);
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    saveMcpServers(LOCAL_SERVERS);
+  });
+
+  it("keeps sending local servers to new sessions on the bundled backend", async () => {
+    const connection = new FakeConnection();
+    const store = makeScopedStore(connection, "bundled", "bundled");
+
+    await store.getState().init();
+    await store.getState().newSession();
+
+    expect(connection.createdServers).toEqual(BUNDLED_PAYLOAD);
+  });
+
+  it("keeps sending local servers when the bundled backend loads a session", async () => {
+    const connection = new FakeConnection();
+    const store = makeScopedStore(connection, "bundled", "bundled");
+
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    expect(connection.loadedServers).toEqual(BUNDLED_PAYLOAD);
+  });
+
+  it("sends no local servers when an external backend creates a session", async () => {
+    const connection = new FakeConnection();
+    const store = makeScopedStore(connection, "ext-stdio-1");
+
+    await store.getState().init();
+    await store.getState().newSession();
+
+    expectNoLocalLeak(connection.createdServers);
+  });
+
+  it("sends no local servers when an external backend opens a session", async () => {
+    const connection = new FakeConnection();
+    const store = makeScopedStore(connection, "ext-ssh-1", "ssh");
+
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    expect(connection.loads).toBe(1);
+    expectNoLocalLeak(connection.loadedServers);
+  });
+
+  it("sends no local servers when an external backend loads items", async () => {
+    const connection = new FakeConnection();
+    const store = makeScopedStore(connection, "ext-ws-1", "websocket");
+
+    await store.getState().init();
+    await store.getState().loadSessionItems("s1");
+
+    expect(connection.loads).toBe(1);
+    expectNoLocalLeak(connection.loadedServers);
+  });
+
+  it("sends no local servers when an external backend reloads after reconnect", async () => {
+    vi.useFakeTimers();
+    try {
+      const first = new FakeConnection();
+      const second = new FakeConnection();
+      let calls = 0;
+      const store = createAppStore(
+        async () => (calls++ === 0 ? first : second),
+        {
+          acpUrl: "ws://127.0.0.1:1/acp",
+          token: "token",
+          cwd: "C:\\",
+          backendId: "ext-stdio-2",
+          backendKind: "stdio",
+        },
+      );
+
+      await store.getState().init();
+      await store.getState().openSession("s2");
+      expect(second.loads).toBe(0);
+
+      first.emitClosed();
+      await vi.advanceTimersByTimeAsync(1100);
+
+      expect(store.getState().status).toBe("ready");
+      expect(second.loads).toBe(1);
+      expectNoLocalLeak(second.loadedServers);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("app store workspace scope", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("tracks backend fields from bootstrap", async () => {
+    const connection = new FakeConnection();
+    const store = createAppStore(async () => connection, {
+      acpUrl: "ws://127.0.0.1:1/acp",
+      token: "token",
+      cwd: "C:\\",
+      backendId: "ssh-dev",
+      backendKind: "ssh",
+      workspaceScope: "remote",
+    });
+
+    await store.getState().init();
+
+    expect(store.getState().workspaceScope).toBe("remote");
+  });
+
+  it("defaults workspaceScope to local when absent", async () => {
+    const connection = new FakeConnection();
+    const store = createAppStore(async () => connection, {
+      acpUrl: "ws://127.0.0.1:1/acp",
+      token: "token",
+      cwd: "C:\\",
+    });
+
+    await store.getState().init();
+
+    expect(store.getState().workspaceScope).toBe("local");
+  });
+
+  it("enterScope updates workspace and scope", async () => {
+    const connection = new FakeConnection();
+    const store = createAppStore(async () => connection, {
+      acpUrl: "ws://127.0.0.1:1/acp",
+      token: "token",
+      cwd: "C:\\",
+    });
+
+    await store.getState().init();
+    expect(store.getState().workspace).toBe("C:\\");
+    expect(store.getState().workspaceScope).toBe("local");
+
+    await store.getState().enterScope("remote", "/srv/app");
+
+    expect(store.getState().workspace).toBe("/srv/app");
+    expect(store.getState().workspaceScope).toBe("remote");
+    expect(store.getState().currentId).toBeNull();
+    expect(store.getState().items).toEqual([]);
+  });
+
+  it("switch_workspace_preserves_remote_path_case", async () => {
+    const connection = new FakeConnection();
+    const store = createAppStore(async () => connection, {
+      acpUrl: "ws://127.0.0.1:1/acp",
+      token: "token",
+      cwd: "C:\\",
+      backendId: "ssh-dev",
+      backendKind: "ssh",
+      workspaceScope: "remote",
+    });
+
+    await store.getState().init();
+    await store.getState().setWorkspace("/Home/User/Project");
+
+    expect(store.getState().workspace).toBe("/Home/User/Project");
+  });
+
+  it("switch_workspace_preserves_remote_path_slashes", async () => {
+    const connection = new FakeConnection();
+    const store = createAppStore(async () => connection, {
+      acpUrl: "ws://127.0.0.1:1/acp",
+      token: "token",
+      cwd: "C:\\",
+      backendId: "ssh-dev",
+      backendKind: "ssh",
+      workspaceScope: "remote",
+    });
+
+    await store.getState().init();
+    await store.getState().setWorkspace("/srv/app/project");
+
+    expect(store.getState().workspace).toBe("/srv/app/project");
+  });
+
+  it("cancel_running_clears_current_scope_session", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = createAppStore(async () => connection, {
+      acpUrl: "ws://127.0.0.1:1/acp",
+      token: "token",
+      cwd: "C:\\",
+      backendId: "ssh-dev",
+      backendKind: "ssh",
+      workspaceScope: "remote",
+    });
+
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const first = store.getState().send("first");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+
+    await store.getState().cancel();
+
+    expect(store.getState().status).toBe("ready");
+    expect(store.getState().running).toEqual([]);
+
+    connection.releasePendingPrompt();
+    await first;
+  });
+
+  it("restore_recent_workspace_uses_correct_scope", async () => {
+    localStorage.clear();
+    const connection = new FakeConnection();
+    connection.sessionList = [
+      { sessionId: "s1", cwd: "/Home/User/ProjectA", title: "One" },
+      { sessionId: "s2", cwd: "/Home/User/ProjectB", title: "Two" },
+    ];
+    const store = createAppStore(async () => connection, {
+      acpUrl: "ws://127.0.0.1:1/acp",
+      token: "token",
+      cwd: "/Home/User/ProjectB",
+      backendId: "ssh-dev",
+      backendKind: "ssh",
+      workspaceScope: "remote",
+    });
+
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const raw = JSON.parse(
+      localStorage.getItem("zoder.lastSessions:ssh-dev") ?? "{}",
+    ).value;
+    expect(raw).toBeDefined();
+    const keys = Object.keys(raw);
+    expect(keys.length).toBe(1);
+    expect(raw[keys[0] as string]).toBe("s2");
+    expect(keys[0]).toBe("/Home/User/ProjectB");
+    localStorage.clear();
   });
 });
 

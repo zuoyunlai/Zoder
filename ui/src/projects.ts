@@ -28,10 +28,15 @@ export function createProject(path: string, name?: string): Project {
 export function projectForPath(
   projects: Project[],
   path: string,
+  scope: "local" | "remote" = "local",
 ): Project | undefined {
-  const key = canonicalWorkspaceKey(path);
+  // `path` is always a live workspace value (the store's workspace, or a session
+  // cwd), so its scope is the store's — a remote POSIX path must not be folded
+  // through the local rule (TECH.md:108 forbids merging `/home/a` with a local
+  // path, and case-folding merges two remote paths that differ only by case).
+  const key = canonicalWorkspaceKey(path, scope);
   return projects.find(
-    (project) => canonicalWorkspaceKey(project.path) === key,
+    (project) => canonicalWorkspaceKey(project.path, scope) === key,
   );
 }
 

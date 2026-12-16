@@ -55,7 +55,7 @@ describe("PromptSettings", () => {
 
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("a"));
     expect(
-      screen.getByRole("button", { name: "已复制" }),
+      await screen.findByRole("button", { name: "已复制" }),
     ).toBeInTheDocument();
   });
 

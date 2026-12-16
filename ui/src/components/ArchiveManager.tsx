@@ -8,9 +8,13 @@ import {
   X,
 } from "lucide-react";
 import { useT } from "../i18n";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
+import { useCapability } from "../backendCapabilities";
 import { projectForPath, type Project } from "../projects";
+import { useAppStore } from "../state/store";
 import { formatSessionTime, isArchived } from "../sessionArchive";
 import { canonicalWorkspaceKey, workspaceName } from "../workspace";
+import { UnsupportedNotice } from "./UnsupportedNotice";
 
 export interface ArchiveManagerProps {
   open: boolean;
@@ -43,13 +47,32 @@ export function ArchiveManager({
   onUnarchiveWorkspace,
 }: ArchiveManagerProps) {
   const t = useT();
+  // Keys must be built and looked up under the same scope, or an archived remote
+  // workspace silently stops matching its own sessions after a scope switch.
+  const workspaceScope = useAppStore((state) => state.workspaceScope);
+  const sessionOpsOff = useCapability("sessionOps") === "off";
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  useShortcutScope("dialog", {
+    onEscape: onClose,
+    isEnabled: () => open,
+  });
 
   useEffect(() => {
     if (!open) return;
+    openerRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     setQuery("");
     searchRef.current?.focus();
+    return () => {
+      const opener = openerRef.current;
+      openerRef.current = null;
+      opener?.focus?.();
+    };
   }, [open]);
 
   const archivedSessions = useMemo(
@@ -65,7 +88,7 @@ export function ArchiveManager({
   const workspaceRows = useMemo<WorkspaceRow[]>(() => {
     const unique = new Map<string, string>();
     for (const path of archivedWorkspaces) {
-      const key = canonicalWorkspaceKey(path);
+      const key = canonicalWorkspaceKey(path, workspaceScope);
       if (!unique.has(key)) unique.set(key, path);
     }
     return [...unique.entries()].map(([key, path]) => ({
@@ -73,10 +96,11 @@ export function ArchiveManager({
       path,
       name: workspaceName(path),
       count: sessions.filter(
-        (session) => canonicalWorkspaceKey(session.cwd) === key,
+        (session) =>
+          canonicalWorkspaceKey(session.cwd, workspaceScope) === key,
       ).length,
     }));
-  }, [archivedWorkspaces, sessions]);
+  }, [archivedWorkspaces, sessions, workspaceScope]);
 
   const archivedWorkspaceKeys = useMemo(
     () => new Set(workspaceRows.map((row) => row.key)),
@@ -107,9 +131,6 @@ export function ArchiveManager({
         role="dialog"
         aria-modal="true"
         aria-labelledby="archive-manager-title"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") onClose();
-        }}
         className="app-dialog flex max-h-[80vh] w-full max-w-2xl flex-col rounded-2xl p-6"
       >
         <div className="flex items-start justify-between gap-3">
@@ -126,6 +147,12 @@ export function ArchiveManager({
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {sessionOpsOff ? (
+          <div className="mt-4">
+            <UnsupportedNotice capability="sessionOps" />
+          </div>
+        ) : null}
 
         <div className="relative mt-4">
           <Search className="pointer-events-none absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
@@ -162,10 +189,11 @@ export function ArchiveManager({
                     {visibleSessions.map((session) => {
                       const title = session.title ?? session.sessionId;
                       const workspaceArchived = archivedWorkspaceKeys.has(
-                        canonicalWorkspaceKey(session.cwd),
+                        canonicalWorkspaceKey(session.cwd, workspaceScope),
                       );
                       const workspace =
-                        projectForPath(projects, session.cwd)?.name ??
+                        projectForPath(projects, session.cwd, workspaceScope)
+                          ?.name ??
                         workspaceName(session.cwd);
                       return (
                         <li
@@ -202,20 +230,22 @@ export function ArchiveManager({
                             >
                               {t("打开")}
                             </button>
-                            <button
-                              type="button"
-                              aria-label={t("恢复 {title}", { title })}
-                              title={
-                                workspaceArchived
-                                  ? t("恢复工作区后此会话才会重新出现")
-                                  : t("恢复")
-                              }
-                              disabled={workspaceArchived}
-                              onClick={() => onUnarchiveSession(session)}
-                              className="rounded border border-border px-2 py-1 hover:bg-accent disabled:opacity-50"
-                            >
-                              {t("恢复")}
-                            </button>
+                            {sessionOpsOff ? null : (
+                              <button
+                                type="button"
+                                aria-label={t("恢复 {title}", { title })}
+                                title={
+                                  workspaceArchived
+                                    ? t("恢复工作区后此会话才会重新出现")
+                                    : t("恢复")
+                                }
+                                disabled={workspaceArchived}
+                                onClick={() => onUnarchiveSession(session)}
+                                className="rounded border border-border px-2 py-1 hover:bg-accent disabled:opacity-50"
+                              >
+                                {t("恢复")}
+                              </button>
+                            )}
                             <button
                               type="button"
                               aria-label={t("删除 {title}", { title })}

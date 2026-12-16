@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Pencil, Trash2 } from "lucide-react";
+import { useCapability } from "../../backendCapabilities";
 import { useT } from "../../i18n";
 import { connectionStatus } from "../../mcpAuth";
 import { useAppStore } from "../../state/store";
@@ -13,6 +14,7 @@ import {
   type McpServerConfig,
   type McpTransport,
 } from "../../mcp";
+import { UnsupportedNotice } from "../UnsupportedNotice";
 
 function formatRecord(record: Record<string, string>): string {
   return Object.entries(record)
@@ -24,6 +26,7 @@ export function McpSettings() {
   const t = useT();
   const currentId = useAppStore((state) => state.currentId);
   const listTools = useAppStore((state) => state.listTools);
+  const disabled = useCapability("tools") === "off";
   const [servers, setServers] = useState<McpServerConfig[]>(loadMcpServers);
   const [statuses, setStatuses] = useState<
     Record<string, "checking" | "connected" | "missing">
@@ -235,6 +238,17 @@ export function McpSettings() {
       .toLowerCase()
       .includes(needle);
   });
+
+  if (disabled) {
+    return (
+      <div className="space-y-4 text-sm">
+        <p className="text-xs text-muted-foreground">
+          {t("MCP 服务器按会话启动，配置保存在本机；新建会话或重新打开会话后生效。")}
+        </p>
+        <UnsupportedNotice capability="tools" />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4 text-sm">

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-backend-resolve-preset"
+description = "Enables the backend_resolve_preset command without any pre-configured scope."
+commands.allow = ["backend_resolve_preset"]
+
+[[permission]]
+identifier = "deny-backend-resolve-preset"
+description = "Denies the backend_resolve_preset command without any pre-configured scope."
+commands.deny = ["backend_resolve_preset"]

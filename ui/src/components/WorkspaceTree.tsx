@@ -20,12 +20,15 @@ import {
   Trash2,
   Copy,
 } from "lucide-react";
-import type { DirEntry } from "../workspace";
-import { useT } from "../i18n";
+import type { DirEntry, DirListing } from "../workspace";
+import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
 import { logError } from "../log";
 import { workspaceName } from "../workspace";
 import { SessionRenameDialog } from "./SessionRenameDialog";
 import { createVersionedStorage } from "../settings/schema";
+import { remoteBrowseProfileId } from "../remoteStatus";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
+import { useAppStore } from "../state/store";
 
 const EXPANDED_KEY = "zoder.treeExpanded";
 
@@ -56,7 +59,19 @@ function loadExpanded(root: string): Record<string, boolean> {
   return Object.fromEntries(list.map((path) => [path, true]));
 }
 
-function saveExpanded(root: string, expanded: Record<string, boolean>) {
+/**
+ * Remembered per workspace key, and a remote session's keys are remote absolute
+ * paths that are dead the moment the connection drops — `zoder.workspace` is
+ * deliberately not written for a remote scope (`enterScope` calls `saveWorkspace`
+ * only under its `scope === "local"` guard), and neither is the tree state.
+ * Collapsing on reconnect is the honest cost of that rule.
+ */
+function saveExpanded(
+  root: string,
+  expanded: Record<string, boolean>,
+  isRemote: boolean,
+) {
+  if (isRemote) return;
   const map = expandedStorage.load();
   map[root] = Object.keys(expanded).filter((path) => expanded[path]);
   expandedStorage.save(map);
@@ -66,11 +81,13 @@ interface NodeState {
   entries?: DirEntry[];
   loading?: boolean;
   error?: string;
+  /** The backend stopped at its entry cap, so this listing is not the whole directory. */
+  truncated?: boolean;
 }
 
 export interface WorkspaceTreeProps {
   root: string;
-  listDir: (relative: string) => Promise<DirEntry[]>;
+  listDir: (relative: string) => Promise<DirListing>;
   onOpenFile: (relative: string) => void;
 }
 
@@ -80,6 +97,9 @@ export function WorkspaceTree({
   onOpenFile,
 }: WorkspaceTreeProps) {
   const t = useT();
+  const workspaceScope = useAppStore((state) => state.workspaceScope);
+  const isRemote = workspaceScope === "remote";
+  const disabledReason = isRemote ? t(REMOTE_UNAVAILABLE_TEXT) : undefined;
   const listDirRef = useRef(listDir);
   listDirRef.current = listDir;
 
@@ -109,6 +129,11 @@ export function WorkspaceTree({
     const epoch = rootEpoch.current;
     const existing = nodes[relative];
     if (!force && (existing?.entries || existing?.loading)) return;
+    // Decided once per request, from the same gate `App`'s `listDir` uses to pick the
+    // command; the rejection path compares it against the live store rather than
+    // trusting this closure. Scope alone would claim a remote read for what is really a
+    // local one whenever an SSH backend sits in "remote" without a connected session.
+    const requestedRemote = remoteBrowseProfileId(useAppStore.getState()) !== null;
 
     if (!silent) {
       setNodes((previous) => ({
@@ -117,15 +142,40 @@ export function WorkspaceTree({
       }));
     }
     try {
-      const entries = await listDirRef.current(relative);
+      const listing = await listDirRef.current(relative);
       if (rootEpoch.current !== epoch) return;
       setNodes((previous) => ({
         ...previous,
-        [relative]: { entries, loading: false },
+        [relative]: {
+          entries: listing.entries,
+          truncated: listing.truncated,
+          loading: false,
+        },
       }));
     } catch (error) {
       if (rootEpoch.current !== epoch) return;
       if (silent) return;
+      // A remote read that rejects after the session stopped being browseable is a
+      // result nobody cares about: the tree is already re-listing, so the refusal the
+      // backend is contractually obliged to return ("此操作只在远程工作区模式下可用") must
+      // not paint the panel red. Still browseable means the refusal is the answer to a
+      // question the user is actually asking — out-of-root, over-cap, backend failure —
+      // and the already-sanitized Chinese string is shown verbatim.
+      //
+      // Re-check the gate the request was admitted by, not the scope: `disconnectRemote`
+      // clears `remoteState` in its closing `set` — and `remoteProfileId` as well, but
+      // only on the branch where the stop succeeded, since the failure branch keeps the id
+      // and reports `error` — before it awaits the scope handover, so a rejection landing
+      // in that window would still see scope "remote" and be treated as a live answer.
+      if (requestedRemote && !remoteBrowseProfileId(useAppStore.getState())) {
+        setNodes((previous) => ({
+          ...previous,
+          // The node must not stay `loading`: nothing else clears it, and a stranded
+          // flag blocks `load()` for this path until the root changes.
+          [relative]: { ...previous[relative], loading: false },
+        }));
+        return;
+      }
       setNodes((previous) => ({
         ...previous,
         [relative]: {
@@ -199,14 +249,22 @@ export function WorkspaceTree({
   }, [root]);
 
   useEffect(() => {
+    // Remote listings refresh when the user asks (toolbar / focus), never on a
+    // timer: each poll would be an SFTP round trip per expanded directory.
+    if (isRemote) return;
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") refresh();
     }, 5000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [root]);
+  }, [root, isRemote]);
 
   useEffect(() => {
+    // `workspace-changed` and `watch_workspace` describe the local filesystem
+    // watcher; the backend refuses it in remote scope (`watch_workspace` and
+    // `unwatch_workspace` both open with `require_local_scope`), so subscribing here would
+    // only produce a refusal on every mount.
+    if (isRemote) return;
     if (!getPlatformCapabilities().workspaceFiles || typeof invoke !== "function") return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
@@ -248,7 +306,7 @@ export function WorkspaceTree({
     const open = !(expanded[relative] ?? false);
     const next = { ...expanded, [relative]: open };
     setExpanded(next);
-    saveExpanded(root, next);
+    saveExpanded(root, next, isRemote);
     if (open) void load(relative);
   }
 
@@ -320,6 +378,13 @@ export function WorkspaceTree({
     if (mode === "file") onOpenFile(relative);
   }
 
+  // Escape closes the context menu through the dispatcher; the outside-click effect
+  // below stays as the pointer path.
+  useShortcutScope("dialog", {
+    onEscape: () => setContextMenu(null),
+    isEnabled: () => contextMenu !== null,
+  });
+
   useEffect(() => {
     if (!contextMenu) return;
     const onPointerDown = (event: MouseEvent) => {
@@ -327,18 +392,17 @@ export function WorkspaceTree({
         setContextMenu(null);
       }
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setContextMenu(null);
-    };
     document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKey);
     };
   }, [contextMenu]);
 
   function absolutePath(relative: string) {
+    // A remote entry is already an absolute path confined by the backend's
+    // `resolve_within`; joining it onto the remote root would double the prefix, and
+    // the UI must not do path arithmetic at all (SC-003 keeps the only gate in Rust).
+    if (isRemote) return relative;
     const separator = root.includes("\\") ? "\\" : "/";
     return `${root.replace(/[\/]+$/, "")}${separator}${relative}`;
   }
@@ -497,14 +561,35 @@ export function WorkspaceTree({
           </div>
         ) : null}
         {open && node.error ? (
-          <button
-            type="button"
-            onClick={() => void load(entry.path, true)}
-            className="block text-left text-xs text-destructive"
+          <>
+            {/* The backend refusal is already Chinese, already sanitized and already
+                classified; showing it verbatim is the point (AC-007) — "加载失败" alone
+                would hide whether the cause was an escape, a cap or a dead channel. */}
+            <p
+              role="alert"
+              className="break-all text-xs text-destructive"
+              style={{ paddingLeft: (depth + 1) * 12 + 8 }}
+            >
+              {node.error}
+            </p>
+            <button
+              type="button"
+              onClick={() => void load(entry.path, true)}
+              className="block text-left text-xs text-destructive"
+              style={{ paddingLeft: (depth + 1) * 12 + 8 }}
+            >
+              {t("加载失败，重试")}
+            </button>
+          </>
+        ) : null}
+        {open && node.truncated ? (
+          <p
+            role="status"
+            className="text-xs text-amber-600 dark:text-amber-400"
             style={{ paddingLeft: (depth + 1) * 12 + 8 }}
           >
-            {t("加载失败，重试")}
-          </button>
+            {t("条目过多，此目录仅显示部分结果")}
+          </p>
         ) : null}
         {open
           ? node.entries?.map((child) =>
@@ -527,27 +612,29 @@ export function WorkspaceTree({
         <button
           type="button"
           onClick={() => startCreate(false)}
+          disabled={isRemote}
           aria-label={t("新建文件")}
-          title={t("新建文件")}
-          className="rounded p-1 text-muted-foreground hover:text-foreground"
+          title={disabledReason ?? t("新建文件")}
+          className="rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40"
         >
           <FilePlus className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
           onClick={() => startCreate(true)}
+          disabled={isRemote}
           aria-label={t("新建文件夹")}
-          title={t("新建文件夹")}
-          className="rounded p-1 text-muted-foreground hover:text-foreground"
+          title={disabledReason ?? t("新建文件夹")}
+          className="rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40"
         >
           <FolderPlus className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
           onClick={startRename}
-          disabled={!selection}
+          disabled={!selection || isRemote}
           aria-label={t("重命名")}
-          title={t("重命名")}
+          title={disabledReason ?? t("重命名")}
           className="rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40"
         >
           <Pencil className="h-3.5 w-3.5" />
@@ -557,9 +644,9 @@ export function WorkspaceTree({
           onClick={() => {
             if (selection) setDeleteTarget(selection.path);
           }}
-          disabled={!selection}
+          disabled={!selection || isRemote}
           aria-label={t("删除")}
-          title={t("删除")}
+          title={disabledReason ?? t("删除")}
           className="rounded p-1 text-muted-foreground hover:text-destructive disabled:opacity-40"
         >
           <Trash2 className="h-3.5 w-3.5" />
@@ -568,7 +655,7 @@ export function WorkspaceTree({
           type="button"
           onClick={() => {
             setExpanded({});
-            saveExpanded(root, {});
+            saveExpanded(root, {}, isRemote);
           }}
           aria-label={t("折叠")}
           title={t("折叠")}
@@ -586,6 +673,14 @@ export function WorkspaceTree({
           <RefreshCw className="h-3.5 w-3.5" />
         </button>
       </div>
+      {isRemote ? (
+        // Not the old blanket "此功能不可用": browsing works here now, so claiming the
+        // panel is unavailable next to a directory listing would be false copy. The
+        // write entries keep the per-button reason (`disabledReason`) above.
+        <p role="status" className="mb-2 px-2 text-xs text-muted-foreground">
+          {t("远程目录为只读浏览，新建、重命名与删除不可用")}
+        </p>
+      ) : null}
       {actionError ? (
         <p role="alert" className="mb-2 px-2 text-xs text-destructive">
           {actionError}
@@ -595,13 +690,23 @@ export function WorkspaceTree({
         <p className="px-2 text-xs text-muted-foreground">{t("加载中…")}</p>
       ) : null}
       {rootNode.error ? (
-        <button
-          type="button"
-          onClick={() => void load("", true)}
-          className="px-2 text-left text-xs text-destructive"
-        >
-          {t("加载失败，重试")}
-        </button>
+        <>
+          <p role="alert" className="break-all px-2 text-xs text-destructive">
+            {rootNode.error}
+          </p>
+          <button
+            type="button"
+            onClick={() => void load("", true)}
+            className="px-2 text-left text-xs text-destructive"
+          >
+            {t("加载失败，重试")}
+          </button>
+        </>
+      ) : null}
+      {rootNode.truncated ? (
+        <p role="status" className="px-2 text-xs text-amber-600 dark:text-amber-400">
+          {t("条目过多，此目录仅显示部分结果")}
+        </p>
       ) : null}
       {rootNode.entries?.map((entry) =>
         entry.isDir ? renderDirectory(entry, 1) : renderFile(entry, 1),
@@ -620,7 +725,9 @@ export function WorkspaceTree({
                   setContextMenu(null);
                   startCreate(false);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+                disabled={isRemote}
+                title={disabledReason}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent disabled:opacity-40"
               >
                 <FilePlus className="h-3.5 w-3.5 text-muted-foreground" />
                 {t("新建文件")}
@@ -631,7 +738,9 @@ export function WorkspaceTree({
                   setContextMenu(null);
                   startCreate(true);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+                disabled={isRemote}
+                title={disabledReason}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent disabled:opacity-40"
               >
                 <FolderPlus className="h-3.5 w-3.5 text-muted-foreground" />
                 {t("新建文件夹")}
@@ -645,7 +754,9 @@ export function WorkspaceTree({
               setContextMenu(null);
               startRename();
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+            disabled={isRemote}
+            title={disabledReason}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent disabled:opacity-40"
           >
             <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
             {t("重命名")}
@@ -656,7 +767,9 @@ export function WorkspaceTree({
               setContextMenu(null);
               setDeleteTarget(contextMenu.entry.path);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-accent"
+            disabled={isRemote}
+            title={disabledReason}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-accent disabled:opacity-40"
           >
             <Trash2 className="h-3.5 w-3.5" />
             {t("删除")}
@@ -679,7 +792,13 @@ export function WorkspaceTree({
               void revealEntry(contextMenu.entry);
               setContextMenu(null);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+            // `reveal_path` / `open_path` hand a path to the local shell and are
+            // guarded by `require_local_scope` at the top of each command: a remote
+            // absolute path would be refused there, so the UI says so up front
+            // instead of surfacing a backend rejection as an action error.
+            disabled={isRemote}
+            title={disabledReason}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent disabled:opacity-40"
           >
             <FolderOpen className="h-3.5 w-3.5 text-muted-foreground" />
             {t("在文件夹显示")}
@@ -693,7 +812,9 @@ export function WorkspaceTree({
                 }).catch((error) => setActionError(actionMessage(error)));
                 setContextMenu(null);
               }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
+              disabled={isRemote}
+              title={disabledReason}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent disabled:opacity-40"
             >
               <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
               {t("用系统默认程序打开")}

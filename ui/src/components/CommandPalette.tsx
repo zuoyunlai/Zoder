@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCapability,
+  type Availability,
+  type CapabilityId,
+} from "../backendCapabilities";
 import { useT } from "../i18n";
 import { createVersionedStorage } from "../settings/schema";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 export interface CommandHandoff {
   label: string;
@@ -15,6 +21,14 @@ export interface Command {
   keywords?: string[];
   section: string;
   handoffs?: CommandHandoff[];
+  /** Hidden while the active backend answers `off` for this family. */
+  capability?: CapabilityId;
+  /** Formatted key hint, e.g. "Ctrl+K"; absent when the command has no binding. */
+  shortcut?: string;
+  /** Lowercase `shortcut`, so typing "ctrl+k" matches the command (AC-008). */
+  shortcutSearch?: string;
+  /** Availability gate; a `false` answer hides the row instead of running it (FR-012). */
+  isEnabled?: () => boolean;
   run: () => void | Promise<void>;
 }
 
@@ -62,36 +76,72 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const restoreRef = useRef<HTMLElement | null>(null);
+
+  useShortcutScope("dialog", {
+    onEscape: onClose,
+    isEnabled: () => open,
+    passthrough: ["palette.open"],
+  });
 
   useEffect(() => {
-    if (open) {
-      setQuery("");
-      setActive(0);
-      window.setTimeout(() => inputRef.current?.focus(), 0);
-    }
+    if (!open) return;
+    const previous = document.activeElement;
+    restoreRef.current = previous instanceof HTMLElement ? previous : null;
+    setQuery("");
+    setActive(0);
+    window.setTimeout(() => inputRef.current?.focus(), 0);
+    return () => {
+      const target = restoreRef.current;
+      restoreRef.current = null;
+      if (target?.isConnected) target.focus();
+    };
   }, [open]);
 
   const recent = useMemo(loadRecent, [open]);
 
+  // Hooks must run in a stable order, so palette-gateable families get one
+  // explicit `useCapability` call each — never a loop over `commands`. Only
+  // `sessionOps` is tagged today; a new tag needs one more line here.
+  const sessionOps = useCapability("sessionOps");
+  const capabilityAvailability = useMemo<
+    Partial<Record<CapabilityId, Availability>>
+  >(() => ({ sessionOps }), [sessionOps]);
+
   const filtered = useMemo(() => {
+    // Availability first (FR-012/AC-012): a disabled row is offered nowhere — not in the
+    // empty-query list and not in search results. Read at render time so the gate can flip.
+    const available = commands.filter(
+      (command) => command.isEnabled?.() !== false,
+    );
     const needle = query.trim().toLowerCase();
-    return commands
+    return available
       .filter((command) => {
+        if (command.capability !== undefined) {
+          if (capabilityAvailability[command.capability] === "off") {
+            return false;
+          }
+        }
         if (!needle) return true;
         const haystack =
-          `${command.title} ${command.section} ${(command.keywords ?? []).join(" ")}`.toLowerCase();
+          `${command.title} ${t(command.title)} ${command.section} ${t(command.section)} ${(command.keywords ?? []).join(" ")} ${command.shortcut ?? ""} ${command.shortcutSearch ?? ""}`.toLowerCase();
         return haystack.includes(needle);
       })
-      .slice()
       .sort(
         (left, right) =>
           recentRank(recent, left.id) - recentRank(recent, right.id),
       );
-  }, [commands, query, recent]);
+  }, [capabilityAvailability, commands, query, recent, t]);
 
   useEffect(() => {
     setActive(0);
   }, [query]);
+
+  // A gate flip can shrink the list without a query change; clamp so Enter still
+  // targets a visible row instead of waiting for the next arrow key.
+  useEffect(() => {
+    setActive((index) => (index < filtered.length ? index : 0));
+  }, [filtered.length]);
 
   if (!open) {
     return null;
@@ -99,8 +149,10 @@ export function CommandPalette({
 
   function run(command: Command) {
     saveRecent([command.id, ...loadRecent().filter((id) => id !== command.id)]);
-    onClose();
+    // Run before closing: a toggling command (palette.open) must see the palette
+    // still open, so selecting it closes the overlay exactly like Ctrl+K.
     void command.run();
+    onClose();
     onCommandRun?.(command);
   }
 
@@ -117,9 +169,6 @@ export function CommandPalette({
         event.preventDefault();
         run(command);
       }
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      onClose();
     }
   }
 
@@ -155,7 +204,14 @@ export function CommandPalette({
                 index === active ? "bg-muted" : ""
               }`}
             >
-              <span className="truncate">{t(command.title)}</span>
+              <span className="flex min-w-0 flex-1 items-center gap-2">
+                <span className="truncate">{t(command.title)}</span>
+                {command.shortcut ? (
+                  <kbd className="shrink-0 rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                    {command.shortcut}
+                  </kbd>
+                ) : null}
+              </span>
               <span className="shrink-0 text-[11px] text-muted-foreground">
                 {t(command.section)}
               </span>

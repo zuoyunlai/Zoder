@@ -7,7 +7,10 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import type { DirEntry } from "../workspace";
+import type { ReactElement } from "react";
+import type { DirEntry, DirListing } from "../workspace";
+import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
+import { useAppStore } from "../state/store";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(async (_command: string, _args?: unknown) => ""),
@@ -29,11 +32,20 @@ const rootEntries: DirEntry[] = [
   { name: "README.md", path: "README.md", isDir: false },
 ];
 
+function listing(entries: DirEntry[]): DirListing {
+  return { entries, truncated: false };
+}
+
+/** The tree contributes a `dialog` entry through `useShortcutScope`, which needs a provider. */
+function renderInProvider(ui: ReactElement) {
+  return render(<ShortcutProvider commands={[]}>{ui}</ShortcutProvider>);
+}
+
 function renderTree(onOpenFile = vi.fn()) {
   const listDir = vi.fn(async (relative: string) =>
-    relative === "" ? rootEntries : [],
+    listing(relative === "" ? rootEntries : []),
   );
-  render(
+  renderInProvider(
     <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={onOpenFile} />,
   );
   return { listDir, onOpenFile };
@@ -123,9 +135,9 @@ describe("WorkspaceTree file actions", () => {
 
   it("clears the selection when the workspace changes", async () => {
     const listDir = vi.fn(async (relative: string) =>
-      relative === "" ? rootEntries : [],
+      listing(relative === "" ? rootEntries : []),
     );
-    const view = render(
+    const view = renderInProvider(
       <WorkspaceTree
         root="C:/proj"
         listDir={listDir}
@@ -136,11 +148,13 @@ describe("WorkspaceTree file actions", () => {
     expect(screen.getByRole("button", { name: "删除" })).not.toBeDisabled();
 
     view.rerender(
-      <WorkspaceTree
-        root="C:/other"
-        listDir={listDir}
-        onOpenFile={() => {}}
-      />,
+      <ShortcutProvider commands={[]}>
+        <WorkspaceTree
+          root="C:/other"
+          listDir={listDir}
+          onOpenFile={() => {}}
+        />
+      </ShortcutProvider>,
     );
 
     await waitFor(() =>
@@ -197,5 +211,57 @@ describe("WorkspaceTree file actions", () => {
 
     expect(screen.getByRole("button", { name: "重命名" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "删除" })).toBeDisabled();
+  });
+
+  it("disables OS entries and copies the remote path verbatim", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    useAppStore.setState({ workspaceScope: "remote" });
+    try {
+      const listDir = vi.fn(async (relative: string) =>
+        listing(
+          relative === ""
+            ? [
+                {
+                  name: "README.md",
+                  path: "/srv/proj/README.md",
+                  isDir: false,
+                },
+              ]
+            : [],
+        ),
+      );
+      renderInProvider(
+        <WorkspaceTree
+          root="/srv/proj"
+          listDir={listDir}
+          onOpenFile={() => {}}
+        />,
+      );
+
+      fireEvent.contextMenu(await screen.findByText("README.md"));
+      // The backend already confined this path with `resolve_within`; the UI must not
+      // join it onto the root again (SC-003).
+      fireEvent.click(screen.getByText("复制路径"));
+      await waitFor(() =>
+        expect(writeText).toHaveBeenCalledWith("/srv/proj/README.md"),
+      );
+
+      fireEvent.contextMenu(screen.getByText("README.md"));
+      expect(screen.getByText("在文件夹显示").closest("button")).toBeDisabled();
+      expect(
+        screen.getByText("用系统默认程序打开").closest("button"),
+      ).toBeDisabled();
+      expect(screen.getByText("重命名").closest("button")).toBeDisabled();
+      expect(mocks.invoke).not.toHaveBeenCalledWith(
+        "open_path",
+        expect.anything(),
+      );
+    } finally {
+      useAppStore.setState({ workspaceScope: "local" });
+    }
   });
 });

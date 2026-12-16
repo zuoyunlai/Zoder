@@ -3,9 +3,11 @@ import type {
   ToolListItem,
   ToolPermissionLevel,
 } from "../../acp/connection";
+import { useCapability } from "../../backendCapabilities";
 import { getLanguage, useT } from "../../i18n";
 import { useAppStore } from "../../state/store";
 import { localizedToolDescription } from "../../toolDescriptions";
+import { UnsupportedNotice } from "../UnsupportedNotice";
 
 const LEVELS: ToolPermissionLevel[] = [
   "always_allow",
@@ -40,11 +42,13 @@ export function AutonomySettings() {
   const currentId = useAppStore((state) => state.currentId);
   const listTools = useAppStore((state) => state.listTools);
   const setToolPermissions = useAppStore((state) => state.setToolPermissions);
+  const disabled = useCapability("tools") === "off";
   const [tools, setTools] = useState<ToolListItem[]>([]);
   const [query, setQuery] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    if (disabled) return;
     if (!currentId) {
       setTools([]);
       return;
@@ -56,7 +60,7 @@ export function AutonomySettings() {
     return () => {
       cancelled = true;
     };
-  }, [currentId, listTools]);
+  }, [currentId, listTools, disabled]);
 
   function levelLabel(level: ToolPermissionLevel): string {
     if (level === "always_allow") return t("始终允许");
@@ -91,6 +95,10 @@ export function AutonomySettings() {
       ),
     );
     void save(entries);
+  }
+
+  if (disabled) {
+    return <UnsupportedNotice capability="tools" />;
   }
 
   if (!currentId) {

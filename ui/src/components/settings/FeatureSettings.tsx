@@ -1,12 +1,16 @@
 import { useState } from "react";
 import { Puzzle, SlidersHorizontal } from "lucide-react";
+import { selectBackend } from "../../backendAdmin";
 import { extensionRegistry } from "../../extensionPoints/registry";
 import { setExtensionDisabled } from "../../extensionPoints/disabled";
 import { useT } from "../../i18n";
+import { logError } from "../../log";
+import { BUNDLED_BACKEND_ID } from "../../workspace";
 import {
   FEATURE_DEFINITIONS,
   setFeatureEnabled,
   useFeature,
+  type FeatureId,
 } from "../../features";
 
 const EXTENSION_LABELS: Record<string, string> = {
@@ -18,10 +22,16 @@ const EXTENSION_LABELS: Record<string, string> = {
   "core.preview": "右栏：预览",
 };
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function FeatureRow({
   feature,
+  onToggle,
 }: {
   feature: (typeof FEATURE_DEFINITIONS)[number];
+  onToggle: (id: FeatureId, enabled: boolean) => void;
 }) {
   const t = useT();
   const enabled = useFeature(feature.id);
@@ -31,9 +41,7 @@ function FeatureRow({
       <input
         type="checkbox"
         checked={enabled}
-        onChange={(event) =>
-          setFeatureEnabled(feature.id, event.target.checked)
-        }
+        onChange={(event) => onToggle(feature.id, event.target.checked)}
         aria-label={t(feature.label)}
         className="mt-0.5"
       />
@@ -50,12 +58,37 @@ function FeatureRow({
 export function FeatureSettings() {
   const t = useT();
   const [version, setVersion] = useState(0);
+  const [error, setError] = useState<string | null>(null);
   const extensions = extensionRegistry.list();
   const disabled = new Set(extensionRegistry.disabled());
 
   function toggleExtension(id: string, enabled: boolean) {
     setExtensionDisabled(id, !enabled);
     setVersion((value) => value + 1);
+  }
+
+  /**
+   * Turning `ExternalBackend` off hides the backend section, so the runtime must
+   * already be on the bundled backend — otherwise an external process keeps
+   * running with no way to see it. Fail closed: if the switch back fails, the
+   * flag stays on and the reason is shown (TECH.md:229-232).
+   */
+  async function toggleFeature(id: FeatureId, enabled: boolean) {
+    setError(null);
+    if (id === "ExternalBackend" && !enabled) {
+      try {
+        await selectBackend(BUNDLED_BACKEND_ID);
+      } catch (switchError) {
+        logError("disable-external-backend", switchError);
+        setError(
+          t("无法切回内置后端：{message}；外部后端开关保持开启。", {
+            message: errorMessage(switchError),
+          }),
+        );
+        return;
+      }
+    }
+    setFeatureEnabled(id, enabled);
   }
 
   return (
@@ -69,8 +102,17 @@ export function FeatureSettings() {
           {t("高风险功能可在此关闭；关闭后立即生效。")}
         </p>
       </div>
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
       {FEATURE_DEFINITIONS.map((feature) => (
-        <FeatureRow key={feature.id} feature={feature} />
+        <FeatureRow
+          key={feature.id}
+          feature={feature}
+          onToggle={(id, enabled) => void toggleFeature(id, enabled)}
+        />
       ))}
       {extensions.length > 0 ? (
         <div className="space-y-2 border-t border-border pt-3">

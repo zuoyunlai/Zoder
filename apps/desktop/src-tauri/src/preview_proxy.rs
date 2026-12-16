@@ -126,23 +126,21 @@ impl PreviewState {
 #[tauri::command]
 pub fn preview_open(
     app: tauri::AppHandle,
-    state: tauri::State<'_, crate::goose::GooseState>,
+    state: tauri::State<'_, crate::goose::BackendState>,
     preview: tauri::State<'_, PreviewState>,
     port: u16,
 ) -> Result<PreviewTarget, String> {
     use tauri::Manager;
 
-    let mut blocked = vec![state.proxy.port];
-    let sidecar = state.port.load(Ordering::SeqCst);
-    if sidecar != 0 {
-        blocked.push(sidecar);
-    }
-    if let Some(local) = app
-        .try_state::<crate::local_control::LocalControlState>()
-        .and_then(|state| state.port())
-    {
-        blocked.push(local);
-    }
+    crate::workspace_scope::require_local_scope(&state)?;
+
+    let blocked = blocked_preview_ports(
+        state.proxy_port(),
+        state.port.load(Ordering::SeqCst),
+        app.try_state::<crate::local_control::LocalControlState>()
+            .and_then(|state| state.port()),
+        active_upstream_port(&state),
+    );
     let target = preview.proxy.register(port, &blocked)?;
     if let Ok(mut last) = preview.last.lock() {
         *last = Some(target.clone());
@@ -150,17 +148,88 @@ pub fn preview_open(
     Ok(target)
 }
 
-#[tauri::command]
-pub fn preview_status(preview: tauri::State<'_, PreviewState>) -> Option<PreviewTarget> {
-    preview.last.lock().ok().and_then(|last| last.clone())
+/// Every loopback port a preview page must not be pointed at: the app's own
+/// listeners. Reaching any of them directly would skip the bridge's one-time
+/// ticket and its audit, which is the whole reason this list exists.
+fn blocked_preview_ports(
+    bridge_port: Option<u16>,
+    sidecar_port: u16,
+    local_control_port: Option<u16>,
+    upstream_port: Option<u16>,
+) -> Vec<u16> {
+    let mut blocked: Vec<u16> = bridge_port.into_iter().collect();
+    if sidecar_port != 0 {
+        blocked.push(sidecar_port);
+    }
+    blocked.extend(local_control_port);
+    // R5 F4: the external backend's own endpoint belongs here for the same reason
+    // the bridge does. `preview_open` used to stop at the bridge, sidecar and
+    // local-control ports, so a preview page could dial the agent directly.
+    blocked.extend(upstream_port);
+    blocked
+}
+
+/// The loopback port the active external profile dials, when it dials one at all.
+/// A `wss://agent.example.com` profile has no local port, and writing its remote
+/// port number into `blocked` would blacklist an unrelated local service that
+/// happens to share the number; stdio, SSH and bundled profiles listen on nothing.
+/// The scheme's default port counts, since `ws://localhost/acp` *is* port 80 here.
+fn upstream_loopback_port(profile: &crate::backend::BackendProfile) -> Option<u16> {
+    let crate::backend::BackendTransport::WebSocket { url, .. } = &profile.transport else {
+        return None;
+    };
+    let parsed = url::Url::parse(url).ok()?;
+    let host = parsed
+        .host_str()
+        .map(|host| host.trim_start_matches('[').trim_end_matches(']'))
+        .unwrap_or("");
+    if !matches!(host, "127.0.0.1" | "localhost" | "::1") {
+        return None;
+    }
+    match parsed.scheme() {
+        "ws" => Some(parsed.port().unwrap_or(80)),
+        "wss" => Some(parsed.port().unwrap_or(443)),
+        _ => None,
+    }
+}
+
+/// Resolves the active profile through `backends.json`. A failed read or an
+/// unknown profile yields `None` rather than an error: this list is defence in
+/// depth, and refusing every preview because the profile file was unreadable would
+/// trade one outage for another.
+fn active_upstream_port(state: &crate::goose::BackendState) -> Option<u16> {
+    let active = state.active_backend();
+    if !active.is_external() {
+        return None;
+    }
+    let root = crate::data_root().ok()?;
+    let file = crate::backend::load(&root).ok()?;
+    let profile = file
+        .profiles
+        .iter()
+        .find(|profile| profile.id == active.id())?;
+    upstream_loopback_port(profile)
 }
 
 #[tauri::command]
-pub fn preview_close(preview: tauri::State<'_, PreviewState>) {
+pub fn preview_status(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    preview: tauri::State<'_, PreviewState>,
+) -> Result<Option<PreviewTarget>, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    Ok(preview.last.lock().ok().and_then(|last| last.clone()))
+}
+
+#[tauri::command]
+pub fn preview_close(preview: tauri::State<'_, PreviewState>) -> Result<(), String> {
+    // R5 F3: unguarded on purpose -- closing the loopback listener takes no path, and
+    // refusing it held the port open for the whole remote session while
+    // `void closePreview()` in App.tsx turned the refusal into an unhandled rejection.
     preview.proxy.clear();
     if let Ok(mut last) = preview.last.lock() {
         *last = None;
     }
+    Ok(())
 }
 
 fn handle_client(
@@ -362,6 +431,120 @@ mod tests {
         assert!(validate_preview_port(0, &[]).is_err());
         assert!(validate_preview_port(5279, &[5279, 1234]).is_err());
         assert_eq!(validate_preview_port(5173, &[5279]).unwrap(), 5173);
+    }
+
+    fn websocket_profile(url: &str) -> crate::backend::BackendProfile {
+        crate::backend::BackendProfile {
+            id: "ext".to_string(),
+            name: "External".to_string(),
+            transport: crate::backend::BackendTransport::WebSocket {
+                url: url.to_string(),
+                token_ref: None,
+            },
+            trusted_hash: None,
+        }
+    }
+
+    /// R5 F4: the bridge was in `blocked` but the external backend's own endpoint
+    /// never was, so a preview page could dial `ws://127.0.0.1:<port>` directly and
+    /// skip the one-time ticket and the audit entirely.
+    #[test]
+    fn blocks_the_active_external_backends_loopback_port() {
+        for url in [
+            "ws://127.0.0.1:8123/acp",
+            "ws://localhost:8123/acp",
+            "wss://[::1]:8123/acp",
+        ] {
+            assert_eq!(
+                upstream_loopback_port(&websocket_profile(url)),
+                Some(8123),
+                "{url} is a loopback listener"
+            );
+        }
+        // No explicit port still means the scheme default is what is listening.
+        assert_eq!(
+            upstream_loopback_port(&websocket_profile("ws://localhost/acp")),
+            Some(80)
+        );
+
+        // Not a local port: blocking 8123 here would blacklist an unrelated dev
+        // server, and nothing about the remote endpoint is reachable this way.
+        assert_eq!(
+            upstream_loopback_port(&websocket_profile("wss://agent.example.com:8123/acp")),
+            None
+        );
+        // A transport with no listener has no port to protect.
+        let stdio = crate::backend::BackendProfile {
+            id: "ext".to_string(),
+            name: "Stdio".to_string(),
+            transport: crate::backend::BackendTransport::Stdio {
+                command: "goose".to_string(),
+                args: Vec::new(),
+                cwd: String::new(),
+                env_names: Vec::new(),
+            },
+            trusted_hash: None,
+        };
+        assert_eq!(upstream_loopback_port(&stdio), None);
+
+        let blocked = blocked_preview_ports(Some(5279), 45300, Some(45400), Some(8123));
+        assert_eq!(blocked, vec![5279, 45300, 45400, 8123]);
+        assert_eq!(
+            validate_preview_port(8123, &blocked).unwrap_err(),
+            "不能预览应用自身或控制端口"
+        );
+        // An ordinary dev server still previews.
+        assert_eq!(validate_preview_port(5173, &blocked).unwrap(), 5173);
+
+        // And the list keeps its shape when nothing else is up.
+        assert_eq!(blocked_preview_ports(None, 0, None, Some(8123)), vec![8123]);
+        assert!(blocked_preview_ports(None, 0, None, None).is_empty());
+    }
+
+    /// B7: the list is pure, so every test above still passes when the caller stops
+    /// feeding it. `preview_open` is the only caller in the crate, and the argument is
+    /// positional -- `sidecar_port` and `upstream_port` are not `Option<u16>`-swappable
+    /// with a compile error, and dropping one is a plain arity failure, but passing
+    /// `None` where the live upstream port belongs compiles forever. This is a wiring
+    /// lock for that one line and nothing more; no new helper, no new abstraction.
+    #[test]
+    fn the_preview_command_hands_the_active_upstream_port_to_the_block_list() {
+        let whole = include_str!("preview_proxy.rs");
+        let source = &whole[..whole
+            .find("#[cfg(test)]\nmod tests")
+            .expect("no test module to stop at")];
+        let open = &source[..source
+            .find("\nfn blocked_preview_ports(")
+            .expect("blocked_preview_ports is gone")];
+
+        let call = &open[open
+            .find("blocked_preview_ports(")
+            .expect("preview_open builds its block list without the shared helper")..];
+        let call = &call[..call
+            .find(");")
+            .expect("the call to blocked_preview_ports never closes")];
+
+        let args: Vec<String> = call[call.find('(').expect("no argument list") + 1..]
+            .split(',')
+            .map(|arg| arg.split_whitespace().collect::<Vec<_>>().join(" "))
+            // A trailing comma before the closing paren is rustfmt's, not an argument.
+            .filter(|arg| !arg.is_empty())
+            .collect();
+
+        assert_eq!(
+            args.len(),
+            4,
+            "the block list is built from {} arguments, not the four loopback listeners: {args:?}",
+            args.len()
+        );
+        assert_eq!(
+            args[3], "active_upstream_port(&state)",
+            "the upstream port left the fourth argument position: {args:?}"
+        );
+        assert!(
+            !args[..3].iter().any(|arg| arg.contains("upstream")),
+            "an upstream value was moved into a position that is not the fourth: {args:?}"
+        );
     }
 
     #[test]

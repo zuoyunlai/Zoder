@@ -10,6 +10,7 @@ import {
   readTranscriptArchive,
   type TranscriptArchiveMeta,
 } from "../transcripts";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 export interface ContextInspectorProps {
   report: ContextReport;
@@ -87,13 +88,9 @@ export function ContextInspector({
     }
   }
 
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  // Mounted only while the inspector is open (StatusBar gates it), so Escape needs
+  // no `isEnabled`: this component is the dialog layer for as long as it exists.
+  useShortcutScope("dialog", { onEscape: onClose });
 
   const share = (tokens: number) =>
     report.totalTokens > 0

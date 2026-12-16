@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Package, Upload } from "lucide-react";
+import { useCapability } from "../../backendCapabilities";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../state/store";
 import {
@@ -17,6 +18,7 @@ import {
 import { recordRecipeImport } from "../../recipeSources";
 import { recordSkillLocks } from "../../skillsLock";
 import type { SkillEntry } from "../../skills";
+import { UnsupportedNotice } from "../UnsupportedNotice";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -30,6 +32,7 @@ export function BundleSettings() {
   const listRecipes = useAppStore((state) => state.listRecipes);
   const saveRecipe = useAppStore((state) => state.saveRecipe);
   const workspace = useAppStore((state) => state.workspace);
+  const disabled = useCapability("skills") === "off";
 
   const [name, setName] = useState("team");
   const [title, setTitle] = useState(() => t("团队集合包"));
@@ -175,6 +178,25 @@ export function BundleSettings() {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (disabled) {
+    return (
+      <div className="space-y-4">
+        <div>
+          <h3 className="flex items-center gap-2 text-sm font-medium">
+            <Package className="h-4 w-4 text-muted-foreground" />
+            {t("集合包")}
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t(
+              "集合包把技能与配方打成一个带哈希的 JSON；导入时逐个校验哈希。集合包未签名，只代表内容未被改动。",
+            )}
+          </p>
+        </div>
+        <UnsupportedNotice capability="skills" />
+      </div>
+    );
   }
 
   return (

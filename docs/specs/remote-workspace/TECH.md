@@ -8,7 +8,7 @@
 
 - `apps/desktop/src-tauri/src/bootstrap.rs:15`：`bootstrap` 固定返回 `ws://127.0.0.1:<proxy>/acp#ticket-auth`、票据和本地 `cwd`。
 - `apps/desktop/src-tauri/src/main.rs:80`：`initialize_backend` 在窗口创建前启动内置 sidecar；失败时直接弹错并退出。`main.rs:239` 的 `setup` 依赖这一路径。
-- `apps/desktop/src-tauri/src/goose.rs:347`：`spawn_goose` 启动内置 sidecar；`configure_goose_command:433` 固定 `serve --host 127.0.0.1 --port 0 --enable-scheduler`，并注入 secret broker、provider 与工作区信任环境。
+- `apps/desktop/src-tauri/src/goose.rs:347`：`spawn_goose` 启动内置 sidecar；`configure_goose_command:433` 固定 `serve --host 127.0.0.1 --port 0 --enable-scheduler`，并注入 secret broker、provider 与 workspace trust 环境。
 - `apps/desktop/src-tauri/src/acp_proxy.rs:33`：回环 WebSocket 代理，只接受 `/acp`，用一次性票据换 sidecar secret；已有心跳、空闲回收和帧编解码，可复用为 ACP 桥。
 - `apps/desktop/src-tauri/src/workspace.rs:919`、`:924`、`:977`：目录列取、文件读取、搜索都基于本地 `Path`；`workspace_watch.rs`、`symbol_index.rs`、`lsp.rs`、`snapshots.rs`、`preview_proxy.rs` 同样是本地实现。
 - `apps/desktop/src-tauri/src/terminal.rs:631`：`terminal_start` 固定 PowerShell；`spawn_for:591` 已接受任意 `command_line` 与 `shell`，可扩展 SSH 终端。`ui/src/components/TerminalPanel.tsx` 已支持多标签与快照回放。
@@ -76,6 +76,7 @@ ssh.exe
 - `--` 终止选项解析；host/user 不以 `-` 开头已经过校验，双重防线（NFR-002）。
 - 远程命令作为最后一个 argv 元素传入；OpenSSH 会把它交给远端 shell，因此 `remoteCommand` 属于用户信任边界，UI 必须明确提示。
 - 环境：用共享的 `minimal_child_env()`（与 external-backend 共用）注入 `PATH`、`PATHEXT`、`SystemRoot`、`ComSpec`、`USERPROFILE`、`HOME`、`APPDATA`、`LOCALAPPDATA`、`TEMP`/`TMP` 和可选的 `LANG`/`LC_ALL`。Windows 上不传递 `SSH_AUTH_SOCK`（Win32-OpenSSH 使用命名管道）；非 Windows 才在存在时传递。不注入 `ZODER_*`、`GOOSE_SERVER__SECRET_KEY` 或任何 provider key。
+  - **`PROGRAMDATA` 必须一并转发**（A8，T020a 真机实测）：`remote_ssh.rs` 的 `apply_env_whitelist` 先 `env_clear()` 再回灌白名单，而 Windows 版 OpenSSH 用 `%PROGRAMDATA%` 定位机器级配置目录（`C:\ProgramData\ssh\ssh_config`、`GlobalKnownHostsFile`）；该名字**缺席**时 `C:\Windows\System32\OpenSSH\ssh.exe`（9.5p2，产品默认那份）直接 `exit 255` 且**一个 stderr 字节都不写**——分类器拿不到任何文本，AC-008 的每个具名类别都不可达，用户看到的是一条没有内容的失败。实测只要求名字存在（空值或指向不存在的路径都能走通），但转发真实值是实现的自然行为，风险面即「子进程可读到机器级配置目录」，与 `-F none` 只屏蔽用户配置、机器级配置仍生效这一既有事实同范围。同一条路径上 `SystemRoot` 也是必需的（本行早已要求，代码此前漏了）：Winsock 要从 `%SystemRoot%\System32` 加载名字空间提供者，缺席时报 `ssh: Could not resolve hostname <任何主机>`，会被误读成 DNS 故障。POSIX 环境下两个名字都不存在，回灌是 no-op。
 - 生命周期：复用/泛化 `platform::keep_sidecar_alive_with_app` 为 `keep_child_alive_with_app`，把 `ssh` 放入 Job Object；断开、切换配置、窗口关闭和应用退出都终止整个子进程树。
 - 重试上限 3 次，退避 300ms/600ms；`connecting` 状态可由用户取消。
 
@@ -104,8 +105,9 @@ enum Upstream {
 
 - `Bootstrap` 增加 `backendId`、`backendKind`、`workspaceScope`；远程时 `cwd` 为 `remoteWorkspace`，`workspaceScope = "remote:<profileId>:<posix-path>"`。
 - **主动切换**：连接/切换后端时，UI 必须调用 `enterScope(bootstrap.workspaceScope)`，即使 `store.workspace` 已有本地值也要覆盖为 `bootstrap.cwd`；不得沿用旧的本地 `cwd`。切换前取消该 scope 的运行、待处理审批与队列，并清除旧连接的 `currentId`/侧聊。
-- **每 scope 存储**：`ui/src/workspace.ts` 的 `workspace`、`lastSession`、`archived` 都改为按 scope 的 map；远程 key 不转小写、不替换斜杠，本地 key 保持现有行为。`canonicalWorkspaceKey` 增加 scope 参数，禁止把 `/home/a` 与 `C:\home\a` 合并。
-- **进程级门禁**：新增 `apps/desktop/src-tauri/src/workspace_scope.rs`，保存当前活动 scope；所有本地路径命令先调用 `require_local_scope()`，包括但不限于 `workspace_*`、`media::*`、`html_preview::*`、`workspace_watch::*`、`symbol_index::*`、`lsp::*`、`snapshots::*`、`preview_proxy::*`、Git/搜索/打开/在资源管理器中显示等命令。远程 scope 下返回 `RemoteWorkspaceUnsupported`，即使前端误调用也不会落到本地路径。
+- **每后端与每 scope 存储**：`ui/src/workspace.ts` 的 workspace、lastSession、archived 存储键都按 `backendId` 用 `scopedKey` 隔离（`bundled` 无后缀，其它后端/远程 profile 加 `:<id>`）；远程 key 不转小写、不替换斜杠，本地 key 保持现有行为。`canonicalWorkspaceKey` 增加 scope 参数，禁止把 `/home/a` 与 `C:\home\a` 合并。
+- **归档集合命名空间与归一化（E15 裁决）**：归档集合按作用域命名空间读写：local scope 用活动 `backendId`（默认 `bundled`），remote scope 优先用 `remoteProfileId`、否则用活动 `backendId`；切换后端/profile 或进入/离开 remote scope 时重新加载对应的归档集合。归档、取消归档、去重、可见列表过滤与项目重建都统一使用当前 `workspaceScope` 归一化；写入存储前按当前 scope 归一化（local 去 verbatim 前缀，remote 原样保存）。本地与远程、不同后端的归档集合互不共享；未加后缀的旧本地存储仍归 `bundled` local。
+- **进程级门禁**：新增 `apps/desktop/src-tauri/src/workspace_scope.rs`，保存当前活动 scope；所有本地路径命令先调用 `require_local_scope()`，包括但不限于 `workspace_*`、`media::*`、`html_preview::*`、`workspace_watch::*`、`symbol_index::*`、`lsp::*`、`snapshots::*`、`preview_proxy::*`、Git/搜索/打开/在资源管理器中显示等命令。远程 scope 下拒绝并返回中文错误串：`require_local_scope()` 返回「此操作在远程工作区模式下不可用」（`workspace_scope.rs:51-53`），`require_remote_scope()` 返回「此操作只在远程工作区模式下可用」（同文件 `workspace_scope.rs:64-72`）。代码里没有名为 `RemoteWorkspaceUnsupported` 的错误标识或错误码，前端按普通命令失败处理；即使前端误调用也不会落到本地路径。
 - 远程模式下列表与详情隐藏或禁用：
   - `WorkspaceTree`、`FilePreview`、`SymbolSearchList`、`FileOutline`、`GitPanel`：显示“远程工作区暂不支持本地文件/Git 面板”的空状态；
   - `snapshots`、`preview`、`WorkspaceChip` 的本地目录选择：隐藏入口。
@@ -119,6 +121,7 @@ enum Upstream {
 - `TerminalInfo` 增加 `kind: "local" | "ssh"` 与 `profileId`；前端标签显示 `SSH: <name>`。
 - 终端与 ACP 连接独立：ACP 断开不应杀死终端；终端退出只更新该标签。
 - 终端输出仍只进入 xterm 环形缓冲，不进入 ACP transcript（FR-006）。
+- stdout 原样进入环形缓冲与 `terminal://output`；stderr 按行缓冲并逐行经 `remote_ssh::sanitize_stderr` 脱敏后再进入同一路径，EOF/退出时冲刷未换行的尾行（E17，NFR-005）。
 
 ### 7. 阶段 B：只读远程文件（FR-007）
 
@@ -157,6 +160,13 @@ enum Upstream {
 - 阶段 B 的 SFTP 协议层会增加代码量与审计面；若远程 `sshd` 未启用 SFTP 子系统或版本过旧，需回退到不支持文件浏览。
 - 远程工作区信任不能复用本地 `workspace_trust` 注册表；首版以“用户显式连接并确认远程命令”为信任动作，必须避免把它当成对本地路径的信任。
 
+## 已知限制与裁决记录（2026-12-15）
+
+- **plain 隧道退役返回时延（E11，已修复）**：`relay_remote_plain` 给两端 socket 设 `REMOTE_PUMP_POLL`（100 ms）短读超时；`to_remote` 与 `pump_raw` 将 `WouldBlock|TimedOut|Interrupted` 当作轮询继续并检查 `done`，watchdog 置 `bridge_stop` 或 idle reap 后约一个 poll tick 内返回，不再等对端挂断。`the_bridge_stop_ends_a_live_ws_tunnel` 断言对端不挂断时 relay 及时返回且结果 `Ok`。
+- **归档集合的命名空间与归一化作用域（E15，已裁决并实现）**：按 §5「归档集合命名空间与归一化」执行——local 用活动 `backendId`、remote 优先用 `remoteProfileId` 否则活动 `backendId`；读写、去重与比较统一按当前 `workspaceScope` 归一化，写入前归一化；本地与远程、不同后端/配置的归档集合互不共享。
+- **remote scope 下归档/删除守卫的语义（E16，已裁决）**：保持逐字节比较，不改行为。`canonicalWorkspaceKey` 在 remote 下原样返回（§5：不转小写、不替换斜杠、不做尾部斜杠折叠），因为客户端无法得知远端文件系统是否大小写敏感；折叠会把 `/srv/Proj` 与 `/srv/proj` 误判为同一目录，而逐字节比较最多在大小写不敏感的远端文件系统上允许通过不同拼写归档/删除当前工作区的等价路径。这是已知取舍，不是缺陷；本地 scope 仍按 Windows 折叠规则比较。
+- **SSH 终端 stderr 脱敏（E17，已修复）**：NFR-005 同样约束 SSH 终端 stderr。`start_ssh_pump` 对 stdout 原样转发；stderr 按行缓冲并逐行调用 `remote_ssh::sanitize_stderr` 后写入 ring 与 `terminal://output`，EOF/退出时冲刷未换行的尾行。`ssh_terminal_stderr_is_sanitized_before_the_ring_and_stream` 覆盖敏感行丢弃与普通行保留。
+
 ## 测试
 
 - Rust 单元测试：
@@ -170,8 +180,9 @@ enum Upstream {
   - `store`/`workspace` 测试：scope key 隔离、切回本地恢复最近工作区（FR-011）。
   - `WorkspaceTree`/`RightDock`/`TerminalPanel`：远程模式禁用原因、SSH 标签与快捷键（FR-005、FR-006）。
   - `ConnectionBanner`/状态组件：`connecting`、错误分类、取消（FR-002、FR-008）。
+  - 门禁与源码文本锁：`ui/src/i18n.test.ts` 的 `keeps the remote-unavailable sentence owned by one exported constant` 会扫描 `ui/src` 下除 `i18n.ts` 外所有文件的源码文本（含注释），任何出现 `REMOTE_UNAVAILABLE_TEXT` 原文「远程工作区模式下此功能不可用」的文件都会让测试失败。UI 中的远程门禁必须走 `t(REMOTE_UNAVAILABLE_TEXT)`，注释里也不要抄这句原文；另有一条 `has an English entry for the shared remote-unavailable constant` 锁住常量与英文翻译表的一致性。
 - 集成/e2e：
-  - 用本地 fake ACP 子进程（可扩展 `ui/e2e/fake-agent.mjs`）验证 stdio 桥的完整会话流；调试构建可用 `ZODER_SSH_BIN` 指向测试 shim 验证 SSH 参数与生命周期。
+  - 用本地 fake ACP 子进程（可扩展 `ui/e2e/fake-agent.mjs`）验证 stdio 桥的完整会话流。SSH 覆盖方式有两层：SSH argv 由 `build_ssh_session_command` 的纯 argv/源码断言覆盖（不 spawn，例如 `remote_ssh.rs:1925` 的 `the_session_builder_pipes_stdin_and_the_dial_builder_nulls_it` 按函数体检查）；child 生命周期、管道与 stderr 回收由 `remote_ssh.rs`（如 `supervisor_of_a_dead_child`）与 `bootstrap.rs`（`stand_in_ssh`）的测试经 `SshSupervisor::start_command` 启动 `cmd.exe`（POSIX 分支为 `/bin/sh`）替身覆盖。不存在 `ZODER_SSH_BIN` 之类的 ssh 可执行文件替身开关，也没有用假 ssh 验证参数构造的测试路径。
   - 真实远程主机手工验证：Linux + `goose acp`，覆盖密钥认证、未知主机密钥、认证失败、远端命令缺失、远程终端、10 轮远程会话（SC-001 至 SC-003）。
 - 验证矩阵：`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test`、`npm --prefix ui test -- --run`、`npm --prefix ui run build`；涉及 Tauri 命令时跑 `scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat`，最终提交前跑完整 presubmit。
 

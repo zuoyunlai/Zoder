@@ -103,10 +103,12 @@ pub struct MediaState {
 
 #[tauri::command]
 pub fn prepare_workspace_media(
+    backend: tauri::State<'_, crate::goose::BackendState>,
     state: tauri::State<'_, MediaState>,
     workspace: String,
     relative: String,
 ) -> Result<String, String> {
+    crate::workspace_scope::require_local_scope(&backend)?;
     let (path, _) =
         resolve_media_path(Path::new(&workspace), &relative).map_err(|error| error.to_string())?;
     let mime = mime_for_path(&path).to_string();
@@ -125,12 +127,14 @@ pub fn prepare_workspace_media(
 }
 
 #[tauri::command]
-pub fn release_workspace_media(state: tauri::State<'_, MediaState>) {
+pub fn release_workspace_media(state: tauri::State<'_, MediaState>) -> Result<(), String> {
+    // R5 F3: unguarded on purpose; frees the app's own media server, takes no path.
     if let Ok(guard) = state.server.lock() {
         if let Some(server) = guard.as_ref() {
             server.clear();
         }
     }
+    Ok(())
 }
 
 fn resolve_media_path(root: &Path, relative: &str) -> std::io::Result<(PathBuf, &'static str)> {

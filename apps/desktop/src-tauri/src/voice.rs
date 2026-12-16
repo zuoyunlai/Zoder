@@ -1,5 +1,5 @@
 use crate::engine_settings;
-use crate::goose::GooseState;
+use crate::goose::BackendState;
 use serde::Serialize;
 use tauri::State;
 
@@ -41,7 +41,7 @@ fn validate_model(value: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn read_voice_settings(state: State<'_, GooseState>) -> Result<VoiceSettings, String> {
+pub fn read_voice_settings(state: State<'_, BackendState>) -> Result<VoiceSettings, String> {
     let content = std::fs::read_to_string(engine_settings::config_path(&state)).unwrap_or_default();
     Ok(VoiceSettings {
         base_url: engine_settings::read_value(&content, BASE_URL_KEY),
@@ -52,7 +52,7 @@ pub fn read_voice_settings(state: State<'_, GooseState>) -> Result<VoiceSettings
 
 #[tauri::command]
 pub fn save_voice_settings(
-    state: State<'_, GooseState>,
+    state: State<'_, BackendState>,
     base_url: String,
     model: String,
 ) -> Result<(), String> {

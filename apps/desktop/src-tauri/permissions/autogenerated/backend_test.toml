@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-backend-test"
+description = "Enables the backend_test command without any pre-configured scope."
+commands.allow = ["backend_test"]
+
+[[permission]]
+identifier = "deny-backend-test"
+description = "Denies the backend_test command without any pre-configured scope."
+commands.deny = ["backend_test"]

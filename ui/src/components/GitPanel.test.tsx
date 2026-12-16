@@ -1,7 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { GitPanel } from "./GitPanel";
 import { RightDock } from "./RightDock";
+import { REMOTE_UNAVAILABLE_TEXT } from "../i18n";
+import { useAppStore } from "../state/store";
 
 const invoke = vi.fn(async (command: string) => {
   if (command === "workspace_git_status") {
@@ -41,6 +43,11 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 describe("GitPanel", () => {
+  afterEach(() => {
+    cleanup();
+    useAppStore.setState({ workspaceScope: "local" });
+  });
+
   it("lists changed files and shows their diff", async () => {
     render(<GitPanel workspace="C:/repo" />);
 
@@ -52,6 +59,16 @@ describe("GitPanel", () => {
     expect(screen.getByText("-old")).toBeInTheDocument();
     expect(screen.getByText("abc1234")).toBeInTheDocument();
   });
+
+  it("shows disabled reason in remote scope", () => {
+    useAppStore.setState({ workspaceScope: "remote" });
+    render(<GitPanel workspace="C:/repo" />);
+
+    expect(
+      screen.getByText(REMOTE_UNAVAILABLE_TEXT),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("main")).not.toBeInTheDocument();
+  });
 });
 
 describe("RightDock", () => {
@@ -60,7 +77,7 @@ describe("RightDock", () => {
     render(
       <RightDock
         workspace="C:/repo"
-        listDir={async () => []}
+        listDir={async () => ({ entries: [], truncated: false })}
         selectedFile={null}
         fileContent={null}
         fileError={null}

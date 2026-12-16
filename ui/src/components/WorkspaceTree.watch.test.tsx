@@ -6,7 +6,9 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import type { ReactElement } from "react";
 import type { DirEntry } from "../workspace";
+import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(async (_command: string, _args?: unknown) => undefined),
@@ -29,6 +31,11 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { WorkspaceTree } from "./WorkspaceTree";
 
+/** The tree contributes a `dialog` entry through `useShortcutScope`, which needs a provider. */
+function renderTree(ui: ReactElement) {
+  return render(<ShortcutProvider commands={[]}>{ui}</ShortcutProvider>);
+}
+
 describe("WorkspaceTree watcher", () => {
   afterEach(() => {
     cleanup();
@@ -40,9 +47,9 @@ describe("WorkspaceTree watcher", () => {
     let entries: DirEntry[] = [
       { name: "src", path: "src", isDir: true },
     ];
-    const listDir = vi.fn(async () => entries);
+    const listDir = vi.fn(async () => ({ entries, truncated: false }));
 
-    render(
+    renderTree(
       <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
     );
 
@@ -63,14 +70,14 @@ describe("WorkspaceTree watcher", () => {
 
   it("refreshes only the changed file's parent when paths arrive", async () => {
     const listDir = vi.fn(async (path: string) => {
-      if (path === "") return [{ name: "src", path: "src", isDir: true }];
+      if (path === "") return { entries: [{ name: "src", path: "src", isDir: true }], truncated: false };
       if (path === "src") {
-        return [{ name: "main.ts", path: "src/main.ts", isDir: false }];
+        return { entries: [{ name: "main.ts", path: "src/main.ts", isDir: false }], truncated: false };
       }
-      return [];
+      return { entries: [], truncated: false };
     });
 
-    render(
+    renderTree(
       <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
     );
 
@@ -98,8 +105,8 @@ describe("WorkspaceTree watcher", () => {
   });
 
   it("stops watching when the tree unmounts", async () => {
-    const listDir = vi.fn(async () => []);
-    const view = render(
+    const listDir = vi.fn(async () => ({ entries: [], truncated: false }));
+    const view = renderTree(
       <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
     );
 

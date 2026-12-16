@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
+import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 export interface SessionRenameDialogProps {
   open: boolean;
@@ -25,14 +26,33 @@ export function SessionRenameDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  useShortcutScope("dialog", {
+    onEscape: onClose,
+    isEnabled: () => open,
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    openerRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    inputRef.current?.focus();
+    inputRef.current?.select();
+    return () => {
+      const opener = openerRef.current;
+      openerRef.current = null;
+      opener?.focus?.();
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
     setTitle(initialTitle);
     setError(null);
     setBusy(false);
-    inputRef.current?.focus();
-    inputRef.current?.select();
   }, [open, initialTitle]);
 
   if (!open) return null;
@@ -66,9 +86,6 @@ export function SessionRenameDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="session-rename-title"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") onClose();
-        }}
         className="app-dialog w-full max-w-sm rounded-2xl p-6"
       >
         <h2 id="session-rename-title" className="text-lg font-semibold">

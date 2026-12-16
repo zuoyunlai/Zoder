@@ -894,9 +894,11 @@ fn normalize_workspace_path(path: &str) -> String {
     }
 }
 
-#[tauri::command]
-pub fn validate_workspace(path: String) -> Result<String, String> {
-    let canonical = PathBuf::from(&path)
+/// Resolves a workspace path on this machine. Split out from the command so the
+/// unit tests can reach it: a `tauri::State` cannot be built in a test, and the
+/// guard above the call is a source-order fact (see the lock below).
+fn validate_local_workspace_path(path: &str) -> Result<String, String> {
+    let canonical = PathBuf::from(path)
         .canonicalize()
         .map_err(|error| error.to_string())?;
     if !canonical.is_dir() {
@@ -905,27 +907,53 @@ pub fn validate_workspace(path: String) -> Result<String, String> {
     Ok(normalize_workspace_path(&canonical.to_string_lossy()))
 }
 
-#[tauri::command]
-pub fn create_workspace(path: String) -> Result<String, String> {
+fn create_local_workspace_path(path: &str) -> Result<String, String> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
         return Err("工作区路径为空".into());
     }
     std::fs::create_dir_all(trimmed).map_err(|error| error.to_string())?;
-    validate_workspace(trimmed.to_string())
+    validate_local_workspace_path(trimmed)
 }
 
 #[tauri::command]
-pub fn list_workspace_dir(workspace: String, relative: String) -> Result<Vec<DirEntry>, String> {
+pub fn validate_workspace(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    path: String,
+) -> Result<String, String> {
+    // Takes a path, so it needs the same guard as every other local command: a
+    // remote workspace's `/home/u/p` canonicalizes into a local directory here.
+    crate::workspace_scope::require_local_scope(&state)?;
+    validate_local_workspace_path(&path)
+}
+
+#[tauri::command]
+pub fn create_workspace(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    path: String,
+) -> Result<String, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    create_local_workspace_path(&path)
+}
+
+#[tauri::command]
+pub fn list_workspace_dir(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+    relative: String,
+) -> Result<Vec<DirEntry>, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     list_dir(Path::new(&workspace), &relative).map_err(|error| error.to_string())
 }
 
 #[tauri::command(async)]
 pub fn read_workspace_file(
+    state: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     relative: String,
     request_id: Option<String>,
 ) -> Result<String, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let cancellation = register_preview_cancel(request_id.as_deref());
     read_text_file_with_cancel(
         Path::new(&workspace),
@@ -951,12 +979,14 @@ pub fn cancel_workspace_read(request_id: String) -> bool {
 
 #[tauri::command(async)]
 pub fn read_workspace_image(
+    backend: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     relative: String,
     max_dimension: Option<u32>,
     request_id: Option<String>,
     cache: tauri::State<'_, crate::image_cache::ImageCacheState>,
 ) -> Result<String, String> {
+    crate::workspace_scope::require_local_scope(&backend)?;
     let cancellation = register_preview_cancel(request_id.as_deref());
     read_image_data_with_options_and_cancel(
         Path::new(&workspace),
@@ -969,21 +999,33 @@ pub fn read_workspace_image(
 }
 
 #[tauri::command]
-pub fn read_workspace_file_meta(workspace: String, relative: String) -> Result<FileMeta, String> {
+pub fn read_workspace_file_meta(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+    relative: String,
+) -> Result<FileMeta, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     read_file_meta(Path::new(&workspace), &relative).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-pub fn search_workspace_files(workspace: String, query: String) -> Result<Vec<String>, String> {
+pub fn search_workspace_files(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+    query: String,
+) -> Result<Vec<String>, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     search_files(Path::new(&workspace), &query).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 pub fn write_workspace_file(
+    state: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     relative: String,
     content: String,
 ) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     write_text_file(Path::new(&workspace), &relative, &content).map_err(|error| error.to_string())
 }
 
@@ -1524,12 +1566,46 @@ mod tests {
                 .as_nanos()
         ));
         let target = root.join("nested");
-        let created = create_workspace(target.to_string_lossy().into_owned()).unwrap();
+        let created = create_local_workspace_path(&target.to_string_lossy()).unwrap();
 
         assert!(Path::new(&created).is_dir());
         assert!(!created.starts_with(r"\\?\"));
 
         fs::remove_dir_all(root).ok();
+    }
+
+    /// R5 F1: `validate_workspace` and `create_workspace` are the two registered
+    /// commands that take a webview path and had no scope guard, so a remote
+    /// workspace's `/home/u/p` resolved (or was created) on this machine. Their
+    /// bodies are guard + filesystem call, and a `tauri::State` cannot be built in a
+    /// unit test, so "the guard runs first" is pinned as a source-order fact — the
+    /// technique the bootstrap.rs locks already use.
+    #[test]
+    fn path_commands_guard_before_touching_the_filesystem() {
+        let source = include_str!("workspace.rs");
+        for (signature, effect) in [
+            (
+                "pub fn validate_workspace(",
+                "validate_local_workspace_path(",
+            ),
+            ("pub fn create_workspace(", "create_local_workspace_path("),
+        ] {
+            let start = source
+                .find(signature)
+                .unwrap_or_else(|| panic!("no {signature} in workspace.rs"));
+            let rest = &source[start..];
+            let body = &rest[..rest.find("\n}").unwrap_or(rest.len())];
+            let guard = body
+                .find("require_local_scope(&state)?")
+                .unwrap_or_else(|| panic!("{signature} lost its scope guard"));
+            let effect_at = body
+                .find(effect)
+                .unwrap_or_else(|| panic!("{signature} no longer reaches {effect}"));
+            assert!(
+                guard < effect_at,
+                "{signature} reaches the filesystem before requiring local scope"
+            );
+        }
     }
 
     #[test]
@@ -1640,10 +1716,12 @@ mod tests {
 
 #[tauri::command]
 pub fn create_workspace_entry(
+    state: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     relative: String,
     is_dir: bool,
 ) -> Result<String, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     create_entry(Path::new(&workspace), &relative, is_dir)
         .map(|path| normalize_workspace_path(&path.to_string_lossy()))
         .map_err(|error| error.to_string())
@@ -1651,17 +1729,24 @@ pub fn create_workspace_entry(
 
 #[tauri::command]
 pub fn rename_workspace_entry(
+    state: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     from: String,
     to: String,
 ) -> Result<String, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     rename_entry(Path::new(&workspace), &from, &to)
         .map(|path| normalize_workspace_path(&path.to_string_lossy()))
         .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-pub fn delete_workspace_entry(workspace: String, relative: String) -> Result<(), String> {
+pub fn delete_workspace_entry(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+    relative: String,
+) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     delete_entry(Path::new(&workspace), &relative).map_err(|error| error.to_string())
 }
 
@@ -1696,8 +1781,12 @@ fn read_git_branch(workspace: &Path) -> Option<String> {
 }
 
 #[tauri::command]
-pub fn workspace_git_branch(workspace: String) -> Option<String> {
-    read_git_branch(Path::new(&workspace))
+pub fn workspace_git_branch(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+) -> Result<Option<String>, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    Ok(read_git_branch(Path::new(&workspace)))
 }
 
 #[derive(Debug, Serialize)]
@@ -1792,7 +1881,11 @@ fn parse_git_status(output: &str, branch: String) -> GitStatus {
 }
 
 #[tauri::command]
-pub async fn workspace_git_status(workspace: String) -> Result<GitStatus, String> {
+pub async fn workspace_git_status(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+) -> Result<GitStatus, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     tauri::async_runtime::spawn_blocking(move || git_status(&workspace))
         .await
         .map_err(|error| error.to_string())?
@@ -1810,10 +1903,12 @@ fn git_status(workspace: &str) -> Result<GitStatus, String> {
 
 #[tauri::command]
 pub async fn workspace_git_diff(
+    state: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     path: String,
     staged: bool,
 ) -> Result<String, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     tauri::async_runtime::spawn_blocking(move || git_diff(&workspace, &path, staged))
         .await
         .map_err(|error| error.to_string())?
@@ -1848,9 +1943,11 @@ fn git_diff(workspace: &str, path: &str, staged: bool) -> Result<String, String>
 
 #[tauri::command]
 pub async fn workspace_git_log(
+    state: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     limit: Option<u32>,
 ) -> Result<Vec<GitCommit>, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     tauri::async_runtime::spawn_blocking(move || git_log(&workspace, limit))
         .await
         .map_err(|error| error.to_string())?
@@ -1904,7 +2001,11 @@ fn valid_branch_name(branch: &str) -> bool {
 }
 
 #[tauri::command]
-pub async fn workspace_git_branches(workspace: String) -> Result<GitBranches, String> {
+pub async fn workspace_git_branches(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+) -> Result<GitBranches, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     tauri::async_runtime::spawn_blocking(move || git_branches(&workspace))
         .await
         .map_err(|error| error.to_string())?
@@ -1942,7 +2043,11 @@ fn parse_worktrees(output: &str) -> Vec<String> {
 }
 
 #[tauri::command]
-pub async fn workspace_git_worktrees(workspace: String) -> Result<Vec<String>, String> {
+pub async fn workspace_git_worktrees(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+) -> Result<Vec<String>, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     tauri::async_runtime::spawn_blocking(move || {
         run_git(Path::new(&workspace), &["worktree", "list", "--porcelain"])
             .map(|output| parse_worktrees(&output))
@@ -1960,7 +2065,12 @@ pub fn pick_workspace_folder() -> Option<String> {
 }
 
 #[tauri::command]
-pub async fn workspace_git_checkout(workspace: String, branch: String) -> Result<(), String> {
+pub async fn workspace_git_checkout(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+    branch: String,
+) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     tauri::async_runtime::spawn_blocking(move || git_checkout(&workspace, &branch))
         .await
         .map_err(|error| error.to_string())?
@@ -2029,10 +2139,12 @@ fn search_entries(root: &Path, query: &str, limit: usize) -> io::Result<Vec<DirE
 
 #[tauri::command]
 pub fn search_workspace_entries(
+    state: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     query: String,
     limit: Option<usize>,
 ) -> Result<Vec<DirEntry>, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let limit = limit
         .unwrap_or(MAX_MENTION_RESULTS)
         .clamp(1, MAX_MENTION_RESULTS);
@@ -2041,11 +2153,13 @@ pub fn search_workspace_entries(
 
 #[tauri::command]
 pub fn search_workspace_contents(
+    state: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     query: String,
     limit: Option<usize>,
     case_sensitive: Option<bool>,
 ) -> Result<Vec<ContentMatch>, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let limit = limit
         .unwrap_or(MAX_CONTENT_RESULTS)
         .clamp(1, MAX_CONTENT_RESULTS);
@@ -2081,7 +2195,11 @@ fn shell_target(path: &str) -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
-pub fn open_path(path: String) -> Result<(), String> {
+pub fn open_path(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    path: String,
+) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let target = shell_target(&path)?;
     #[cfg(windows)]
     {
@@ -2098,7 +2216,11 @@ pub fn open_path(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn reveal_path(path: String) -> Result<(), String> {
+pub fn reveal_path(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    path: String,
+) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&state)?;
     let target = shell_target(&path)?;
     #[cfg(windows)]
     {

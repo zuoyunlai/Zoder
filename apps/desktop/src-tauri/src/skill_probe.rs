@@ -1,7 +1,7 @@
-use crate::acp_proxy::AcpProxy;
+use crate::acp_bridge::AcpBridge;
 use crate::goose::{
     configure_goose_command, generate_token, prepare_goose_home, resolve_goose_binary,
-    wait_for_discovered_sidecar, GooseState, SIDECAR_READY_TIMEOUT,
+    wait_for_discovered_sidecar, BackendState, SIDECAR_READY_TIMEOUT,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -131,7 +131,7 @@ pub fn sweep_stale_probes(base: &Path, max_age: Duration) {
 
 struct Probe {
     child: Option<Child>,
-    proxy: Option<AcpProxy>,
+    proxy: Option<AcpBridge>,
     paths: Option<ProbePaths>,
 }
 
@@ -244,7 +244,7 @@ pub fn probe_env() -> Vec<(&'static str, &'static str)> {
 
 #[tauri::command(async)]
 pub fn start_skill_probe(
-    state: State<'_, GooseState>,
+    state: State<'_, BackendState>,
     request: SkillProbeRequest,
 ) -> Result<SkillProbeSession, String> {
     let probe_id = generate_token();
@@ -306,7 +306,7 @@ pub fn start_skill_probe(
         return Err("探测引擎启动超时".to_string());
     };
     let upstream = Arc::new(AtomicU16::new(port));
-    let proxy = AcpProxy::start(upstream, token).map_err(|error| {
+    let proxy = AcpBridge::start(upstream, token).map_err(|error| {
         let _ = child.kill();
         let _ = child.wait();
         let _ = fs::remove_dir_all(&paths.root);

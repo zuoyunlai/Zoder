@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { FAKE_AGENT_WS_URL } from "./ports.mjs";
 
-const bootstrap =
-  "/?acp=ws://127.0.0.1:4399/acp&token=test-token&cwd=C%3A%5C";
+const bootstrap = `/?acp=${FAKE_AGENT_WS_URL}&token=test-token&cwd=C%3A%5C`;
 
 async function openThemeSettings(page: import("@playwright/test").Page) {
   await page.goto(bootstrap);

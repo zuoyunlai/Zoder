@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { Activity, Copy } from "lucide-react";
+import { useCapability } from "../../backendCapabilities";
 import { useT } from "../../i18n";
 import { redactText } from "../../redaction";
 import { useAppStore } from "../../state/store";
+import { UnsupportedNotice } from "../UnsupportedNotice";
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -28,6 +30,7 @@ export function DiagnosticsSettings() {
   const t = useT();
   const currentId = useAppStore((state) => state.currentId);
   const getDiagnostics = useAppStore((state) => state.getDiagnostics);
+  const disabled = useCapability("diagnostics") === "off";
   const [report, setReport] = useState<unknown>(null);
   const [level, setLevel] = useState<"summary" | "full">("summary");
   const [busy, setBusy] = useState(false);
@@ -67,6 +70,23 @@ export function DiagnosticsSettings() {
     } catch {
       setError(t("复制失败"));
     }
+  }
+
+  if (disabled) {
+    return (
+      <div className="space-y-4 text-sm">
+        <div>
+          <h3 className="flex items-center gap-2 text-sm font-medium">
+            <Activity className="h-4 w-4 text-muted-foreground" />
+            {t("诊断")}
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t("生成当前会话的 Agent 诊断报告，包含系统、扩展、日志与错误。")}
+          </p>
+        </div>
+        <UnsupportedNotice capability="diagnostics" />
+      </div>
+    );
   }
 
   return (

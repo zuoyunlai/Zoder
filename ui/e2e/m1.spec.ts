@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { FAKE_AGENT_WS_URL } from "./ports.mjs";
 
-const bootstrap =
-  "/?acp=ws://127.0.0.1:4399/acp&token=test-token&cwd=C%3A%5Cproj";
+const bootstrap = `/?acp=${FAKE_AGENT_WS_URL}&token=test-token&cwd=C%3A%5Cproj`;
 
 test.beforeEach(async ({ page }) => {
   await page.goto(bootstrap);
@@ -12,7 +12,7 @@ test("shows the workspace name from bootstrap", async ({ page }) => {
 });
 
 test("renders a tool diff", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   await page.getByPlaceholder("发送消息，/ 调用指令").fill("你好");
   await page.keyboard.press("Enter");
 

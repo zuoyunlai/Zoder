@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { FAKE_AGENT_WS_URL } from "./ports.mjs";
 
-const bootstrap =
-  "/?acp=ws://127.0.0.1:4399/acp&token=test-token&cwd=C%3A%5C";
+const bootstrap = `/?acp=${FAKE_AGENT_WS_URL}&token=test-token&cwd=C%3A%5C`;
 
 test.beforeEach(async ({ page }) => {
   await page.goto(bootstrap);
@@ -10,7 +10,7 @@ test.beforeEach(async ({ page }) => {
 test("keeps a background permission pending and activates it from the inbox", async ({
   page,
 }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   await page.getByPlaceholder("发送消息，/ 调用指令").fill("background");
   await page.keyboard.press("Enter");
 
@@ -33,7 +33,7 @@ test("keeps a background permission pending and activates it from the inbox", as
 });
 
 test("adds a completed notification for a background run", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   await page.getByPlaceholder("发送消息，/ 调用指令").fill("background-done");
   await page.keyboard.press("Enter");
 
@@ -51,7 +51,7 @@ test("adds a completed notification for a background run", async ({ page }) => {
 });
 
 test("restores completed notifications after reload", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   await page.getByPlaceholder("发送消息，/ 调用指令").fill("background-done");
   await page.keyboard.press("Enter");
   await page.getByRole("button", { name: /Fake 会话/ }).first().click();
@@ -76,7 +76,7 @@ test("adds an error notification for a background failure", async ({
   await page.getByPlaceholder("发送消息，/ 调用指令").fill("background-error");
   await page.keyboard.press("Enter");
 
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
 
   const bell = page.getByRole("button", { name: /通知/ });
   await expect(bell.getByText("1")).toBeVisible({ timeout: 5000 });
@@ -92,7 +92,7 @@ test("cancels a background permission when its run ends", async ({ page }) => {
   await page.getByPlaceholder("发送消息，/ 调用指令").fill("background-cancel");
   await page.keyboard.press("Enter");
 
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
 
   const bell = page.getByRole("button", { name: /通知/ });
   await expect(bell.getByText("1")).toBeVisible({ timeout: 5000 });
@@ -105,7 +105,7 @@ test("cancels a background permission when its run ends", async ({ page }) => {
 });
 
 test("does not restore a pending permission after reload", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   await page.getByPlaceholder("发送消息，/ 调用指令").fill("background");
   await page.keyboard.press("Enter");
 

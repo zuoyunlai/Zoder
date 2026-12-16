@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Plus, Puzzle, RefreshCw, Search, Trash2, X } from "lucide-react";
+import { useCapability } from "../../backendCapabilities";
 import { useAppStore } from "../../state/store";
 import { useLanguage, useT } from "../../i18n";
 import {
@@ -17,6 +18,7 @@ import {
   recordInstallSource,
   removeInstallSource,
 } from "../../installSources";
+import { UnsupportedNotice } from "../UnsupportedNotice";
 
 interface PairDraft {
   name: string;
@@ -60,6 +62,7 @@ export function ExtensionSettings() {
   const setExtensionEnabled = useAppStore((state) => state.setExtensionEnabled);
   const addExtension = useAppStore((state) => state.addExtension);
   const removeExtension = useAppStore((state) => state.removeExtension);
+  const disabled = useCapability("extensions") === "off";
 
   const [entries, setEntries] = useState<ExtensionEntry[]>([]);
   const [available, setAvailable] = useState<ExtensionEntry[]>([]);
@@ -93,8 +96,9 @@ export function ExtensionSettings() {
   }
 
   useEffect(() => {
+    if (disabled) return;
     void refresh();
-  }, []);
+  }, [disabled]);
 
   async function toggle(
     entry: ExtensionEntry,
@@ -243,6 +247,23 @@ export function ExtensionSettings() {
     } finally {
       setAdding(false);
     }
+  }
+
+  if (disabled) {
+    return (
+      <div className="space-y-4">
+        <div>
+          <h3 className="flex items-center gap-2 text-sm font-medium">
+            <Puzzle className="h-4 w-4 text-muted-foreground" />
+            {t("扩展")}
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t("官方扩展只能启用或停用；自行添加的扩展可以移除。")}
+          </p>
+        </div>
+        <UnsupportedNotice capability="extensions" />
+      </div>
+    );
   }
 
   if (draft) {

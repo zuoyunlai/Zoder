@@ -35,7 +35,10 @@ const messageColumns = [
   "metadata_json",
 ];
 
-function makeFixture({ includeSecondSession = true } = {}) {
+function makeFixture({
+  includeSecondSession = true,
+  rawScanableUsageLedger = false,
+} = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zoder-recover-pages-"));
   const dbPath = path.join(dir, "sessions.db");
   const db = new DatabaseSync(dbPath);
@@ -59,7 +62,11 @@ function makeFixture({ includeSecondSession = true } = {}) {
       metadata_json text
     );
     create table usage_ledger(
-      id integer primary key autoincrement,
+      ${
+        rawScanableUsageLedger
+          ? "id integer,"
+          : "id integer primary key autoincrement,"
+      }
       session_id text not null,
       created_timestamp integer not null,
       model text,
@@ -127,10 +134,26 @@ function makeFixture({ includeSecondSession = true } = {}) {
     "2026-12-09 00:00:02",
   );
 
-  db.prepare(
-    `insert into usage_ledger (session_id, created_timestamp, model, total_tokens)
-     values (?, ?, ?, ?)`,
-  ).run("20261209_1", 100, "test-model", 10);
+  if (rawScanableUsageLedger) {
+    // The raw-page scanner keys a ledger row by the integer `id` column, so the
+    // fixture has to store one: with `id integer primary key` SQLite keeps the
+    // value in the rowid and stores NULL in the record, and the scanner cannot
+    // key such a row (reported to the controller as a known limit of `rowKey`).
+    // The index gives the test a page that is a valid page number but not a
+    // table page, so the root page pointer can be pointed at it.
+    db.exec(
+      "create index usage_ledger_by_session on usage_ledger(session_id)",
+    );
+    db.prepare(
+      `insert into usage_ledger (id, session_id, created_timestamp, model, total_tokens)
+       values (?, ?, ?, ?, ?)`,
+    ).run(7, "20261209_1", 100, "test-model", 10);
+  } else {
+    db.prepare(
+      `insert into usage_ledger (session_id, created_timestamp, model, total_tokens)
+       values (?, ?, ?, ?)`,
+    ).run("20261209_1", 100, "test-model", 10);
+  }
   db.prepare("insert into schema_version (version, applied_at) values (?, ?)").run(
     2,
     "2026-12-09 00:00:00",
@@ -160,6 +183,14 @@ test("recovers readable rows and synthesizes orphan sessions", () => {
   assert.equal(result.counts.sessions, 2);
   assert.equal(result.counts.messages, 2);
   assert.equal(result.counts.usage_ledger, 1);
+  // R5b F7 positive control for the provenance trace: on an undamaged
+  // database every known table must report the select branch.
+  assert.deepEqual(result.sources, {
+    sessions: "select",
+    messages: "select",
+    usage_ledger: "select",
+    schema_version: "select",
+  });
 
   const recovered = new DatabaseSync(result.recoveredPath, { readOnly: true });
   const synthesized = recovered
@@ -175,7 +206,12 @@ test("recovers readable rows and synthesizes orphan sessions", () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("scans raw pages when a table cannot be selected", () => {
+// R5b F7: the page header cell count is pushed above SQLite's MX_CELL limit so
+// SQLite rejects the page deterministically while the raw scanner still reads
+// the real cells. The claim of this fixture is the scanner contract: damaged
+// bytes still yield a sessions cell, and recovery survives them. The fallback
+// branch itself has its own deterministic test below.
+test("raw scanner still recovers cells from a damaged sessions page", () => {
   const { dir, dbPath } = makeFixture();
   const buffer = fs.readFileSync(dbPath);
   const pageSize = readPageSize(buffer);
@@ -196,14 +232,124 @@ test("scans raw pages when a table cannot be selected", () => {
   buffer.writeUInt16BE(5000, pageStart + 3);
   fs.writeFileSync(dbPath, buffer);
 
-  const broken = new DatabaseSync(dbPath, { readOnly: true });
-  assert.throws(() => broken.prepare("select * from sessions").all());
-  broken.close();
+  const damaged = fs.readFileSync(dbPath);
+  const recoveredRecords = scanPageRecords(damaged, pageSize, usable);
+  assert.ok(
+    recoveredRecords.some(
+      (record) => record.page === sessionsPage && record.values.length === sessionColumns.length,
+    ),
+    "raw scanner should still read a sessions cell",
+  );
 
   const result = recoverSessionDb({ dbPath, log: () => {} });
   assert.ok(result.counts.sessions >= 1);
   assert.equal(result.counts.messages, 2);
   const recovered = new DatabaseSync(result.recoveredPath, { readOnly: true });
+  assert.equal(
+    recovered.prepare("pragma integrity_check").get().integrity_check,
+    "ok",
+  );
+  recovered.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// R5b F7 (a): the proof the old test name promised, made deterministic by
+// invalidating the page type byte (0x00) of a table the scanner is not asked
+// to rebuild. SQLite has to read the root page before it can even open a
+// cursor, and no version that reads page types loosely accepts this one --
+// 250/250 fresh databases refused the select (the corrupted-page flakiness
+// of 2fedf26 came from header fields SQLite checks only opportunistically).
+// So `select * from usage_ledger` always throws, the catch always fires, and
+// the `sources` trace proves the raw-page branch actually ran for that table
+// while the healthy tables still report the select branch.
+test("falls back to raw pages for a table that cannot be selected", () => {
+  const { dir, dbPath } = makeFixture();
+  const buffer = fs.readFileSync(dbPath);
+  const pageSize = readPageSize(buffer);
+  const probe = new DatabaseSync(dbPath, { readOnly: true });
+  const rootPage = probe
+    .prepare("select rootpage from sqlite_master where type = 'table' and name = 'usage_ledger'")
+    .get().rootpage;
+  probe.close();
+  assert.ok(rootPage >= 2, "usage_ledger needs a real root page");
+  buffer.writeUInt8(0x00, (rootPage - 1) * pageSize);
+  fs.writeFileSync(dbPath, buffer);
+
+  const result = recoverSessionDb({ dbPath, log: () => {} });
+  assert.equal(result.sources.usage_ledger, "raw-page-scan");
+  assert.equal(result.sources.sessions, "select");
+  assert.equal(result.sources.messages, "select");
+  assert.equal(result.counts.sessions, 2);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+/**
+ * Breaks the root page pointer of `tableName` in sqlite_master so SQLite can no
+ * longer select from that table while the table's own leaf page stays readable.
+ *
+ * The pointer is the integer right before the table's CREATE text in the
+ * sqlite_master record, so it is patched in place. The patch is verified by
+ * reading the pointer back from the damaged file: a wrong offset would fail
+ * loudly here instead of quietly weakening the case.
+ */
+function breakRootPagePointer(dbPath, buffer, tableName, target) {
+  const needle = Buffer.from(`CREATE TABLE ${tableName}`, "latin1");
+  const at = buffer.indexOf(needle);
+  assert.ok(at > 0, `expected the CREATE text of ${tableName} in the file`);
+  buffer[at - 1] = target;
+  fs.writeFileSync(dbPath, buffer);
+  const check = new DatabaseSync(dbPath, { readOnly: true });
+  const pointer = check
+    .prepare("select rootpage from sqlite_master where name = ?")
+    .get(tableName)?.rootpage;
+  check.close();
+  assert.equal(
+    pointer,
+    target,
+    `the root page pointer of ${tableName} was not patched`,
+  );
+}
+
+// R5b F7 (b): the fallback has to be shown to recover the rows, not only to run.
+//
+// `sources.usage_ledger == "raw-page-scan"` only proves the branch was taken.
+// This case damages the root page pointer of usage_ledger -- the only damage
+// that makes `select * from usage_ledger` fail deterministically -- and leaves
+// the table's leaf page readable, so the scanner can still find the row. A
+// broken root page (the case above) hides the rows from the scanner as well,
+// which is why the two damage shapes are kept apart.
+test("recovers the rows of a table whose root page pointer is broken", () => {
+  const { dir, dbPath } = makeFixture({ rawScanableUsageLedger: true });
+  const buffer = fs.readFileSync(dbPath);
+  const probe = new DatabaseSync(dbPath, { readOnly: true });
+  const indexRootpage = probe
+    .prepare(
+      "select rootpage from sqlite_master where type = 'index' and name = 'usage_ledger_by_session'",
+    )
+    .get().rootpage;
+  probe.close();
+  // The index page is a valid page number, so the schema still loads, but
+  // SQLite cannot read it as a table.
+  breakRootPagePointer(dbPath, buffer, "usage_ledger", indexRootpage);
+
+  const broken = new DatabaseSync(dbPath, { readOnly: true });
+  assert.throws(
+    () => broken.prepare("select * from usage_ledger").all(),
+    /malformed/,
+    "the damaged pointer must make the select fail",
+  );
+  broken.close();
+
+  const result = recoverSessionDb({ dbPath, log: () => {} });
+  assert.equal(result.sources.usage_ledger, "raw-page-scan");
+  // The row really came back: the count is not zero and the recovered database
+  // holds the ledger row the scanner read out of the damaged file.
+  assert.equal(result.counts.usage_ledger, 1);
+  const recovered = new DatabaseSync(result.recoveredPath, { readOnly: true });
+  const row = recovered.prepare("select * from usage_ledger").get();
+  assert.equal(row.id, 7);
+  assert.equal(row.session_id, "20261209_1");
+  assert.equal(row.total_tokens, 10);
   assert.equal(
     recovered.prepare("pragma integrity_check").get().integrity_check,
     "ok",

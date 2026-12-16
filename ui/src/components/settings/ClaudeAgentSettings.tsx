@@ -6,6 +6,8 @@ import { logError } from "../../log";
 import { useAppStore } from "../../state/store";
 import { missingToolNames } from "../../toolCoverage";
 import { useT } from "../../i18n";
+import { useCapability } from "../../backendCapabilities";
+import { UnsupportedNotice } from "../UnsupportedNotice";
 
 interface ClaudeAgentInfo {
   name: string;
@@ -46,11 +48,15 @@ export function ClaudeAgentSettings() {
   const workspace = useAppStore((state) => state.workspace);
   const currentId = useAppStore((state) => state.currentId);
   const listTools = useAppStore((state) => state.listTools);
+  const disabled = useCapability("tools") === "off";
   const [agents, setAgents] = useState<ClaudeAgentInfo[]>([]);
   const [toolNames, setToolNames] = useState<Set<string> | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // `.claude/agents/` is read through a local Tauri command, so the agent list
+  // stays available on every backend; only the tool-coverage column below
+  // depends on the active session (`listTools`, goose extension).
   useEffect(() => {
     if (!getPlatformCapabilities().desktop) {
       setLoaded(true);
@@ -88,6 +94,7 @@ export function ClaudeAgentSettings() {
   useEffect(() => {
     let cancelled = false;
     setToolNames(null);
+    if (disabled) return;
     if (!currentId) return;
     void listTools(currentId)
       .then((tools) => {
@@ -102,7 +109,7 @@ export function ClaudeAgentSettings() {
     return () => {
       cancelled = true;
     };
-  }, [currentId, listTools]);
+  }, [currentId, listTools, disabled]);
 
   const missingByAgent = new Map(
     agents.map((agent) => [
@@ -124,6 +131,8 @@ export function ClaudeAgentSettings() {
           )}
         </p>
       </div>
+
+      {disabled ? <UnsupportedNotice capability="tools" /> : null}
 
       {!getPlatformCapabilities().desktop ? (
         <p className="text-sm text-muted-foreground">

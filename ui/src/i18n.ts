@@ -35,6 +35,7 @@ const EN: Record<string, string> = {
   "会话": "Sessions",
   "收起左侧栏": "Collapse sidebar",
   "打开左侧栏": "Open sidebar",
+  "切换左侧栏": "Toggle sidebar",
   "未选择工作区": "No workspace",
   "调整左侧栏宽度": "Resize left sidebar",
   "调整右侧栏宽度": "Resize right sidebar",
@@ -479,6 +480,7 @@ const EN: Record<string, string> = {
   "暂无内容": "Nothing here",
 
   "通用": "General",
+  "视图": "View",
   "语言": "Language",
   "界面语言，默认中文。": "Interface language. Chinese is the default.",
   "启用 {name}": "Enable {name}",
@@ -1392,6 +1394,9 @@ const EN: Record<string, string> = {
   "失败超时": "Failure timeout",
   "停止钩子阻止上限": "Stop hook block cap",
   "外部后端（ACP）": "External backend (ACP)",
+  "外部后端不可用": "External backend unavailable",
+  "重试后端": "Retry backend",
+  "恢复内置后端": "Restore bundled backend",
   "默认启动本地内置后端；连接外部 ACP 后端的能力尚未提供。":
     "The local backend is started by default; connecting to an external ACP backend is not available yet.",
   "使用外部后端": "Use an external backend",
@@ -1607,6 +1612,7 @@ const EN: Record<string, string> = {
   "关闭归档": "Close archive",
   "终端仅桌面端可用": "The terminal is available in the desktop app only",
   "终端标签": "Terminal tabs",
+  "SSH": "SSH",
   "新建终端": "New terminal",
   "关闭终端 {title}": "Close {title}",
   "最多 {count} 个终端": "Up to {count} terminals",
@@ -1635,7 +1641,341 @@ const EN: Record<string, string> = {
   "右栏：内容": "Dock: Content",
   "右栏：符号": "Dock: Symbols",
   "右栏：预览": "Dock: Preview",
+  "当前后端不支持该功能": "This feature is not supported by the current backend",
+  "切换到内置后端后可用": "Switch to the built-in backend to use it",
+  "确认外部后端“{name}”": "Confirm external backend \"{name}\"",
+  "保存前请核对这条命令就是你要运行的；确认后命令的任何改动都需要重新确认。":
+    "Check that this is the command you mean to run; any later change to it needs a new confirmation.",
+  "外部智能体以你的身份运行，不受 Zoder 的工作区信任与命令策略保护。":
+    "The external agent runs as you and is NOT protected by Zoder's workspace trust or command policy.",
+  "它可能读写你的文件并访问网络；请只确认你信任的命令。":
+    "It can read and write your files and reach the network; confirm only commands you trust.",
+  "（无）": "(none)",
+  "正在检查…": "Checking…",
+  "已确认": "Confirmed",
+  "需要重新确认": "Confirmation required",
+  "命令指纹：{hash}": "Command fingerprint: {hash}",
+  "检查未通过：": "Check did not pass:",
+  "原因：{reason}": "Reason: {reason}",
+  "后端操作失败：{message}": "Backend action failed: {message}",
+  "确认并保存": "Confirm and save",
+  "可执行文件": "Executable",
+  "工作目录": "Working directory",
+  "地址": "URL",
+  "远程目标": "Remote target",
+  "远程命令": "Remote command",
+  "远程工作区": "Remote workspace",
+  "远程工作区模式下此功能不可用":
+    "This feature is not available in remote workspace mode",
+  "远程目录为只读浏览，新建、重命名与删除不可用":
+    "Remote directories are browse-only: create, rename and delete are unavailable",
+  "远程文件为只读浏览，编辑与保存不可用":
+    "Remote files are browse-only: editing and saving are unavailable",
+  "远程工作区只读取文本内容，此处仅显示元信息。":
+    "A remote workspace reads text content only, so this shows metadata alone.",
+  "条目过多，此目录仅显示部分结果":
+    "Too many entries; this directory is showing only part of the listing",
+  "内置后端不需要确认：它随 Zoder 一起提供，不会运行外部命令。":
+    "The built-in backend needs no confirmation: it ships with Zoder and runs no external command.",
+  "外部 ACP 后端": "External ACP backends",
+  "在设置中添加第三方 ACP 智能体（本机进程或 WebSocket 服务），并切换 Zoder 使用的后端。":
+    "Add third-party ACP agents (a local process or a WebSocket service) in settings and switch which backend Zoder uses.",
+  "无法切回内置后端：{message}；外部后端开关保持开启。":
+    "Could not switch back to the built-in backend: {message}. The external backend flag stays on.",
+  "外部后端以你的身份运行；保存命令前需要确认，环境变量值与 token 只保存在系统凭据库。":
+    "External backends run as you; a command is confirmed before it is saved, and environment values and tokens live only in the system credential store.",
+  "内置 goose": "Built-in goose",
+  "随 Zoder 一起提供的本地后端，无需确认。":
+    "The local backend that ships with Zoder; no confirmation needed.",
+  "活动中": "Active",
+  "新增后端": "Add backend",
+  "编辑后端“{name}”": "Edit backend \"{name}\"",
+  "还没有添加外部后端。": "No external backend added yet.",
+  "启用": "Activate",
+  "删除后端“{name}”？": "Delete backend \"{name}\"?",
+  "当前正在生成回复，切换后端会中断它；确定继续吗？":
+    "A reply is streaming; switching the backend interrupts it. Continue?",
+  "SSH 后端暂不支持在此编辑；SSH 配置会随远程工作区功能提供。":
+    "SSH backends cannot be edited here yet; SSH configuration arrives with the remote workspace feature.",
+  "这条命令还没有确认；保存并确认后才能测试连接。":
+    "This command is not confirmed yet; save and confirm it before testing the connection.",
+  "正在测试连接…": "Testing the connection…",
+  "连接正常": "Connection OK",
+  "连接失败": "Connection failed",
+  "耗时 {ms} 毫秒": "{ms} ms",
+  "智能体：{value}": "Agent: {value}",
+  "协议版本 {version}": "Protocol version {version}",
+  "错误详情": "Error details",
+  "详细信息已隐去": "Details hidden",
+  "后端地址尚未就绪，请等待后端启动完成后重试":
+    "The backend address is not ready yet; wait for the backend to finish starting and try again.",
+  "后端地址无法解析，请从桌面端重新打开配对链接":
+    "The backend address cannot be parsed; reopen the pairing link from the desktop app.",
+  "复制错误详情": "Copy error details",
+  "正在加载…": "Loading…",
+  "后端名称": "Backend name",
+  "后端 id": "Backend id",
+  "后端名称和 id 不能为空。": "Backend name and id are required.",
+  "后端 id 只允许小写字母、数字、点、下划线和连字符，并以字母或数字开头。":
+    "A backend id may only contain lower-case letters, digits, dots, underscores and hyphens, and must start with a letter or digit.",
+  "只允许小写字母、数字、点、下划线和连字符，以字母或数字开头，不超过 64 个字符。":
+    "Lower-case letters, digits, dots, underscores and hyphens only, starting with a letter or digit, at most 64 characters.",
+  "命令（绝对路径）": "Command (absolute path)",
+  "参数（每行一个）": "Arguments (one per line)",
+  "工作目录（可选）": "Working directory (optional)",
+  "环境变量的值": "Environment variable value",
+  "这里只保存变量名；变量值保存在系统凭据库，保存后无法再读回。":
+    "Only the names are saved here; values live in the system credential store and cannot be read back.",
+  "添加环境变量": "Add environment variable",
+  "移除环境变量 {name}": "Remove environment variable {name}",
+  "地址（ws:// 或 wss://）": "URL (ws:// or wss://)",
+  "token": "token",
+  "token（可选，只保存在系统凭据库）":
+    "token (optional, stored only in the system credential store)",
+  "已保存 token": "Token saved",
+  "未保存 token": "No token saved",
+  "已标记删除 token": "Token marked for deletion",
+  "删除 token": "Delete token",
+  "后端 id“{id}”已存在，保存会覆盖该后端；确定继续吗？":
+    "A backend with id \"{id}\" already exists; saving overwrites it. Continue?",
+  "从预设开始": "Start from a preset",
+  "正在检测依赖…": "Checking dependencies…",
+  "无法检测依赖": "Dependencies could not be checked",
+  "以你安装的版本为准": "Whichever version you installed",
+  "已验证版本：{version}": "Verified version: {version}",
+  "缺少：{dependencies}。请先安装后再选择该预设。":
+    "Missing: {dependencies}. Install them before choosing this preset.",
+  "、": ", ",
+  "未能自动填入该预设的命令：请先安装它需要的组件，或手动填写命令与参数。":
+    "The preset's command could not be filled in: install what it needs, or enter the command and arguments yourself.",
+  "诊断：{detail}": "Diagnostic: {detail}",
+  "来源": "Source",
+  "需要先在 goose 中配置 provider（模型与密钥）；Zoder 不代管这些凭据。":
+    "Configure a provider (model and key) in goose first; Zoder does not manage those credentials.",
+  "需要先登录 Claude CLI；订阅额度与 Agent SDK 计费不同，请按需选择。":
+    "Sign in to the Claude CLI first; subscription usage and Agent SDK billing differ, so choose what you need.",
+  "需要 Codex 登录；适配器会启动并固定自己的 codex app-server 版本。":
+    "Codex sign-in is required; the adapter starts its own pinned codex app-server version.",
+  "需要先登录 Gemini CLI。": "Sign in to the Gemini CLI first.",
+  "快捷键": "Shortcuts",
+  "键盘": "Keyboard",
+  "导航": "Navigation",
+  "对话框": "Dialog",
+  "输入框": "Input",
+  "文件树": "File tree",
+  "为每个命令录制新的组合键；同一作用域内不允许重复。":
+    "Record new combinations per command; duplicates are not allowed inside one scope.",
+  "搜索快捷键": "Search shortcuts",
+  "没有匹配的快捷键": "No matching shortcuts",
+  "已修改": "Modified",
+  "未绑定": "Unbound",
+  "录制": "Record",
+  "正在录制…": "Recording…",
+  "按 Escape 取消": "Press Escape to cancel",
+  "替换": "Replace",
+  "确认": "Confirm",
+  "恢复全部默认": "Reset all to default",
+  "确认恢复全部默认？": "Reset every shortcut to default?",
+  "与 {name} 冲突，要替换吗？": "Conflicts with {name}. Replace it?",
+  "查找": "Find",
+  "上一个会话": "Previous chat",
+  "下一个会话": "Next chat",
+  "停止生成": "Stop generating",
+  "新建终端标签": "New terminal tab",
+  "关闭终端标签": "Close terminal tab",
+  "跨作用域重复：{scopes}（内层作用域优先）":
+    "Also bound in another scope: {scopes}; the inner scope wins.",
+  "通过 SSH 连接到远程后端。":
+    "Connect to remote backends via SSH.",
+  "配置到远程后端的 SSH 连接":
+    "Configure SSH connections to remote backends",
+  "远程工作区功能即将推出，届时可在此处管理连接配置。":
+    "Remote workspace is coming soon. You will be able to manage connection profiles here.",
+  "SSH 认证失败：请检查私钥是否由 ssh-agent 提供、公钥是否已授权；若私钥文件权限过于宽松，请收紧为仅当前用户可读。":
+    "SSH authentication failed. Check that ssh-agent offers your identity file and the public key is authorized; if the private key file has overly permissive permissions, restrict it so only your account can read it.",
+  "连接超时，请检查网络和目标主机是否可达。":
+    "Connection timed out. Check network and host availability.",
+  "主机不可达，请检查网络连接。":
+    "Host unreachable. Check network connection.",
+  "本机没有 OpenSSH（ssh.exe）。请在 Windows「设置 → 应用 → 可选功能」中安装「OpenSSH 客户端」，或用 where.exe ssh 自查后重试。":
+    "This machine has no OpenSSH (ssh.exe). Install the OpenSSH Client optional feature under Windows Settings > Apps > Optional features, or run where.exe ssh to check, then retry.",
+  "该主机的密钥未被信任，或与已有记录不一致。Zoder 不会替你接受主机密钥：请在系统终端用 ssh 连接一次，核对指纹后再试。":
+    "This host key is not trusted, or it no longer matches the stored one. Zoder will not accept a host key for you: connect once with ssh from a terminal, verify the fingerprint, then retry.",
+  "远程主机上找不到要启动的命令（例如 goose）。请在该主机上确认它已安装并在 PATH 中；这与本机是否装有 OpenSSH 无关。":
+    "The command to start (for example goose) was not found on the remote host. Confirm it is installed and on PATH there; whether OpenSSH is installed on this machine is unrelated.",
+  "发生了未知错误。": "An unknown error occurred.",
+  "SSH 后端在这里只作展示；请在「远程工作区」中编辑、连接与断开。":
+    "SSH backends are shown here only. Edit, connect and disconnect them under Remote Workspace.",
+  "SSH 配置标识“{id}”已存在，保存会覆盖该配置；确定继续吗？":
+    "The SSH profile id “{id}” already exists. Saving overwrites it. Continue?",
+  "主机": "Host",
+  "主机不能为空。": "Host is required.",
+  "删除 SSH 配置“{name}”？": "Delete the SSH profile “{name}”?",
+  "只保存路径；私钥由系统 OpenSSH 或 agent 读取，Zoder 不保存其内容。":
+    "Only the path is stored. Your system OpenSSH or agent reads the key; Zoder never stores its contents.",
+  "只允许小写字母、数字与 . _ -。":
+    "Lowercase letters, digits and . _ - only.",
+  "名称不能为空。": "Name is required.",
+  "复制 {name}": "Copy {name}",
+  "新建 SSH 配置": "New SSH profile",
+  "标识": "ID",
+  "标识不能为空。": "ID is required.",
+  "用户名": "Username",
+  "用户名不能为空。": "Username is required.",
+  "确认信任": "Confirm trust",
+  "确认信任 {name}": "Confirm trust for {name}",
+  "私钥文件路径（可选）": "Identity file path (optional)",
+  "端口": "Port",
+  "端口必须是 1–65535 的整数。": "Port must be a whole number from 1 to 65535.",
+  "编辑 SSH 配置": "Edit SSH profile",
+  "还没有 SSH 远程工作区配置。": "No SSH remote workspace profiles yet.",
+  "远程启动命令": "Remote start command",
+  "远程命令不能为空。": "Remote command is required.",
+  "远程命令会在远端以你的 SSH 用户身份执行；认证只用密钥或 agent，没有密码字段。":
+    "The remote command runs on the host as your SSH user. Authentication uses a key or agent only — there is no password field.",
+  "远程工作区操作失败：{message}": "Remote workspace action failed: {message}",
+  "远程工作目录": "Remote workspace directory",
+  "远程工作目录不能为空。": "Remote workspace directory is required.",
+  "连接": "Connect",
+  "连接 {name}": "Connect to {name}",
+  "配置只保存主机、用户、端口、密钥文件路径与远程目录；不保存密码，也不读取私钥内容。":
+    "The profile stores only host, user, port, identity file path and remote directory. It stores no password and never reads key contents.",
+  "取消连接": "Cancel connection",
+  "取消连接 {name}": "Cancel the connection to {name}",
+  "需要确认信任": "Trust confirmation needed",
+  "远程 SSH 终端，输出不会发送给模型":
+    "Remote SSH terminal; output is never sent to the model",
+  "请先连接远程工作区": "Connect to the remote workspace first",
+  "；": "; ",
+  "主机名": "Host name",
+  "后端 id 只能使用小写字母、数字、点、下划线和连字符，以字母或数字开头，不超过 {count} 个字符":
+    "A backend id may only contain lower-case letters, digits, dots, underscores and hyphens, start with a letter or digit, and use at most {count} characters",
+  "「{id}」是内置后端的保留 id，不能用作自定义后端":
+    "“{id}” is reserved for the built-in backend and cannot be used for a custom backend",
+  "后端名称不能为空": "Backend name is required",
+  "后端名称不能超过 {count} 个字符":
+    "Backend name must be at most {count} characters",
+  "后端名称包含控制字符": "Backend name contains control characters",
+  "stdio 后端的命令不能为空": "The stdio command is required",
+  "stdio 后端的命令包含控制字符":
+    "The stdio command contains control characters",
+  "stdio 后端的第 {index} 个参数包含控制字符":
+    "The stdio argument #{index} contains control characters",
+  "stdio 后端的工作目录包含控制字符":
+    "The stdio working directory contains control characters",
+  "环境变量名 {name} 不合法：不能为空，也不能包含 = 或 NUL":
+    "Invalid environment variable name {name}: it must not be empty or contain = or NUL",
+  "WebSocket 后端只支持 ws:// 或 wss://，当前是 {scheme}://":
+    "WebSocket backends only support ws:// or wss://; the URL uses {scheme}://",
+  "WebSocket URL 不能包含用户名或密码":
+    "The WebSocket URL must not include a username or password",
+  "WebSocket URL 不能包含片段（#）":
+    "The WebSocket URL must not include a fragment (#)",
+  "WebSocket URL 缺少主机名": "The WebSocket URL is missing a host name",
+  "WebSocket URL 不能在查询参数里携带 token；token 应保存在凭据里，这里只填引用名":
+    "The WebSocket URL must not carry a token in the query string; the token belongs in the credential store, so enter only the reference name here",
+  "明文 ws:// 只允许本机回环地址；远程后端请使用 wss://":
+    "Plain ws:// is only allowed for loopback addresses; use wss:// for remote backends",
+  "WebSocket URL 无法解析": "The WebSocket URL could not be parsed",
+  "token 引用不是合法的凭据名：只允许字母、数字和 . _ - :，长度 1–{max}；这里只能填引用名，不能填 token 明文":
+    "The token reference is not a valid credential name: use only letters, digits and . _ - :, length 1–{max}; enter only the reference name, never the token itself",
+  "SSH 后端的主机不能为空": "The SSH host is required",
+  "SSH 后端的用户名不能为空": "The SSH username is required",
+  "SSH 后端的端口必须在 1–65535 之间":
+    "The SSH port must be between 1 and 65535",
+  "SSH 后端的远程命令不能为空": "The SSH remote command is required",
+  "SSH 后端的{label}包含控制字符":
+    "The SSH backend field ({label}) contains control characters",
+  "SSH 后端的{label}不能以 - 开头":
+    "The SSH backend field ({label}) must not start with -",
+  "SSH 后端的私钥路径包含控制字符":
+    "The SSH identity file path contains control characters",
+  "SSH 后端的私钥路径不能以 - 开头":
+    "The SSH identity file path must not start with -",
+  "SSH 后端的私钥路径不存在，或不是普通文件":
+    "The SSH identity file does not exist or is not a regular file",
+  "SSH 后端的用户名只允许字母、数字、点、下划线和连字符":
+    "The SSH username may only contain letters, digits, dots, underscores and hyphens",
+  "SSH 后端的主机名只能填写 DNS 名或 IPv4/IPv6 字面量":
+    "The SSH host must be a DNS name or an IPv4/IPv6 literal",
+  "SSH 后端的远程工作目录必须是 POSIX 绝对路径":
+    "The SSH remote workspace must be an absolute POSIX path",
+  "「{id}」是内置后端，不能删除":
+    "“{id}” is the built-in backend and cannot be deleted",
+  "不存在的后端配置 id：{id}": "No backend profile with id “{id}” exists",
+  "无法读取后端配置：{error}": "Could not read the backend configuration: {error}",
+  "无法序列化后端配置：{error}":
+    "Could not serialize the backend configuration: {error}",
+  "后端配置超过 64 KiB 上限":
+    "The backend configuration exceeds the 64 KiB limit",
+  "无法创建数据目录：{error}": "Could not create the data directory: {error}",
+  "无法写入后端配置：{error}": "Could not write the backend configuration: {error}",
+  "外部后端在握手前关闭了连接":
+    "The external backend closed the connection before the handshake",
+  "外部后端输出过多": "The external backend produced too much output",
+  "外部后端未提供标准输入输出管道":
+    "The external backend did not provide stdio pipes",
+  "无法解析握手响应": "The handshake response could not be parsed",
+  "未知错误": "Unknown error",
+  "无法启动握手进程": "Could not start the handshake process",
+  "外部后端启动失败：{error}":
+    "The external backend failed to start: {error}",
+  "无法定位工作区：{error}": "Could not resolve the workspace: {error}",
+  "工作区不是目录": "The workspace is not a directory",
+  "SSH 远程工作目录必须是 POSIX 绝对路径":
+    "The SSH remote workspace must be an absolute POSIX path",
+  "SSH 远程工作目录包含控制字符":
+    "The SSH remote workspace contains control characters",
+  "SSH 后端配置缺少传输信息":
+    "The SSH backend profile is missing transport details",
+  "terminal_start_ssh 仅支持 SSH 后端配置":
+    "terminal_start_ssh only supports SSH backend profiles",
+  "后端配置已变更，请重新确认信任":
+    "The backend profile changed; confirm trust again",
+  "终端数量已达上限": "The terminal limit has been reached",
+  "终端未启动": "The terminal is not running",
+  "单次终端输入超过 64 KB": "A single terminal input exceeds 64 KB",
+  "SSH 终端不支持直接输入": "SSH terminals do not support direct input",
+  "SSH 终端不支持调整尺寸": "SSH terminals do not support resizing",
+  "无法创建终端输入管道": "Could not create the terminal input pipe",
+  "无法创建终端输出管道": "Could not create the terminal output pipe",
+  "无法创建终端错误输出管道":
+    "Could not create the terminal error output pipe",
+  "无法创建终端会话（HRESULT {result}）":
+    "Could not create the terminal session (HRESULT {result})",
+  "无法初始化终端属性": "Could not initialize terminal attributes",
+  "无法绑定终端属性": "Could not bind terminal attributes",
+  "无法启动终端进程（错误 {error}）":
+    "Could not start the terminal process (error {error})",
+  "无法复制终端进程句柄：{error}":
+    "Could not duplicate the terminal process handle: {error}",
+  "无法启动终端读取线程：{error}":
+    "Could not start the terminal reader thread: {error}",
+  "无法启动终端输出线程：{error}":
+    "Could not start the terminal output thread: {error}",
+  "无法启动 SSH 输出线程：{error}":
+    "Could not start the SSH output thread: {error}",
+  "无法启动 SSH 刷新线程：{error}":
+    "Could not start the SSH flush thread: {error}",
+  "终端状态不可用": "Terminal state is unavailable",
+  "仅 SSH 终端支持输出线程": "Only SSH terminals support an output thread",
+  "无法复制终端输入句柄": "Could not duplicate the terminal input handle",
+  "无法写入终端": "Could not write to the terminal",
+  "终端未接受输入": "The terminal did not accept input",
+  "无法调整终端尺寸（HRESULT {result}）":
+    "Could not resize the terminal (HRESULT {result})",
+  "SSH 终端缺少后端配置引用":
+    "The SSH terminal is missing its backend profile reference",
+  "终端缓冲不可用": "Terminal buffer is unavailable",
+  "未找到 OpenSSH 客户端：PATH 中没有 ssh.exe，请安装 Windows OpenSSH 客户端后重试":
+    "OpenSSH client not found: no ssh.exe on PATH. Install the Windows OpenSSH client and retry.",
 };
+
+/**
+ * 远程工作区 gate 共用的提示语。中文原句本身即 i18n key（见 EN 表同名条目），
+ * 手抄第二份会让同一含义静默分裂成两条文案，因此调用处只允许引用本常量。
+ */
+export const REMOTE_UNAVAILABLE_TEXT = "远程工作区模式下此功能不可用";
 
 export function hasEnglishTranslation(key: string): boolean {
   return key in EN;

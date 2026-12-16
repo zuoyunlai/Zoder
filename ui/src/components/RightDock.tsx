@@ -14,7 +14,11 @@ import {
 import type { TranscriptItem } from "../acp/transcript";
 import { turnDiffs } from "../acp/turnDiff";
 import { useFeature } from "../features";
-import { useT } from "../i18n";
+import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
+import { effectiveBindings } from "../shortcuts/conflicts";
+import { DEFAULT_SHORTCUT_COMMANDS } from "../shortcuts/defaults";
+import { ariaBinding, labeledBindingHint } from "../shortcuts/format";
+import { useShortcutBindings } from "../shortcuts/store";
 import { useAppStore } from "../state/store";
 import { RightPanel, type RightPanelProps } from "./RightPanel";
 import { DiffView } from "./DiffView";
@@ -100,6 +104,17 @@ export function RightDock({
   const rejectSidePermission = useAppStore(
     (state) => state.rejectSidePermission,
   );
+  const workspaceScope = useAppStore((state) => state.workspaceScope);
+  const isRemote = workspaceScope === "remote";
+  const remoteDisabledReason = isRemote
+    ? t(REMOTE_UNAVAILABLE_TEXT)
+    : undefined;
+  const remoteDisabledModes: RightMode[] = isRemote
+    ? // `preview_open` / `prepare_workspace_html` are local-scope commands, so the
+      // browser tab could only ever render a refusal (R3b F-14). The terminal tab
+      // is remote-capable: its panel starts an SSH terminal when scope is remote.
+      ["changes", "git", "browser"]
+    : [];
   const modes: RightMode[] = [
     "files",
     "browser",
@@ -109,6 +124,23 @@ export function RightDock({
     "sidechat",
     ...(terminalEnabled ? (["terminal"] as const) : []),
   ];
+  const shortcutBindings = useShortcutBindings();
+
+  /** Title and `aria-keyshortcuts` for a control that triggers `commandId` (FR-008). */
+  function shortcutHint(commandId: string, label: string) {
+    const meta = DEFAULT_SHORTCUT_COMMANDS.find(
+      (command) => command.id === commandId,
+    );
+    const bindings = meta ? effectiveBindings(meta, shortcutBindings) : [];
+    const hint = labeledBindingHint(label, bindings, t("未绑定"));
+    return {
+      title: hint,
+      "aria-label": hint,
+      // Hyphenated on purpose: React drops the camelCase aria-* keys it does not map.
+      "aria-keyshortcuts":
+        bindings.length > 0 ? bindings.map(ariaBinding).join(" ") : undefined,
+    };
+  }
 
   if (mode === "home" || (mode === "terminal" && !terminalEnabled)) {
     return (
@@ -121,6 +153,7 @@ export function RightDock({
           <HomeItem
             icon={<FileText className="h-4 w-4" />}
             label={t("文件")}
+            hint={shortcutHint("dock.files", t("文件"))}
             onClick={() => onModeChange("files")}
           />
           <HomeItem
@@ -132,12 +165,19 @@ export function RightDock({
           <HomeItem
             icon={<ListChecks className="h-4 w-4" />}
             label={t("代码变更")}
+            description={isRemote ? remoteDisabledReason : undefined}
+            disabled={isRemote}
             onClick={() => onModeChange("changes")}
           />
           <HomeItem
             icon={<GitBranch className="h-4 w-4" />}
             label={t("Git")}
-            description={t("分支、变更与提交")}
+            description={
+              isRemote
+                ? remoteDisabledReason
+                : t("分支、变更与提交")
+            }
+            disabled={isRemote}
             onClick={() => onModeChange("git")}
           />
           <HomeItem
@@ -155,9 +195,18 @@ export function RightDock({
           <HomeItem
             icon={<Terminal className="h-4 w-4" />}
             label={t("终端")}
+            // The key does nothing while the feature is off (FR-012), so advertise
+            // nothing either.
+            hint={
+              terminalEnabled
+                ? shortcutHint("dock.terminal", t("终端"))
+                : undefined
+            }
             description={
               terminalEnabled
-                ? t("应用内 shell，输出不会发送给模型")
+                ? isRemote
+                  ? t("远程 SSH 终端，输出不会发送给模型")
+                  : t("应用内 shell，输出不会发送给模型")
                 : t("在「设置 → 功能」中开启集成终端")
             }
             disabled={!terminalEnabled}
@@ -197,15 +246,30 @@ export function RightDock({
                           ? "终端"
                           : "可视化",
             );
+            // Only the two dock tabs have a command; the rest keep a plain title.
+            const dockCommandId =
+              value === "files"
+                ? "dock.files"
+                : value === "terminal"
+                  ? "dock.terminal"
+                  : null;
+            const modeDisabled = remoteDisabledModes.includes(value);
             return (
               <button
                 key={value}
                 type="button"
-                aria-label={label}
-                title={label}
+                disabled={modeDisabled}
+                {...(dockCommandId === null
+                  ? {
+                      title: modeDisabled ? remoteDisabledReason : label,
+                      "aria-label": label,
+                    }
+                  : modeDisabled
+                    ? { title: remoteDisabledReason, "aria-label": label }
+                    : shortcutHint(dockCommandId, label))}
                 aria-pressed={mode === value}
                 onClick={() => onModeChange(value)}
-                className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
+                className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors disabled:opacity-40 ${
                   mode === value
                     ? "bg-primary/10 text-primary"
                     : "text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -220,7 +284,13 @@ export function RightDock({
         <CloseButton label={t("关闭右侧栏")} onClick={onClosePanel} />
       </div>
 
-      {mode === "files" ? (
+      {remoteDisabledModes.includes(mode) ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+          <p role="status" className="text-sm text-muted-foreground">
+            {remoteDisabledReason}
+          </p>
+        </div>
+      ) : mode === "files" ? (
         <RightPanel
           {...panelProps}
           previewUrl={null}
@@ -292,23 +362,35 @@ function CloseButton({ label, onClick }: { label: string; onClick: () => void })
   );
 }
 
+/** Title plus the matching `aria-keyshortcuts` value for one control. */
+interface ShortcutHint {
+  title: string;
+  "aria-label"?: string;
+  "aria-keyshortcuts"?: string;
+}
+
 function HomeItem({
   icon,
   label,
   description,
   disabled,
+  hint,
   onClick,
 }: {
   icon: ReactNode;
   label: string;
   description?: string;
   disabled?: boolean;
+  hint?: ShortcutHint;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       disabled={disabled}
+      title={hint?.title}
+      aria-label={hint?.["aria-label"]}
+      aria-keyshortcuts={hint?.["aria-keyshortcuts"]}
       onClick={onClick}
       className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-foreground transition-colors hover:bg-accent disabled:cursor-default disabled:text-muted-foreground/60 disabled:hover:bg-transparent"
     >

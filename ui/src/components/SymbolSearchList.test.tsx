@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { REMOTE_UNAVAILABLE_TEXT } from "../i18n";
+import { useAppStore } from "../state/store";
 import { SymbolSearchList } from "./SymbolSearchList";
 
 const symbols = [
@@ -36,5 +38,21 @@ describe("SymbolSearchList", () => {
     render(<SymbolSearchList symbols={[]} onOpen={() => {}} />);
 
     expect(screen.getByText("没有匹配的符号")).toBeInTheDocument();
+  });
+
+  it("shows disabled reason in remote scope", () => {
+    useAppStore.setState({ workspaceScope: "remote" });
+    try {
+      const onOpen = vi.fn();
+      render(<SymbolSearchList symbols={symbols} onOpen={onOpen} />);
+
+      expect(
+        screen.getByText(REMOTE_UNAVAILABLE_TEXT),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("greet")).not.toBeInTheDocument();
+      expect(onOpen).not.toHaveBeenCalled();
+    } finally {
+      useAppStore.setState({ workspaceScope: "local" });
+    }
   });
 });

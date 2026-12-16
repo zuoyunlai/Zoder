@@ -68,11 +68,13 @@
 | `bundles-catalog/` | 已实现 | 带哈希的技能/配方集合包与远程 catalog |
 | `integrated-terminal/` | 已实现 | 右侧 dock 集成终端（ConPTY + xterm.js） |
 | `integrated-terminal-tabs/` | 草稿 | 集成终端多标签（独立进程、标签栏与切换回放） |
-| `external-backend/` | 草稿 | 外部 ACP 后端、传输模式、能力降级与切换 |
-| `remote-workspace/` | 草稿 | SSH 远程工作区、远程终端与只读远程文件 |
-| `keyboard-shortcuts/` | 草稿 | 统一快捷键注册表、作用域、冲突检测与自定义 |
+| `external-backend/` | 草稿 | 可执行任意本机命令的 profile + 非回环明文 ws 拒绝 |
+| `remote-workspace/` | 草稿 | 远端命令在远端用户权限内执行，Zoder 不加沙箱 |
+| `keyboard-shortcuts/` | 草稿 | 全局 keydown 接管 + WebView2 保留组合 |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
+
+本分支三个规格（`external-backend` / `remote-workspace` / `keyboard-shortcuts`）在功能合入后仍标「草稿」，直到 `/spec-converge <id>` 收敛并把上表状态改为「已实现」；在此之前，行为以代码与各自 `PRODUCT.md` 为准，进度以 `TASKS.md` 勾选为准。
 
 ## 模板与校验
 

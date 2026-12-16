@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
+import { useCapability } from "../../backendCapabilities";
 import {
   recipeExtensionFrom,
   type RecipeDefinition,
@@ -41,6 +42,7 @@ import {
   removeRecipeSource,
 } from "../../recipeSources";
 import { SessionRenameDialog } from "../SessionRenameDialog";
+import { UnsupportedNotice } from "../UnsupportedNotice";
 
 export interface RecipeSettingsProps {
   onStart?: (recipeId: string) => void;
@@ -239,6 +241,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
   const workspace = useAppStore((state) => state.workspace);
   const listExtensions = useAppStore((state) => state.listExtensions);
   const configOptions = useAppStore((state) => state.configOptions);
+  const disabled = useCapability("recipes") === "off";
 
   const [entries, setEntries] = useState<RecipeEntry[]>([]);
   const [query, setQuery] = useState("");
@@ -280,11 +283,12 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
   }
 
   useEffect(() => {
+    if (disabled) return;
     void refresh();
     void listExtensions()
       .then((result) => setExtensions(result.extensions))
       .catch(() => setExtensions([]));
-  }, []);
+  }, [disabled]);
 
   function updateText(
     patch: Partial<Pick<Draft, "instructions" | "prompt" | "message">>,
@@ -907,6 +911,23 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
           <Plus className="h-4 w-4" />
           {t("添加值")}
         </button>
+      </div>
+    );
+  }
+
+  if (disabled) {
+    return (
+      <div className="space-y-4">
+        <div>
+          <h3 className="flex items-center gap-2 text-sm font-medium">
+            <BookOpen className="h-4 w-4 text-muted-foreground" />
+            {t("配方")}
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t("把常用提示词保存为配方，便于重复使用。")}
+          </p>
+        </div>
+        <UnsupportedNotice capability="recipes" />
       </div>
     );
   }

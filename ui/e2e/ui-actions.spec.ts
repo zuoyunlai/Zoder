@@ -1,14 +1,14 @@
 import { expect, test } from "@playwright/test";
+import { FAKE_AGENT_WS_URL } from "./ports.mjs";
 
-const bootstrap =
-  "/?acp=ws://127.0.0.1:4399/acp&token=test-token&cwd=C%3A%5C";
+const bootstrap = `/?acp=${FAKE_AGENT_WS_URL}&token=test-token&cwd=C%3A%5C`;
 
 test.beforeEach(async ({ page }) => {
   await page.goto(bootstrap);
 });
 
 test("opens a settings section from the command palette", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   await page.keyboard.press("Control+k");
   const palette = page.getByRole("dialog", { name: "命令面板" });
   await expect(palette).toBeVisible();
@@ -20,7 +20,7 @@ test("opens a settings section from the command palette", async ({ page }) => {
 });
 
 test("lists tools and changes a permission", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
 
   await page.keyboard.press("Control+k");
   const palette = page.getByRole("dialog", { name: "命令面板" });
@@ -38,7 +38,7 @@ test("lists tools and changes a permission", async ({ page }) => {
 });
 
 test("saves a workflow from settings", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   await page.keyboard.press("Control+k");
   const palette = page.getByRole("dialog", { name: "命令面板" });
   await palette.getByLabel("搜索命令").fill("工作流");
@@ -56,7 +56,7 @@ steps:
 });
 
 test("shows the context report after a turn", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   const composer = page.getByPlaceholder("发送消息，/ 调用指令");
   await composer.fill("你好");
   await composer.press("Enter");
@@ -70,7 +70,7 @@ test("shows the context report after a turn", async ({ page }) => {
 });
 
 test("shows turn and session cost from agent usage", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   const composer = page.getByPlaceholder("发送消息，/ 调用指令");
   await composer.fill("你好");
   await composer.press("Enter");
@@ -84,7 +84,7 @@ test("shows turn and session cost from agent usage", async ({ page }) => {
 test("offers compaction near the context limit and preserves the draft", async ({
   page,
 }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   const composer = page.getByPlaceholder("发送消息，/ 调用指令");
   await composer.fill("上下文临界");
   await composer.press("Enter");
@@ -99,7 +99,7 @@ test("offers compaction near the context limit and preserves the draft", async (
 });
 
 test("previews a local server from tool output", async ({ page }) => {
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page.getByRole("button", { name: /^新建会话/ }).click();
   const composer = page.getByPlaceholder("发送消息，/ 调用指令");
   await composer.fill("serve");
   await composer.press("Enter");

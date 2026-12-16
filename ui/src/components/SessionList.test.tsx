@@ -8,8 +8,11 @@ import {
   within,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
-import type { SessionInfo } from "@agentclientprotocol/sdk";
+import type { InitializeResponse, SessionInfo } from "@agentclientprotocol/sdk";
+import { resetCapabilityProbes } from "../backendCapabilities";
 import { createProject } from "../projects";
+import { resetAll, setBinding } from "../shortcuts/store";
+import { useAppStore } from "../state/store";
 import { SessionList } from "./SessionList";
 
 const one = createProject("C:\\work\\one", "One");
@@ -19,6 +22,36 @@ const sessions = [
   { sessionId: "s2", cwd: "C:\\work\\two", title: "Beta", updatedAt: "2026-12-02" },
   { sessionId: "s3", cwd: "C:\\extra", title: "Extra", updatedAt: "2026-12-01" },
 ] as SessionInfo[];
+
+/** Keeps the sidebar non-empty so the archive footer has something to show. */
+const archivedSession = {
+  sessionId: "s9",
+  cwd: "C:\\work\\one",
+  title: "Zeta",
+  updatedAt: "2026-12-01",
+  _meta: { archivedAt: "2026-12-04" },
+} as SessionInfo;
+
+const GOOSE_INFO: InitializeResponse = {
+  protocolVersion: 1,
+  agentInfo: { name: "goose", version: "1.62.0" },
+  agentCapabilities: {},
+};
+
+const CLAUDE_INFO: InitializeResponse = {
+  protocolVersion: 1,
+  agentInfo: { name: "claude", version: "1.0.0" },
+  agentCapabilities: {},
+};
+
+function useBackend(info: InitializeResponse | null): void {
+  useAppStore.setState({
+    backendInfo: info,
+    backendStatus: info
+      ? { generation: 1, activeId: "test", kind: "bundled", state: "ready" }
+      : null,
+  });
+}
 
 function renderList(overrides: Partial<ComponentProps<typeof SessionList>> = {}) {
   const props = {
@@ -41,7 +74,66 @@ function renderList(overrides: Partial<ComponentProps<typeof SessionList>> = {})
 }
 
 describe("SessionList", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    resetCapabilityProbes();
+    resetAll();
+    useBackend(null);
+  });
+
+  it("advertises the new-session and rename keys on their controls", () => {
+    renderList();
+
+    const cta = screen.getByRole("button", { name: "新建会话 (Ctrl+N)" });
+    expect(cta).toHaveAttribute("title", "新建会话 (Ctrl+N)");
+    expect(cta).toHaveAttribute("aria-label", "新建会话 (Ctrl+N)");
+    expect(cta).toHaveAttribute("aria-keyshortcuts", "Control+N");
+
+    const groupPlus = screen.getByRole("button", {
+      name: "在 One 新建会话 (Ctrl+N)",
+    });
+    expect(groupPlus).toHaveAttribute(
+      "title",
+      "在此工作区新建会话 (Ctrl+N)",
+    );
+    expect(groupPlus).toHaveAttribute(
+      "aria-label",
+      "在 One 新建会话 (Ctrl+N)",
+    );
+    expect(groupPlus).toHaveAttribute("aria-keyshortcuts", "Control+N");
+
+    fireEvent.click(screen.getByRole("button", { name: "会话操作 Alpha" }));
+    const rename = within(screen.getByTestId("session-menu")).getByRole(
+      "button",
+      { name: "重命名 (F2)" },
+    );
+    expect(rename).toHaveAttribute("title", "重命名 (F2)");
+    expect(rename).toHaveAttribute("aria-label", "重命名 (F2)");
+    expect(rename).toHaveAttribute("aria-keyshortcuts", "F2");
+  });
+
+  it("says unbound and drops aria-keyshortcuts when the key is removed", () => {
+    setBinding("session.new", null);
+    renderList();
+
+    const cta = screen.getByRole("button", { name: "新建会话 (未绑定)" });
+    expect(cta).toHaveAttribute("title", "新建会话 (未绑定)");
+    expect(cta).toHaveAttribute("aria-label", "新建会话 (未绑定)");
+    expect(cta).not.toHaveAttribute("aria-keyshortcuts");
+
+    const groupPlus = screen.getByRole("button", {
+      name: "在 One 新建会话 (未绑定)",
+    });
+    expect(groupPlus).toHaveAttribute(
+      "title",
+      "在此工作区新建会话 (未绑定)",
+    );
+    expect(groupPlus).toHaveAttribute(
+      "aria-label",
+      "在 One 新建会话 (未绑定)",
+    );
+    expect(groupPlus).not.toHaveAttribute("aria-keyshortcuts");
+  });
 
   it("shows a spinner for a background running session", () => {
     renderList({ runningIds: ["s1"] });
@@ -116,7 +208,7 @@ describe("SessionList", () => {
     const onNewProject = vi.fn();
     renderList({ onNewSession, onNewProject });
 
-    fireEvent.click(screen.getByRole("button", { name: "在 One 新建会话" }));
+    fireEvent.click(screen.getByRole("button", { name: /^在 One 新建会话/ }));
     expect(onNewSession).toHaveBeenCalledWith(one);
 
     fireEvent.click(screen.getByRole("button", { name: "新建工作区" }));
@@ -248,7 +340,7 @@ describe("SessionList", () => {
     fireEvent.click(screen.getByText("复制 Session ID"));
 
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("s1"));
-    expect(screen.getByText("已复制")).toBeInTheDocument();
+    expect(await screen.findByText("已复制")).toBeInTheDocument();
   });
 
   it("archives a session from its row", () => {
@@ -398,6 +490,60 @@ describe("SessionList", () => {
 
   it("hides archive management when nothing is archived", () => {
     renderList({ onManageArchives: () => {} });
+    expect(
+      screen.queryByRole("button", { name: /已归档/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps session ops visible on a goose backend", () => {
+    useBackend(GOOSE_INFO);
+    renderList({
+      sessions: [sessions[0], archivedSession],
+      archivedWorkspaces: ["C:\\work\\old"],
+      onManageArchives: () => {},
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "会话操作 Alpha" }));
+    const menu = screen.getByTestId("session-menu");
+    expect(within(menu).getByText("重命名")).toBeInTheDocument();
+    expect(within(menu).getByText("导出 Markdown")).toBeInTheDocument();
+    expect(within(menu).getByText("导出 HTML")).toBeInTheDocument();
+    expect(within(menu).getByText("导出为 HTML 到…")).toBeInTheDocument();
+    expect(within(menu).getByText("移动到工作区")).toBeInTheDocument();
+    expect(within(menu).getByText("归档会话")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "归档 Alpha" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /已归档/ })).toBeInTheDocument();
+  });
+
+  it("hides session ops on a backend without them", () => {
+    useBackend(CLAUDE_INFO);
+    renderList({
+      sessions: [sessions[0], archivedSession],
+      workspaces: [
+        { name: "One", path: "C:\\work\\one" },
+        { name: "Two", path: "C:\\work\\two" },
+      ],
+      onManageArchives: () => {},
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "会话操作 Alpha" }));
+    const menu = screen.getByTestId("session-menu");
+    expect(within(menu).queryByText("重命名")).not.toBeInTheDocument();
+    expect(within(menu).queryByText("导出 Markdown")).not.toBeInTheDocument();
+    expect(within(menu).queryByText("移动到工作区")).not.toBeInTheDocument();
+    expect(within(menu).queryByText("归档会话")).not.toBeInTheDocument();
+    // HTML exports only read the loaded session, so they stay on any backend.
+    expect(within(menu).getByText("导出 HTML")).toBeInTheDocument();
+    expect(within(menu).getByText("导出为 HTML 到…")).toBeInTheDocument();
+    // Local-only items stay.
+    expect(within(menu).getByText("置顶会话")).toBeInTheDocument();
+    expect(within(menu).getByText("复制 Session ID")).toBeInTheDocument();
+    expect(within(menu).getByText("删除会话")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "归档 Alpha" }),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /已归档/ }),
     ).not.toBeInTheDocument();

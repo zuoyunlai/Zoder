@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -34,6 +33,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { RecipeSettings } from "./RecipeSettings";
+import { renderWithShortcuts as render } from "../../test-utils";
 import { resetRecipeSourcesCache } from "../../recipeSources";
 
 let sourceStore = "{}";

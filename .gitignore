@@ -41,3 +41,6 @@ apps/desktop/src-tauri/binaries/zoder-engine-*
 
 # PowerShell build error logs written with a malformed root path
 *build-retry.log
+
+# presubmit run logs (kept on disk, never tracked)
+logs/

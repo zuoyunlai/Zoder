@@ -5,8 +5,8 @@ import {
   getPlatformCapabilities,
   type PlatformCapabilities,
 } from "../platform/policy";
-import { useT } from "../i18n";
-import type { DirEntry } from "../workspace";
+import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
+import type { DirListing } from "../workspace";
 import { searchWorkspaceSymbols, type WorkspaceSymbol } from "../symbols";
 import { FileOutline } from "./FileOutline";
 import { MarkdownOutline } from "./MarkdownOutline";
@@ -18,14 +18,16 @@ import type { FileMeta } from "../filePreview/registry";
 import { useFeature } from "../features";
 import { SymbolSearchList } from "./SymbolSearchList";
 import { WorkspaceTree } from "./WorkspaceTree";
+import { useAppStore } from "../state/store";
 import {
   resolveRightPanelModes,
   type RightPanelModeId,
 } from "../extensionPoints/rightPanelModes";
 import { ExtensionBoundary } from "../extensionPoints/ExtensionBoundary";
 
-export interface RightPanelProps {  workspace: string;
-  listDir: (relative: string) => Promise<DirEntry[]>;
+export interface RightPanelProps {
+  workspace: string;
+  listDir: (relative: string) => Promise<DirListing>;
   selectedFile: string | null;
   fileContent: string | null;
   fileImage?: string | null;
@@ -100,6 +102,10 @@ export function RightPanel({
   }, [selectedFile]);
   const previewEnabled = useFeature("Preview");
   const symbolIndexEnabled = useFeature("SymbolIndex");
+  // Remote scope: `open_path` is local-scope only (workspace.rs:2147) and the symbol
+  // index / LSP commands are refused the same way (symbol_index.rs:536/600), so the
+  // panel must not offer an escape hatch or an outline that can only fail.
+  const isRemote = useAppStore((state) => state.workspaceScope) === "remote";
 
   useEffect(() => {
     if (previewUrl && previewEnabled) {
@@ -150,6 +156,10 @@ export function RightPanel({
   }
 
   function absolutePath(relative: string) {
+    // A remote selection is already the backend's confined absolute path; joining the
+    // remote root in front of it would double the prefix, and the UI does no path
+    // arithmetic of its own (SC-003).
+    if (isRemote) return relative;
     const separator = workspace.includes("\\") ? "\\" : "/";
     return `${workspace.replace(/[\/]+$/, "")}${separator}${relative}`;
   }
@@ -181,7 +191,9 @@ export function RightPanel({
 
   useEffect(() => {
     const query = debouncedSearch.trim();
-    if (searchMode !== "files" || !onSearchFiles || !query) {
+    // Remote scope: `onSearchFiles` walks the local tree, so the box is disabled
+    // below and no query may fire here either (R3b F-08).
+    if (isRemote || searchMode !== "files" || !onSearchFiles || !query) {
       setResults([]);
       endSearch("files");
       setSearchError(null);
@@ -207,11 +219,11 @@ export function RightPanel({
     return () => {
       cancelled = true;
     };
-  }, [debouncedSearch, onSearchFiles, searchMode]);
+  }, [debouncedSearch, onSearchFiles, searchMode, isRemote]);
 
   useEffect(() => {
     const query = debouncedSearch.trim();
-    if (searchMode !== "content" || !query || !platform.fileSearch) {
+    if (isRemote || searchMode !== "content" || !query || !platform.fileSearch) {
       setMatches([]);
       endSearch("content");
       return;
@@ -241,11 +253,11 @@ export function RightPanel({
     return () => {
       cancelled = true;
     };
-  }, [searchMode, debouncedSearch, workspace, caseSensitive]);
+  }, [searchMode, debouncedSearch, workspace, caseSensitive, isRemote]);
 
   useEffect(() => {
     const query = debouncedSearch.trim();
-    if (searchMode !== "symbols" || !query || !symbolIndexEnabled) {
+    if (isRemote || searchMode !== "symbols" || !query || !symbolIndexEnabled) {
       setSymbolResults([]);
       endSearch("symbols");
       return;
@@ -272,7 +284,7 @@ export function RightPanel({
     return () => {
       cancelled = true;
     };
-  }, [searchMode, debouncedSearch, workspace, symbolIndexEnabled]);
+  }, [searchMode, debouncedSearch, workspace, symbolIndexEnabled, isRemote]);
 
   const searching = searchingMode === searchMode;
 
@@ -383,15 +395,22 @@ export function RightPanel({
                   }
                 }
               }}
-              placeholder={t(
-                searchMode === "content"
-                  ? "搜索文件内容"
-                  : searchMode === "symbols"
-                    ? "搜索符号"
-                    : "搜索文件",
-              )}
               aria-label={t("搜索文件")}
-              className="w-full rounded-md border border-input bg-background py-1.5 pl-7 pr-7 text-sm"
+              // Remote scope: the search commands are local-only, so the box is
+              // disabled in place of a dialog that would only repeat the refusal
+              // (R3b F-08). The reason is readable, not just a greyed control.
+              disabled={isRemote}
+              title={isRemote ? t(REMOTE_UNAVAILABLE_TEXT) : undefined}
+              placeholder={
+                isRemote
+                  ? t(REMOTE_UNAVAILABLE_TEXT)
+                  : searchMode === "content"
+                    ? t("搜索文件内容")
+                    : searchMode === "symbols"
+                      ? t("搜索符号")
+                      : t("搜索文件")
+              }
+              className="w-full rounded-md border border-input bg-background py-1.5 pl-7 pr-7 text-sm disabled:cursor-not-allowed disabled:opacity-60"
             />
             {search ? (
               <button
@@ -500,7 +519,7 @@ export function RightPanel({
         ) : fileError ? (
           <div className="space-y-2 p-3">
             <p className="text-sm text-destructive">{fileError}</p>
-            {platform.openPath ? (
+            {platform.openPath && !isRemote ? (
               <button
                 type="button"
                 onClick={() => {
@@ -529,6 +548,7 @@ export function RightPanel({
                 }
               />
             ) : !fileImage &&
+              !isRemote &&
               symbolIndexEnabled &&
               (!fileMeta ||
                 fileMeta.kind === "text" ||

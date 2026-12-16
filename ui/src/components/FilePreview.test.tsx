@@ -1,13 +1,26 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
+import { REMOTE_UNAVAILABLE_TEXT } from "../i18n";
+import { useAppStore } from "../state/store";
 import { FilePreview } from "./FilePreview";
+
+/**
+ * FilePreview contributes a `dialog` entry through `useShortcutScope`, which requires
+ * a provider; `commands={[]}` is enough because the entry carries its own `onEscape`
+ * and `isEnabled`.
+ */
+function renderPreview(ui: ReactElement) {
+  return render(<ShortcutProvider commands={[]}>{ui}</ShortcutProvider>);
+}
 
 describe("FilePreview", () => {
   afterEach(cleanup);
 
   it("shows the path and content and closes", () => {
     const onClose = vi.fn();
-    render(
+    renderPreview(
       <FilePreview
         path="README.md"
         content={"hello\nworld"}
@@ -23,7 +36,7 @@ describe("FilePreview", () => {
   });
 
   it("renders images without editing controls", () => {
-    render(
+    renderPreview(
       <FilePreview
         path="shot.png"
         content=""
@@ -45,7 +58,7 @@ describe("FilePreview", () => {
   it("renders SVG as an image and never as an executable document", () => {
     const svg =
       "data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9ImFsZXJ0KDEpIj48L3N2Zz4=";
-    const { container } = render(
+    const { container } = renderPreview(
       <FilePreview
         path="icon.svg"
         content=""
@@ -61,7 +74,7 @@ describe("FilePreview", () => {
   });
 
   it("keeps later previews working after an image failure", () => {
-    const { rerender } = render(
+    const { rerender } = renderPreview(
       <FilePreview
         path="bad.heic"
         content=""
@@ -73,12 +86,14 @@ describe("FilePreview", () => {
     expect(screen.getByText(/无法显示/)).toBeInTheDocument();
 
     rerender(
-      <FilePreview
-        path="good.png"
-        content=""
-        image="data:image/png;base64,BBBB"
-        onClose={() => {}}
-      />,
+      <ShortcutProvider commands={[]}>
+        <FilePreview
+          path="good.png"
+          content=""
+          image="data:image/png;base64,BBBB"
+          onClose={() => {}}
+        />
+      </ShortcutProvider>,
     );
 
     expect(screen.getByRole("img", { name: "good.png" })).toHaveAttribute(
@@ -88,7 +103,7 @@ describe("FilePreview", () => {
   });
 
   it("zooms an image and closes with Escape", () => {
-    render(
+    renderPreview(
       <FilePreview
         path="shot.png"
         content=""
@@ -105,7 +120,7 @@ describe("FilePreview", () => {
   });
 
   it("explains when the image cannot be decoded", () => {
-    render(
+    renderPreview(
       <FilePreview
         path="shot.heic"
         content=""
@@ -124,7 +139,7 @@ describe("FilePreview", () => {
   });
 
   it("shows file info when no preview can render the file", () => {
-    render(
+    renderPreview(
       <FilePreview
         path="doc.pdf"
         content=""
@@ -148,7 +163,7 @@ describe("FilePreview", () => {
   });
 
   it("renders html in a sandboxed frame", () => {
-    const { container } = render(
+    const { container } = renderPreview(
       <FilePreview
         path="app.html"
         content=""
@@ -171,7 +186,7 @@ describe("FilePreview", () => {
   });
 
   it("renders a PDF with the system viewer", () => {
-    const { container } = render(
+    const { container } = renderPreview(
       <FilePreview
         path="doc.pdf"
         content=""
@@ -195,7 +210,7 @@ describe("FilePreview", () => {
   });
 
   it("renders audio with controls", () => {
-    const { container } = render(
+    const { container } = renderPreview(
       <FilePreview
         path="song.mp3"
         content=""
@@ -218,7 +233,7 @@ describe("FilePreview", () => {
   });
 
   it("renders video with controls", () => {
-    const { container } = render(
+    const { container } = renderPreview(
       <FilePreview
         path="clip.mp4"
         content=""
@@ -246,7 +261,7 @@ describe("FilePreview", () => {
       value: { writeText },
       configurable: true,
     });
-    render(
+    renderPreview(
       <FilePreview path="a.txt" content="hello world" onClose={() => {}} />,
     );
 
@@ -261,7 +276,7 @@ describe("FilePreview", () => {
       value: { writeText },
       configurable: true,
     });
-    render(
+    renderPreview(
       <FilePreview
         path="src/a.ts"
         content="x"
@@ -286,7 +301,7 @@ describe("FilePreview", () => {
   it("warns before closing with unsaved edits", () => {
     const onClose = vi.fn();
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    render(
+    renderPreview(
       <FilePreview
         path="a.txt"
         content="old"
@@ -313,7 +328,7 @@ describe("FilePreview", () => {
   });
 
   it("shows line numbers and lets them be turned off", () => {
-    render(
+    renderPreview(
       <FilePreview path="a.txt" content={"first\nsecond"} onClose={() => {}} />,
     );
 
@@ -324,7 +339,7 @@ describe("FilePreview", () => {
 
   it("edits and saves content", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
-    render(
+    renderPreview(
       <FilePreview
         path="a.txt"
         content="old"
@@ -344,7 +359,7 @@ describe("FilePreview", () => {
   });
 
   it("renders markdown files as a preview", () => {
-    render(
+    renderPreview(
       <FilePreview
         path="README.md"
         content={"# 标题\n\n**加粗**"}
@@ -370,7 +385,7 @@ describe("FilePreview", () => {
 
   it("maps a markdown preview selection to source lines", () => {
     const onAttachSelection = vi.fn();
-    render(
+    renderPreview(
       <FilePreview
         path="README.md"
         content={"# 标题\n\n第一段\n\n第二段"}
@@ -400,7 +415,7 @@ describe("FilePreview", () => {
   });
 
   it("does not infer a markdown preview from the file name", () => {
-    render(
+    renderPreview(
       <FilePreview path="README.md" content="# 标题" onClose={() => {}} />,
     );
 
@@ -410,7 +425,7 @@ describe("FilePreview", () => {
   });
 
   it("offers no markdown preview for plain files", () => {
-    render(
+    renderPreview(
       <FilePreview path="a.txt" content="plain" onClose={() => {}} />,
     );
 
@@ -421,7 +436,7 @@ describe("FilePreview", () => {
 
   it("saves with Ctrl+S while editing", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
-    render(
+    renderPreview(
       <FilePreview
         path="a.txt"
         content="old"
@@ -444,7 +459,7 @@ describe("FilePreview", () => {
 
   it("expands a long file beyond the preview limit", () => {
     const lines = Array.from({ length: 600 }, (_, index) => `line ${index + 1}`);
-    render(
+    renderPreview(
       <FilePreview
         path="long.txt"
         content={lines.join("\n")}
@@ -466,7 +481,7 @@ describe("FilePreview", () => {
   });
 
   it("finds text and cycles through matches", () => {
-    const { container } = render(
+    const { container } = renderPreview(
       <FilePreview
         path="a.txt"
         content={"alpha beta\nALPHA gamma"}
@@ -499,7 +514,7 @@ describe("FilePreview", () => {
     const lines = Array.from({ length: 600 }, (_, index) =>
       index === 549 ? "needle here" : `line ${index}`,
     );
-    const { container } = render(
+    const { container } = renderPreview(
       <FilePreview
         path="big.txt"
         content={lines.join("\n")}
@@ -523,7 +538,7 @@ describe("FilePreview", () => {
 
   it("jumps to a line number", () => {
     const lines = Array.from({ length: 100 }, (_, index) => `line ${index + 1}`);
-    render(
+    renderPreview(
       <FilePreview
         path="long.txt"
         content={lines.join("\n")}
@@ -543,7 +558,7 @@ describe("FilePreview", () => {
 
   it("reveals and highlights an initial line", () => {
     const lines = Array.from({ length: 600 }, (_, index) => `line ${index + 1}`);
-    render(
+    renderPreview(
       <FilePreview
         path="long.txt"
         content={lines.join("\n")}
@@ -560,7 +575,7 @@ describe("FilePreview", () => {
 
   it("preserves CRLF line endings", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
-    render(
+    renderPreview(
       <FilePreview
         path="a.txt"
         content={"a\r\nb"}
@@ -579,7 +594,7 @@ describe("FilePreview", () => {
   });
 
   it("inserts two spaces with Tab and focuses the editor", () => {
-    render(
+    renderPreview(
       <FilePreview
         path="a.txt"
         content="old"
@@ -600,7 +615,7 @@ describe("FilePreview", () => {
 
   it("shows save errors and stays in edit mode", async () => {
     const onSave = vi.fn().mockRejectedValue(new Error("写入失败"));
-    render(
+    renderPreview(
       <FilePreview
         path="a.txt"
         content="old"
@@ -618,7 +633,7 @@ describe("FilePreview", () => {
 
   it("attaches an editor selection with its line span", () => {
     const onAttachSelection = vi.fn();
-    render(
+    renderPreview(
       <FilePreview
         path="a.txt"
         content={"one\ntwo\nthree"}
@@ -643,7 +658,7 @@ describe("FilePreview", () => {
 
   it("attaches a selected line from the read view", () => {
     const onAttachSelection = vi.fn();
-    render(
+    renderPreview(
       <FilePreview
         path="a.txt"
         content={"hello\nworld"}
@@ -671,7 +686,7 @@ describe("FilePreview", () => {
   });
 
   it("hides the attach button while nothing is selected", () => {
-    render(
+    renderPreview(
       <FilePreview
         path="a.txt"
         content="hello"
@@ -685,5 +700,34 @@ describe("FilePreview", () => {
     expect(
       screen.queryByRole("button", { name: "添加选区" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("disables editing and shows reason in remote scope", () => {
+    useAppStore.setState({ workspaceScope: "remote" });
+    try {
+      renderPreview(
+        <FilePreview
+          path="README.md"
+          content={"hello\nworld"}
+          onClose={() => {}}
+          onSave={vi.fn()}
+        />,
+      );
+
+      const editButton = screen.getByRole("button", { name: "编辑" });
+      expect(editButton).toBeDisabled();
+      expect(editButton).toHaveAttribute(
+        "title",
+        REMOTE_UNAVAILABLE_TEXT,
+      );
+      // The visible line names the thing that is actually unavailable. It used to
+      // repeat the blanket "此功能不可用", which became false copy the moment a
+      // remote body renders — browsing works here, only the write path does not.
+      expect(
+        screen.getByRole("status"),
+      ).toHaveTextContent("远程文件为只读浏览，编辑与保存不可用");
+    } finally {
+      useAppStore.setState({ workspaceScope: "local" });
+    }
   });
 });

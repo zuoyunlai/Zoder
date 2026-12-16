@@ -2,15 +2,18 @@ use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStrExt;
+#[cfg(test)]
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 use windows_sys::Win32::Foundation::{
     CloseHandle, DuplicateHandle, GetLastError, DUPLICATE_SAME_ACCESS, HANDLE, INVALID_HANDLE_VALUE,
 };
+use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile};
 use windows_sys::Win32::System::Console::{
     ClosePseudoConsole, CreatePseudoConsole, ResizePseudoConsole, COORD, HPCON,
@@ -25,7 +28,8 @@ use windows_sys::Win32::System::Threading::{
     CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetExitCodeProcess,
     InitializeProcThreadAttributeList, TerminateProcess, UpdateProcThreadAttribute,
     WaitForSingleObject, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
-    PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW,
 };
 
 const RING_CAPACITY: usize = 256 * 1024;
@@ -40,6 +44,15 @@ const MIN_COLS: u16 = 2;
 const MIN_ROWS: u16 = 1;
 const MAX_INPUT_BYTES: usize = 64 * 1024;
 const INTERNAL_ENV_NAMES: [&str; 1] = ["GOOSE_SERVER__SECRET_KEY"];
+/// How often the legacy SSH pipe output thread peeks the child's pipes.
+#[cfg(test)]
+const SSH_POLL_INTERVAL: Duration = Duration::from_millis(10);
+/// How long the legacy SSH output thread keeps draining after the child exited.
+#[cfg(test)]
+const SSH_DRAIN_GRACE: Duration = Duration::from_millis(300);
+/// Upper bound on waiting for an exited child's status before reporting `-1`.
+#[cfg(test)]
+const SSH_EXIT_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,6 +64,8 @@ pub struct TerminalInfo {
     pub shell: String,
     pub cols: u16,
     pub rows: u16,
+    pub kind: String,
+    pub profile_id: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -96,12 +111,26 @@ impl Drop for SendHandle {
     }
 }
 
+enum TerminalBackend {
+    Local {
+        hpc: HPCON,
+        input: SendHandle,
+        job: Option<SendHandle>,
+        process: SendHandle,
+        stop: Arc<AtomicBool>,
+        reader_done: Receiver<()>,
+    },
+    #[cfg(test)]
+    Ssh {
+        child: Option<Arc<Mutex<std::process::Child>>>,
+        stop: Arc<AtomicBool>,
+    },
+}
+
 struct Terminal {
     id: String,
-    hpc: HPCON,
-    input: SendHandle,
-    job: Option<SendHandle>,
-    process: SendHandle,
+    kind: String,
+    profile_id: Option<String>,
     cwd: String,
     shell: String,
     cols: u16,
@@ -109,8 +138,7 @@ struct Terminal {
     ring: Arc<Mutex<VecDeque<u8>>>,
     running: Arc<AtomicBool>,
     exit_code: Arc<Mutex<Option<i32>>>,
-    stop: Arc<AtomicBool>,
-    reader_done: Receiver<()>,
+    backend: TerminalBackend,
 }
 
 // SAFETY: Terminal owns its process/job handles through SendHandle and shares
@@ -130,32 +158,61 @@ impl Terminal {
             shell: self.shell.clone(),
             cols: self.cols,
             rows: self.rows,
+            kind: self.kind.clone(),
+            profile_id: self.profile_id.clone(),
         }
     }
 }
 
 impl Drop for Terminal {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        // SAFETY: the job and process handles are live for the lifetime of
-        // Terminal; terminating them only affects the child we spawned.
-        unsafe {
-            match &self.job {
-                Some(job) => {
-                    TerminateJobObject(job.raw(), 0);
+        match &mut self.backend {
+            TerminalBackend::Local {
+                hpc,
+                job,
+                process,
+                stop,
+                reader_done,
+                ..
+            } => {
+                stop.store(true, Ordering::SeqCst);
+                // SAFETY: the job and process handles are live for the lifetime of
+                // Terminal; terminating them only affects the child we spawned.
+                unsafe {
+                    match job {
+                        Some(job) => {
+                            TerminateJobObject(job.raw(), 0);
+                        }
+                        None => {
+                            TerminateProcess(process.raw(), 0);
+                        }
+                    }
                 }
-                None => {
-                    TerminateProcess(self.process.raw(), 0);
+                // The reader owns a duplicated process handle, so it stays valid even if
+                // we give up waiting. Give it a moment to flush before closing the pty.
+                let _ = reader_done.recv_timeout(Duration::from_secs(2));
+                // SAFETY: the pseudoconsole handle is owned by Terminal and is closed
+                // exactly once, after the reader had a chance to drain.
+                unsafe {
+                    ClosePseudoConsole(*hpc);
                 }
             }
-        }
-        // The reader owns a duplicated process handle, so it stays valid even if
-        // we give up waiting. Give it a moment to flush before closing the pty.
-        let _ = self.reader_done.recv_timeout(Duration::from_secs(2));
-        // SAFETY: the pseudoconsole handle is owned by Terminal and is closed
-        // exactly once, after the reader had a chance to drain.
-        unsafe {
-            ClosePseudoConsole(self.hpc);
+            #[cfg(test)]
+            TerminalBackend::Ssh { child, stop } => {
+                // Tell the output thread to let go of the child before we touch
+                // it, so kill/wait never races a blocking pipe read.
+                stop.store(true, Ordering::SeqCst);
+                // Kill the SSH child if it is still running. The output thread
+                // holds this same mutex only for a non-blocking `try_wait`, so
+                // acquiring it here cannot stall on a remote session.
+                if let Some(child) = child.as_ref() {
+                    let mut child = child
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
         }
     }
 }
@@ -200,6 +257,101 @@ fn powershell_command() -> (String, String) {
         "\"{shell}\" -NoLogo -NoExit -Command \"[Console]::InputEncoding=[System.Text.Encoding]::UTF8;[Console]::OutputEncoding=[System.Text.Encoding]::UTF8\""
     );
     (shell, command)
+}
+
+fn validate_ssh_workspace(workspace: &str) -> Result<(), String> {
+    if !workspace.starts_with('/') {
+        return Err("SSH 远程工作目录必须是 POSIX 绝对路径".to_string());
+    }
+    if workspace.contains(['\n', '\r', '\0']) {
+        return Err("SSH 远程工作目录包含控制字符".to_string());
+    }
+    Ok(())
+}
+
+fn posix_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn remote_shell_command(workspace: &str) -> Result<String, String> {
+    validate_ssh_workspace(workspace)?;
+    Ok(format!(
+        "cd -- {} && exec \"${{SHELL:-/bin/sh}}\" -l",
+        posix_single_quote(workspace)
+    ))
+}
+
+fn quote_windows_arg(arg: &str) -> String {
+    if !arg.is_empty()
+        && !arg
+            .chars()
+            .any(|ch| matches!(ch, ' ' | '\t' | '"' | '\n' | '\r'))
+    {
+        return arg.to_string();
+    }
+    let mut quoted = String::from("\"");
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        if ch == '\\' {
+            backslashes += 1;
+            continue;
+        }
+        if ch == '"' {
+            quoted.push_str(&"\\".repeat(backslashes * 2 + 1));
+            quoted.push('"');
+        } else {
+            quoted.push_str(&"\\".repeat(backslashes));
+            quoted.push(ch);
+        }
+        backslashes = 0;
+    }
+    quoted.push_str(&"\\".repeat(backslashes * 2));
+    quoted.push('"');
+    quoted
+}
+
+fn ssh_terminal_command_line(
+    transport: &crate::backend::BackendTransport,
+    workspace: &str,
+) -> Result<String, String> {
+    let shell_command = remote_shell_command(workspace)?;
+    let argv = crate::remote_ssh::build_ssh_terminal_argv(transport, &shell_command);
+    if argv.is_empty() {
+        return Err("SSH 后端配置缺少传输信息".to_string());
+    }
+    Ok(argv
+        .iter()
+        .map(|arg| quote_windows_arg(arg))
+        .collect::<Vec<_>>()
+        .join(" "))
+}
+
+fn resolve_ssh_terminal(profile_id: &str, workspace: &str) -> Result<String, String> {
+    validate_ssh_workspace(workspace)?;
+    let root = crate::data_root()?;
+    let file = crate::backend::load(&root)?;
+    let profile = file
+        .profiles
+        .iter()
+        .find(|profile| profile.id == profile_id)
+        .ok_or_else(|| format!("不存在的后端配置 id：{profile_id}"))?;
+    if !matches!(
+        profile.transport,
+        crate::backend::BackendTransport::Ssh { .. }
+    ) {
+        return Err("terminal_start_ssh 仅支持 SSH 后端配置".to_string());
+    }
+    let problems = crate::backend::validate_profile(profile);
+    if !problems.is_empty() {
+        return Err(problems.join("；"));
+    }
+    let hash = crate::backend::profile_fingerprint(profile);
+    if profile.trusted_hash.as_deref() != Some(hash.as_str()) {
+        return Err("后端配置已变更，请重新确认信任".to_string());
+    }
+    let command_line = ssh_terminal_command_line(&profile.transport, workspace)?;
+    crate::remote_ssh::ssh_precheck(crate::remote_ssh::find_ssh_executable().is_some())?;
+    Ok(command_line)
 }
 
 fn sanitized_env_block<I>(vars: I) -> Vec<u16>
@@ -258,13 +410,149 @@ fn flush_text(pending: &mut Vec<u8>, tail: &mut Vec<u8>, on_output: &impl Fn(&[u
     }
 }
 
+/// Appends one output chunk to the shared ring buffer, keeping the newest tail.
+fn append_to_ring(ring: &Mutex<VecDeque<u8>>, chunk: &[u8]) {
+    if let Ok(mut ring) = ring.lock() {
+        ring.extend(chunk.iter().copied());
+        while ring.len() > RING_CAPACITY {
+            ring.pop_front();
+        }
+    }
+}
+
+/// Drains whatever a pipe currently holds and hands the bytes to `on_chunk`.
+/// Returns `false` once the pipe is finished with — broken/closed handle, EOF,
+/// or `on_chunk` rejecting the bytes — so the caller stops polling it.
+///
+/// # Safety
+/// `handle` must be a live read end of a pipe that no other thread reads, and
+/// `buffer` must be the scratch slice this call is allowed to fill.
+unsafe fn drain_pipe<F>(handle: HANDLE, buffer: &mut [u8], on_chunk: F) -> bool
+where
+    F: FnOnce(&[u8]) -> bool,
+{
+    let mut available: u32 = 0;
+    // A peek keeps the read non-blocking: an idle pipe must never park the
+    // thread that also has to notice the child exiting.
+    let peeked = PeekNamedPipe(
+        handle,
+        std::ptr::null_mut(),
+        0,
+        std::ptr::null_mut(),
+        &mut available,
+        std::ptr::null_mut(),
+    );
+    if peeked == 0 {
+        return false;
+    }
+    if available == 0 {
+        return true;
+    }
+    let mut read: u32 = 0;
+    let request = (available as usize).min(buffer.len()) as u32;
+    let ok = ReadFile(
+        handle,
+        buffer.as_mut_ptr(),
+        request,
+        &mut read,
+        std::ptr::null_mut(),
+    );
+    if ok == 0 || read == 0 {
+        return false;
+    }
+    on_chunk(&buffer[..read as usize])
+}
+
+/// Appends one chunk to the terminal's shared state. Empty chunks are not sent:
+/// a sanitized stderr line can disappear entirely.
+fn emit_terminal_chunk(
+    chunk: &[u8],
+    ring: &Mutex<VecDeque<u8>>,
+    sender: &SyncSender<ReaderMessage>,
+) -> bool {
+    if chunk.is_empty() {
+        return true;
+    }
+    append_to_ring(ring, chunk);
+    sender.send(ReaderMessage::Data(chunk.to_vec())).is_ok()
+}
+
+/// Buffers stderr until a newline and sanitizes each complete line before it
+/// reaches the ring or `terminal://output` (NFR-005). Splitting on bytes keeps a
+/// multi-byte UTF-8 sequence split across reads intact until its line is complete.
+fn feed_sanitized_stderr(
+    raw: &[u8],
+    tail: &mut Vec<u8>,
+    ring: &Mutex<VecDeque<u8>>,
+    sender: &SyncSender<ReaderMessage>,
+) -> bool {
+    tail.extend_from_slice(raw);
+    while let Some(end) = tail.iter().position(|byte| *byte == b'\n') {
+        let line: Vec<u8> = tail.drain(..=end).collect();
+        let sanitized = crate::remote_ssh::sanitize_stderr(&String::from_utf8_lossy(&line));
+        if !emit_terminal_chunk(sanitized.as_bytes(), ring, sender) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Flushes a final stderr line that never got a newline, sanitized the same way.
+fn flush_sanitized_stderr(
+    tail: &mut Vec<u8>,
+    ring: &Mutex<VecDeque<u8>>,
+    sender: &SyncSender<ReaderMessage>,
+) -> bool {
+    if tail.is_empty() {
+        return true;
+    }
+    let raw = std::mem::take(tail);
+    let sanitized = crate::remote_ssh::sanitize_stderr(&String::from_utf8_lossy(&raw));
+    emit_terminal_chunk(sanitized.as_bytes(), ring, sender)
+}
+
+/// Reads the child's exit status without blocking; the child lives behind its
+/// own mutex so the terminal-state lock is never held while waiting.
+#[cfg(test)]
+fn ssh_exit_status(child: &Mutex<std::process::Child>) -> Option<std::process::ExitStatus> {
+    let mut guard = child
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.try_wait().ok().flatten()
+}
+
+/// Collects the exit code once the output thread is winding down, giving the
+/// kernel a bounded moment to publish the status.
+#[cfg(test)]
+fn wait_for_ssh_exit(child: &Mutex<std::process::Child>) -> i32 {
+    let deadline = Instant::now() + SSH_EXIT_WAIT;
+    loop {
+        if let Some(status) = ssh_exit_status(child) {
+            return status.code().unwrap_or(-1);
+        }
+        if Instant::now() >= deadline {
+            return -1;
+        }
+        std::thread::sleep(SSH_POLL_INTERVAL);
+    }
+}
+
 struct SpawnConfig<'a> {
     id: String,
+    /// Local working directory handed to CreateProcessW.
     cwd: &'a Path,
+    /// Reported `TerminalInfo.cwd`; SSH keeps its POSIX workspace path here.
+    display_cwd: Option<&'a str>,
     cols: u16,
     rows: u16,
     command_line: &'a str,
     shell: String,
+    kind: &'a str,
+    profile_id: Option<String>,
+    /// Restrict the child environment to the SSH allowlist.
+    ssh_env: bool,
+    /// Capture stderr through its own pipe and sanitize it line by line.
+    sanitize_stderr: bool,
 }
 
 fn spawn_terminal_with<O, E>(
@@ -279,10 +567,15 @@ where
     let SpawnConfig {
         id,
         cwd,
+        display_cwd,
         cols,
         rows,
         command_line,
         shell,
+        kind,
+        profile_id,
+        ssh_env,
+        sanitize_stderr,
     } = config;
     let (cols, rows) = clamp_size(cols, rows);
     // SAFETY: the whole block follows the documented ConPTY + CreateProcessW
@@ -303,6 +596,22 @@ where
             CloseHandle(input_write);
             return Err("无法创建终端输出管道".to_string());
         }
+        let mut stderr_read: HANDLE = std::ptr::null_mut();
+        let mut stderr_write: HANDLE = std::ptr::null_mut();
+        if sanitize_stderr {
+            let attributes = SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: std::ptr::null_mut(),
+                bInheritHandle: 1,
+            };
+            if CreatePipe(&mut stderr_read, &mut stderr_write, &attributes, 0) == 0 {
+                CloseHandle(input_read);
+                CloseHandle(input_write);
+                CloseHandle(output_read);
+                CloseHandle(output_write);
+                return Err("无法创建终端错误输出管道".to_string());
+            }
+        }
 
         let mut hpc: HPCON = 0;
         let result = CreatePseudoConsole(
@@ -320,6 +629,10 @@ where
         if result < 0 {
             CloseHandle(input_write);
             CloseHandle(output_read);
+            if !stderr_read.is_null() {
+                CloseHandle(stderr_read);
+                CloseHandle(stderr_write);
+            }
             return Err(format!("无法创建终端会话（HRESULT {result}）"));
         }
 
@@ -328,17 +641,38 @@ where
         // A zeroed STARTUPINFOEXW would let the child inherit the parent's
         // redirected std handles instead of attaching to the pseudoconsole.
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-        startup.StartupInfo.hStdInput = INVALID_HANDLE_VALUE;
-        startup.StartupInfo.hStdOutput = INVALID_HANDLE_VALUE;
-        startup.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
+        if sanitize_stderr {
+            // NULL keeps stdin/stdout on the pseudoconsole while stderr is
+            // redirected; INVALID_HANDLE_VALUE would break the console handles
+            // as soon as any one standard handle is a real pipe.
+            startup.StartupInfo.hStdInput = std::ptr::null_mut();
+            startup.StartupInfo.hStdOutput = std::ptr::null_mut();
+            startup.StartupInfo.hStdError = stderr_write;
+        } else {
+            startup.StartupInfo.hStdInput = INVALID_HANDLE_VALUE;
+            startup.StartupInfo.hStdOutput = INVALID_HANDLE_VALUE;
+            startup.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
+        }
+        let attribute_count = if sanitize_stderr { 2 } else { 1 };
         let mut attribute_size = 0usize;
-        InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut attribute_size);
+        InitializeProcThreadAttributeList(
+            std::ptr::null_mut(),
+            attribute_count,
+            0,
+            &mut attribute_size,
+        );
         let words = attribute_size.div_ceil(std::mem::size_of::<usize>()).max(1);
         let mut attribute_buffer = vec![0usize; words];
         let attributes = attribute_buffer.as_mut_ptr() as *mut core::ffi::c_void;
-        if InitializeProcThreadAttributeList(attributes, 1, 0, &mut attribute_size) == 0 {
+        if InitializeProcThreadAttributeList(attributes, attribute_count, 0, &mut attribute_size)
+            == 0
+        {
             CloseHandle(input_write);
             CloseHandle(output_read);
+            if !stderr_read.is_null() {
+                CloseHandle(stderr_read);
+                CloseHandle(stderr_write);
+            }
             ClosePseudoConsole(hpc);
             return Err("无法初始化终端属性".to_string());
         }
@@ -351,10 +685,27 @@ where
             std::ptr::null_mut(),
             std::ptr::null(),
         );
-        if updated == 0 {
+        let mut handles_updated = updated != 0;
+        if handles_updated && sanitize_stderr {
+            let inherited: [HANDLE; 1] = [stderr_write];
+            handles_updated = UpdateProcThreadAttribute(
+                attributes,
+                0,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                inherited.as_ptr() as *const core::ffi::c_void,
+                std::mem::size_of::<HANDLE>(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            ) != 0;
+        }
+        if !handles_updated {
             DeleteProcThreadAttributeList(attributes);
             CloseHandle(input_write);
             CloseHandle(output_read);
+            if !stderr_read.is_null() {
+                CloseHandle(stderr_read);
+                CloseHandle(stderr_write);
+            }
             ClosePseudoConsole(hpc);
             return Err("无法绑定终端属性".to_string());
         }
@@ -364,15 +715,22 @@ where
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();
-        let env_block = sanitized_env_block(std::env::vars_os());
+        let env_block = if ssh_env {
+            let vars = std::env::vars_os()
+                .filter(|(name, _)| crate::remote_ssh::is_ssh_env_allowed(&name.to_string_lossy()));
+            sanitized_env_block(vars)
+        } else {
+            sanitized_env_block(std::env::vars_os())
+        };
         let cwd_wide = wide(cwd);
         let mut process_info: PROCESS_INFORMATION = std::mem::zeroed();
+        let inherit_handles = if sanitize_stderr { 1 } else { 0 };
         let created = CreateProcessW(
             std::ptr::null(),
             command.as_mut_ptr(),
             std::ptr::null(),
             std::ptr::null(),
-            0,
+            inherit_handles,
             EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
             env_block.as_ptr() as *const core::ffi::c_void,
             cwd_wide.as_ptr(),
@@ -384,10 +742,17 @@ where
             let error = GetLastError();
             CloseHandle(input_write);
             CloseHandle(output_read);
+            if !stderr_read.is_null() {
+                CloseHandle(stderr_read);
+                CloseHandle(stderr_write);
+            }
             ClosePseudoConsole(hpc);
             return Err(format!("无法启动终端进程（错误 {error}）"));
         }
         CloseHandle(process_info.hThread);
+        if sanitize_stderr {
+            CloseHandle(stderr_write);
+        }
 
         let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
         let job = if job.is_null() {
@@ -425,8 +790,12 @@ where
             DUPLICATE_SAME_ACCESS,
         );
         if duplicated == 0 {
+            TerminateProcess(process_raw.raw(), 0);
             CloseHandle(output_read);
             CloseHandle(input_write);
+            if !stderr_read.is_null() {
+                CloseHandle(stderr_read);
+            }
             ClosePseudoConsole(hpc);
             return Err(format!(
                 "无法复制终端进程句柄：{}",
@@ -435,6 +804,11 @@ where
         }
         let reader_process = SendHandle::new(reader_handle);
         let reader_output = output_read as usize;
+        let reader_stderr = if sanitize_stderr {
+            Some(SendHandle::new(stderr_read))
+        } else {
+            None
+        };
         let reader_ring = Arc::clone(&ring);
         let reader_sender = sender.clone();
         let reader_stop = Arc::new(AtomicBool::new(false));
@@ -444,11 +818,33 @@ where
             .name("zoder-terminal-reader".to_string())
             .spawn(move || {
                 let output = SendHandle(reader_output);
+                let mut stderr = reader_stderr;
+                let mut stderr_tail: Vec<u8> = Vec::new();
                 let mut buffer = vec![0u8; READ_CHUNK];
                 let mut exited_at: Option<Instant> = None;
                 loop {
                     if reader_stop_flag.load(Ordering::SeqCst) {
                         break;
+                    }
+                    if let Some(pipe) = stderr.as_ref() {
+                        // SAFETY: this thread owns the read half of the stderr
+                        // pipe exclusively and the scratch buffer is in bounds.
+                        let alive = drain_pipe(pipe.raw(), &mut buffer, |chunk| {
+                            feed_sanitized_stderr(
+                                chunk,
+                                &mut stderr_tail,
+                                &reader_ring,
+                                &reader_sender,
+                            )
+                        });
+                        if !alive {
+                            stderr = None;
+                            let _ = flush_sanitized_stderr(
+                                &mut stderr_tail,
+                                &reader_ring,
+                                &reader_sender,
+                            );
+                        }
                     }
                     let mut available: u32 = 0;
                     let peeked = PeekNamedPipe(
@@ -476,12 +872,7 @@ where
                             break;
                         }
                         let chunk = &buffer[..read as usize];
-                        if let Ok(mut ring) = reader_ring.lock() {
-                            ring.extend(chunk.iter().copied());
-                            while ring.len() > RING_CAPACITY {
-                                ring.pop_front();
-                            }
-                        }
+                        append_to_ring(&reader_ring, chunk);
                         if reader_sender
                             .send(ReaderMessage::Data(chunk.to_vec()))
                             .is_err()
@@ -503,6 +894,14 @@ where
                     }
                     std::thread::sleep(Duration::from_millis(10));
                 }
+                if let Some(pipe) = stderr.as_ref() {
+                    let mut buffer = vec![0u8; READ_CHUNK];
+                    // SAFETY: same exclusive ownership as the loop above.
+                    let _ = drain_pipe(pipe.raw(), &mut buffer, |chunk| {
+                        feed_sanitized_stderr(chunk, &mut stderr_tail, &reader_ring, &reader_sender)
+                    });
+                }
+                let _ = flush_sanitized_stderr(&mut stderr_tail, &reader_ring, &reader_sender);
                 let mut code: u32 = 0;
                 let exited = WaitForSingleObject(reader_process.raw(), 5000) == 0
                     && GetExitCodeProcess(reader_process.raw(), &mut code) != 0;
@@ -514,6 +913,9 @@ where
                 TerminateProcess(process_raw.raw(), 0);
                 CloseHandle(output_read);
                 CloseHandle(input_write);
+                if !stderr_read.is_null() {
+                    CloseHandle(stderr_read);
+                }
                 ClosePseudoConsole(hpc);
                 format!("无法启动终端读取线程：{error}")
             })?;
@@ -534,19 +936,25 @@ where
 
         Ok(Terminal {
             id,
-            hpc,
-            input: SendHandle::new(input_write),
-            job,
-            process: process_raw,
-            cwd: cwd.to_string_lossy().into_owned(),
+            kind: kind.to_string(),
+            profile_id,
+            cwd: display_cwd
+                .map(str::to_string)
+                .unwrap_or_else(|| cwd.to_string_lossy().into_owned()),
             shell,
             cols,
             rows,
             ring,
             running,
             exit_code,
-            stop: reader_stop,
-            reader_done,
+            backend: TerminalBackend::Local {
+                hpc,
+                input: SendHandle::new(input_write),
+                job,
+                process: process_raw,
+                stop: reader_stop,
+                reader_done,
+            },
         })
     }
 }
@@ -603,10 +1011,16 @@ fn flush_loop<O, E>(
 
 const MAX_TERMINALS: usize = 8;
 
+fn lock_terminal_map<'a>(
+    state: &'a Mutex<HashMap<String, Terminal>>,
+) -> Result<std::sync::MutexGuard<'a, HashMap<String, Terminal>>, String> {
+    state.lock().map_err(|_| "终端状态不可用".to_string())
+}
+
 fn lock_state<'a>(
     state: &'a State<'_, TerminalState>,
 ) -> Result<std::sync::MutexGuard<'a, HashMap<String, Terminal>>, String> {
-    state.0.lock().map_err(|_| "终端状态不可用".to_string())
+    lock_terminal_map(&state.0)
 }
 
 fn terminal_by_id<'a>(
@@ -646,10 +1060,15 @@ fn spawn_for(
         SpawnConfig {
             id: id.to_string(),
             cwd: root,
+            display_cwd: None,
             cols: DEFAULT_COLS,
             rows: DEFAULT_ROWS,
             command_line,
             shell: shell.to_string(),
+            kind: "local",
+            profile_id: None,
+            ssh_env: false,
+            sanitize_stderr: false,
         },
         move |chunk| {
             let _ = output_app.emit(
@@ -674,10 +1093,16 @@ fn spawn_for(
 
 #[tauri::command(async)]
 pub fn terminal_start(
+    backend: State<'_, crate::goose::BackendState>,
     app: AppHandle,
     state: State<'_, TerminalState>,
     workspace: String,
 ) -> Result<TerminalInfo, String> {
+    // FR-005: this command spawns a *local* PowerShell. Under a declared-remote
+    // scope the `workspace` string is a POSIX path, so it must not be canonicalized
+    // into a local directory and given a shell -- the same guard the path commands in
+    // `workspace.rs` carry, taken before any filesystem or process action.
+    crate::workspace_scope::require_local_scope(&backend)?;
     let root = validate_workspace(&workspace)?;
     {
         let guard = lock_state(&state)?;
@@ -694,11 +1119,221 @@ pub fn terminal_start(
     Ok(info)
 }
 
-#[tauri::command(async)]
-pub fn terminal_input(
-    state: State<'_, TerminalState>,
+/// Creates a Terminal entry for an SSH session. The `cwd` is kept as-is (POSIX
+/// format) since it refers to a remote path that must not be normalized through
+/// the local filesystem. The child is boxed behind its own mutex so the output
+/// thread can poll it without touching the terminal-state lock.
+#[cfg(test)]
+fn create_ssh_terminal(
     id: String,
-    data: String,
+    cwd: String,
+    profile_id: String,
+    child: Option<std::process::Child>,
+) -> Terminal {
+    Terminal {
+        id,
+        kind: "ssh".to_string(),
+        profile_id: Some(profile_id),
+        cwd,
+        shell: "ssh".to_string(),
+        cols: DEFAULT_COLS,
+        rows: DEFAULT_ROWS,
+        ring: Arc::new(Mutex::new(VecDeque::new())),
+        running: Arc::new(AtomicBool::new(true)),
+        exit_code: Arc::new(Mutex::new(None)),
+        backend: TerminalBackend::Ssh {
+            child: child.map(|child| Arc::new(Mutex::new(child))),
+            stop: Arc::new(AtomicBool::new(false)),
+        },
+    }
+}
+
+/// Pumps an SSH child's stdout/stderr into the same ring and `terminal://output`
+/// path a local terminal uses (stdout raw, stderr sanitized line by line),
+/// then reports the exit through `terminal://exit`
+/// (T012 finding d: nothing read the pipes, so the ring stayed empty, a full
+/// pipe stalled the child, and `running`/`exitCode` never changed).
+///
+/// Both read handles are taken out of the child before any thread starts, and
+/// the child itself is only locked for a non-blocking `try_wait`, so no reader
+/// thread can hold or wait on the terminal-state lock.
+#[cfg(test)]
+fn start_ssh_pump<O, E>(terminal: &Terminal, on_output: O, on_exit: E) -> Result<(), String>
+where
+    O: Fn(&[u8]) + Send + 'static,
+    E: Fn(i32) + Send + 'static,
+{
+    let TerminalBackend::Ssh { child, stop } = &terminal.backend else {
+        return Err("仅 SSH 终端支持输出线程".to_string());
+    };
+    let Some(child) = child else {
+        return Ok(());
+    };
+    let (stdout, stderr) = {
+        let mut guard = child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        (guard.stdout.take(), guard.stderr.take())
+    };
+    let (sender, receiver) = sync_channel::<ReaderMessage>(32);
+    let ring = Arc::clone(&terminal.ring);
+    let pump_child = Arc::clone(child);
+    let pump_stop = Arc::clone(stop);
+    std::thread::Builder::new()
+        .name("zoder-ssh-reader".to_string())
+        .spawn(move || {
+            let mut buffer = vec![0u8; READ_CHUNK];
+            let mut stdout = stdout;
+            let mut stderr = stderr;
+            let mut stderr_tail: Vec<u8> = Vec::new();
+            let mut code: Option<i32> = None;
+            let mut draining_since: Option<Instant> = None;
+            loop {
+                if pump_stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                let mut writers_open = false;
+                if let Some(pipe) = stdout.as_ref() {
+                    // SAFETY: this thread took the read half from the child and
+                    // is its only reader; the buffer slice is in bounds and the
+                    // child keeps the pipe alive.
+                    let alive = unsafe {
+                        drain_pipe(pipe.as_raw_handle(), &mut buffer, |chunk| {
+                            emit_terminal_chunk(chunk, &ring, &sender)
+                        })
+                    };
+                    if alive {
+                        writers_open = true;
+                    } else {
+                        stdout = None;
+                    }
+                }
+                if let Some(pipe) = stderr.as_ref() {
+                    // SAFETY: as above — a read half owned exclusively by this
+                    // thread, drained into a buffer it also owns.
+                    let alive = unsafe {
+                        drain_pipe(pipe.as_raw_handle(), &mut buffer, |chunk| {
+                            feed_sanitized_stderr(chunk, &mut stderr_tail, &ring, &sender)
+                        })
+                    };
+                    if alive {
+                        writers_open = true;
+                    } else {
+                        stderr = None;
+                        let _ = flush_sanitized_stderr(&mut stderr_tail, &ring, &sender);
+                    }
+                }
+                match ssh_exit_status(&pump_child) {
+                    Some(status) => {
+                        code = Some(status.code().unwrap_or(-1));
+                        if !writers_open {
+                            break;
+                        }
+                        // The tail can still be in flight when the process is
+                        // already gone, so keep draining for a short window.
+                        let seen = *draining_since.get_or_insert_with(Instant::now);
+                        if seen.elapsed() >= SSH_DRAIN_GRACE {
+                            break;
+                        }
+                    }
+                    None => draining_since = None,
+                }
+                std::thread::sleep(SSH_POLL_INTERVAL);
+            }
+            let _ = flush_sanitized_stderr(&mut stderr_tail, &ring, &sender);
+            let code = code.unwrap_or_else(|| wait_for_ssh_exit(&pump_child));
+            let _ = sender.send(ReaderMessage::Exit(code));
+        })
+        .map_err(|error| format!("无法启动 SSH 输出线程：{error}"))?;
+
+    let flusher_running = Arc::clone(&terminal.running);
+    let flusher_exit = Arc::clone(&terminal.exit_code);
+    std::thread::Builder::new()
+        .name("zoder-ssh-flusher".to_string())
+        .spawn(move || flush_loop(receiver, on_output, on_exit, flusher_running, flusher_exit))
+        .map_err(|error| {
+            stop.store(true, Ordering::SeqCst);
+            format!("无法启动 SSH 刷新线程：{error}")
+        })?;
+    Ok(())
+}
+
+fn spawn_ssh_for(
+    app: &AppHandle,
+    id: &str,
+    workspace: &str,
+    profile_id: &str,
+    command_line: &str,
+) -> Result<Terminal, String> {
+    let local_cwd = std::env::temp_dir();
+    let output_id = id.to_string();
+    let exit_id = id.to_string();
+    let output_app = app.clone();
+    let exit_app = app.clone();
+    spawn_terminal_with(
+        SpawnConfig {
+            id: id.to_string(),
+            cwd: &local_cwd,
+            display_cwd: Some(workspace),
+            cols: DEFAULT_COLS,
+            rows: DEFAULT_ROWS,
+            command_line,
+            shell: "ssh".to_string(),
+            kind: "ssh",
+            profile_id: Some(profile_id.to_string()),
+            ssh_env: true,
+            sanitize_stderr: true,
+        },
+        move |chunk| {
+            let _ = output_app.emit(
+                "terminal://output",
+                TerminalOutput {
+                    id: output_id.clone(),
+                    data: String::from_utf8_lossy(chunk).into_owned(),
+                },
+            );
+        },
+        move |code| {
+            let _ = exit_app.emit(
+                "terminal://exit",
+                TerminalExit {
+                    id: exit_id.clone(),
+                    code,
+                },
+            );
+        },
+    )
+}
+
+#[tauri::command(async)]
+pub async fn terminal_start_ssh(
+    profile_id: String,
+    workspace: String,
+    app: AppHandle,
+    backend_state: State<'_, crate::goose::BackendState>,
+    state: State<'_, TerminalState>,
+) -> Result<TerminalInfo, String> {
+    let command_line = resolve_ssh_terminal(&profile_id, &workspace)?;
+    {
+        let guard = lock_terminal_map(&state.0)?;
+        if guard.len() >= MAX_TERMINALS {
+            return Err("终端数量已达上限".to_string());
+        }
+    }
+    let id = crate::goose::generate_token();
+    let terminal = spawn_ssh_for(&app, &id, &workspace, &profile_id, &command_line)?;
+    let info = terminal.info();
+    let mut guard = lock_terminal_map(&state.0)?;
+    insert_terminal(&mut guard, terminal)?;
+
+    let _ = backend_state;
+    Ok(info)
+}
+
+fn write_terminal_input(
+    state: &Mutex<HashMap<String, Terminal>>,
+    id: &str,
+    data: &str,
 ) -> Result<(), String> {
     let bytes = data.as_bytes();
     if bytes.is_empty() {
@@ -710,15 +1345,20 @@ pub fn terminal_input(
     // Never hold the terminal lock while writing: a child that stops reading
     // would block the pipe and freeze stop/resize behind the same lock.
     let handle: HANDLE = {
-        let mut guard = lock_state(&state)?;
-        let terminal = terminal_by_id(&mut guard, &id)?;
+        let mut guard = lock_terminal_map(state)?;
+        let terminal = terminal_by_id(&mut guard, id)?;
+        let input = match &terminal.backend {
+            TerminalBackend::Local { input, .. } => input,
+            #[cfg(test)]
+            TerminalBackend::Ssh { .. } => return Err("SSH 终端不支持直接输入".to_string()),
+        };
         let mut duplicate: HANDLE = std::ptr::null_mut();
         // SAFETY: the source handle is live while the state lock is held, and
         // the duplicate is an independent handle that this thread owns.
         let duplicated = unsafe {
             DuplicateHandle(
                 GetCurrentProcess(),
-                terminal.input.raw(),
+                input.raw(),
                 GetCurrentProcess(),
                 &mut duplicate,
                 0,
@@ -762,32 +1402,56 @@ pub fn terminal_input(
 }
 
 #[tauri::command(async)]
+pub fn terminal_input(
+    state: State<'_, TerminalState>,
+    id: String,
+    data: String,
+) -> Result<(), String> {
+    write_terminal_input(&state.0, &id, &data)
+}
+
+fn resize_terminal(
+    state: &Mutex<HashMap<String, Terminal>>,
+    id: &str,
+    cols: u16,
+    rows: u16,
+) -> Result<TerminalInfo, String> {
+    let mut guard = lock_terminal_map(state)?;
+    let terminal = terminal_by_id(&mut guard, id)?;
+    let (cols, rows) = clamp_size(cols, rows);
+    match &terminal.backend {
+        TerminalBackend::Local { hpc, .. } => {
+            // SAFETY: `hpc` is a live pseudoconsole owned by the terminal held
+            // under the state lock; ResizePseudoConsole only reads it.
+            let result = unsafe {
+                ResizePseudoConsole(
+                    *hpc,
+                    COORD {
+                        X: cols as i16,
+                        Y: rows as i16,
+                    },
+                )
+            };
+            if result < 0 {
+                return Err(format!("无法调整终端尺寸（HRESULT {result}）"));
+            }
+        }
+        #[cfg(test)]
+        TerminalBackend::Ssh { .. } => return Err("SSH 终端不支持调整尺寸".to_string()),
+    }
+    terminal.cols = cols;
+    terminal.rows = rows;
+    Ok(terminal.info())
+}
+
+#[tauri::command(async)]
 pub fn terminal_resize(
     state: State<'_, TerminalState>,
     id: String,
     cols: u16,
     rows: u16,
 ) -> Result<TerminalInfo, String> {
-    let mut guard = lock_state(&state)?;
-    let terminal = terminal_by_id(&mut guard, &id)?;
-    let (cols, rows) = clamp_size(cols, rows);
-    // SAFETY: `terminal.hpc` is a live pseudoconsole owned by the terminal held
-    // under the state lock; ResizePseudoConsole only reads it.
-    let result = unsafe {
-        ResizePseudoConsole(
-            terminal.hpc,
-            COORD {
-                X: cols as i16,
-                Y: rows as i16,
-            },
-        )
-    };
-    if result < 0 {
-        return Err(format!("无法调整终端尺寸（HRESULT {result}）"));
-    }
-    terminal.cols = cols;
-    terminal.rows = rows;
-    Ok(terminal.info())
+    resize_terminal(&state.0, &id, cols, rows)
 }
 
 #[tauri::command(async)]
@@ -820,28 +1484,92 @@ pub fn terminal_list(state: State<'_, TerminalState>) -> Result<Vec<TerminalInfo
     Ok(guard.values().map(Terminal::info).collect())
 }
 
+#[derive(Debug, PartialEq)]
+enum RestartTarget {
+    Local,
+    Ssh {
+        profile_id: String,
+        workspace: String,
+    },
+}
+
+fn restart_target(terminal: &Terminal) -> Result<RestartTarget, String> {
+    if terminal.kind == "ssh" {
+        let profile_id = terminal
+            .profile_id
+            .clone()
+            .ok_or_else(|| "SSH 终端缺少后端配置引用".to_string())?;
+        Ok(RestartTarget::Ssh {
+            profile_id,
+            workspace: terminal.cwd.clone(),
+        })
+    } else {
+        Ok(RestartTarget::Local)
+    }
+}
+
 #[tauri::command(async)]
 pub fn terminal_restart(
+    backend: State<'_, crate::goose::BackendState>,
     app: AppHandle,
     state: State<'_, TerminalState>,
     id: String,
     workspace: String,
 ) -> Result<TerminalInfo, String> {
-    let root = validate_workspace(&workspace)?;
-    let (_, command_line) = powershell_command();
-    let removed = {
-        let mut guard = lock_state(&state)?;
-        take_terminal(&mut guard, &id)
+    let target = {
+        let guard = lock_terminal_map(&state.0)?;
+        let terminal = guard.get(&id).ok_or_else(|| "终端未启动".to_string())?;
+        restart_target(terminal)?
     };
-    drop(removed);
-    let terminal = spawn_for(&app, &id, &root, &command_line, "PowerShell")?;
-    let info = terminal.info();
-    let mut guard = lock_state(&state)?;
-    if guard.len() >= MAX_TERMINALS {
-        return Err("终端数量已达上限".to_string());
+    match target {
+        RestartTarget::Local => {
+            // Same reasoning as `terminal_start`: the restart path re-spawns a local shell at
+            // the validated workspace, so the scope is decided before anything is touched --
+            // including before the entry is taken out of the map, which would otherwise leave a
+            // remote-scoped call having mutated local terminal state.
+            crate::workspace_scope::require_local_scope(&backend)?;
+            let root = validate_workspace(&workspace)?;
+            let (_, command_line) = powershell_command();
+            let removed = {
+                let mut guard = lock_terminal_map(&state.0)?;
+                take_terminal(&mut guard, &id)
+            };
+            let Some(old) = removed else {
+                return Err("终端未启动".to_string());
+            };
+            drop(old);
+            let terminal = spawn_for(&app, &id, &root, &command_line, "PowerShell")?;
+            let info = terminal.info();
+            let mut guard = lock_terminal_map(&state.0)?;
+            if guard.len() >= MAX_TERMINALS {
+                return Err("终端数量已达上限".to_string());
+            }
+            guard.insert(id, terminal);
+            Ok(info)
+        }
+        RestartTarget::Ssh {
+            profile_id,
+            workspace: remote_workspace,
+        } => {
+            let command_line = resolve_ssh_terminal(&profile_id, &remote_workspace)?;
+            let removed = {
+                let mut guard = lock_terminal_map(&state.0)?;
+                take_terminal(&mut guard, &id)
+            };
+            let Some(old) = removed else {
+                return Err("终端未启动".to_string());
+            };
+            drop(old);
+            let terminal = spawn_ssh_for(&app, &id, &remote_workspace, &profile_id, &command_line)?;
+            let info = terminal.info();
+            let mut guard = lock_terminal_map(&state.0)?;
+            if guard.len() >= MAX_TERMINALS {
+                return Err("终端数量已达上限".to_string());
+            }
+            guard.insert(id, terminal);
+            Ok(info)
+        }
     }
-    guard.insert(id, terminal);
-    Ok(info)
 }
 
 #[tauri::command(async)]
@@ -862,6 +1590,30 @@ mod tests {
 
     fn cmd_line(command: &str) -> String {
         format!("cmd.exe /C \"{command}\"")
+    }
+
+    /// Extracts the local backend's input handle for test writes.
+    fn local_input(terminal: &Terminal) -> &SendHandle {
+        match &terminal.backend {
+            TerminalBackend::Local { input, .. } => input,
+            TerminalBackend::Ssh { .. } => panic!("expected local terminal"),
+        }
+    }
+
+    /// Extracts the local backend's HPCON for test resizes.
+    fn local_hpc(terminal: &Terminal) -> HPCON {
+        match &terminal.backend {
+            TerminalBackend::Local { hpc, .. } => *hpc,
+            TerminalBackend::Ssh { .. } => panic!("expected local terminal"),
+        }
+    }
+
+    /// Takes the local backend's process handle for test manipulation.
+    fn take_local_process(terminal: &mut Terminal) -> SendHandle {
+        match &mut terminal.backend {
+            TerminalBackend::Local { process, .. } => std::mem::replace(process, SendHandle(0)),
+            TerminalBackend::Ssh { .. } => panic!("expected local terminal"),
+        }
     }
 
     fn spawn_test<O, E>(command: &str, on_output: O, on_exit: E) -> Result<Terminal, String>
@@ -886,10 +1638,15 @@ mod tests {
             SpawnConfig {
                 id: id.to_string(),
                 cwd: Path::new("C:\\"),
+                display_cwd: None,
                 cols: 80,
                 rows: 24,
                 command_line: command,
                 shell: "cmd.exe".to_string(),
+                kind: "local",
+                profile_id: None,
+                ssh_env: false,
+                sanitize_stderr: false,
             },
             on_output,
             on_exit,
@@ -952,7 +1709,7 @@ mod tests {
             let bytes = b"echo terminal-input\r\nexit\r\n";
             let mut written = 0u32;
             WriteFile(
-                terminal.input.raw(),
+                local_input(&terminal).raw(),
                 bytes.as_ptr(),
                 bytes.len() as u32,
                 &mut written,
@@ -982,7 +1739,7 @@ mod tests {
         .unwrap();
 
         // SAFETY: the terminal is alive and `hpc` is its live pseudoconsole.
-        let resized = unsafe { ResizePseudoConsole(terminal.hpc, COORD { X: 120, Y: 40 }) };
+        let resized = unsafe { ResizePseudoConsole(local_hpc(&terminal), COORD { X: 120, Y: 40 }) };
         assert!(resized >= 0);
         std::thread::sleep(Duration::from_millis(400));
         // SAFETY: the terminal is alive and owns `input`; the byte slice is
@@ -991,7 +1748,7 @@ mod tests {
             let bytes = b"mode con\r\nexit\r\n";
             let mut written = 0u32;
             WriteFile(
-                terminal.input.raw(),
+                local_input(&terminal).raw(),
                 bytes.as_ptr(),
                 bytes.len() as u32,
                 &mut written,
@@ -1057,7 +1814,7 @@ mod tests {
 
         // Simulate Drop closing the terminal's handle while the reader is still
         // draining; the reader must keep working through its own duplicate.
-        let terminal_handle = std::mem::replace(&mut terminal.process, SendHandle(0)).0;
+        let terminal_handle = take_local_process(&mut terminal).0;
         // SAFETY: we just took ownership of the original handle and close it
         // once, simulating Terminal::drop while the reader keeps its duplicate.
         unsafe {
@@ -1070,7 +1827,7 @@ mod tests {
             let bytes = b"echo alive\r\nexit\r\n";
             let mut written = 0u32;
             WriteFile(
-                terminal.input.raw(),
+                local_input(&terminal).raw(),
                 bytes.as_ptr(),
                 bytes.len() as u32,
                 &mut written,
@@ -1195,5 +1952,611 @@ mod tests {
         assert!(!terminals.contains_key("a"));
         assert!(terminals.get("b").unwrap().running.load(Ordering::SeqCst));
         assert!(take_terminal(&mut terminals, "missing").is_none());
+    }
+
+    // ---- T012: SSH terminal tests ----------------------------------------
+
+    #[test]
+    fn terminal_info_includes_kind_and_profile_id() {
+        // Local terminal: kind="local", profile_id=None
+        let local = spawn_test_id("loc", "cmd.exe /Q", |_| {}, |_| {}).unwrap();
+        let info = local.info();
+        assert_eq!(info.kind, "local");
+        assert!(info.profile_id.is_none());
+        let json = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["kind"], "local");
+        assert!(json["profileId"].is_null());
+        drop(local);
+
+        // SSH terminal: kind="ssh", profile_id=Some(...)
+        let ssh = create_ssh_terminal(
+            "ssh-1".to_string(),
+            "/home/deploy/project".to_string(),
+            "my-profile".to_string(),
+            None,
+        );
+        let info = ssh.info();
+        assert_eq!(info.kind, "ssh");
+        assert_eq!(info.profile_id.as_deref(), Some("my-profile"));
+        let json = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["kind"], "ssh");
+        assert_eq!(json["profileId"], "my-profile");
+    }
+
+    #[test]
+    fn terminal_start_ssh_creates_ssh_terminal() {
+        let terminal = create_ssh_terminal(
+            "ssh-test".to_string(),
+            "/home/user/workspace".to_string(),
+            "profile-abc".to_string(),
+            None,
+        );
+        assert_eq!(terminal.kind, "ssh");
+        assert_eq!(terminal.profile_id.as_deref(), Some("profile-abc"));
+        assert_eq!(terminal.shell, "ssh");
+        let info = terminal.info();
+        assert_eq!(info.kind, "ssh");
+        assert_eq!(info.profile_id.as_deref(), Some("profile-abc"));
+        assert!(info.running);
+    }
+
+    #[test]
+    fn ssh_terminal_preserves_posix_cwd() {
+        let posix_paths = [
+            "/home/deploy/project",
+            "/usr/local/bin",
+            "/tmp/build output/with spaces",
+        ];
+        for path in &posix_paths {
+            let terminal = create_ssh_terminal(
+                format!("ssh-{path}"),
+                path.to_string(),
+                "prof".to_string(),
+                None,
+            );
+            let info = terminal.info();
+            // The cwd must be preserved exactly — no backslash conversion, no
+            // canonicalization, no normalization of any kind.
+            assert_eq!(info.cwd, *path, "POSIX cwd was modified for {path}");
+        }
+    }
+
+    // ---- T014: SSH output reader + lifecycle tests -------------------------
+
+    /// Spawns a child shaped like the SSH one — `Stdio::null()` stdin plus
+    /// piped stdout/stderr, exactly what `remote_ssh::build_ssh_command` builds
+    /// — so the reader thread can be exercised without a remote host.
+    fn ssh_like_child(program: &str, args: &[&str]) -> std::process::Child {
+        std::process::Command::new(program)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("failed to spawn the stand-in ssh child")
+    }
+
+    /// Runs a short `cmd.exe` one-liner as the stand-in SSH child.
+    fn ssh_script_child(script: &str) -> std::process::Child {
+        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+        ssh_like_child(
+            &format!("{system_root}\\System32\\cmd.exe"),
+            &["/C", script],
+        )
+    }
+
+    /// A long-running child with no grandchild to outlive it, standing in for a
+    /// live SSH session.
+    fn ssh_session_child() -> std::process::Child {
+        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+        ssh_like_child(
+            &format!("{system_root}\\System32\\ping.exe"),
+            &["-n", "120", "127.0.0.1"],
+        )
+    }
+
+    /// Mirrors `terminal_snapshot`'s read without needing a Tauri `State`.
+    fn ring_text(terminal: &Terminal) -> String {
+        let ring = terminal
+            .ring
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let bytes: Vec<u8> = ring.iter().copied().collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    /// Reports whether the OS process for `pid` is still running.
+    fn process_is_alive(pid: u32) -> bool {
+        use windows_sys::Win32::System::Threading::OpenProcess;
+        // A query-only handle is enough for `GetExitCodeProcess` and needs no
+        // `SYNCHRONIZE` right, unlike waiting on the process handle directly.
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        const STILL_ACTIVE: u32 = 259;
+        // SAFETY: the handle is opened for a process this test spawned, read once
+        // and closed on every path.
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return false;
+            }
+            let mut code: u32 = 0;
+            let read = GetExitCodeProcess(handle, &mut code);
+            CloseHandle(handle);
+            read != 0 && code == STILL_ACTIVE
+        }
+    }
+
+    #[test]
+    fn ssh_output_replays_from_the_ring() {
+        let child = ssh_script_child("echo ssh-line-1&& echo ssh-line-2");
+        let terminal = create_ssh_terminal(
+            "ssh-replay".to_string(),
+            "/srv/app".to_string(),
+            "prod".to_string(),
+            Some(child),
+        );
+        let streamed = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&streamed);
+        let (tx, rx) = std::sync::mpsc::channel();
+        start_ssh_pump(
+            &terminal,
+            move |chunk| sink.lock().unwrap().extend_from_slice(chunk),
+            move |code| {
+                let _ = tx.send(code);
+            },
+        )
+        .unwrap();
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("ssh child produced no exit event");
+
+        // The ring holds the same bytes the events carried, which is what a
+        // remounted panel reads back through `terminal_snapshot`.
+        let replayed = ring_text(&terminal);
+        assert!(
+            replayed.contains("ssh-line-1") && replayed.contains("ssh-line-2"),
+            "ring was empty: {replayed:?}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&streamed.lock().unwrap()).into_owned(),
+            replayed
+        );
+    }
+
+    #[test]
+    fn ssh_stderr_reaches_the_ring_too() {
+        let child = ssh_script_child("echo on-stdout&& echo on-stderr 1>&2");
+        let terminal = create_ssh_terminal(
+            "ssh-stderr".to_string(),
+            "/srv/app".to_string(),
+            "prod".to_string(),
+            Some(child),
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        start_ssh_pump(
+            &terminal,
+            |_| {},
+            move |code| {
+                let _ = tx.send(code);
+            },
+        )
+        .unwrap();
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("ssh child produced no exit event");
+
+        let replayed = ring_text(&terminal);
+        assert!(replayed.contains("on-stdout"), "{replayed:?}");
+        assert!(replayed.contains("on-stderr"), "{replayed:?}");
+    }
+
+    #[test]
+    fn ssh_terminal_stderr_is_sanitized_before_the_ring_and_stream() {
+        let child = ssh_script_child(
+            r"echo on-stdout&& echo Identity file C:\Users\secret\.ssh\id_rsa not accessible 1>&2&& echo Password prompt 1>&2&& echo on-stderr 1>&2",
+        );
+        let terminal = create_ssh_terminal(
+            "ssh-stderr-sensitive".to_string(),
+            "/srv/app".to_string(),
+            "prod".to_string(),
+            Some(child),
+        );
+        let streamed = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&streamed);
+        let (tx, rx) = std::sync::mpsc::channel();
+        start_ssh_pump(
+            &terminal,
+            move |chunk| sink.lock().unwrap().extend_from_slice(chunk),
+            move |code| {
+                let _ = tx.send(code);
+            },
+        )
+        .unwrap();
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("ssh child produced no exit event");
+
+        let replayed = ring_text(&terminal);
+        let streamed = String::from_utf8_lossy(&streamed.lock().unwrap()).into_owned();
+        for output in [&replayed, &streamed] {
+            assert!(output.contains("on-stdout"), "{output:?}");
+            assert!(output.contains("on-stderr"), "{output:?}");
+            let lower = output.to_lowercase();
+            assert!(!lower.contains("identity"), "{output:?}");
+            assert!(!lower.contains("id_rsa"), "{output:?}");
+            assert!(!lower.contains("password"), "{output:?}");
+        }
+        assert_eq!(streamed, replayed);
+    }
+
+    #[test]
+    fn ssh_exit_marks_the_terminal_stopped_with_its_code() {
+        let child = ssh_script_child("exit 7");
+        let terminal = create_ssh_terminal(
+            "ssh-exit".to_string(),
+            "/srv/app".to_string(),
+            "prod".to_string(),
+            Some(child),
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        start_ssh_pump(
+            &terminal,
+            |_| {},
+            move |code| {
+                let _ = tx.send(code);
+            },
+        )
+        .unwrap();
+        assert!(terminal.info().running);
+        assert_eq!(terminal.info().exit_code, None);
+
+        let code = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("ssh exit was never reported");
+        assert_eq!(code, 7);
+        // The state the tab label and the header read from.
+        assert!(!terminal.running.load(Ordering::SeqCst));
+        assert_eq!(
+            *terminal
+                .exit_code
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            Some(7)
+        );
+        let info = terminal.info();
+        assert!(!info.running);
+        assert_eq!(info.exit_code, Some(7));
+        assert_eq!(info.kind, "ssh");
+    }
+
+    #[test]
+    fn closing_an_ssh_tab_kills_and_waits_the_child() {
+        let child = ssh_session_child();
+        let pid = child.id();
+        let terminal = create_ssh_terminal(
+            "ssh-close".to_string(),
+            "/srv/app".to_string(),
+            "prod".to_string(),
+            Some(child),
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        start_ssh_pump(
+            &terminal,
+            |_| {},
+            move |code| {
+                let _ = tx.send(code);
+            },
+        )
+        .unwrap();
+        let mut terminals: HashMap<String, Terminal> = HashMap::new();
+        terminals.insert("ssh-close".to_string(), terminal);
+        assert!(process_is_alive(pid), "stand-in session never started");
+
+        let started = Instant::now();
+        let removed = take_terminal(&mut terminals, "ssh-close").expect("ssh tab missing");
+        drop(removed);
+
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "closing an ssh tab blocked for {:?}",
+            started.elapsed()
+        );
+        // Only the kill in `Terminal::drop` can end a 120-second ping this early,
+        // and the exit event proves the reader noticed it instead of leaking.
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("no exit event after closing the ssh tab");
+        assert!(
+            !process_is_alive(pid),
+            "the ssh child survived closing the tab"
+        );
+        assert!(terminals.is_empty());
+    }
+
+    #[test]
+    fn stopping_every_terminal_closes_the_ssh_child() {
+        let child = ssh_session_child();
+        let pid = child.id();
+        let ssh = create_ssh_terminal(
+            "ssh-all".to_string(),
+            "/srv/app".to_string(),
+            "prod".to_string(),
+            Some(child),
+        );
+        let mut terminals: HashMap<String, Terminal> = HashMap::new();
+        terminals.insert("ssh-all".to_string(), ssh);
+
+        let removed = drain_all_terminals(&mut terminals);
+
+        assert!(terminals.is_empty());
+        drop(removed);
+        assert!(!process_is_alive(pid), "ssh child survived stop_all");
+    }
+
+    #[test]
+    fn an_ssh_tab_joins_the_local_tabs_in_the_list() {
+        let mut terminals: HashMap<String, Terminal> = HashMap::new();
+        let local = spawn_test_id("local-1", "cmd.exe /Q", |_| {}, |_| {}).unwrap();
+        let ssh = create_ssh_terminal(
+            "ssh-1".to_string(),
+            "/srv/app".to_string(),
+            "prod".to_string(),
+            None,
+        );
+        insert_terminal(&mut terminals, local).unwrap();
+        insert_terminal(&mut terminals, ssh).unwrap();
+
+        // This is the payload the tab bar renders for both kinds.
+        let infos: Vec<TerminalInfo> = terminals.values().map(Terminal::info).collect();
+        let json = serde_json::to_value(&infos).unwrap();
+        let by_id: HashMap<&str, &serde_json::Value> = json
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| (entry["id"].as_str().unwrap(), entry))
+            .collect();
+        assert_eq!(by_id.len(), 2);
+        assert_eq!(by_id["local-1"]["kind"], "local");
+        assert!(by_id["local-1"]["profileId"].is_null());
+        assert_eq!(by_id["ssh-1"]["kind"], "ssh");
+        assert_eq!(by_id["ssh-1"]["profileId"], "prod");
+        assert_eq!(by_id["ssh-1"]["cwd"], "/srv/app");
+        assert_eq!(by_id["ssh-1"]["shell"], "ssh");
+        assert!(by_id["ssh-1"]["running"].as_bool().unwrap());
+
+        // Closing the SSH tab leaves the local one and its process alone.
+        let removed = take_terminal(&mut terminals, "ssh-1").expect("ssh tab missing");
+        drop(removed);
+        assert!(terminals.contains_key("local-1"));
+        assert!(terminals
+            .get("local-1")
+            .unwrap()
+            .running
+            .load(Ordering::SeqCst));
+        drop(terminals);
+    }
+
+    #[test]
+    fn pumping_an_ssh_terminal_rejects_a_local_one() {
+        let local = spawn_test_id("local-2", "cmd.exe /Q", |_| {}, |_| {}).unwrap();
+        let error = start_ssh_pump(&local, |_| {}, |_| {}).unwrap_err();
+        assert!(error.contains("SSH"), "{error}");
+        drop(local);
+    }
+    // ---- T022: ConPTY SSH terminal tests ----------------------------------
+
+    fn test_ssh_conpty<O, E>(
+        id: &str,
+        command: &str,
+        on_output: O,
+        on_exit: E,
+    ) -> Result<Terminal, String>
+    where
+        O: Fn(&[u8]) + Send + 'static,
+        E: Fn(i32) + Send + 'static,
+    {
+        spawn_terminal_with(
+            SpawnConfig {
+                id: id.to_string(),
+                cwd: Path::new("C:\\"),
+                display_cwd: Some("/home/deploy/project"),
+                cols: 80,
+                rows: 24,
+                command_line: command,
+                shell: "ssh".to_string(),
+                kind: "ssh",
+                profile_id: Some("prod".to_string()),
+                ssh_env: true,
+                sanitize_stderr: true,
+            },
+            on_output,
+            on_exit,
+        )
+    }
+
+    fn test_ssh_profile() -> crate::backend::BackendTransport {
+        crate::backend::BackendTransport::Ssh {
+            host: "example.test".to_string(),
+            user: "deploy".to_string(),
+            port: 2222,
+            identity_file: None,
+            remote_command: "goose acp".to_string(),
+            remote_workspace: "/home/deploy".to_string(),
+            connect_timeout_ms: 10_000,
+        }
+    }
+
+    #[test]
+    fn posix_single_quote_escapes_quotes() {
+        assert_eq!(posix_single_quote("/home/a b"), "'/home/a b'");
+        assert_eq!(posix_single_quote("/home/o'neil"), "'/home/o'\\''neil'");
+    }
+
+    #[test]
+    fn remote_shell_command_uses_the_fixed_template() {
+        assert_eq!(
+            remote_shell_command("/srv/o'neil app").unwrap(),
+            "cd -- '/srv/o'\\''neil app' && exec \"${SHELL:-/bin/sh}\" -l"
+        );
+    }
+
+    #[test]
+    fn ssh_workspace_must_be_absolute_posix_without_controls() {
+        assert!(validate_ssh_workspace("/home/deploy/project").is_ok());
+        assert!(validate_ssh_workspace("").is_err());
+        assert!(validate_ssh_workspace("relative/path").is_err());
+        assert!(validate_ssh_workspace("C:\\Users\\deploy").is_err());
+        assert!(validate_ssh_workspace("/home/a\nb").is_err());
+        assert!(validate_ssh_workspace("/home/a\rb").is_err());
+        assert!(validate_ssh_workspace("/home/a\0b").is_err());
+    }
+
+    #[test]
+    fn windows_command_line_quotes_spaces_quotes_and_trailing_backslashes() {
+        assert_eq!(quote_windows_arg("simple"), "simple");
+        assert_eq!(quote_windows_arg("/srv/app dir"), "\"/srv/app dir\"");
+        assert_eq!(quote_windows_arg("a\"b"), "\"a\\\"b\"");
+        assert_eq!(
+            quote_windows_arg("C:\\Program Files\\"),
+            "\"C:\\Program Files\\\\\""
+        );
+    }
+
+    #[test]
+    fn ssh_terminal_command_line_keeps_hardening_and_uses_tty_flag() {
+        let line = ssh_terminal_command_line(&test_ssh_profile(), "/srv/o'neil app").unwrap();
+        assert!(line.starts_with("ssh -t -F none "), "{line}");
+        assert!(line.contains("-o BatchMode=yes"), "{line}");
+        assert!(line.contains("-o StrictHostKeyChecking=yes"), "{line}");
+        assert!(line.contains("-o ClearAllForwardings=yes"), "{line}");
+        assert!(line.contains("-o PermitLocalCommand=no"), "{line}");
+        assert!(line.contains("-o ProxyCommand=none"), "{line}");
+        assert!(line.contains("-p 2222"), "{line}");
+        assert!(line.contains("-- deploy@example.test"), "{line}");
+        assert!(line.contains("cd -- '/srv/o'\\''neil app'"), "{line}");
+        assert!(line.contains("exec \\\"${SHELL:-/bin/sh}\\\" -l"), "{line}");
+        assert!(!line.contains(" -T "), "{line}");
+    }
+
+    #[test]
+    fn ssh_conpty_sanitizes_stderr_and_reports_exit() {
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&output);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let terminal = test_ssh_conpty(
+            "ssh-conpty",
+            &cmd_line(
+                "echo on-stdout&& echo Identity file C:\\Users\\secret\\.ssh\\id_rsa not accessible 1>&2&& echo Password prompt 1>&2&& echo on-stderr 1>&2&& exit 7",
+            ),
+            move |chunk| sink.lock().unwrap().extend_from_slice(chunk),
+            move |code| {
+                let _ = tx.send(code);
+            },
+        )
+        .unwrap();
+
+        let code = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(code, 7);
+        let replayed = ring_text(&terminal);
+        let streamed = String::from_utf8_lossy(&output.lock().unwrap()).into_owned();
+        for text in [&replayed, &streamed] {
+            assert!(text.contains("on-stdout"), "{text:?}");
+            assert!(text.contains("on-stderr"), "{text:?}");
+            let lower = text.to_lowercase();
+            assert!(!lower.contains("identity"), "{text:?}");
+            assert!(!lower.contains("id_rsa"), "{text:?}");
+            assert!(!lower.contains("password"), "{text:?}");
+        }
+        assert_eq!(streamed, replayed);
+        let info = terminal.info();
+        assert_eq!(info.kind, "ssh");
+        assert_eq!(info.profile_id.as_deref(), Some("prod"));
+        assert_eq!(info.cwd, "/home/deploy/project");
+        assert_eq!(info.shell, "ssh");
+        assert!(!info.running);
+        assert_eq!(info.exit_code, Some(7));
+        drop(terminal);
+    }
+
+    #[test]
+    fn ssh_conpty_accepts_input_and_resize() {
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&output);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let terminal = test_ssh_conpty(
+            "ssh-live",
+            "cmd.exe /Q",
+            move |chunk| sink.lock().unwrap().extend_from_slice(chunk),
+            move |code| {
+                let _ = tx.send(code);
+            },
+        )
+        .unwrap();
+        let state = TerminalState::default();
+        {
+            let mut guard = lock_terminal_map(&state.0).unwrap();
+            guard.insert("ssh-live".to_string(), terminal);
+        }
+
+        std::thread::sleep(Duration::from_millis(400));
+        let resized = resize_terminal(&state.0, "ssh-live", 120, 40).unwrap();
+        assert_eq!((resized.cols, resized.rows), (120, 40));
+        assert_eq!(resized.kind, "ssh");
+        write_terminal_input(&state.0, "ssh-live", "echo ssh-input-ok\r\nexit\r\n").unwrap();
+
+        let code = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("ssh conpty child never exited");
+        assert_eq!(code, 0);
+        let text = String::from_utf8_lossy(&output.lock().unwrap()).into_owned();
+        assert!(text.contains("ssh-input-ok"), "{text:?}");
+        let guard = lock_terminal_map(&state.0).unwrap();
+        let snapshot = ring_text(guard.get("ssh-live").unwrap());
+        assert!(snapshot.contains("ssh-input-ok"), "{snapshot:?}");
+        drop(guard);
+        let removed = {
+            let mut guard = lock_terminal_map(&state.0).unwrap();
+            take_terminal(&mut guard, "ssh-live")
+        };
+        drop(removed);
+    }
+
+    #[test]
+    fn ssh_conpty_drop_cleans_up_without_hanging() {
+        let terminal = test_ssh_conpty(
+            "ssh-drop",
+            "cmd.exe /K ping -n 120 127.0.0.1",
+            |_| {},
+            |_| {},
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let started = Instant::now();
+        drop(terminal);
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "dropping an SSH ConPTY terminal hung for {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn restart_target_keeps_ssh_profile_and_remote_workspace() {
+        let ssh = test_ssh_conpty("ssh-restart", "cmd.exe /Q", |_| {}, |_| {}).unwrap();
+        assert_eq!(
+            restart_target(&ssh).unwrap(),
+            RestartTarget::Ssh {
+                profile_id: "prod".to_string(),
+                workspace: "/home/deploy/project".to_string(),
+            }
+        );
+        drop(ssh);
+
+        let local = spawn_test_id("local-restart", "cmd.exe /Q", |_| {}, |_| {}).unwrap();
+        assert_eq!(restart_target(&local).unwrap(), RestartTarget::Local);
+        drop(local);
+
+        let mut missing_profile =
+            test_ssh_conpty("ssh-missing-profile", "cmd.exe /Q", |_| {}, |_| {}).unwrap();
+        missing_profile.profile_id = None;
+        let error = restart_target(&missing_profile).unwrap_err();
+        assert!(error.contains("SSH"), "{error}");
+        drop(missing_profile);
     }
 }

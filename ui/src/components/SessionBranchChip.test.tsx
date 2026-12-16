@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import { SessionBranchChip } from "./SessionBranchChip";
 import { recordBranchSeed } from "../branchSeeds";
+import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 
 const sessions = [
   { sessionId: "s2", cwd: "C:\\", title: "Two" },
@@ -20,6 +22,11 @@ const sessions = [
   },
 ] as unknown as SessionInfo[];
 
+/** The chip contributes a `dialog` entry through `useShortcutScope`, which needs a provider. */
+function renderChip(ui: ReactElement) {
+  return render(<ShortcutProvider commands={[]}>{ui}</ShortcutProvider>);
+}
+
 describe("SessionBranchChip", () => {
   afterEach(() => {
     localStorage.clear();
@@ -28,7 +35,7 @@ describe("SessionBranchChip", () => {
 
   it("shows the parent and switches to a sibling branch", () => {
     const onOpen = vi.fn();
-    render(
+    renderChip(
       <SessionBranchChip
         session={sessions[1]}
         sessions={sessions}
@@ -46,7 +53,7 @@ describe("SessionBranchChip", () => {
 
   it("shows how many messages a branch inherited", () => {
     recordBranchSeed("s10", 3);
-    render(
+    renderChip(
       <SessionBranchChip
         session={sessions[1]}
         sessions={sessions}
@@ -60,7 +67,7 @@ describe("SessionBranchChip", () => {
   });
 
   it("renders the branch menu fixed so the session list cannot clip it", () => {
-    render(
+    renderChip(
       <SessionBranchChip
         session={sessions[1]}
         sessions={sessions}
@@ -74,7 +81,7 @@ describe("SessionBranchChip", () => {
   });
 
   it("closes the branch menu with Escape", () => {
-    render(
+    renderChip(
       <SessionBranchChip
         session={sessions[1]}
         sessions={sessions}
@@ -90,7 +97,7 @@ describe("SessionBranchChip", () => {
   });
 
   it("renders nothing without a parent", () => {
-    const { container } = render(
+    const { container } = renderChip(
       <SessionBranchChip
         session={sessions[0]}
         sessions={sessions}

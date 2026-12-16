@@ -189,7 +189,7 @@ describe("ToolCallCard", () => {
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith("file-a\nfile-b"),
     );
-    expect(screen.getByText("已复制")).toBeInTheDocument();
+    expect(await screen.findByText("已复制")).toBeInTheDocument();
   });
 
   it("expands and collapses a long tool output", () => {

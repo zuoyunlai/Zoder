@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { GitBranch, RefreshCw } from "lucide-react";
-import { useT } from "../i18n";
+import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
 import { logError } from "../log";
+import { useAppStore } from "../state/store";
 
 interface GitFileStatus {
   path: string;
@@ -28,6 +29,8 @@ interface GitCommit {
 
 export function GitPanel({ workspace }: { workspace: string }) {
   const t = useT();
+  const workspaceScope = useAppStore((state) => state.workspaceScope);
+  const isRemote = workspaceScope === "remote";
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [log, setLog] = useState<GitCommit[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -38,6 +41,10 @@ export function GitPanel({ workspace }: { workspace: string }) {
 
   const refresh = useCallback(async () => {
     if (!workspace) return;
+    // The panel renders an empty state under a remote scope, but this effect-based
+    // fetch is not gated by it, so a remount (or any caller that mounts the panel
+    // outside the dock) still fired two commands the Rust side refuses (F-15).
+    if (isRemote) return;
     setLoading(true);
     setError(null);
     try {
@@ -54,7 +61,7 @@ export function GitPanel({ workspace }: { workspace: string }) {
     } finally {
       setLoading(false);
     }
-  }, [workspace]);
+  }, [workspace, isRemote]);
 
   useEffect(() => {
     setSelected(null);
@@ -113,6 +120,14 @@ export function GitPanel({ workspace }: { workspace: string }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {isRemote ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+          <p role="status" className="text-sm text-muted-foreground">
+            {t(REMOTE_UNAVAILABLE_TEXT)}
+          </p>
+        </div>
+      ) : (
+      <>
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
         <GitBranch className="h-3.5 w-3.5 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate text-xs font-medium">
@@ -217,6 +232,8 @@ export function GitPanel({ workspace }: { workspace: string }) {
           </section>
         ) : null}
       </div>
+      </>
+      )}
     </div>
   );
 }
