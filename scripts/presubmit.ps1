@@ -1,6 +1,7 @@
 param(
     [switch]$SkipE2e,
-    [switch]$SkipPatchCompat
+    [switch]$SkipPatchCompat,
+    [string]$GooseRepoUrl = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,7 +62,11 @@ if (-not $SkipE2e) {
 }
 if (-not $SkipPatchCompat) {
     Step 'patch compatibility' {
-        & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-patch-compat.ps1 -Pinned
+        $compatArgs = @('-Pinned')
+        # -GooseRepoUrl lets local runs clone the pinned tag from an existing
+        # goose checkout instead of re-downloading from GitHub.
+        if ($GooseRepoUrl) { $compatArgs += @('-RepoUrl', $GooseRepoUrl) }
+        & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-patch-compat.ps1 @compatArgs
     }
 }
 
