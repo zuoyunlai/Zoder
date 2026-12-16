@@ -4887,27 +4887,25 @@ echo ARG2=[!ARG2!]\r\n";
             );
         }
 
-        /// The real path for a bare-command preset on this Windows host, which
-        /// installs goose as `goose.exe` through winget. This is the I1
-        /// regression guard: the answer must be the `.exe`, never the
-        /// extension-less shim `where.exe` may list first. Gemini is not
-        /// required here — a standard npm install of it resolves to a shim and
-        /// is deliberately unavailable (see `PRESET_SHIM_NOT_SPAWNABLE`).
-        #[cfg(windows)]
+        /// I1: a bare-command preset must pick the spawnable `.exe` even when
+        /// `where.exe` lists the extension-less shim first, without depending
+        /// on goose being installed on the test host.
         #[test]
-        fn resolves_the_goose_preset_to_a_spawnable_exe_on_this_host() {
-            let resolved = resolve_preset("goose").unwrap();
+        fn picks_the_goose_preset_exe_and_keeps_its_arguments() {
+            let resolved = resolve_preset_with(
+                "goose",
+                |_| panic!("goose is not an npx preset"),
+                |token| {
+                    assert_eq!(token, "goose");
+                    vec![
+                        r"C:\npm\goose".to_string(),
+                        r"C:\Program Files\Goose\goose.exe".to_string(),
+                    ]
+                },
+            )
+            .unwrap();
 
-            assert!(
-                resolved.command.to_ascii_lowercase().ends_with(".exe"),
-                "{} is not spawnable",
-                resolved.command
-            );
-            assert!(
-                Path::new(&resolved.command).is_file(),
-                "{} is not a file",
-                resolved.command
-            );
+            assert_eq!(resolved.command, r"C:\Program Files\Goose\goose.exe");
             assert_eq!(resolved.args, vec!["acp".to_string()]);
         }
     }
