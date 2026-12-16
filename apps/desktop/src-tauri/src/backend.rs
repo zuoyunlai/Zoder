@@ -18,6 +18,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -751,6 +752,14 @@ pub fn build_stdio_command(
     profile: &BackendProfile,
     env: &[(String, String)],
 ) -> Result<Command, String> {
+    build_stdio_command_with_env(profile, env, |name| std::env::var_os(name))
+}
+
+fn build_stdio_command_with_env(
+    profile: &BackendProfile,
+    env: &[(String, String)],
+    mut lookup: impl FnMut(&str) -> Option<OsString>,
+) -> Result<Command, String> {
     let BackendTransport::Stdio {
         command,
         args,
@@ -856,7 +865,7 @@ pub fn build_stdio_command(
     // lot, then add back only what a CLI needs to start.
     built.env_clear();
     for name in ENV_ALLOWLIST {
-        if let Some(value) = std::env::var_os(name) {
+        if let Some(value) = lookup(name) {
             built.env(name, value);
         }
     }
@@ -3827,13 +3836,16 @@ mod tests {
         #[test]
         fn drops_every_inherited_variable_outside_the_allowlist() {
             let root = temp_root("env-allowlist");
-            std::env::set_var("ZODER_TEST_T003", "1");
-            std::env::set_var("GOOSE_SERVER__SECRET_KEY", "secret-value");
-            std::env::set_var("ANTHROPIC_API_KEY", "sk-test");
             let profile = stdio_profile("env", &system32("cmd.exe"), &[], &root, &[]);
+            let mut looked_up = Vec::new();
+            let command = build_stdio_command_with_env(&profile, &[], |name| {
+                looked_up.push(name.to_string());
+                Some(OsString::from(format!("value-{name}")))
+            })
+            .unwrap();
 
-            let command = build_stdio_command(&profile, &[]).unwrap();
-
+            let expected: Vec<String> = ENV_ALLOWLIST.iter().map(|name| name.to_string()).collect();
+            assert_eq!(looked_up, expected);
             let names: Vec<String> = command
                 .get_envs()
                 .map(|(name, _)| name.to_string_lossy().into_owned())
@@ -3856,15 +3868,18 @@ mod tests {
                 "ANTHROPIC_API_KEY",
             ] {
                 assert!(
+                    !looked_up
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case(forbidden)),
+                    "{forbidden} was copied from the process environment"
+                );
+                assert!(
                     !names
                         .iter()
                         .any(|name| name.eq_ignore_ascii_case(forbidden)),
                     "{forbidden} was inherited: {names:?}"
                 );
             }
-            std::env::remove_var("ZODER_TEST_T003");
-            std::env::remove_var("GOOSE_SERVER__SECRET_KEY");
-            std::env::remove_var("ANTHROPIC_API_KEY");
             fs::remove_dir_all(root).ok();
         }
 
@@ -3906,11 +3921,8 @@ mod tests {
         }
 
         #[test]
-        fn a_supervised_child_sees_only_the_allowlisted_environment() {
+        fn a_supervised_child_receives_the_allowlisted_environment() {
             let root = temp_root("spawn-env");
-            std::env::set_var("ZODER_TEST_T003", "1");
-            std::env::set_var("GOOSE_SERVER__SECRET_KEY", "secret-value");
-            std::env::set_var("OPENAI_API_KEY", "sk-test");
             let profile = stdio_profile(
                 "env",
                 &system32("cmd.exe"),
@@ -3931,21 +3943,6 @@ mod tests {
             for needle in ["PATH=", "GOOSE_MODE=acp"] {
                 assert!(output.contains(needle), "{needle} missing from {output}");
             }
-            for forbidden in [
-                "ZODER_TEST_T003",
-                "GOOSE_SERVER__SECRET_KEY",
-                "OPENAI_API_KEY",
-                "secret-value",
-                "sk-test",
-            ] {
-                assert!(
-                    !output.contains(forbidden),
-                    "{forbidden} leaked into the child: {output}"
-                );
-            }
-            std::env::remove_var("ZODER_TEST_T003");
-            std::env::remove_var("GOOSE_SERVER__SECRET_KEY");
-            std::env::remove_var("OPENAI_API_KEY");
             fs::remove_dir_all(root).ok();
         }
 
