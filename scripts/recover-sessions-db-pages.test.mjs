@@ -187,11 +187,13 @@ test("scans raw pages when a table cannot be selected", () => {
   assert.ok(sessionsPage, "expected a sessions leaf page");
 
   const pageStart = (sessionsPage - 1) * pageSize;
-  const cellCount = buffer.readUInt16BE(pageStart + 3);
-  buffer.writeUInt16BE(0xffff, pageStart + 8 + (cellCount - 1) * 2);
-  // An out-of-range cell content offset makes every SQLite version reject
-  // the page, while the raw scanner (which ignores it) still reads the cells.
-  buffer.writeUInt16BE(1, pageStart + 5);
+  // Bumping the header cell count above SQLite's MX_CELL limit ((usableSize-8)/6)
+  // makes btreeInitPage reject the page deterministically, while the raw scanner
+  // still reads the real cells (it only skips pages claiming >10000 cells).
+  // Corrupting a cell pointer instead is allocation-dependent: the out-of-range
+  // read can land on bytes that parse as a valid cell, so the query sometimes
+  // returns rows instead of raising.
+  buffer.writeUInt16BE(5000, pageStart + 3);
   fs.writeFileSync(dbPath, buffer);
 
   const broken = new DatabaseSync(dbPath, { readOnly: true });
