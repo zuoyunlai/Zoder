@@ -826,27 +826,32 @@ pub fn build_stdio_command(
             ))
         }
     }
-    let directory = Path::new(cwd);
-    match fs::metadata(directory) {
-        Ok(metadata) if metadata.is_dir() => {}
-        Ok(_) => {
-            return Err(format!(
-                "backend {} working directory is not a directory: {cwd}",
-                profile.id
-            ))
-        }
-        Err(_) => {
-            return Err(format!(
-                "backend {} working directory does not exist: {cwd}",
-                profile.id
-            ))
+    if !cwd.is_empty() {
+        let directory = Path::new(cwd);
+        match fs::metadata(directory) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => {
+                return Err(format!(
+                    "backend {} working directory is not a directory: {cwd}",
+                    profile.id
+                ))
+            }
+            Err(_) => {
+                return Err(format!(
+                    "backend {} working directory does not exist: {cwd}",
+                    profile.id
+                ))
+            }
         }
     }
 
     // `quiet_command` also suppresses the console window a GUI process would
     // otherwise flash for a console backend.
     let mut built = crate::platform::quiet_command(executable);
-    built.args(args).current_dir(directory);
+    built.args(args);
+    if !cwd.is_empty() {
+        built.current_dir(cwd);
+    }
     // Nothing from Zoder's own environment may reach an external agent: drop the
     // lot, then add back only what a CLI needs to start.
     built.env_clear();
@@ -3725,6 +3730,21 @@ mod tests {
 
             assert!(error.contains("not a directory"), "{error}");
             fs::remove_dir_all(root).ok();
+        }
+
+        #[test]
+        fn accepts_an_empty_working_directory() {
+            let profile = stdio_profile(
+                "no-cwd",
+                &system32("cmd.exe"),
+                &["/d", "/c", "exit"],
+                Path::new(""),
+                &[],
+            );
+
+            let command = build_stdio_command(&profile, &[]).unwrap();
+
+            assert!(command.get_current_dir().is_none());
         }
 
         #[test]
