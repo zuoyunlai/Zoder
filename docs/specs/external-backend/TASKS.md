@@ -10,7 +10,7 @@
 - [x] T003 [FR-003] [NFR-001] [NFR-002] 在 `acp_bridge.rs`/`backend.rs` 实现 stdio 子进程启动、参数数组、环境白名单、Job Object、重试与取消；补充进程清理测试。
 - [x] T004 [FR-003] 在 `acp_bridge.rs` 实现 NDJSON ↔ WebSocket 双向分帧、半包、超长行与上游退出处理。
 - [x] T005 [FR-004] 在 `acp_bridge.rs` 实现 `RemoteWs` 上游、token 注入、TLS 与非回环明文拒绝；补充测试。
-- [ ] T006 [FR-005] 让 `BackendTransport::Ssh` 委托 `docs/specs/remote-workspace/` 的 profile 与启动逻辑，避免重复 SSH 实现。（未勾原因：SSH profile 与启动逻辑集中在 `remote_ssh.rs`，`BackendSettings.tsx` 已明确拒绝编辑 SSH 并把配置权让给远程工作区面板；是否算完成待规格收敛确认。）
+- [x] T006 [FR-005] 让 `BackendTransport::Ssh` 委托 `docs/specs/remote-workspace/` 的 profile 与启动逻辑，避免重复 SSH 实现。（收敛确认：实现方向以 `docs/specs/remote-workspace/TECH.md` 为准——SSH profile 只有 `backend::BackendTransport::Ssh` 一份，`remote_ssh.rs` 与 `remote_fs.rs` 均消费同一结构；启动由 `bootstrap.rs` 的 `BackendTransport::Ssh` 分支委托 `try_start_ssh_runtime` → `remote_ssh::SshSupervisor`；`BackendSettings.tsx:1445` 明确拒绝编辑 SSH 并将配置入口归远程工作区面板；无第二套 SSH 参数或密钥存储。）
 - [x] T007 [FR-001] [FR-009] 在 `apps/desktop/src-tauri/src/bootstrap.rs` 增加 `backend_list/save/delete/select/status/test` 命令，在 `main.rs` 注册，并通过 `backend://changed` 事件通知 UI。
 
 ## Phase 2: 启动流程与切换
