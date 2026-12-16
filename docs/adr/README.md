@@ -28,5 +28,6 @@ ADR 记录“为什么这样做”，以及以后怎么安全地改回去。功�
 | [0004](0004-pairing-security-headers.md) | 配对服务 CSP 与安全响应头基线 | 已采纳 |
 | [0005](0005-no-bundles-catalog-signing.md) | 安装信任暂不引入 bundle、公共 catalog 与签名验证 | 已取代 |
 | [0006](0006-local-bundles-catalog.md) | 本地集合包与只读 catalog（不含签名） | 已采纳 |
+| [0007](0007-acp-backend-transport-modes.md) | 外部 ACP 后端统一走本机回环桥与可替换上游 | 提议 |
 
 新 ADR 从 [`TEMPLATE.md`](TEMPLATE.md) 复制，编号取当前最大值加一。

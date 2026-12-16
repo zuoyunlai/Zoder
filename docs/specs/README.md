@@ -68,6 +68,9 @@
 | `bundles-catalog/` | 已实现 | 带哈希的技能/配方集合包与远程 catalog |
 | `integrated-terminal/` | 已实现 | 右侧 dock 集成终端（ConPTY + xterm.js） |
 | `integrated-terminal-tabs/` | 草稿 | 集成终端多标签（独立进程、标签栏与切换回放） |
+| `external-backend/` | 草稿 | 外部 ACP 后端、传输模式、能力降级与切换 |
+| `remote-workspace/` | 草稿 | SSH 远程工作区、远程终端与只读远程文件 |
+| `keyboard-shortcuts/` | 草稿 | 统一快捷键注册表、作用域、冲突检测与自定义 |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
 
