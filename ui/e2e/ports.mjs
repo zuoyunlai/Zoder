@@ -10,9 +10,9 @@
  * - `<n>`              -> preview `<n>`, fake agent `<n> + 1`, bridge `<n> + 2`
  * - `<p>,<f>,<b>`      -> the three ports spelled out, in that order
  *
- * The single-value form is what the presubmit gate uses (`ZODER_E2E_PORT=4520`
- * -> 4520/4521/4522), so one command moves every listener away from the
- * default triple.
+ * One value moves every listener away from the default triple, e.g.
+ * `ZODER_E2E_PORT=4520` resolves to 4520/4521/4522. The presubmit script
+ * leaves the variable unset unless the caller exports it.
  */
 
 const DEFAULT_PREVIEW_PORT = 4173;

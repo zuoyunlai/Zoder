@@ -10,9 +10,9 @@ import {
 // EACCES before a single spec runs. 4173 is vite's own preview default; the
 // override is the escape hatch when a later boot reserves it.
 //
-// `ZODER_E2E_PORT` moves the two fake-agent servers with it (one value ->
-// preview `<n>`, fake agent `<n> + 1`, bridge `<n> + 2`), so a parallel
-// worktree never fights over the pinned 4399/4400 pair. See `e2e/ports.mjs`.
+// `ZODER_E2E_PORT` moves all three servers together (one value -> preview `<n>`,
+// fake agent `<n> + 1`, bridge `<n> + 2`), so a parallel worktree never fights
+// over the default 4173/4399/4400 triple. See `e2e/ports.mjs`.
 export default defineConfig({
   testDir: "./e2e",
   timeout: 30_000,

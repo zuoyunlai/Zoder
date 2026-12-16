@@ -2,15 +2,16 @@ import { expect, test } from "@playwright/test";
 import { BRIDGE_AGENT_WS_URL } from "./ports.mjs";
 
 /**
- * External-backend path (EB T024): the port 4400 server is `fake-agent.mjs
- * --bridge-stdio`, which relays the WS frames to a real `--stdio` child — the
- * same shape the desktop bridge produces for a third-party ACP agent.
+ * External-backend path (EB T024): the bridge server (`fake-agent.mjs
+ * --bridge-stdio`, on `BRIDGE_AGENT_PORT`) relays the WS frames to a real
+ * `--stdio` child — the same shape the desktop bridge produces for a
+ * third-party ACP agent.
  *
  * The stdio agent is deliberately non-goose: `agentInfo.name` is not `"goose"`,
  * it advertises no session list/delete and answers every other method with
  * JSON-RPC `-32601`.
  *
- * Every case fails if the UI silently falls back to the default (4399) goose
+ * Every case fails if the UI silently falls back to the default goose
  * stand-in: case 1 pins a reply only the child can produce (the default fake's
  * answer is fixed), case 2 expects goose-only surfaces hidden, and case 3
  * expects a child death the default fake never causes.
@@ -26,7 +27,7 @@ test.beforeEach(async ({ page }) => {
 test("core chat works against a minimal stdio agent", async ({ page }) => {
   await page.getByRole("button", { name: /^新建会话/ }).click();
   const composer = page.getByPlaceholder(composerPlaceholder);
-  // A prompt only the child can answer: the default (4399) fake always replies
+  // A prompt only the child can answer: the default fake always replies
   // `你好` + `完成` whatever it is sent, so `stdin-check完成` can only come
   // from the stdio child relayed through the bridge.
   await composer.fill("stdin-check");

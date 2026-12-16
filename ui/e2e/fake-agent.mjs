@@ -5,7 +5,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import { BRIDGE_AGENT_PORT, FAKE_AGENT_PORT } from "./ports.mjs";
 
 // The ports come from `ZODER_E2E_PORT` (see `ports.mjs`): unset uses the
-// defaults 4399/4400, and a single value moves all three ports (preview too).
+// defaults 4173/4399/4400, and a single value moves all three ports together.
 const PORT = FAKE_AGENT_PORT;
 const BRIDGE_PORT = BRIDGE_AGENT_PORT;
 const CORS = {
@@ -48,17 +48,18 @@ function servePair(req, res) {
 let serverRequestId = 1000;
 
 /**
- * The default mode (port 4399): an in-process stand-in for the goose engine, so
- * it reports the goose identity the capability gate keys on. Only the default
- * branch builds this server; a `--stdio` child must not construct one, even
- * though a server that never listens would be harmless. The relay builds its
- * own WS server for its own port elsewhere.
+ * The default mode (the resolved fake-agent port): an in-process stand-in for
+ * the goose engine, so it reports the goose identity the capability gate keys
+ * on. Only the default branch builds this server; a `--stdio` child must not
+ * construct one, even though a server that never listens would be harmless.
+ * The relay builds its own WS server for its own port elsewhere.
  */
 function startDefaultServer() {
   const server = createServer(servePair);
   const wss = new WebSocketServer({ server, path: "/acp" });
   wss.on("connection", handleDefaultConnection);
   server.listen(PORT);
+  process.stderr.write(`[fake] listening on ${PORT}\n`);
 }
 
 function modeState() {
@@ -816,7 +817,7 @@ function startBridge(port) {
 
 const [mode, ...modeArgs] = process.argv.slice(2);
 
-// One process, one mode: only the default branch builds the 4399 fake.
+// One process, one mode: only the default branch builds the in-process fake.
 if (mode === "--stdio") {
   runStdioAgent();
 } else if (mode === "--bridge-stdio") {
