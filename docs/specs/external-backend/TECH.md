@@ -14,6 +14,7 @@
 - `ui/src/bootstrap.ts:78`、`ui/src/state/store.ts:973`：连接初始化顺序固定为 bootstrap → `connectionFactory` → 会话列表。
 - `ui/src/runtimeConfig.ts`：从后端 HTTP `/config.json` 读取只读/品牌/特性；外部后端可能不提供，必须保持可选。
 - `ui/src/components/SettingsDialog.tsx:120`：设置 section 列表；目前没有“后端”入口。
+- `ui/src/components/settings/AgentSettings.tsx`：Agent 设置页不再保留“外部后端（ACP）暂不支持”占位开关；后端管理统一放在特性开关开启后的“后端”设置页（FR-013、NFR-007）。
 - `ui/e2e/fake-agent.mjs`：已有 fake agent，可扩展为最小 ACP stdio 服务用于桥接测试。
 - 上游事实（本地 `.build/goose`，不提交）：`goose acp` 为 stdio agent（`crates/goose-cli/src/cli.rs:850`），`goose serve` 为 HTTP/WebSocket 服务（`:874`，认证 `GOOSE_SERVER__SECRET_KEY`），`initialize` 返回 `agentInfo` 与能力（`crates/goose/src/acp/server.rs:1825`），自定义方法经 `_goose/unstable/*` 分发。完整基线与能力矩阵见 [`docs/compatibility/acp-backends.md`](../../compatibility/acp-backends.md)。
 
@@ -128,7 +129,7 @@ enum Upstream {
 
 ### 4. 进程生命周期（FR-003、NFR-001、NFR-002）
 
-- 使用 `Command::new(path).args(args)`，不经过 shell；路径必须存在且是文件，`cwd` 必须存在且是目录；拒绝 NUL/控制字符。
+- 使用 `Command::new(path).args(args)`，不经过 shell；路径必须存在且是文件；`cwd` 非空时必须存在且是目录，留空时不调用 `current_dir` 并继承 Zoder 当前工作目录；拒绝 NUL/控制字符。
 - `env_clear()` 后注入最小环境：`PATH`、`PATHEXT`、`SystemRoot`、`ComSpec`、`USERPROFILE`、`HOME`、`APPDATA`、`LOCALAPPDATA`、`TEMP`/`TMP`，以及用户显式配置的环境变量。禁止继承 `ZODER_*`、`GOOSE_SERVER__SECRET_KEY` 与 provider key。SSH 的 `SSH_AUTH_SOCK` 只在非 Windows 上传递；Windows OpenSSH 使用命名管道，不依赖该变量。
 - 子进程放入 Job Object（泛化 `platform::keep_sidecar_alive_with_app`）；切换、退出、特性关闭、桥关闭都终止整个进程树。
 - 单实例：同一 profile 只允许一个子进程；启动前检查旧句柄并清理。
