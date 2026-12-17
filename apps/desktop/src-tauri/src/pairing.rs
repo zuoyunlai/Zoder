@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
-use std::net::{IpAddr, Shutdown, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 
 use crate::local_http::{
     constant_time_eq, enable_keepalive, header_value, is_websocket_upgrade, query_param,
@@ -52,6 +52,7 @@ struct PairingServer {
     link: String,
     stop: Arc<AtomicBool>,
     tokens: Arc<TokenStore>,
+    wake_addr: SocketAddr,
 }
 
 #[derive(Debug, Serialize)]
@@ -245,6 +246,7 @@ impl PairingState {
     fn stop(&self) {
         if let Some(server) = self.server.lock().ok().and_then(|mut slot| slot.take()) {
             server.stop.store(true, Ordering::SeqCst);
+            let _ = TcpStream::connect_timeout(&server.wake_addr, Duration::from_millis(100));
             server.tokens.shutdown_all();
         }
     }
@@ -314,12 +316,10 @@ pub fn start_pairing(
     let listener =
         TcpListener::bind((ip.as_str(), 0)).map_err(|error| format!("无法监听 {ip}：{error}"))?;
     listener
-        .set_nonblocking(true)
+        .set_nonblocking(false)
         .map_err(|error| error.to_string())?;
-    let port = listener
-        .local_addr()
-        .map_err(|error| error.to_string())?
-        .port();
+    let listen_addr = listener.local_addr().map_err(|error| error.to_string())?;
+    let port = listen_addr.port();
     let acp_port = std::sync::Arc::clone(&goose.port);
     let pair_token = crate::goose::generate_token();
     let goose_token = goose.token.clone();
@@ -352,6 +352,9 @@ pub fn start_pairing(
         while !accept_stop.load(Ordering::SeqCst) {
             match listener.accept() {
                 Ok((stream, addr)) => {
+                    if accept_stop.load(Ordering::SeqCst) {
+                        break;
+                    }
                     if active.fetch_add(1, Ordering::SeqCst) >= MAX_PAIRING_CONNECTIONS {
                         active.fetch_sub(1, Ordering::SeqCst);
                         drop(stream);
@@ -369,9 +372,6 @@ pub fn start_pairing(
                             handle_connection(stream, peer, &connection_app, &connection_gateway);
                     });
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(100));
-                }
                 Err(_) => break,
             }
         }
@@ -385,6 +385,7 @@ pub fn start_pairing(
         link: link.clone(),
         stop,
         tokens,
+        wake_addr: listen_addr,
     });
     Ok(link)
 }

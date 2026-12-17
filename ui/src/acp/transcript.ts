@@ -262,18 +262,32 @@ function appendText(
   text: string,
   meta: { messageId?: string; created?: number },
 ): TranscriptItem[] {
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index];
-    if (item.kind === "user") break;
-    if (item.kind === kind) {
-      const next = items.slice();
-      next[index] = {
-        ...item,
-        text: (item.text ?? "") + text,
-        messageId: item.messageId ?? meta.messageId,
-        created: item.created ?? meta.created,
-      };
-      return next;
+  const lastIndex = items.length - 1;
+  const last = lastIndex >= 0 ? items[lastIndex] : undefined;
+  if (last?.kind === kind) {
+    const next = items.slice();
+    next[lastIndex] = {
+      ...last,
+      text: (last.text ?? "") + text,
+      messageId: last.messageId ?? meta.messageId,
+      created: last.created ?? meta.created,
+    };
+    return next;
+  }
+  if (last?.kind !== "user") {
+    for (let index = lastIndex - 1; index >= 0; index -= 1) {
+      const item = items[index];
+      if (item.kind === "user") break;
+      if (item.kind === kind) {
+        const next = items.slice();
+        next[index] = {
+          ...item,
+          text: (item.text ?? "") + text,
+          messageId: item.messageId ?? meta.messageId,
+          created: item.created ?? meta.created,
+        };
+        return next;
+      }
     }
   }
   return [

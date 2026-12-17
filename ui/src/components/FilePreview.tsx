@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { ThemedToken } from "shiki";
 import { Check, Copy, ExternalLink, FolderOpen, Search } from "lucide-react";
 import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
-import { languageFromPath, tokenStyle, useHighlightedTokens } from "../highlight";
+import { languageFromPath, useHighlightedTokens } from "../highlight";
 import {
   setLineNumbersEnabled,
   setWrapLinesEnabled,
@@ -11,8 +10,9 @@ import {
   useWrapLinesEnabled,
 } from "../preferences";
 import { MarkdownMessage } from "./MarkdownMessage";
-import { HighlightedCode, TokenLine } from "./HighlightedCode";
+import { HighlightedCode } from "./HighlightedCode";
 import type { FileMeta } from "../filePreview/registry";
+import { formatBytes, renderLine as renderFindLine, renderTokenLine as renderFindTokens } from "../filePreview/rendering";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 import { useAppStore } from "../state/store";
 
@@ -39,11 +39,6 @@ export interface FilePreviewProps {
 
 const MAX_PREVIEW_LINES = 500;
 
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${bytes} B`;
-}
 
 export function FilePreview({
   path,
@@ -153,92 +148,6 @@ export function FilePreview({
     setActiveMatch((current) => (current + delta + totalMatches) % totalMatches);
   }
 
-  function renderLine(line: string, lineIndex: number): ReactNode {
-    const starts = matchStarts[lineIndex] ?? [];
-    if (!findNeedle || starts.length === 0) return line || " ";
-    const parts: ReactNode[] = [];
-    let cursor = 0;
-    starts.forEach((start, occurrence) => {
-      if (start > cursor) parts.push(line.slice(cursor, start));
-      const active = matchOffsets[lineIndex] + occurrence === currentMatch;
-      parts.push(
-        <mark
-          key={`${start}-${occurrence}`}
-          data-find-active={active ? "true" : undefined}
-          className={
-            active
-              ? "rounded bg-amber-400 text-foreground"
-              : "rounded bg-amber-500/30"
-          }
-        >
-          {line.slice(start, start + findNeedle.length)}
-        </mark>,
-      );
-      cursor = start + findNeedle.length;
-    });
-    if (cursor < line.length) parts.push(line.slice(cursor));
-    return parts;
-  }
-
-  function renderTokenLine(
-    tokens: ThemedToken[],
-    lineIndex: number,
-    line: string,
-    starts: number[],
-  ): ReactNode {
-    if (starts.length === 0) return <TokenLine tokens={tokens} fallback={line} />;
-    const elements: ReactNode[] = [];
-    let lineOffset = 0;
-    tokens.forEach((token, tokenIndex) => {
-      const content = token.content;
-      const segments: ReactNode[] = [];
-      let position = 0;
-      while (position < content.length) {
-        const absolute = lineOffset + position;
-        const matchIndex = starts.findIndex(
-          (start) => absolute >= start && absolute < start + findNeedle.length,
-        );
-        if (matchIndex >= 0) {
-          const end = starts[matchIndex] + findNeedle.length;
-          const take = Math.min(content.length - position, end - absolute);
-          const active =
-            matchOffsets[lineIndex] + matchIndex === currentMatch;
-          segments.push(
-            <mark
-              key={`${position}-${matchIndex}`}
-              data-find-active={active ? "true" : undefined}
-              className={
-                active
-                  ? "rounded bg-amber-400 text-foreground"
-                  : "rounded bg-amber-500/30"
-              }
-            >
-              {content.slice(position, position + take)}
-            </mark>,
-          );
-          position += take;
-        } else {
-          const next = starts.find((start) => start > absolute);
-          const take = next
-            ? Math.min(content.length - position, next - absolute)
-            : content.length - position;
-          segments.push(content.slice(position, position + take));
-          position += take;
-        }
-      }
-      elements.push(
-        <span
-          key={tokenIndex}
-          className="shiki-token"
-          style={tokenStyle(token)}
-        >
-          {segments}
-        </span>,
-      );
-      lineOffset += content.length;
-    });
-    return elements;
-  }
 
   const allLines = content.split("\n");
   const visible = showAll
@@ -1006,13 +915,21 @@ export function FilePreview({
                     }
                   >
                     {tokenRows?.[index]
-                      ? renderTokenLine(
+                      ? renderFindTokens(
                           tokenRows[index],
-                          index,
                           line,
                           matchStarts[index] ?? [],
+                          matchOffsets[index] ?? 0,
+                          findNeedle,
+                          currentMatch,
                         )
-                      : renderLine(line, index)}
+                      : renderFindLine(
+                          line,
+                          matchStarts[index] ?? [],
+                          matchOffsets[index] ?? 0,
+                          findNeedle,
+                          currentMatch,
+                        )}
                   </span>
                 </div>
               );

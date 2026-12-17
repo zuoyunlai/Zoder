@@ -7,6 +7,7 @@ mod acp_bridge;
 mod app_store;
 mod backend;
 mod backend_presets;
+mod backend_profile;
 mod bootstrap;
 mod claude_agents;
 mod drafts;

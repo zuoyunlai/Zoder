@@ -152,6 +152,38 @@ describe("ChatPane", () => {
     expect(screen.queryByLabelText(/^在会话中查找/)).not.toBeInTheDocument();
   });
 
+  it("updates find matches when streamed items change", () => {
+    const { rerender } = renderPane(
+      <ChatPane
+        items={items}
+        streaming
+        onSend={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+
+    fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+    const input = screen.getByLabelText("在会话中查找 (Ctrl+F)");
+    fireEvent.change(input, { target: { value: "回答" } });
+    expect(screen.getByText("第 1 / 1 个")).toBeInTheDocument();
+
+    rerender(
+      <ShortcutProvider commands={[]}>
+        <ChatPane
+          items={[
+            items[0],
+            { kind: "assistant", id: "2", text: "回答，重新回答" },
+            items[2],
+          ]}
+          streaming
+          onSend={() => {}}
+          onCancel={() => {}}
+        />
+      </ShortcutProvider>,
+    );
+    expect(screen.getByText("第 1 / 2 个")).toBeInTheDocument();
+  });
+
   it("advertises Ctrl+F on the find input", () => {
     renderPane(
       <ChatPane

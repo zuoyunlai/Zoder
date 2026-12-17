@@ -42,7 +42,9 @@ describe("i18n", () => {
   });
 
   it("has English entries for mode labels passed through t()", () => {
-    const app = sources["./App.tsx"] ?? "";
+    const app =
+      (sources["./App.tsx"] ?? "") +
+      (sources["./app/appViewState.ts"] ?? "");
     const block =
       app.match(/const MODE_LABELS: Record<string, string> = \{([\s\S]*?)\};/)?.[1] ?? "";
     const values = [...block.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
