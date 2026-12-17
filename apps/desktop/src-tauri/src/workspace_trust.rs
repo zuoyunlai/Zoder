@@ -120,7 +120,8 @@ fn backup_corrupt(goose_home: &Path, registry: &Path) -> Result<(), String> {
     // Keep the backup inside the goose home so it never shadows the live
     // registry file in the data root.
     let backup = goose_home.join(format!("{REGISTRY_FILE}.corrupt-{stamp}"));
-    std::fs::rename(registry, &backup).map_err(|error| format!("无法备份损坏的信任配置：{error}"))
+    crate::fsutil::backup_corrupt(registry, &backup)
+        .map_err(|error| format!("无法备份损坏的信任配置：{error}"))
 }
 
 pub fn set(goose_home: &Path, workspace: &str, trusted: bool) -> Result<(), String> {

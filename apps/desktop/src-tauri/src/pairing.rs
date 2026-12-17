@@ -2,6 +2,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, TcpListener, TcpStream, UdpSocket};
 
+use crate::local_http::{
+    constant_time_eq, enable_keepalive, header_value, is_websocket_upgrade, query_param,
+    read_head_with_limit,
+};
 use crate::query::decode_query_value;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -39,37 +43,6 @@ struct PairFailure {
     blocked_until: Option<Instant>,
     last_seen: Instant,
 }
-
-#[cfg(windows)]
-fn enable_keepalive(stream: &TcpStream, idle_secs: u32, interval_secs: u32) {
-    use std::os::windows::io::AsRawSocket;
-    use windows_sys::Win32::Networking::WinSock::{tcp_keepalive, WSAIoctl, SIO_KEEPALIVE_VALS};
-
-    let alive = tcp_keepalive {
-        onoff: 1,
-        keepalivetime: idle_secs * 1000,
-        keepaliveinterval: interval_secs * 1000,
-    };
-    let mut returned = 0u32;
-    // SAFETY: the socket handle is live, `alive` matches tcp_keepalive with its
-    // exact size, and all out-pointers are valid for the call.
-    unsafe {
-        WSAIoctl(
-            stream.as_raw_socket() as _,
-            SIO_KEEPALIVE_VALS,
-            &alive as *const _ as *const _,
-            std::mem::size_of::<tcp_keepalive>() as u32,
-            std::ptr::null_mut(),
-            0,
-            &mut returned,
-            std::ptr::null_mut(),
-            None,
-        );
-    }
-}
-
-#[cfg(not(windows))]
-fn enable_keepalive(_stream: &TcpStream, _idle_secs: u32, _interval_secs: u32) {}
 
 pub struct PairingState {
     server: Mutex<Option<PairingServer>>,
@@ -557,18 +530,6 @@ fn safe_asset_path(path: &str) -> Option<String> {
     Some(relative.to_string())
 }
 
-fn constant_time_eq(left: &str, right: &str) -> bool {
-    let left = left.as_bytes();
-    let right = right.as_bytes();
-    if left.len() != right.len() {
-        return false;
-    }
-    left.iter()
-        .zip(right)
-        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-        == 0
-}
-
 fn pair_attempt_allowed(gateway: &Gateway, peer: IpAddr) -> bool {
     gateway
         .pair_failures
@@ -792,38 +753,7 @@ fn write_json_response(stream: &mut TcpStream, status: u16, body: &[u8]) -> std:
 }
 
 fn read_head(stream: &mut TcpStream) -> std::io::Result<String> {
-    const MAX_HEAD: usize = 64 * 1024;
-    let mut header = Vec::new();
-    let mut chunk = [0u8; 4096];
-    loop {
-        // Peek first so bytes following the header terminator stay available
-        // for the request body.
-        let available = stream.peek(&mut chunk)?;
-        if available == 0 {
-            break;
-        }
-        let search_from = header.len().saturating_sub(3);
-        let appended_at = header.len();
-        header.extend_from_slice(&chunk[..available]);
-        if let Some(position) = header[search_from..]
-            .windows(4)
-            .position(|window| window == b"\r\n\r\n")
-        {
-            let end = search_from + position + 4;
-            let consume = end - appended_at;
-            let mut scratch = vec![0u8; consume];
-            stream.read_exact(&mut scratch)?;
-            return Ok(String::from_utf8_lossy(&header[..end]).into_owned());
-        }
-        stream.read_exact(&mut chunk[..available])?;
-        if header.len() > MAX_HEAD {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "request head too large",
-            ));
-        }
-    }
-    Ok(String::from_utf8_lossy(&header).into_owned())
+    read_head_with_limit(stream, 64 * 1024)
 }
 
 const PAIRING_SECURITY_HEADERS: &str = concat!(
@@ -878,25 +808,6 @@ fn status_reason(status: u16) -> &'static str {
         500 => "Internal Server Error",
         _ => "Error",
     }
-}
-
-fn query_param<'a>(target: &'a str, name: &str) -> Option<&'a str> {
-    let (_, query) = target.split_once('?')?;
-    for pair in query.split('&') {
-        if let Some((key, value)) = pair.split_once('=') {
-            if key == name {
-                return Some(value);
-            }
-        }
-    }
-    None
-}
-
-fn header_value<'a>(head: &'a str, name: &str) -> Option<&'a str> {
-    head.lines().find_map(|line| {
-        let (key, value) = line.split_once(':')?;
-        key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
-    })
 }
 
 fn bearer_token(value: &str) -> Option<&str> {
@@ -961,17 +872,6 @@ fn runtime_config(gateway: &Gateway, include_workspace: bool) -> RuntimeConfigRe
         features: config.features,
         workspace: include_workspace.then(|| gateway.cwd.clone()),
     }
-}
-
-fn is_websocket_upgrade(head: &str) -> bool {
-    let upgrade =
-        header_value(head, "upgrade").is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
-    let connection = header_value(head, "connection").is_some_and(|value| {
-        value
-            .split(',')
-            .any(|token| token.trim().eq_ignore_ascii_case("upgrade"))
-    });
-    upgrade && connection
 }
 
 /// Rejects cross-site WebSocket hijacking: a browser page on another origin

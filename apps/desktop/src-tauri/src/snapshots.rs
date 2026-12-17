@@ -1,3 +1,4 @@
+use crate::fsutil::fnv_hex;
 use crate::goose::BackendState;
 use serde::{Deserialize, Serialize};
 use similar::{DiffOp, TextDiff};
@@ -100,15 +101,6 @@ fn now_millis() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
         .unwrap_or(0)
-}
-
-fn fnv_hex(value: &str) -> String {
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for byte in value.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    format!("{hash:016x}")
 }
 
 fn git_available() -> bool {
@@ -368,22 +360,38 @@ fn exclude_new_large_blobs(store: &Store, base: Option<&str>) -> Result<(), Stri
     add_exclude_lines(store, &excluded)
 }
 
+fn gitlink_paths(raw: &[u8]) -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut fields = raw.split(|byte| *byte == 0);
+    while let Some(meta) = fields.next() {
+        let Some(path) = fields.next() else {
+            break;
+        };
+        if meta.is_empty() || path.is_empty() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(meta);
+        let text = text.strip_prefix(':').unwrap_or(&text);
+        let mut tokens = text.split_whitespace();
+        let src_mode = tokens.next().unwrap_or_default();
+        let dst_mode = tokens.next().unwrap_or_default();
+        if (src_mode == "160000" || dst_mode == "160000") && !path.is_empty() {
+            paths.push(String::from_utf8_lossy(path).to_string());
+        }
+    }
+    paths
+}
+
 fn stage_all(store: &Store) -> Result<(), String> {
     git_ok(store, &["add", "-A", "--", "."])?;
     // Nested repositories are stored as gitlinks; skip them instead of
     // restoring a pointer we cannot materialize.
-    let listing = git_ok(store, &["ls-files", "-s", "-z"])?;
-    for entry in listing.split(|byte| *byte == 0) {
-        if entry.is_empty() {
-            continue;
-        }
-        let text = String::from_utf8_lossy(entry);
-        let mut parts = text.splitn(2, '\t');
-        let Some(meta) = parts.next() else { continue };
-        let Some(path) = parts.next() else { continue };
-        if meta.starts_with("160000 ") {
-            git_ok(store, &["update-index", "--force-remove", "--", path])?;
-        }
+    let raw = git_ok(
+        store,
+        &["diff", "--cached", "--raw", "--no-renames", "-z", "--"],
+    )?;
+    for path in gitlink_paths(&raw) {
+        git_ok(store, &["update-index", "--force-remove", "--", &path])?;
     }
     Ok(())
 }
@@ -1256,6 +1264,13 @@ mod tests {
         };
         ensure_store(&store).unwrap();
         (root, store)
+    }
+
+    #[test]
+    fn finds_gitlink_paths_in_raw_staged_diff() {
+        let raw = b":000000 160000 0000000000000000000000000000000000000000 ca2b14f0000000000000000000000000000000000 A\0nested\0:000000 100644 0000000000000000000000000000000000000000 97fbec0000000000000000000000000000000000 A\0top.txt\0:M 100644 1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 M\0changed.txt\0";
+        assert_eq!(gitlink_paths(raw), vec!["nested".to_string()]);
+        assert!(gitlink_paths(b":000000 100644 0000000000000000000000000000000000000000 97fbec0000000000000000000000000000000000 A\0top.txt\0").is_empty());
     }
 
     #[test]

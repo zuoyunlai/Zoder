@@ -16,6 +16,7 @@ import {
   searchWorkspaceSymbols,
   symbolKindLabel,
   updateWorkspaceFile,
+  updateWorkspaceFiles,
 } from "./symbols";
 
 afterEach(() => {
@@ -32,13 +33,10 @@ describe("symbolKindLabel", () => {
 });
 
 describe("workspace symbol wrappers", () => {
-  it("indexes a workspace", async () => {
-    const symbols = [
-      { name: "main", kind: "function", file: "src/main.rs", line: 3, signature: "fn main()" },
-    ];
-    invokeMock.mockResolvedValue(symbols);
+  it("indexes a workspace without transferring the symbol table", async () => {
+    invokeMock.mockResolvedValue(3);
 
-    await expect(indexWorkspaceSymbols("G:/repo")).resolves.toEqual(symbols);
+    await expect(indexWorkspaceSymbols("G:/repo")).resolves.toBeUndefined();
     expect(invokeMock).toHaveBeenCalledWith("index_workspace", {
       workspace: "G:/repo",
     });
@@ -75,13 +73,33 @@ describe("workspace symbol wrappers", () => {
     });
   });
 
+  it("updates several workspace files in one invocation", async () => {
+    invokeMock.mockResolvedValue(undefined);
+
+    await updateWorkspaceFiles("G:/repo", ["src/a.rs", "src/b.rs", "src/c.rs"]);
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith("update_workspace_file", {
+      workspace: "G:/repo",
+      relative: "src/a.rs",
+      relatives: ["src/b.rs", "src/c.rs"],
+    });
+
+    invokeMock.mockClear();
+    await updateWorkspaceFiles("G:/repo", ["src/a.rs"]);
+    expect(invokeMock).toHaveBeenCalledWith("update_workspace_file", {
+      workspace: "G:/repo",
+      relative: "src/a.rs",
+    });
+  });
+
   it("returns empty results outside Tauri", async () => {
     isTauriMock.mockReturnValue(false);
 
-    await expect(indexWorkspaceSymbols("G:/repo")).resolves.toEqual([]);
+    await expect(indexWorkspaceSymbols("G:/repo")).resolves.toBeUndefined();
     await expect(searchWorkspaceSymbols("G:/repo", "main")).resolves.toEqual([]);
     await expect(fileOutline("G:/repo", "src/main.rs")).resolves.toEqual([]);
     await updateWorkspaceFile("G:/repo", "src/main.rs");
+    await updateWorkspaceFiles("G:/repo", ["src/a.rs", "src/b.rs"]);
     expect(invokeMock).not.toHaveBeenCalled();
   });
 });

@@ -155,9 +155,14 @@ fn valid_session_id(session_id: &str) -> Result<(), String> {
 
 fn backup_corrupt(path: &Path) {
     let backup = path.with_file_name(format!("{DRAFT_FILE}.corrupt-{}", now_ms()));
-    if std::fs::rename(path, &backup).is_err() {
-        let _ = std::fs::copy(path, &backup);
-        let _ = std::fs::remove_file(path);
+    if let Err(error) = crate::fsutil::backup_corrupt(path, &backup) {
+        crate::log_warn!(
+            "drafts",
+            "failed to back up corrupt drafts file {:?}: {}",
+            path,
+            error
+        );
+        return;
     }
     crate::log_warn!("drafts", "corrupt drafts file backed up to {:?}", backup);
 }

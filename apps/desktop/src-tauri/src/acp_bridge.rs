@@ -1,3 +1,7 @@
+use crate::local_http::{
+    constant_time_eq, enable_keepalive, header_value, is_websocket_upgrade, query_param,
+    read_head_with_limit, respond_empty,
+};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use rustls::pki_types::ServerName;
@@ -156,7 +160,7 @@ impl AcpBridge {
         let handle = thread::spawn(move || {
             while !accept_stop.load(Ordering::SeqCst) {
                 match listener.accept() {
-                    Ok((stream, _)) => {
+                    Ok((mut stream, _)) => {
                         // Accepted sockets inherit the listener's nonblocking
                         // mode on Windows; blocking is required for timeouts.
                         if let Err(error) = stream.set_nonblocking(false) {
@@ -164,12 +168,12 @@ impl AcpBridge {
                                 "acp-proxy",
                                 "acp proxy could not make the socket blocking: {error}"
                             );
-                            let _ = respond(stream, 500, "Internal Server Error", b"");
+                            let _ = respond_empty(&mut stream, 500, "Internal Server Error");
                             continue;
                         }
                         if active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
                             active.fetch_sub(1, Ordering::SeqCst);
-                            let _ = respond(stream, 429, "Too Many Requests", b"");
+                            let _ = respond_empty(&mut stream, 429, "Too Many Requests");
                             continue;
                         }
                         let slot = ActiveSlot(Arc::clone(&active));
@@ -244,7 +248,7 @@ fn handle_client(
     client.set_nonblocking(false)?;
     client.set_read_timeout(Some(Duration::from_secs(10)))?;
     client.set_write_timeout(Some(Duration::from_secs(30)))?;
-    let head = read_head(&mut client)?;
+    let head = read_head_with_limit(&mut client, MAX_HEAD)?;
     if head.is_empty() {
         return Ok(());
     }
@@ -254,13 +258,13 @@ fn handle_client(
     let method = parts.next().unwrap_or_default();
     let target = parts.next().unwrap_or_default();
     if method != "GET" {
-        return respond(client, 405, "Method Not Allowed", b"");
+        return respond_empty(&mut client, 405, "Method Not Allowed");
     }
     if target.split('?').next() != Some("/acp") {
-        return respond(client, 404, "Not Found", b"");
+        return respond_empty(&mut client, 404, "Not Found");
     }
     if !is_websocket_upgrade(&head) {
-        return respond(client, 400, "Bad Request", b"");
+        return respond_empty(&mut client, 400, "Bad Request");
     }
     let presented =
         crate::query::decode_query_value(query_param(target, "token").unwrap_or_default());
@@ -272,7 +276,7 @@ fn handle_client(
         _ => (constant_time_eq(&presented, ticket), None),
     };
     if !authorized {
-        return respond(client, 403, "Forbidden", b"");
+        return respond_empty(&mut client, 403, "Forbidden");
     }
 
     match upstream {
@@ -322,20 +326,20 @@ fn relay_sidecar(
 ) -> io::Result<()> {
     let port = upstream_port.load(Ordering::SeqCst);
     if port == 0 {
-        return respond(client, 503, "Service Unavailable", b"");
+        return respond_empty(&mut client, 503, "Service Unavailable");
     }
     let mut sidecar = match TcpStream::connect_timeout(
         &SocketAddr::from(([127, 0, 0, 1], port)),
         Duration::from_secs(5),
     ) {
         Ok(stream) => stream,
-        Err(_) => return respond(client, 503, "Service Unavailable", b""),
+        Err(_) => return respond_empty(&mut client, 503, "Service Unavailable"),
     };
     // A restart may have swapped the sidecar while we were connecting; never
     // hand the secret to a port that is no longer the current backend.
     if upstream_port.load(Ordering::SeqCst) != port {
         let _ = sidecar.shutdown(Shutdown::Both);
-        return respond(client, 503, "Service Unavailable", b"");
+        return respond_empty(&mut client, 503, "Service Unavailable");
     }
     sidecar.set_write_timeout(Some(Duration::from_secs(30)))?;
     sidecar.set_read_timeout(Some(Duration::from_secs(10)))?;
@@ -345,7 +349,7 @@ fn relay_sidecar(
     sidecar.write_all(rewritten.as_bytes())?;
     sidecar.flush()?;
 
-    let response = read_head(&mut sidecar)?;
+    let response = read_head_with_limit(&mut sidecar, MAX_HEAD)?;
     if response.is_empty() {
         return Ok(());
     }
@@ -516,11 +520,11 @@ fn relay_child_stdio(
 ) -> io::Result<()> {
     let Some(key) = header_value(head, "sec-websocket-key").filter(|key| is_valid_ws_key(key))
     else {
-        return respond(client, 400, "Bad Request", b"");
+        return respond_empty(&mut client, 400, "Bad Request");
     };
     // Single tunnel: a second client would steal half of the child's lines.
     let Some(taken) = pipes.lock().ok().and_then(|mut slot| slot.take()) else {
-        return respond(client, 503, "Service Unavailable", b"");
+        return respond_empty(&mut client, 503, "Service Unavailable");
     };
     let mut reservation = PipeReservation {
         slot: Arc::clone(pipes),
@@ -826,7 +830,7 @@ fn remote_tls_config() -> io::Result<Arc<rustls::ClientConfig>> {
 /// builds the upgrade from the client's own head: same key, remote authority,
 /// resolved token. Nothing here logs a header or a payload.
 fn relay_remote_ws(
-    client: TcpStream,
+    mut client: TcpStream,
     target: &RemoteWsTarget,
     token: Option<&str>,
     head: &str,
@@ -838,7 +842,7 @@ fn relay_remote_ws(
     // as a line of its own — a forged `Authorization` ahead of the injected one
     // — so the request is refused before the dial and before any byte is written.
     if !forwarded_head_is_control_free(head) {
-        return respond(client, 400, "Bad Request", b"");
+        return respond_empty(&mut client, 400, "Bad Request");
     }
     // Without a usable key the remote cannot compute the client's accept, and a
     // dial would only produce a confusing answer.
@@ -846,7 +850,7 @@ fn relay_remote_ws(
         .filter(|key| is_valid_ws_key(key))
         .is_none()
     {
-        return respond(client, 400, "Bad Request", b"");
+        return respond_empty(&mut client, 400, "Bad Request");
     }
     let socket = match dial_remote(target) {
         Ok(socket) => socket,
@@ -881,7 +885,7 @@ fn relay_remote_ws(
 /// and a 502. The target is described by scheme and authority only, and no
 /// header — least of all the token — is part of the message.
 fn remote_failure(
-    client: TcpStream,
+    mut client: TcpStream,
     target: &RemoteWsTarget,
     stage: &str,
     error: &io::Error,
@@ -891,7 +895,7 @@ fn remote_failure(
         "remote acp upstream {stage} failed at {}: {error}",
         target.describe()
     );
-    respond(client, 502, "Bad Gateway", b"")
+    respond_empty(&mut client, 502, "Bad Gateway")
 }
 
 /// A plaintext (`ws://` loopback) upstream is an ordinary socket, so both
@@ -2273,60 +2277,6 @@ fn with_subprotocol(head: &str, protocol: &str) -> String {
     }
 }
 
-fn respond(mut stream: TcpStream, status: u16, reason: &str, body: &[u8]) -> io::Result<()> {
-    let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(head.as_bytes())?;
-    stream.write_all(body)?;
-    stream.flush()
-}
-
-fn read_head(stream: &mut TcpStream) -> io::Result<String> {
-    let mut header = Vec::new();
-    let mut chunk = [0u8; 4096];
-    loop {
-        let available = stream.peek(&mut chunk)?;
-        if available == 0 {
-            break;
-        }
-        let search_from = header.len().saturating_sub(3);
-        let appended_at = header.len();
-        header.extend_from_slice(&chunk[..available]);
-        if let Some(position) = header[search_from..]
-            .windows(4)
-            .position(|window| window == b"\r\n\r\n")
-        {
-            let end = search_from + position + 4;
-            let consume = end - appended_at;
-            let mut scratch = vec![0u8; consume];
-            stream.read_exact(&mut scratch)?;
-            return Ok(String::from_utf8_lossy(&header[..end]).into_owned());
-        }
-        stream.read_exact(&mut chunk[..available])?;
-        if header.len() > MAX_HEAD {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "request head too large",
-            ));
-        }
-    }
-    Ok(String::from_utf8_lossy(&header).into_owned())
-}
-
-fn query_param<'a>(target: &'a str, name: &str) -> Option<&'a str> {
-    let (_, query) = target.split_once('?')?;
-    for pair in query.split('&') {
-        if let Some((key, value)) = pair.split_once('=') {
-            if key == name {
-                return Some(value);
-            }
-        }
-    }
-    None
-}
-
 fn ticket_from_protocol(head: &str) -> Option<(&str, &str)> {
     const PREFIX: &str = "zoder-ticket.";
     let value = header_value(head, "sec-websocket-protocol")?;
@@ -2340,67 +2290,6 @@ fn ticket_from_protocol(head: &str) -> Option<(&str, &str)> {
     }
     None
 }
-
-fn is_websocket_upgrade(head: &str) -> bool {
-    let upgrade =
-        header_value(head, "upgrade").is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
-    let connection = header_value(head, "connection").is_some_and(|value| {
-        value
-            .split(',')
-            .any(|token| token.trim().eq_ignore_ascii_case("upgrade"))
-    });
-    upgrade && connection
-}
-
-fn header_value<'a>(head: &'a str, name: &str) -> Option<&'a str> {
-    head.lines().find_map(|line| {
-        let (key, value) = line.split_once(':')?;
-        key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
-    })
-}
-
-fn constant_time_eq(left: &str, right: &str) -> bool {
-    let left = left.as_bytes();
-    let right = right.as_bytes();
-    if left.len() != right.len() {
-        return false;
-    }
-    left.iter()
-        .zip(right)
-        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-        == 0
-}
-
-#[cfg(windows)]
-fn enable_keepalive(stream: &TcpStream, idle_secs: u32, interval_secs: u32) {
-    use std::os::windows::io::AsRawSocket;
-    use windows_sys::Win32::Networking::WinSock::{tcp_keepalive, WSAIoctl, SIO_KEEPALIVE_VALS};
-
-    let alive = tcp_keepalive {
-        onoff: 1,
-        keepalivetime: idle_secs * 1000,
-        keepaliveinterval: interval_secs * 1000,
-    };
-    let mut returned = 0u32;
-    // SAFETY: the socket handle is live, `alive` matches tcp_keepalive with its
-    // exact size, and all out-pointers are valid for the call.
-    unsafe {
-        WSAIoctl(
-            stream.as_raw_socket() as _,
-            SIO_KEEPALIVE_VALS,
-            &alive as *const _ as *const _,
-            std::mem::size_of::<tcp_keepalive>() as u32,
-            std::ptr::null_mut(),
-            0,
-            &mut returned,
-            std::ptr::null_mut(),
-            None,
-        );
-    }
-}
-
-#[cfg(not(windows))]
-fn enable_keepalive(_stream: &TcpStream, _idle_secs: u32, _interval_secs: u32) {}
 
 #[cfg(test)]
 mod tests {

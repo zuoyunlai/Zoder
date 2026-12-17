@@ -108,15 +108,13 @@ fn now_secs() -> u64 {
 /// not stop the app from falling back to the bundled backend either.
 fn backup_corrupt(path: &Path) {
     let backup = path.with_file_name(format!("{CORRUPT_PREFIX}{}.json", now_secs()));
-    let renamed = fs::rename(path, &backup).is_ok();
-    if !renamed {
-        // An open handle can block the rename; keep a copy and drop the original.
-        if fs::copy(path, &backup).is_ok() {
-            let _ = fs::remove_file(path);
-        } else {
-            crate::log_warn!("backend", "failed to back up corrupt {}", path.display());
-            return;
-        }
+    if let Err(error) = crate::fsutil::backup_corrupt(path, &backup) {
+        crate::log_warn!(
+            "backend",
+            "failed to back up corrupt {}: {error}",
+            path.display()
+        );
+        return;
     }
     crate::log_warn!(
         "backend",

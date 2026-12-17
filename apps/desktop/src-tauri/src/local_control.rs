@@ -349,10 +349,6 @@ pub fn token_matches(expected: &str, provided: &str) -> bool {
     difference == 0
 }
 
-fn find_header_end(buffer: &[u8]) -> Option<usize> {
-    buffer.windows(4).position(|window| window == b"\r\n\r\n")
-}
-
 fn parse_parts(header_text: &str, body: &[u8]) -> Result<HttpRequest, String> {
     let mut lines = header_text.split("\r\n");
     let request_line = lines
@@ -434,7 +430,7 @@ fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, String> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 8192];
     let end = loop {
-        if let Some(position) = find_header_end(&buffer) {
+        if let Some(position) = crate::local_http::find_header_end(&buffer) {
             break position;
         }
         if buffer.len() > MAX_HEADER {

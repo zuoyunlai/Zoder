@@ -110,6 +110,7 @@ export function WorkspaceTree({
     isDir: boolean;
   } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [watcherUnavailable, setWatcherUnavailable] = useState(false);
   const [nameDialog, setNameDialog] = useState<{
     mode: "file" | "folder" | "rename";
     initial: string;
@@ -251,21 +252,26 @@ export function WorkspaceTree({
   useEffect(() => {
     // Remote listings refresh when the user asks (toolbar / focus), never on a
     // timer: each poll would be an SFTP round trip per expanded directory.
-    if (isRemote) return;
+    // Local listings use the backend watcher; polling is only the fallback.
+    if (isRemote || !watcherUnavailable) return;
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") refresh();
     }, 5000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [root, isRemote]);
+  }, [root, isRemote, watcherUnavailable]);
 
   useEffect(() => {
     // `workspace-changed` and `watch_workspace` describe the local filesystem
     // watcher; the backend refuses it in remote scope (`watch_workspace` and
     // `unwatch_workspace` both open with `require_local_scope`), so subscribing here would
     // only produce a refusal on every mount.
+    setWatcherUnavailable(false);
     if (isRemote) return;
-    if (!getPlatformCapabilities().workspaceFiles || typeof invoke !== "function") return;
+    if (!getPlatformCapabilities().workspaceFiles || typeof invoke !== "function") {
+      setWatcherUnavailable(true);
+      return;
+    }
     let disposed = false;
     let unlisten: (() => void) | undefined;
 
@@ -287,6 +293,7 @@ export function WorkspaceTree({
       } catch (error) {
         // Polling still refreshes the tree if the watcher is unavailable.
         logError("watch-workspace", error);
+        if (!disposed) setWatcherUnavailable(true);
       }
     })();
 

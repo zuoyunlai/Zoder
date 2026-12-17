@@ -2,6 +2,25 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
 
+pub(crate) fn fnv_hex(value: &str) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in value.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
+pub(crate) fn backup_corrupt(path: &Path, backup: &Path) -> io::Result<()> {
+    if fs::rename(path, backup).is_ok() {
+        return Ok(());
+    }
+    // An open handle can block the rename; keep a copy and drop the original.
+    fs::copy(path, backup)?;
+    let _ = fs::remove_file(path);
+    Ok(())
+}
+
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let name = path
