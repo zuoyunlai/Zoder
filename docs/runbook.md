@@ -87,6 +87,8 @@ powershell -File scripts/check-patch-compat.ps1 -Pinned
 
 不要直接改 `.build/goose`；补丁冲突时修 `patches/goose/` 下的 patch，再重跑构建。不要覆盖正在运行的二进制。
 
+**产物体积与 release profile**：内嵌 sidecar 实测约 141 MB（`147,096,576` 字节，2026-12-17）。上游 goose `Cargo.toml` 已定义 `[profile.lean]`（`opt-level = "z"`、`lto = "fat"`、`codegen-units = 1`、`panic = "abort"`、`strip = "symbols"`），但 `scripts/build-goose.ps1` 当前仍用 `--release`；切换前须实测启动耗时、安装包体积与补丁测试并同步本节。前端 Shiki 已按语言懒加载，33 种语言块仍随安装包分发；裁剪语言集合需先评估离线预览范围，暂不调整。
+
 **镜像与离线边界**：`check-patch-compat.ps1 -Pinned` 默认从 `https://github.com/aaif-goose/goose` 拉取（可用 `-RepoUrl` 覆盖），`build-goose.ps1` 则把 origin 硬编码为同一地址（`scripts/build-goose.ps1:56`，无 `-RepoUrl` 参数）。本机不改 remote、用 git 的 `insteadOf` 把上游地址重写到本地镜像（仅对继承该环境变量的 git 子进程生效，不落盘）：
 
 ```powershell

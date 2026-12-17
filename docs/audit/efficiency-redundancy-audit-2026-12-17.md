@@ -221,4 +221,18 @@
 - 未逐行通读 73 个补丁内容，仅统计体量与命名；D3 的"未见对齐门禁"为待核实项。
 - 未改动任何业务代码，未运行完整 presubmit（审计只读）；所有行号基于 `main @ f2ca04f`。
 
+## 8. 修订状态（2026-12-17 本地批次）
 
+> 本节记录后续实施结果，原始度量与发现保留为审计基线。
+
+| 编号 | 状态 | 说明与验证 |
+|---|---|---|
+| R1–R7 | 已修订 | 依据前序修复提交 `6ba9510`、`820694b`：重 I/O 命令改 async/spawn_blocking、符号索引减写放大、快照缩短 git 调用、预览代理缓冲读、树刷新去重、LSP 进程收尾、云端/本地 IPC 减量。 |
+| R8 | 已修订（部分保留） | `acp_bridge`/`pairing` 的监听 accept 改为阻塞 + 回环自连接唤醒（`stop` 标志置位后 `connect_timeout` 100 ms 唤醒），删除 `WouldBlock` 固定间隔睡眠；`PIPE_POLL=10 ms` 与 `REMOTE_PUMP_POLL=100 ms` 保留：Windows 匿名管道无读超时且 10 ms 轮询为低延迟取舍，远端泵 100 ms 已在审计建议范围内；未合并每连接线程。 |
+| R9 | 已修订（受同步契约约束） | `appendText` 增加尾部同类条目快路径，其余仍保持不可变数组语义（旧审计已确认逐块批量会破坏 `store.test.ts` 与回放断言的同步可见契约）；`ChatPane` 抽出 `lastUser` 复用，`derivedHistory` 以最后一条 user 条目引用做缓存，查找文本/命中按条目 `WeakMap` 缓存并按更新条目失效；`turnDiffs`/`degradationReason` 实测仅扫描最后一个 user 之后的轮次片段，保持原实现。新增回归测试覆盖流式替换条目时查找命中刷新。 |
+| D1/D2/D3 | 已修订 | 同 `6ba9510`、`820694b`：本地 HTTP/头解析/响应工具收口、静态服务与子进程收尾辅助共享、Claude hooks 夹具与 parity 测试。 |
+| D4 | 已修订 | 抽出 `SubagentTaskRow`（子代理两面板共用）与 `ConnectionTestResult`（后端/远程连接设置共用，`showLive` 控制引擎信息）；其余小重复未达合并阈值，保留。 |
+| S1 | 已修订（首轮拆分） | Rust：`backend.rs` → `backend_profile.rs`，`bootstrap.rs` → `bootstrap/remote.rs`，`remote_fs.rs` → `remote_fs/sftp_protocol.rs`，`acp_bridge.rs` → `acp_bridge/ws_protocol.rs`；UI：`store.ts` → `storeCatalog.ts`，`App.tsx` → `app/appViewState.ts`，`RecipeSettings.tsx` → `recipeDraft.ts`，`SkillSettings.tsx` → `skillSettingsHelpers.ts`，`FilePreview.tsx` → `filePreview/rendering.tsx`。拆分保持现有行为与测试；`ensureConnection` 等超长函数与设置面板模板化属后续增量。 |
+| S2 | 已盘点（保留决策文档） | 已有 `docs/goose/upstream-triage.md` 覆盖全部 73 个补丁（17 通用 / 45 灰色 / 11 私有）、可合并主题簇、首批试点候选与维护节奏；本轮不改补丁，避免无实测的合并/上游化改动。 |
+| S3 | 已修订 | `Cargo.toml` 新增直接依赖 `sha1 = "0.11"`（传递依赖均已在锁文件，锁文件仅新增 `sha1` 一项；`Cargo.lock` 加 12 行），`ws_protocol.rs` 删除手写 SHA-1 改用 `Sha1::digest`；`docs/specs/m0-tauri-acp-skeleton/TECH.md` 复杂度跟踪记录被拒方案，`licenses/THIRD_PARTY_NOTICES.generated.md` 同步；`acp_bridge` 55 项测试（含公开向量与 RFC 6455）通过。 |
+| S4 | 已评估（暂不改配置） | 实测 sidecar 二进制 147,096,576 字节（约 141 MB）；上游 goose `Cargo.toml` 提供 `[profile.lean]`（opt-level `z`、LTO `fat`、`panic=abort`、`strip=symbols`），当前 `build-goose.ps1` 仍 `--release`；本机无 `.build/goose/target` 缓存，未做 release 构建实测，切换前须实测启动耗时与体积并更新 `docs/runbook.md`。前端 Shiki 已按语言懒加载，裁剪语言集合涉及离线能力，暂不改。 |
