@@ -784,4 +784,105 @@ mod tests {
         fs::remove_dir_all(workspace).ok();
         fs::remove_dir_all(home).ok();
     }
+    const ENGINE_HOOK_PATCHES: &str = concat!(
+        include_str!("../../../../patches/goose/0009-claude-settings-hooks.patch"),
+        include_str!("../../../../patches/goose/0014-prompt-hooks.patch"),
+        include_str!("../../../../patches/goose/0015-agent-hooks.patch"),
+    );
+
+    fn hooks_fixture(relative: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("claude-hooks")
+            .join(relative)
+    }
+
+    #[test]
+    fn fixture_covers_all_sources_and_action_kinds() {
+        let workspace = hooks_fixture("project");
+        let home = temp_workspace().join("home");
+        fs::create_dir_all(home.join(".claude/plugins")).unwrap();
+        fs::copy(
+            hooks_fixture("home/.claude/settings.json"),
+            home.join(".claude/settings.json"),
+        )
+        .unwrap();
+        let plugin = home.join("demo-plugin");
+        fs::create_dir_all(plugin.join("hooks")).unwrap();
+        fs::copy(
+            hooks_fixture("plugin/hooks/hooks.json"),
+            plugin.join("hooks/hooks.json"),
+        )
+        .unwrap();
+        fs::write(
+            home.join(".claude/plugins/installed_plugins.json"),
+            serde_json::json!({
+                "version": 2,
+                "plugins": {
+                    "demo@market": [{
+                        "scope": "user",
+                        "installPath": plugin.to_string_lossy(),
+                        "version": "1.0.0",
+                        "lastUpdated": "2026-12-01T00:00:00Z"
+                    }]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let hooks = collect_hooks_with(workspace.to_string_lossy().as_ref(), Some(&home));
+        assert_eq!(hooks.len(), 8);
+        let project: Vec<_> = hooks.iter().filter(|hook| hook.source == "项目").collect();
+        assert_eq!(project.len(), 5);
+        assert!(
+            project
+                .iter()
+                .all(|hook| hook.event == "PreToolUse"
+                    && hook.matcher.as_deref() == Some("Bash|Edit"))
+        );
+        for kind in ["command", "http", "mcp_tool", "prompt", "agent"] {
+            assert!(
+                project.iter().any(|hook| hook.kind == kind),
+                "missing {kind}"
+            );
+        }
+        assert!(hooks.iter().any(|hook| {
+            hook.source == "项目（本地）"
+                && hook.event == "SessionStart"
+                && hook.detail == "echo local"
+        }));
+        assert!(hooks.iter().any(|hook| {
+            hook.source == "用户"
+                && hook.event == "PreCompact"
+                && hook.matcher.as_deref() == Some("*")
+                && hook.detail == "echo user"
+        }));
+        assert!(hooks.iter().any(|hook| {
+            hook.source == "插件 demo"
+                && hook.event == "PostToolUse"
+                && hook.matcher.as_deref() == Some("Bash")
+                && hook.detail == "echo plugin"
+        }));
+
+        fs::remove_dir_all(home.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn host_action_kinds_and_settings_paths_match_engine_patches() {
+        for marker in [
+            "settings.local.json",
+            "hooks/hooks.json",
+            "\"mcp_tool\"",
+            "ActionSelection::Http",
+            "ActionSelection::Prompt",
+            "ActionSelection::Agent",
+        ] {
+            assert!(
+                ENGINE_HOOK_PATCHES.contains(marker),
+                "host hook surface drifted from engine patches: missing {marker}"
+            );
+        }
+    }
 }

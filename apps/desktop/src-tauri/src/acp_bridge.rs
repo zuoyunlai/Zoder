@@ -2066,30 +2066,15 @@ fn pump_child_lines<R: Read, W: Write>(
 /// that is what lets a client disconnect end the pump while the child is quiet.
 #[cfg(windows)]
 fn pipe_has_data(stdout: &BufReader<ChildStdout>) -> io::Result<bool> {
-    use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::{ERROR_BROKEN_PIPE, ERROR_PIPE_NOT_CONNECTED};
-    use windows_sys::Win32::System::Pipes::PeekNamedPipe;
 
-    let mut available = 0u32;
-    // SAFETY: the pipe handle outlives the call and every out-pointer is valid.
-    let peeked = unsafe {
-        PeekNamedPipe(
-            stdout.get_ref().as_raw_handle() as _,
-            std::ptr::null_mut(),
-            0,
-            std::ptr::null_mut(),
-            &mut available,
-            std::ptr::null_mut(),
-        )
-    };
-    if peeked != 0 {
-        return Ok(available > 0);
-    }
-    let error = io::Error::last_os_error();
-    match error.raw_os_error().map(|code| code as u32) {
-        // The child closed its stdout: report ready so the read sees the end.
-        Some(ERROR_BROKEN_PIPE) | Some(ERROR_PIPE_NOT_CONNECTED) => Ok(true),
-        _ => Err(error),
+    match crate::process_util::pipe_available(stdout.get_ref()) {
+        Ok(available) => Ok(available > 0),
+        Err(error) => match error.raw_os_error().map(|code| code as u32) {
+            // The child closed its stdout: report ready so the read sees the end.
+            Some(ERROR_BROKEN_PIPE) | Some(ERROR_PIPE_NOT_CONNECTED) => Ok(true),
+            _ => Err(error),
+        },
     }
 }
 

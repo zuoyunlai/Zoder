@@ -36,12 +36,10 @@ use crate::remote_ssh::{
 use serde::Serialize;
 use std::cell::RefCell;
 use std::io::{Read, Write};
-use std::os::windows::io::AsRawHandle;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::State;
-use windows_sys::Win32::System::Pipes::PeekNamedPipe;
 
 /// The subsystem `ssh.exe` is asked to start. OpenSSH only ships v3 of the
 /// file-transfer protocol, so the handshake has exactly one acceptable answer.
@@ -119,7 +117,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_POLL: Duration = Duration::from_millis(10);
 /// Ceiling on the stderr tail kept for diagnostics, matching the
 /// `remote_ssh::read_stderr` limit.
-const STDERR_DRAIN_BYTES: usize = 64 * 1024;
+const STDERR_DRAIN_BYTES: usize = crate::process_util::STDERR_LIMIT_BYTES;
 
 // -- Command limits (FR-007) ------------------------------------------------
 
@@ -994,8 +992,7 @@ impl SftpChannel {
             // Closing the request stream first lets a well-behaved subsystem exit
             // on its own; kill covers the ones that do not.
             self.stdin = None;
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+            crate::process_util::kill_and_wait(&mut self.child);
             self.stderr_tail = self.drain_stderr();
             self.stdout = None;
         }
@@ -1014,7 +1011,7 @@ impl SftpChannel {
                 collected.extend_from_slice(b"\n[stderr truncated at 64 KiB]\n");
                 break;
             }
-            let available = match pipe_available(&stderr) {
+            let available = match crate::process_util::pipe_available(&stderr) {
                 Ok(available) if available > 0 => available,
                 // Broken pipe means EOF; a live-but-empty one means ssh.exe
                 // wrote nothing, which is equally final once it has exited.
@@ -1081,9 +1078,9 @@ impl SftpChannel {
             let Some(stdout) = self.stdout.as_mut() else {
                 return Err("SFTP channel is closed".to_string());
             };
-            let available = match pipe_available(stdout) {
+            let available = match crate::process_util::pipe_available(stdout) {
                 Ok(available) => available,
-                Err(()) => {
+                Err(_) => {
                     return Err("SFTP reply pipe is closed by the remote side".to_string());
                 }
             };
@@ -1147,31 +1144,6 @@ impl SftpChannel {
         }
         outcome
     }
-}
-
-/// Bytes waiting in a child's pipe without reading them, and an error once the
-/// pipe is gone. Same non-blocking probe the SSH terminal pump uses
-/// (`terminal.rs:337`), so an idle pipe never parks the polling thread.
-///
-/// # Safety
-/// The handle comes from a pipe this process owns and must not be shared with a
-/// concurrent reader; `PeekNamedPipe` only writes to the local `available`.
-fn pipe_available(pipe: &impl AsRawHandle) -> Result<u32, ()> {
-    let mut available: u32 = 0;
-    let peeked = unsafe {
-        PeekNamedPipe(
-            pipe.as_raw_handle(),
-            std::ptr::null_mut(),
-            0,
-            std::ptr::null_mut(),
-            &mut available,
-            std::ptr::null_mut(),
-        )
-    };
-    if peeked == 0 {
-        return Err(());
-    }
-    Ok(available)
 }
 
 impl Drop for SftpChannel {

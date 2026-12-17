@@ -27,6 +27,7 @@ mod notify;
 mod pairing;
 mod platform;
 mod preview_proxy;
+mod process_util;
 mod provider_models;
 mod query;
 mod recipe_sources;

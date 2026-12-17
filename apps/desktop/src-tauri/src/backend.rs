@@ -17,7 +17,6 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fs;
 use std::io;
@@ -203,7 +202,7 @@ pub const SPAWN_ATTEMPTS: usize = 3;
 /// Wait before attempt 2 and attempt 3.
 pub const SPAWN_BACKOFF_MS: [u64; 2] = [300, 600];
 /// How much stderr a supervisor keeps for diagnostics.
-pub const STDERR_TAIL_BYTES: usize = 64 * 1024;
+pub const STDERR_TAIL_BYTES: usize = crate::process_util::STDERR_LIMIT_BYTES;
 /// Returned when the user cancelled instead of the backend failing.
 pub const SPAWN_CANCELLED: &str = "backend start cancelled";
 
@@ -894,37 +893,9 @@ pub fn backend_env_values(
         .collect()
 }
 
-/// A bounded tail of a child's stderr: enough for a diagnosis, never enough to
-/// grow while a backend logs in a loop.
-#[derive(Debug, Default)]
-struct StderrTail {
-    bytes: VecDeque<u8>,
-}
-
-impl StderrTail {
-    fn clear(&mut self) {
-        self.bytes.clear();
-    }
-
-    fn push(&mut self, chunk: &[u8]) {
-        self.bytes.extend(chunk.iter().copied());
-        let excess = self.bytes.len().saturating_sub(STDERR_TAIL_BYTES);
-        if excess > 0 {
-            self.bytes.drain(..excess);
-        }
-    }
-
-    fn text(&self) -> String {
-        let bytes: Vec<u8> = self.bytes.iter().copied().collect();
-        // Trimming from the front can split a UTF-8 sequence; one replacement
-        // character is preferable to losing the whole tail.
-        String::from_utf8_lossy(&bytes).into_owned()
-    }
-}
-
 /// Drains the child's stderr so a chatty backend can never fill the pipe and
 /// block on its own writes.
-fn drain_stderr(mut stderr: ChildStderr, tail: Arc<Mutex<StderrTail>>) {
+fn drain_stderr(mut stderr: ChildStderr, tail: Arc<Mutex<crate::process_util::StderrTail>>) {
     let mut buffer = [0u8; 8192];
     loop {
         match stderr.read(&mut buffer) {
@@ -954,7 +925,7 @@ pub struct StdioSupervisor {
     /// Never read here: holding the handle keeps the child's stdin open, which a
     /// stdio backend would otherwise read as an immediate end of input.
     stdin: Option<ChildStdin>,
-    stderr: Arc<Mutex<StderrTail>>,
+    stderr: Arc<Mutex<crate::process_util::StderrTail>>,
     stderr_reader: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -972,7 +943,7 @@ impl StdioSupervisor {
             tree_managed: false,
             stdout: None,
             stdin: None,
-            stderr: Arc::new(Mutex::new(StderrTail::default())),
+            stderr: Arc::new(Mutex::new(crate::process_util::StderrTail::default())),
             stderr_reader: None,
         }
     }
@@ -1076,8 +1047,7 @@ impl StdioSupervisor {
 
     fn terminate(&mut self) {
         if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+            crate::process_util::kill_and_wait(&mut child);
         }
         // `KILL_ON_JOB_CLOSE` takes the grandchildren with it; killing only the
         // direct child would orphan them.
