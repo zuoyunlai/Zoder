@@ -50,10 +50,6 @@ export function draftFrom(entry: SkillEntry): Draft {
   };
 }
 
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 export function normalizedPath(path: string): string {
   const parts: string[] = [];
   for (const part of path.replace(/\\/g, "/").split("/")) {

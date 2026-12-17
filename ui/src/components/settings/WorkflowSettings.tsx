@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { errorText as errorMessage } from "../../errors";
 import { Check, ClipboardCopy, Pause, Play, Plus, RefreshCw, Send, Trash2, X } from "lucide-react";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../state/store";
@@ -38,10 +39,6 @@ const TYPE_LABELS = {
   command: "命令",
   gate: "审批",
 } as const;
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function WorkflowSettings() {
   const t = useT();

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { errorText } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Copy,
@@ -42,7 +43,6 @@ import {
   configOptionValue,
   draftFrom,
   emptyDraft,
-  errorMessage,
   isInsideWorkspace,
   loadCollectionCache,
   saveCollectionCache,
@@ -197,7 +197,7 @@ export function SkillSettings() {
     } catch (probeFailure) {
       if (probeCancelled.current) return;
       if (activeProbe.current === probeId) {
-        setProbeError(errorMessage(probeFailure));
+        setProbeError(errorText(probeFailure));
         setProbeState("failed");
       }
     } finally {
@@ -244,7 +244,7 @@ export function SkillSettings() {
       setError(null);
       await refreshLock(entries);
     } catch (loadError) {
-      setError(errorMessage(loadError));
+      setError(errorText(loadError));
     } finally {
       setLoading(false);
     }
@@ -265,7 +265,7 @@ export function SkillSettings() {
       setLockStatus(await compareSkillsLock(entries, lock));
       setMessage(t("技能锁已更新"));
     } catch (lockError) {
-      setError(errorMessage(lockError));
+      setError(errorText(lockError));
     } finally {
       setLockBusy(false);
     }
@@ -371,12 +371,12 @@ export function SkillSettings() {
       if (lockError) {
         setError(
           t("技能已保存，但技能锁更新失败：{error}", {
-            error: errorMessage(lockError),
+            error: errorText(lockError),
           }),
         );
       }
     } catch (saveError) {
-      setError(errorMessage(saveError));
+      setError(errorText(saveError));
     } finally {
       setSaving(false);
     }
@@ -407,12 +407,12 @@ export function SkillSettings() {
       if (lockError) {
         setError(
           t("技能已删除，但技能锁更新失败：{error}", {
-            error: errorMessage(lockError),
+            error: errorText(lockError),
           }),
         );
       }
     } catch (deleteError) {
-      setError(errorMessage(deleteError));
+      setError(errorText(deleteError));
     }
   }
 
@@ -423,7 +423,7 @@ export function SkillSettings() {
       await navigator.clipboard.writeText(exported.json);
       setMessage(t("已复制技能 JSON（{name}）", { name: exported.filename }));
     } catch (exportError) {
-      setError(errorMessage(exportError));
+      setError(errorText(exportError));
     }
   }
 
@@ -446,7 +446,7 @@ export function SkillSettings() {
         cached &&
         window.confirm(
           t("下载失败：{error}。是否使用上次缓存的合集？", {
-            error: errorMessage(fetchError),
+            error: errorText(fetchError),
           }),
         )
       ) {
@@ -459,7 +459,7 @@ export function SkillSettings() {
           }),
         );
       } else {
-        setError(errorMessage(fetchError));
+        setError(errorText(fetchError));
       }
     } finally {
       setFetching(false);
@@ -504,12 +504,12 @@ export function SkillSettings() {
       } else if (lockError) {
         setError(
           t("已导入技能，但技能锁更新失败：{error}", {
-            error: errorMessage(lockError),
+            error: errorText(lockError),
           }),
         );
       }
     } catch (importError) {
-      setError(errorMessage(importError));
+      setError(errorText(importError));
     } finally {
       setBusy(false);
     }
@@ -1196,7 +1196,7 @@ export function SkillSettings() {
               } catch (error) {
                 setError(
                   t("技能已保存，但技能锁更新失败：{error}", {
-                    error: errorMessage(error),
+                    error: errorText(error),
                   }),
                 );
               }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { errorText as errorMessage } from "../../errors";
 import { Plus, Puzzle, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { useCapability } from "../../backendCapabilities";
 import { useAppStore } from "../../state/store";
@@ -45,10 +46,6 @@ function emptyAddDraft(): AddDraft {
     timeout: "300",
     pairs: [{ name: "", value: "" }],
   };
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function entryKey(entry: ExtensionEntry, index: number): string {

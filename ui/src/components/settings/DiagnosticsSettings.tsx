@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { errorText as errorMessage } from "../../errors";
 import { Activity, Copy } from "lucide-react";
 import { useCapability } from "../../backendCapabilities";
 import { useT } from "../../i18n";
@@ -20,10 +21,6 @@ function stringList(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
     : [];
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export function DiagnosticsSettings() {

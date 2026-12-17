@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { errorText } from "../errors";
 import {
   ArrowUp,
   Bot,
@@ -498,7 +499,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         added.push(await fileToAttachment(file));
       } catch (error) {
         setAttachmentError(
-          error instanceof Error ? error.message : String(error),
+          errorText(error),
         );
       }
     }
@@ -581,7 +582,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         })
         .catch((error) => {
           setAttachmentError(
-            error instanceof Error ? error.message : String(error),
+            errorText(error),
           );
         });
     }

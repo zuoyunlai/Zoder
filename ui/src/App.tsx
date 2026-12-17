@@ -56,7 +56,7 @@ import { useMediaQuery } from "./hooks/useMediaQuery";
 import { REMOTE_UNAVAILABLE_TEXT, setLanguage, useT } from "./i18n";
 import { mergeSlashCommands } from "./slashCommands";
 import { logError } from "./log";
-import { errorMessage } from "./errors";
+import { errorMessage, errorText } from "./errors";
 import { remoteStatus, scopedListDir } from "./remoteAdmin";
 import {
   REMOTE_CHANGED_EVENT,
@@ -67,7 +67,6 @@ import {
 import { dispatchLocalControl, LocalControlError } from "./localControl";
 import { useFeature } from "./features";
 import { usePlatformCapabilities } from "./platform/policy";
-import { startDictation, type DictationRecorder } from "./dictation";
 import { closePreview, openPreview } from "./preview";
 import { planUndo, restoreOverwritten, undoSnapshot } from "./snapshots";
 import { sessionToHtml } from "./exportHtml";
@@ -129,12 +128,6 @@ import type { ComposerHandle } from "./components/Composer";
 import type { FileSelection } from "./components/FilePreview";
 import { useAppStore, type BackendStatus } from "./state/store";
 import { useCapability } from "./backendCapabilities";
-import {
-  hydrateDrafts,
-  loadDrafts,
-  saveDrafts,
-  scheduleRemoteDraftSave,
-} from "./drafts";
 import { setWorkspaceTrust } from "./workspaceTrust";
 import { ShortcutProvider } from "./shortcuts/ShortcutProvider";
 import { toPaletteCommand, useAppCommands } from "./shortcuts/useAppCommands";
@@ -145,6 +138,8 @@ import { ariaBinding, labeledBindingHint } from "./shortcuts/format";
 import { useBackendBootstrap } from "./app/useBackendBootstrap";
 import { useWorkspaceWatcher } from "./app/useWorkspaceWatcher";
 import { useUpdateChecker } from "./app/useUpdateChecker";
+import { useDictation } from "./app/useDictation";
+import { useDrafts } from "./app/useDrafts";
 import {
   EFFORT_LABELS,
   LEFT_WIDTH_KEY,
@@ -426,164 +421,9 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
   const composerRef = useRef<ComposerHandle>(null);
-  const [drafts, setDrafts] = useState<Record<string, string>>(loadDrafts);
-  const [attachmentsBySession, setAttachmentsBySession] = useState<
-    Record<string, PromptAttachment[]>
-  >({});
-  const draftNotice = useRef<string | null>(null);
-
-  function notifyDraftNotice(message: string) {
-    if (draftNotice.current === message) return;
-    draftNotice.current = message;
-    useAppStore.setState({ notice: message });
-  }
-
-  const updateSessionAttachments = useCallback(
-    (items: PromptAttachment[]) => {
-      const sessionId = useAppStore.getState().currentId;
-      if (!sessionId) return;
-      setAttachmentsBySession((previous) => ({
-        ...previous,
-        [sessionId]: items,
-      }));
-    },
-    [],
-  );
-  const [dictation, setDictation] = useState<{
-    recording: boolean;
-    busy: boolean;
-    message: string | null;
-  }>({ recording: false, busy: false, message: null });
-  const dictationRecorder = useRef<DictationRecorder | null>(null);
-  const dictationSession = useRef<string | null>(null);
-
-  useEffect(() => {
-    const recorder = dictationRecorder.current;
-    if (!recorder || dictationSession.current === currentId) return;
-    dictationRecorder.current = null;
-    dictationSession.current = null;
-    setDictation({ recording: false, busy: false, message: null });
-    void recorder.stop().catch(() => {});
-  }, [currentId]);
-
-  async function toggleDictation() {
-    if (dictationRecorder.current) {
-      const recorder = dictationRecorder.current;
-      const sessionId = dictationSession.current;
-      dictationRecorder.current = null;
-      dictationSession.current = null;
-      setDictation({ recording: false, busy: true, message: null });
-      try {
-        const audio = await recorder.stop();
-        const text = await useAppStore
-          .getState()
-          .transcribeAudio(audio.base64, audio.mimeType);
-        if (
-          text.trim() &&
-          sessionId &&
-          useAppStore.getState().currentId === sessionId
-        ) {
-          setDrafts((previous) => ({
-            ...previous,
-            [sessionId]: `${previous[sessionId] ?? ""}${text}`,
-          }));
-        }
-        setDictation({ recording: false, busy: false, message: null });
-      } catch (error) {
-        setDictation({
-          recording: false,
-          busy: false,
-          message: errorMessage(error),
-        });
-      }
-      return;
-    }
-
-    const sessionId = useAppStore.getState().currentId;
-    if (!sessionId) {
-      setDictation({
-        recording: false,
-        busy: false,
-        message: "请先选择会话",
-      });
-      return;
-    }
-    setDictation({ recording: false, busy: true, message: null });
-    try {
-      const availability = await useAppStore
-        .getState()
-        .dictationAvailability();
-      if (!availability.ready) {
-        setDictation({
-          recording: false,
-          busy: false,
-          message: availability.message,
-        });
-        return;
-      }
-      const recorder = await startDictation();
-      if (useAppStore.getState().currentId !== sessionId) {
-        void recorder.stop().catch(() => {});
-        setDictation({ recording: false, busy: false, message: null });
-        return;
-      }
-      dictationRecorder.current = recorder;
-      dictationSession.current = sessionId;
-      setDictation({ recording: true, busy: false, message: null });
-    } catch (error) {
-      dictationRecorder.current = null;
-      dictationSession.current = null;
-      setDictation({
-        recording: false,
-        busy: false,
-        message: errorMessage(error),
-      });
-    }
-  }
-
-  useEffect(() => {
-    const { dropped } = saveDrafts(drafts);
-    if (dropped > 0) {
-      notifyDraftNotice(t("草稿总长度超过上限，较早的草稿未保存"));
-    }
-    scheduleRemoteDraftSave(
-      { drafts, attachments: attachmentsBySession },
-      {
-        onAdopt: (adopted) => {
-          setDrafts((previous) => {
-            const next = { ...previous };
-            for (const [sessionId, value] of Object.entries(adopted)) {
-              next[sessionId] = value.text;
-            }
-            return next;
-          });
-          setAttachmentsBySession((previous) => {
-            const next = { ...previous };
-            for (const [sessionId, value] of Object.entries(adopted)) {
-              next[sessionId] = value.attachments;
-            }
-            return next;
-          });
-        },
-        onError: (message) => {
-          notifyDraftNotice(t("草稿保存失败：{message}", { message }));
-        },
-      },
-    );
-    // Language changes must not reschedule the debounced save.
-  }, [drafts, attachmentsBySession]);
-
-  useEffect(() => {
-    let cancelled = false;
-    void hydrateDrafts().then((merged) => {
-      if (cancelled) return;
-      setDrafts(merged.drafts);
-      setAttachmentsBySession(merged.attachments);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const { drafts, setDrafts, attachmentsBySession, updateSessionAttachments } =
+    useDrafts();
+  const { dictation, toggleDictation } = useDictation(currentId, setDrafts);
 
   useEffect(() => {
     if (!isDesktop) {
@@ -856,7 +696,7 @@ export default function App() {
         }
       }
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error));
+      showToast(errorText(error));
     }
   }
 
@@ -960,7 +800,7 @@ export default function App() {
       await refreshExtensions();
       showToast(t("扩展变更在新会话中生效"));
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error));
+      showToast(errorText(error));
     }
   }
 
@@ -1371,7 +1211,7 @@ export default function App() {
     } catch (error) {
       useAppStore.setState({
         error: t("读取会话导出失败：{message}", {
-          message: error instanceof Error ? error.message : String(error),
+          message: errorText(error),
         }),
       });
       return;
@@ -1394,7 +1234,7 @@ export default function App() {
     } catch (error) {
       useAppStore.setState({
         error: t("写入导出文件失败：{message}", {
-          message: error instanceof Error ? error.message : String(error),
+          message: errorText(error),
         }),
       });
       return;
@@ -1415,7 +1255,7 @@ export default function App() {
       } catch (error) {
         useAppStore.setState({
           error: t("读取会话导出失败：{message}", {
-            message: error instanceof Error ? error.message : String(error),
+            message: errorText(error),
           }),
         });
         return null;
@@ -1446,7 +1286,7 @@ export default function App() {
     } catch (error) {
       useAppStore.setState({
         error: t("写入导出文件失败：{message}", {
-          message: error instanceof Error ? error.message : String(error),
+          message: errorText(error),
         }),
       });
       return;
@@ -1480,7 +1320,7 @@ export default function App() {
     } catch (error) {
       useAppStore.setState({
         error: t("保存导出文件失败：{message}", {
-          message: error instanceof Error ? error.message : String(error),
+          message: errorText(error),
         }),
       });
     }
@@ -1528,7 +1368,7 @@ export default function App() {
     try {
       await invoke("reveal_path", { path });
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error));
+      showToast(errorText(error));
     }
   }
 
@@ -1813,7 +1653,7 @@ export default function App() {
       }
     } catch (error) {
       useAppStore.setState({
-        error: error instanceof Error ? error.message : String(error),
+        error: errorText(error),
       });
       return;
     }

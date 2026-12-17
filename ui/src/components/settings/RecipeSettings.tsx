@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { errorText } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../../platform/policy";
 import {
@@ -50,7 +51,6 @@ import {
   draftFrom,
   emptyDraft,
   emptyPair,
-  errorMessage,
   pairsToRecord,
   withDetectedParameters,
   type Draft,
@@ -110,7 +110,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       setEntries(await listRecipes());
       setError(null);
     } catch (loadError) {
-      setError(errorMessage(loadError));
+      setError(errorText(loadError));
     } finally {
       setLoading(false);
     }
@@ -302,7 +302,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
         } catch (checkError) {
           setError(
             t("无法确认配方是否被外部修改：{error}", {
-              error: errorMessage(checkError),
+              error: errorText(checkError),
             }),
           );
           return;
@@ -331,7 +331,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       setMessage(t("配方已保存"));
       await refresh();
     } catch (saveError) {
-      setError(errorMessage(saveError));
+      setError(errorText(saveError));
     } finally {
       setSaving(false);
     }
@@ -363,7 +363,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       setMessage(t("已从链接重新导入配方"));
       await refresh();
     } catch (reinstallError) {
-      setError(errorMessage(reinstallError));
+      setError(errorText(reinstallError));
     } finally {
       setSaving(false);
     }
@@ -376,7 +376,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       await navigator.clipboard.writeText(link);
       setMessage(t("已复制配方链接"));
     } catch (linkError) {
-      setError(errorMessage(linkError));
+      setError(errorText(linkError));
     }
   }
 
@@ -397,7 +397,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
         setMessage(t("已复制配方 YAML"));
       }
     } catch (yamlError) {
-      setError(errorMessage(yamlError));
+      setError(errorText(yamlError));
     }
   }
 
@@ -537,7 +537,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       setSubCreate(null);
       setMessage(t("子配方已创建并添加"));
     } catch (createError) {
-      setError(errorMessage(createError));
+      setError(errorText(createError));
     } finally {
       setSaving(false);
     }
@@ -624,7 +624,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       setMessage(t("配方已导入"));
       await refresh();
     } catch (importError) {
-      setError(errorMessage(importError));
+      setError(errorText(importError));
     } finally {
       setImporting(false);
     }
@@ -672,7 +672,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
     } catch (checkError) {
       setError(
         t("无法确认配方是否被外部修改：{error}", {
-          error: errorMessage(checkError),
+          error: errorText(checkError),
         }),
       );
       return;
@@ -703,7 +703,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       setMessage(t("已删除配方“{name}”", { name: entry.recipe.title }));
       await refresh();
     } catch (deleteError) {
-      setError(errorMessage(deleteError));
+      setError(errorText(deleteError));
     }
   }
 

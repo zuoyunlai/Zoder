@@ -168,10 +168,6 @@ export function withDetectedParameters(draft: Draft): Draft {
     : draft;
 }
 
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 export function choices(
   configOptions: unknown,
   id: string,

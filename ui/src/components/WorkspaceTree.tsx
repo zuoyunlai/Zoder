@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { errorText } from "../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../platform/policy";
 import {
@@ -181,7 +182,7 @@ export function WorkspaceTree({
         ...previous,
         [relative]: {
           loading: false,
-          error: error instanceof Error ? error.message : String(error),
+          error: errorText(error),
         },
       }));
     }
@@ -333,7 +334,7 @@ export function WorkspaceTree({
   }
 
   function actionMessage(error: unknown) {
-    return error instanceof Error ? error.message : String(error);
+    return errorText(error);
   }
 
   function startCreate(isDir: boolean) {

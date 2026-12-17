@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { errorText } from "../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, GitBranch, Search } from "lucide-react";
 import { useT } from "../i18n";
@@ -56,7 +57,7 @@ export function BranchChip({
       })
       .catch((error) => {
         if (!cancelled) {
-          onError?.(error instanceof Error ? error.message : String(error));
+          onError?.(errorText(error));
         }
       })
       .finally(() => {
@@ -79,7 +80,7 @@ export function BranchChip({
       setOpen(false);
       onSwitched?.(next);
     } catch (error) {
-      onError?.(error instanceof Error ? error.message : String(error));
+      onError?.(errorText(error));
     } finally {
       setSwitching(null);
     }

@@ -5,6 +5,7 @@ import {
   useState,
   type ReactElement,
 } from "react";
+import { errorText as errorMessage } from "../../errors";
 import { Copy, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
 import { useFeature } from "../../features";
@@ -24,10 +25,6 @@ import { BackendTrustDialog, slugify } from "./BackendSettings";
 import { useShortcutScope } from "../../shortcuts/ShortcutProvider";
 import { localizeBackendMessage } from "../../backendMessages";
 import { ConnectionTestResult } from "./ConnectionTestResult";
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /** The `BackendTransport::Ssh` values the form does not expose as fields. */
 const DEFAULT_REMOTE_COMMAND = "goose acp";

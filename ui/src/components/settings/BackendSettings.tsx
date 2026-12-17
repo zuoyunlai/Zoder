@@ -5,6 +5,7 @@ import {
   useState,
   type ReactElement,
 } from "react";
+import { errorText as errorMessage } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
@@ -50,10 +51,6 @@ import {
   type BackendTransport,
   type DependencyProbeView,
 } from "../../backendProfiles";
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /** Mirrors `backend::valid_profile_id`: the same rule, checked before the round trip. */
 const PROFILE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
