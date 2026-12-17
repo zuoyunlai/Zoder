@@ -111,12 +111,12 @@ try {
         # aws-lc-sys wants NASM on Windows; use its prebuilt assembly objects instead.
         $env:AWS_LC_SYS_PREBUILT_NASM = '1'
 
-        & $Cargo build --release -p goose-cli --bin goose --no-default-features --features $Features --manifest-path (Join-Path $Clone 'Cargo.toml')
+        & $Cargo build --profile lean -p goose-cli --bin goose --no-default-features --features $Features --manifest-path (Join-Path $Clone 'Cargo.toml')
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     }
 
     if (-not $SkipCopy) {
-        $built = Join-Path $Clone 'target\release\goose.exe'
+        $built = Join-Path $Clone 'target\lean\goose.exe'
         if (-not (Test-Path -LiteralPath $built)) { throw "built binary missing: $built" }
 
         $targetDir = Split-Path -Parent $Target
