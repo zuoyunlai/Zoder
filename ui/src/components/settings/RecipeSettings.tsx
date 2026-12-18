@@ -45,6 +45,10 @@ import {
 import { SessionRenameDialog } from "../SessionRenameDialog";
 import { UnsupportedNotice } from "../UnsupportedNotice";
 import {
+  SubrecipeCreateView,
+  SubrecipeDraftView,
+} from "./RecipeSubrecipeViews";
+import {
   INPUT_TYPES,
   REQUIREMENTS,
   choices,
@@ -630,36 +634,6 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
     }
   }
 
-  function updateSubValue(
-    target: "subDraft" | "subCreate",
-    index: number,
-    patch: Partial<{ name: string; value: string }>,
-  ) {
-    if (target === "subDraft") {
-      setSubDraft((previous) =>
-        previous
-          ? {
-              ...previous,
-              values: previous.values.map((pair, current) =>
-                current === index ? { ...pair, ...patch } : pair,
-              ),
-            }
-          : previous,
-      );
-    } else {
-      setSubCreate((previous) =>
-        previous
-          ? {
-              ...previous,
-              values: previous.values.map((pair, current) =>
-                current === index ? { ...pair, ...patch } : pair,
-              ),
-            }
-          : previous,
-      );
-    }
-  }
-
   async function remove(entry: RecipeEntry) {
     let changed = false;
     try {
@@ -705,48 +679,6 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
     } catch (deleteError) {
       setError(errorText(deleteError));
     }
-  }
-
-  function renderValues(
-    target: "subDraft" | "subCreate",
-    values: Array<{ name: string; value: string }>,
-    onAdd: () => void,
-  ) {
-    return (
-      <div className="space-y-2">
-        <p className="text-sm font-medium">{t("预配置值")}</p>
-        {values.map((pair, index) => (
-          <div key={index} className="flex gap-2">
-            <input
-              aria-label={t("子配方值名 {index}", { index: index + 1 })}
-              value={pair.name}
-              onChange={(event) =>
-                updateSubValue(target, index, { name: event.target.value })
-              }
-              placeholder={t("参数名")}
-              className="w-full rounded-md border border-input bg-background p-2 text-sm"
-            />
-            <input
-              aria-label={t("子配方值 {index}", { index: index + 1 })}
-              value={pair.value}
-              onChange={(event) =>
-                updateSubValue(target, index, { value: event.target.value })
-              }
-              placeholder={t("值")}
-              className="w-full rounded-md border border-input bg-background p-2 text-sm"
-            />
-          </div>
-        ))}
-        <button
-          type="button"
-          onClick={onAdd}
-          className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm"
-        >
-          <Plus className="h-4 w-4" />
-          {t("添加值")}
-        </button>
-      </div>
-    );
   }
 
   if (disabled) {
@@ -848,236 +780,34 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
 
   if (draft && subDraft) {
     return (
-      <div className="space-y-4">
-        <h3 className="flex items-center gap-2 text-sm font-medium">
-          <FilePlus className="h-4 w-4 text-muted-foreground" />
-          {subDraft.index === null ? t("添加子配方") : t("编辑子配方")}
-        </h3>
-        <p className="text-xs text-muted-foreground">
-          {t("子配方可在执行过程中作为工具调用。")}
-        </p>
-        <div className="grid gap-3 md:grid-cols-2">
-          <label className="block text-sm">
-            <span>{t("名称")}</span>
-            <input
-              aria-label={t("子配方名称")}
-              value={subDraft.name}
-              onChange={(event) =>
-                setSubDraft({ ...subDraft, name: event.target.value })
-              }
-              className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
-            />
-          </label>
-          <label className="block text-sm">
-            <span>{t("从配方库选择")}</span>
-            <select
-              aria-label={t("从配方库选择")}
-              value={subDraft.libraryId}
-              onChange={(event) => {
-                const entry = entries.find(
-                  (item) => item.id === event.target.value,
-                );
-                setSubDraft({
-                  ...subDraft,
-                  libraryId: event.target.value,
-                  name: subDraft.name || entry?.id || "",
-                  path: entry?.file_path ?? subDraft.path,
-                  description:
-                    subDraft.description || entry?.recipe.description || "",
-                });
-              }}
-              className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
-            >
-              <option value="">{t("手动填写路径")}</option>
-              {entries
-                .filter((entry) => entry.id !== draft.id)
-                .map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.recipe.title}
-                  </option>
-                ))}
-            </select>
-          </label>
-        </div>
-        <label className="block text-sm">
-          <span>{t("路径")}</span>
-          <input
-            aria-label={t("子配方路径")}
-            value={subDraft.path}
-            onChange={(event) =>
-              setSubDraft({ ...subDraft, path: event.target.value })
-            }
-            className="mt-1 w-full rounded-md border border-input bg-background p-2 font-mono text-xs"
-          />
-        </label>
-        <label className="block text-sm">
-          <span>{t("描述")}</span>
-          <input
-            aria-label={t("子配方描述")}
-            value={subDraft.description}
-            onChange={(event) =>
-              setSubDraft({ ...subDraft, description: event.target.value })
-            }
-            className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
-          />
-        </label>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={subDraft.sequential}
-            onChange={(event) =>
-              setSubDraft({ ...subDraft, sequential: event.target.checked })
-            }
-          />
-          {t("重复调用时顺序执行")}
-        </label>
-        {renderValues("subDraft", subDraft.values, () =>
-          setSubDraft({
-            ...subDraft,
-            values: [...subDraft.values, emptyPair()],
-          }),
-        )}
-        {error ? (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        ) : null}
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setSubDraft(null);
-              setError(null);
-            }}
-            className="rounded-md border border-border px-4 py-1.5 text-sm"
-          >
-            {t("取消")}
-          </button>
-          <button
-            type="button"
-            onClick={saveSubDraft}
-            className="rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground"
-          >
-            {t("确定")}
-          </button>
-        </div>
-      </div>
+      <SubrecipeDraftView
+        subDraft={subDraft}
+        currentRecipeId={draft.id}
+        entries={entries}
+        error={error}
+        onChange={setSubDraft}
+        onCancel={() => {
+          setSubDraft(null);
+          setError(null);
+        }}
+        onConfirm={saveSubDraft}
+      />
     );
   }
 
   if (draft && subCreate) {
     return (
-      <div className="space-y-4">
-        <h3 className="flex items-center gap-2 text-sm font-medium">
-          <FilePlus className="h-4 w-4 text-muted-foreground" />
-          {t("创建新子配方")}
-        </h3>
-        <p className="text-xs text-muted-foreground">
-          {t("创建并保存一个配方，然后把它作为工具加入当前配方。")}
-        </p>
-        <div className="grid gap-3 md:grid-cols-2">
-          <label className="block text-sm">
-            <span>{t("工具名称")}</span>
-            <input
-              aria-label={t("子配方名称")}
-              value={subCreate.name}
-              onChange={(event) =>
-                setSubCreate({ ...subCreate, name: event.target.value })
-              }
-              className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
-            />
-          </label>
-          <label className="block text-sm">
-            <span>{t("标题")}</span>
-            <input
-              aria-label={t("子配方标题")}
-              value={subCreate.title}
-              onChange={(event) =>
-                setSubCreate({ ...subCreate, title: event.target.value })
-              }
-              className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
-            />
-          </label>
-        </div>
-        <label className="block text-sm">
-          <span>{t("描述")}</span>
-          <input
-            aria-label={t("子配方描述")}
-            value={subCreate.description}
-            onChange={(event) =>
-              setSubCreate({ ...subCreate, description: event.target.value })
-            }
-            className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
-          />
-        </label>
-        <label className="block text-sm">
-          <span>{t("指令")}</span>
-          <textarea
-            aria-label={t("子配方指令")}
-            value={subCreate.instructions}
-            onChange={(event) =>
-              setSubCreate({ ...subCreate, instructions: event.target.value })
-            }
-            rows={4}
-            className="mt-1 w-full resize-y rounded-md border border-input bg-background p-2 text-sm"
-          />
-        </label>
-        <label className="block text-sm">
-          <span>{t("工具描述")}</span>
-          <input
-            aria-label={t("子配方工具描述")}
-            value={subCreate.toolDescription}
-            onChange={(event) =>
-              setSubCreate({
-                ...subCreate,
-                toolDescription: event.target.value,
-              })
-            }
-            className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
-          />
-        </label>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={subCreate.sequential}
-            onChange={(event) =>
-              setSubCreate({ ...subCreate, sequential: event.target.checked })
-            }
-          />
-          {t("重复调用时顺序执行")}
-        </label>
-        {renderValues("subCreate", subCreate.values, () =>
-          setSubCreate({
-            ...subCreate,
-            values: [...subCreate.values, emptyPair()],
-          }),
-        )}
-        {error ? (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        ) : null}
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setSubCreate(null);
-              setError(null);
-            }}
-            className="rounded-md border border-border px-4 py-1.5 text-sm"
-          >
-            {t("取消")}
-          </button>
-          <button
-            type="button"
-            onClick={() => void saveCreateSubRecipe()}
-            disabled={saving}
-            className="rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
-          >
-            {t("创建并添加")}
-          </button>
-        </div>
-      </div>
+      <SubrecipeCreateView
+        subCreate={subCreate}
+        error={error}
+        saving={saving}
+        onChange={setSubCreate}
+        onCancel={() => {
+          setSubCreate(null);
+          setError(null);
+        }}
+        onConfirm={() => void saveCreateSubRecipe()}
+      />
     );
   }
 
