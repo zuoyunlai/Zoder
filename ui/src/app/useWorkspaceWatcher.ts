@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { logError } from "../log";
 import { invalidateLspCache, isDiagnosticsSource } from "../lsp";
-import { indexWorkspaceSymbols, updateWorkspaceFile } from "../symbols";
+import { indexWorkspaceSymbols, updateWorkspaceFiles } from "../symbols";
 
 export function useWorkspaceWatcher(
   workspace: string | null,
@@ -56,7 +56,8 @@ export function useWorkspaceWatcher(
     let disposed = false;
     let unlisten: (() => void) | undefined;
     let bulkTimer: number | undefined;
-    const timers = new Map<string, number>();
+    let batchTimer: number | undefined;
+    const pending = new Set<string>();
     const sourceFile = /\.(rs|mts|cts|ts|tsx|js|jsx|mjs|cjs|py|pyi|go)$/i;
 
     void (async () => {
@@ -82,17 +83,16 @@ export function useWorkspaceWatcher(
           }, 1500);
           return;
         }
-        for (const relative of changed) {
-          const existing = timers.get(relative);
-          if (existing) window.clearTimeout(existing);
-          const timer = window.setTimeout(() => {
-            timers.delete(relative);
-            void updateWorkspaceFile(workspace, relative).catch((error) =>
-              logError("update-symbols", error),
-            );
-          }, 300);
-          timers.set(relative, timer);
-        }
+        for (const relative of changed) pending.add(relative);
+        if (batchTimer) window.clearTimeout(batchTimer);
+        batchTimer = window.setTimeout(() => {
+          batchTimer = undefined;
+          const paths = [...pending];
+          pending.clear();
+          void updateWorkspaceFiles(workspace, paths).catch((error) =>
+            logError("update-symbols", error),
+          );
+        }, 300);
       });
     })();
 
@@ -100,7 +100,7 @@ export function useWorkspaceWatcher(
       disposed = true;
       unlisten?.();
       if (bulkTimer) window.clearTimeout(bulkTimer);
-      for (const timer of timers.values()) window.clearTimeout(timer);
+      if (batchTimer) window.clearTimeout(batchTimer);
     };
   }, [workspace, symbolIndexEnabled]);
 

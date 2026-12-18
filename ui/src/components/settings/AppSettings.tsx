@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { errorText as errorMessage } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { Download, Eye, LayoutGrid, Plus, RefreshCw, Search, Trash2, Upload, X } from "lucide-react";
@@ -13,10 +14,6 @@ import {
   removeInstallSource,
 } from "../../installSources";
 import { UnsupportedNotice } from "../UnsupportedNotice";
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function AppSettings() {
   const t = useT();

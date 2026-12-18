@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { errorText as errorMessage } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { Package, Upload } from "lucide-react";
 import { useCapability } from "../../backendCapabilities";
@@ -19,10 +20,6 @@ import { recordRecipeImport } from "../../recipeSources";
 import { recordSkillLocks } from "../../skillsLock";
 import type { SkillEntry } from "../../skills";
 import { UnsupportedNotice } from "../UnsupportedNotice";
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function BundleSettings() {
   const t = useT();

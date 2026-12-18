@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { errorText } from "../errors";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../platform/policy";
@@ -548,7 +549,7 @@ function AboutSettings() {
     } catch (error) {
       setResult({
         kind: "error",
-        message: error instanceof Error ? error.message : String(error),
+        message: errorText(error),
       });
     } finally {
       setChecking(false);
@@ -561,7 +562,7 @@ function AboutSettings() {
     try {
       await installNativeUpdate(channel);
     } catch (error) {
-      setInstallError(error instanceof Error ? error.message : String(error));
+      setInstallError(errorText(error));
     } finally {
       setInstalling(false);
     }

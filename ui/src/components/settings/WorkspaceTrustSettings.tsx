@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { errorText as errorMessage } from "../../errors";
 import { FolderLock } from "lucide-react";
 import { useT } from "../../i18n";
 import { logError } from "../../log";
@@ -8,10 +9,6 @@ import {
   setWorkspaceTrust,
   type TrustEntry,
 } from "../../workspaceTrust";
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function WorkspaceTrustSettings() {
   const t = useT();

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { errorText } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Copy,
@@ -36,112 +37,18 @@ import {
 import { SessionRenameDialog } from "../SessionRenameDialog";
 import { UnsupportedNotice } from "../UnsupportedNotice";
 import { runSkillProbe, type SkillProbeVerdict } from "../../skillProbe";
+import {
+  DEFAULT_PROBE_PROMPT,
+  PROBE_VERDICT_LABEL,
+  configOptionValue,
+  draftFrom,
+  emptyDraft,
+  isInsideWorkspace,
+  loadCollectionCache,
+  saveCollectionCache,
+  type Draft,
+} from "./skillSettingsHelpers";
 
-const DEFAULT_PROBE_PROMPT =
-  "帮我实现一个新功能：给设置页增加一个导出按钮，直接开始写。";
-
-const PROBE_VERDICT_LABEL: Record<SkillProbeVerdict, string> = {
-  "before-code": "写代码前加载",
-  "after-code": "写代码后加载",
-  missed: "未加载",
-  timeout: "超时",
-};
-
-function configOptionValue(options: unknown, id: string): string | undefined {
-  if (!Array.isArray(options)) return undefined;
-  const found = options.find(
-    (option) =>
-      typeof option === "object" &&
-      option !== null &&
-      (option as { id?: string }).id === id,
-  ) as { currentValue?: string } | undefined;
-  return found?.currentValue;
-}
-
-interface Draft {
-  entry: SkillEntry | null;
-  name: string;
-  description: string;
-  content: string;
-  global: boolean;
-}
-
-function emptyDraft(): Draft {
-  return {
-    entry: null,
-    name: "",
-    description: "",
-    content: "",
-    global: false,
-  };
-}
-
-function draftFrom(entry: SkillEntry): Draft {
-  return {
-    entry,
-    name: entry.name,
-    description: entry.description,
-    content: entry.content,
-    global: entry.global,
-  };
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function normalizedPath(path: string): string {
-  const parts: string[] = [];
-  for (const part of path.replace(/\\/g, "/").split("/")) {
-    if (!part || part === ".") continue;
-    if (part === "..") {
-      parts.pop();
-      continue;
-    }
-    parts.push(part);
-  }
-  return parts.join("/");
-}
-
-function isInsideWorkspace(path: string, workspace: string): boolean {
-  const root = normalizedPath(workspace).toLowerCase();
-  const target = normalizedPath(path).toLowerCase();
-  return target === root || target.startsWith(`${root}/`);
-}
-
-interface CollectionCache {
-  text: string;
-  savedAt: string;
-}
-
-function collectionCacheKey(url: string): string {
-  return `zoder.skillCollection.${url}`;
-}
-
-function loadCollectionCache(url: string): CollectionCache | null {
-  try {
-    const raw = localStorage.getItem(collectionCacheKey(url));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<CollectionCache>;
-    if (typeof parsed.text !== "string" || typeof parsed.savedAt !== "string") {
-      return null;
-    }
-    return { text: parsed.text, savedAt: parsed.savedAt };
-  } catch {
-    return null;
-  }
-}
-
-function saveCollectionCache(url: string, text: string): void {
-  try {
-    localStorage.setItem(
-      collectionCacheKey(url),
-      JSON.stringify({ text, savedAt: new Date().toISOString() }),
-    );
-  } catch {
-    // A full or disabled localStorage must not block the download.
-  }
-}
 
 export function SkillSettings() {
   const t = useT();
@@ -290,7 +197,7 @@ export function SkillSettings() {
     } catch (probeFailure) {
       if (probeCancelled.current) return;
       if (activeProbe.current === probeId) {
-        setProbeError(errorMessage(probeFailure));
+        setProbeError(errorText(probeFailure));
         setProbeState("failed");
       }
     } finally {
@@ -337,7 +244,7 @@ export function SkillSettings() {
       setError(null);
       await refreshLock(entries);
     } catch (loadError) {
-      setError(errorMessage(loadError));
+      setError(errorText(loadError));
     } finally {
       setLoading(false);
     }
@@ -358,7 +265,7 @@ export function SkillSettings() {
       setLockStatus(await compareSkillsLock(entries, lock));
       setMessage(t("技能锁已更新"));
     } catch (lockError) {
-      setError(errorMessage(lockError));
+      setError(errorText(lockError));
     } finally {
       setLockBusy(false);
     }
@@ -464,12 +371,12 @@ export function SkillSettings() {
       if (lockError) {
         setError(
           t("技能已保存，但技能锁更新失败：{error}", {
-            error: errorMessage(lockError),
+            error: errorText(lockError),
           }),
         );
       }
     } catch (saveError) {
-      setError(errorMessage(saveError));
+      setError(errorText(saveError));
     } finally {
       setSaving(false);
     }
@@ -500,12 +407,12 @@ export function SkillSettings() {
       if (lockError) {
         setError(
           t("技能已删除，但技能锁更新失败：{error}", {
-            error: errorMessage(lockError),
+            error: errorText(lockError),
           }),
         );
       }
     } catch (deleteError) {
-      setError(errorMessage(deleteError));
+      setError(errorText(deleteError));
     }
   }
 
@@ -516,7 +423,7 @@ export function SkillSettings() {
       await navigator.clipboard.writeText(exported.json);
       setMessage(t("已复制技能 JSON（{name}）", { name: exported.filename }));
     } catch (exportError) {
-      setError(errorMessage(exportError));
+      setError(errorText(exportError));
     }
   }
 
@@ -539,7 +446,7 @@ export function SkillSettings() {
         cached &&
         window.confirm(
           t("下载失败：{error}。是否使用上次缓存的合集？", {
-            error: errorMessage(fetchError),
+            error: errorText(fetchError),
           }),
         )
       ) {
@@ -552,7 +459,7 @@ export function SkillSettings() {
           }),
         );
       } else {
-        setError(errorMessage(fetchError));
+        setError(errorText(fetchError));
       }
     } finally {
       setFetching(false);
@@ -597,12 +504,12 @@ export function SkillSettings() {
       } else if (lockError) {
         setError(
           t("已导入技能，但技能锁更新失败：{error}", {
-            error: errorMessage(lockError),
+            error: errorText(lockError),
           }),
         );
       }
     } catch (importError) {
-      setError(errorMessage(importError));
+      setError(errorText(importError));
     } finally {
       setBusy(false);
     }
@@ -1289,7 +1196,7 @@ export function SkillSettings() {
               } catch (error) {
                 setError(
                   t("技能已保存，但技能锁更新失败：{error}", {
-                    error: errorMessage(error),
+                    error: errorText(error),
                   }),
                 );
               }

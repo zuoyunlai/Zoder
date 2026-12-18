@@ -96,6 +96,41 @@ export function degradationReason(items: TranscriptItem[]): string | null {
   return null;
 }
 
+const searchTextCache = new WeakMap<TranscriptItem, string>();
+
+function searchText(item: TranscriptItem): string {
+  const cached = searchTextCache.get(item);
+  if (cached !== undefined) return cached;
+  const raw =
+    item.kind === "tool"
+      ? [item.title, item.output ?? "", ...(item.diffs ?? []).map((diff) => diff.path)].join("\n")
+      : transcriptText(item);
+  const text = raw.toLowerCase();
+  searchTextCache.set(item, text);
+  return text;
+}
+
+const searchMatchCache = new WeakMap<
+  TranscriptItem,
+  { query: string; ids: string[] }
+>();
+
+function searchMatches(item: TranscriptItem, query: string): string[] {
+  const cached = searchMatchCache.get(item);
+  if (cached && cached.query === query) return cached.ids;
+  const haystack = searchText(item);
+  const ids: string[] = [];
+  let from = 0;
+  while (from <= haystack.length) {
+    const at = haystack.indexOf(query, from);
+    if (at < 0) break;
+    ids.push(item.id);
+    from = at + query.length;
+  }
+  searchMatchCache.set(item, { query, ids });
+  return ids;
+}
+
 export function ChatPane({
   items: itemsProp,
   notice,
@@ -144,22 +179,30 @@ export function ChatPane({
     : [];
   const storeItems = useAppStore((state) => state.items);
   const items = useDeferredValue(itemsProp ?? storeItems);
-  const derivedLastUser = useMemo(() => {
+  const lastUser = useMemo(() => {
     for (let index = items.length - 1; index >= 0; index -= 1) {
       const item = items[index];
-      if (item.kind === "user") return item.text;
+      if (item.kind === "user") return item;
     }
     return null;
   }, [items]);
+  const derivedLastUser = lastUser?.text ?? null;
   const lastMessage =
     lastMessageProp === undefined ? derivedLastUser : lastMessageProp;
-  const derivedHistory = useMemo(
-    () =>
-      items
-        .filter((item) => item.kind === "user" && item.text.trim())
-        .map((item) => (item.kind === "user" ? item.text : "")),
-    [items],
-  );
+  const historyCache = useRef<{
+    user: TranscriptItem | null;
+    history: string[];
+  } | null>(null);
+  const derivedHistory = useMemo(() => {
+    if (historyCache.current && historyCache.current.user === lastUser) {
+      return historyCache.current.history;
+    }
+    const history = items
+      .filter((item) => item.kind === "user" && item.text.trim())
+      .map((item) => (item.kind === "user" ? item.text : ""));
+    historyCache.current = { user: lastUser, history };
+    return history;
+  }, [items, lastUser]);
   const history = historyProp ?? derivedHistory;
   const workspace = useAppStore((state) => state.workspace);
   const degraded = useMemo(() => degradationReason(items), [items]);
@@ -175,18 +218,8 @@ export function ChatPane({
     if (!query) return [];
     const matches: string[] = [];
     for (const item of items) {
-      const text =
-        item.kind === "tool"
-          ? [item.title, item.output ?? "", ...(item.diffs ?? []).map((diff) => diff.path)].join("\n")
-          : transcriptText(item);
-      const haystack = text.toLowerCase();
-      let from = 0;
-      while (from <= haystack.length) {
-        const at = haystack.indexOf(query, from);
-        if (at < 0) break;
-        matches.push(item.id);
-        from = at + query.length;
-      }
+      const ids = searchMatches(item, query);
+      for (const id of ids) matches.push(id);
     }
     return matches;
   }, [items, findQuery]);

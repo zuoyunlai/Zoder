@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { errorText as errorMessage } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { Lock } from "lucide-react";
 import { useT } from "../../i18n";
@@ -7,10 +8,6 @@ import {
   patternsToText,
   type RedactionInfo,
 } from "../../privacy";
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function PrivacySettings() {
   const t = useT();

@@ -5,7 +5,8 @@ import {
   useState,
   type ReactElement,
 } from "react";
-import { Check, Copy, Pencil, Plus, Server, Trash2 } from "lucide-react";
+import { errorText as errorMessage } from "../../errors";
+import { Copy, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
 import { useFeature } from "../../features";
 import { logError } from "../../log";
@@ -23,10 +24,7 @@ import { resolveSshErrorMessage } from "../ConnectionBanner";
 import { BackendTrustDialog, slugify } from "./BackendSettings";
 import { useShortcutScope } from "../../shortcuts/ShortcutProvider";
 import { localizeBackendMessage } from "../../backendMessages";
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
+import { ConnectionTestResult } from "./ConnectionTestResult";
 
 /** The `BackendTransport::Ssh` values the form does not expose as fields. */
 const DEFAULT_REMOTE_COMMAND = "goose acp";
@@ -509,63 +507,11 @@ function RemoteWorkspacePanel(): ReactElement {
                 ) : null}
 
                 {test?.phase === "done" ? (
-                  <div className="space-y-1 text-xs">
-                    <p
-                      className={
-                        test.view.ok
-                          ? "text-emerald-600 dark:text-emerald-400"
-                          : "text-destructive"
-                      }
-                    >
-                      {test.view.ok ? t("连接正常") : t("连接失败")}
-                      {test.view.elapsedMs !== null &&
-                      test.view.elapsedMs !== undefined
-                        ? ` · ${t("耗时 {ms} 毫秒", { ms: test.view.elapsedMs })}`
-                        : ""}
-                    </p>
-                    {test.view.reason ? (
-                      <p className="text-muted-foreground">
-                        {t("原因：{reason}", {
-                          reason: localizeBackendMessage(
-                            redactErrorDetails(test.view.reason) ||
-                              t("详细信息已隐去"),
-                            t,
-                          ),
-                        })}
-                      </p>
-                    ) : null}
-                    {test.view.problems.length > 0 ? (
-                      <details className="rounded-md border border-border p-2">
-                        <summary className="cursor-pointer text-muted-foreground">
-                          {t("错误详情")}
-                        </summary>
-                        <ul className="mt-1 list-disc space-y-1 pl-4 text-destructive">
-                          {test.view.problems.map((problem, index) => (
-                            <li key={`${index}-${problem}`}>
-                              {localizeBackendMessage(
-                                redactErrorDetails(problem) ||
-                                  t("详细信息已隐去"),
-                                t,
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                        <button
-                          type="button"
-                          aria-label={t("复制错误详情")}
-                          onClick={() => void copyProblems(profile.id, test.view)}
-                          className="mt-1 flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
-                        >
-                          {copied === profile.id ? (
-                            <Check className="h-3 w-3" />
-                          ) : (
-                            <Copy className="h-3 w-3" />
-                          )}
-                          {copied === profile.id ? t("已复制") : t("复制")}
-                        </button>
-                      </details>
-                    ) : null}
-                  </div>
+                  <ConnectionTestResult
+                    view={test.view}
+                    copied={copied === profile.id}
+                    onCopy={() => void copyProblems(profile.id, test.view)}
+                  />
                 ) : null}
               </li>
             );

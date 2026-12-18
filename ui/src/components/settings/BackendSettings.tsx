@@ -5,8 +5,9 @@ import {
   useState,
   type ReactElement,
 } from "react";
+import { errorText as errorMessage } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
-import { Check, Copy, Pencil, Plus, Server, Trash2 } from "lucide-react";
+import { Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
 import { useFeature } from "../../features";
 import { logError } from "../../log";
@@ -15,6 +16,7 @@ import { useAppStore } from "../../state/store";
 import { BUNDLED_BACKEND_ID } from "../../workspace";
 import { useShortcutScope } from "../../shortcuts/ShortcutProvider";
 import { localizeBackendMessage } from "../../backendMessages";
+import { ConnectionTestResult } from "./ConnectionTestResult";
 import {
   backendEnvPresent,
   backendTokenPresent,
@@ -49,10 +51,6 @@ import {
   type BackendTransport,
   type DependencyProbeView,
 } from "../../backendProfiles";
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /** Mirrors `backend::valid_profile_id`: the same rule, checked before the round trip. */
 const PROFILE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -1508,82 +1506,12 @@ export function BackendSettings(): ReactElement {
               ) : null}
 
               {test?.phase === "done" ? (
-                <div className="space-y-1 text-xs">
-                  <p
-                    className={
-                      test.view.ok
-                        ? "text-emerald-600 dark:text-emerald-400"
-                        : "text-destructive"
-                    }
-                  >
-                    {test.view.ok ? t("连接正常") : t("连接失败")}
-                    {test.view.elapsedMs !== null &&
-                    test.view.elapsedMs !== undefined
-                      ? ` · ${t("耗时 {ms} 毫秒", { ms: test.view.elapsedMs })}`
-                      : ""}
-                  </p>
-                  {test.view.live?.agentName ? (
-                    <p className="text-muted-foreground">
-                      {t("智能体：{value}", {
-                        value: [test.view.live.agentName, test.view.live.agentVersion]
-                          .filter((part) => part !== null && part !== undefined && part !== "")
-                          .join(" "),
-                      })}
-                    </p>
-                  ) : null}
-                  {test.view.live?.protocolVersion !== null &&
-                  test.view.live?.protocolVersion !== undefined ? (
-                    <p className="text-muted-foreground">
-                      {t("协议版本 {version}", {
-                        version: test.view.live.protocolVersion,
-                      })}
-                    </p>
-                  ) : null}
-                  {test.view.reason ? (
-                    <p className="text-muted-foreground">
-                      {t("原因：{reason}", {
-                        reason: localizeBackendMessage(
-                          redactErrorDetails(test.view.reason) ||
-                            t("详细信息已隐去"),
-                          t,
-                        ),
-                      })}
-                    </p>
-                  ) : null}
-                  {test.view.problems.length > 0 ? (
-                    <details className="rounded-md border border-border p-2">
-                      <summary className="cursor-pointer text-muted-foreground">
-                        {t("错误详情")}
-                      </summary>
-                      <ul className="mt-1 list-disc space-y-1 pl-4 text-destructive">
-                        {test.view.problems.map((problem, index) => (
-                          <li key={`${index}-${problem}`}>
-                            {localizeBackendMessage(
-                              redactErrorDetails(problem) ||
-                                t("详细信息已隐去"),
-                              t,
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                      <button
-                        type="button"
-                        aria-label={t("复制错误详情")}
-                        onClick={() =>
-                          void copyProblems(profile.id, test.view)
-                        }
-                        className="mt-1 flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
-                      >
-                        {copied === profile.id ? (
-                          <Check className="h-3 w-3" />
-                        ) : (
-                          <Copy className="h-3 w-3" />
-                        )}
-                        {copied === profile.id ? t("已复制") : t("复制")}
-                      </button>
-                    </details>
-                  ) : null}
-                </div>
+                <ConnectionTestResult
+                  view={test.view}
+                  copied={copied === profile.id}
+                  onCopy={() => void copyProblems(profile.id, test.view)}
+                  showLive
+                />
               ) : null}
             </li>
           );

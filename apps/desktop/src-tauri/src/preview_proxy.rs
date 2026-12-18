@@ -1,7 +1,8 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+#[cfg(test)]
 use std::thread;
 use std::time::Duration;
 
@@ -32,30 +33,16 @@ impl PreviewProxy {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let port = listener.local_addr()?.port();
         let allowed = Arc::new(Mutex::new(Vec::new()));
-        let active = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
-        let accept_allowed = Arc::clone(&allowed);
-        let accept_active = Arc::clone(&active);
-        let accept_stop = Arc::clone(&stop);
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                if accept_stop.load(Ordering::SeqCst) {
-                    break;
-                }
-                let Ok(mut stream) = stream else { continue };
-                if accept_active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
-                    accept_active.fetch_sub(1, Ordering::SeqCst);
-                    let _ = respond(&mut stream, 503, "Service Unavailable", b"");
-                    continue;
-                }
-                let allowed = Arc::clone(&accept_allowed);
-                let active = Arc::clone(&accept_active);
-                thread::spawn(move || {
-                    let _guard = ActiveGuard(active);
-                    let _ = handle_client(stream, &allowed);
-                });
-            }
-        });
+        crate::local_http::serve_limited(
+            listener,
+            Arc::clone(&stop),
+            Arc::clone(&allowed),
+            MAX_CONNECTIONS,
+            |stream, allowed: Arc<Mutex<Vec<(String, u16)>>>| {
+                let _ = handle_client(stream, &allowed);
+            },
+        );
         Ok(Self {
             port,
             allowed,
@@ -91,14 +78,6 @@ impl PreviewProxy {
 impl Drop for PreviewProxy {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-    }
-}
-
-struct ActiveGuard(Arc<AtomicUsize>);
-
-impl Drop for ActiveGuard {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -240,12 +219,12 @@ fn handle_client(
     client.set_write_timeout(Some(UPSTREAM_TIMEOUT))?;
     let (head, body) = read_request(&mut client)?;
     let Some((method, target, _version)) = request_line(&head) else {
-        return respond(&mut client, 400, "Bad Request", b"");
+        return crate::local_http::respond_empty(&mut client, 400, "Bad Request");
     };
     // Bodies are forwarded verbatim and only sized by Content-Length; a
     // chunked body would reach the dev server as a half-written request.
     if crate::local_http::header_value(&head, "transfer-encoding").is_some() {
-        return respond(&mut client, 400, "Bad Request", b"");
+        return crate::local_http::respond_empty(&mut client, 400, "Bad Request");
     }
     let (path, query) = match target.split_once('?') {
         Some((path, query)) => (path, Some(query)),
@@ -262,7 +241,7 @@ fn handle_client(
             .map(|(_, port)| *port)
     });
     let Some(port) = upstream_port else {
-        return respond(&mut client, 403, "Forbidden", b"");
+        return crate::local_http::respond_empty(&mut client, 403, "Forbidden");
     };
 
     let forwarded_path = match (rest.is_empty(), query) {
@@ -277,7 +256,7 @@ fn handle_client(
         Duration::from_secs(5),
     ) {
         Ok(stream) => stream,
-        Err(_) => return respond(&mut client, 502, "Bad Gateway", b""),
+        Err(_) => return crate::local_http::respond_empty(&mut client, 502, "Bad Gateway"),
     };
     upstream.set_read_timeout(Some(UPSTREAM_TIMEOUT))?;
     upstream.set_write_timeout(Some(UPSTREAM_TIMEOUT))?;
@@ -343,35 +322,35 @@ fn rewrite_request(head: &str, method: &str, path: &str, port: u16) -> String {
 }
 
 fn content_length(head: &str) -> Option<usize> {
-    head.lines().find_map(|line| {
-        let (key, value) = line.split_once(':')?;
-        key.trim()
-            .eq_ignore_ascii_case("content-length")
-            .then(|| value.trim().parse::<usize>().ok())
-            .flatten()
-    })
+    crate::local_http::header_value(head, "content-length")?
+        .parse()
+        .ok()
 }
 
-fn read_request(stream: &mut TcpStream) -> std::io::Result<(String, Vec<u8>)> {
-    let mut head = Vec::new();
-    let mut byte = [0u8; 1];
-    loop {
-        let read = stream.read(&mut byte)?;
+fn read_request<R: Read>(stream: &mut R) -> std::io::Result<(String, Vec<u8>)> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let head_end = loop {
+        let read = stream.read(&mut chunk)?;
         if read == 0 {
-            break;
+            break None;
         }
-        head.push(byte[0]);
-        if head.ends_with(b"\r\n\r\n") {
-            break;
+        buffer.extend_from_slice(&chunk[..read]);
+        if let Some(position) = crate::local_http::find_header_end(&buffer) {
+            break Some(position + 4);
         }
-        if head.len() > MAX_HEAD {
+        if buffer.len() > MAX_HEAD {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "request head too large",
             ));
         }
-    }
-    let head = String::from_utf8_lossy(&head).into_owned();
+    };
+    let (head_bytes, remainder) = match head_end {
+        Some(end) => (buffer[..end].to_vec(), buffer[end..].to_vec()),
+        None => (buffer, Vec::new()),
+    };
+    let head = String::from_utf8_lossy(&head_bytes).into_owned();
     let mut body = Vec::new();
     if let Some(length) = content_length(&head) {
         if length > MAX_BODY {
@@ -380,20 +359,16 @@ fn read_request(stream: &mut TcpStream) -> std::io::Result<(String, Vec<u8>)> {
                 "request body too large",
             ));
         }
-        body.resize(length, 0);
-        stream.read_exact(&mut body)?;
+        body = remainder;
+        if body.len() >= length {
+            body.truncate(length);
+        } else {
+            let have = body.len();
+            body.resize(length, 0);
+            stream.read_exact(&mut body[have..])?;
+        }
     }
     Ok((head, body))
-}
-
-fn respond(stream: &mut TcpStream, status: u16, reason: &str, body: &[u8]) -> std::io::Result<()> {
-    let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(head.as_bytes())?;
-    stream.write_all(body)?;
-    stream.flush()
 }
 
 #[cfg(test)]
@@ -424,6 +399,42 @@ mod tests {
             }
         }
         String::from_utf8_lossy(&out).into_owned()
+    }
+
+    struct CountingReader {
+        data: Vec<u8>,
+        offset: usize,
+        reads: usize,
+    }
+
+    impl Read for CountingReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.reads += 1;
+            let remaining = &self.data[self.offset..];
+            let take = remaining.len().min(buf.len());
+            buf[..take].copy_from_slice(&remaining[..take]);
+            self.offset += take;
+            Ok(take)
+        }
+    }
+
+    #[test]
+    fn reads_request_heads_in_bounded_chunks_and_keeps_the_body() {
+        let request = b"POST /submit HTTP/1.1\r\nHost: example\r\nX-Padding: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\nContent-Length: 10\r\n\r\nname=zoder";
+        let mut reader = CountingReader {
+            data: request.to_vec(),
+            offset: 0,
+            reads: 0,
+        };
+        let (head, body) = read_request(&mut reader).unwrap();
+        assert!(head.starts_with("POST /submit HTTP/1.1"));
+        assert!(head.ends_with("\r\n\r\n"));
+        assert_eq!(body, b"name=zoder");
+        assert!(
+            reader.reads <= 2,
+            "request head took {} read calls",
+            reader.reads
+        );
     }
 
     #[test]

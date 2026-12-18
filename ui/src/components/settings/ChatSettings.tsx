@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { errorText as errorMessage } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../../i18n";
 import {
@@ -65,10 +66,6 @@ function parseBudgetInput(value: string): number | null {
   const trimmed = value.trim();
   const parsed = Number(trimmed);
   return trimmed && Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 const SILICONFLOW_DEFAULTS = {

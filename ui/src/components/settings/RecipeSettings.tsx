@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { errorText } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../../platform/policy";
 import {
@@ -43,190 +44,27 @@ import {
 } from "../../recipeSources";
 import { SessionRenameDialog } from "../SessionRenameDialog";
 import { UnsupportedNotice } from "../UnsupportedNotice";
+import {
+  SubrecipeCreateView,
+  SubrecipeDraftView,
+} from "./RecipeSubrecipeViews";
+import {
+  INPUT_TYPES,
+  REQUIREMENTS,
+  choices,
+  draftFrom,
+  emptyDraft,
+  emptyPair,
+  pairsToRecord,
+  withDetectedParameters,
+  type Draft,
+  type ImportDraft,
+  type SubCreateDraft,
+  type SubDraft,
+} from "./recipeDraft";
 
 export interface RecipeSettingsProps {
   onStart?: (recipeId: string) => void;
-}
-
-interface Draft {
-  id: string | null;
-  original: RecipeDefinition | null;
-  lastModified: string | null;
-  title: string;
-  description: string;
-  instructions: string;
-  prompt: string;
-  message: string;
-  activities: string[];
-  parameters: RecipeParameter[];
-  provider: string;
-  model: string;
-  extensionKeys: string[];
-  jsonSchema: string;
-  subRecipes: SubRecipe[];
-}
-
-interface SubDraft {
-  index: number | null;
-  name: string;
-  path: string;
-  description: string;
-  sequential: boolean;
-  values: Array<{ name: string; value: string }>;
-  libraryId: string;
-}
-
-interface SubCreateDraft {
-  name: string;
-  title: string;
-  description: string;
-  instructions: string;
-  toolDescription: string;
-  sequential: boolean;
-  values: Array<{ name: string; value: string }>;
-}
-
-interface ImportDraft {
-  deeplink: string;
-  content: string;
-}
-
-function emptyPair(): { name: string; value: string } {
-  return { name: "", value: "" };
-}
-
-function pairsToRecord(
-  pairs: Array<{ name: string; value: string }>,
-): Record<string, string> | undefined {
-  const record: Record<string, string> = {};
-  for (const pair of pairs) {
-    if (pair.name.trim()) record[pair.name.trim()] = pair.value;
-  }
-  return Object.keys(record).length ? record : undefined;
-}
-
-const INPUT_TYPES: Array<{ value: RecipeParameter["input_type"]; label: string }> = [
-  { value: "string", label: "文本" },
-  { value: "number", label: "数字" },
-  { value: "boolean", label: "布尔" },
-  { value: "date", label: "日期" },
-  { value: "file", label: "文件" },
-  { value: "select", label: "选择" },
-];
-
-const REQUIREMENTS: Array<{
-  value: RecipeParameter["requirement"];
-  label: string;
-}> = [
-  { value: "required", label: "必填" },
-  { value: "optional", label: "可选" },
-  { value: "user_prompt", label: "运行时询问" },
-];
-
-function emptyDraft(): Draft {
-  return {
-    id: null,
-    original: null,
-    lastModified: null,
-    title: "",
-    description: "",
-    instructions: "",
-    prompt: "",
-    message: "",
-    activities: [],
-    parameters: [],
-    provider: "",
-    model: "",
-    extensionKeys: [],
-    jsonSchema: "",
-    subRecipes: [],
-  };
-}
-
-function splitActivities(activities: string[]): {
-  message: string;
-  buttons: string[];
-} {
-  const messageActivity = activities.find((activity) =>
-    activity.toLowerCase().startsWith("message:"),
-  );
-  return {
-    message: messageActivity ? messageActivity.replace(/^message:/i, "") : "",
-    buttons: activities.filter(
-      (activity) => !activity.toLowerCase().startsWith("message:"),
-    ),
-  };
-}
-
-function draftFrom(entry: RecipeEntry): Draft {
-  const activities = splitActivities(entry.recipe.activities ?? []);
-  return {
-    id: entry.id,
-    original: entry.recipe,
-    lastModified: entry.last_modified,
-    title: entry.recipe.title,
-    description: entry.recipe.description,
-    instructions: entry.recipe.instructions ?? "",
-    prompt: entry.recipe.prompt ?? "",
-    message: activities.message,
-    activities: activities.buttons,
-    parameters: entry.recipe.parameters ?? [],
-    provider: entry.recipe.settings?.goose_provider ?? "",
-    model: entry.recipe.settings?.goose_model ?? "",
-    extensionKeys: (entry.recipe.extensions ?? []).map((item) => item.name),
-    jsonSchema: entry.recipe.response?.json_schema
-      ? JSON.stringify(entry.recipe.response.json_schema, null, 2)
-      : "",
-    subRecipes: entry.recipe.sub_recipes ?? [],
-  };
-}
-
-function detectedKeys(...texts: string[]): string[] {
-  const keys: string[] = [];
-  for (const text of texts) {
-    for (const match of text.matchAll(/\{\{\s*([A-Za-z0-9_-]+)\s*\}\}/g)) {
-      if (!keys.includes(match[1])) keys.push(match[1]);
-    }
-  }
-  return keys;
-}
-
-function withDetectedParameters(draft: Draft): Draft {
-  const known = new Set(draft.parameters.map((parameter) => parameter.key));
-  const added = detectedKeys(
-    draft.instructions,
-    draft.prompt,
-    draft.message,
-    ...draft.activities,
-  )
-    .filter((key) => !known.has(key))
-    .map<RecipeParameter>((key) => ({
-      key,
-      input_type: "string",
-      requirement: "required",
-      description: "",
-    }));
-  return added.length
-    ? { ...draft, parameters: [...draft.parameters, ...added] }
-    : draft;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function choices(
-  configOptions: unknown,
-  id: string,
-): Array<{ value: string; name: string }> {
-  if (!Array.isArray(configOptions)) return [];
-  const option = configOptions.find(
-    (item) => typeof item === "object" && item !== null && (item as { id?: string }).id === id,
-  ) as { options?: Array<{ value?: string; name?: string }> } | undefined;
-  if (!Array.isArray(option?.options)) return [];
-  return option.options
-    .filter((item) => typeof item.value === "string")
-    .map((item) => ({ value: item.value as string, name: item.name ?? item.value as string }));
 }
 
 export function RecipeSettings({ onStart }: RecipeSettingsProps) {
@@ -276,7 +114,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       setEntries(await listRecipes());
       setError(null);
     } catch (loadError) {
-      setError(errorMessage(loadError));
+      setError(errorText(loadError));
     } finally {
       setLoading(false);
     }
@@ -468,7 +306,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
         } catch (checkError) {
           setError(
             t("无法确认配方是否被外部修改：{error}", {
-              error: errorMessage(checkError),
+              error: errorText(checkError),
             }),
           );
           return;
@@ -497,7 +335,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       setMessage(t("配方已保存"));
       await refresh();
     } catch (saveError) {
-      setError(errorMessage(saveError));
+      setError(errorText(saveError));
     } finally {
       setSaving(false);
     }
@@ -529,7 +367,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       setMessage(t("已从链接重新导入配方"));
       await refresh();
     } catch (reinstallError) {
-      setError(errorMessage(reinstallError));
+      setError(errorText(reinstallError));
     } finally {
       setSaving(false);
     }
@@ -542,7 +380,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       await navigator.clipboard.writeText(link);
       setMessage(t("已复制配方链接"));
     } catch (linkError) {
-      setError(errorMessage(linkError));
+      setError(errorText(linkError));
     }
   }
 
@@ -563,7 +401,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
         setMessage(t("已复制配方 YAML"));
       }
     } catch (yamlError) {
-      setError(errorMessage(yamlError));
+      setError(errorText(yamlError));
     }
   }
 
@@ -703,7 +541,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       setSubCreate(null);
       setMessage(t("子配方已创建并添加"));
     } catch (createError) {
-      setError(errorMessage(createError));
+      setError(errorText(createError));
     } finally {
       setSaving(false);
     }
@@ -790,39 +628,9 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       setMessage(t("配方已导入"));
       await refresh();
     } catch (importError) {
-      setError(errorMessage(importError));
+      setError(errorText(importError));
     } finally {
       setImporting(false);
-    }
-  }
-
-  function updateSubValue(
-    target: "subDraft" | "subCreate",
-    index: number,
-    patch: Partial<{ name: string; value: string }>,
-  ) {
-    if (target === "subDraft") {
-      setSubDraft((previous) =>
-        previous
-          ? {
-              ...previous,
-              values: previous.values.map((pair, current) =>
-                current === index ? { ...pair, ...patch } : pair,
-              ),
-            }
-          : previous,
-      );
-    } else {
-      setSubCreate((previous) =>
-        previous
-          ? {
-              ...previous,
-              values: previous.values.map((pair, current) =>
-                current === index ? { ...pair, ...patch } : pair,
-              ),
-            }
-          : previous,
-      );
     }
   }
 
@@ -838,7 +646,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
     } catch (checkError) {
       setError(
         t("无法确认配方是否被外部修改：{error}", {
-          error: errorMessage(checkError),
+          error: errorText(checkError),
         }),
       );
       return;
@@ -869,50 +677,8 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
       setMessage(t("已删除配方“{name}”", { name: entry.recipe.title }));
       await refresh();
     } catch (deleteError) {
-      setError(errorMessage(deleteError));
+      setError(errorText(deleteError));
     }
-  }
-
-  function renderValues(
-    target: "subDraft" | "subCreate",
-    values: Array<{ name: string; value: string }>,
-    onAdd: () => void,
-  ) {
-    return (
-      <div className="space-y-2">
-        <p className="text-sm font-medium">{t("预配置值")}</p>
-        {values.map((pair, index) => (
-          <div key={index} className="flex gap-2">
-            <input
-              aria-label={t("子配方值名 {index}", { index: index + 1 })}
-              value={pair.name}
-              onChange={(event) =>
-                updateSubValue(target, index, { name: event.target.value })
-              }
-              placeholder={t("参数名")}
-              className="w-full rounded-md border border-input bg-background p-2 text-sm"
-            />
-            <input
-              aria-label={t("子配方值 {index}", { index: index + 1 })}
-              value={pair.value}
-              onChange={(event) =>
-                updateSubValue(target, index, { value: event.target.value })
-              }
-              placeholder={t("值")}
-              className="w-full rounded-md border border-input bg-background p-2 text-sm"
-            />
-          </div>
-        ))}
-        <button
-          type="button"
-          onClick={onAdd}
-          className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm"
-        >
-          <Plus className="h-4 w-4" />
-          {t("添加值")}
-        </button>
-      </div>
-    );
   }
 
   if (disabled) {
@@ -1014,236 +780,34 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
 
   if (draft && subDraft) {
     return (
-      <div className="space-y-4">
-        <h3 className="flex items-center gap-2 text-sm font-medium">
-          <FilePlus className="h-4 w-4 text-muted-foreground" />
-          {subDraft.index === null ? t("添加子配方") : t("编辑子配方")}
-        </h3>
-        <p className="text-xs text-muted-foreground">
-          {t("子配方可在执行过程中作为工具调用。")}
-        </p>
-        <div className="grid gap-3 md:grid-cols-2">
-          <label className="block text-sm">
-            <span>{t("名称")}</span>
-            <input
-              aria-label={t("子配方名称")}
-              value={subDraft.name}
-              onChange={(event) =>
-                setSubDraft({ ...subDraft, name: event.target.value })
-              }
-              className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
-            />
-          </label>
-          <label className="block text-sm">
-            <span>{t("从配方库选择")}</span>
-            <select
-              aria-label={t("从配方库选择")}
-              value={subDraft.libraryId}
-              onChange={(event) => {
-                const entry = entries.find(
-                  (item) => item.id === event.target.value,
-                );
-                setSubDraft({
-                  ...subDraft,
-                  libraryId: event.target.value,
-                  name: subDraft.name || entry?.id || "",
-                  path: entry?.file_path ?? subDraft.path,
-                  description:
-                    subDraft.description || entry?.recipe.description || "",
-                });
-              }}
-              className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
-            >
-              <option value="">{t("手动填写路径")}</option>
-              {entries
-                .filter((entry) => entry.id !== draft.id)
-                .map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.recipe.title}
-                  </option>
-                ))}
-            </select>
-          </label>
-        </div>
-        <label className="block text-sm">
-          <span>{t("路径")}</span>
-          <input
-            aria-label={t("子配方路径")}
-            value={subDraft.path}
-            onChange={(event) =>
-              setSubDraft({ ...subDraft, path: event.target.value })
-            }
-            className="mt-1 w-full rounded-md border border-input bg-background p-2 font-mono text-xs"
-          />
-        </label>
-        <label className="block text-sm">
-          <span>{t("描述")}</span>
-          <input
-            aria-label={t("子配方描述")}
-            value={subDraft.description}
-            onChange={(event) =>
-              setSubDraft({ ...subDraft, description: event.target.value })
-            }
-            className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
-          />
-        </label>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={subDraft.sequential}
-            onChange={(event) =>
-              setSubDraft({ ...subDraft, sequential: event.target.checked })
-            }
-          />
-          {t("重复调用时顺序执行")}
-        </label>
-        {renderValues("subDraft", subDraft.values, () =>
-          setSubDraft({
-            ...subDraft,
-            values: [...subDraft.values, emptyPair()],
-          }),
-        )}
-        {error ? (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        ) : null}
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setSubDraft(null);
-              setError(null);
-            }}
-            className="rounded-md border border-border px-4 py-1.5 text-sm"
-          >
-            {t("取消")}
-          </button>
-          <button
-            type="button"
-            onClick={saveSubDraft}
-            className="rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground"
-          >
-            {t("确定")}
-          </button>
-        </div>
-      </div>
+      <SubrecipeDraftView
+        subDraft={subDraft}
+        currentRecipeId={draft.id}
+        entries={entries}
+        error={error}
+        onChange={setSubDraft}
+        onCancel={() => {
+          setSubDraft(null);
+          setError(null);
+        }}
+        onConfirm={saveSubDraft}
+      />
     );
   }
 
   if (draft && subCreate) {
     return (
-      <div className="space-y-4">
-        <h3 className="flex items-center gap-2 text-sm font-medium">
-          <FilePlus className="h-4 w-4 text-muted-foreground" />
-          {t("创建新子配方")}
-        </h3>
-        <p className="text-xs text-muted-foreground">
-          {t("创建并保存一个配方，然后把它作为工具加入当前配方。")}
-        </p>
-        <div className="grid gap-3 md:grid-cols-2">
-          <label className="block text-sm">
-            <span>{t("工具名称")}</span>
-            <input
-              aria-label={t("子配方名称")}
-              value={subCreate.name}
-              onChange={(event) =>
-                setSubCreate({ ...subCreate, name: event.target.value })
-              }
-              className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
-            />
-          </label>
-          <label className="block text-sm">
-            <span>{t("标题")}</span>
-            <input
-              aria-label={t("子配方标题")}
-              value={subCreate.title}
-              onChange={(event) =>
-                setSubCreate({ ...subCreate, title: event.target.value })
-              }
-              className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
-            />
-          </label>
-        </div>
-        <label className="block text-sm">
-          <span>{t("描述")}</span>
-          <input
-            aria-label={t("子配方描述")}
-            value={subCreate.description}
-            onChange={(event) =>
-              setSubCreate({ ...subCreate, description: event.target.value })
-            }
-            className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
-          />
-        </label>
-        <label className="block text-sm">
-          <span>{t("指令")}</span>
-          <textarea
-            aria-label={t("子配方指令")}
-            value={subCreate.instructions}
-            onChange={(event) =>
-              setSubCreate({ ...subCreate, instructions: event.target.value })
-            }
-            rows={4}
-            className="mt-1 w-full resize-y rounded-md border border-input bg-background p-2 text-sm"
-          />
-        </label>
-        <label className="block text-sm">
-          <span>{t("工具描述")}</span>
-          <input
-            aria-label={t("子配方工具描述")}
-            value={subCreate.toolDescription}
-            onChange={(event) =>
-              setSubCreate({
-                ...subCreate,
-                toolDescription: event.target.value,
-              })
-            }
-            className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
-          />
-        </label>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={subCreate.sequential}
-            onChange={(event) =>
-              setSubCreate({ ...subCreate, sequential: event.target.checked })
-            }
-          />
-          {t("重复调用时顺序执行")}
-        </label>
-        {renderValues("subCreate", subCreate.values, () =>
-          setSubCreate({
-            ...subCreate,
-            values: [...subCreate.values, emptyPair()],
-          }),
-        )}
-        {error ? (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        ) : null}
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setSubCreate(null);
-              setError(null);
-            }}
-            className="rounded-md border border-border px-4 py-1.5 text-sm"
-          >
-            {t("取消")}
-          </button>
-          <button
-            type="button"
-            onClick={() => void saveCreateSubRecipe()}
-            disabled={saving}
-            className="rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
-          >
-            {t("创建并添加")}
-          </button>
-        </div>
-      </div>
+      <SubrecipeCreateView
+        subCreate={subCreate}
+        error={error}
+        saving={saving}
+        onChange={setSubCreate}
+        onCancel={() => {
+          setSubCreate(null);
+          setError(null);
+        }}
+        onConfirm={() => void saveCreateSubRecipe()}
+      />
     );
   }
 

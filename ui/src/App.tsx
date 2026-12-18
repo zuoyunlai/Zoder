@@ -32,7 +32,7 @@ import { ArchiveManager } from "./components/ArchiveManager";
 import { PermissionDialog } from "./components/PermissionDialog";
 import { ElicitationDialog } from "./components/ElicitationDialog";
 import { ResizeHandle } from "./components/ResizeHandle";
-import { RightDock, isRightMode, type RightMode } from "./components/RightDock";
+import { RightDock, type RightMode } from "./components/RightDock";
 import { SessionList } from "./components/SessionList";
 import { SessionRenameDialog } from "./components/SessionRenameDialog";
 import {
@@ -56,34 +56,20 @@ import { useMediaQuery } from "./hooks/useMediaQuery";
 import { REMOTE_UNAVAILABLE_TEXT, setLanguage, useT } from "./i18n";
 import { mergeSlashCommands } from "./slashCommands";
 import { logError } from "./log";
-import { errorMessage } from "./errors";
-import { remoteStatus, scopedListDir } from "./remoteAdmin";
+import { errorMessage, errorText } from "./errors";
+import { scopedListDir } from "./remoteAdmin";
 import {
-  REMOTE_CHANGED_EVENT,
   remoteBannerProps,
   remoteBrowseProfileId,
-  type RemoteStatusView,
 } from "./remoteStatus";
-import { createVersionedStorage } from "./settings/schema";
-import { dispatchLocalControl, LocalControlError } from "./localControl";
 import { useFeature } from "./features";
 import { usePlatformCapabilities } from "./platform/policy";
-import { startDictation, type DictationRecorder } from "./dictation";
 import { closePreview, openPreview } from "./preview";
 import { planUndo, restoreOverwritten, undoSnapshot } from "./snapshots";
 import { sessionToHtml } from "./exportHtml";
-import {
-  isMediaKind,
-  loadPreviewForFile,
-  releaseWorkspaceHtml,
-  releaseWorkspaceMedia,
-  type FileMeta,
-} from "./filePreview/registry";
-import { preloadNeighborPreviews } from "./filePreview/neighbors";
 import { searchWorkspaceSymbols } from "./symbols";
-import { attentionKindsBySession, attentionTitleKey } from "./state/attention";
+import { attentionKindsBySession } from "./state/attention";
 import {
-  applyFontSize,
   getExportFormat,
   useChatWidth,
   useFontSize,
@@ -102,7 +88,6 @@ import {
   type Project,
 } from "./projects";
 import { visibleProviderOptions } from "./providers";
-import { applyThemeMode, loadThemeMode } from "./theme/mode";
 import type { DirEntry, DirListing } from "./workspace";
 import {
   BUNDLED_BACKEND_ID,
@@ -128,14 +113,8 @@ import { sectionContext, type MarkdownSection } from "./markdownSections";
 import { searchMarkdownSectionMentions } from "./markdownMentions";
 import type { ComposerHandle } from "./components/Composer";
 import type { FileSelection } from "./components/FilePreview";
-import { useAppStore, type BackendStatus } from "./state/store";
+import { useAppStore } from "./state/store";
 import { useCapability } from "./backendCapabilities";
-import {
-  hydrateDrafts,
-  loadDrafts,
-  saveDrafts,
-  scheduleRemoteDraftSave,
-} from "./drafts";
 import { setWorkspaceTrust } from "./workspaceTrust";
 import { ShortcutProvider } from "./shortcuts/ShortcutProvider";
 import { toPaletteCommand, useAppCommands } from "./shortcuts/useAppCommands";
@@ -146,143 +125,34 @@ import { ariaBinding, labeledBindingHint } from "./shortcuts/format";
 import { useBackendBootstrap } from "./app/useBackendBootstrap";
 import { useWorkspaceWatcher } from "./app/useWorkspaceWatcher";
 import { useUpdateChecker } from "./app/useUpdateChecker";
+import { useDictation } from "./app/useDictation";
+import { useDrafts } from "./app/useDrafts";
+import { useFilePreview } from "./app/useFilePreview";
+import {
+  useAttentionNotifications,
+  useBackendStatusEvents,
+  useFontSizeSync,
+  useLocalControlListener,
+  useRemoteStatusEvents,
+  useThemeSync,
+  useTurnDoneNotification,
+  useWindowTitle,
+} from "./app/useAppEffects";
+import {
+  EFFORT_LABELS,
+  LEFT_WIDTH_KEY,
+  MODE_LABELS,
+  RIGHT_MODE_KEY,
+  RIGHT_WIDTH_KEY,
+  loadRightMode,
+  loadWidth,
+  parseModes,
+  parseModels,
+  parseProviders,
+  parseThinkingEffort,
+  saveWidth,
+} from "./app/appViewState";
 
-interface ModeState {
-  currentModeId?: string;
-  availableModes?: Array<{ id: string; name: string }>;
-}
-
-interface ModelState {
-  current?: string;
-  options: Array<{ value: string; name: string }>;
-}
-
-function parseModes(value: unknown): ModeState | null {
-  if (!value || typeof value !== "object") return null;
-  const modes = value as ModeState;
-  return Array.isArray(modes.availableModes) ? modes : null;
-}
-
-const EFFORT_LABELS: Record<string, string> = {
-  off: "默认",
-  low: "低",
-  medium: "中",
-  high: "高",
-  max: "最高",
-};
-
-const MODE_LABELS: Record<string, string> = {
-  auto: "完全权限",
-  approve: "审批",
-  smart_approve: "智能审批",
-};
-
-const LEFT_WIDTH_KEY = "zoder.layout.leftWidth";
-const RIGHT_WIDTH_KEY = "zoder.layout.rightWidth";
-const RIGHT_MODE_KEY = "zoder.layout.rightMode";
-
-function loadRightMode(): RightMode {
-  try {
-    const value = window.localStorage.getItem(RIGHT_MODE_KEY);
-    if (isRightMode(value)) {
-      return value;
-    }
-  } catch {
-    // Storage may be unavailable; fall back to the home menu.
-  }
-  return "home";
-}
-
-function widthStorage(key: string) {
-  return createVersionedStorage<number>({
-    key,
-    version: 1,
-    empty: () => 0,
-    parse: (value) =>
-      typeof value === "number" && Number.isFinite(value) && value > 0
-        ? value
-        : undefined,
-  });
-}
-
-function loadWidth(
-  key: string,
-  fallback: number,
-  min: number,
-  max: number,
-): number {
-  const value = widthStorage(key).load();
-  if (value > 0) return Math.min(max, Math.max(min, value));
-  return fallback;
-}
-
-function saveWidth(key: string, value: number) {
-  widthStorage(key).save(Math.round(value));
-}
-
-function parseModels(value: unknown): ModelState | null {
-  if (!Array.isArray(value)) return null;
-  const option = value.find(
-    (item) =>
-      typeof item === "object" &&
-      item !== null &&
-      (item as { id?: string }).id === "model",
-  ) as { currentValue?: string; options?: Array<{ value: string; name?: string }> } | undefined;
-  if (!option?.options) return null;
-  return {
-    current: option.currentValue,
-    options: option.options.map((item) => ({
-      value: item.value,
-      name: item.name ?? item.value,
-    })),
-  };
-}
-
-function parseThinkingEffort(value: unknown): {
-  current?: string;
-  options: Array<{ value: string; label: string }>;
-} | null {
-  if (!Array.isArray(value)) return null;
-  const option = value.find(
-    (item) =>
-      typeof item === "object" &&
-      item !== null &&
-      (item as { id?: string }).id === "thinking_effort",
-  ) as
-    | { currentValue?: string; options?: Array<{ value: string; name?: string }> }
-    | undefined;
-  if (!option?.options?.length) return null;
-  return {
-    current: option.currentValue,
-    options: option.options.map((item) => ({
-      value: item.value,
-      label: item.name ?? item.value,
-    })),
-  };
-}
-
-interface ProviderState {
-  currentValue?: string;
-  options: Array<{ value: string; name: string }>;
-}
-
-function parseProviders(value: unknown): ProviderState | null {
-  if (!Array.isArray(value)) return null;
-  const option = value.find(
-    (item) =>
-      typeof item === "object" &&
-      item !== null &&
-      (item as { id?: string }).id === "provider",
-  ) as { currentValue?: string; options?: Array<{ value: string; name?: string }> } | undefined;
-  if (!option?.options) return null;
-  return {
-    currentValue: option.currentValue,
-    options: option.options.map((item) => ({
-      value: item.value,
-      name: item.name ?? item.value,
-    })),
-  };
-}
 
 export default function App() {
   const t = useT();
@@ -523,13 +393,6 @@ export default function App() {
   const [extensionEntries, setExtensionEntries] = useState<ExtensionEntry[]>(
     [],
   );
-  const [fileContent, setFileContent] = useState<string | null>(null);
-  const [fileImage, setFileImage] = useState<string | null>(null);
-  const [fileUrl, setFileUrl] = useState<string | null>(null);
-  const [fileMeta, setFileMeta] = useState<FileMeta | null>(null);
-  const [fileError, setFileError] = useState<string | null>(null);
-  const mediaActiveRef = useRef(false);
-  const htmlActiveRef = useRef(false);
   const [renameTarget, setRenameTarget] = useState<SessionInfo | null>(null);
   const [workspaceRenameTarget, setWorkspaceRenameTarget] =
     useState<Project | null>(null);
@@ -549,164 +412,9 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
   const composerRef = useRef<ComposerHandle>(null);
-  const [drafts, setDrafts] = useState<Record<string, string>>(loadDrafts);
-  const [attachmentsBySession, setAttachmentsBySession] = useState<
-    Record<string, PromptAttachment[]>
-  >({});
-  const draftNotice = useRef<string | null>(null);
-
-  function notifyDraftNotice(message: string) {
-    if (draftNotice.current === message) return;
-    draftNotice.current = message;
-    useAppStore.setState({ notice: message });
-  }
-
-  const updateSessionAttachments = useCallback(
-    (items: PromptAttachment[]) => {
-      const sessionId = useAppStore.getState().currentId;
-      if (!sessionId) return;
-      setAttachmentsBySession((previous) => ({
-        ...previous,
-        [sessionId]: items,
-      }));
-    },
-    [],
-  );
-  const [dictation, setDictation] = useState<{
-    recording: boolean;
-    busy: boolean;
-    message: string | null;
-  }>({ recording: false, busy: false, message: null });
-  const dictationRecorder = useRef<DictationRecorder | null>(null);
-  const dictationSession = useRef<string | null>(null);
-
-  useEffect(() => {
-    const recorder = dictationRecorder.current;
-    if (!recorder || dictationSession.current === currentId) return;
-    dictationRecorder.current = null;
-    dictationSession.current = null;
-    setDictation({ recording: false, busy: false, message: null });
-    void recorder.stop().catch(() => {});
-  }, [currentId]);
-
-  async function toggleDictation() {
-    if (dictationRecorder.current) {
-      const recorder = dictationRecorder.current;
-      const sessionId = dictationSession.current;
-      dictationRecorder.current = null;
-      dictationSession.current = null;
-      setDictation({ recording: false, busy: true, message: null });
-      try {
-        const audio = await recorder.stop();
-        const text = await useAppStore
-          .getState()
-          .transcribeAudio(audio.base64, audio.mimeType);
-        if (
-          text.trim() &&
-          sessionId &&
-          useAppStore.getState().currentId === sessionId
-        ) {
-          setDrafts((previous) => ({
-            ...previous,
-            [sessionId]: `${previous[sessionId] ?? ""}${text}`,
-          }));
-        }
-        setDictation({ recording: false, busy: false, message: null });
-      } catch (error) {
-        setDictation({
-          recording: false,
-          busy: false,
-          message: errorMessage(error),
-        });
-      }
-      return;
-    }
-
-    const sessionId = useAppStore.getState().currentId;
-    if (!sessionId) {
-      setDictation({
-        recording: false,
-        busy: false,
-        message: "请先选择会话",
-      });
-      return;
-    }
-    setDictation({ recording: false, busy: true, message: null });
-    try {
-      const availability = await useAppStore
-        .getState()
-        .dictationAvailability();
-      if (!availability.ready) {
-        setDictation({
-          recording: false,
-          busy: false,
-          message: availability.message,
-        });
-        return;
-      }
-      const recorder = await startDictation();
-      if (useAppStore.getState().currentId !== sessionId) {
-        void recorder.stop().catch(() => {});
-        setDictation({ recording: false, busy: false, message: null });
-        return;
-      }
-      dictationRecorder.current = recorder;
-      dictationSession.current = sessionId;
-      setDictation({ recording: true, busy: false, message: null });
-    } catch (error) {
-      dictationRecorder.current = null;
-      dictationSession.current = null;
-      setDictation({
-        recording: false,
-        busy: false,
-        message: errorMessage(error),
-      });
-    }
-  }
-
-  useEffect(() => {
-    const { dropped } = saveDrafts(drafts);
-    if (dropped > 0) {
-      notifyDraftNotice(t("草稿总长度超过上限，较早的草稿未保存"));
-    }
-    scheduleRemoteDraftSave(
-      { drafts, attachments: attachmentsBySession },
-      {
-        onAdopt: (adopted) => {
-          setDrafts((previous) => {
-            const next = { ...previous };
-            for (const [sessionId, value] of Object.entries(adopted)) {
-              next[sessionId] = value.text;
-            }
-            return next;
-          });
-          setAttachmentsBySession((previous) => {
-            const next = { ...previous };
-            for (const [sessionId, value] of Object.entries(adopted)) {
-              next[sessionId] = value.attachments;
-            }
-            return next;
-          });
-        },
-        onError: (message) => {
-          notifyDraftNotice(t("草稿保存失败：{message}", { message }));
-        },
-      },
-    );
-    // Language changes must not reschedule the debounced save.
-  }, [drafts, attachmentsBySession]);
-
-  useEffect(() => {
-    let cancelled = false;
-    void hydrateDrafts().then((merged) => {
-      if (cancelled) return;
-      setDrafts(merged.drafts);
-      setAttachmentsBySession(merged.attachments);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const { drafts, setDrafts, attachmentsBySession, updateSessionAttachments } =
+    useDrafts();
+  const { dictation, toggleDictation } = useDictation(currentId, setDrafts);
 
   useEffect(() => {
     if (!isDesktop) {
@@ -979,7 +687,7 @@ export default function App() {
         }
       }
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error));
+      showToast(errorText(error));
     }
   }
 
@@ -1004,52 +712,7 @@ export default function App() {
 
   const { symbolIndexing } = useWorkspaceWatcher(workspace, symbolIndexEnabled);
 
-  useEffect(() => {
-    if (!isTauri()) return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void (async () => {
-      const { listen } = await import("@tauri-apps/api/event");
-      if (disposed) return;
-      unlisten = await listen<{
-        requestId: number;
-        method: string;
-        params?: unknown;
-      }>("local-control-request", async (event) => {
-        const { requestId, method, params } = event.payload;
-        try {
-          const result = await dispatchLocalControl(method, params, {
-            listSessions: () => useAppStore.getState().sessions,
-            openSession: (id) => useAppStore.getState().openSession(id),
-            sendPrompt: async (sessionId, text) => {
-              const store = useAppStore.getState();
-              if (sessionId && store.currentId !== sessionId) {
-                await store.openSession(sessionId);
-              }
-              await useAppStore.getState().send(text);
-            },
-            answerPermission: (sessionId, optionId) =>
-              useAppStore
-                .getState()
-                .answerPermissionForSession(sessionId, optionId),
-            runSchedule: (id) => useAppStore.getState().runScheduleNow(id),
-          });
-          await invoke("local_control_respond", { requestId, result });
-        } catch (error) {
-          await invoke("local_control_respond", {
-            requestId,
-            error: errorMessage(error),
-            errorCode:
-              error instanceof LocalControlError ? error.code : -32000,
-          });
-        }
-      });
-    })();
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
+  useLocalControlListener();
 
   useEffect(() => {
     if (status !== "ready") return;
@@ -1083,7 +746,7 @@ export default function App() {
       await refreshExtensions();
       showToast(t("扩展变更在新会话中生效"));
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error));
+      showToast(errorText(error));
     }
   }
 
@@ -1103,173 +766,18 @@ export default function App() {
   const currentTitle =
     currentSession?.title ?? (currentId ? t("新会话") : t("未选择会话"));
 
-  useEffect(() => {
-    if (!isTauri()) return;
-    void invoke("set_window_title", {
-      title: currentId ? `${currentTitle} — Zoder` : "Zoder",
-    }).catch((error) => logError("set-window-title", error));
-  }, [currentId, currentTitle]);
+  useWindowTitle(currentId, currentTitle);
 
   const availableRelease = useUpdateChecker();
 
-  const previousStatus = useRef(status);
-  useEffect(() => {
-    const previous = previousStatus.current;
-    previousStatus.current = status;
-    if (previous !== "streaming") return;
-    if (status !== "ready" && status !== "error") return;
-    if (!isTauri() || document.hasFocus()) return;
-    void invoke("notify_turn_done", {
-      title: currentTitle,
-      body: status === "error" ? t("会话出错，请查看窗口") : t("回复已完成"),
-    }).catch((error) => logError("notify-turn-done", error));
-  }, [status, currentTitle, t]);
-
-  const attentionBootAt = useRef(Date.now());
-  const notifiedAttention = useRef(new Set<string>());
-  useEffect(() => {
-    if (!isTauri()) return;
-    const focused = document.hasFocus();
-    const liveIds = new Set(attention.map((item) => item.id));
-    for (const id of notifiedAttention.current) {
-      if (!liveIds.has(id)) notifiedAttention.current.delete(id);
-    }
-    for (const item of attention) {
-      if (item.read) continue;
-      if (item.createdAt < attentionBootAt.current) continue;
-      if (notifiedAttention.current.has(item.id)) continue;
-      // Items seen while focused must not notify later when the window loses focus.
-      notifiedAttention.current.add(item.id);
-      if (focused) continue;
-      const title = item.title || t(attentionTitleKey(item.kind));
-      const body =
-        item.kind === "permission"
-          ? `${t("需要审批")}：${title}`
-          : item.kind === "error"
-            ? t("会话出错，请查看窗口")
-            : t("回复已完成");
-      void invoke("notify_turn_done", {
-        title: item.summary || title,
-        body,
-      }).catch((error) => logError("notify-attention", error));
-    }
-  }, [attention, currentTitle, t]);
-
-  useEffect(() => {
-    applyFontSize(fontSize);
-  }, [fontSize]);
-
-  useEffect(() => {
-    applyThemeMode(loadThemeMode());
-    if (typeof window === "undefined" || !window.matchMedia) return;
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const handler = () => {
-      if (loadThemeMode() === "system") {
-        applyThemeMode("system");
-      }
-    };
-    media.addEventListener("change", handler);
-    return () => media.removeEventListener("change", handler);
-  }, []);
+  useTurnDoneNotification(status, currentTitle);
+  useAttentionNotifications(attention);
+  useFontSizeSync(fontSize);
+  useThemeSync();
 
   useBackendBootstrap();
-
-  // External backend status (FR-015): the initial read seeds the banner, and
-  // every runtime change arrives on `backend://changed`. `applyBackendStatus`
-  // resets the store when a new generation means the runtime was replaced.
-  useEffect(() => {
-    if (!isTauri()) return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void (async () => {
-      const { listen } = await import("@tauri-apps/api/event");
-      if (disposed) return;
-      const dispose = await listen<BackendStatus>(
-        "backend://changed",
-        (event) => {
-          useAppStore.getState().applyBackendStatus(event.payload);
-        },
-      );
-      // The effect may have been disposed while `listen` was in flight.
-      if (disposed) {
-        dispose();
-        return;
-      }
-      unlisten = dispose;
-    })();
-    void invoke<BackendStatus>("backend_status")
-      .then((status) => {
-        if (disposed) return;
-        const current = useAppStore.getState().backendStatus;
-        // The seed may land after a newer event: never regress the runtime.
-        if (current && current.generation >= status.generation) return;
-        useAppStore.getState().applyBackendStatus(status);
-      })
-      .catch((error) => logError("backend-status", error));
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
-
-  // Remote workspace connection state (FR-002, FR-005). The initial read seeds the
-  // banner for a session that predates this window, and the connection transitions
-  // arrive on `remote://changed` — not every change, as the fallback read below
-  // explains. `applyRemoteStatus` is what hands the scope over to the
-  // remote directory and back again, so this effect stays a transport.
-  //
-  // Gated on the feature flag: with `RemoteWorkspace` off the app must not issue
-  // any ssh-related call at all (FR-009 / NFR-007 / AC-009).
-  useEffect(() => {
-    if (!remoteWorkspaceEnabled || !isTauri()) return;
-    let disposed = false;
-    let eventArrived = false;
-    let unlisten: (() => void) | undefined;
-    void (async () => {
-      const { listen } = await import("@tauri-apps/api/event");
-      if (disposed) return;
-      const dispose = await listen<RemoteStatusView>(
-        REMOTE_CHANGED_EVENT,
-        (event) => {
-          eventArrived = true;
-          useAppStore.getState().applyRemoteStatus(event.payload);
-        },
-      );
-      // The effect may have been disposed while `listen` was in flight.
-      if (disposed) {
-        dispose();
-        return;
-      }
-      unlisten = dispose;
-    })().catch((error) => logError("remote-changed", error));
-    // A fallback for a session that predates this window, not an update. Events
-    // carry the connection transitions, so one that lands while this read is in
-    // flight is the fresher answer for them. A liveness degrade that `remote_status`
-    // discovers while reading is not emitted at that moment — that writer has no app
-    // handle. So for a window that has not shown a session yet (the guard below) this
-    // read is the only way it learns the truth, and any other window learns it at the
-    // next event (`emit_remote_changed` converges before it builds the view) or on a
-    // remount. The backend effect above uses a generation counter for the same rule;
-    // there is no generation on `RemoteStatusView`, so "nothing has been applied yet
-    // and the store has not moved" is the guard available without a wire change.
-    void remoteStatus()
-      .then((status) => {
-        if (disposed || eventArrived) return;
-        if (useAppStore.getState().remoteState !== "idle") return;
-        useAppStore.getState().applyRemoteStatus(status);
-      })
-      .catch((error) => logError("remote-status", error));
-    return () => {
-      disposed = true;
-      unlisten?.();
-      // Turning the flag off, or closing the window, must not leave a live session
-      // behind: the panel is the only disconnect entry point and it renders `null`
-      // with the flag off, so the user would be stuck on a remote directory with no
-      // way out and no listener left to repair the state (FR-009 / FR-011).
-      const store = useAppStore.getState();
-      if (store.remoteState === "connected") void store.disconnectRemote();
-    };
-  }, [remoteWorkspaceEnabled]);
+  useBackendStatusEvents();
+  useRemoteStatusEvents(remoteWorkspaceEnabled);
 
   useEffect(() => {
     if (terminalEnabled || rightMode !== "terminal") return;
@@ -1310,108 +818,8 @@ export default function App() {
     setSelectedFile(null);
   }, [workspaceScope]);
 
-  useEffect(() => {
-    if (!selectedFile || !isTauri()) {
-      setFileContent(null);
-      setFileImage(null);
-      setFileUrl(null);
-      setFileMeta(null);
-      setFileError(null);
-      if (mediaActiveRef.current) {
-        mediaActiveRef.current = false;
-        void releaseWorkspaceMedia().catch(() => {});
-      }
-      if (htmlActiveRef.current) {
-        htmlActiveRef.current = false;
-        void releaseWorkspaceHtml().catch(() => {});
-      }
-      return;
-    }
-    let cancelled = false;
-    const controller = new AbortController();
-    setFileContent(null);
-    setFileImage(null);
-    setFileUrl(null);
-    setFileMeta(null);
-    setFileError(null);
-    // Captured once so the read and its failure path agree on which filesystem the
-    // answer came from.
-    const remote = remoteBrowseProfileId(useAppStore.getState());
-
-    void loadPreviewForFile(workspace, selectedFile, {
-      signal: controller.signal,
-      remote,
-    })
-      .then(({ meta, payload }) => {
-        if (cancelled) return;
-        setFileMeta(meta);
-        setFileContent(payload.content ?? null);
-        setFileImage(payload.image ?? null);
-        setFileUrl(payload.url ?? null);
-        if (isMediaKind(meta.kind)) {
-          mediaActiveRef.current = true;
-        } else if (mediaActiveRef.current) {
-          mediaActiveRef.current = false;
-          void releaseWorkspaceMedia().catch(() => {});
-        }
-        if (meta.kind === "html") {
-          htmlActiveRef.current = true;
-        } else if (htmlActiveRef.current) {
-          htmlActiveRef.current = false;
-          void releaseWorkspaceHtml().catch(() => {});
-        }
-      })
-      .catch((readError) => {
-        if (!cancelled) {
-          // A remote read rejected after the session stopped being remote is a result
-          // nobody is waiting for: the panel is already re-reading locally. Without this
-          // the disconnect paints the preview red with the backend's
-          // "此操作只在远程工作区模式下可用" for a directory that is fine. Still browseable
-          // means the refusal is the real answer (out of root, over 200 KB, not UTF-8,
-          // dead channel) and the sanitized Chinese string is shown verbatim.
-          //
-          // The browse gate is re-checked rather than the scope, because that is what the
-          // read was admitted by: `disconnectRemote` clears `remoteState` — and
-          // `remoteProfileId` as well, on the branch where the stop succeeded — in its
-          // closing `set`, before it awaits the scope handover, so for that whole window
-          // the scope still reads "remote" while the backend is already refusing. Keying
-          // on the scope alone let the refusal through.
-          if (remote && !remoteBrowseProfileId(useAppStore.getState())) {
-            return;
-          }
-          setFileError(
-            readError instanceof Error ? readError.message : String(readError),
-          );
-          if (mediaActiveRef.current) {
-            mediaActiveRef.current = false;
-            void releaseWorkspaceMedia().catch(() => {});
-          }
-          if (htmlActiveRef.current) {
-            htmlActiveRef.current = false;
-            void releaseWorkspaceHtml().catch(() => {});
-          }
-        }
-      });
-
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [selectedFile, workspace, fileEpoch]);
-
-  useEffect(() => {
-    if (!selectedFile || !isTauri()) return;
-    const controller = new AbortController();
-    void preloadNeighborPreviews(workspace, selectedFile, listDir, {
-      radius: 1,
-      signal: controller.signal,
-      // Passing the profile is what stops the fan-out: without it a single click on a
-      // remote file would cost a listing of the parent plus a stat and a read for each
-      // neighbour, and every one of those can open an ssh channel (`with_channel`).
-      remote: remoteBrowseProfileId(useAppStore.getState()),
-    });
-    return () => controller.abort();
-  }, [selectedFile, workspace, listDir]);
+  const { fileContent, setFileContent, fileImage, fileUrl, fileMeta, fileError } =
+    useFilePreview(selectedFile, workspace, fileEpoch, listDir);
 
   function updateProjects(next: Project[]) {
     setProjects(next);
@@ -1494,7 +902,7 @@ export default function App() {
     } catch (error) {
       useAppStore.setState({
         error: t("读取会话导出失败：{message}", {
-          message: error instanceof Error ? error.message : String(error),
+          message: errorText(error),
         }),
       });
       return;
@@ -1517,7 +925,7 @@ export default function App() {
     } catch (error) {
       useAppStore.setState({
         error: t("写入导出文件失败：{message}", {
-          message: error instanceof Error ? error.message : String(error),
+          message: errorText(error),
         }),
       });
       return;
@@ -1538,7 +946,7 @@ export default function App() {
       } catch (error) {
         useAppStore.setState({
           error: t("读取会话导出失败：{message}", {
-            message: error instanceof Error ? error.message : String(error),
+            message: errorText(error),
           }),
         });
         return null;
@@ -1569,7 +977,7 @@ export default function App() {
     } catch (error) {
       useAppStore.setState({
         error: t("写入导出文件失败：{message}", {
-          message: error instanceof Error ? error.message : String(error),
+          message: errorText(error),
         }),
       });
       return;
@@ -1603,7 +1011,7 @@ export default function App() {
     } catch (error) {
       useAppStore.setState({
         error: t("保存导出文件失败：{message}", {
-          message: error instanceof Error ? error.message : String(error),
+          message: errorText(error),
         }),
       });
     }
@@ -1651,7 +1059,7 @@ export default function App() {
     try {
       await invoke("reveal_path", { path });
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error));
+      showToast(errorText(error));
     }
   }
 
@@ -1936,7 +1344,7 @@ export default function App() {
       }
     } catch (error) {
       useAppStore.setState({
-        error: error instanceof Error ? error.message : String(error),
+        error: errorText(error),
       });
       return;
     }

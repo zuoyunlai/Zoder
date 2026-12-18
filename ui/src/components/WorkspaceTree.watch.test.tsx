@@ -104,6 +104,53 @@ describe("WorkspaceTree watcher", () => {
     expect(listDir).toHaveBeenCalledTimes(before + 1);
   });
 
+  it("does not also poll on a timer when the watcher is active", async () => {
+    const delays: number[] = [];
+    const setIntervalSpy = vi
+      .spyOn(window, "setInterval")
+      .mockImplementation(((handler: TimerHandler, delay?: number) => {
+        if (typeof delay === "number") delays.push(delay);
+        return window.setTimeout(handler as () => void, delay);
+      }) as unknown as typeof window.setInterval);
+    try {
+      const listDir = vi.fn(async () => ({ entries: [], truncated: false }));
+      renderTree(
+        <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
+      );
+      await waitFor(() =>
+        expect(mocks.invoke).toHaveBeenCalledWith("watch_workspace", {
+          workspace: "C:/proj",
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(delays).not.toContain(5000);
+    } finally {
+      setIntervalSpy.mockRestore();
+    }
+  });
+
+  it("falls back to polling when the watcher cannot start", async () => {
+    const delays: number[] = [];
+    const setIntervalSpy = vi
+      .spyOn(window, "setInterval")
+      .mockImplementation(((handler: TimerHandler, delay?: number) => {
+        if (typeof delay === "number") delays.push(delay);
+        return window.setTimeout(handler as () => void, delay);
+      }) as unknown as typeof window.setInterval);
+    try {
+      mocks.invoke.mockImplementationOnce(async () => {
+        throw new Error("watcher unavailable");
+      });
+      const listDir = vi.fn(async () => ({ entries: [], truncated: false }));
+      renderTree(
+        <WorkspaceTree root="C:/proj" listDir={listDir} onOpenFile={() => {}} />,
+      );
+      await waitFor(() => expect(delays).toContain(5000));
+    } finally {
+      setIntervalSpy.mockRestore();
+    }
+  });
+
   it("stops watching when the tree unmounts", async () => {
     const listDir = vi.fn(async () => ({ entries: [], truncated: false }));
     const view = renderTree(

@@ -1,3 +1,4 @@
+use crate::fsutil::fnv_hex;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,15 +15,6 @@ pub struct TranscriptArchiveMeta {
     pub id: String,
     pub created_at: u64,
     pub bytes: u64,
-}
-
-pub fn fnv_hex(value: &str) -> String {
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for byte in value.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    format!("{hash:016x}")
 }
 
 fn now_ms() -> u64 {
@@ -133,7 +125,7 @@ fn root() -> Result<PathBuf, String> {
     crate::data_root()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn archive_transcript_write(
     session_id: String,
     content: String,
@@ -141,12 +133,12 @@ pub fn archive_transcript_write(
     write_at(&root()?, &session_id, &content)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn archive_transcript_list(session_id: String) -> Result<Vec<TranscriptArchiveMeta>, String> {
     list_at(&root()?, &session_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn archive_transcript_read(session_id: String, id: String) -> Result<String, String> {
     read_at(&root()?, &session_id, &id)
 }
@@ -167,6 +159,21 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn archive_commands_run_off_the_main_thread() {
+        let source = include_str!("transcript_archive.rs").replace("\r\n", "\n");
+        for command in [
+            "archive_transcript_write",
+            "archive_transcript_list",
+            "archive_transcript_read",
+        ] {
+            assert!(
+                source.contains(&format!("#[tauri::command(async)]\npub fn {command}(")),
+                "{command} must run off the main thread"
+            );
+        }
     }
 
     #[test]

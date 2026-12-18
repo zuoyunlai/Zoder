@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { errorText as errorMessage } from "../../errors";
 import { RefreshCw, ScrollText, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
 import {
@@ -8,10 +9,6 @@ import {
   readLog,
   type LogFile,
 } from "../../logs";
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function LogSettings() {
   const t = useT();

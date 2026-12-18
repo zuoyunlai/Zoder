@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { errorText as errorMessage } from "../../errors";
 import { Puzzle, SlidersHorizontal } from "lucide-react";
 import { selectBackend } from "../../backendAdmin";
 import { extensionRegistry } from "../../extensionPoints/registry";
@@ -21,10 +22,6 @@ const EXTENSION_LABELS: Record<string, string> = {
   "core.symbols": "右栏：符号",
   "core.preview": "右栏：预览",
 };
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function FeatureRow({
   feature,

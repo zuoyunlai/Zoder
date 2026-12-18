@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { errorText as errorMessage } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { Bot } from "lucide-react";
 import { getPlatformCapabilities } from "../../platform/policy";
@@ -23,10 +24,6 @@ interface ClaudeAgentInfo {
   color?: string | null;
   global: boolean;
   path: string;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function Field({

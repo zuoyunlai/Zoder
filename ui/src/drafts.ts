@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { errorText } from "./errors";
 import type { PromptAttachment } from "./attachments";
 import { storedBootstrap } from "./bootstrap";
 import { logWarn } from "./log";
@@ -245,7 +246,7 @@ async function pushDraft(
     return result;
   } catch (error) {
     logWarn("drafts", error);
-    onError?.(error instanceof Error ? error.message : String(error));
+    onError?.(errorText(error));
     return null;
   }
 }

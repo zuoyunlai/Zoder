@@ -4,9 +4,8 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::Duration;
 
 const MAX_CONNECTIONS: usize = 16;
@@ -31,30 +30,15 @@ impl MediaServer {
         let port = listener.local_addr()?.port();
         let allowed = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
-        let active = Arc::new(AtomicUsize::new(0));
-
-        let accept_allowed = Arc::clone(&allowed);
-        let accept_stop = Arc::clone(&stop);
-        let accept_active = Arc::clone(&active);
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                if accept_stop.load(Ordering::SeqCst) {
-                    break;
-                }
-                let Ok(mut stream) = stream else { continue };
-                if accept_active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
-                    accept_active.fetch_sub(1, Ordering::SeqCst);
-                    let _ = respond_empty(&mut stream, 503, "Service Unavailable");
-                    continue;
-                }
-                let allowed = Arc::clone(&accept_allowed);
-                let active = Arc::clone(&accept_active);
-                thread::spawn(move || {
-                    let _guard = ActiveGuard(active);
-                    let _ = handle_client(stream, &allowed);
-                });
-            }
-        });
+        crate::local_http::serve_limited(
+            listener,
+            Arc::clone(&stop),
+            Arc::clone(&allowed),
+            MAX_CONNECTIONS,
+            |stream, allowed: Arc<Mutex<Option<MediaEntry>>>| {
+                let _ = handle_client(stream, &allowed);
+            },
+        );
 
         Ok(Self {
             port,
@@ -85,14 +69,6 @@ impl MediaServer {
 impl Drop for MediaServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-    }
-}
-
-struct ActiveGuard(Arc<AtomicUsize>);
-
-impl Drop for ActiveGuard {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -180,12 +156,7 @@ fn handle_client(
         return respond_empty(&mut client, 403, "Forbidden");
     }
 
-    serve_file(
-        &mut client,
-        &entry,
-        method,
-        header_value(&head, "range").as_deref(),
-    )
+    serve_file(&mut client, &entry, method, header_value(&head, "range"))
 }
 
 fn serve_file(

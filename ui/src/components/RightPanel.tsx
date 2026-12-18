@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { errorText } from "../errors";
 import { ArrowLeft, Check, Copy, Folder, FolderOpen, PanelRightClose, Search, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -209,7 +210,7 @@ export function RightPanel({
       .catch((error) => {
         if (!cancelled) {
           setSearchError(
-            error instanceof Error ? error.message : String(error),
+            errorText(error),
           );
         }
       })
@@ -243,7 +244,7 @@ export function RightPanel({
       .catch((error) => {
         if (!cancelled) {
           setSearchError(
-            error instanceof Error ? error.message : String(error),
+            errorText(error),
           );
         }
       })
@@ -274,7 +275,7 @@ export function RightPanel({
       .catch((error) => {
         if (!cancelled) {
           setSearchError(
-            error instanceof Error ? error.message : String(error),
+            errorText(error),
           );
         }
       })

@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Edit",
+        "hooks": [
+          { "type": "command", "command": "echo project" },
+          { "type": "http", "url": "http://127.0.0.1:9/hook" },
+          { "type": "mcp_tool", "server": "policy", "tool": "check" },
+          { "type": "prompt", "prompt": "is it safe?" },
+          { "type": "agent", "agent": "reviewer", "prompt": "judge" }
+        ]
+      }
+    ]
+  }
+}

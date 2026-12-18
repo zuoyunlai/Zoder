@@ -1,0 +1,13 @@
+{
+  "enabledPlugins": {
+    "demo@market": true
+  },
+  "hooks": {
+    "PreCompact": [
+      {
+        "matcher": "*",
+        "hooks": [{ "type": "command", "command": "echo user" }]
+      }
+    ]
+  }
+}

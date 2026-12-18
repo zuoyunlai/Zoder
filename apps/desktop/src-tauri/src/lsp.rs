@@ -8,7 +8,7 @@ use std::env;
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -22,8 +22,8 @@ const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SOURCE_BYTES: u64 = 1024 * 1024;
 const MAX_DIAGNOSTICS: usize = 300;
 const CACHE_TTL: Duration = Duration::from_secs(300);
+const SERVER_IDLE: Duration = Duration::from_secs(300);
 const INIT_ID: i64 = 1;
-const SHUTDOWN_ID: i64 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,6 +56,39 @@ struct CachedResult {
 pub struct LspState {
     cache: Mutex<HashMap<PathBuf, CachedResult>>,
     running: Mutex<HashSet<PathBuf>>,
+    servers: Mutex<HashMap<ServerKey, Arc<Mutex<LspSession>>>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ServerKey {
+    binary: PathBuf,
+    root: PathBuf,
+    language_id: &'static str,
+}
+
+struct LspSession {
+    child: Arc<Mutex<Child>>,
+    stdin: Option<ChildStdin>,
+    receiver: Receiver<Value>,
+    open_uris: HashSet<String>,
+    last_used: Instant,
+}
+
+impl LspSession {
+    fn is_alive(&mut self) -> bool {
+        self.child
+            .lock()
+            .ok()
+            .and_then(|mut child| child.try_wait().ok())
+            .is_some_and(|status| status.is_none())
+    }
+}
+
+impl Drop for LspSession {
+    fn drop(&mut self) {
+        self.stdin.take();
+        kill_child(&self.child);
+    }
 }
 
 struct RunningGuard<'a> {
@@ -477,21 +510,17 @@ fn build_command(binary: &Path, args: &[&str]) -> Command {
     command
 }
 
-fn run_lsp(
+fn start_session(
     binary: &Path,
     spec: ServerSpec,
     root: &Path,
-    file: &Path,
-    source: &str,
-    timeout: Duration,
-) -> io::Result<Option<Vec<Diagnostic>>> {
+    deadline: Instant,
+) -> io::Result<LspSession> {
     let root_uri = file_uri(root)?;
-    let file_uri = file_uri(file)?;
     let workspace_name = root
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "workspace".to_string());
-
     let child = Arc::new(Mutex::new(
         build_command(binary, spec.args)
             .current_dir(root)
@@ -514,20 +543,8 @@ fn run_lsp(
         kill_child(&child);
         return Err(io::Error::other("语言服务器缺少 stdout"));
     };
-    // A server that stops reading stdin would block write_message forever;
-    // kill it once the deadline passes so the blocked write returns.
-    let killer = Arc::clone(&child);
-    thread::spawn(move || {
-        thread::sleep(timeout + Duration::from_secs(2));
-        if let Ok(mut guard) = killer.lock() {
-            let _ = guard.kill();
-            let _ = guard.wait();
-        }
-    });
     let receiver = spawn_reader(stdout);
-    let deadline = Instant::now() + timeout;
-
-    let outcome = (|| -> io::Result<Option<Vec<Diagnostic>>> {
+    let initialized = (|| -> io::Result<()> {
         write_message(
             &mut stdin,
             &json!({
@@ -553,9 +570,60 @@ fn run_lsp(
         write_message(
             &mut stdin,
             &json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
-        )?;
+        )
+    })();
+    if let Err(error) = initialized {
+        kill_child(&child);
+        return Err(error);
+    }
+    Ok(LspSession {
+        child,
+        stdin: Some(stdin),
+        receiver,
+        open_uris: HashSet::new(),
+        last_used: Instant::now(),
+    })
+}
+
+fn query_session(
+    session: &mut LspSession,
+    spec: ServerSpec,
+    file: &Path,
+    source: &str,
+    timeout: Duration,
+    deadline: Instant,
+) -> io::Result<Option<Vec<Diagnostic>>> {
+    let child = Arc::clone(&session.child);
+    let (cancel_tx, cancel_rx) = mpsc::channel::<()>();
+    let watchdog = thread::spawn(move || {
+        if cancel_rx
+            .recv_timeout(timeout + Duration::from_secs(2))
+            .is_err()
+        {
+            kill_child(&child);
+        }
+    });
+    let outcome = (|| -> io::Result<Option<Vec<Diagnostic>>> {
+        let file_uri = file_uri(file)?;
+        let stdin = session
+            .stdin
+            .as_mut()
+            .ok_or_else(|| io::Error::other("语言服务器缺少 stdin"))?;
+        while let Ok(message) = session.receiver.try_recv() {
+            auto_reply(stdin, &message);
+        }
+        if session.open_uris.remove(&file_uri) {
+            let _ = write_message(
+                stdin,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didClose",
+                    "params": { "textDocument": { "uri": file_uri } }
+                }),
+            );
+        }
         write_message(
-            &mut stdin,
+            stdin,
             &json!({
                 "jsonrpc": "2.0",
                 "method": "textDocument/didOpen",
@@ -569,27 +637,72 @@ fn run_lsp(
                 }
             }),
         )?;
+        session.open_uris.insert(file_uri.clone());
+        session.last_used = Instant::now();
         Ok(collect_diagnostics(
-            &receiver,
+            &session.receiver,
             &file_uri,
             deadline,
             QUIET,
             EMPTY_QUIET,
-            &mut stdin,
+            stdin,
         ))
     })();
-
-    let _ = write_message(
-        &mut stdin,
-        &json!({ "jsonrpc": "2.0", "id": SHUTDOWN_ID, "method": "shutdown", "params": null }),
-    );
-    let _ = write_message(
-        &mut stdin,
-        &json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
-    );
-    drop(stdin);
-    kill_child(&child);
+    let _ = cancel_tx.send(());
+    let _ = watchdog.join();
     outcome
+}
+
+#[cfg(test)]
+fn run_lsp(
+    binary: &Path,
+    spec: ServerSpec,
+    root: &Path,
+    file: &Path,
+    source: &str,
+    timeout: Duration,
+) -> io::Result<Option<Vec<Diagnostic>>> {
+    let deadline = Instant::now() + timeout;
+    let mut session = start_session(binary, spec, root, deadline)?;
+    query_session(&mut session, spec, file, source, timeout, deadline)
+}
+
+fn sweep_servers(state: &LspState) {
+    if let Ok(mut servers) = state.servers.lock() {
+        servers.retain(|_, entry| match entry.try_lock() {
+            Ok(mut session) => session.last_used.elapsed() <= SERVER_IDLE && session.is_alive(),
+            Err(_) => true,
+        });
+    }
+}
+
+fn acquire_session(
+    state: &LspState,
+    key: &ServerKey,
+    binary: &Path,
+    spec: ServerSpec,
+    root: &Path,
+    deadline: Instant,
+) -> io::Result<Arc<Mutex<LspSession>>> {
+    sweep_servers(state);
+    let mut servers = state
+        .servers
+        .lock()
+        .map_err(|_| io::Error::other("语言服务器状态不可用"))?;
+    if let Some(entry) = servers.get(key) {
+        let usable = entry
+            .try_lock()
+            .map(|mut session| session.is_alive())
+            .unwrap_or(true);
+        if usable {
+            return Ok(Arc::clone(entry));
+        }
+        servers.remove(key);
+    }
+    let session = start_session(binary, spec, root, deadline)?;
+    let entry = Arc::new(Mutex::new(session));
+    servers.insert(key.clone(), Arc::clone(&entry));
+    Ok(entry)
 }
 
 fn kill_child(child: &Arc<Mutex<Child>>) {
@@ -703,10 +816,36 @@ fn diagnose(
             .unwrap_or(DEFAULT_TIMEOUT_MS)
             .clamp(1_000, MAX_TIMEOUT_MS),
     );
-    let diagnostics = match run_lsp(&binary, spec, &root, &file, &source, timeout) {
+    let key = ServerKey {
+        binary: binary.clone(),
+        root: root.clone(),
+        language_id: spec.language_id,
+    };
+    let deadline = Instant::now() + timeout;
+    let session = match acquire_session(state, &key, &binary, spec, &root, deadline) {
+        Ok(session) => session,
+        Err(error) => {
+            crate::log_debug!("lsp", "{}: {}", path, error);
+            return Ok(unavailable());
+        }
+    };
+    let outcome = match session.lock() {
+        Ok(mut session) => query_session(&mut session, spec, &file, &source, timeout, deadline),
+        Err(_) => Err(io::Error::other("语言服务器状态不可用")),
+    };
+    let diagnostics = match outcome {
         Ok(Some(diagnostics)) => diagnostics,
         Ok(None) => return Ok(unavailable()),
         Err(error) => {
+            if let Ok(mut servers) = state.servers.lock() {
+                if servers
+                    .get(&key)
+                    .is_some_and(|entry| Arc::ptr_eq(entry, &session))
+                {
+                    servers.remove(&key);
+                }
+            }
+            drop(session);
             crate::log_debug!("lsp", "{}: {}", path, error);
             return Ok(unavailable());
         }

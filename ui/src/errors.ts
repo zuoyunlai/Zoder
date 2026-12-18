@@ -36,6 +36,10 @@ function isTurnFailed(data: unknown): boolean {
   );
 }
 
+export function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export function errorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   const data = errorData(error);

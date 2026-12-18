@@ -4,7 +4,7 @@ import { getPlatformCapabilities } from "../../platform/policy";
 import { Smartphone, Terminal } from "lucide-react";
 import { useT } from "../../i18n";
 import { useFeature } from "../../features";
-import { errorMessage } from "../../errors";
+import { errorMessage, errorText } from "../../errors";
 import { logError } from "../../log";
 import { createSettingsStore } from "../../settings/schema";
 
@@ -178,7 +178,7 @@ export function PairingSettings() {
       );
       setMessage(t("已断开 {name}", { name: client.label }));
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(errorText(error));
     }
   }
 
@@ -212,7 +212,7 @@ export function PairingSettings() {
               .then((link) => setPairingLink(link))
               .catch((error) =>
                 setMessage(
-                  error instanceof Error ? error.message : String(error),
+                  errorText(error),
                 ),
               );
           }}
@@ -229,7 +229,7 @@ export function PairingSettings() {
               .then((link) => setPairingLink(link))
               .catch((error) =>
                 setMessage(
-                  error instanceof Error ? error.message : String(error),
+                  errorText(error),
                 ),
               );
           }}
@@ -251,7 +251,7 @@ export function PairingSettings() {
                   setMessage(t("配对已停止"));
                 } catch (error) {
                   setMessage(
-                    error instanceof Error ? error.message : String(error),
+                    errorText(error),
                   );
                 }
               })();

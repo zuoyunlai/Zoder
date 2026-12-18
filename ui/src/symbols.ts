@@ -29,11 +29,9 @@ export function symbolKindLabel(kind: string): string {
   return SYMBOL_KIND_LABELS[kind] ?? kind;
 }
 
-export async function indexWorkspaceSymbols(
-  workspace: string,
-): Promise<WorkspaceSymbol[]> {
-  if (!isTauri() || !workspace) return [];
-  return invoke<WorkspaceSymbol[]>("index_workspace", { workspace });
+export async function indexWorkspaceSymbols(workspace: string): Promise<void> {
+  if (!isTauri() || !workspace) return;
+  await invoke("index_workspace", { workspace });
 }
 
 export async function searchWorkspaceSymbols(
@@ -57,10 +55,24 @@ export async function fileOutline(
   return invoke<WorkspaceSymbol[]>("file_outline", { workspace, relative });
 }
 
+export async function updateWorkspaceFiles(
+  workspace: string,
+  paths: string[],
+): Promise<void> {
+  if (!isTauri() || !workspace) return;
+  const [relative, ...relatives] = paths.filter(Boolean);
+  if (!relative) return;
+  await invoke(
+    "update_workspace_file",
+    relatives.length > 0
+      ? { workspace, relative, relatives }
+      : { workspace, relative },
+  );
+}
+
 export async function updateWorkspaceFile(
   workspace: string,
   relative: string,
 ): Promise<void> {
-  if (!isTauri() || !workspace || !relative) return;
-  await invoke("update_workspace_file", { workspace, relative });
+  await updateWorkspaceFiles(workspace, [relative]);
 }

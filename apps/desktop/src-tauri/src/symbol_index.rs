@@ -464,27 +464,26 @@ fn save_cached(root: &Path, symbols: &[Symbol]) -> io::Result<()> {
     crate::fsutil::atomic_write(&path, &data)
 }
 
-fn cached_symbols(
-    workspace: &str,
-    state: &tauri::State<'_, SymbolIndexState>,
-) -> Result<Vec<Symbol>, String> {
-    let root = PathBuf::from(workspace);
-    if !root.is_dir() {
-        return Err("工作区不是目录".to_string());
+fn apply_file_updates(symbols: &mut Vec<Symbol>, root: &Path, relatives: &[String]) -> bool {
+    let mut changed = false;
+    for relative in relatives {
+        let Some(language) = language_for_path(relative) else {
+            continue;
+        };
+        let source = crate::workspace::read_text_file(root, relative).ok();
+        update_file_symbols(symbols, relative, language, source.as_deref());
+        changed = true;
     }
-    if let Ok(guard) = state.indexes.lock() {
-        if let Some(symbols) = guard.get(workspace) {
-            return Ok(symbols.clone());
-        }
-    }
-    if let Some(symbols) = load_cached(&root) {
-        if let Ok(mut guard) = state.indexes.lock() {
-            guard.insert(workspace.to_string(), symbols.clone());
-        }
-        return Ok(symbols);
-    }
-    // The UI indexes on workspace open; search stays cheap until then.
-    Ok(Vec::new())
+    changed
+}
+
+fn remember_workspace(
+    indexes: &mut HashMap<String, Vec<Symbol>>,
+    workspace: String,
+    symbols: Vec<Symbol>,
+) {
+    indexes.clear();
+    indexes.insert(workspace, symbols);
 }
 
 static INDEX_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -498,7 +497,7 @@ pub async fn index_workspace(
     backend: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     state: tauri::State<'_, SymbolIndexState>,
-) -> Result<Vec<Symbol>, String> {
+) -> Result<(), String> {
     crate::workspace_scope::require_local_scope(&backend)?;
     let root = PathBuf::from(&workspace);
     if !root.is_dir() {
@@ -513,19 +512,19 @@ pub async fn index_workspace(
     .map_err(|error| error.to_string())?
     .map_err(|error| error.to_string())?;
     let Some(symbols) = built else {
-        return Ok(Vec::new());
+        return Ok(());
     };
     if !epoch_is_current(epoch) {
-        return Ok(Vec::new());
-    }
-    if let Ok(mut guard) = state.indexes.lock() {
-        guard.insert(workspace, symbols.clone());
+        return Ok(());
     }
     let _ = save_cached(&root, &symbols);
-    Ok(symbols)
+    if let Ok(mut guard) = state.indexes.lock() {
+        remember_workspace(&mut guard, workspace, symbols);
+    }
+    Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn search_symbols(
     backend: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
@@ -534,8 +533,24 @@ pub fn search_symbols(
     state: tauri::State<'_, SymbolIndexState>,
 ) -> Result<Vec<Symbol>, String> {
     crate::workspace_scope::require_local_scope(&backend)?;
-    let symbols = cached_symbols(&workspace, &state)?;
-    Ok(rank_symbols(&symbols, &query, limit.unwrap_or(50)))
+    let root = PathBuf::from(&workspace);
+    if !root.is_dir() {
+        return Err("工作区不是目录".to_string());
+    }
+    if let Ok(guard) = state.indexes.lock() {
+        if let Some(symbols) = guard.get(&workspace) {
+            return Ok(rank_symbols(symbols, &query, limit.unwrap_or(50)));
+        }
+    }
+    if let Some(symbols) = load_cached(&root) {
+        let results = rank_symbols(&symbols, &query, limit.unwrap_or(50));
+        if let Ok(mut guard) = state.indexes.lock() {
+            remember_workspace(&mut guard, workspace, symbols);
+        }
+        return Ok(results);
+    }
+    // The UI indexes on workspace open; search stays cheap until then.
+    Ok(Vec::new())
 }
 
 pub fn rank_symbols(symbols: &[Symbol], query: &str, limit: usize) -> Vec<Symbol> {
@@ -576,7 +591,7 @@ pub fn rank_symbols(symbols: &[Symbol], query: &str, limit: usize) -> Vec<Symbol
         .collect()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn file_outline(
     backend: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
@@ -590,38 +605,41 @@ pub fn file_outline(
     Ok(symbols_from_source(language, &relative, &source))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_workspace_file(
     backend: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     relative: String,
+    relatives: Option<Vec<String>>,
     state: tauri::State<'_, SymbolIndexState>,
 ) -> Result<(), String> {
     crate::workspace_scope::require_local_scope(&backend)?;
     let root = PathBuf::from(&workspace);
-    let Some(language) = language_for_path(&relative) else {
+    let mut paths = vec![relative];
+    if let Some(relatives) = relatives {
+        paths.extend(relatives);
+    }
+    if !paths.iter().any(|path| language_for_path(path).is_some()) {
+        return Ok(());
+    }
+    let mut guard = state
+        .indexes
+        .lock()
+        .map_err(|_| "索引状态不可用".to_string())?;
+    if !guard.contains_key(&workspace) {
+        match load_cached(&root) {
+            Some(symbols) => {
+                guard.insert(workspace.clone(), symbols);
+            }
+            None => return Ok(()),
+        }
+    }
+    let Some(symbols) = guard.get_mut(&workspace) else {
         return Ok(());
     };
-    let cached = {
-        let mut guard = state
-            .indexes
-            .lock()
-            .map_err(|_| "索引状态不可用".to_string())?;
-        guard.remove(&workspace)
-    };
-    let mut symbols = match cached {
-        Some(symbols) => symbols,
-        None => match load_cached(&root) {
-            Some(symbols) => symbols,
-            None => return Ok(()),
-        },
-    };
-    let source = crate::workspace::read_text_file(&root, &relative).ok();
-    update_file_symbols(&mut symbols, &relative, language, source.as_deref());
-    if let Ok(mut guard) = state.indexes.lock() {
-        guard.insert(workspace, symbols.clone());
+    if apply_file_updates(symbols, &root, &paths) {
+        let _ = save_cached(&root, symbols);
     }
-    let _ = save_cached(&root, &symbols);
     Ok(())
 }
 
@@ -921,6 +939,65 @@ const Limit = 3
             elapsed < std::time::Duration::from_millis(50),
             "ranking 10k symbols took {elapsed:?}"
         );
+    }
+
+    #[test]
+    fn updates_multiple_files_in_one_pass() {
+        let root = unique_temp_root();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.rs"), "pub fn fresh_a() {}\n").unwrap();
+        std::fs::write(root.join("src/b.rs"), "pub fn fresh_b() {}\n").unwrap();
+        let mut symbols = vec![
+            symbol("old_a", "src/a.rs", 1),
+            symbol("old_b", "src/b.rs", 1),
+        ];
+
+        let changed = apply_file_updates(
+            &mut symbols,
+            &root,
+            &["src/a.rs".to_string(), "src/b.rs".to_string()],
+        );
+
+        assert!(changed);
+        assert!(symbols.iter().any(|entry| entry.name == "fresh_a"));
+        assert!(symbols.iter().any(|entry| entry.name == "fresh_b"));
+        assert!(!symbols.iter().any(|entry| entry.name == "old_a"));
+        assert!(!symbols.iter().any(|entry| entry.name == "old_b"));
+        assert!(!apply_file_updates(
+            &mut symbols,
+            &root,
+            &["README.md".to_string()]
+        ));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn remembers_only_the_active_workspace_index() {
+        let mut indexes = HashMap::new();
+        remember_workspace(
+            &mut indexes,
+            "one".to_string(),
+            vec![symbol("a", "a.rs", 1)],
+        );
+        remember_workspace(
+            &mut indexes,
+            "two".to_string(),
+            vec![symbol("b", "b.rs", 1)],
+        );
+
+        assert!(!indexes.contains_key("one"));
+        assert!(indexes.get("two").is_some_and(|entries| entries.len() == 1));
+    }
+
+    #[test]
+    fn heavy_symbol_commands_run_off_the_main_thread() {
+        let source = include_str!("symbol_index.rs").replace("\r\n", "\n");
+        for command in ["search_symbols", "file_outline", "update_workspace_file"] {
+            assert!(
+                source.contains(&format!("#[tauri::command(async)]\npub fn {command}(")),
+                "{command} must run off the main thread"
+            );
+        }
     }
 
     #[test]

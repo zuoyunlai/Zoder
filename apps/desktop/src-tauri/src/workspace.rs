@@ -936,7 +936,7 @@ pub fn create_workspace(
     create_local_workspace_path(&path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_workspace_dir(
     state: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
@@ -1008,7 +1008,7 @@ pub fn read_workspace_file_meta(
     read_file_meta(Path::new(&workspace), &relative).map_err(|error| error.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn search_workspace_files(
     state: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
@@ -1018,7 +1018,7 @@ pub fn search_workspace_files(
     search_files(Path::new(&workspace), &query).map_err(|error| error.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn write_workspace_file(
     state: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
@@ -1048,6 +1048,23 @@ mod tests {
         fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
         fs::write(root.join("src/lib.rs"), "").unwrap();
         root
+    }
+
+    #[test]
+    fn heavy_workspace_commands_run_off_the_main_thread() {
+        let source = include_str!("workspace.rs").replace("\r\n", "\n");
+        for command in [
+            "list_workspace_dir",
+            "search_workspace_files",
+            "write_workspace_file",
+            "search_workspace_entries",
+            "search_workspace_contents",
+        ] {
+            assert!(
+                source.contains(&format!("#[tauri::command(async)]\npub fn {command}(")),
+                "{command} must run off the main thread"
+            );
+        }
     }
 
     #[test]
@@ -2137,7 +2154,7 @@ fn search_entries(root: &Path, query: &str, limit: usize) -> io::Result<Vec<DirE
     Ok(entries)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn search_workspace_entries(
     state: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
@@ -2151,7 +2168,7 @@ pub fn search_workspace_entries(
     search_entries(Path::new(&workspace), &query, limit).map_err(|error| error.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn search_workspace_contents(
     state: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
