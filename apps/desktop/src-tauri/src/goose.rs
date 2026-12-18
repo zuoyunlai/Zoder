@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 pub const GOOSE_PROVIDER: &str = "zoder-deepseek";
-pub const GOOSE_MODEL: &str = "deepseek-chat";
+pub const GOOSE_MODEL: &str = "deepseek-flash";
 
 /// Cold starts on encrypted or redirected profiles can take longer than 6s.
 pub const SIDECAR_READY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -794,7 +794,7 @@ fn ensure_context_files(path: &Path) -> io::Result<()> {
 }
 
 const CONFIG_YAML: &str =
-    "GOOSE_PROVIDER: zoder-deepseek\nGOOSE_MODEL: deepseek-chat\nGOOSE_MODE: auto\nCONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\", \"CLAUDE.md\"]\n";
+    "GOOSE_PROVIDER: zoder-deepseek\nGOOSE_MODEL: deepseek-flash\nGOOSE_MODE: auto\nCONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\", \"CLAUDE.md\"]\n";
 
 const DEEPSEEK_PROVIDER_JSON: &str = r#"{
   "name": "zoder-deepseek",
@@ -804,7 +804,8 @@ const DEEPSEEK_PROVIDER_JSON: &str = r#"{
   "api_key_env": "DEEPSEEK_API_KEY",
   "base_url": "https://api.deepseek.com/v1/chat/completions",
   "models": [
-    { "name": "deepseek-chat", "context_limit": 131072 }
+    { "name": "deepseek-flash", "context_limit": 1048576 },
+    { "name": "deepseek-v4-pro", "context_limit": 1048576 }
   ],
   "supports_streaming": true,
   "requires_auth": true,
@@ -926,8 +927,8 @@ const PROVIDER_PRESETS: &[(&str, &str)] = &[
 
 const CAPABILITIES_JSON: &str = r#"{
   "models": {
-    "deepseek-chat": { "strict_arguments": true, "one_tool_per_turn": false, "plain_text_fallback": true },
-    "deepseek-reasoner": { "strict_arguments": true, "one_tool_per_turn": false, "plain_text_fallback": true },
+    "deepseek-flash": { "strict_arguments": true, "one_tool_per_turn": false, "plain_text_fallback": true },
+    "deepseek-v4-pro": { "strict_arguments": true, "one_tool_per_turn": false, "plain_text_fallback": true },
     "qwen-max": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
     "qwen-plus": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
     "glm-4.5": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
@@ -1097,7 +1098,7 @@ mod tests {
 
         let config = fs::read_to_string(config_dir.join("config.yaml")).unwrap();
         assert!(config.contains("GOOSE_PROVIDER: zoder-deepseek"));
-        assert!(config.contains("GOOSE_MODEL: deepseek-chat"));
+        assert!(config.contains("GOOSE_MODEL: deepseek-flash"));
         assert!(config.contains("GOOSE_MODE: auto"));
         assert!(config.contains("CONTEXT_FILE_NAMES"));
         assert!(config.contains("CLAUDE.md"));
@@ -1112,9 +1113,14 @@ mod tests {
             true
         );
         assert_eq!(
-            capabilities["models"]["deepseek-chat"]["strict_arguments"],
+            capabilities["models"]["deepseek-flash"]["strict_arguments"],
             true
         );
+        assert_eq!(
+            capabilities["models"]["deepseek-v4-pro"]["strict_arguments"],
+            true
+        );
+        assert!(capabilities["models"].get("deepseek-chat").is_none());
         assert!(capabilities["models"]["glm-4.5"].is_object());
         assert!(capabilities["models"]["kimi-k2-0711-preview"].is_object());
         assert_eq!(
@@ -1132,6 +1138,15 @@ mod tests {
             provider["base_url"],
             "https://api.deepseek.com/v1/chat/completions"
         );
+        let models = provider["models"].as_array().unwrap();
+        for name in ["deepseek-flash", "deepseek-v4-pro"] {
+            let model = models
+                .iter()
+                .find(|entry| entry["name"] == name)
+                .unwrap_or_else(|| panic!("missing preset model {name}"));
+            assert_eq!(model["context_limit"], 1_048_576);
+        }
+        assert!(!models.iter().any(|entry| entry["name"] == "deepseek-chat"));
         assert_eq!(provider["timeout_seconds"], 600);
         assert_eq!(provider["max_retries"], 3);
         assert_eq!(provider["initial_retry_interval_ms"], 1000);
@@ -1197,7 +1212,7 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(merged["models"]["MiniMax-M4"]["strict_arguments"], false);
         assert_eq!(merged["models"]["MiniMax-M3"]["strict_arguments"], true);
-        assert_eq!(merged["models"]["deepseek-chat"]["strict_arguments"], true);
+        assert_eq!(merged["models"]["deepseek-flash"]["strict_arguments"], true);
 
         fs::remove_dir_all(root).ok();
     }

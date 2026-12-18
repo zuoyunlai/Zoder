@@ -24,7 +24,7 @@ const deepseek = {
   keyAccount: "deepseek",
   builtin: true,
   hasKey: true,
-  models: [{ name: "deepseek-chat", context_limit: 131072 }],
+  models: [{ name: "deepseek-flash", context_limit: 1048576 }],
   timeoutSeconds: 600,
   maxRetries: 3,
   preservesThinking: true,

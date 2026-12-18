@@ -12,3 +12,7 @@
 - [x] T005 [P] [FR-006] 默认 `config.yaml` 继续指向 DeepSeek，保证 DeepSeek 会话可对话。
 - [x] T006 [NFR-001] 在 `scripts/build-goose.ps1` 从 pinned tag 重置 `.build/goose`、按文件名顺序应用 `patches/goose/*.patch`、构建并以临时文件加原子移动替换 sidecar，重复执行结果一致。
 - [x] T007 [NFR-002] 保证补丁能在 pristine tag 上按顺序应用，不提交上游源码或构建产物；由 `scripts/check-patch-compat.ps1 -Pinned` 与 `scripts/test-goose-patches.ps1` 验证。
+
+## Phase 2: 收敛
+
+- [x] T008 [FR-005, FR-006, FR-007] 把 `apps/desktop/src-tauri/src/goose.rs` 的内置 DeepSeek 预设、默认模型与能力画像更新为 `deepseek-flash` / `deepseek-v4-pro`（上下文上限 1048576），并同步 `ui/src/modelMetadata.ts` 与对应测试。
