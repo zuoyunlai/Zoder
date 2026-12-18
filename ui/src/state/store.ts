@@ -10,7 +10,6 @@ import type {
   RequestPermissionRequest,
   RequestPermissionResponse,
   SessionInfo,
-  SessionNotification,
 } from "@agentclientprotocol/sdk";
 import type {
   AcpConnection,
@@ -19,7 +18,6 @@ import type {
   ToolListItem,
   ToolPermissionLevel,
 } from "../acp/connection";
-import { parseOAuthUrl } from "../mcpAuth";
 import { redactText } from "../redaction";
 import { connectAcp, safeRequest } from "../acp/connection";
 import {
@@ -29,11 +27,7 @@ import {
   type CapabilityId,
 } from "../backendCapabilities";
 import {
-  applyNativeSubagent,
-  applyUpdate,
   interruptedMarker,
-  subagentEvent,
-  subagentEventFromPayload,
   transcriptText,
   type TranscriptItem,
 } from "../acp/transcript";
@@ -55,7 +49,6 @@ import {
   removeAttentionItem,
   removeReadAttentionItems,
   saveAttentionItems,
-  subagentAttentionItem,
   type AttentionItem,
 } from "./attention";
 import {
@@ -66,7 +59,6 @@ import {
 } from "../preferences";
 import { harnessStatusLine } from "../harnessStatus";
 import { errorMessage } from "../errors";
-import { localizeEngineNotice } from "../engineNotices";
 import {
   cancelRemoteConnect as cancelRemoteDial,
   remoteConnect,
@@ -119,11 +111,9 @@ import { createSkillUsageTracker } from "../skillUsageStore";
 import type { GooseApp } from "../apps";
 import type { SlashCommand } from "../slashCommands";
 import {
-  addSessionUsage,
   emptyUsageTotals,
   resetTurn,
   type SessionUsage,
-  type WireUsage,
 } from "../usage";
 import {
   checkpointTurn,
@@ -132,15 +122,12 @@ import {
   warmSnapshots,
 } from "../snapshots";
 import {
-  transcriptArchiveContent,
-  writeTranscriptArchive,
-} from "../transcripts";
-import {
   saveSnapshot,
   takeSnapshot,
   type SessionSnapshot,
 } from "./sessionSnapshots";
 import { createCatalogActions } from "./storeCatalog";
+import { registerConnectionNotifications } from "./connectionNotifications";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
@@ -358,14 +345,14 @@ export type ActiveSessionViewPatch = Partial<
   >
 >;
 
-type ActiveSessionPatch =
+export type ActiveSessionPatch =
   | ActiveSessionViewPatch
   | ((state: AppState) => ActiveSessionViewPatch);
 
-type SetState = (
+export type SetState = (
   partial: Partial<AppState> | ((state: AppState) => Partial<AppState>),
 ) => void;
-type GetState = () => AppState;
+export type GetState = () => AppState;
 
 function uniqueId(prefix: string): string {
   const cryptoApi = globalThis.crypto;
@@ -462,28 +449,6 @@ function modelAvailable(configOptions: unknown, modelId: string): boolean {
       (option) => option.value === modelId,
     ) ?? false
   );
-}
-
-const READ_ONLY_TOOL_KINDS = new Set(["read", "search", "fetch", "think"]);
-const SIDE_CHAT_ITEM_UPDATES = new Set([
-  "user_message_chunk",
-  "agent_message_chunk",
-  "agent_thought_chunk",
-  "tool_call",
-  "tool_call_update",
-]);
-/**
- * Updates a captured replay leaves to normal handling: they carry live run
- * and context state rather than transcript items.
- */
-const OPEN_REPLAY_LIVE_UPDATES = new Set([
-  "session_info_update",
-  "usage_update",
-  "config_option_update",
-]);
-
-function toolMayWrite(kind: unknown): boolean {
-  return typeof kind !== "string" || !READ_ONLY_TOOL_KINDS.has(kind);
 }
 
 type WorkspaceTrustDecision = WorkspaceTrust | "cancelled";
@@ -1280,349 +1245,26 @@ function createState(
         closed.catch(() => {});
         closedSignal = closed;
 
-        conn.onSessionUpdate((notification: SessionNotification) => {
-          if (
-            !notification ||
-            typeof notification.sessionId !== "string" ||
-            !notification.update ||
-            typeof notification.update !== "object"
-          ) {
-            return;
-          }
-          const openReplay = openReplayCaptures.get(notification.sessionId);
-          if (
-            openReplay &&
-            !OPEN_REPLAY_LIVE_UPDATES.has(notification.update.sessionUpdate)
-          ) {
-            openReplayCaptures.set(
-              notification.sessionId,
-              applyUpdate(openReplay, notification, {
-                forceNewUserMessage: false,
-              }),
-            );
-            return;
-          }
-          const capture = replayCaptures.get(notification.sessionId);
-          if (capture) {
-            replayCaptures.set(
-              notification.sessionId,
-              applyUpdate(capture, notification, {
-                forceNewUserMessage: false,
-              }),
-            );
-            return;
-          }
-          lastActivityBySession.set(notification.sessionId, Date.now());
-          const activeSideChat = get().sideChat;
-          if (
-            activeSideChat &&
-            notification.sessionId === activeSideChat.sessionId
-          ) {
-            const update = notification.update;
-            if (update.sessionUpdate === "session_info_update") {
-              const goose = (
-                update._meta as
-                  | { goose?: Record<string, unknown> }
-                  | null
-                  | undefined
-              )?.goose;
-              if (goose && "activeRunId" in goose) {
-                const runId = goose.activeRunId;
-                if (typeof runId === "string" && runId) {
-                  set((state) =>
-                    state.sideChat
-                      ? {
-                          sideChat: {
-                            ...state.sideChat,
-                            status: "streaming",
-                            error: null,
-                          },
-                        }
-                      : {},
-                  );
-                } else {
-                  set((state) =>
-                    state.sideChat
-                      ? { sideChat: { ...state.sideChat, status: "ready" } }
-                      : {},
-                  );
-                  resolvePermissionsForSession(notification.sessionId, {
-                    outcome: { outcome: "cancelled" },
-                  });
-                }
-              }
-              return;
-            }
-            if (!SIDE_CHAT_ITEM_UPDATES.has(update.sessionUpdate)) return;
-            set((state) =>
-              state.sideChat
-                ? {
-                    sideChat: {
-                      ...state.sideChat,
-                      items: applyUpdate(state.sideChat.items, notification, {
-                        forceNewUserMessage: false,
-                      }),
-                    },
-                  }
-                : {},
-            );
-            return;
-          }
-          if (
-            notification.update.sessionUpdate === "tool_call" ||
-            notification.update.sessionUpdate === "tool_call_update"
-          ) {
-            const event = subagentEvent(notification.update);
-            if (event?.kind === "progress") {
-              const item = subagentAttentionItem(
-                notification.sessionId,
-                notification.update.toolCallId,
-                event.progress,
-                sessionLabel(notification.sessionId),
-                Date.now(),
-              );
-              if (item) addAttention(item);
-            }
-          }
-          if (notification.update.sessionUpdate === "tool_call") {
-            if (
-              pendingCheckpoints.has(notification.sessionId) &&
-              toolMayWrite(notification.update.kind)
-            ) {
-              racedCheckpoints.add(notification.sessionId);
-            }
-            publishLocalEvent("tool.start", notification.sessionId, {
-              name: notification.update.title,
-              kind: notification.update.kind,
-            });
-          } else if (
-            notification.update.sessionUpdate === "tool_call_update" &&
-            (notification.update.status === "completed" ||
-              notification.update.status === "failed")
-          ) {
-            publishLocalEvent("tool.end", notification.sessionId, {
-              status: notification.update.status,
-            });
-          }
-          if (notification.update.sessionUpdate === "session_info_update") {
-            const goose = (
-              notification.update._meta as
-                | { goose?: Record<string, unknown> }
-                | null
-                | undefined
-            )?.goose;
-            if (goose && "activeRunId" in goose) {
-              const runId = goose.activeRunId;
-              const sessionId = notification.sessionId;
-              if (typeof runId === "string" && runId) {
-                const started = !activeRunBySession.has(sessionId);
-                failedSessions.delete(sessionId);
-                activeRunBySession.set(sessionId, runId);
-                runningSessions.add(sessionId);
-                syncRunning();
-                if (started) {
-                  publishLocalEvent("turn.start", sessionId, { runId });
-                }
-              } else {
-                const hadActiveRun = activeRunBySession.has(sessionId);
-                const failed = failedSessions.delete(sessionId);
-                if (hadActiveRun) {
-                  publishLocalEvent("turn.end", sessionId, { failed });
-                }
-                activeRunBySession.delete(sessionId);
-                runningSessions.delete(sessionId);
-                syncRunning();
-                notifyIdle(sessionId);
-                resolvePermissionsForSession(sessionId, {
-                  outcome: { outcome: "cancelled" },
-                });
-                if (hadActiveRun && !failed && sessionId !== get().currentId) {
-                  addAttention({
-                    id: uniqueId("attention"),
-                    sessionId,
-                    kind: "done",
-                    title: "",
-                    summary: sessionLabel(sessionId),
-                    createdAt: Date.now(),
-                    read: false,
-                  });
-                }
-              }
-            }
-            const queuedSteer = goose?.queuedSteer as
-              | { messageId?: unknown }
-              | undefined;
-            if (
-              queuedSteer &&
-              typeof queuedSteer.messageId === "string"
-            ) {
-              pendingSteerMessages.add(queuedSteer.messageId);
-            }
-            return;
-          }
-          if (notification.sessionId !== get().currentId) {
-            // A background turn keeps streaming into its snapshot, never into
-            // the open view.
-            const snapshot = takeSnapshot(
-              sessionSnapshots,
-              notification.sessionId,
-            );
-            const items = applyUpdate(snapshot?.items ?? [], notification, {
-              forceNewUserMessage:
-                notification.update.sessionUpdate === "user_message_chunk" &&
-                typeof notification.update.messageId === "string" &&
-                pendingSteerMessages.delete(notification.update.messageId),
-            });
-            if (snapshot && items === snapshot.items) return;
-            if (!snapshot && items.length === 0) return;
-            saveSnapshot(sessionSnapshots, notification.sessionId, {
-              items,
-              status: snapshot?.status ?? "ready",
-              usage: snapshot?.usage ?? null,
-              notice: snapshot?.notice ?? null,
-              suggestion: snapshot?.suggestion ?? null,
-              permission: snapshot?.permission ?? null,
-            });
-            return;
-          }
-          if (
-            notification.update.sessionUpdate === "tool_call" ||
-            notification.update.sessionUpdate === "tool_call_update"
-          ) {
-            const content = (
-              notification.update as { content?: unknown }
-            ).content;
-            if (content !== undefined) {
-              const oauthUrl = parseOAuthUrl(JSON.stringify(content));
-              if (oauthUrl) set({ oauth: { url: oauthUrl } });
-            }
-          }
-          if (notification.update.sessionUpdate === "config_option_update") {
-            set({ configOptions: notification.update.configOptions });
-            return;
-          }
-          if (notification.update.sessionUpdate === "usage_update") {
-            set({
-              usage: {
-                used: notification.update.used,
-                size: notification.update.size,
-              },
-            });
-            return;
-          }
-          set((state) => ({
-            items: applyUpdate(state.items, notification, {
-              forceNewUserMessage:
-                notification.update.sessionUpdate === "user_message_chunk" &&
-                typeof notification.update.messageId === "string" &&
-                pendingSteerMessages.delete(notification.update.messageId),
-            }),
-          }));
-        });
-        conn.onCustomNotification?.((params) => {
-          const custom = params as {
-            sessionId?: string;
-            update?: {
-              sessionUpdate?: string;
-              status?: { type?: string; message?: string };
-              parentToolCallId?: string;
-              event?: unknown;
-              messageId?: string;
-              usage?: WireUsage;
-            };
-          };
-          const update = custom.update;
-          if (
-            update?.sessionUpdate === "message_usage" &&
-            typeof custom.sessionId === "string" &&
-            update.usage
-          ) {
-            const sessionId = custom.sessionId;
-            const usage = update.usage;
-            const messageId =
-              typeof update.messageId === "string" ? update.messageId : null;
-            const previousCompactions =
-              get().usageBySession[sessionId]?.session.compactions ?? 0;
-            set((state) => ({
-              usageBySession: {
-                ...state.usageBySession,
-                [sessionId]: addSessionUsage(
-                  state.usageBySession[sessionId],
-                  usage,
-                ),
-              },
-            }));
-            if (messageId) {
-              patchActiveSession(sessionId, (state) => ({
-                items: state.items.map((item) =>
-                  item.kind === "assistant" && item.messageId === messageId
-                    ? { ...item, usage }
-                    : item,
-                ),
-              }));
-            }
-            const compactions =
-              get().usageBySession[sessionId]?.session.compactions ?? 0;
-            if (
-              compactions > previousCompactions &&
-              sessionId === get().currentId
-            ) {
-              const items = get().items;
-              if (items.length > 0) {
-                void writeTranscriptArchive(
-                  sessionId,
-                  transcriptArchiveContent(sessionId, items),
-                );
-              }
-              patchActiveSession(sessionId, (state) => ({
-                items: [
-                  ...state.items,
-                  {
-                    kind: "notice",
-                    id: uniqueId("notice"),
-                    text: "上下文已压缩",
-                  },
-                ],
-              }));
-            }
-            return;
-          }
-          if (
-            update?.sessionUpdate === "subagent_task" &&
-            typeof custom.sessionId === "string"
-          ) {
-            const toolCallId = update.parentToolCallId;
-            const event = subagentEventFromPayload(update.event);
-            if (typeof toolCallId === "string" && event) {
-              if (event.kind === "progress") {
-                const item = subagentAttentionItem(
-                  custom.sessionId,
-                  toolCallId,
-                  event.progress,
-                  sessionLabel(custom.sessionId),
-                  Date.now(),
-                );
-                if (item) addAttention(item);
-              }
-              patchActiveSession(custom.sessionId, (state) => ({
-                items: applyNativeSubagent(state.items, toolCallId, event),
-              }));
-            }
-            return;
-          }
-          if (
-            update?.sessionUpdate === "status_message" &&
-            update.status?.message
-          ) {
-            const message = update.status.message;
-            const oauthUrl = parseOAuthUrl(message);
-            const notice = localizeEngineNotice(message);
-            set(
-              oauthUrl
-                ? { notice, oauth: { url: oauthUrl } }
-                : { notice },
-            );
-          }
+        registerConnectionNotifications(conn, {
+          get,
+          set,
+          uniqueId,
+          openReplayCaptures,
+          replayCaptures,
+          lastActivityBySession,
+          pendingCheckpoints,
+          racedCheckpoints,
+          pendingSteerMessages,
+          activeRunBySession,
+          failedSessions,
+          runningSessions,
+          sessionSnapshots,
+          syncRunning,
+          notifyIdle,
+          resolvePermissionsForSession,
+          patchActiveSession,
+          sessionLabel,
+          addAttention,
         });
         conn.onClosed(() => {
           if (discardedConnections.has(conn) || initRetryActive) {
