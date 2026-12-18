@@ -675,3 +675,11 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 - 退出码 0 但 stdout 不是合法 UTF-8 时视为允许，不再按 hook 失败处理；
 - `UserPromptSubmit` / `SessionStart` 的纯文本 stdout 作为附加上下文注入；
 - 其他事件仍只接受 JSON `additionalContext`，避免把任意日志写进模型上下文。
+
+## 0074 hook 上下文与工具调用配对保护
+
+`0074-hook-context-tool-pairing.patch`：
+
+- 恢复会话触发 `SessionStart` resume hook 时，若会话仍有未完成的工具确认，则跳过 hook 上下文注入；
+- OpenAI 兼容格式化将夹在 assistant `tool_calls` 与其 `tool` 结果之间的用户消息移到工具结果之后；
+- 已配对历史与正常 hook 触发路径保持不变。

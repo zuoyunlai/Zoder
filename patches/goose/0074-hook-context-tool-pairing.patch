@@ -1,0 +1,280 @@
+diff --git a/crates/goose/src/agents/session_hooks.rs b/crates/goose/src/agents/session_hooks.rs
+--- a/crates/goose/src/agents/session_hooks.rs
++++ b/crates/goose/src/agents/session_hooks.rs
+@@ -1,5 +1,8 @@
+ use anyhow::Result;
+ 
++use crate::agents::state_machine::{
++    has_unapplied_tool_confirmation_response, pending_tool_confirmations,
++};
+ use crate::agents::StateMachineServices;
+ use crate::conversation::message::Message;
+ use crate::hooks::{HookContext, HookEvent};
+@@ -152,6 +155,13 @@
+     pub(crate) async fn emit_session_resume(&self, session_id: &str) -> Result<()> {
+         let session = self.session_manager.get_session(session_id, true).await?;
+         if session.session_type == SessionType::SubAgent {
++            return Ok(());
++        }
++        let awaiting_confirmation = session.conversation.as_ref().is_some_and(|conversation| {
++            !pending_tool_confirmations(conversation).is_empty()
++                || has_unapplied_tool_confirmation_response(conversation)
++        });
++        if awaiting_confirmation {
+             return Ok(());
+         }
+         let has_marker = session.conversation.as_ref().is_some_and(|conversation| {
+diff --git a/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs b/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
+--- a/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
++++ b/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
+@@ -2,11 +2,15 @@
+ use rmcp::model::{Annotations, Role, TextContent};
+ use serde_json::Value;
+ 
+-use super::calculator_extension::{value, ADD};
+-use super::pipeline::{test_pipeline, MessageKind::Agent, MessageKind::ToolResponse, MAX_TURNS};
++use super::calculator_extension::{value, ADD, ADD_WITH_AUDIENCE};
++use super::pipeline::{
++    test_pipeline, MessageKind::Agent, MessageKind::Confirmation, MessageKind::ToolResponse,
++    MAX_TURNS,
++};
+ use crate::config::permission::PermissionLevel;
+ use crate::config::GooseMode;
+ use crate::conversation::message::{Message, MessageContent, SystemNotificationType};
++use crate::permission::Permission;
+ use oi_kit_agent::final_output::FINAL_OUTPUT_NOT_ALONE_MESSAGE;
+ use oi_kit_agent::final_output::FINAL_OUTPUT_TOOL_NAME;
+ 
+@@ -1643,6 +1647,59 @@
+ }
+ 
+ #[tokio::test]
++async fn session_resume_hook_context_is_skipped_until_tool_confirmation_is_answered() -> Result<()>
++{
++    let session_start = HookTestEnv::new(
++        "SessionStart",
++        "#!/bin/sh\necho ran >> \"$PLUGIN_ROOT/hook.log\"\nprintf '%s' '{\"hookSpecificOutput\":{\"additionalContext\":\"resume note\"}}'\nexit 0\n",
++    );
++    let (pipeline, api) = test_pipeline().await?;
++    let pipeline = pipeline
++        .with_goose_mode(GooseMode::Approve)
++        .await
++        .with_hook_manager(session_start.hook_manager());
++    pipeline.set_permission(ADD, PermissionLevel::AlwaysAllow);
++    pipeline
++        .seed([crate::agents::session_hooks::session_start_message(&[])])
++        .await?;
++    api.on("add four and two").calls([
++        ("free", ADD, value(4)),
++        ("gated", ADD_WITH_AUDIENCE, value(2)),
++    ]);
++    let awaiting = pipeline.run(["add four and two"]).await?;
++    awaiting.assert_message(-1, Confirmation, "");
++
++    let context = "Hook additional context:\nresume note";
++    let services = pipeline.services().await;
++    services.emit_session_resume(&pipeline.session_id).await?;
++    let session = pipeline.session().await?;
++    assert!(!session
++        .conversation
++        .as_ref()
++        .unwrap()
++        .messages()
++        .iter()
++        .any(|message| message.as_concat_text().contains(context)));
++    assert_eq!(session_start.invocations(), 0);
++
++    api.on("result: 6").reply("added");
++    pipeline.confirm("gated", Permission::AllowOnce).await?;
++    pipeline.resume().await?;
++
++    services.emit_session_resume(&pipeline.session_id).await?;
++    let session = pipeline.session().await?;
++    assert!(session
++        .conversation
++        .as_ref()
++        .unwrap()
++        .messages()
++        .iter()
++        .any(|message| message.as_concat_text().contains(context)));
++    assert_eq!(session_start.invocations(), 1);
++    Ok(())
++}
++
++#[tokio::test]
+ async fn session_start_hook_reports_startup_trigger() -> Result<()> {
+     let env = HookTestEnv::new("SessionStart", RECORD_AND_ALLOW_SCRIPT);
+     let (pipeline, api) = test_pipeline().await?;
+diff --git a/crates/oi-kit-provider-types/src/formats/openai.rs b/crates/oi-kit-provider-types/src/formats/openai.rs
+--- a/crates/oi-kit-provider-types/src/formats/openai.rs
++++ b/crates/oi-kit-provider-types/src/formats/openai.rs
+@@ -23,7 +23,7 @@
+ use serde::{Deserialize, Serialize};
+ use serde_json::{json, Value};
+ use std::borrow::Cow;
+-use std::collections::HashMap;
++use std::collections::{HashMap, HashSet};
+ use std::sync::OnceLock;
+ 
+ type ToolCallData = HashMap<
+@@ -573,6 +573,7 @@
+         }
+     }
+ 
++    move_sandwiched_user_messages(&mut messages_spec, &mut tool_image_messages);
+     merge_split_tool_call_messages(&mut messages_spec, &mut tool_image_messages);
+ 
+     if let Some(format) = options.thinking_preservation_format {
+@@ -608,6 +609,82 @@
+             Value::Array(blocks) => blocks.insert(0, json!({"type": "text", "text": prefix})),
+             content => *content = json!(prefix.trim_end()),
+         }
++    }
++}
++
++/// Strict OpenAI-compatible providers reject a request when a user message sits
++/// between an assistant `tool_calls` message and its tool results. Move such
++/// sandwiched user messages after the results that answer that assistant turn.
++fn move_sandwiched_user_messages(messages: &mut Vec<Value>, tool_images: &mut Vec<bool>) {
++    let mut i = 0;
++    while i < messages.len() {
++        let call_ids: Vec<String> = if messages[i]["role"] == "assistant" {
++            messages[i]
++                .get("tool_calls")
++                .and_then(Value::as_array)
++                .map(|calls| {
++                    calls
++                        .iter()
++                        .filter_map(|call| call["id"].as_str().map(str::to_owned))
++                        .collect()
++                })
++                .unwrap_or_default()
++        } else {
++            Vec::new()
++        };
++        if call_ids.is_empty() {
++            i += 1;
++            continue;
++        }
++
++        let mut pending: HashSet<String> = call_ids.into_iter().collect();
++        let mut sandwiched: Vec<(Value, bool)> = Vec::new();
++        let mut last_result: Option<usize> = None;
++        let mut j = i + 1;
++        while j < messages.len() && !pending.is_empty() {
++            match messages[j]["role"].as_str() {
++                Some("tool") => {
++                    let id = messages[j]["tool_call_id"].as_str();
++                    if let Some(id) = id.filter(|id| pending.contains(*id)) {
++                        pending.remove(id);
++                        last_result = Some(j);
++                        j += 1;
++                    } else {
++                        break;
++                    }
++                }
++                Some("user") => {
++                    sandwiched.push((messages[j].clone(), tool_images[j]));
++                    j += 1;
++                }
++                _ => break,
++            }
++        }
++
++        if pending.is_empty() {
++            if let Some(last) = last_result {
++                if !sandwiched.is_empty() {
++                    let mut reordered = Vec::with_capacity(last - i);
++                    let mut reordered_images = Vec::with_capacity(last - i);
++                    for index in (i + 1)..=last {
++                        if messages[index]["role"] == "tool" {
++                            reordered.push(messages[index].clone());
++                            reordered_images.push(tool_images[index]);
++                        }
++                    }
++                    for (message, is_image) in sandwiched {
++                        reordered.push(message);
++                        reordered_images.push(is_image);
++                    }
++                    let next = i + 1 + reordered.len();
++                    messages.splice((i + 1)..=last, reordered);
++                    tool_images.splice((i + 1)..=last, reordered_images);
++                    i = next;
++                    continue;
++                }
++            }
++        }
++        i += 1;
+     }
+ }
+ 
+@@ -2857,6 +2934,69 @@
+     }
+ 
+     #[test]
++    fn test_sandwiched_user_message_is_moved_after_tool_results() {
++        let messages = vec![
++            Message::assistant()
++                .with_tool_request("call_a", Ok(CallToolRequestParams::new("shell")))
++                .with_tool_request("call_b", Ok(CallToolRequestParams::new("read_file"))),
++            Message::user().with_text("Hook additional context:\nresume note"),
++            Message::user()
++                .with_tool_response(
++                    "call_a",
++                    Ok(CallToolResult::success(vec![ContentBlock::text("a")])),
++                )
++                .with_tool_response(
++                    "call_b",
++                    Ok(CallToolResult::success(vec![ContentBlock::text("b")])),
++                ),
++        ];
++
++        let spec = format_messages_with_options(
++            &messages,
++            &ImageFormat::OpenAi,
++            OpenAiFormatOptions {
++                preserve_thinking_context: true,
++                ..Default::default()
++            },
++        );
++
++        let roles: Vec<&str> = spec.iter().map(|m| m["role"].as_str().unwrap()).collect();
++        assert_eq!(roles, vec!["assistant", "tool", "tool", "user"]);
++        assert_eq!(spec[0]["tool_calls"][0]["id"], "call_a");
++        assert_eq!(spec[0]["tool_calls"][1]["id"], "call_b");
++        assert_eq!(spec[1]["tool_call_id"], "call_a");
++        assert_eq!(spec[2]["tool_call_id"], "call_b");
++        assert_eq!(spec[3]["content"], "Hook additional context:\nresume note");
++    }
++
++    #[test]
++    fn test_complete_tool_result_batch_keeps_following_user_message_in_place() {
++        let messages = vec![
++            Message::assistant()
++                .with_tool_request("call_a", Ok(CallToolRequestParams::new("shell"))),
++            Message::user().with_tool_response(
++                "call_a",
++                Ok(CallToolResult::success(vec![ContentBlock::text("ok")])),
++            ),
++            Message::user().with_text("next question"),
++        ];
++
++        let spec = format_messages_with_options(
++            &messages,
++            &ImageFormat::OpenAi,
++            OpenAiFormatOptions {
++                preserve_thinking_context: true,
++                ..Default::default()
++            },
++        );
++
++        let roles: Vec<&str> = spec.iter().map(|m| m["role"].as_str().unwrap()).collect();
++        assert_eq!(roles, vec!["assistant", "tool", "user"]);
++        assert_eq!(spec[1]["tool_call_id"], "call_a");
++        assert_eq!(spec[2]["content"], "next question");
++    }
++
++    #[test]
+     fn test_format_messages_with_text_and_image_preserves_order() {
+         // Text before image: order should be [text, image]
+         let msg_text_first = Message::user()

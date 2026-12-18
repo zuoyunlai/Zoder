@@ -60,6 +60,7 @@
 | `m1-coding-experience/` | 已实现 | 工作区树、文件预览、结构化 diff 与命令审批 |
 | `command-policy/` | 已实现 | 命令级 allow/prompt/forbidden 规则 |
 | `provider-ui/` | 已实现 | 多 provider 切换、Key 存储与能力提示 |
+| `hook-context-ordering/` | 已实现 | 恢复会话时 hook 上下文不破坏工具调用配对，OpenAI 格式化重排 |
 | `session-branching/` | 已实现 | 从任意消息 fork 并切换会话分支 |
 | `workspace-trust/` | 已实现 | 不可信工作区门禁与信任管理 |
 | `task-review-package/` | 已实现 | 任务简报、审查包与子代理账本摘要 |
