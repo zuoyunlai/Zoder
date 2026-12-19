@@ -24,6 +24,7 @@ import { CompanionPanel } from "./CompanionPanel";
 import { useAppStore } from "../state/store";
 import type {
   ComposerHandle,
+  ComposerBackend,
   ComposerMenuAction,
   ComposerMode,
   ComposerModel,
@@ -43,6 +44,7 @@ export interface ChatPaneProps {
   onAttachmentsChange?: (items: PromptAttachment[]) => void;
   chips?: ReactNode;
   mode?: ComposerMode;
+  backend?: ComposerBackend;
   model?: ComposerModel;
   menuActions?: ComposerMenuAction[];
   composerRef?: React.Ref<ComposerHandle>;
@@ -141,6 +143,7 @@ export function ChatPane({
   onAttachmentsChange,
   chips,
   mode,
+  backend,
   model,
   menuActions,
   composerRef,
@@ -518,6 +521,7 @@ export function ChatPane({
           onAttachmentsChange={onAttachmentsChange}
           chips={chips}
           mode={mode}
+          backend={backend}
           model={model}
           menuActions={menuActions}
           dictation={dictation}

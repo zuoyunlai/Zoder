@@ -51,7 +51,14 @@ function handshake(
   agentInfo: Implementation | null,
   agentCapabilities?: AgentCapabilities,
 ): InitializeResponse {
-  return { protocolVersion: 1, agentInfo, agentCapabilities };
+  // The goose extension pack is advertised through `_meta.goose` (P1 T013),
+  // matching a real goose `initialize` response.
+  const caps =
+    agentCapabilities ??
+    (agentInfo?.name === "goose"
+      ? ({ _meta: { goose: {} } } as AgentCapabilities)
+      : undefined);
+  return { protocolVersion: 1, agentInfo, agentCapabilities: caps };
 }
 
 /** Seeds the tracked handshake and generation the hook reads. */
@@ -137,18 +144,23 @@ describe("availability", () => {
     );
   });
 
-  it("gates the goose extension family on the agent name", () => {
+  it("gates the goose extension family on the declared capability, not the name", () => {
+    const gooseCaps = { _meta: { goose: {} } } as AgentCapabilities;
     for (const id of GOOSE_EXTENSIONS) {
-      expect(availability(id, GOOSE, null)).toBe("on");
+      expect(availability(id, GOOSE, gooseCaps)).toBe("on");
+      // A backend declaring the marker gets the pack even with another name.
+      expect(availability(id, CLAUDE_CODE, gooseCaps)).toBe("on");
+      // An explicit handshake without the marker is deterministically off.
+      expect(availability(id, GOOSE, ALL_SESSION_CAPS)).toBe("off");
       expect(availability(id, CLAUDE_CODE, ALL_SESSION_CAPS)).toBe("off");
-      expect(availability(id, null, ALL_SESSION_CAPS)).toBe("unknown");
       expect(availability(id, null, null)).toBe("unknown");
     }
   });
 
   it("keeps session operations inside the goose extension family", () => {
-    expect(availability("sessionOps", GOOSE, ALL_SESSION_CAPS)).toBe("on");
-    expect(availability("sessionOps", CLAUDE_CODE, null)).toBe("off");
+    const gooseCaps = { _meta: { goose: {} } } as AgentCapabilities;
+    expect(availability("sessionOps", GOOSE, gooseCaps)).toBe("on");
+    expect(availability("sessionOps", CLAUDE_CODE, ALL_SESSION_CAPS)).toBe("off");
     expect(availability("sessionOps", null, null)).toBe("unknown");
   });
 
@@ -166,7 +178,7 @@ describe("useCapability", () => {
     expect(renderCapability("modes").result.current).toBe("unknown");
     expect(renderCapability("runtimeConfig").result.current).toBe("off");
 
-    setRuntime(handshake(CLAUDE_CODE));
+    setRuntime(handshake(CLAUDE_CODE, {} as AgentCapabilities));
     expect(renderCapability("suggest").result.current).toBe("off");
 
     setRuntime(null);

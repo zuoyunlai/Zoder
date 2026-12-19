@@ -15,6 +15,7 @@ import type {
   BackendProfile,
   BackendTestView,
   DependencyProbeView,
+  DiscoveredBackend,
   ResolvedPresetCommandView,
 } from "./backendProfiles";
 
@@ -34,6 +35,11 @@ export function deleteBackend(id: string): Promise<BackendListView> {
 
 export function selectBackend(id: string): Promise<BackendListView> {
   return invoke<BackendListView>("backend_select", { id });
+}
+
+/** Sets which backend new threads use without switching or clearing the view (P1 T012). */
+export function setDefaultBackend(id: string): Promise<BackendListView> {
+  return invoke<BackendListView>("backend_set_default", { id });
 }
 
 /** Static check for an unconfirmed profile; a live probe only for a confirmed one. */
@@ -80,6 +86,11 @@ export async function clearBackendToken(profileId: string): Promise<void> {
 
 export function backendTokenPresent(profileId: string): Promise<boolean> {
   return invoke<boolean>("backend_token_present", { profileId });
+}
+
+/** Local discovery candidates (P1 T016): flat list, UI groups it. No processes spawned. */
+export function discoverBackends(): Promise<DiscoveredBackend[]> {
+  return invoke<DiscoveredBackend[]>("backend_discover");
 }
 
 /**

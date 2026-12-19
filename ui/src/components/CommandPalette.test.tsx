@@ -58,7 +58,10 @@ function setBackend(agentName: string) {
     backendInfo: {
       protocolVersion: 1,
       agentInfo: { name: agentName, version: "1.0.0" },
-      agentCapabilities: {},
+      agentCapabilities:
+        agentName === "goose"
+          ? ({ _meta: { goose: {} } } as never)
+          : ({} as never),
     },
   });
 }

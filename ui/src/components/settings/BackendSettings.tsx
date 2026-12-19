@@ -29,6 +29,7 @@ import {
   resolveBackendPreset,
   saveBackend,
   selectBackend,
+  setDefaultBackend,
   setBackendEnv,
   setBackendToken,
   testBackend,
@@ -1062,6 +1063,10 @@ type TestState =
 export function BackendSettings(): ReactElement {
   const t = useT();
   const remoteWorkspaceEnabled = useFeature("RemoteWorkspace");
+  const multiBackendEnabled = useFeature("MultiBackend");
+  const openDiscoveryWizard = useAppStore(
+    (state) => state.openDiscoveryWizard,
+  );
   const status = useAppStore((state) => state.status);
   const [list, setList] = useState<BackendListView | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -1137,6 +1142,20 @@ export function BackendSettings(): ReactElement {
     } catch (selectError) {
       logError("backend-select", selectError);
       setError(errorMessage(selectError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function makeDefault(id: string) {
+    setBusy(id);
+    setError(null);
+    try {
+      await setDefaultBackend(id);
+      refresh();
+    } catch (defaultError) {
+      logError("backend-default", defaultError);
+      setError(errorMessage(defaultError));
     } finally {
       setBusy(null);
     }
@@ -1372,16 +1391,37 @@ export function BackendSettings(): ReactElement {
                 {t("随 Zoder 一起提供的本地后端，无需确认。")}
               </p>
             </div>
-            {activeId !== BUNDLED_BACKEND_ID ? (
-              <button
-                type="button"
-                disabled={busy !== null}
-                onClick={() => void activate(BUNDLED_BACKEND_ID)}
-                className="shrink-0 rounded-md border border-border px-2 py-0.5 text-xs disabled:opacity-50"
-              >
-                {t("恢复内置后端")}
-              </button>
-            ) : null}
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+              {activeId !== BUNDLED_BACKEND_ID ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => void activate(BUNDLED_BACKEND_ID)}
+                    className="rounded-md border border-border px-2 py-0.5 text-xs disabled:opacity-50"
+                  >
+                    {t("恢复内置后端")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => void makeDefault(BUNDLED_BACKEND_ID)}
+                    className="rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground disabled:opacity-50"
+                  >
+                    {t("设为默认后端")}
+                  </button>
+                </>
+              ) : null}
+              {multiBackendEnabled ? (
+                <button
+                  type="button"
+                  onClick={() => openDiscoveryWizard()}
+                  className="rounded-md border border-border px-2 py-0.5 text-xs"
+                >
+                  {t("运行发现向导")}
+                </button>
+              ) : null}
+            </div>
           </div>
         </li>
 
@@ -1424,6 +1464,17 @@ export function BackendSettings(): ReactElement {
                       className="rounded-md border border-border px-2 py-0.5 text-xs disabled:opacity-50"
                     >
                       {t("启用")}
+                    </button>
+                  )}
+                  {isSsh ? null : (
+                    <button
+                      type="button"
+                      aria-label={t("将 {name} 设为默认后端", { name: profile.name })}
+                      disabled={busy !== null || active}
+                      onClick={() => void makeDefault(profile.id)}
+                      className="rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground disabled:opacity-50"
+                    >
+                      {t("设为默认后端")}
                     </button>
                   )}
                   {isSsh ? null : (

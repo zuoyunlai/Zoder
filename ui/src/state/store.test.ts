@@ -74,7 +74,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const INITIALIZE_PAYLOAD: InitializeResponse = {
   protocolVersion: 1,
   agentInfo: { name: "goose", version: "1.61.1" },
-  agentCapabilities: { loadSession: true },
+  agentCapabilities: { loadSession: true, _meta: { goose: {} } } as never,
   authMethods: [{ id: "token", name: "Token" }],
 };
 

@@ -1340,6 +1340,24 @@ pub fn backend_select(
     Ok(list_view(file))
 }
 
+/// Sets the default backend for new threads (FR-002) without switching or
+/// tearing down the runtime the current view holds: only `activeId` in
+/// `backends.json` changes, so no stream is interrupted and no generation bump
+/// happens. An unknown id changes nothing.
+#[tauri::command]
+pub fn backend_set_default(id: String) -> Result<BackendListView, String> {
+    let (file, _) = mutate_backends(|file| {
+        let exists =
+            id == backend::BUNDLED_ID || file.profiles.iter().any(|profile| profile.id == id);
+        if !exists {
+            return Err(format!("不存在的后端配置 id：{id}"));
+        }
+        file.active_id = id.clone();
+        Ok(())
+    })?;
+    Ok(list_view(file))
+}
+
 #[tauri::command]
 pub fn backend_status(state: State<'_, BackendState>) -> Result<BackendStatusView, String> {
     Ok(status_view(&state))

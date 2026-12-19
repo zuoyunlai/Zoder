@@ -180,3 +180,29 @@ function canonical(value: unknown): unknown {
 export function backendProfileKey(profile: BackendProfile): string {
   return JSON.stringify(canonical(profile));
 }
+
+/** One local discovery candidate returned by `backend_discover` (P1 T016 / FR-008). */
+export type DiscoveredDependency = {
+  token: string;
+  available: boolean;
+  resolved: string[];
+};
+
+export type DiscoveredBackend = {
+  presetId: string;
+  label: string;
+  command: string;
+  args: string[];
+  available: boolean;
+  group: "configured" | "discovered" | "needs-dependency" | "not-found";
+  resolved?: string | null;
+  dependencies: DiscoveredDependency[];
+  minVersion?: string | null;
+  surface: "structured" | "terminal" | "both";
+  authHint?: string | null;
+  sourceUrl?: string | null;
+  verified: {
+    status: "verified" | "user-installed" | "unverified";
+    verifiedAt?: string | null;
+  };
+};

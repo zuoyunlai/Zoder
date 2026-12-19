@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { InitializeResponse } from "@agentclientprotocol/sdk";
+import type {
+  AgentCapabilities,
+  InitializeResponse,
+} from "@agentclientprotocol/sdk";
 import type { AcpConnection, ToolListItem } from "../acp/connection";
 import { resetCapabilityProbes } from "../backendCapabilities";
 import type { SkillEntry } from "../skills";
@@ -96,7 +99,7 @@ class GatedConnection implements AcpConnection {
 const GOOSE_INFO: InitializeResponse = {
   protocolVersion: 1,
   agentInfo: { name: "goose", version: "1.62.0" },
-  agentCapabilities: {},
+  agentCapabilities: { _meta: { goose: {} } } as AgentCapabilities,
 };
 
 const CLAUDE_INFO: InitializeResponse = {

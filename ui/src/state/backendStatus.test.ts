@@ -188,6 +188,35 @@ describe("backend runtime status", () => {
     expect(first.closed).toBe(true);
   });
 
+  it("attributes an error only to the thread of the failing backend (P1 T014)", async () => {
+    const { store, created } = statusHarness();
+    await store.getState().init();
+    await store.getState().newSession();
+    const threadId = store.getState().currentThreadId;
+    expect(threadId).toBeTruthy();
+
+    store.getState().applyBackendStatus({
+      ...READY_1,
+      state: "error",
+      reason: "外部后端已退出",
+    });
+    expect(store.getState().threadErrors[threadId!]).toBe("外部后端已退出");
+
+    // An error for another backend must not touch this thread.
+    store.getState().applyBackendStatus({
+      ...READY_1,
+      activeId: "other",
+      state: "error",
+      reason: "other dead",
+    });
+    expect(store.getState().threadErrors[threadId!]).toBe("外部后端已退出");
+
+    // No silent fallback/restart: the connection factory never ran again.
+    expect(created).toHaveLength(1);
+    store.getState().applyBackendStatus({ ...READY_1, state: "ready" });
+    expect(store.getState().threadErrors[threadId!]).toBeUndefined();
+  });
+
   it("resets once when an errored generation later becomes ready", async () => {
     const { store, created } = statusHarness();
     await store.getState().init();

@@ -76,6 +76,34 @@ export const FEATURE_DEFINITIONS = [
     description: "通过 SSH 连接到远程后端。",
     defaultValue: false,
   },
+  {
+    id: "MultiBackend",
+    label: "多后端并发",
+    description:
+      "允许同时维持多个后端运行时、按线程绑定后端，并在首次启动时打开后端发现向导。",
+    defaultValue: false,
+  },
+  {
+    id: "SharedLibrary",
+    label: "共享资产库",
+    description:
+      "集中管理 MCP 与技能，并按后端授权或投影；支持发现、计划式更新与 OAuth。",
+    defaultValue: false,
+  },
+  {
+    id: "ZoderMcp",
+    label: "Zoder MCP 协作",
+    description:
+      "向显式授权的后端提供 Zoder MCP 工具面（委派、线程与持久化任务）。",
+    defaultValue: false,
+  },
+  {
+    id: "TerminalBackend",
+    label: "终端托管后端",
+    description:
+      "允许没有 ACP 实现的 CLI 智能体以可见终端形态接入，并如实标注能力降级。",
+    defaultValue: false,
+  },
 ] as const;
 
 export type FeatureId = (typeof FEATURE_DEFINITIONS)[number]["id"];

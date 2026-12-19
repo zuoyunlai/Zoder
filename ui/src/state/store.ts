@@ -29,6 +29,8 @@ import {
 } from "./storeHelpers";
 import { connectAcp, safeRequest } from "../acp/connection";
 import { threadIdForSession } from "../threadBinding";
+import { markDiscoveryWizardShown } from "../onboarding";
+import { translate } from "../i18n";
 import {
   effectiveAvailability,
   recordCapabilityProbe,
@@ -235,6 +237,14 @@ export interface AppState {
   init(): Promise<void>;
   resetBackend(): Promise<void>;
   applyBackendStatus(status: BackendStatus): void;
+  /** Per-thread backend error attribution (P1 T014 / FR-006). */
+  threadErrors: Record<string, string>;
+  /** Discovery wizard modal visibility (P1 T018 / FR-009). */
+  discoveryWizardOpen: boolean;
+  openDiscoveryWizard(): void;
+  /** Closes the modal; `markSeen !== false` records the device-level shown flag. */
+  closeDiscoveryWizard(markSeen?: boolean): void;
+  markDiscoveryWizardSeen(): void;
   retryBackend(): Promise<void>;
   restoreBundledBackend(): Promise<void>;
   /** Mirrors one `remote://changed` payload (FR-002) and follows it with the scope. */
@@ -1681,6 +1691,8 @@ function createState(
   return {
     status: "connecting",
     backendStatus: null,
+    threadErrors: {},
+    discoveryWizardOpen: false,
     backendInfo: null,
     readOnly: false,
     sessions: [],
@@ -1803,6 +1815,7 @@ function createState(
       saveQueued(queuedBySession);
       set({
         status: "connecting",
+        threadErrors: {},
         // The info belongs to the runtime being left behind.
         backendInfo: null,
         sessions: [],
@@ -1839,7 +1852,29 @@ function createState(
      */
     applyBackendStatus(status) {
       set({ backendStatus: status });
-      if (status.state === "error") return;
+      if (status.state === "error") {
+        // P1 T014: only the thread bound to the failing backend gets the error;
+        // there is no automatic sidecar start or backend fallback here.
+        const threadId = get().currentThreadId;
+        if (threadId && status.activeId === backendScope()) {
+          const reason = status.reason ?? translate("后端不可用");
+          set((state) => ({
+            threadErrors: { ...state.threadErrors, [threadId]: reason },
+            error: reason,
+          }));
+        }
+        return;
+      }
+      if (status.state === "ready") {
+        const threadId = get().currentThreadId;
+        if (threadId && get().threadErrors[threadId]) {
+          set((state) => {
+            const next = { ...state.threadErrors };
+            delete next[threadId];
+            return { threadErrors: next };
+          });
+        }
+      }
       const key = `${status.activeId}:${status.kind}:${status.generation}:${status.incarnation ?? "legacy"}`;
       if (runtimeKey === null) {
         runtimeKey = key;
@@ -1852,6 +1887,21 @@ function createState(
       if (runtimeKey === key) return;
       runtimeKey = key;
       void get().resetBackend();
+    },
+
+    openDiscoveryWizard() {
+      set({ discoveryWizardOpen: true });
+    },
+
+    closeDiscoveryWizard(markSeen = true) {
+      if (markSeen) get().markDiscoveryWizardSeen();
+      set({ discoveryWizardOpen: false });
+    },
+
+    markDiscoveryWizardSeen() {
+      markDiscoveryWizardShown(
+        typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : undefined,
+      );
     },
 
     async retryBackend() {
@@ -2878,6 +2928,7 @@ function createState(
       queuedBySession.clear();
       syncRunning();
       set({
+        threadErrors: {},
         workspaceScope: scope,
         workspace: cwd,
         workspaceTrust: "unknown",

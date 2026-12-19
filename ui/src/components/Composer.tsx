@@ -66,6 +66,13 @@ export interface ComposerMode {
   onSelect: (id: string) => void;
 }
 
+export interface ComposerBackend {
+  value: string;
+  label: string;
+  options: ComposerOption[];
+  onSelect: (value: string) => void;
+}
+
 export interface ComposerModel {
   providerLabel: string;
   modelLabel: string;
@@ -118,6 +125,7 @@ export interface ComposerProps {
   lastMessage?: string | null;
   history?: string[];
   mode?: ComposerMode;
+  backend?: ComposerBackend;
   model?: ComposerModel;
   menuActions?: ComposerMenuAction[];
   dictation?: { recording: boolean; busy: boolean; message: string | null };
@@ -151,6 +159,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   lastMessage,
   history = [],
   mode,
+  backend,
   model,
   menuActions = [],
   dictation,
@@ -1140,6 +1149,21 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             </div>
 
             <div className="ml-auto flex shrink-0 items-center gap-1">
+              {backend ? (
+                <select
+                  aria-label={t("后端")}
+                  title={t("后端")}
+                  value={backend.value}
+                  onChange={(event) => backend.onSelect(event.target.value)}
+                  className="max-w-32 rounded-md border border-border bg-background px-1.5 py-1 text-xs text-muted-foreground"
+                >
+                  {backend.options.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
               {mode ? (
                 <div className="relative">
                   <button

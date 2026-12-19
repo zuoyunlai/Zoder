@@ -6,6 +6,7 @@ compile_error!("Zoder desktop currently supports Windows only");
 mod acp_bridge;
 mod app_store;
 mod backend;
+mod backend_discovery;
 mod backend_presets;
 mod backend_profile;
 mod backend_runtime;
@@ -367,6 +368,7 @@ fn main() {
             bootstrap::backend_save,
             bootstrap::backend_delete,
             bootstrap::backend_select,
+            bootstrap::backend_set_default,
             thread_store::thread_list,
             thread_store::thread_upsert,
             thread_store::thread_set_binding,
@@ -375,6 +377,7 @@ fn main() {
             bootstrap::backend_test,
             bootstrap::backend_test_cancel,
             bootstrap::backend_probe_presets,
+            backend_discovery::backend_discover,
             bootstrap::backend_resolve_preset,
             bootstrap::backend_env_set,
             bootstrap::backend_env_clear,

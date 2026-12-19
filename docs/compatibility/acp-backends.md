@@ -110,7 +110,7 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 | `forkSession` | `session/fork` | `sessionCapabilities.fork` 存在则 `on`，否则 `off` | 暂无读取方；`connectAcp` 恒定义 `conn.forkSession`，缺失守卫不可达：侧聊失败由 `errorMessage(error)` 呈现 |
 | `modes` | `session/set_mode` + 会话响应的 `modes` | 初始化无法判定，恒 `unknown` | 暂无读取方；模式选择器靠会话响应含 `availableModes` 才出现 |
 | `configOptions` | `session/set_config_option` + 会话响应的 `configOptions` | 恒 `unknown` | 暂无读取方；模型/供应商选择器靠响应或 `config_option_update` 的数据出现 |
-| `suggest` | `_goose/unstable/session/suggest` | `agentInfo.name === "goose"` | 建议问题按钮隐藏（`gooseOptional("suggest", …)`） |
+| `suggest` | `_goose/unstable/session/suggest` | 握手 `agentCapabilities._meta.goose` 声明（不按 agent 名称） | 建议问题按钮隐藏（`gooseOptional("suggest", …)`） |
 | `tools` | `_goose/unstable/tools/*` | 同上 | 工具面板、自主性/Claude/MCP 设置页显示“当前后端不支持” |
 | `contextReport` | `_goose/unstable/context/report` | 同上 | 上下文检查器隐藏 |
 | `skills` | `_goose/unstable/sources/*`（`type: "skill"`） | 同上 | 技能设置与技能列表隐藏 |
@@ -208,7 +208,7 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 
 - 核心方法缺失：该后端不可用，UI 显示连接错误，不进入会话。
 - 标准 ACP 能力缺失：隐藏对应入口，核心对话继续。删除/fork 是例外：它们不是“缺失即隐藏”，而是请求失败即报错（见 §3、§3.1）。
-- 能力探针按 runtime generation 生效（`backendCapabilities.ts`）：探针键是 `${backend_generation}:${id}`。切换后端（generation bump）后旧探针失配，但只有由探针细化的行会重新回到 `unknown`（即 `modes`/`configOptions` 这类 `sessionAdvertised` 行）；`sessionCapability`/`gooseExtension`/`unsupported` 行以及 `core` 行每次都由 `availability()` 从握手重新确定性计算（`core` 只会是 `on` 或 `unknown`，其余是 `on`/`off`；未握手时一律 `unknown`）。`unknown` 照旧尝试，只有确定性 `off` 或失败探针会阻止请求。
+- 能力探针按 runtime generation 生效（`backendCapabilities.ts`）：探针键是 `${backendId}:${generation}:${id}`（P0 起按后端与 generation 隔离）。切换后端或 bump 某后端的 generation 后旧探针失配，但只有由探针细化的行会重新回到 `unknown`（即 `modes`/`configOptions` 这类 `sessionAdvertised` 行）；`sessionCapability`/`gooseExtension`/`unsupported` 行以及 `core` 行每次都由 `availability()` 从握手重新确定性计算（`core` 只会是 `on` 或 `unknown`，其余是 `on`/`off`；未握手时一律 `unknown`）。`unknown` 照旧尝试，只有确定性 `off` 或失败探针会阻止请求。
 - `safeRequest` 是 thunk：`safeRequest<T>(run: () => Promise<T>)`（`ui/src/acp/connection.ts`）。`-32601` 解析为 `{ supported: false }`，其他错误（含 `-32800` 取消与普通 throw）原样抛出；`safeRequest` 本身不记录探针——由调用点 `gooseAction`/`gooseOptional`（`ui/src/state/store.ts`）在 `{ supported: false }` 时调用 `recordCapabilityProbe`。探针只能细化 `unknown` 行，不会覆盖握手得出的 `on`/`off`。
 - 测试连接覆盖（T018 裁定）：只有已确认 `trusted_hash` 的 stdio profile 会做一次真实 `initialize` 往返（`backend::TEST_TIMEOUT` 5 秒、可取消、失败不留进程）；未确认的 profile 只做不启动进程的静态校验；WebSocket 与 SSH 明确返回“测试连接暂不支持该传输”，内置后端显示无需测试。**未验证项**：WebSocket 的实时探测需要 Rust 侧 ACP WebSocket 客户端，SSH 的连通性探测随 `remote-workspace` 规格交付。
 - 凭据存储（T019）：环境变量值与 WebSocket token 只存 Windows 凭据管理器，账户名为 `zoder.backend.<id>.env.<name>` 与 `zoder.backend.<id>.ws.token`（`apps/desktop/src-tauri/src/secrets.rs`）；`backends.json` 只存变量名与 `token_ref`；IPC 面只有 `backend_env_set/clear/present` 与 `backend_token_set/clear/present`，没有读取值的命令。凭据管理器写入失败直接报错，不降级到明文文件。

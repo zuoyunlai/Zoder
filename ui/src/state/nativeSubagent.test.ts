@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { SessionNotification } from "@agentclientprotocol/sdk";
 import type { AcpConnection } from "../acp/connection";
 import { createAppStore } from "./store";
+import { threadIdForSession } from "../threadBinding";
 
 class NativeConnection implements AcpConnection {
   private customHandler: ((params: unknown) => void) | null = null;
@@ -108,6 +109,46 @@ describe("native subagent events", () => {
         output: "first line",
       });
     }
+  });
+
+  it("applies the same subagent flow on an external backend (P1 T015)", async () => {
+    // Symmetric rights: an external backend goes through the same shared path
+    // as bundled — no name check, no special-case rejection — and attribution
+    // carries the external backend's id and derived thread id.
+    const connection = new NativeConnection();
+    const store = createAppStore(async () => connection, {
+      acpUrl: "ws://127.0.0.1:1/acp",
+      token: "token",
+      cwd: "C:\\",
+      backendId: "claude-code",
+      backendKind: "stdio",
+    });
+    await store.getState().init();
+    await store.getState().newSession();
+    expect(store.getState().currentThreadId).toBe(
+      threadIdForSession("claude-code", "s1"),
+    );
+
+    connection.emitCustom({
+      sessionId: "s2",
+      update: {
+        sessionUpdate: "subagent_task",
+        parentToolCallId: "t2",
+        event: taskUpdate("tasks_complete", {
+          stats: { total: 1, completed: 0, failed: 1, success_rate: 0 },
+          failed_tasks: [{ id: "a", name: "scan", error: "boom" }],
+        }),
+      },
+    });
+
+    expect(store.getState().attention).toEqual([
+      expect.objectContaining({
+        sessionId: "s2",
+        kind: "error",
+        backendId: "claude-code",
+        threadId: threadIdForSession("claude-code", "s2"),
+      }),
+    ]);
   });
 
   it("adds attention for a background session's native completion", async () => {

@@ -111,8 +111,17 @@ export function availability(
     case "sessionAdvertised":
       return "unknown";
     case "gooseExtension": {
-      if (!agent) return "unknown";
-      return agent.name === "goose" ? "on" : "off";
+      // Capability-driven (P1 T013): the goose extension pack is advertised by
+      // the handshake's `_meta.goose` capability marker, never by the agent's
+      // display name. Without a handshake the row stays unknown; any backend
+      // that omits the marker after handshaking is deterministically off until
+      // a probe (if the row were unknown) says otherwise.
+      const metaGoose = (
+        caps as { _meta?: { goose?: unknown } } | null
+      )?._meta?.goose;
+      if (metaGoose != null) return "on";
+      if (caps) return "off";
+      return "unknown";
     }
     case "unsupported":
       return "off";

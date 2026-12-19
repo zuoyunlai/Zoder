@@ -35,7 +35,7 @@ import {
 const GOOSE_INFO: InitializeResponse = {
   protocolVersion: 1,
   agentInfo: { name: "goose", version: "1.62.0" },
-  agentCapabilities: {},
+  agentCapabilities: { _meta: { goose: {} } } as never,
 };
 
 const CLAUDE_INFO: InitializeResponse = {

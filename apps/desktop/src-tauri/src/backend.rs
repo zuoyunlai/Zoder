@@ -640,13 +640,27 @@ pub fn probe_preset_dependencies() -> Vec<DependencyProbe> {
         .collect()
 }
 
+/// Probes every dependency concurrently so one slow lookup cannot serialize the
+/// whole set (P1 T016 / NFR-003: total scan is bounded by the per-token 5 s
+/// timeout instead of 4 × 5 s). Results keep `Dependency::ALL` table order.
+pub(crate) fn probe_preset_dependencies_parallel() -> Vec<DependencyProbe> {
+    let handles: Vec<_> = crate::backend_presets::Dependency::ALL
+        .into_iter()
+        .map(|dependency| std::thread::spawn(move || probe_dependency(dependency.where_name())))
+        .collect();
+    handles
+        .into_iter()
+        .filter_map(|handle| handle.join().ok())
+        .collect()
+}
+
 /// One `where.exe` lookup for `token`.
 ///
 /// Every failure — a spawn error, a timeout, a non-zero exit and an empty
 /// answer — collapses to "not available" with no paths. There is deliberately no
 /// error string field: the only judge a caller needs is the boolean, and an
 /// answer without free text cannot carry anything else.
-fn probe_dependency(token: &str) -> DependencyProbe {
+pub(crate) fn probe_dependency(token: &str) -> DependencyProbe {
     let unavailable = || DependencyProbe {
         token: token.to_string(),
         available: false,

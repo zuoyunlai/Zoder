@@ -15,9 +15,12 @@ import {
 } from "lucide-react";
 import { ChatPane } from "./components/ChatPane";
 import type {
+  ComposerBackend,
   ComposerMenuAction,
   MentionEntry,
 } from "./components/Composer";
+import { listBackends, setDefaultBackend } from "./backendAdmin";
+import type { BackendListView } from "./backendProfiles";
 import { BranchChip } from "./components/BranchChip";
 import { SessionBranchChip } from "./components/SessionBranchChip";
 import { ExtensionChip } from "./components/ExtensionChip";
@@ -114,6 +117,8 @@ import { searchMarkdownSectionMentions } from "./markdownMentions";
 import type { ComposerHandle } from "./components/Composer";
 import type { FileSelection } from "./components/FilePreview";
 import { useAppStore } from "./state/store";
+import { loadOnboarding } from "./onboarding";
+import { BackendDiscoveryWizard } from "./components/onboarding/BackendDiscoveryWizard";
 import { useCapability } from "./backendCapabilities";
 import { setWorkspaceTrust } from "./workspaceTrust";
 import { ShortcutProvider } from "./shortcuts/ShortcutProvider";
@@ -173,6 +178,14 @@ export default function App() {
   const elicitationEnabled = useFeature("Elicitation");
   const symbolIndexEnabled = useFeature("SymbolIndex");
   const remoteWorkspaceEnabled = useFeature("RemoteWorkspace");
+  const multiBackendEnabled = useFeature("MultiBackend");
+  const discoveryWizardOpen = useAppStore(
+    (state) => state.discoveryWizardOpen,
+  );
+  const openDiscoveryWizard = useAppStore(
+    (state) => state.openDiscoveryWizard,
+  );
+  const [backendList, setBackendList] = useState<BackendListView | null>(null);
   const queued = useAppStore((state) => state.queued);
   const running = useAppStore((state) => state.running);
   const sessions = useAppStore((state) => state.sessions);
@@ -197,6 +210,51 @@ export default function App() {
   const guardrailsEnabled = useGuardrailsEnabled();
   const sessionBudgetUsd = useSessionBudgetUsd();
   const turnBudgetUsd = useTurnBudgetUsd();
+  // P1 T012: per-thread backend picker options; selecting one only changes the
+  // default backend (new threads), never tears down the current runtime.
+  useEffect(() => {
+    if (!multiBackendEnabled || !isTauri()) return;
+    let cancelled = false;
+    void listBackends()
+      .then((list) => {
+        if (!cancelled) setBackendList(list);
+      })
+      .catch((error) => logError("backend-list", error));
+    return () => {
+      cancelled = true;
+    };
+  }, [multiBackendEnabled, backendStatus?.activeId, backendStatus?.generation]);
+
+  const composerBackend: ComposerBackend | undefined = useMemo(() => {
+    if (!multiBackendEnabled || !backendList) return undefined;
+    const options = [
+      { value: BUNDLED_BACKEND_ID, label: t("内置 goose") },
+      ...backendList.profiles.map((profile) => ({
+        value: profile.id,
+        label: profile.name,
+      })),
+    ];
+    const value = backendList.activeId;
+    return {
+      value,
+      label: options.find((option) => option.value === value)?.label ?? value,
+      options,
+      onSelect: (next) => {
+        void setDefaultBackend(next)
+          .then((list) => setBackendList(list))
+          .catch((error) => logError("backend-default", error));
+      },
+    };
+  }, [multiBackendEnabled, backendList, t]);
+
+  // P1 T018 / FR-009: open the discovery wizard once per device when the
+  // MultiBackend capability is available.
+  useEffect(() => {
+    if (!multiBackendEnabled || discoveryWizardOpen) return;
+    if (!isTauri()) return;
+    if (!loadOnboarding().shown) openDiscoveryWizard();
+  }, [multiBackendEnabled, discoveryWizardOpen, openDiscoveryWizard]);
+
   const contextPercentValue = contextPercent(usage);
   const currentSessionUsage = currentId ? usageBySession[currentId] ?? null : null;
   const sessionCostUsd =
@@ -1858,6 +1916,7 @@ export default function App() {
                   onAttachmentsChange={updateSessionAttachments}
                   chips={contextChipsEnabled ? composerChips : undefined}
                   mode={composerMode}
+                  backend={composerBackend}
                   model={composerModel}
                   menuActions={visibleComposerMenuActions}
                   composerRef={composerRef}
@@ -1986,6 +2045,7 @@ export default function App() {
           }
         />
 
+        <BackendDiscoveryWizard />
         <SettingsDialog
           open={settingsOpen}
           initialSection={settingsSection}

@@ -39,6 +39,11 @@ export type BackendPreset = {
   readonly args: readonly string[];
   /** Verified on 2026-12-09, or {@link USER_INSTALLED_VERSION}. */
   readonly verifiedVersion: string;
+  /** Minimum version the catalog requires; empty when unverified/unknown. */
+  readonly minVersion: string;
+  readonly surface: "structured" | "terminal" | "both";
+  readonly verifiedStatus: "verified" | "user-installed" | "unverified";
+  readonly verifiedAt: string;
   readonly dependencies: readonly PresetDependency[];
   readonly sourceUrl: string;
   readonly authHint: PresetAuthHint;
@@ -56,6 +61,10 @@ export const BACKEND_PRESETS: readonly BackendPreset[] = [
     // Pins the tag link below from the in-repo patch pin
     // `patches/goose/README.md` (tag v1.62.0).
     verifiedVersion: "v1.62.0",
+    minVersion: "v1.62.0",
+    surface: "structured",
+    verifiedStatus: "verified",
+    verifiedAt: "2026-12-10",
     dependencies: ["goose"],
     sourceUrl: "https://github.com/aaif-goose/goose/tree/v1.62.0",
     authHint: "goose-provider-config",
@@ -66,6 +75,10 @@ export const BACKEND_PRESETS: readonly BackendPreset[] = [
     command: "npx",
     args: ["-y", "@agentclientprotocol/claude-agent-acp@0.116.0"],
     verifiedVersion: "0.116.0",
+    minVersion: "0.116.0",
+    surface: "structured",
+    verifiedStatus: "verified",
+    verifiedAt: "2026-12-10",
     dependencies: ["node", "npx"],
     sourceUrl:
       "https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp",
@@ -77,6 +90,10 @@ export const BACKEND_PRESETS: readonly BackendPreset[] = [
     command: "npx",
     args: ["-y", "@agentclientprotocol/codex-acp@2.13.0"],
     verifiedVersion: "2.13.0",
+    minVersion: "2.13.0",
+    surface: "structured",
+    verifiedStatus: "verified",
+    verifiedAt: "2026-12-10",
     dependencies: ["node", "npx"],
     sourceUrl: "https://www.npmjs.com/package/@agentclientprotocol/codex-acp",
     authHint: "codex-app-server",
@@ -87,6 +104,10 @@ export const BACKEND_PRESETS: readonly BackendPreset[] = [
     command: "gemini",
     args: ["--acp"],
     verifiedVersion: USER_INSTALLED_VERSION,
+    minVersion: "",
+    surface: "structured",
+    verifiedStatus: "user-installed",
+    verifiedAt: "2026-12-09",
     dependencies: ["gemini"],
     sourceUrl: "https://geminicli.com/docs/cli/acp-mode",
     authHint: "gemini-login",

@@ -28,20 +28,20 @@
 
 ## Phase 1: 并发、能力驱动与发现向导
 
-- [ ] T011 [NFR-006] 在 `ui/src/features.ts` 与 `ui/src/components/settings/FeatureSettings.tsx` 增加 `MultiBackend`、`SharedLibrary`、`ZoderMcp`、`TerminalBackend` 四个默认关闭的特性开关及中英文文案（`ui/src/i18n.ts`）。
-- [ ] T012 [FR-002] 在 `ui/src/components/Composer.tsx`/线程新建入口加入后端选择器；在 `apps/desktop/src-tauri/src/bootstrap.rs` 新增独立 `backend_set_default(id)` 命令（只改 `activeId`、不清空状态）并在 `ui/src/components/settings/BackendSettings.tsx` 使用，补 Rust/UI 测试。
-- [ ] T013 [FR-005] 移除 `ui/src/backendCapabilities.ts` 的 `agentInfo.name === "goose"` 判定，改为握手声明 + 方法探测驱动的 goose 扩展包与 Zoder 通用能力矩阵；更新 `ui/src/backendCapabilities.test.ts`、`ui/src/state/capabilityGating.test.ts` 与 `docs/compatibility/acp-backends.md` §3.1。
-- [ ] T014 [FR-006] 在 `apps/desktop/src-tauri/src/backend_runtime.rs` 实现外部运行时失败隔离与 `backend://changed` 事件携带 `backendId`/`incarnation`；前端 `ui/src/state/store.ts` 只把对应线程置 `error`，禁止自动启动/切换内置 sidecar，补测试。
-- [ ] T015 [FR-007] 核对并在 `ui/src/state/store.ts` 中开放对称权利：外部后端可作为委派目标与来源、可被授予资产/Zoder MCP，流程与 bundled 共用同一校验；补 `ui/src/state/nativeSubagent.test.ts` 同类用例。
-- [ ] T016 [FR-008] 扩展 `apps/desktop/src-tauri/src/backend_presets.rs` 与 `ui/src/backendPresets.ts` 为发现目录（含 `minVersion` 最低要求版本、`surface` 形态建议、结构化 `verified {status, verifiedAt?}`、认证提示、来源链接、核实日期），新增 `apps/desktop/src-tauri/src/backend_discovery.rs` 与 `backend_discover` 命令（无参数，返回扁平候选列表含 `group`，并行探测、单项 5 秒超时、`where.exe`/固定目录/`.exe` 形态/`resolve_npx`，不启动进程、不读配置、不联网），在 `main.rs` 注册。
-- [ ] T017 [NFR-002] 为 `backend_discovery.rs` 补 Rust 测试：固定目录夹具、超时、缺依赖、`.cmd`/shim 拒绝、进程启动数为 0、不写 `backends.json`。
-- [ ] T018 [FR-009] 新增 `ui/src/onboarding.ts`（`createVersionedStorage` 存 `{ shown, shownAtVersion? }`，每设备只自动展示一次）与 `ui/src/state/store.ts` 的 `openDiscoveryWizard`/`closeDiscoveryWizard`/`markDiscoveryWizardSeen`；在 `ui/src/App.tsx` 窗口就绪且 `MultiBackend` 开启、`shown !== true` 时打开向导，关窗也记已展示。
-- [ ] T019 [FR-010] 新增 `ui/src/components/onboarding/BackendDiscoveryWizard.tsx` 与 `StepDetect.tsx`、`StepSelect.tsx`、`StepConfirm.tsx`、`StepDone.tsx`，实现四步状态机、分组、确认卡片与摘要（交互细则见 `docs/superpowers/plans/2026-12-19-multi-backend-wizard-detail.md`）；确认保存复用现有 `backend_save`/哈希确认，默认后端使用 `backend_set_default`。
-- [ ] T020 [FR-010] 为向导补 Testing Library 交互测试（`ui/src/components/onboarding/BackendDiscoveryWizard.test.tsx`）：分组与计数、禁用态、超时灰显、确认后写入、失败重试/跳过、已确认不可撤销、跳过/关闭/关窗都记录已展示、升级重启不再弹。
-- [ ] T021 [NFR-005] 补齐向导与资产页中英文文案（`ui/src/i18n.ts`），加入焦点陷阱、Tab/Enter/Esc、`aria-live` 播报与主题变量样式，并在向导测试中断言。
-- [ ] T022 [FR-009] 在 `ui/src/components/settings/BackendSettings.tsx` 增加“运行发现向导”手动入口并复用同一向导组件（关闭不改已展示状态）。
-- [ ] T023 [FR-010] 在 `StepSelect.tsx`/`StepConfirm.tsx`/`StepDone.tsx` 展示最低要求版本、形态建议、登录提示，并增加显式“测试连接（需确认后启动）/查看登录安装指引”动作（不自动安装或登录），补交互测试。
-- [ ] T024 [NFR-003] 在 `backend_discovery.rs` 与 `ui/src/App.tsx` 验证发现/运行时启动不阻塞窗口创建与内置 sidecar 启动路径，补模拟超时用例。
+- [x] T011 [NFR-006] 在 `ui/src/features.ts` 与 `ui/src/components/settings/FeatureSettings.tsx` 增加 `MultiBackend`、`SharedLibrary`、`ZoderMcp`、`TerminalBackend` 四个默认关闭的特性开关及中英文文案（`ui/src/i18n.ts`）。
+- [x] T012 [FR-002] 在 `ui/src/components/Composer.tsx`/线程新建入口加入后端选择器；在 `apps/desktop/src-tauri/src/bootstrap.rs` 新增独立 `backend_set_default(id)` 命令（只改 `activeId`、不清空状态）并在 `ui/src/components/settings/BackendSettings.tsx` 使用，补 Rust/UI 测试。
+- [x] T013 [FR-005] 移除 `ui/src/backendCapabilities.ts` 的 `agentInfo.name === "goose"` 判定，改为握手声明 + 方法探测驱动的 goose 扩展包与 Zoder 通用能力矩阵；更新 `ui/src/backendCapabilities.test.ts`、`ui/src/state/capabilityGating.test.ts` 与 `docs/compatibility/acp-backends.md` §3.1。
+- [x] T014 [FR-006] 在 `apps/desktop/src-tauri/src/backend_runtime.rs` 实现外部运行时失败隔离与 `backend://changed` 事件携带 `backendId`/`incarnation`；前端 `ui/src/state/store.ts` 只把对应线程置 `error`，禁止自动启动/切换内置 sidecar，补测试。
+- [x] T015 [FR-007] 核对并在 `ui/src/state/store.ts` 中开放对称权利：外部后端可作为委派目标与来源、可被授予资产/Zoder MCP，流程与 bundled 共用同一校验；补 `ui/src/state/nativeSubagent.test.ts` 同类用例。
+- [x] T016 [FR-008] 扩展 `apps/desktop/src-tauri/src/backend_presets.rs` 与 `ui/src/backendPresets.ts` 为发现目录（含 `minVersion` 最低要求版本、`surface` 形态建议、结构化 `verified {status, verifiedAt?}`、认证提示、来源链接、核实日期），新增 `apps/desktop/src-tauri/src/backend_discovery.rs` 与 `backend_discover` 命令（无参数，返回扁平候选列表含 `group`，并行探测、单项 5 秒超时、`where.exe`/固定目录/`.exe` 形态/`resolve_npx`，不启动进程、不读配置、不联网），在 `main.rs` 注册。
+- [x] T017 [NFR-002] 为 `backend_discovery.rs` 补 Rust 测试：固定目录夹具、超时、缺依赖、`.cmd`/shim 拒绝、进程启动数为 0、不写 `backends.json`。
+- [x] T018 [FR-009] 新增 `ui/src/onboarding.ts`（`createVersionedStorage` 存 `{ shown, shownAtVersion? }`，每设备只自动展示一次）与 `ui/src/state/store.ts` 的 `openDiscoveryWizard`/`closeDiscoveryWizard`/`markDiscoveryWizardSeen`；在 `ui/src/App.tsx` 窗口就绪且 `MultiBackend` 开启、`shown !== true` 时打开向导，关窗也记已展示。
+- [x] T019 [FR-010] 新增 `ui/src/components/onboarding/BackendDiscoveryWizard.tsx` 与 `StepDetect.tsx`、`StepSelect.tsx`、`StepConfirm.tsx`、`StepDone.tsx`，实现四步状态机、分组、确认卡片与摘要（交互细则见 `docs/superpowers/plans/2026-12-19-multi-backend-wizard-detail.md`）；确认保存复用现有 `backend_save`/哈希确认，默认后端使用 `backend_set_default`。
+- [x] T020 [FR-010] 为向导补 Testing Library 交互测试（`ui/src/components/onboarding/BackendDiscoveryWizard.test.tsx`）：分组与计数、禁用态、超时灰显、确认后写入、失败重试/跳过、已确认不可撤销、跳过/关闭/关窗都记录已展示、升级重启不再弹。
+- [x] T021 [NFR-005] 补齐向导与资产页中英文文案（`ui/src/i18n.ts`），加入焦点陷阱、Tab/Enter/Esc、`aria-live` 播报与主题变量样式，并在向导测试中断言。
+- [x] T022 [FR-009] 在 `ui/src/components/settings/BackendSettings.tsx` 增加“运行发现向导”手动入口并复用同一向导组件（关闭不改已展示状态）。
+- [x] T023 [FR-010] 在 `StepSelect.tsx`/`StepConfirm.tsx`/`StepDone.tsx` 展示最低要求版本、形态建议、登录提示，并增加显式“测试连接（需确认后启动）/查看登录安装指引”动作（不自动安装或登录），补交互测试。
+- [x] T024 [NFR-003] 在 `backend_discovery.rs` 与 `ui/src/App.tsx` 验证发现/运行时启动不阻塞窗口创建与内置 sidecar 启动路径，补模拟超时用例。
 
 ## Phase 2: 共享资产
 
