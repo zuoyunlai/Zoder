@@ -71,6 +71,7 @@
 | `integrated-terminal-tabs/` | 草稿 | 集成终端多标签（独立进程、标签栏与切换回放） |
 | `external-backend/` | 草稿 | 可执行任意本机命令的 profile + 非回环明文 ws 拒绝 |
 | `remote-workspace/` | 草稿 | 远端命令在远端用户权限内执行，Zoder 不加沙箱 |
+| `multi-backend/` | 草稿 | 多后端运行时、共享资产（Library/MCP）、Zoder MCP 协作与后端发现向导 |
 | `keyboard-shortcuts/` | 草稿 | 全局 keydown 接管 + WebView2 保留组合 |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
