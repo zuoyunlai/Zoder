@@ -47,6 +47,43 @@ const MAX_REMOTE_QUEUE: usize = 4 * 1024 * 1024;
 /// much of its body is.
 const MAX_REMOTE_BODY: usize = 1024 * 1024;
 
+/// Which backend/host an outbound `session/new` goes to, and where the
+/// registry lives (P2 T029). Credentials are looked up only under `host_id`.
+#[derive(Clone)]
+pub(crate) struct BridgeCredentialContext {
+    pub root: std::path::PathBuf,
+    pub backend_id: String,
+    pub host_id: String,
+    pub workspace_id: Option<String>,
+}
+
+/// Rewrites one client JSON-RPC line through `mcp_secrets`; unrelated lines
+/// pass through unchanged. Errors name only the server/field.
+pub(crate) fn apply_bridge_credentials(
+    line: &str,
+    context: &BridgeCredentialContext,
+) -> Result<String, String> {
+    let registry = crate::mcp_registry::load_registry(&context.root)?;
+    let grants = crate::mcp_registry::load_grants(&context.root)?;
+    let ctx = crate::mcp_secrets::BridgeContext {
+        backend_id: context.backend_id.clone(),
+        host_id: context.host_id.clone(),
+        workspace_id: context.workspace_id.clone(),
+    };
+    let lookup = |host: &str, server: &str, field: &str| -> Option<String> {
+        // Host boundary: never resolve a credential stored for another host.
+        if host != context.host_id {
+            return None;
+        }
+        if field == "oauth.token" {
+            crate::secrets::get_mcp_oauth(host, server, "token")
+        } else {
+            crate::secrets::get_mcp_secret(host, server, field)
+        }
+    };
+    crate::mcp_secrets::rewrite_client_message(line, &ctx, &registry, &grants, &lookup)
+}
+
 /// Where the bridge sends authorized ACP traffic.
 #[derive(Clone)]
 enum Upstream {
@@ -62,6 +99,7 @@ enum Upstream {
     /// second connection while it runs finds `None` and is refused.
     ChildStdio {
         pipes: Arc<Mutex<Option<ChildStdioPipes>>>,
+        credentials: Option<Arc<BridgeCredentialContext>>,
     },
     /// An external ACP agent reached over a WebSocket: the bridge dials it and
     /// performs the upgrade itself, so the WebView never learns the remote URL
@@ -117,10 +155,30 @@ impl AcpBridge {
 
     /// Serves an external ACP agent that speaks NDJSON over the given child
     /// pipes. EB T008/T009 construct it from a `backend::StdioSupervisor`.
+    // Only tests construct the bridge without the credential hook now; keep the
+    // helper out of the production dead-code surface without a `cfg(test)`
+    // marker (source-inspection tests slice production code at that marker).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn start_child_stdio(pipes: ChildStdioPipes) -> io::Result<Self> {
         Self::start_with(
             Upstream::ChildStdio {
                 pipes: Arc::new(Mutex::new(Some(pipes))),
+                credentials: None,
+            },
+            HEARTBEAT_INTERVAL,
+            HEARTBEAT_TIMEOUT,
+        )
+    }
+
+    /// Child stdio with the MCP credential hook enabled (P2 T029).
+    pub(crate) fn start_child_stdio_with_credentials(
+        pipes: ChildStdioPipes,
+        credentials: BridgeCredentialContext,
+    ) -> io::Result<Self> {
+        Self::start_with(
+            Upstream::ChildStdio {
+                pipes: Arc::new(Mutex::new(Some(pipes))),
+                credentials: Some(Arc::new(credentials)),
             },
             HEARTBEAT_INTERVAL,
             HEARTBEAT_TIMEOUT,
@@ -298,9 +356,10 @@ fn handle_client(
             heartbeat_timeout,
             bridge_stop,
         ),
-        Upstream::ChildStdio { pipes } => relay_child_stdio(
+        Upstream::ChildStdio { pipes, credentials } => relay_child_stdio(
             client,
             pipes,
+            credentials.as_ref(),
             &head,
             strip_protocol,
             heartbeat_interval,
@@ -517,9 +576,11 @@ impl Drop for PipeReservation {
 /// WebSocket text message in both directions. Nothing here logs payloads: an
 /// NDJSON line carries session and prompt content, so diagnostics stay counts
 /// and reasons.
+#[allow(clippy::too_many_arguments)]
 fn relay_child_stdio(
     mut client: TcpStream,
     pipes: &Arc<Mutex<Option<ChildStdioPipes>>>,
+    credentials: Option<&Arc<BridgeCredentialContext>>,
     head: &str,
     strip_protocol: Option<&str>,
     heartbeat_interval: Duration,
@@ -610,15 +671,26 @@ fn relay_child_stdio(
         sender: queue_tx.clone(),
         queued: Arc::clone(&queued),
     };
+    let credentials = credentials.cloned();
     let client_reader_thread = thread::spawn(move || {
         let mut frames = ClientFrames::new(client_reader);
-        let result = pump_client_frames(
-            &mut frames,
-            &reader_writer,
-            &queue,
-            &reader_activity,
-            &reader_done,
-        );
+        let result = match credentials {
+            Some(context) => pump_client_frames_with_transform(
+                &mut frames,
+                &reader_writer,
+                &queue,
+                &reader_activity,
+                &reader_done,
+                &|line| apply_bridge_credentials(line, &context),
+            ),
+            None => pump_client_frames(
+                &mut frames,
+                &reader_writer,
+                &queue,
+                &reader_activity,
+                &reader_done,
+            ),
+        };
         // A queue overflow or a closed stdin is the child's failure, not the
         // client's: it has to be reported as an upstream exit. A teardown that
         // already happened is neutral.
@@ -2706,6 +2778,7 @@ mod tests {
         let result = relay_child_stdio(
             server,
             &slot,
+            None,
             &head,
             None,
             Duration::from_millis(50),
@@ -2786,6 +2859,7 @@ mod tests {
         let result = relay_child_stdio(
             server,
             &slot,
+            None,
             &head,
             None,
             Duration::from_secs(10),
@@ -3074,5 +3148,76 @@ mod tests {
         assert!(!alpha_head.contains("beta-secret"), "{alpha_head}");
         assert!(beta_head.contains("beta-secret"), "{beta_head}");
         assert!(!beta_head.contains("alpha-secret"), "{beta_head}");
+    }
+
+    #[test]
+    fn transformed_client_pump_rewrites_or_answers_with_jsonrpc_error() {
+        use crate::acp_bridge::ws_protocol::{pump_client_frames_with_transform, WriteQueue};
+
+        let request = r#"{"jsonrpc":"2.0","id":7,"method":"session/new","params":{}}"#;
+        let mut bytes = client_frame(0x1, true, request.as_bytes());
+        // Append an empty close frame so the pump ends like a normal client.
+        bytes.extend_from_slice(&client_frame(0x8, true, &[]));
+        let mut frames = ClientFrames::new(std::io::Cursor::new(bytes));
+        let writer = Mutex::new(Vec::<u8>::new());
+        let (sender, receiver) = mpsc::channel::<Vec<u8>>();
+        let queue = WriteQueue {
+            sender,
+            queued: Arc::new(AtomicUsize::new(0)),
+        };
+        let activity = Mutex::new(Instant::now());
+        let stop = AtomicBool::new(false);
+
+        let result = pump_client_frames_with_transform(
+            &mut frames,
+            &writer,
+            &queue,
+            &activity,
+            &stop,
+            &|line| {
+                if line.contains("session/new") {
+                    Err("缺少 MCP 凭据：Files header.X-Key".to_string())
+                } else {
+                    Ok(line.to_string())
+                }
+            },
+        );
+        assert!(result.is_ok());
+        assert!(
+            receiver.try_recv().is_err(),
+            "a rejected line must not reach the upstream queue"
+        );
+        let written = writer.lock().unwrap().clone();
+        assert_eq!(written[0], 0x81, "server text frame");
+        let payload = String::from_utf8_lossy(&written[1..]);
+        assert!(payload.contains("\"id\":7"), "{payload}");
+        assert!(payload.contains("-32602"), "{payload}");
+        assert!(
+            payload.contains("缺少 MCP 凭据：Files header.X-Key"),
+            "{payload}"
+        );
+
+        // A transform that succeeds forwards the rewritten line.
+        let request = r#"{"jsonrpc":"2.0","id":8,"method":"session/new","params":{}}"#;
+        let mut bytes = client_frame(0x1, true, request.as_bytes());
+        bytes.extend_from_slice(&client_frame(0x8, true, &[]));
+        let mut frames = ClientFrames::new(std::io::Cursor::new(bytes));
+        let writer = Mutex::new(Vec::<u8>::new());
+        let (sender, receiver) = mpsc::channel::<Vec<u8>>();
+        let queue = WriteQueue {
+            sender,
+            queued: Arc::new(AtomicUsize::new(0)),
+        };
+        let result = pump_client_frames_with_transform(
+            &mut frames,
+            &writer,
+            &queue,
+            &activity,
+            &stop,
+            &|line| Ok(line.replace("session/new", "session/load")),
+        );
+        assert!(result.is_ok());
+        let forwarded = receiver.try_recv().expect("rewritten line queued");
+        assert!(String::from_utf8_lossy(&forwarded).contains("session/load"));
     }
 }

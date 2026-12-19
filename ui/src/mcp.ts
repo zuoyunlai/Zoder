@@ -220,3 +220,206 @@ export function parseEnv(value: string): Record<string, string> {
   }
   return env;
 }
+
+
+// ---- P2 T026: host registry, grants, secret-reference builders ------------
+
+export type McpWorkspaceOverride = { workspaceId: string; enabled: boolean };
+
+export type McpRegistryEntry = {
+  serverId: string;
+  hostId: string;
+  name: string;
+  transport: McpTransport;
+  command: string;
+  args: string[];
+  cwd: string;
+  url: string;
+  envNames: string[];
+  headerNames: string[];
+  workspaceOverrides: McpWorkspaceOverride[];
+  status: "ok" | "needs-sign-in" | "command-not-found" | "unreachable" | "startup-error";
+  oauth: boolean;
+  source: "manual" | "imported" | "legacy";
+};
+
+export type McpRegistryFile = { version: number; entries: McpRegistryEntry[] };
+
+export type McpGrant = {
+  grantId: string;
+  hostId: string;
+  backendId: string;
+  workspaceId?: string;
+  serverId: string;
+  trustedHash: string;
+  credentialDelivery?: { hostId: string; scopes: string[] };
+  state: "on" | "off";
+};
+
+export type McpGrantsFile = { version: number; grants: McpGrant[] };
+
+/** Sparse workspace override: an explicit false hides the server there. */
+export function entryAllowedInWorkspace(
+  entry: McpRegistryEntry,
+  workspaceId?: string,
+): boolean {
+  if (!workspaceId) return true;
+  const override = entry.workspaceOverrides.find(
+    (item) => item.workspaceId === workspaceId,
+  );
+  return override ? override.enabled : true;
+}
+
+export function entryGranted(
+  entry: McpRegistryEntry,
+  grants: McpGrantsFile,
+  backendId: string,
+  workspaceId?: string,
+): boolean {
+  if (!entryAllowedInWorkspace(entry, workspaceId)) return false;
+  return grants.grants.some(
+    (grant) =>
+      grant.state === "on" &&
+      grant.hostId === entry.hostId &&
+      grant.backendId === backendId &&
+      grant.serverId === entry.serverId &&
+      (!grant.workspaceId || grant.workspaceId === workspaceId),
+  );
+}
+
+/**
+ * ACP `mcpServers` for one backend built from the host registry + grants.
+ * Secret values never appear here: env/header values are `${secret:<name>}`
+ * references resolved by the Rust bridge for the same host. OAuth entries get
+ * no Authorization header here — the bridge injects the bearer token.
+ */
+export function toAcpMcpServersForGrant(
+  registry: McpRegistryFile,
+  grants: McpGrantsFile,
+  hostId: string,
+  backendId: string,
+  workspaceId?: string,
+): McpServer[] {
+  return registry.entries
+    .filter(
+      (entry) =>
+        entry.hostId === hostId &&
+        entryGranted(entry, grants, backendId, workspaceId),
+    )
+    .map((entry) => {
+      if (entry.transport === "http") {
+        return {
+          type: "http",
+          name: entry.name,
+          url: entry.url,
+          headers: entry.headerNames.map((name) => ({
+            name,
+            value: `${"${secret:"}${name}}`,
+          })),
+        } as McpServer;
+      }
+      return {
+        name: entry.name,
+        command: entry.command,
+        args: entry.args,
+        env: entry.envNames.map((name) => ({
+          name,
+          value: `${"${secret:"}${name}}`,
+        })),
+      } as McpServer;
+    });
+}
+
+/** Builds a registry entry draft from a legacy localStorage server. */
+export function legacyMcpEntry(server: McpServerConfig): McpRegistryEntry {
+  const base = server.name
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  const serverId = base || "mcp";
+  return {
+    serverId,
+    hostId: "local",
+    name: server.name,
+    transport: server.transport,
+    command: server.command,
+    args: [...server.args],
+    cwd: "",
+    url: server.url,
+    envNames: Object.keys(server.env),
+    headerNames: Object.keys(server.headers),
+    workspaceOverrides: [],
+    status: "ok",
+    oauth: false,
+    source: "legacy",
+  };
+}
+
+const migrationStorage = createVersionedStorage<{ migrated: boolean }>({
+  key: "zoder.mcpMigration",
+  version: 1,
+  empty: () => ({ migrated: false }),
+  parse: (value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return undefined;
+    }
+    const migrated = (value as { migrated?: unknown }).migrated;
+    return typeof migrated === "boolean" ? { migrated } : undefined;
+  },
+});
+
+/**
+ * One-time copy of the legacy localStorage MCP set into the local host
+ * registry. The localStorage copy is kept as the rollback file; secret values
+ * are written only to the credential manager via `mcp_secret_set`.
+ */
+export async function migrateLegacyMcpServers(
+  call: (command: string, args?: Record<string, unknown>) => Promise<unknown>,
+): Promise<{ migrated: number; skipped: number }> {
+  if (migrationStorage.load().migrated) return { migrated: 0, skipped: 0 };
+  const legacy = loadMcpServers();
+  if (legacy.length === 0) {
+    migrationStorage.save({ migrated: true });
+    return { migrated: 0, skipped: 0 };
+  }
+  const registry = (await call("mcp_registry_list")) as McpRegistryFile;
+  let migrated = 0;
+  let skipped = 0;
+  for (const server of legacy) {
+    const entry = legacyMcpEntry(server);
+    const exists = registry.entries.some(
+      (existing) =>
+        existing.hostId === entry.hostId &&
+        (existing.serverId === entry.serverId || existing.name === entry.name),
+    );
+    if (exists) {
+      skipped += 1;
+      continue;
+    }
+    await call("mcp_registry_save", { entry });
+    for (const [name, value] of Object.entries(server.env)) {
+      if (value) {
+        await call("mcp_secret_set", {
+          hostId: entry.hostId,
+          serverId: entry.serverId,
+          field: `env.${name}`,
+          value,
+        });
+      }
+    }
+    for (const [name, value] of Object.entries(server.headers)) {
+      if (value) {
+        await call("mcp_secret_set", {
+          hostId: entry.hostId,
+          serverId: entry.serverId,
+          field: `header.${name}`,
+          value,
+        });
+      }
+    }
+    migrated += 1;
+  }
+  migrationStorage.save({ migrated: true });
+  return { migrated, skipped };
+}

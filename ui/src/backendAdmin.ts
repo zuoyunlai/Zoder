@@ -18,6 +18,7 @@ import type {
   DiscoveredBackend,
   ResolvedPresetCommandView,
 } from "./backendProfiles";
+import type { McpGrantsFile, McpRegistryEntry, McpRegistryFile } from "./mcp";
 
 export function listBackends(): Promise<BackendListView> {
   return invoke<BackendListView>("backend_list");
@@ -111,4 +112,47 @@ export function resolveBackendPreset(
   id: string,
 ): Promise<ResolvedPresetCommandView> {
   return invoke<ResolvedPresetCommandView>("backend_resolve_preset", { id });
+}
+
+
+// ---- P2 T027: MCP host registry and grants IPC ---------------------------
+
+export function listMcpRegistry(): Promise<McpRegistryFile> {
+  return invoke<McpRegistryFile>("mcp_registry_list");
+}
+
+export function listMcpGrants(): Promise<McpGrantsFile> {
+  return invoke<McpGrantsFile>("mcp_grants_list");
+}
+
+export function saveMcpRegistryEntry(
+  entry: McpRegistryEntry,
+): Promise<McpRegistryFile> {
+  return invoke<McpRegistryFile>("mcp_registry_save", { entry });
+}
+
+export function deleteMcpRegistryEntry(
+  hostId: string,
+  serverId: string,
+): Promise<McpRegistryFile> {
+  return invoke<McpRegistryFile>("mcp_registry_delete", { hostId, serverId });
+}
+
+export function setMcpGrant(args: {
+  hostId: string;
+  backendId: string;
+  workspaceId?: string | null;
+  serverId: string;
+  credentialDelivery?: { hostId: string; scopes: string[] } | null;
+}): Promise<McpGrantsFile> {
+  return invoke<McpGrantsFile>("mcp_grant_set", args);
+}
+
+export function clearMcpGrant(args: {
+  hostId: string;
+  backendId: string;
+  workspaceId?: string | null;
+  serverId: string;
+}): Promise<McpGrantsFile> {
+  return invoke<McpGrantsFile>("mcp_grant_clear", args);
 }

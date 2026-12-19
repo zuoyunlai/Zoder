@@ -207,6 +207,58 @@ pub fn clear_provider_key(provider: &str) -> Result<(), String> {
     clear_service_key(provider)
 }
 
+/// Per-server MCP credential account (P2 T025): values live only in the
+/// Windows credential manager; the registry stores names, never values.
+pub fn mcp_secret_account(host_id: &str, server_id: &str, field: &str) -> String {
+    format!("{SERVICE}.mcp.{host_id}.{server_id}.{field}")
+}
+
+pub fn mcp_oauth_account(host_id: &str, server_id: &str, kind: &str) -> String {
+    format!("{SERVICE}.mcp.{host_id}.{server_id}.oauth.{kind}")
+}
+
+#[allow(dead_code)] // wired into the bridge / OAuth flow in the next P2 step
+pub fn get_mcp_secret(host_id: &str, server_id: &str, field: &str) -> Option<String> {
+    get_service_key(&mcp_secret_account(host_id, server_id, field))
+}
+
+pub fn set_mcp_secret(
+    host_id: &str,
+    server_id: &str,
+    field: &str,
+    value: &str,
+) -> Result<(), String> {
+    set_service_key(&mcp_secret_account(host_id, server_id, field), value)
+}
+
+pub fn clear_mcp_secret(host_id: &str, server_id: &str, field: &str) -> Result<(), String> {
+    clear_service_key(&mcp_secret_account(host_id, server_id, field))
+}
+
+pub fn has_mcp_secret(host_id: &str, server_id: &str, field: &str) -> bool {
+    get_mcp_secret(host_id, server_id, field).is_some()
+}
+
+#[allow(dead_code)] // wired into the bridge / OAuth flow in the next P2 step
+pub fn get_mcp_oauth(host_id: &str, server_id: &str, kind: &str) -> Option<String> {
+    get_service_key(&mcp_oauth_account(host_id, server_id, kind))
+}
+
+#[allow(dead_code)] // wired into the bridge / OAuth flow in the next P2 step
+pub fn set_mcp_oauth(
+    host_id: &str,
+    server_id: &str,
+    kind: &str,
+    value: &str,
+) -> Result<(), String> {
+    set_service_key(&mcp_oauth_account(host_id, server_id, kind), value)
+}
+
+#[allow(dead_code)] // wired into the bridge / OAuth flow in the next P2 step
+pub fn clear_mcp_oauth(host_id: &str, server_id: &str, kind: &str) -> Result<(), String> {
+    clear_service_key(&mcp_oauth_account(host_id, server_id, kind))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

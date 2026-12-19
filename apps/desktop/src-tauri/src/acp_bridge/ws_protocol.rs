@@ -746,6 +746,23 @@ pub(crate) fn pump_client_frames<R: Read, W: Write>(
     activity: &Mutex<Instant>,
     stop: &AtomicBool,
 ) -> io::Result<()> {
+    pump_client_frames_with_transform(frames, writer, queue, activity, stop, &|line| {
+        Ok(line.to_string())
+    })
+}
+
+/// Same pump, but each client text line passes through `transform` before it
+/// reaches the upstream queue. A transform error is answered with a JSON-RPC
+/// error frame (matching the request id when present) and the line is not
+/// forwarded. This is the bridge hook for MCP credential resolution (P2 T029).
+pub(crate) fn pump_client_frames_with_transform<R: Read, W: Write>(
+    frames: &mut ClientFrames<R>,
+    writer: &Mutex<W>,
+    queue: &WriteQueue,
+    activity: &Mutex<Instant>,
+    stop: &AtomicBool,
+    transform: &(dyn Fn(&str) -> Result<String, String> + Send + Sync),
+) -> io::Result<()> {
     loop {
         if stop.load(Ordering::SeqCst) {
             return Ok(());
@@ -776,7 +793,31 @@ pub(crate) fn pump_client_frames<R: Read, W: Write>(
             *last = Instant::now();
         }
         match frame {
-            ClientFrame::Text(payload) => queue.push(ndjson_line(payload)?)?,
+            ClientFrame::Text(payload) => {
+                let line = ndjson_line(payload)?;
+                let text = std::str::from_utf8(&line)
+                    .map_err(|_| invalid_data("client message is not UTF-8"))?;
+                match transform(text) {
+                    Ok(rewritten) => queue.push(rewritten.into_bytes())?,
+                    Err(message) => {
+                        let id = serde_json::from_str::<serde_json::Value>(text)
+                            .ok()
+                            .and_then(|value| value.get("id").cloned())
+                            .unwrap_or(serde_json::Value::Null);
+                        let error = serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": { "code": -32602, "message": message }
+                        })
+                        .to_string();
+                        let mut guard = writer
+                            .lock()
+                            .map_err(|_| io::Error::other("client writer poisoned"))?;
+                        write_server_text_frame(&mut *guard, error.as_bytes())?;
+                        guard.flush()?;
+                    }
+                }
+            }
             ClientFrame::Ping(payload) => {
                 let mut guard = writer
                     .lock()

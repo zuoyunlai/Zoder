@@ -45,8 +45,8 @@
 
 ## Phase 2: 共享资产
 
-- [ ] T025 [FR-011] 新增 `apps/desktop/src-tauri/src/mcp_registry.rs`：`mcp-registry.json`（按 host、稀疏工作区覆盖、状态诊断）与 `mcp-grants.json`（`McpGrant` 含 `hostId/backendId/workspaceId?/serverId/trustedHash/credentialDelivery?/state`；`trustedHash` 只覆盖非秘密目标，秘密轮换不重确认），经 `persist.rs` 写入；在 `main.rs` 注册读写命令并补 Rust 测试。
-- [ ] T026 [FR-011] 扩展 `ui/src/mcp.ts` 增加 `toAcpMcpServersForGrant(hostId, backendId, workspaceId?)` 输出 `${secret:<name>}` 引用；实现从 localStorage `zoder.mcpServers` 一次性迁移到 `local` host 注册表（保留回滚副本）并补测试。
+- [x] T025 [FR-011] 新增 `apps/desktop/src-tauri/src/mcp_registry.rs`：`mcp-registry.json`（按 host、稀疏工作区覆盖、状态诊断）与 `mcp-grants.json`（`McpGrant` 含 `hostId/backendId/workspaceId?/serverId/trustedHash/credentialDelivery?/state`；`trustedHash` 只覆盖非秘密目标，秘密轮换不重确认），经 `persist.rs` 写入；在 `main.rs` 注册读写命令并补 Rust 测试。
+- [x] T026 [FR-011] 扩展 `ui/src/mcp.ts` 增加 `toAcpMcpServersForGrant(hostId, backendId, workspaceId?)` 输出 `${secret:<name>}` 引用；实现从 localStorage `zoder.mcpServers` 一次性迁移到 `local` host 注册表（保留回滚副本）并补测试。
 - [ ] T027 [FR-011] 新增 `ui/src/components/settings/McpSettings.tsx`：host 切换、添加/编辑服务器、后端与稀疏工作区开关、授予/撤销确认摘要与状态诊断，补 UI 测试。
 - [ ] T028 [FR-011] 在 `apps/desktop/src-tauri/src/mcp_registry.rs` 实现原生配置只读扫描（`~/.claude.json`、Codex `config.toml`、仓库 `.mcp.json`/`.cursor/mcp.json`）：`MAX_JSON_BYTES` 大小上限、脱敏摘要、仓库来源受 `workspace-trust` 门禁且默认不可信、逐条命令确认、Copy/Move 写前备份到 `mcp-import-backups/`、私密值不回写；引入 `toml` crate 并更新 `THIRD_PARTY_NOTICES.md` 与锁文件，补 Rust 测试。
 - [ ] T029 [FR-017] 在 `apps/desktop/src-tauri/src/acp_bridge.rs` 实现出站 `session/new`/`session/load` 的 `${secret:<name>}` 解析与 OAuth header 注入，并在注入前校验 grant 的 `hostId`（本机凭据不得注入远端 host，远端需 `credentialDelivery` 确认）；失败拒绝转发；补转发/拒绝/不记录秘密/host 边界测试。

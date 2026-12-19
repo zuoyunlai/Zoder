@@ -320,10 +320,21 @@ pub fn try_start_ssh_runtime(
                     .take_stdout()
                     .ok_or_else(|| "SSH 后端未提供标准输出管道".to_string())?;
 
-                let bridge = AcpBridge::start_child_stdio(ChildStdioPipes {
-                    stdin,
-                    stdout: std::io::BufReader::new(stdout),
-                })
+                let credentials = crate::acp_bridge::BridgeCredentialContext {
+                    root: crate::data_root().inspect_err(|_| {
+                        supervisor.stop();
+                    })?,
+                    backend_id: profile.id.clone(),
+                    host_id: profile.id.clone(),
+                    workspace_id: None,
+                };
+                let bridge = AcpBridge::start_child_stdio_with_credentials(
+                    ChildStdioPipes {
+                        stdin,
+                        stdout: std::io::BufReader::new(stdout),
+                    },
+                    credentials,
+                )
                 .map_err(|error| {
                     supervisor.stop();
                     format!("无法启动 ACP 票据代理：{error}")

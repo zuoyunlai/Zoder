@@ -25,6 +25,8 @@ mod local_http;
 mod log_viewer;
 mod logging;
 mod lsp;
+mod mcp_registry;
+mod mcp_secrets;
 mod media;
 mod notify;
 mod pairing;
@@ -378,6 +380,15 @@ fn main() {
             bootstrap::backend_test_cancel,
             bootstrap::backend_probe_presets,
             backend_discovery::backend_discover,
+            mcp_registry::mcp_registry_list,
+            mcp_registry::mcp_grants_list,
+            mcp_registry::mcp_registry_save,
+            mcp_registry::mcp_registry_delete,
+            mcp_registry::mcp_grant_set,
+            mcp_registry::mcp_grant_clear,
+            mcp_registry::mcp_secret_set,
+            mcp_registry::mcp_secret_clear,
+            mcp_registry::mcp_secret_present,
             bootstrap::backend_resolve_preset,
             bootstrap::backend_env_set,
             bootstrap::backend_env_clear,

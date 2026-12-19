@@ -15,6 +15,8 @@ import {
   type McpTransport,
 } from "../../mcp";
 import { UnsupportedNotice } from "../UnsupportedNotice";
+import { useFeature } from "../../features";
+import { McpRegistrySettings } from "./McpRegistrySettings";
 
 function formatRecord(record: Record<string, string>): string {
   return Object.entries(record)
@@ -24,6 +26,7 @@ function formatRecord(record: Record<string, string>): string {
 
 export function McpSettings() {
   const t = useT();
+  const sharedLibrary = useFeature("SharedLibrary");
   const currentId = useAppStore((state) => state.currentId);
   const listTools = useAppStore((state) => state.listTools);
   const disabled = useCapability("tools") === "off";
@@ -252,6 +255,7 @@ export function McpSettings() {
 
   return (
     <div className="space-y-4 text-sm">
+      {sharedLibrary ? <McpRegistrySettings /> : null}
       <div className="flex items-start justify-between gap-2">
         <p className="text-xs text-muted-foreground">
           {t("MCP 服务器按会话启动，配置保存在本机；新建会话或重新打开会话后生效。")}

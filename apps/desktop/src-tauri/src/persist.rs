@@ -132,7 +132,6 @@ fn save_json_unlocked<T: Serialize>(
 }
 
 /// Saves a JSON store under the per-file lock with an atomic write.
-#[cfg(test)]
 pub(crate) fn save_json<T: Serialize>(
     path: &Path,
     value: &T,

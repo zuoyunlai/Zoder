@@ -1186,10 +1186,19 @@ fn apply_external_stdio(
         ));
     };
 
-    let bridge = match AcpBridge::start_child_stdio(ChildStdioPipes {
-        stdin,
-        stdout: std::io::BufReader::new(stdout),
-    }) {
+    let credentials = crate::acp_bridge::BridgeCredentialContext {
+        root: crate::data_root()?,
+        backend_id: profile.id.clone(),
+        host_id: "local".to_string(),
+        workspace_id: None,
+    };
+    let bridge = match AcpBridge::start_child_stdio_with_credentials(
+        ChildStdioPipes {
+            stdin,
+            stdout: std::io::BufReader::new(stdout),
+        },
+        credentials,
+    ) {
         Ok(bridge) => bridge,
         Err(error) => {
             supervisor.stop();
@@ -2215,7 +2224,9 @@ mod tests {
             .filter(|c| !c.is_whitespace())
             .collect();
         assert!(
-            handed_over.starts_with("AcpBridge::start_child_stdio(ChildStdioPipes{stdin,stdout:"),
+            handed_over.starts_with(
+                "AcpBridge::start_child_stdio_with_credentials(ChildStdioPipes{stdin,stdout:"
+            ),
             "the bridge is not handed the child's stdin/stdout pair by name: {dial}"
         );
 
