@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-thread-upsert"
+description = "Enables the thread_upsert command without any pre-configured scope."
+commands.allow = ["thread_upsert"]
+
+[[permission]]
+identifier = "deny-thread-upsert"
+description = "Denies the thread_upsert command without any pre-configured scope."
+commands.deny = ["thread_upsert"]

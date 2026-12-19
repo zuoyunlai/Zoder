@@ -11,6 +11,8 @@ export interface PermissionDialogProps {
     kind?: string;
     details?: string;
     description?: string;
+    sessionId?: string;
+    childThreadName?: string;
   };
   onAllow: (optionId: string) => void;
   onReject: () => void;
@@ -108,6 +110,11 @@ export function PermissionDialog({
             </span>
           ) : null}
         </div>
+        {permission.childThreadName ? (
+          <p className="mt-2 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
+            {t("子线程 {name} 正在请求权限").replace("{name}", permission.childThreadName)}
+          </p>
+        ) : null}
         <p className="mt-2 break-words text-sm text-muted-foreground">
           {permission.title || t("工具调用")}
         </p>

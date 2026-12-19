@@ -61,24 +61,24 @@
 
 ## Phase 3: 跨后端协作
 
-- [ ] T038 [FR-013] 在 T035 的 `apps/desktop/src-tauri/src/zoder_mcp.rs` 骨架基础上接入后端注入与调用者作用域令牌：默认不注入任何后端，按 grant 注入 `session/new`，每个注入条目绑定 `(backendId, incarnation)` 短期令牌并在 `runtime_ensure` 校验 `trusted_hash`；在 `main.rs` 注册，补 grant 门控与令牌校验测试。
-- [ ] T039 [FR-013] 在 `zoder_mcp.rs` 实现 `list_backends`、`orchestrator_capabilities`、`thread_list/read/send/interrupt`、`zoder_guide`：按调用者令牌限定自身线程子树，跨后端线程操作默认拒绝（可单独授予或逐次 UI 确认），`list_backends`/委派目标只含已信任、启用且开启“允许被委派”的后端与声明模型。
-- [ ] T040 [FR-014] 新增 `apps/desktop/src-tauri/src/orchestration.rs` 与 `orchestration.json`：Task/Dispatch/Message/Gate 持久化、状态机、`taskId+dispatchId` 幂等拒绝、`outcome` 语义、`missing_worker_done`、`unverifiable`（含 `lost`）→ `blocked`、连续 3 次失败熔断、gate 首答为准与 `answer_conflict`，并接入 T005 的持久化写序，补 Rust 状态机与恢复测试。
-- [ ] T041 [FR-013] [FR-014] 在 `zoder_mcp.rs` 基于 T040 的编排模型实现 worker 侧工具 `worker_done`、`task_ask`、`task_gate_create`、`task_gate_resolve`：权限审批无对应工具、永不由 MCP 代答；`task_ask` 按父线程活跃度投递或在 UI 生成待答卡片；补越权与代答拒绝测试。
-- [ ] T042 [FR-014] 在 `zoder_mcp.rs` 让 `delegate_task`/`task_status`/`task_cancel` 接入持久化模型：默认异步立即返回、完成后先落盘再投递（父线程空闲合成 `session/prompt` 唤醒、忙碌排队、已删仅可查询）、同步等待预算 ≤ 30 秒超时返回 pending、`requested/effective` 回执、权限不放大与 8/2/4 上限，补 Rust 测试。
-- [ ] T043 [FR-014] 在 `ui/src/state/store.ts` 与 `ui/src/components/` 实现子线程审批冒泡（带子线程名）、只读子线程视图、待答/决策门卡片、血缘视图显示 Task/Dispatch 状态与父子级联停止，补 UI 测试。
-- [ ] T044 [FR-015] 新增 `ui/src/handoffSeed.ts`（transcript → 预算裁剪种子纯函数，不含 reasoning/附件）与接力预览/确认流程（`ui/src/components/`、`ui/src/state/store.ts`），断言错误/配额/断开路径不触发自动接力。
-- [ ] T045 [FR-016] 在新建线程入口支持多选后端并行扇出（`ui/src/components/Composer.tsx`、`ui/src/state/store.ts`），默认每条线程独立 worktree，共享工作区需显式选择并提示并发修改风险，补测试。
+- [x] T038 [FR-013] 在 T035 的 `apps/desktop/src-tauri/src/zoder_mcp.rs` 骨架基础上接入后端注入与调用者作用域令牌：默认不注入任何后端，按 grant 注入 `session/new`，每个注入条目绑定 `(backendId, incarnation)` 短期令牌并在 `runtime_ensure` 校验 `trusted_hash`；在 `main.rs` 注册，补 grant 门控与令牌校验测试。
+- [x] T039 [FR-013] 在 `zoder_mcp.rs` 实现 `list_backends`、`orchestrator_capabilities`、`thread_list/read/send/interrupt`、`zoder_guide`：按调用者令牌限定自身线程子树，跨后端线程操作默认拒绝（可单独授予或逐次 UI 确认），`list_backends`/委派目标只含已信任、启用且开启“允许被委派”的后端与声明模型。
+- [x] T040 [FR-014] 新增 `apps/desktop/src-tauri/src/orchestration.rs` 与 `orchestration.json`：Task/Dispatch/Message/Gate 持久化、状态机、`taskId+dispatchId` 幂等拒绝、`outcome` 语义、`missing_worker_done`、`unverifiable`（含 `lost`）→ `blocked`、连续 3 次失败熔断、gate 首答为准与 `answer_conflict`，并接入 T005 的持久化写序，补 Rust 状态机与恢复测试。
+- [x] T041 [FR-013] [FR-014] 在 `zoder_mcp.rs` 基于 T040 的编排模型实现 worker 侧工具 `worker_done`、`task_ask`、`task_gate_create`、`task_gate_resolve`：权限审批无对应工具、永不由 MCP 代答；`task_ask` 按父线程活跃度投递或在 UI 生成待答卡片；补越权与代答拒绝测试。
+- [x] T042 [FR-014] 在 `zoder_mcp.rs` 让 `delegate_task`/`task_status`/`task_cancel` 接入持久化模型：默认异步立即返回、完成后先落盘再投递（父线程空闲合成 `session/prompt` 唤醒、忙碌排队、已删仅可查询）、同步等待预算 ≤ 30 秒超时返回 pending、`requested/effective` 回执、权限不放大与 8/2/4 上限，补 Rust 测试。
+- [x] T043 [FR-014] 在 `ui/src/state/store.ts` 与 `ui/src/components/` 实现子线程审批冒泡（带子线程名）、只读子线程视图、待答/决策门卡片、血缘视图显示 Task/Dispatch 状态与父子级联停止，补 UI 测试。
+- [x] T044 [FR-015] 新增 `ui/src/handoffSeed.ts`（transcript → 预算裁剪种子纯函数，不含 reasoning/附件）与接力预览/确认流程（`ui/src/components/`、`ui/src/state/store.ts`），断言错误/配额/断开路径不触发自动接力。
+- [x] T045 [FR-016] 在新建线程入口支持多选后端并行扇出（`ui/src/components/Composer.tsx`、`ui/src/state/store.ts`），默认每条线程独立 worktree，共享工作区需显式选择并提示并发修改风险，补测试。
 - [ ] T046 [FR-013] [FR-014] [FR-016] 扩展 `ui/e2e/fake-agent.mjs` 与新增 `ui/e2e/multi-backend.spec.ts`：并行双后端与默认 worktree、委派往返（幂等/熔断/ask/gate/worker_done/唤醒排队/missing_worker_done）、权限冒泡、级联停止、调用者作用域越权拒绝、接力不自动触发。
 
 ## Phase 4: 可观测与收敛
 
-- [ ] T047 [FR-017] 在 `apps/desktop/src-tauri/src/acp_bridge.rs` 增加方法级审计（`backendId`、方法名、时间，不含参数与秘密）并写入 `logging.rs` 通道，补测试断言不含 params/秘密。
-- [ ] T048 [FR-019] 在 `apps/desktop/src-tauri/src/acp_bridge.rs` 转发 `usage_update` 与自定义用量通知到 `ui/src/usage.ts`/用量组件，按后端汇总 token/成本；缺数据显示不可用而非估算；提供方法级审计统计视图，补 Rust/UI 测试。
-- [ ] T049 [FR-007] 在 `docs/compatibility/acp-backends.md` 更新能力事实基线（能力包、技能目录核实、MCP 接受情况、能力层级），并在 `docs/specs/external-backend/PRODUCT.md`、`docs/specs/skill-layers/` 补齐与 `multi-backend` 的修订/替代映射。
+- [x] T047 [FR-017] 在 `apps/desktop/src-tauri/src/acp_bridge.rs` 增加方法级审计（`backendId`、方法名、时间，不含参数与秘密）并写入 `logging.rs` 通道，补测试断言不含 params/秘密。
+- [x] T048 [FR-019] 在 `apps/desktop/src-tauri/src/acp_bridge.rs` 转发 `usage_update` 与自定义用量通知到 `ui/src/usage.ts`/用量组件，按后端汇总 token/成本；缺数据显示不可用而非估算；提供方法级审计统计视图，补 Rust/UI 测试。
+- [x] T049 [FR-007] 在 `docs/compatibility/acp-backends.md` 更新能力事实基线（能力包、技能目录核实、MCP 接受情况、能力层级），并在 `docs/specs/external-backend/PRODUCT.md`、`docs/specs/skill-layers/` 补齐与 `multi-backend` 的修订/替代映射。
 - [ ] T050 [NFR-007] 建立单后端延迟基准测试与对照记录（同模型同网络、改造前后各采样），确认增幅 ≤ 20%，把结果写入 `docs/evaluation/`。
-- [ ] T051 [NFR-004] 审计新增代码无跨平台分支、命令以参数数组启动并拒绝控制字符，补对应 Rust 测试。
-- [ ] T052 [NFR-006] 补开关关闭后的回退测试（四个开关默认关闭、不删配置与线程），同步 `THIRD_PARTY_NOTICES.md`（`toml`）并运行 `scripts/presubmit.ps1`。
+- [x] T051 [NFR-004] 审计新增代码无跨平台分支、命令以参数数组启动并拒绝控制字符，补对应 Rust 测试。
+- [x] T052 [NFR-006] 补开关关闭后的回退测试（四个开关默认关闭、不删配置与线程），同步 `THIRD_PARTY_NOTICES.md`（`toml`）并运行 `scripts/presubmit.ps1`。
 
 ## Phase 5: 终端托管（可选）
 

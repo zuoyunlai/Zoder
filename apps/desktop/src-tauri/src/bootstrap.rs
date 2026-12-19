@@ -322,6 +322,7 @@ pub fn start_bundled_bridge(state: &BackendState) -> Result<(), String> {
             backend_id: "bundled".to_string(),
             host_id: "local".to_string(),
             workspace_id: None,
+            incarnation: state.runtime_snapshot("bundled").incarnation.max(1),
         },
         Err(error) => {
             let reason = format!("无法启动 ACP 票据代理：{error}");
@@ -1110,6 +1111,7 @@ fn apply_external_locked(
                     backend_id: profile.id.clone(),
                     host_id: profile.id.clone(),
                     workspace_id: None,
+                    incarnation: state.runtime_snapshot(&profile.id).incarnation.max(1),
                 },
                 Err(error) => {
                     return Err(fail_start(
@@ -1223,6 +1225,7 @@ fn apply_external_stdio(
         backend_id: profile.id.clone(),
         host_id: "local".to_string(),
         workspace_id: None,
+        incarnation: state.runtime_snapshot(&profile.id).incarnation.max(1),
     };
     let bridge = match AcpBridge::start_child_stdio_with_credentials(
         ChildStdioPipes {

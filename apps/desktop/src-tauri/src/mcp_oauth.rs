@@ -508,11 +508,6 @@ pub fn open_browser(url: &str) -> Result<(), String> {
     }
 }
 
-#[cfg(not(windows))]
-pub fn open_browser(_url: &str) -> Result<(), String> {
-    Err("仅 Windows 支持打开浏览器".to_string())
-}
-
 #[tauri::command]
 pub async fn mcp_oauth_begin(host_id: String, server_id: String) -> Result<AuthStart, String> {
     let registry = crate::mcp_registry::load_registry(&crate::data_root()?)?;

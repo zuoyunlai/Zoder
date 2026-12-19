@@ -6,6 +6,7 @@ import { useT } from "../../i18n";
 import { redactText } from "../../redaction";
 import { useAppStore } from "../../state/store";
 import { UnsupportedNotice } from "../UnsupportedNotice";
+import { AuditUsagePanel } from "./AuditUsagePanel";
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -97,6 +98,8 @@ export function DiagnosticsSettings() {
           {t("生成当前会话的 Agent 诊断报告，包含系统、扩展、日志与错误。")}
         </p>
       </div>
+
+      <AuditUsagePanel backends={[]} />
 
       <div className="flex flex-wrap items-center gap-2">
         <button

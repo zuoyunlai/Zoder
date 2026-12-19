@@ -8,12 +8,15 @@
 #![allow(dead_code)]
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const GUIDE_VERSION: &str = "1.0.0";
 pub const ZODER_SERVER_ID: &str = "zoder";
@@ -40,16 +43,243 @@ pub fn guide() -> Guide {
     }
 }
 
-fn tool_descriptor() -> Value {
+pub const TOOL_NAMES: [&str; 14] = [
+    "list_backends",
+    "orchestrator_capabilities",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "task_ask",
+    "task_gate_create",
+    "task_gate_resolve",
+    "worker_done",
+    "thread_list",
+    "thread_read",
+    "thread_send",
+    "thread_interrupt",
+    "zoder_guide",
+];
+
+/// Default short-lived token lifetime for injected Zoder MCP entries (T038).
+pub const CALLER_TOKEN_TTL_SECS: u64 = 10 * 60;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallerScope {
+    pub backend_id: String,
+    pub incarnation: u64,
+    /// Thread that owns this injected entry, when known.
+    pub thread_id: Option<String>,
+    /// Cross-backend thread operations require a separate explicit grant.
+    pub cross_backend: bool,
+}
+
+#[derive(Clone, Debug)]
+struct TokenEntry {
+    scope: CallerScope,
+    expires_at: u64,
+}
+
+#[derive(Debug, Default)]
+pub struct CallerTokens {
+    tokens: HashMap<String, TokenEntry>,
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+impl CallerTokens {
+    pub fn issue(&mut self, scope: CallerScope, now: u64, ttl_secs: u64) -> String {
+        let token = crate::goose::generate_token();
+        self.tokens.insert(
+            token.clone(),
+            TokenEntry {
+                scope,
+                expires_at: now.saturating_add(ttl_secs.max(1)),
+            },
+        );
+        token
+    }
+
+    pub fn validate(&mut self, token: &str, now: u64) -> Option<CallerScope> {
+        match self.tokens.get(token) {
+            Some(entry) if entry.expires_at > now => Some(entry.scope.clone()),
+            Some(_) => {
+                self.tokens.remove(token);
+                None
+            }
+            None => None,
+        }
+    }
+
+    pub fn revoke(&mut self, token: &str) {
+        self.tokens.remove(token);
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.tokens.len()
+    }
+}
+
+/// Fingerprint the non-secret Zoder MCP target a grant confirms.
+pub fn zoder_trusted_hash(host_id: &str, backend_id: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(format!("zoder-mcp:{host_id}:{backend_id}").as_bytes());
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn expected_zoder_hash(
+    registry: &crate::mcp_registry::McpRegistryFile,
+    host_id: &str,
+    backend_id: &str,
+) -> Option<String> {
+    registry
+        .entries
+        .iter()
+        .find(|entry| entry.host_id == host_id && entry.server_id == ZODER_SERVER_ID)
+        .map(|entry| crate::mcp_registry::trusted_hash_for(entry, backend_id))
+}
+
+/// True when the backend holds an explicit, current grant for the Zoder MCP
+/// entry on this host/workspace and the entry's non-secret target still hashes
+/// to the grant's `trusted_hash`. There is no default injection.
+pub fn zoder_grant_present(
+    registry: &crate::mcp_registry::McpRegistryFile,
+    grants: &crate::mcp_registry::McpGrantsFile,
+    host_id: &str,
+    backend_id: &str,
+    workspace_id: Option<&str>,
+) -> bool {
+    let Some(expected) = expected_zoder_hash(registry, host_id, backend_id) else {
+        return false;
+    };
+    grants.grants.iter().any(|grant| {
+        grant.state == "on"
+            && grant.host_id == host_id
+            && grant.backend_id == backend_id
+            && grant.server_id == ZODER_SERVER_ID
+            && grant.trusted_hash == expected
+            && (grant.workspace_id.is_none() || grant.workspace_id.as_deref() == workspace_id)
+    })
+}
+
+/// Issues a short-lived caller token and returns the ACP `mcpServers` entry for
+/// one backend. Returns `None` (no injection) unless an explicit Zoder MCP
+/// grant exists for that host/backend/workspace.
+#[allow(clippy::too_many_arguments)]
+pub fn injection_entry(
+    registry: &crate::mcp_registry::McpRegistryFile,
+    grants: &crate::mcp_registry::McpGrantsFile,
+    tokens: &mut CallerTokens,
+    port: u16,
+    host_id: &str,
+    backend_id: &str,
+    incarnation: u64,
+    workspace_id: Option<&str>,
+    thread_id: Option<String>,
+    now: u64,
+) -> Option<Value> {
+    if incarnation == 0 || !zoder_grant_present(registry, grants, host_id, backend_id, workspace_id)
+    {
+        return None;
+    }
+    let token = tokens.issue(
+        CallerScope {
+            backend_id: backend_id.to_string(),
+            incarnation,
+            thread_id,
+            cross_backend: false,
+        },
+        now,
+        CALLER_TOKEN_TTL_SECS,
+    );
+    Some(json!({
+        "type": "http",
+        "name": ZODER_SERVER_ID,
+        "url": format!("http://127.0.0.1:{port}/mcp"),
+        "headers": [{ "name": "X-Zoder-Ticket", "value": token }]
+    }))
+}
+
+/// `runtime_ensure`: validates a caller token (backend + incarnation + expiry)
+/// and re-checks that its grant still exists with the expected trusted hash.
+#[allow(clippy::too_many_arguments)]
+pub fn runtime_ensure(
+    registry: &crate::mcp_registry::McpRegistryFile,
+    grants: &crate::mcp_registry::McpGrantsFile,
+    tokens: &mut CallerTokens,
+    token: &str,
+    host_id: &str,
+    backend_id: &str,
+    incarnation: u64,
+    workspace_id: Option<&str>,
+    now: u64,
+) -> Result<CallerScope, String> {
+    let scope = tokens
+        .validate(token, now)
+        .ok_or_else(|| "调用者令牌无效或已过期".to_string())?;
+    if scope.backend_id != backend_id || scope.incarnation != incarnation || incarnation == 0 {
+        return Err("调用者令牌与当前运行时 incarnation 不匹配".to_string());
+    }
+    if !zoder_grant_present(registry, grants, host_id, backend_id, workspace_id) {
+        return Err("Zoder MCP 授权已撤销或 trusted_hash 不匹配".to_string());
+    }
+    Ok(scope)
+}
+
+#[tauri::command]
+pub fn zoder_mcp_status() -> Value {
     json!({
-        "name": ZODER_TOOL_NAME,
-        "description": "Return Zoder's versioned capability guide.",
+        "serverId": ZODER_SERVER_ID,
+        "guideVersion": GUIDE_VERSION,
+        "tools": TOOL_NAMES,
+        "defaultInjected": false
+    })
+}
+
+fn tool_descriptor(name: &str) -> Value {
+    let description = if name == ZODER_TOOL_NAME {
+        "Return Zoder's versioned capability guide.".to_string()
+    } else {
+        format!("Zoder orchestration tool: {name}")
+    };
+    json!({
+        "name": name,
+        "description": description,
         "inputSchema": { "type": "object", "properties": {} }
     })
 }
 
 /// Pure JSON-RPC dispatch for the loopback server (testable without sockets).
 pub fn handle_rpc(body: &str) -> Option<Value> {
+    let scope = CallerScope {
+        backend_id: "master".to_string(),
+        incarnation: 1,
+        thread_id: None,
+        cross_backend: true,
+    };
+    let context = ServiceContext::new(
+        std::path::PathBuf::new(),
+        Vec::new(),
+        &now_secs().to_string(),
+    );
+    handle_rpc_with_service(body, &scope, &context)
+}
+
+/// JSON-RPC dispatch bound to one caller scope and service context (T039/T041/T042).
+pub fn handle_rpc_with_service(
+    body: &str,
+    scope: &CallerScope,
+    context: &ServiceContext,
+) -> Option<Value> {
     let request: Value = serde_json::from_str(body).ok()?;
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let method = request.get("method").and_then(Value::as_str).unwrap_or("");
@@ -59,22 +289,50 @@ pub fn handle_rpc(body: &str) -> Option<Value> {
             "serverInfo": { "name": "zoder", "version": env!("CARGO_PKG_VERSION") },
             "capabilities": { "tools": {} }
         }),
-        "tools/list" => json!({ "tools": [tool_descriptor()] }),
+        "tools/list" => {
+            let tools: Vec<Value> = TOOL_NAMES
+                .iter()
+                .map(|name| tool_descriptor(name))
+                .collect();
+            json!({ "tools": tools })
+        }
         "tools/call" => {
             let name = request
                 .pointer("/params/name")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            if name != ZODER_TOOL_NAME {
+            if !TOOL_NAMES.contains(&name) {
                 return Some(json!({
                     "jsonrpc": "2.0",
                     "id": id,
                     "error": { "code": -32602, "message": "unknown tool" }
                 }));
             }
-            json!({
-                "content": [{ "type": "text", "text": guide().markdown }]
-            })
+            let arguments = request
+                .pointer("/params/arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            match call_tool(context, scope, name, &arguments) {
+                Ok(value) => {
+                    if name == ZODER_TOOL_NAME {
+                        json!({
+                            "content": [{ "type": "text", "text": guide().markdown }]
+                        })
+                    } else {
+                        json!({
+                            "content": [{ "type": "text", "text": value.to_string() }],
+                            "structuredContent": value
+                        })
+                    }
+                }
+                Err(message) => {
+                    return Some(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": { "code": -32602, "message": message }
+                    }))
+                }
+            }
         }
         _ => {
             return Some(json!({
@@ -159,6 +417,7 @@ fn respond(stream: &mut TcpStream, status: &str, body: &str) {
 pub struct ZoderMcpServer {
     pub port: u16,
     pub ticket: String,
+    tokens: Arc<std::sync::Mutex<CallerTokens>>,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
@@ -171,6 +430,8 @@ impl ZoderMcpServer {
         let stop = Arc::new(AtomicBool::new(false));
         let accept_stop = Arc::clone(&stop);
         let accept_ticket = ticket.clone();
+        let accept_tokens = Arc::new(std::sync::Mutex::new(CallerTokens::default()));
+        let server_tokens = Arc::clone(&accept_tokens);
         let handle = thread::spawn(move || {
             while !accept_stop.load(Ordering::SeqCst) {
                 match listener.accept() {
@@ -180,10 +441,25 @@ impl ZoderMcpServer {
                             respond(&mut stream, "400 Bad Request", "{}");
                             continue;
                         };
-                        if !constant_time_eq(presented.as_bytes(), accept_ticket.as_bytes()) {
+                        let is_master =
+                            constant_time_eq(presented.as_bytes(), accept_ticket.as_bytes());
+                        let caller = if is_master {
+                            Some(CallerScope {
+                                backend_id: "master".to_string(),
+                                incarnation: 1,
+                                thread_id: None,
+                                cross_backend: true,
+                            })
+                        } else {
+                            accept_tokens
+                                .lock()
+                                .ok()
+                                .and_then(|mut tokens| tokens.validate(&presented, now_secs()))
+                        };
+                        let Some(caller) = caller else {
                             respond(&mut stream, "401 Unauthorized", "{}");
                             continue;
-                        }
+                        };
                         let mut parts = request_line.split_whitespace();
                         let method = parts.next().unwrap_or_default();
                         let target = parts.next().unwrap_or_default();
@@ -191,7 +467,13 @@ impl ZoderMcpServer {
                             respond(&mut stream, "404 Not Found", "{}");
                             continue;
                         }
-                        match handle_rpc(&body) {
+                        let root = crate::data_root().unwrap_or_default();
+                        let context = ServiceContext::new(
+                            root.clone(),
+                            load_delegate_targets(&root),
+                            &now_secs().to_string(),
+                        );
+                        match handle_rpc_with_service(&body, &caller, &context) {
                             Some(response) => respond(&mut stream, "200 OK", &response.to_string()),
                             None => respond(&mut stream, "400 Bad Request", "{}"),
                         }
@@ -203,10 +485,65 @@ impl ZoderMcpServer {
         Ok(Self {
             port,
             ticket,
+            tokens: server_tokens,
             stop,
             handle: Some(handle),
         })
     }
+}
+
+impl ZoderMcpServer {
+    pub fn issue_caller(&self, scope: CallerScope, now: u64, ttl_secs: u64) -> String {
+        self.tokens
+            .lock()
+            .map(|mut tokens| tokens.issue(scope, now, ttl_secs))
+            .unwrap_or_default()
+    }
+
+    /// Issues a short-lived caller token and builds the ACP entry for this
+    /// server when the backend holds a current Zoder MCP grant.
+    #[allow(clippy::too_many_arguments)]
+    pub fn injection_for(
+        &self,
+        registry: &crate::mcp_registry::McpRegistryFile,
+        grants: &crate::mcp_registry::McpGrantsFile,
+        host_id: &str,
+        backend_id: &str,
+        incarnation: u64,
+        workspace_id: Option<&str>,
+        thread_id: Option<String>,
+        now: u64,
+    ) -> Option<Value> {
+        let mut tokens = self.tokens.lock().ok()?;
+        injection_entry(
+            registry,
+            grants,
+            &mut tokens,
+            self.port,
+            host_id,
+            backend_id,
+            incarnation,
+            workspace_id,
+            thread_id,
+            now,
+        )
+    }
+}
+
+/// Process-wide Zoder MCP loopback server, started lazily on first injection.
+pub fn global_server() -> Result<Arc<ZoderMcpServer>, String> {
+    static SERVER: std::sync::OnceLock<std::sync::Mutex<Option<Arc<ZoderMcpServer>>>> =
+        std::sync::OnceLock::new();
+    let cell = SERVER.get_or_init(|| std::sync::Mutex::new(None));
+    let mut guard = cell
+        .lock()
+        .map_err(|_| "Zoder MCP 服务锁不可用".to_string())?;
+    if let Some(server) = guard.as_ref() {
+        return Ok(Arc::clone(server));
+    }
+    let server = Arc::new(ZoderMcpServer::start().map_err(|error| error.to_string())?);
+    *guard = Some(Arc::clone(&server));
+    Ok(server)
 }
 
 impl Drop for ZoderMcpServer {
@@ -219,6 +556,690 @@ impl Drop for ZoderMcpServer {
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
+    }
+}
+
+// ---- P3 T039/T041/T042 service layer -------------------------------------
+
+pub const MAX_CHILDREN: usize = 8;
+pub const MAX_DEPTH: usize = 2;
+pub const MAX_CONCURRENCY: usize = 4;
+pub const MAX_SYNC_BUDGET_SECS: u64 = 30;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DelegateTarget {
+    pub backend_id: String,
+    pub trusted: bool,
+    pub enabled: bool,
+    pub delegable: bool,
+    pub models: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OrchestrationPolicyFile {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    targets: Vec<PolicyTarget>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PolicyTarget {
+    backend_id: String,
+    #[serde(default)]
+    trusted: bool,
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    delegable: bool,
+    #[serde(default)]
+    models: Vec<String>,
+}
+
+/// Loads the delegation allowlist (`orchestration-policy.json`). Missing or
+/// malformed files yield an empty list, so nothing becomes delegable by default.
+pub fn load_delegate_targets(root: &std::path::Path) -> Vec<DelegateTarget> {
+    let path = root.join("orchestration-policy.json");
+    let Ok(bytes) = std::fs::read(&path) else {
+        return Vec::new();
+    };
+    if bytes.len() > crate::persist::DEFAULT_MAX_BYTES {
+        return Vec::new();
+    }
+    let Ok(file) = serde_json::from_slice::<OrchestrationPolicyFile>(&bytes) else {
+        return Vec::new();
+    };
+    if file.version != 0 && file.version != 1 {
+        return Vec::new();
+    }
+    file.targets
+        .into_iter()
+        .map(|target| DelegateTarget {
+            backend_id: target.backend_id,
+            trusted: target.trusted,
+            enabled: target.enabled,
+            delegable: target.delegable,
+            models: target.models,
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug)]
+pub struct ServiceContext {
+    pub root: std::path::PathBuf,
+    pub targets: Vec<DelegateTarget>,
+    pub parent_busy: bool,
+    pub requires_human: bool,
+    pub now_iso: String,
+}
+
+impl ServiceContext {
+    pub fn new(root: std::path::PathBuf, targets: Vec<DelegateTarget>, now_iso: &str) -> Self {
+        Self {
+            root,
+            targets,
+            parent_busy: false,
+            requires_human: false,
+            now_iso: now_iso.to_string(),
+        }
+    }
+}
+
+fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| format!("缺少参数：{key}"))
+}
+
+fn opt_str(args: &Value, key: &str) -> Option<String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+fn permission_rank(mode: Option<&str>) -> i32 {
+    match mode.map(str::trim) {
+        None | Some("default") | Some("ask") => 1,
+        Some("read-only") | Some("plan") => 0,
+        Some("accept-edits") | Some("workspace-write") => 2,
+        _ => 3,
+    }
+}
+
+fn descendants(
+    threads: &[crate::thread_store::ZoderThread],
+    root: &str,
+    out: &mut Vec<crate::thread_store::ZoderThread>,
+) {
+    if let Some(thread) = threads.iter().find(|thread| thread.thread_id == root) {
+        if !out.iter().any(|seen| seen.thread_id == thread.thread_id) {
+            out.push(thread.clone());
+        }
+    }
+    for child in threads
+        .iter()
+        .filter(|thread| thread.parent_thread_id.as_deref() == Some(root))
+    {
+        if out.iter().any(|seen| seen.thread_id == child.thread_id) {
+            continue;
+        }
+        out.push(child.clone());
+        descendants(threads, &child.thread_id, out);
+    }
+}
+
+fn visible_threads(
+    context: &ServiceContext,
+    scope: &CallerScope,
+) -> Result<Vec<crate::thread_store::ZoderThread>, String> {
+    let caller_thread = scope
+        .thread_id
+        .as_deref()
+        .ok_or_else(|| "调用者令牌缺少线程作用域".to_string())?;
+    let threads = crate::thread_store::load(&context.root)?.threads;
+    let mut all = Vec::new();
+    descendants(&threads, caller_thread, &mut all);
+    Ok(all
+        .into_iter()
+        .filter(|thread| thread.backend_id == scope.backend_id || scope.cross_backend)
+        .collect())
+}
+
+fn authorize_thread(
+    context: &ServiceContext,
+    scope: &CallerScope,
+    thread_id: &str,
+) -> Result<crate::thread_store::ZoderThread, String> {
+    visible_threads(context, scope)?
+        .into_iter()
+        .find(|thread| thread.thread_id == thread_id)
+        .ok_or_else(|| "线程不存在或无权访问".to_string())
+}
+
+fn authorize_worker(
+    root: &std::path::Path,
+    scope: &CallerScope,
+    task_id: &str,
+    dispatch_id: &str,
+) -> Result<crate::orchestration::Dispatch, String> {
+    let file = crate::orchestration::load(root)?;
+    let dispatch = file
+        .dispatches
+        .iter()
+        .find(|dispatch| dispatch.dispatch_id == dispatch_id && dispatch.task_id == task_id)
+        .ok_or_else(|| "dispatch 不存在或不属于该任务".to_string())?;
+    if scope.thread_id.as_deref() != Some(dispatch.thread_id.as_str())
+        || scope.backend_id != dispatch.backend_id
+    {
+        return Err("越权：调用者不是该 dispatch 的 worker".to_string());
+    }
+    Ok(dispatch.clone())
+}
+
+fn authorize_coordinator(
+    root: &std::path::Path,
+    scope: &CallerScope,
+    task_id: &str,
+) -> Result<crate::orchestration::Task, String> {
+    let file = crate::orchestration::load(root)?;
+    let task = file
+        .tasks
+        .iter()
+        .find(|task| task.task_id == task_id)
+        .ok_or_else(|| format!("任务不存在：{task_id}"))?;
+    match task.parent_thread_id.as_deref() {
+        Some(parent) if scope.thread_id.as_deref() == Some(parent) => Ok(task.clone()),
+        None if scope.thread_id.is_none() => Ok(task.clone()),
+        _ => Err("越权：只有协调者线程可以执行该操作".to_string()),
+    }
+}
+
+fn thread_depth(threads: &[crate::thread_store::ZoderThread], thread_id: &str) -> usize {
+    let mut depth = 0;
+    let mut current = threads
+        .iter()
+        .find(|thread| thread.thread_id == thread_id)
+        .and_then(|thread| thread.parent_thread_id.as_deref());
+    while let Some(parent) = current {
+        depth += 1;
+        if depth > 16 {
+            break;
+        }
+        current = threads
+            .iter()
+            .find(|thread| thread.thread_id == parent)
+            .and_then(|thread| thread.parent_thread_id.as_deref());
+    }
+    depth
+}
+
+fn delivery_mode(context: &ServiceContext, parent_thread_id: Option<&str>) -> &'static str {
+    let Some(parent) = parent_thread_id else {
+        return "query_only";
+    };
+    let exists = crate::thread_store::load(&context.root)
+        .map(|file| file.threads.iter().any(|thread| thread.thread_id == parent))
+        .unwrap_or(false);
+    if !exists {
+        return "query_only";
+    }
+    if context.parent_busy {
+        "queued"
+    } else {
+        "prompt"
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tool_delegate_task(
+    context: &ServiceContext,
+    scope: &CallerScope,
+    args: &Value,
+) -> Result<Value, String> {
+    let caller_thread = scope
+        .thread_id
+        .as_deref()
+        .ok_or_else(|| "调用者令牌缺少线程作用域".to_string())?;
+    let task_id = arg_str(args, "taskId")?;
+    let dispatch_id = arg_str(args, "dispatchId")?;
+    let spec = arg_str(args, "spec")?;
+    let backend_id = arg_str(args, "backendId")?;
+    let target = context
+        .targets
+        .iter()
+        .find(|target| target.backend_id == backend_id)
+        .filter(|target| target.trusted && target.enabled && target.delegable)
+        .ok_or_else(|| "目标后端未被信任、未启用或不允许被委派".to_string())?;
+    let requested_model = opt_str(args, "model");
+    if let Some(model) = requested_model.as_deref() {
+        if !target.models.iter().any(|candidate| candidate == model) {
+            return Err("目标后端未声明该模型".to_string());
+        }
+    }
+    let threads = crate::thread_store::load(&context.root)?.threads;
+    let parent = threads
+        .iter()
+        .find(|thread| thread.thread_id == caller_thread)
+        .ok_or_else(|| "父线程不存在".to_string())?
+        .clone();
+    if parent.backend_id != scope.backend_id {
+        return Err("越权：调用者与父线程后端不一致".to_string());
+    }
+    let requested_permission = opt_str(args, "permissionMode");
+    if permission_rank(requested_permission.as_deref())
+        > permission_rank(parent.permission_mode.as_deref())
+    {
+        return Err("权限不得宽于父线程".to_string());
+    }
+    let effective_permission = requested_permission
+        .clone()
+        .or_else(|| parent.permission_mode.clone());
+    let children = threads
+        .iter()
+        .filter(|thread| thread.parent_thread_id.as_deref() == Some(caller_thread))
+        .count();
+    if children >= MAX_CHILDREN {
+        return Err(format!("超过子线程数量上限（{MAX_CHILDREN}）"));
+    }
+    if thread_depth(&threads, caller_thread) >= MAX_DEPTH {
+        return Err(format!("超过委派深度上限（{MAX_DEPTH}）"));
+    }
+    let file = crate::orchestration::load(&context.root)?;
+    let active = file
+        .tasks
+        .iter()
+        .filter(|task| task.parent_thread_id.as_deref() == Some(caller_thread))
+        .filter(|task| {
+            matches!(
+                task.status,
+                crate::orchestration::TaskStatus::Pending
+                    | crate::orchestration::TaskStatus::Ready
+                    | crate::orchestration::TaskStatus::Dispatched
+            )
+        })
+        .count();
+    if active >= MAX_CONCURRENCY {
+        return Err(format!("超过并发委派上限（{MAX_CONCURRENCY}）"));
+    }
+    let mode = opt_str(args, "mode").unwrap_or_else(|| "async".to_string());
+    if mode != "async" && mode != "sync" {
+        return Err("委派模式只能是 async 或 sync".to_string());
+    }
+    let mut sync_timeout = false;
+    if mode == "sync" {
+        let budget = args
+            .get("waitBudgetSecs")
+            .and_then(Value::as_u64)
+            .unwrap_or(MAX_SYNC_BUDGET_SECS);
+        if budget > MAX_SYNC_BUDGET_SECS {
+            return Err(format!("同步等待预算不能超过 {MAX_SYNC_BUDGET_SECS} 秒"));
+        }
+        // No blocking wait happens inside this pure dispatch layer: the task
+        // keeps running in the background and the caller receives pending.
+        sync_timeout = true;
+    }
+    crate::orchestration::create_task(
+        &context.root,
+        task_id,
+        spec,
+        Some(caller_thread.to_string()),
+        &context.now_iso,
+    )?;
+    crate::orchestration::mark_ready(&context.root, task_id, &context.now_iso)?;
+    let child_thread_id =
+        opt_str(args, "childThreadId").unwrap_or_else(|| format!("{task_id}-child"));
+    let requested = json!({
+        "backendId": target.backend_id,
+        "model": requested_model,
+        "permissionMode": requested_permission,
+    });
+    let effective = json!({
+        "backendId": target.backend_id,
+        "model": requested_model,
+        "permissionMode": effective_permission,
+    });
+    let idempotency_key =
+        opt_str(args, "idempotencyKey").unwrap_or_else(|| format!("{task_id}:{dispatch_id}"));
+    crate::orchestration::dispatch_task(
+        &context.root,
+        dispatch_id,
+        task_id,
+        target.backend_id.as_str(),
+        &child_thread_id,
+        &idempotency_key,
+        Some(requested.to_string()),
+        Some(effective.to_string()),
+        &context.now_iso,
+    )?;
+    let title: String = spec.chars().take(80).collect();
+    let child = crate::thread_store::ZoderThread {
+        thread_id: child_thread_id.clone(),
+        backend_id: target.backend_id.clone(),
+        acp_session_id: None,
+        workspace: parent.workspace.clone(),
+        workspace_scope: parent.workspace_scope.clone(),
+        host_id: parent.host_id.clone(),
+        title,
+        relation: crate::thread_store::ThreadRelation::Delegated,
+        parent_thread_id: Some(caller_thread.to_string()),
+        permission_mode: effective_permission,
+        isolation: Some(crate::thread_store::ThreadIsolation::Shared),
+        created_at: context.now_iso.clone(),
+        updated_at: context.now_iso.clone(),
+    };
+    crate::thread_store::upsert(&context.root, child)?;
+    Ok(json!({
+        "taskId": task_id,
+        "dispatchId": dispatch_id,
+        "threadId": child_thread_id,
+        "mode": mode,
+        "status": if sync_timeout { "pending" } else { "dispatched" },
+        "taskState": "dispatched",
+        "waitTimeout": sync_timeout,
+        "requested": requested,
+        "effective": effective,
+    }))
+}
+
+fn tool_worker_done(
+    context: &ServiceContext,
+    scope: &CallerScope,
+    args: &Value,
+) -> Result<Value, String> {
+    let task_id = arg_str(args, "taskId")?;
+    let dispatch_id = arg_str(args, "dispatchId")?;
+    authorize_worker(&context.root, scope, task_id, dispatch_id)?;
+    let outcome = match arg_str(args, "outcome")? {
+        "succeeded" => crate::orchestration::DispatchOutcome::Succeeded,
+        "failed" => crate::orchestration::DispatchOutcome::Failed,
+        _ => return Err("outcome 只能是 succeeded 或 failed".to_string()),
+    };
+    let result = opt_str(args, "result");
+    let task = crate::orchestration::complete_dispatch(
+        &context.root,
+        task_id,
+        dispatch_id,
+        outcome,
+        result.clone(),
+        &context.now_iso,
+    )?;
+    let delivery = delivery_mode(context, task.parent_thread_id.as_deref());
+    let mut response = json!({
+        "taskId": task_id,
+        "dispatchId": dispatch_id,
+        "status": task.status,
+        "delivery": delivery,
+    });
+    if delivery == "prompt" || delivery == "queued" {
+        let wake = format!(
+            "[system] 子线程 {} 已完成委派任务 {}（{}）\n结果：{}",
+            scope.thread_id.as_deref().unwrap_or(""),
+            task_id,
+            if outcome == crate::orchestration::DispatchOutcome::Succeeded {
+                "succeeded"
+            } else {
+                "failed"
+            },
+            result.unwrap_or_default()
+        );
+        let message_id = format!("wake-{task_id}-{dispatch_id}");
+        let _ = crate::orchestration::record_message(
+            &context.root,
+            crate::orchestration::Message {
+                message_id,
+                dispatch_id: Some(dispatch_id.to_string()),
+                task_id: Some(task_id.to_string()),
+                kind: "wake".to_string(),
+                body: wake.clone(),
+                answer: None,
+                answered_by: None,
+            },
+        );
+        response["wakePrompt"] = Value::String(wake);
+    }
+    Ok(response)
+}
+
+fn tool_task_ask(
+    context: &ServiceContext,
+    scope: &CallerScope,
+    args: &Value,
+) -> Result<Value, String> {
+    let dispatch_id = arg_str(args, "dispatchId")?;
+    let task_id = arg_str(args, "taskId")?;
+    let message_id = arg_str(args, "messageId")?;
+    let body = arg_str(args, "body")?;
+    authorize_worker(&context.root, scope, task_id, dispatch_id)?;
+    crate::orchestration::record_message(
+        &context.root,
+        crate::orchestration::Message {
+            message_id: message_id.to_string(),
+            dispatch_id: Some(dispatch_id.to_string()),
+            task_id: Some(task_id.to_string()),
+            kind: "ask".to_string(),
+            body: body.to_string(),
+            answer: None,
+            answered_by: None,
+        },
+    )?;
+    let delivery = if context.parent_busy || context.requires_human {
+        "ui_card"
+    } else {
+        "parent_thread"
+    };
+    Ok(json!({ "messageId": message_id, "delivery": delivery, "kind": "ask" }))
+}
+
+fn tool_task_gate_create(
+    context: &ServiceContext,
+    scope: &CallerScope,
+    args: &Value,
+) -> Result<Value, String> {
+    let task_id = arg_str(args, "taskId")?;
+    authorize_coordinator(&context.root, scope, task_id)?;
+    let gate_id = arg_str(args, "gateId")?;
+    let question = arg_str(args, "question")?;
+    let options = args
+        .get("options")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let gate = crate::orchestration::create_gate(
+        &context.root,
+        crate::orchestration::Gate {
+            gate_id: gate_id.to_string(),
+            task_id: task_id.to_string(),
+            question: question.to_string(),
+            options,
+            resolution: None,
+            answered_by: None,
+        },
+    )?;
+    Ok(json!({ "gateId": gate.gate_id, "taskId": gate.task_id, "options": gate.options }))
+}
+
+fn tool_task_gate_resolve(
+    context: &ServiceContext,
+    scope: &CallerScope,
+    args: &Value,
+) -> Result<Value, String> {
+    let gate_id = arg_str(args, "gateId")?;
+    let answer = arg_str(args, "answer")?;
+    let file = crate::orchestration::load(&context.root)?;
+    let gate = file
+        .gates
+        .iter()
+        .find(|gate| gate.gate_id == gate_id)
+        .ok_or_else(|| format!("决策门不存在：{gate_id}"))?;
+    authorize_coordinator(&context.root, scope, &gate.task_id)?;
+    let answered_by = format!(
+        "{}:{}",
+        scope.backend_id,
+        scope.thread_id.as_deref().unwrap_or("coordinator")
+    );
+    let gate = crate::orchestration::resolve_gate(&context.root, gate_id, answer, &answered_by)?;
+    Ok(json!({
+        "gateId": gate.gate_id,
+        "resolution": gate.resolution,
+        "answeredBy": gate.answered_by,
+    }))
+}
+
+fn tool_task_status(
+    context: &ServiceContext,
+    scope: &CallerScope,
+    args: &Value,
+) -> Result<Value, String> {
+    let task_id = arg_str(args, "taskId")?;
+    let file = crate::orchestration::load(&context.root)?;
+    let task = file
+        .tasks
+        .iter()
+        .find(|task| task.task_id == task_id)
+        .ok_or_else(|| format!("任务不存在：{task_id}"))?;
+    let dispatches: Vec<_> = file
+        .dispatches
+        .iter()
+        .filter(|dispatch| dispatch.task_id == task_id)
+        .cloned()
+        .collect();
+    let authorized = match scope.thread_id.as_deref() {
+        None => true,
+        Some(thread) => {
+            task.parent_thread_id.as_deref() == Some(thread)
+                || dispatches.iter().any(|dispatch| {
+                    dispatch.thread_id == thread && dispatch.backend_id == scope.backend_id
+                })
+        }
+    };
+    if !authorized {
+        return Err("任务不存在或无权访问".to_string());
+    }
+    Ok(json!({ "task": task, "dispatches": dispatches }))
+}
+
+fn tool_task_cancel(
+    context: &ServiceContext,
+    scope: &CallerScope,
+    args: &Value,
+) -> Result<Value, String> {
+    let task_id = arg_str(args, "taskId")?;
+    authorize_coordinator(&context.root, scope, task_id)?;
+    let task = crate::orchestration::cancel_task(&context.root, task_id, &context.now_iso)?;
+    Ok(json!({ "taskId": task.task_id, "status": task.status, "reason": task.blocked_reason }))
+}
+
+/// Dispatches one Zoder MCP tool call under `scope`. Permission approvals have
+/// no tool here and are explicitly refused.
+pub fn call_tool(
+    context: &ServiceContext,
+    scope: &CallerScope,
+    tool: &str,
+    args: &Value,
+) -> Result<Value, String> {
+    if tool.to_ascii_lowercase().contains("permission")
+        || tool.to_ascii_lowercase().contains("approve")
+    {
+        return Err("权限审批只能由用户在 UI 回答，Zoder MCP 不提供代答工具".to_string());
+    }
+    match tool {
+        "zoder_guide" => Ok(json!({
+            "content": [{ "type": "text", "text": guide().markdown }],
+            "version": GUIDE_VERSION
+        })),
+        "orchestrator_capabilities" => Ok(json!({
+            "tools": TOOL_NAMES,
+            "limits": {
+                "maxChildren": MAX_CHILDREN,
+                "maxDepth": MAX_DEPTH,
+                "maxConcurrency": MAX_CONCURRENCY
+            },
+            "asyncByDefault": true,
+            "syncBudgetMaxSecs": MAX_SYNC_BUDGET_SECS,
+            "permissionApprovalViaMcp": false
+        })),
+        "list_backends" => {
+            let rows: Vec<Value> = context
+                .targets
+                .iter()
+                .filter(|target| target.trusted && target.enabled && target.delegable)
+                .map(|target| json!({ "backendId": target.backend_id, "models": target.models }))
+                .collect();
+            Ok(json!({ "backends": rows }))
+        }
+        "delegate_task" => tool_delegate_task(context, scope, args),
+        "worker_done" => tool_worker_done(context, scope, args),
+        "task_ask" => tool_task_ask(context, scope, args),
+        "task_gate_create" => tool_task_gate_create(context, scope, args),
+        "task_gate_resolve" => tool_task_gate_resolve(context, scope, args),
+        "task_status" => tool_task_status(context, scope, args),
+        "task_cancel" => tool_task_cancel(context, scope, args),
+        "thread_list" => {
+            let rows: Vec<Value> = visible_threads(context, scope)?
+                .into_iter()
+                .map(|thread| {
+                    json!({
+                        "threadId": thread.thread_id,
+                        "backendId": thread.backend_id,
+                        "title": thread.title,
+                        "parentThreadId": thread.parent_thread_id
+                    })
+                })
+                .collect();
+            Ok(json!({ "threads": rows }))
+        }
+        "thread_read" => {
+            let thread_id = arg_str(args, "threadId")?;
+            let thread = authorize_thread(context, scope, thread_id)?;
+            Ok(json!({
+                "threadId": thread.thread_id,
+                "backendId": thread.backend_id,
+                "title": thread.title,
+                "parentThreadId": thread.parent_thread_id
+            }))
+        }
+        "thread_send" => {
+            let thread_id = arg_str(args, "threadId")?;
+            let message_id = arg_str(args, "messageId")?;
+            let body = arg_str(args, "body")?;
+            let thread = authorize_thread(context, scope, thread_id)?;
+            if thread.backend_id != scope.backend_id && !scope.cross_backend {
+                return Err("线程不存在或无权访问".to_string());
+            }
+            crate::orchestration::record_message(
+                &context.root,
+                crate::orchestration::Message {
+                    message_id: message_id.to_string(),
+                    dispatch_id: None,
+                    task_id: None,
+                    kind: "thread_send".to_string(),
+                    body: format!("to={thread_id}:{body}"),
+                    answer: None,
+                    answered_by: None,
+                },
+            )?;
+            Ok(json!({ "threadId": thread_id, "messageId": message_id, "delivered": true }))
+        }
+        "thread_interrupt" => {
+            let thread_id = arg_str(args, "threadId")?;
+            let thread = authorize_thread(context, scope, thread_id)?;
+            if thread.backend_id != scope.backend_id && !scope.cross_backend {
+                return Err("线程不存在或无权访问".to_string());
+            }
+            Ok(json!({ "threadId": thread_id, "interrupted": true }))
+        }
+        other => Err(format!("未知工具：{other}")),
     }
 }
 
@@ -273,5 +1294,820 @@ mod tests {
         assert_eq!(unknown_tool["error"]["code"], -32602);
         let unknown_method = handle_rpc(r#"{"jsonrpc":"2.0","id":4,"method":"x"}"#).unwrap();
         assert_eq!(unknown_method["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn t038_default_no_injection_then_grant_and_short_lived_token_validation() {
+        use crate::mcp_registry::{
+            grant_clear, grant_set, load_grants, load_registry, upsert_entry, McpRegistryEntry,
+        };
+        let root = std::env::temp_dir().join(format!(
+            "zoder-zoder-mcp-{}-{}",
+            std::process::id(),
+            now_secs()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let entry = McpRegistryEntry {
+            server_id: ZODER_SERVER_ID.to_string(),
+            host_id: "local".to_string(),
+            name: "Zoder".to_string(),
+            transport: "http".to_string(),
+            command: String::new(),
+            args: Vec::new(),
+            cwd: String::new(),
+            url: "http://127.0.0.1:1/mcp".to_string(),
+            env_names: Vec::new(),
+            header_names: Vec::new(),
+            workspace_overrides: Vec::new(),
+            status: "ok".to_string(),
+            oauth: false,
+            source: "manual".to_string(),
+        };
+        upsert_entry(&root, entry).unwrap();
+        let registry = load_registry(&root).unwrap();
+        let mut tokens = CallerTokens::default();
+        // Default: nothing is injected.
+        let grants = load_grants(&root).unwrap();
+        assert!(injection_entry(
+            &registry,
+            &grants,
+            &mut tokens,
+            4321,
+            "local",
+            "claude-code",
+            3,
+            None,
+            None,
+            100
+        )
+        .is_none());
+        assert_eq!(tokens.len(), 0);
+
+        grant_set(&root, "local", "claude-code", None, ZODER_SERVER_ID, None).unwrap();
+        let grants = load_grants(&root).unwrap();
+        assert!(!zoder_grant_present(
+            &registry,
+            &grants,
+            "remote",
+            "claude-code",
+            None
+        ));
+        assert!(!zoder_grant_present(
+            &registry, &grants, "local", "codex", None
+        ));
+        let injected = injection_entry(
+            &registry,
+            &grants,
+            &mut tokens,
+            4321,
+            "local",
+            "claude-code",
+            3,
+            None,
+            Some("t1".to_string()),
+            100,
+        )
+        .expect("granted backend receives an entry");
+        assert_eq!(injected["name"], ZODER_SERVER_ID);
+        assert_eq!(injected["url"], "http://127.0.0.1:4321/mcp");
+        let token = injected["headers"][0]["value"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let scope = runtime_ensure(
+            &registry,
+            &grants,
+            &mut tokens,
+            &token,
+            "local",
+            "claude-code",
+            3,
+            None,
+            101,
+        )
+        .unwrap();
+        assert_eq!(scope.backend_id, "claude-code");
+        assert_eq!(scope.incarnation, 3);
+        assert_eq!(scope.thread_id.as_deref(), Some("t1"));
+        // Wrong incarnation and expired token are rejected.
+        assert!(runtime_ensure(
+            &registry,
+            &grants,
+            &mut tokens,
+            &token,
+            "local",
+            "claude-code",
+            4,
+            None,
+            101,
+        )
+        .is_err());
+        assert!(runtime_ensure(
+            &registry,
+            &grants,
+            &mut tokens,
+            &token,
+            "local",
+            "claude-code",
+            3,
+            None,
+            100 + CALLER_TOKEN_TTL_SECS + 1,
+        )
+        .is_err());
+
+        // Re-issue, then revoke the grant: runtime_ensure rejects it.
+        let injected = injection_entry(
+            &registry,
+            &grants,
+            &mut tokens,
+            4321,
+            "local",
+            "claude-code",
+            3,
+            None,
+            None,
+            200,
+        )
+        .unwrap();
+        let token2 = injected["headers"][0]["value"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        grant_clear(&root, "local", "claude-code", None, ZODER_SERVER_ID).unwrap();
+        let revoked = load_grants(&root).unwrap();
+        assert!(runtime_ensure(
+            &registry,
+            &revoked,
+            &mut tokens,
+            &token2,
+            "local",
+            "claude-code",
+            3,
+            None,
+            201,
+        )
+        .is_err());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn t038_server_accepts_issued_caller_token_and_rejects_expired_or_unknown() {
+        let server = ZoderMcpServer::start().unwrap();
+        let token = server.issue_caller(
+            CallerScope {
+                backend_id: "claude-code".to_string(),
+                incarnation: 2,
+                thread_id: Some("t1".to_string()),
+                cross_backend: false,
+            },
+            now_secs(),
+            60,
+        );
+        let tools = post(
+            server.port,
+            &token,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+        );
+        assert!(tools.contains("delegate_task"));
+        assert!(tools.contains(ZODER_TOOL_NAME));
+        let rejected = post(
+            server.port,
+            "unknown-token",
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+        );
+        assert!(rejected.starts_with("HTTP/1.1 401"));
+    }
+
+    fn test_thread(
+        thread_id: &str,
+        backend_id: &str,
+        parent: Option<&str>,
+        title: &str,
+    ) -> crate::thread_store::ZoderThread {
+        crate::thread_store::ZoderThread {
+            thread_id: thread_id.to_string(),
+            backend_id: backend_id.to_string(),
+            acp_session_id: None,
+            workspace: "C:\\work".to_string(),
+            workspace_scope: "local".to_string(),
+            host_id: "local".to_string(),
+            title: title.to_string(),
+            relation: if parent.is_some() {
+                crate::thread_store::ThreadRelation::Delegated
+            } else {
+                crate::thread_store::ThreadRelation::Main
+            },
+            parent_thread_id: parent.map(str::to_string),
+            permission_mode: None,
+            isolation: Some(crate::thread_store::ThreadIsolation::Shared),
+            created_at: "1".to_string(),
+            updated_at: "1".to_string(),
+        }
+    }
+
+    fn service_root(
+        label: &str,
+        threads: &[crate::thread_store::ZoderThread],
+    ) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "zoder-svc-{label}-{}-{}",
+            std::process::id(),
+            now_secs()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        for thread in threads {
+            crate::thread_store::upsert(&root, thread.clone()).unwrap();
+        }
+        root
+    }
+
+    fn test_targets() -> Vec<DelegateTarget> {
+        vec![
+            DelegateTarget {
+                backend_id: "codex".to_string(),
+                trusted: true,
+                enabled: true,
+                delegable: true,
+                models: vec!["gpt-5".to_string()],
+            },
+            DelegateTarget {
+                backend_id: "untrusted".to_string(),
+                trusted: false,
+                enabled: true,
+                delegable: true,
+                models: vec!["m".to_string()],
+            },
+            DelegateTarget {
+                backend_id: "not-delegable".to_string(),
+                trusted: true,
+                enabled: true,
+                delegable: false,
+                models: vec!["m".to_string()],
+            },
+        ]
+    }
+
+    fn parent_scope() -> CallerScope {
+        CallerScope {
+            backend_id: "claude-code".to_string(),
+            incarnation: 1,
+            thread_id: Some("p1".to_string()),
+            cross_backend: false,
+        }
+    }
+
+    #[test]
+    fn t039_thread_scope_caps_backends_and_refuses_permission_tools() {
+        let root = service_root(
+            "scope",
+            &[
+                test_thread("p1", "claude-code", None, "Parent"),
+                test_thread("c1", "codex", Some("p1"), "Secret child title"),
+                test_thread("o1", "codex", None, "Hidden other"),
+            ],
+        );
+        let context = ServiceContext::new(root.clone(), test_targets(), "10");
+        let scope = parent_scope();
+
+        let backend_rows = call_tool(&context, &scope, "list_backends", &json!({})).unwrap();
+        let ids: Vec<&str> = backend_rows["backends"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["backendId"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["codex"]);
+
+        let listed = call_tool(&context, &scope, "thread_list", &json!({})).unwrap();
+        let listed_ids: Vec<&str> = listed["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["threadId"].as_str().unwrap())
+            .collect();
+        assert_eq!(listed_ids, vec!["p1"]);
+
+        let read_err =
+            call_tool(&context, &scope, "thread_read", &json!({"threadId": "c1"})).unwrap_err();
+        assert!(!read_err.contains("Secret child title"));
+        assert!(call_tool(&context, &scope, "thread_read", &json!({"threadId": "o1"})).is_err());
+        assert!(call_tool(
+            &context,
+            &scope,
+            "thread_send",
+            &json!({"threadId": "c1", "messageId": "m1", "body": "hi"})
+        )
+        .is_err());
+        assert!(call_tool(
+            &context,
+            &scope,
+            "thread_interrupt",
+            &json!({"threadId": "c1"})
+        )
+        .is_err());
+
+        let cross_scope = CallerScope {
+            cross_backend: true,
+            ..scope.clone()
+        };
+        assert!(call_tool(
+            &context,
+            &cross_scope,
+            "thread_read",
+            &json!({"threadId": "c1"})
+        )
+        .is_ok());
+        assert!(call_tool(
+            &context,
+            &cross_scope,
+            "thread_send",
+            &json!({"threadId": "c1", "messageId": "m2", "body": "hi"})
+        )
+        .unwrap()["delivered"]
+            .as_bool()
+            .unwrap());
+
+        // A worker only sees its own subtree, not ancestors or siblings.
+        let worker = CallerScope {
+            backend_id: "codex".to_string(),
+            incarnation: 2,
+            thread_id: Some("c1".to_string()),
+            cross_backend: true,
+        };
+        let worker_list = call_tool(&context, &worker, "thread_list", &json!({})).unwrap();
+        let worker_ids: Vec<&str> = worker_list["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["threadId"].as_str().unwrap())
+            .collect();
+        assert_eq!(worker_ids, vec!["c1"]);
+        assert!(call_tool(&context, &worker, "thread_read", &json!({"threadId": "p1"})).is_err());
+
+        let caps = call_tool(&context, &scope, "orchestrator_capabilities", &json!({})).unwrap();
+        assert_eq!(caps["limits"]["maxChildren"], MAX_CHILDREN);
+        assert_eq!(caps["permissionApprovalViaMcp"], false);
+        assert!(TOOL_NAMES.contains(&"delegate_task"));
+        assert!(!TOOL_NAMES.iter().any(|name| name.contains("permission")));
+        assert!(call_tool(
+            &context,
+            &scope,
+            "session/request_permission",
+            &json!({"approve": true})
+        )
+        .is_err());
+        assert!(call_tool(&context, &scope, "approve_permission", &json!({})).is_err());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    fn delegate_args(task_id: &str, dispatch_id: &str, extra: Value) -> Value {
+        let mut args = json!({
+            "taskId": task_id,
+            "dispatchId": dispatch_id,
+            "spec": "Inspect the repo",
+            "backendId": "codex",
+            "model": "gpt-5",
+        });
+        if let (Some(base), Some(extra_object)) = (args.as_object_mut(), extra.as_object()) {
+            for (key, value) in extra_object {
+                base.insert(key.clone(), value.clone());
+            }
+        }
+        args
+    }
+
+    #[test]
+    fn t042_delegation_receipts_validation_limits_and_cancel() {
+        let root = service_root(
+            "delegate",
+            &[test_thread("p1", "claude-code", None, "Parent")],
+        );
+        let context = ServiceContext::new(root.clone(), test_targets(), "20");
+        let scope = parent_scope();
+
+        // Untrusted / not delegable / undeclared model are rejected.
+        assert!(call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args(
+                "t-bad1",
+                "d-bad1",
+                json!({"backendId": "untrusted", "model": "m"})
+            )
+        )
+        .is_err());
+        assert!(call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args(
+                "t-bad2",
+                "d-bad2",
+                json!({"backendId": "not-delegable", "model": "m"})
+            )
+        )
+        .is_err());
+        assert!(call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args("t-bad3", "d-bad3", json!({"model": "not-declared"}))
+        )
+        .is_err());
+
+        // Async delegate returns receipt and creates a delegated child thread.
+        let receipt = call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args("t1", "d1", json!({"childThreadId": "child1"})),
+        )
+        .unwrap();
+        assert_eq!(receipt["status"], "dispatched");
+        assert_eq!(receipt["mode"], "async");
+        assert_eq!(receipt["requested"]["model"], "gpt-5");
+        assert_eq!(receipt["effective"]["model"], "gpt-5");
+        let threads = crate::thread_store::load(&root).unwrap().threads;
+        let child = threads.iter().find(|t| t.thread_id == "child1").unwrap();
+        assert_eq!(child.parent_thread_id.as_deref(), Some("p1"));
+        assert_eq!(child.backend_id, "codex");
+        assert_eq!(
+            child.relation,
+            crate::thread_store::ThreadRelation::Delegated
+        );
+
+        // Sync budget > 30s rejected; within budget returns pending and keeps task dispatched.
+        assert!(call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args(
+                "t2",
+                "d2",
+                json!({"mode": "sync", "waitBudgetSecs": 31, "childThreadId": "child2"})
+            )
+        )
+        .is_err());
+        let sync_receipt = call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args(
+                "t2",
+                "d2",
+                json!({"mode": "sync", "waitBudgetSecs": 30, "childThreadId": "child2"}),
+            ),
+        )
+        .unwrap();
+        assert_eq!(sync_receipt["status"], "pending");
+        assert_eq!(sync_receipt["waitTimeout"], true);
+        assert_eq!(sync_receipt["taskState"], "dispatched");
+
+        // Status is visible to coordinator/worker but not an unrelated thread.
+        assert!(call_tool(&context, &scope, "task_status", &json!({"taskId": "t1"})).is_ok());
+        assert!(call_tool(
+            &context,
+            &CallerScope {
+                backend_id: "codex".to_string(),
+                incarnation: 2,
+                thread_id: Some("child1".to_string()),
+                cross_backend: false,
+            },
+            "task_status",
+            &json!({"taskId": "t1"})
+        )
+        .is_ok());
+        assert!(call_tool(
+            &context,
+            &CallerScope {
+                backend_id: "codex".to_string(),
+                incarnation: 2,
+                thread_id: Some("other".to_string()),
+                cross_backend: false,
+            },
+            "task_status",
+            &json!({"taskId": "t1"})
+        )
+        .is_err());
+
+        // Worker cannot cancel; coordinator cancels to blocked(cancelled).
+        let worker = CallerScope {
+            backend_id: "codex".to_string(),
+            incarnation: 2,
+            thread_id: Some("child1".to_string()),
+            cross_backend: false,
+        };
+        assert!(call_tool(&context, &worker, "task_cancel", &json!({"taskId": "t1"})).is_err());
+        let cancelled =
+            call_tool(&context, &scope, "task_cancel", &json!({"taskId": "t1"})).unwrap();
+        assert_eq!(cancelled["status"], "blocked");
+        assert_eq!(cancelled["reason"], "cancelled");
+        assert!(call_tool(&context, &scope, "task_cancel", &json!({"taskId": "t1"})).is_err());
+
+        // Concurrency limit: t2 active only; add three more active tasks then the fifth fails.
+        for index in 3..=5 {
+            call_tool(
+                &context,
+                &scope,
+                "delegate_task",
+                &delegate_args(
+                    &format!("t{index}"),
+                    &format!("d{index}"),
+                    json!({"childThreadId": format!("child{index}")}),
+                ),
+            )
+            .unwrap();
+        }
+        assert!(call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args("t6", "d6", json!({"childThreadId": "child6"}))
+        )
+        .is_err());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn t042_permission_widening_child_limit_and_depth_limit() {
+        let mut parent = test_thread("p1", "claude-code", None, "Parent");
+        parent.permission_mode = Some("plan".to_string());
+        let root = service_root("limits", &[parent]);
+        let context = ServiceContext::new(root.clone(), test_targets(), "30");
+        let scope = parent_scope();
+        let widened = call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args(
+                "t-wide",
+                "d-wide",
+                json!({"permissionMode": "full-access", "childThreadId": "child-wide"}),
+            ),
+        )
+        .unwrap_err();
+        assert!(widened.contains("权限不得宽于父线程"));
+        let narrower = call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args(
+                "t-narrow",
+                "d-narrow",
+                json!({"permissionMode": "read-only", "childThreadId": "child-narrow"}),
+            ),
+        )
+        .unwrap();
+        assert_eq!(narrower["requested"]["permissionMode"], "read-only");
+        assert_eq!(narrower["effective"]["permissionMode"], "read-only");
+
+        // Child count limit (8 existing children).
+        let root_children = service_root(
+            "children",
+            &[test_thread("p1", "claude-code", None, "Parent")],
+        );
+        for index in 0..8 {
+            crate::thread_store::upsert(
+                &root_children,
+                test_thread(&format!("c{index}"), "codex", Some("p1"), "child"),
+            )
+            .unwrap();
+        }
+        let context_children = ServiceContext::new(root_children.clone(), test_targets(), "31");
+        let child_limit = call_tool(
+            &context_children,
+            &scope,
+            "delegate_task",
+            &delegate_args("t-many", "d-many", json!({"childThreadId": "child-many"})),
+        )
+        .unwrap_err();
+        assert!(child_limit.contains("子线程数量上限"));
+
+        // Depth limit: p1 -> d1 -> d2 cannot delegate a third level.
+        let root_depth = service_root(
+            "depth",
+            &[
+                test_thread("p1", "claude-code", None, "Parent"),
+                test_thread("d1", "claude-code", Some("p1"), "L1"),
+                test_thread("d2", "claude-code", Some("d1"), "L2"),
+            ],
+        );
+        let context_depth = ServiceContext::new(root_depth.clone(), test_targets(), "32");
+        let depth_scope = CallerScope {
+            backend_id: "claude-code".to_string(),
+            incarnation: 1,
+            thread_id: Some("d2".to_string()),
+            cross_backend: false,
+        };
+        let depth_err = call_tool(
+            &context_depth,
+            &depth_scope,
+            "delegate_task",
+            &delegate_args("t-deep", "d-deep", json!({"childThreadId": "child-deep"})),
+        )
+        .unwrap_err();
+        assert!(depth_err.contains("委派深度上限"));
+        std::fs::remove_dir_all(root).ok();
+        std::fs::remove_dir_all(root_children).ok();
+        std::fs::remove_dir_all(root_depth).ok();
+    }
+
+    #[test]
+    fn t041_worker_done_ask_gate_and_wake_delivery() {
+        let root = service_root(
+            "worker",
+            &[test_thread("p1", "claude-code", None, "Parent")],
+        );
+        let context = ServiceContext::new(root.clone(), test_targets(), "40");
+        let scope = parent_scope();
+        call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args("t1", "d1", json!({"childThreadId": "child1"})),
+        )
+        .unwrap();
+        let worker = CallerScope {
+            backend_id: "codex".to_string(),
+            incarnation: 2,
+            thread_id: Some("child1".to_string()),
+            cross_backend: false,
+        };
+        // Wrong worker or wrong task/dispatch pair is rejected.
+        assert!(call_tool(
+            &context,
+            &scope,
+            "worker_done",
+            &json!({"taskId": "t1", "dispatchId": "d1", "outcome": "succeeded"})
+        )
+        .is_err());
+        assert!(call_tool(
+            &context,
+            &worker,
+            "worker_done",
+            &json!({"taskId": "t1", "dispatchId": "other", "outcome": "succeeded"})
+        )
+        .is_err());
+        assert!(call_tool(
+            &context,
+            &worker,
+            "worker_done",
+            &json!({"taskId": "t1", "dispatchId": "d1", "outcome": "maybe"})
+        )
+        .is_err());
+
+        // task_ask routes to parent or UI card based on parent activity.
+        let ask = call_tool(
+            &context,
+            &worker,
+            "task_ask",
+            &json!({
+                "taskId": "t1",
+                "dispatchId": "d1",
+                "messageId": "m1",
+                "body": "Which branch?"
+            }),
+        )
+        .unwrap();
+        assert_eq!(ask["delivery"], "parent_thread");
+        assert!(call_tool(
+            &context,
+            &scope,
+            "task_ask",
+            &json!({"taskId": "t1", "dispatchId": "d1", "messageId": "m0", "body": "x"})
+        )
+        .is_err());
+        let mut busy_context = context.clone();
+        busy_context.parent_busy = true;
+        let busy_ask = call_tool(
+            &busy_context,
+            &worker,
+            "task_ask",
+            &json!({
+                "taskId": "t1",
+                "dispatchId": "d1",
+                "messageId": "m2",
+                "body": "Need human?"
+            }),
+        )
+        .unwrap();
+        assert_eq!(busy_ask["delivery"], "ui_card");
+
+        // Gates: worker cannot create; coordinator creates/resolves; first answer wins.
+        assert!(call_tool(
+            &context,
+            &worker,
+            "task_gate_create",
+            &json!({"taskId": "t1", "gateId": "g1", "question": "A or B?", "options": ["A", "B"]})
+        )
+        .is_err());
+        call_tool(
+            &context,
+            &scope,
+            "task_gate_create",
+            &json!({"taskId": "t1", "gateId": "g1", "question": "A or B?", "options": ["A", "B"]}),
+        )
+        .unwrap();
+        let resolved = call_tool(
+            &context,
+            &scope,
+            "task_gate_resolve",
+            &json!({"gateId": "g1", "answer": "A"}),
+        )
+        .unwrap();
+        assert_eq!(resolved["resolution"], "A");
+        assert!(call_tool(
+            &context,
+            &worker,
+            "task_gate_resolve",
+            &json!({"gateId": "g1", "answer": "B"})
+        )
+        .is_err());
+        assert_eq!(
+            call_tool(
+                &context,
+                &scope,
+                "task_gate_resolve",
+                &json!({"gateId": "g1", "answer": "B"})
+            )
+            .unwrap_err(),
+            "answer_conflict"
+        );
+
+        // worker_done persists then delivers an idle-parent wake prompt.
+        let done = call_tool(
+            &context,
+            &worker,
+            "worker_done",
+            &json!({
+                "taskId": "t1",
+                "dispatchId": "d1",
+                "outcome": "succeeded",
+                "result": "all good"
+            }),
+        )
+        .unwrap();
+        assert_eq!(done["status"], "completed");
+        assert_eq!(done["delivery"], "prompt");
+        assert!(done["wakePrompt"].as_str().unwrap().contains("[system]"));
+        assert!(done["wakePrompt"].as_str().unwrap().contains("all good"));
+        // Duplicate report is rejected.
+        assert!(call_tool(
+            &context,
+            &worker,
+            "worker_done",
+            &json!({"taskId": "t1", "dispatchId": "d1", "outcome": "succeeded"})
+        )
+        .is_err());
+
+        // Busy parent queues the wake; deleted parent keeps result query-only.
+        call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args("t2", "d2", json!({"childThreadId": "child2"})),
+        )
+        .unwrap();
+        let worker2 = CallerScope {
+            backend_id: "codex".to_string(),
+            incarnation: 2,
+            thread_id: Some("child2".to_string()),
+            cross_backend: false,
+        };
+        let queued = call_tool(
+            &busy_context,
+            &worker2,
+            "worker_done",
+            &json!({"taskId": "t2", "dispatchId": "d2", "outcome": "failed"}),
+        )
+        .unwrap();
+        assert_eq!(queued["delivery"], "queued");
+        assert_eq!(queued["status"], "failed");
+
+        call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args("t3", "d3", json!({"childThreadId": "child3"})),
+        )
+        .unwrap();
+        let worker3 = CallerScope {
+            backend_id: "codex".to_string(),
+            incarnation: 2,
+            thread_id: Some("child3".to_string()),
+            cross_backend: false,
+        };
+        crate::thread_store::delete(&root, "p1").unwrap();
+        let orphaned = call_tool(
+            &context,
+            &worker3,
+            "worker_done",
+            &json!({"taskId": "t3", "dispatchId": "d3", "outcome": "succeeded"}),
+        )
+        .unwrap();
+        assert_eq!(orphaned["delivery"], "query_only");
+        std::fs::remove_dir_all(root).ok();
     }
 }

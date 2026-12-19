@@ -56,6 +56,71 @@ pub(crate) struct BridgeCredentialContext {
     pub backend_id: String,
     pub host_id: String,
     pub workspace_id: Option<String>,
+    /// Runtime incarnation the injected Zoder MCP caller token is bound to.
+    pub incarnation: u64,
+}
+
+fn bridge_now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+/// Adds the Zoder MCP entry with a fresh short-lived caller token to
+/// `session/new` only when this backend holds an explicit current grant.
+fn inject_zoder_server(
+    line: &str,
+    context: &BridgeCredentialContext,
+    registry: &crate::mcp_registry::McpRegistryFile,
+    grants: &crate::mcp_registry::McpGrantsFile,
+) -> Result<String, String> {
+    let mut value: Value = match serde_json::from_str(line) {
+        Ok(value) => value,
+        Err(_) => return Ok(line.to_string()),
+    };
+    if value.get("method").and_then(Value::as_str) != Some("session/new") {
+        return Ok(line.to_string());
+    }
+    if !crate::zoder_mcp::zoder_grant_present(
+        registry,
+        grants,
+        &context.host_id,
+        &context.backend_id,
+        context.workspace_id.as_deref(),
+    ) {
+        return Ok(line.to_string());
+    }
+    let server = crate::zoder_mcp::global_server()?;
+    let Some(entry) = server.injection_for(
+        registry,
+        grants,
+        &context.host_id,
+        &context.backend_id,
+        context.incarnation.max(1),
+        context.workspace_id.as_deref(),
+        None,
+        bridge_now_secs(),
+    ) else {
+        return Ok(line.to_string());
+    };
+    let Some(params) = value.get_mut("params").and_then(Value::as_object_mut) else {
+        return Ok(line.to_string());
+    };
+    let servers = params
+        .entry("mcpServers".to_string())
+        .or_insert_with(|| json!([]));
+    let Some(list) = servers.as_array_mut() else {
+        *servers = json!([entry]);
+        return serde_json::to_string(&value)
+            .map_err(|error| format!("无法序列化 Zoder MCP 注入请求：{error}"));
+    };
+    if !list.iter().any(|server| {
+        server.get("name").and_then(Value::as_str) == Some(crate::zoder_mcp::ZODER_SERVER_ID)
+    }) {
+        list.push(entry);
+    }
+    serde_json::to_string(&value).map_err(|error| format!("无法序列化 Zoder MCP 注入请求：{error}"))
 }
 
 /// Rewrites one client JSON-RPC line through `mcp_secrets`; unrelated lines
@@ -64,6 +129,9 @@ pub(crate) fn apply_bridge_credentials(
     line: &str,
     context: &BridgeCredentialContext,
 ) -> Result<String, String> {
+    // Method-level audit only: backend id, method name and time; params and
+    // secrets never reach the audit channel (P4 T047).
+    crate::audit::record_line(&context.backend_id, line);
     let registry = crate::mcp_registry::load_registry(&context.root)?;
     let grants = crate::mcp_registry::load_grants(&context.root)?;
     let ctx = crate::mcp_secrets::BridgeContext {
@@ -82,7 +150,9 @@ pub(crate) fn apply_bridge_credentials(
             crate::secrets::get_mcp_secret(host, server, field)
         }
     };
-    crate::mcp_secrets::rewrite_client_message(line, &ctx, &registry, &grants, &lookup)
+    let rewritten =
+        crate::mcp_secrets::rewrite_client_message(line, &ctx, &registry, &grants, &lookup)?;
+    inject_zoder_server(&rewritten, context, &registry, &grants)
 }
 
 /// Where the bridge sends authorized ACP traffic.
@@ -3471,6 +3541,7 @@ mod tests {
             backend_id: "bundled".to_string(),
             host_id: "test-host".to_string(),
             workspace_id: None,
+            incarnation: 1,
         };
         let proxy = AcpBridge::start_with_credentials(
             Arc::new(AtomicU16::new(upstream_port)),
@@ -3513,6 +3584,93 @@ mod tests {
             .unwrap_or_default()
             .contains("Files"));
         server.join().unwrap();
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn t038_bridge_injects_zoder_mcp_entry_only_when_granted() {
+        let root = std::env::temp_dir().join(format!(
+            "zoder-bridge-zoder-mcp-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let entry = crate::mcp_registry::McpRegistryEntry {
+            server_id: crate::zoder_mcp::ZODER_SERVER_ID.to_string(),
+            host_id: "local".to_string(),
+            name: "Zoder".to_string(),
+            transport: "http".to_string(),
+            command: String::new(),
+            args: Vec::new(),
+            cwd: String::new(),
+            url: "http://127.0.0.1:1/mcp".to_string(),
+            env_names: Vec::new(),
+            header_names: Vec::new(),
+            workspace_overrides: Vec::new(),
+            status: "ok".to_string(),
+            oauth: false,
+            source: "manual".to_string(),
+        };
+        crate::mcp_registry::upsert_entry(&root, entry).unwrap();
+        let context = BridgeCredentialContext {
+            root: root.clone(),
+            backend_id: "bundled".to_string(),
+            host_id: "local".to_string(),
+            workspace_id: None,
+            incarnation: 7,
+        };
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "session/new",
+            "params": { "mcpServers": [] }
+        })
+        .to_string();
+        // Without a grant the line passes through unchanged.
+        let unchanged = apply_bridge_credentials(&request, &context).unwrap();
+        assert_eq!(unchanged, request);
+        assert!(!unchanged.contains(crate::zoder_mcp::ZODER_SERVER_ID));
+
+        crate::mcp_registry::grant_set(
+            &root,
+            "local",
+            "bundled",
+            None,
+            crate::zoder_mcp::ZODER_SERVER_ID,
+            None,
+        )
+        .unwrap();
+        let injected = apply_bridge_credentials(&request, &context).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&injected).unwrap();
+        let servers = parsed["params"]["mcpServers"].as_array().unwrap();
+        let zoder = servers
+            .iter()
+            .find(|server| server["name"] == crate::zoder_mcp::ZODER_SERVER_ID)
+            .expect("granted backend receives the Zoder MCP entry");
+        let url = zoder["url"].as_str().unwrap();
+        let port: u16 = url
+            .trim_start_matches("http://127.0.0.1:")
+            .split('/')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let token = zoder["headers"][0]["value"].as_str().unwrap();
+
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let body = r#"{"jsonrpc":"2.0","id":9,"method":"tools/list"}"#;
+        let http = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Zoder-Ticket: {token}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(http.as_bytes()).unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        assert!(reply.contains("delegate_task"));
         std::fs::remove_dir_all(root).ok();
     }
 }

@@ -1,0 +1,45 @@
+# 单后端提示延迟基准（T050 / NFR-007）
+
+日期：2026-12-20。工具：[scripts/bench-single-backend.mjs](../../scripts/bench-single-backend.mjs)。
+
+## 方法
+
+脚本只用 Node 内置 `WebSocket`，对给定 ACP WebSocket 端点执行：
+
+1. `initialize`（与 `ui/src/acp/connection.ts` 一致的客户端能力形状）；
+2. `session/new`（`cwd` 默认 `C:\`，`mcpServers: []`）；
+3. 连续 `ZODER_BENCH_SAMPLES` 次 `session/prompt`，提示默认 `Reply with exactly: ok`，记录
+   `prompt → 首个 agent_message_chunk` 与 `prompt → stopReason` 的耗时；
+4. 输出 p50/p95，并可通过 `ZODER_BENCH_BASELINE` 传入改造前结果文件，检查两项 p50 相对基线增幅 ≤ 20%。
+
+用法（同模型、同网络、同一提示下分别对改造前与改造后构建采样）：
+
+```powershell
+$env:ZODER_BENCH_ACP_URL = "ws://127.0.0.1:4399/acp?token=<token>"
+$env:ZODER_BENCH_SAMPLES = "20"
+$env:ZODER_BENCH_OUT = "docs/evaluation/single-backend-after.json"
+node scripts/bench-single-backend.mjs
+$env:ZODER_BENCH_BASELINE = "docs/evaluation/single-backend-before.json"
+node scripts/bench-single-backend.mjs
+```
+
+## 本机回环冒烟结果（2026-12-20）
+
+对 `ui/e2e/fake-agent.mjs`（本机回环、确定性替身、5 个样本）运行：
+
+| 指标 | 结果 |
+| --- | --- |
+| `firstChunkP50` | 0.2 ms |
+| `firstChunkP95` | 0.4 ms |
+| `totalP50` | 0.3 ms |
+| `totalP95` | 0.8 ms |
+
+这只证明基准脚本与 ACP 往返计时链路可用，**不是**真实模型延迟，也不能替代 NFR-007 的
+“同模型同网络、改造前后各采样”对照。
+
+## 未完成项（需要真实 provider 环境）
+
+本环境没有可用的真实模型 provider 凭据与“改造前”二进制，因此尚未产出
+`single-backend-before.json` / `single-backend-after.json` 的 live 对照与 ≤20% 结论。
+完成方式：在同一台机器、同一 provider/模型/网络下，用改造前构建与当前构建分别运行
+脚本各 20 次（先运行前一份并保存为 baseline），把两份 JSON 与结论补充到本节。

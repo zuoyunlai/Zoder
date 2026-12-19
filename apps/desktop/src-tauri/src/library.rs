@@ -301,11 +301,6 @@ fn is_link_metadata(metadata: &fs::Metadata) -> bool {
         || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
-#[cfg(not(windows))]
-fn is_link_metadata(metadata: &fs::Metadata) -> bool {
-    metadata.file_type().is_symlink()
-}
-
 /// True when any existing component below `workspace` on `relative` is a
 /// symlink or reparse point (Windows junction), which could escape the
 /// workspace or redirect a write somewhere the user never pointed at.
@@ -489,11 +484,6 @@ fn canonical_inside(workspace: &Path, path: &Path) -> bool {
 #[cfg(windows)]
 fn create_dir_link(source: &Path, destination: &Path) -> std::io::Result<()> {
     std::os::windows::fs::symlink_dir(source, destination)
-}
-
-#[cfg(not(windows))]
-fn create_dir_link(source: &Path, destination: &Path) -> std::io::Result<()> {
-    std::os::unix::fs::symlink(source, destination)
 }
 
 pub fn apply_plan_with_options(

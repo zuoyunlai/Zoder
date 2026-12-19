@@ -73,6 +73,14 @@ export interface ComposerBackend {
   onSelect: (value: string) => void;
 }
 
+export interface ComposerFanout {
+  backends: ComposerOption[];
+  selected: string[];
+  onChange: (selected: string[]) => void;
+  sharedWorkspace: boolean;
+  onSharedWorkspaceChange: (shared: boolean) => void;
+}
+
 export interface ComposerModel {
   providerLabel: string;
   modelLabel: string;
@@ -126,6 +134,7 @@ export interface ComposerProps {
   history?: string[];
   mode?: ComposerMode;
   backend?: ComposerBackend;
+  fanout?: ComposerFanout;
   model?: ComposerModel;
   menuActions?: ComposerMenuAction[];
   dictation?: { recording: boolean; busy: boolean; message: string | null };
@@ -160,6 +169,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   history = [],
   mode,
   backend,
+  fanout,
   model,
   menuActions = [],
   dictation,
@@ -228,6 +238,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   );
   const [plusOpen, setPlusOpen] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
+  const [fanoutOpen, setFanoutOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [modelView, setModelView] = useState<
     "root" | "models" | "providers" | "efforts"
@@ -1163,6 +1174,65 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     </option>
                   ))}
                 </select>
+              ) : null}
+              {fanout ? (
+                <div className="relative">
+                  <button
+                    type="button"
+                    aria-label={t("并行扇出后端")}
+                    aria-expanded={fanoutOpen}
+                    onClick={() => setFanoutOpen((open) => !open)}
+                    className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                  >
+                    <span>
+                      {fanout.selected.length > 0
+                        ? t("并行 {count}", { count: fanout.selected.length })
+                        : t("并行")}
+                    </span>
+                    <ChevronDown className="h-3 w-3" />
+                  </button>
+                  {fanoutOpen ? (
+                    <div className="app-popover absolute bottom-full right-0 z-30 mb-2 w-56 rounded-lg p-2 text-xs">
+                      <p className="mb-1 font-medium">{t("并行扇出后端")}</p>
+                      {fanout.backends.map((option) => {
+                        const checked = fanout.selected.includes(option.value);
+                        return (
+                          <label key={option.value} className="flex items-center gap-1.5 py-0.5">
+                            <input
+                              type="checkbox"
+                              aria-label={option.label}
+                              checked={checked}
+                              onChange={() =>
+                                fanout.onChange(
+                                  checked
+                                    ? fanout.selected.filter((id) => id !== option.value)
+                                    : [...fanout.selected, option.value],
+                                )
+                              }
+                            />
+                            <span>{option.label}</span>
+                          </label>
+                        );
+                      })}
+                      <label className="mt-1 flex items-center gap-1.5 border-t border-border pt-1">
+                        <input
+                          type="checkbox"
+                          aria-label={t("共享同一工作区")}
+                          checked={fanout.sharedWorkspace}
+                          onChange={(event) =>
+                            fanout.onSharedWorkspaceChange(event.target.checked)
+                          }
+                        />
+                        <span>{t("共享同一工作区")}</span>
+                      </label>
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        {fanout.sharedWorkspace
+                          ? t("共享工作区会有并发修改风险。")
+                          : t("默认每个后端使用独立 worktree。")}
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
               ) : null}
               {mode ? (
                 <div className="relative">

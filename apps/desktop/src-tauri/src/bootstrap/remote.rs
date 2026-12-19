@@ -327,6 +327,7 @@ pub fn try_start_ssh_runtime(
                     backend_id: profile.id.clone(),
                     host_id: profile.id.clone(),
                     workspace_id: None,
+                    incarnation: 1,
                 };
                 let bridge = AcpBridge::start_child_stdio_with_credentials(
                     ChildStdioPipes {

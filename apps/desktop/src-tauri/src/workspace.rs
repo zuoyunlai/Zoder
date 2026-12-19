@@ -1456,6 +1456,27 @@ mod tests {
     }
 
     #[test]
+    fn validates_worktree_names_and_paths() {
+        assert!(valid_worktree_name("zoder-claude-run1"));
+        assert!(!valid_worktree_name(""));
+        assert!(!valid_worktree_name(".."));
+        assert!(!valid_worktree_name("a/b"));
+        assert!(!valid_worktree_name("-branch"));
+        assert!(!valid_worktree_name(".hidden"));
+        let root = Path::new("C:\\work");
+        let path = worktree_path_for(root, "lane1").unwrap();
+        assert!(path.ends_with(Path::new(".worktrees").join("lane1")));
+        assert!(worktree_path_for(root, "../escape").is_err());
+        // Control characters and shell metacharacters are rejected by name validation.
+        for bad in ["lane\n1", "lane\0", "lane;rm", "lane 1", "lane\"q"] {
+            assert!(!valid_worktree_name(bad), "must reject {bad:?}");
+            assert!(worktree_path_for(root, bad).is_err());
+        }
+        assert!(!valid_branch_name("feat\n1"));
+        assert!(!valid_branch_name("feat\0"));
+    }
+
+    #[test]
     fn validates_branch_names() {
         assert!(valid_branch_name("main"));
         assert!(valid_branch_name("feat/ui"));
@@ -2057,6 +2078,52 @@ fn parse_worktrees(output: &str) -> Vec<String> {
         .filter(|path| !path.is_empty())
         .map(str::to_string)
         .collect()
+}
+
+fn valid_worktree_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        && !name.contains("..")
+        && !name.starts_with('.')
+        && !name.starts_with('-')
+}
+
+fn worktree_path_for(workspace: &Path, name: &str) -> Result<PathBuf, String> {
+    if !valid_worktree_name(name) {
+        return Err("工作树名称无效".to_string());
+    }
+    Ok(workspace.join(".worktrees").join(name))
+}
+
+/// Creates an independent git worktree under `<workspace>/.worktrees/<name>`
+/// with branch `zoder/<name>`. Arguments are passed as an array (no shell).
+#[tauri::command]
+pub async fn workspace_git_worktree_create(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+    name: String,
+) -> Result<String, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = Path::new(&workspace);
+        let path = worktree_path_for(root, &name)?;
+        if path.exists() {
+            return Err("工作树目录已存在".to_string());
+        }
+        let branch = format!("zoder/{name}");
+        if !valid_branch_name(&branch) {
+            return Err("分支名称无效".to_string());
+        }
+        let path_text = path.to_string_lossy().into_owned();
+        run_git(root, &["worktree", "add", "-b", &branch, &path_text])
+            .map_err(|error| format!("无法创建工作树：{error}"))?;
+        Ok(path_text)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

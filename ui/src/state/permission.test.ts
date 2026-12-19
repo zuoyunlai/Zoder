@@ -297,4 +297,29 @@ describe("permission flow", () => {
       outcome: { outcome: "selected", optionId: "reject_once" },
     });
   });
+
+  it("bubbles a delegated child session permission to the parent with the child name", async () => {
+    const connection = new PermissionConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().newSession();
+    store.setState({
+      sessions: [
+        { sessionId: "s1", cwd: "C:\\", title: "Parent" },
+        { sessionId: "child1", cwd: "C:\\", title: "Child worker" },
+      ],
+      delegatedSessions: { child1: "Child worker" },
+    });
+    const pending = connection.emitPermission("child1", "rm -rf child-temp");
+    await tick();
+    const permission = store.getState().permission;
+    expect(permission?.title).toBe("rm -rf child-temp");
+    expect(permission?.childThreadName).toBe("Child worker");
+    expect(permission?.sessionId).toBe("child1");
+    store.getState().answerPermission("allow_once");
+    await pending;
+    expect(connection.responsesBySession.get("child1")).toEqual({
+      outcome: { outcome: "selected", optionId: "allow_once" },
+    });
+  });
 });

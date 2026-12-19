@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import type { SessionInfo } from "@agentclientprotocol/sdk";
 import {
+  ArrowRightLeft,
   Cpu,
   Download,
   MessageSquare,
@@ -30,6 +31,8 @@ import { BackendStatusBanner } from "./components/BackendStatusBanner";
 import { WorkspaceTrustBannerGate } from "./components/WorkspaceTrustBannerGate";
 import { WorkspaceTrustDialog } from "./components/WorkspaceTrustDialog";
 import { AttentionCenter } from "./components/AttentionCenter";
+import { DelegationDock } from "./components/DelegationDock";
+import { HandoffPreview } from "./components/HandoffPreview";
 import { NewProjectDialog } from "./components/NewProjectDialog";
 import { ArchiveManager } from "./components/ArchiveManager";
 import { PermissionDialog } from "./components/PermissionDialog";
@@ -205,6 +208,18 @@ export default function App() {
     (state) => state.refreshWorkspaceTrust,
   );
   const currentId = useAppStore((state) => state.currentId);
+  const currentThreadId = useAppStore((state) => state.currentThreadId);
+  const fanoutBackends = useAppStore((state) => state.fanoutBackends);
+  const setFanoutBackends = useAppStore((state) => state.setFanoutBackends);
+  const fanoutSharedWorkspace = useAppStore((state) => state.fanoutSharedWorkspace);
+  const setFanoutSharedWorkspace = useAppStore(
+    (state) => state.setFanoutSharedWorkspace,
+  );
+  const submitFanout = useAppStore((state) => state.submitFanout);
+  const crossHandoff = useAppStore((state) => state.handoff);
+  const openHandoffPreview = useAppStore((state) => state.openHandoffPreview);
+  const confirmHandoff = useAppStore((state) => state.confirmHandoff);
+  const cancelHandoff = useAppStore((state) => state.cancelHandoff);
   const usage = useAppStore((state) => state.usage);
   const usageBySession = useAppStore((state) => state.usageBySession);
   const guardrailsEnabled = useGuardrailsEnabled();
@@ -246,6 +261,31 @@ export default function App() {
       },
     };
   }, [multiBackendEnabled, backendList, t]);
+
+  const composerFanout = useMemo(() => {
+    if (!multiBackendEnabled || !backendList) return undefined;
+    return {
+      backends: [
+        { value: BUNDLED_BACKEND_ID, label: t("内置 goose") },
+        ...backendList.profiles.map((profile) => ({
+          value: profile.id,
+          label: profile.name,
+        })),
+      ],
+      selected: fanoutBackends,
+      onChange: setFanoutBackends,
+      sharedWorkspace: fanoutSharedWorkspace,
+      onSharedWorkspaceChange: setFanoutSharedWorkspace,
+    };
+  }, [
+    multiBackendEnabled,
+    backendList,
+    fanoutBackends,
+    setFanoutBackends,
+    fanoutSharedWorkspace,
+    setFanoutSharedWorkspace,
+    t,
+  ]);
 
   // P1 T018 / FR-009: open the discovery wizard once per device when the
   // MultiBackend capability is available.
@@ -1588,6 +1628,20 @@ export default function App() {
       },
     },
     {
+      id: "handoff",
+      group: "command",
+      icon: <ArrowRightLeft className="h-4 w-4" />,
+      label: t("跨后端接力"),
+      description: t("预览有损种子并在新线程继续"),
+      onSelect: () => {
+        if (!currentId) return;
+        openHandoffPreview({
+          backendId: backendList?.activeId ?? BUNDLED_BACKEND_ID,
+          backendName: composerBackend?.label ?? t("内置 goose"),
+        });
+      },
+    },
+    {
       id: "doctor",
       group: "command",
       icon: <Stethoscope className="h-4 w-4" />,
@@ -1917,6 +1971,7 @@ export default function App() {
                   chips={contextChipsEnabled ? composerChips : undefined}
                   mode={composerMode}
                   backend={composerBackend}
+                  fanout={composerFanout}
                   model={composerModel}
                   menuActions={visibleComposerMenuActions}
                   composerRef={composerRef}
@@ -1945,9 +2000,22 @@ export default function App() {
                       [currentId]: text,
                     }))
                   }
-                  onSend={(text, attachments) =>
-                    void send(text, attachments)
-                  }
+                  onSend={(text, attachments) => {
+                    if (fanoutBackends.length > 0) {
+                      const options = composerFanout?.backends ?? [];
+                      const selected = fanoutBackends.map((id) => ({
+                        backendId: id,
+                        name:
+                          options.find((option) => option.value === id)?.label ??
+                          id,
+                      }));
+                      void submitFanout(selected, text).then((lanes) => {
+                        if (lanes.length > 0) setFanoutBackends([]);
+                      });
+                      return;
+                    }
+                    void send(text, attachments);
+                  }}
                   onSteer={(text, attachments) =>
                     void steer(text, attachments)
                   }
@@ -1988,6 +2056,9 @@ export default function App() {
                 </div>
               )}
             </div>
+            {multiBackendEnabled && currentId && currentThreadId ? (
+              <DelegationDock rootThreadId={currentThreadId} />
+            ) : null}
           </main>
 
           {isDesktop && rightOpen ? (
@@ -2134,6 +2205,19 @@ export default function App() {
             onAllow={answerPermission}
             onReject={rejectPermission}
           />
+        ) : null}
+        {crossHandoff ? (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+            <div className="w-full max-w-lg">
+              <HandoffPreview
+                seed={crossHandoff.seed}
+                sourceTitle={crossHandoff.sourceTitle}
+                targetBackendName={crossHandoff.targetBackendName}
+                onConfirm={() => void confirmHandoff()}
+                onCancel={cancelHandoff}
+              />
+            </div>
+          </div>
         ) : null}
         {elicitationEnabled && elicitation ? (
           <ElicitationDialog

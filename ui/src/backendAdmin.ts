@@ -226,3 +226,19 @@ export function mcpOauthStatus(hostId: string, serverId: string): Promise<McpOAu
 export function mcpOauthSignOut(hostId: string, serverId: string): Promise<void> {
   return invoke<void>("mcp_oauth_sign_out", { hostId, serverId });
 }
+
+export interface AuditMethodCount {
+  method: string;
+  count: number;
+  lastAt: number;
+}
+
+export interface AuditBackendStats {
+  backendId: string;
+  total: number;
+  methods: AuditMethodCount[];
+}
+
+export function getAuditStats(): Promise<AuditBackendStats[]> {
+  return invoke<AuditBackendStats[]>("audit_stats");
+}

@@ -18,4 +18,4 @@ Release installers bundle a patched build of the goose CLI
 The UI and desktop shell link third-party npm and Rust crates. Release
 installers include `licenses/THIRD_PARTY_NOTICES.generated.md`, generated with
 `python -I scripts/generate-notices.py` from the npm lockfile and Cargo
-metadata, with duplicate license texts collapsed by content hash.
+metadata, with duplicate license texts collapsed by content hash. Rust 直接依赖包含 `toml`（MIT OR Apache-2.0），条目已包含在生成文件中。

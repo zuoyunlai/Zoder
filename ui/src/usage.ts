@@ -93,3 +93,26 @@ export function formatCost(cost: number): string {
   if (cost < 0.01) return `$${cost.toFixed(4)}`;
   return `$${cost.toFixed(2)}`;
 }
+
+export interface BackendUsage {
+  /** False until the backend reported at least one message_usage update. */
+  hasData: boolean;
+  totals: UsageTotals;
+}
+
+export const EMPTY_BACKEND_USAGE: BackendUsage = {
+  hasData: false,
+  totals: emptyUsageTotals(),
+};
+
+/** Aggregates one backend's reported usage; absence stays `hasData: false`. */
+export function mergeBackendUsage(
+  current: BackendUsage | undefined,
+  usage: WireUsage,
+): BackendUsage {
+  const base = current ?? EMPTY_BACKEND_USAGE;
+  return {
+    hasData: true,
+    totals: addMessageUsage(base.totals, usage),
+  };
+}

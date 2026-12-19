@@ -55,3 +55,9 @@
 
 - sidecar 已按项目 → 插件 → 全局 → 内置顺序去重。
 - 团队技能包仍通过现有导入流程进入某一层，不新增层级。
+
+## 修订映射（multi-backend）
+
+- 技能来源层分类（项目 `.agents/skills` / 全局 / 插件 / 内置）仍由内置 sidecar 的技能列表决定，本规格不改变加载优先级。
+- 跨后端共享技能由 `docs/specs/multi-backend/` 的 Zoder Library（FR-012）承担：规范技能位于 `.zoder/library/skills/<name>/SKILL.md`，只向已核实目录 `.agents/skills` 与 `.claude/skills` 投影，默认复制、junction 可选并在 manifest 记录；`SharedLibrary` 开关关闭时不显示 Library 面板且不自动投影。
+- Library 的更新计划/备份/未改动副本判定与 stub 技能（仅授予 Zoder MCP 的后端）不改变既有四层优先级；技能设置页仍展示生效条目的层归属。

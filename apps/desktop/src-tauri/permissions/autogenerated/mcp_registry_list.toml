@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mcp-registry-list"
+description = "Enables the mcp_registry_list command without any pre-configured scope."
+commands.allow = ["mcp_registry_list"]
+
+[[permission]]
+identifier = "deny-mcp-registry-list"
+description = "Denies the mcp_registry_list command without any pre-configured scope."
+commands.deny = ["mcp_registry_list"]

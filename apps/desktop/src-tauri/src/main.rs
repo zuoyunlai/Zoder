@@ -5,6 +5,7 @@ compile_error!("Zoder desktop currently supports Windows only");
 
 mod acp_bridge;
 mod app_store;
+mod audit;
 mod backend;
 mod backend_discovery;
 mod backend_presets;
@@ -32,6 +33,7 @@ mod mcp_registry;
 mod mcp_secrets;
 mod media;
 mod notify;
+mod orchestration;
 mod pairing;
 mod persist;
 mod platform;
@@ -402,6 +404,9 @@ fn main() {
             mcp_oauth::mcp_oauth_refresh,
             mcp_oauth::mcp_oauth_ensure_token,
             mcp_oauth::mcp_oauth_sign_out,
+            orchestration::orchestration_list,
+            audit::audit_stats,
+            zoder_mcp::zoder_mcp_status,
             library::library_list,
             library::library_plan,
             library::library_apply,
@@ -521,6 +526,7 @@ fn main() {
             workspace::workspace_git_diff,
             workspace::workspace_git_log,
             workspace::workspace_git_worktrees,
+            workspace::workspace_git_worktree_create,
             workspace::pick_workspace_folder,
             workspace::workspace_git_checkout,
             workspace::search_workspace_entries,

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-backend-discover"
+description = "Enables the backend_discover command without any pre-configured scope."
+commands.allow = ["backend_discover"]
+
+[[permission]]
+identifier = "deny-backend-discover"
+description = "Denies the backend_discover command without any pre-configured scope."
+commands.deny = ["backend_discover"]

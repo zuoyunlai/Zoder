@@ -91,6 +91,17 @@ import {
 import { logError } from "../log";
 import { toAcpMcpServersForBackend } from "../mcp";
 import {
+  buildHandoffSeed,
+  type HandoffPreviewState,
+} from "../handoffSeed";
+import {
+  resolveGateFirstWin,
+  type DelegationAsk,
+  type DelegationGate,
+} from "../delegation";
+import { planFanout, type FanoutBackend, type FanoutLane } from "../fanout";
+import { upsertThread } from "../threads";
+import {
   loadLastModel,
   loadLastProvider,
   saveLastModel,
@@ -124,6 +135,7 @@ import type { SlashCommand } from "../slashCommands";
 import {
   emptyUsageTotals,
   resetTurn,
+  type BackendUsage,
   type SessionUsage,
 } from "../usage";
 import {
@@ -215,6 +227,8 @@ export interface AppState {
   items: TranscriptItem[];
   usage: Usage | null;
   usageBySession: Record<string, SessionUsage>;
+  /** Per-backend usage totals; missing data stays absent rather than estimated. */
+  usageByBackend: Record<string, BackendUsage>;
   contextReport: ContextReport | null;
   queued: number;
   running: string[];
@@ -230,8 +244,22 @@ export interface AppState {
     kind?: string;
     details?: string;
     description?: string;
+    /** Session that owns this request (child sessions bubble to the parent). */
+    sessionId?: string;
+    /** Child thread name when a delegated child requests approval. */
+    childThreadName?: string;
   } | null;
   sideChat: SideChatState | null;
+  /** Lossy cross-backend handoff preview (P3 T044); null unless user-triggered. */
+  handoff: HandoffPreviewState | null;
+  /** Parallel fan-out backend selections for the new-thread entry (P3 T045). */
+  fanoutBackends: string[];
+  fanoutSharedWorkspace: boolean;
+  /** Delegated pending asks/gates mirrored for the parent UI (P3 T043). */
+  delegationAsks: DelegationAsk[];
+  delegationGates: DelegationGate[];
+  /** Delegated child session id -> child thread name for approval bubbling. */
+  delegatedSessions: Record<string, string>;
   terminalTabs: TerminalTab[];
   activeTerminalId: string | null;
   init(): Promise<void>;
@@ -260,6 +288,22 @@ export interface AppState {
    */
   cancelRemoteConnect(): Promise<void>;
   newSession(recipeId?: string): Promise<void>;
+  openHandoffPreview(target: {
+    backendId: string;
+    backendName: string;
+    budgetChars?: number;
+  }): void;
+  confirmHandoff(): Promise<void>;
+  cancelHandoff(): void;
+  setFanoutBackends(ids: string[]): void;
+  setFanoutSharedWorkspace(shared: boolean): void;
+  submitFanout(backends: FanoutBackend[], text: string): Promise<FanoutLane[]>;
+  setDelegationState(asks: DelegationAsk[], gates: DelegationGate[]): void;
+  setDelegatedSessions(sessions: Record<string, string>): void;
+  answerDelegationGate(
+    gateId: string,
+    answer: string,
+  ): Promise<"ok" | "empty" | "invalid_option" | "answer_conflict">;
   openSession(id: string): Promise<void>;
   openSideChat(): Promise<void>;
   closeSideChat(): Promise<void>;
@@ -908,9 +952,22 @@ function createState(
 
   function syncPermissionState() {
     const sessionId = get().currentId;
-    const first = sessionId
+    const sideSession = get().sideChat?.sessionId;
+    let first = sessionId
       ? pendingPermissions.find((pending) => pending.sessionId === sessionId)
       : undefined;
+    let bubbled = false;
+    if (!first) {
+      // Delegated child sessions are not the active session: bubble their
+      // approval request to the parent UI with the child thread name.
+      const delegated = get().delegatedSessions;
+      first = pendingPermissions.find(
+        (pending) =>
+          pending.sessionId !== sideSession &&
+          Object.prototype.hasOwnProperty.call(delegated, pending.sessionId),
+      );
+      bubbled = Boolean(first);
+    }
     set({
       permission: first
         ? {
@@ -921,6 +978,10 @@ function createState(
             description: textFromToolCallContent(
               first.request.toolCall?.content,
             ),
+            sessionId: first.sessionId,
+            childThreadName: bubbled
+              ? get().delegatedSessions[first.sessionId] ?? sessionLabel(first.sessionId)
+              : undefined,
           }
         : null,
     });
@@ -1110,19 +1171,6 @@ function createState(
     syncPermissionState();
   }
 
-  function takeCurrentPermission() {
-    const sessionId = get().currentId;
-    if (!sessionId) return undefined;
-    const index = pendingPermissions.findIndex(
-      (pending) => pending.sessionId === sessionId,
-    );
-    if (index < 0) return undefined;
-    const [pending] = pendingPermissions.splice(index, 1);
-    attentionItems = removeAttentionItem(attentionItems, pending.attentionId);
-    publishAttention();
-    return pending;
-  }
-
   function backendScope(): string {
     return bootstrap?.backendId || BUNDLED_BACKEND_ID;
   }
@@ -1228,6 +1276,7 @@ function createState(
           patchActiveSession,
           sessionLabel,
           addAttention,
+          backendId: scope,
         });
         conn.onClosed(() => {
           if (discardedConnections.has(conn) || initRetryActive) {
@@ -1710,6 +1759,7 @@ function createState(
     items: [],
     usage: null,
     usageBySession: {},
+    usageByBackend: {},
 
     contextReport: null,
     queued: 0,
@@ -1722,6 +1772,12 @@ function createState(
     suggestion: null,
     permission: null,
     sideChat: null,
+    handoff: null,
+    fanoutBackends: [],
+    fanoutSharedWorkspace: false,
+    delegationAsks: [],
+    delegationGates: [],
+    delegatedSessions: {},
     terminalTabs: [],
     activeTerminalId: null,
     elicitation: null,
@@ -1829,6 +1885,7 @@ function createState(
         items: [],
         usage: null,
         usageBySession: {},
+        usageByBackend: {},
         contextReport: null,
         queued: 0,
         running: [],
@@ -2398,6 +2455,183 @@ function createState(
       } catch (error) {
         set({ status: "error", error: errorMessage(error) });
       }
+    },
+
+    openHandoffPreview({ backendId, backendName, budgetChars }) {
+      const state = get();
+      const source = state.sessions.find(
+        (session) => session.sessionId === state.currentId,
+      );
+      const sourceTitle = source?.title ?? "";
+      const seed = buildHandoffSeed(state.items, {
+        sourceThreadId: state.currentThreadId ?? undefined,
+        sourceTitle,
+        budgetChars,
+      });
+      set({
+        handoff: {
+          seed,
+          sourceThreadId: state.currentThreadId ?? undefined,
+          sourceTitle,
+          targetBackendId: backendId,
+          targetBackendName: backendName,
+        },
+      });
+    },
+
+    cancelHandoff() {
+      set({ handoff: null });
+    },
+
+    async confirmHandoff() {
+      const preview = get().handoff;
+      if (!preview) return;
+      if (get().readOnly) {
+        set({ error: "只读连接无法创建会话" });
+        return;
+      }
+      set({ handoff: null });
+      try {
+        if (preview.targetBackendId !== backendScope() && isTauri()) {
+          const core = await import("@tauri-apps/api/core");
+          await core.invoke("backend_select", { id: preview.targetBackendId });
+          await get().resetBackend();
+          await get().init();
+          if (get().status === "error" || get().error) return;
+        }
+        await get().newSession();
+        if (get().error || !get().currentId) return;
+        await get().send(preview.seed.text, []);
+        set({ notice: "已在新后端线程继续（有损接力），源线程已保留" });
+      } catch (error) {
+        set({ error: errorMessage(error) });
+      }
+    },
+
+    setFanoutBackends(ids) {
+      set({ fanoutBackends: [...new Set(ids)] });
+    },
+
+    setFanoutSharedWorkspace(shared) {
+      set({ fanoutSharedWorkspace: shared });
+    },
+
+    async submitFanout(backends, text) {
+      if (get().readOnly) {
+        set({ error: "只读连接无法创建会话" });
+        return [];
+      }
+      if (!get().workspace) {
+        set({ error: "请先选择工作区" });
+        return [];
+      }
+      try {
+        const plan = planFanout({
+          backends,
+          workspace: get().workspace,
+          sharedWorkspace: get().fanoutSharedWorkspace,
+          fanoutId: uniqueId("fanout"),
+        });
+        const created: FanoutLane[] = [];
+        const now = new Date().toISOString();
+        for (const lane of plan.lanes) {
+          let workspacePath = lane.workspace;
+          if (lane.isolation.kind === "worktree" && isTauri()) {
+            const core = await import("@tauri-apps/api/core");
+            const name = lane.isolation.path.split(/[\\/]/).pop() ?? lane.threadId;
+            workspacePath = await core.invoke<string>(
+              "workspace_git_worktree_create",
+              { workspace: get().workspace, name },
+            );
+          }
+          await upsertThread({
+            threadId: lane.threadId,
+            backendId: lane.backendId,
+            workspace: workspacePath,
+            workspaceScope: get().workspaceScope,
+            hostId: "local",
+            title: text.trim().slice(0, 60) || lane.name,
+            relation: "main",
+            isolation:
+              lane.isolation.kind === "worktree"
+                ? { kind: "worktree", path: workspacePath }
+                : { kind: "shared" },
+            createdAt: now,
+            updatedAt: now,
+          });
+          created.push({ ...lane, workspace: workspacePath });
+          if (isTauri()) {
+            if (lane.backendId !== backendScope()) {
+              const core = await import("@tauri-apps/api/core");
+              await core.invoke("backend_select", { id: lane.backendId });
+              await get().resetBackend();
+            }
+            set({ workspace: workspacePath, error: null });
+            await get().newSession();
+            if (get().error) {
+              throw new Error(get().error ?? "并行线程创建失败");
+            }
+            const sessionId = get().currentId;
+            if (sessionId) {
+              await upsertThread({
+                threadId: lane.threadId,
+                backendId: lane.backendId,
+                acpSessionId: sessionId,
+                workspace: workspacePath,
+                workspaceScope: get().workspaceScope,
+                hostId: "local",
+                title: text.trim().slice(0, 60) || lane.name,
+                relation: "main",
+                isolation:
+                  lane.isolation.kind === "worktree"
+                    ? { kind: "worktree", path: workspacePath }
+                    : { kind: "shared" },
+                createdAt: now,
+                updatedAt: now,
+              });
+              set({ currentThreadId: lane.threadId });
+              await get().send(text, []);
+            }
+          }
+        }
+        set({
+          notice: plan.sharedWarning
+            ? plan.sharedWarning
+            : `已创建并发送 ${created.length} 个并行线程（各自独立 worktree）`,
+          error: null,
+        });
+        return created;
+      } catch (error) {
+        set({ error: errorMessage(error) });
+        return [];
+      }
+    },
+
+    setDelegationState(asks, gates) {
+      set({ delegationAsks: asks, delegationGates: gates });
+    },
+
+    setDelegatedSessions(sessions) {
+      set({ delegatedSessions: sessions });
+    },
+
+    async answerDelegationGate(gateId, answer) {
+      const gate = get().delegationGates.find((item) => item.gateId === gateId);
+      if (!gate) return "empty";
+      const result = resolveGateFirstWin(gate, answer, "user");
+      if (!result.ok) {
+        if (result.code === "answer_conflict") {
+          set({ error: "answer_conflict：已有不同决议" });
+        }
+        return result.code;
+      }
+      set({
+        delegationGates: get().delegationGates.map((item) =>
+          item.gateId === gateId ? result.gate : item,
+        ),
+        error: null,
+      });
+      return "ok";
     },
 
     async renameSession(id, title) {
@@ -3154,16 +3388,9 @@ function createState(
 
     answerPermission(optionId: string) {
       if (get().readOnly) return;
-      const first = takeCurrentPermission();
-      if (!first) return;
-      const selected = first.request.options.some(
-        (option) => option.optionId === optionId,
-      );
-      first.resolve(
-        selected
-          ? { outcome: { outcome: "selected", optionId } }
-          : { outcome: { outcome: "cancelled" } },
-      );
+      const target = get().permission?.sessionId ?? get().currentId;
+      if (!target) return;
+      get().answerPermissionForSession(target, optionId);
       syncPermissionState();
     },
 
@@ -3275,22 +3502,17 @@ function createState(
 
     rejectPermission() {
       if (get().readOnly) return;
-      const first = takeCurrentPermission();
-      if (!first) return;
-      const rejectOption = first.request.options.find(
+      const target = get().permission?.sessionId ?? get().currentId;
+      if (!target) return;
+      const pending = pendingPermissions.find(
+        (item) => item.sessionId === target,
+      );
+      if (!pending) return;
+      const rejectOption = pending.request.options.find(
         (option) =>
           option.kind === "reject_once" || option.kind === "reject_always",
       );
-      first.resolve(
-        rejectOption
-          ? {
-              outcome: {
-                outcome: "selected",
-                optionId: rejectOption.optionId,
-              },
-            }
-          : { outcome: { outcome: "cancelled" } },
-      );
+      get().answerPermissionForSession(target, rejectOption?.optionId ?? "");
       syncPermissionState();
     },
 

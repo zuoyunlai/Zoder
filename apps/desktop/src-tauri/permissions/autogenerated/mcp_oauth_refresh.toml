@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mcp-oauth-refresh"
+description = "Enables the mcp_oauth_refresh command without any pre-configured scope."
+commands.allow = ["mcp_oauth_refresh"]
+
+[[permission]]
+identifier = "deny-mcp-oauth-refresh"
+description = "Denies the mcp_oauth_refresh command without any pre-configured scope."
+commands.deny = ["mcp_oauth_refresh"]

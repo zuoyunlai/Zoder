@@ -105,3 +105,13 @@ Zoder 目前把界面绑定在内置 goose sidecar 上。本功能让用户在�
 - 用户理解：连接外部智能体等同于允许该程序以当前用户权限运行；Zoder 不提供沙箱。
 - 外部后端的模型 provider 与密钥由外部程序自行配置；Zoder 只负责传输连接。
 - 目标平台为 Windows x64；WebSocket 外部服务可能与 Zoder 不在同一台机器，但默认仍通过回环或 TLS 访问。
+
+## 修订映射（multi-backend）
+
+`docs/specs/multi-backend/` 落地后，本规格中以下事项由 multi-backend 规格扩展或替代；两者冲突时以 multi-backend 的新行为为准：
+
+- FR-007 能力门禁：goose 扩展包改为按握手 `_meta.goose` 判定，不按 `agentInfo.name`；探针键按后端与 generation 隔离（multi-backend FR-006 / P1）。
+- FR-009 / FR-010 单活动后端：P0/P1 起支持线程级后端绑定与多后端连接池，但仍保留用户显式切换的清理语义；线程身份与命名空间见 multi-backend FR-002。
+- FR-017 MCP 隔离：由 host 级 MCP 注册表、逐后端/工作区 grant 与 Rust 桥 `${secret}`/OAuth 注入替代 localStorage 配置；跨 host 凭据默认拒绝（multi-backend FR-011 / FR-017）。
+- 新增特性开关 `MultiBackend`、`SharedLibrary`、`ZoderMcp`、`TerminalBackend` 默认关闭；关闭时保留已有配置并回到既有单后端路径（multi-backend NFR-006）。
+- 终端托管适配器（FR-018）与按后端用量/审计（FR-019）属于 multi-backend Phase 4/5，不改变外部 ACP 后端的既有降级约定。

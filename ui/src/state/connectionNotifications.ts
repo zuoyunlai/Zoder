@@ -11,7 +11,7 @@ import { localizeEngineNotice } from "../engineNotices";
 import { publishLocalEvent } from "../localEvents";
 import { parseOAuthUrl } from "../mcpAuth";
 import { transcriptArchiveContent, writeTranscriptArchive } from "../transcripts";
-import { addSessionUsage, type WireUsage } from "../usage";
+import { addSessionUsage, mergeBackendUsage, type WireUsage } from "../usage";
 import { subagentAttentionItem, type AttentionItem } from "./attention";
 import { saveSnapshot, takeSnapshot, type SessionSnapshot } from "./sessionSnapshots";
 import type {
@@ -70,6 +70,8 @@ export interface ConnectionNotificationDeps {
   ) => void;
   sessionLabel: (sessionId: string) => string;
   addAttention: (item: AttentionItem) => void;
+  /** Backend that owns this connection, for per-backend usage aggregation. */
+  backendId?: string;
 }
 
 export function registerConnectionNotifications(
@@ -97,6 +99,7 @@ export function registerConnectionNotifications(
     patchActiveSession,
     sessionLabel,
     addAttention,
+    backendId: connectionBackendId = "bundled",
   } = deps;
 
   conn.onSessionUpdate((notification: SessionNotification) => {
@@ -367,6 +370,13 @@ export function registerConnectionNotifications(
           ...state.usageBySession,
           [sessionId]: addSessionUsage(
             state.usageBySession[sessionId],
+            usage,
+          ),
+        },
+        usageByBackend: {
+          ...state.usageByBackend,
+          [connectionBackendId]: mergeBackendUsage(
+            state.usageByBackend?.[connectionBackendId],
             usage,
           ),
         },

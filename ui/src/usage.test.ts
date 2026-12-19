@@ -91,3 +91,28 @@ describe("formatCost", () => {
     expect(formatCost(0)).toBe("$0.00");
   });
 });
+
+describe("mergeBackendUsage", () => {
+  it("marks data present only after a reported usage update and keeps sum", async () => {
+    const { EMPTY_BACKEND_USAGE, mergeBackendUsage } = await import("./usage");
+    expect(EMPTY_BACKEND_USAGE.hasData).toBe(false);
+    const first = mergeBackendUsage(undefined, {
+      totalTokens: 100,
+      inputTokens: 70,
+      outputTokens: 30,
+      cost: 0.01,
+      costSource: "provider_reported",
+    });
+    const second = mergeBackendUsage(first, {
+      totalTokens: 50,
+      inputTokens: 20,
+      outputTokens: 30,
+      cost: 0.02,
+      costSource: "estimated",
+    });
+    expect(second.hasData).toBe(true);
+    expect(second.totals.total).toBe(150);
+    expect(second.totals.cost).toBeCloseTo(0.03);
+    expect(second.totals.estimated).toBe(true);
+  });
+});

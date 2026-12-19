@@ -385,6 +385,22 @@ function handleDefaultConnection(socket, request) {
         if (text.includes("background")) {
           await requestPermission("fake-session-1");
         }
+        if (text === "child-permission") {
+          // A delegated child session asks the parent for approval (P3 T046):
+          // the target session is not the active one, so the UI must bubble it
+          // with the child thread name.
+          const targetSessionId = sessionId;
+          const answer = await requestPermission("child-session");
+          notifyTo(targetSessionId, {
+            sessionUpdate: "agent_message_chunk",
+            content: {
+              type: "text",
+              text: `child ${answer?.outcome?.outcome ?? "cancelled"}`,
+            },
+          });
+          respond(message.id, { stopReason: "end_turn" });
+          break;
+        }
         if (text === "hold") {
           heldPromptId = message.id;
           notify({

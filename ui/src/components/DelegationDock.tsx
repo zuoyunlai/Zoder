@@ -1,0 +1,131 @@
+import { useCallback, useEffect, useState } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { logError } from "../log";
+import { listThreads, type ZoderThread } from "../threads";
+import { useAppStore } from "../state/store";
+import { DelegationPanel } from "./DelegationPanel";
+import type {
+  DelegationAsk,
+  DelegationDispatch,
+  DelegationGate,
+  DelegationTask,
+  DelegationThreadNode,
+} from "../delegation";
+
+interface OrchestrationFile {
+  tasks: Array<{
+    taskId: string;
+    parentThreadId?: string;
+    status: string;
+    blockedReason?: string;
+    failureReason?: string;
+  }>;
+  dispatches: Array<{
+    dispatchId: string;
+    taskId: string;
+    backendId: string;
+    threadId: string;
+    attempt: number;
+    outcome?: "succeeded" | "failed";
+  }>;
+  messages: Array<{
+    messageId: string;
+    dispatchId?: string;
+    taskId?: string;
+    kind: string;
+    body: string;
+    answer?: string;
+    answeredBy?: string;
+  }>;
+  gates: Array<DelegationGate>;
+}
+
+function toNodes(threads: ZoderThread[], rootThreadId?: string): DelegationThreadNode[] {
+  return threads.map((thread) => ({
+    threadId: thread.threadId,
+    backendId: thread.backendId,
+    title: thread.title,
+    parentThreadId: thread.parentThreadId,
+    readOnly: Boolean(thread.parentThreadId) && thread.threadId !== rootThreadId,
+  }));
+}
+
+/**
+ * Loads persisted delegated threads and orchestration state for the active
+ * thread and renders the lineage / ask / gate panel (P3 T043). Hidden when no
+ * delegated threads exist or outside Tauri.
+ */
+export function DelegationDock({ rootThreadId }: { rootThreadId: string }) {
+  const setDelegationState = useAppStore((state) => state.setDelegationState);
+  const setDelegatedSessions = useAppStore((state) => state.setDelegatedSessions);
+  const [threads, setThreads] = useState<DelegationThreadNode[]>([]);
+  const [tasks, setTasks] = useState<DelegationTask[]>([]);
+  const [dispatches, setDispatches] = useState<DelegationDispatch[]>([]);
+  const [asks, setAsks] = useState<DelegationAsk[]>([]);
+  const [gates, setGates] = useState<DelegationGate[]>([]);
+
+  const load = useCallback(async () => {
+    if (!isTauri()) return;
+    try {
+      const [file, orchestration] = await Promise.all([
+        listThreads(),
+        invoke<OrchestrationFile>("orchestration_list"),
+      ]);
+      const nodes = toNodes(file.threads, rootThreadId);
+      const childMap: Record<string, string> = {};
+      for (const thread of file.threads) {
+        if (thread.parentThreadId && thread.acpSessionId) {
+          childMap[thread.acpSessionId] = thread.title;
+        }
+      }
+      const mappedAsks: DelegationAsk[] = orchestration.messages
+        .filter((message) => message.kind === "ask" && !message.answer)
+        .map((message) => {
+          const dispatch = orchestration.dispatches.find(
+            (item) => item.dispatchId === message.dispatchId,
+          );
+          return {
+            messageId: message.messageId,
+            taskId: message.taskId,
+            dispatchId: message.dispatchId,
+            threadId: dispatch?.threadId,
+            body: message.body,
+            answer: message.answer,
+            answeredBy: message.answeredBy,
+          };
+        });
+      setThreads(nodes);
+      setTasks(orchestration.tasks);
+      setDispatches(orchestration.dispatches);
+      setAsks(mappedAsks);
+      setGates(orchestration.gates);
+      setDelegationState(mappedAsks, orchestration.gates);
+      setDelegatedSessions(childMap);
+    } catch (error) {
+      logError("delegation-dock", error);
+    }
+  }, [rootThreadId, setDelegatedSessions, setDelegationState]);
+
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), 3000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  if (!threads.some((thread) => thread.parentThreadId)) return null;
+  const effectiveRoot = threads.some((thread) => thread.threadId === rootThreadId)
+    ? rootThreadId
+    : threads.find((thread) => thread.parentThreadId)?.parentThreadId ?? rootThreadId;
+  return (
+    <div className="px-3 py-2">
+      <DelegationPanel
+        rootThreadId={effectiveRoot}
+        threads={threads}
+        tasks={tasks}
+        dispatches={dispatches}
+        asks={asks}
+        gates={gates}
+      />
+    </div>
+  );
+}

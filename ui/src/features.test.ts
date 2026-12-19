@@ -36,4 +36,28 @@ describe("feature flags", () => {
     setFeatureEnabled("LocalControl", false);
     expect(isFeatureEnabled("LocalControl")).toBe(false);
   });
+
+  it("keeps multi-backend switches off by default and preserves data when toggled", () => {
+    // NFR-006: the four multi-backend feature switches default off.
+    for (const id of [
+      "MultiBackend",
+      "SharedLibrary",
+      "ZoderMcp",
+      "TerminalBackend",
+    ] as const) {
+      expect(isFeatureEnabled(id)).toBe(false);
+    }
+    // Toggling a switch off must not delete existing backend config, threads,
+    // grants or registry files in storage.
+    localStorage.setItem("zoder.backends", JSON.stringify({ version: 1, activeId: "bundled", profiles: [] }));
+    localStorage.setItem("zoder.threads", JSON.stringify({ version: 1, threads: [{ threadId: "t1" }] }));
+    localStorage.setItem("zoder.mcpGrants", JSON.stringify({ version: 1, grants: [] }));
+    setFeatureEnabled("MultiBackend", true);
+    expect(isFeatureEnabled("MultiBackend")).toBe(true);
+    setFeatureEnabled("MultiBackend", false);
+    expect(isFeatureEnabled("MultiBackend")).toBe(false);
+    expect(localStorage.getItem("zoder.backends")).not.toBeNull();
+    expect(localStorage.getItem("zoder.threads")).toContain("t1");
+    expect(localStorage.getItem("zoder.mcpGrants")).not.toBeNull();
+  });
 });
