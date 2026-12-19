@@ -423,3 +423,36 @@ export async function migrateLegacyMcpServers(
   migrationStorage.save({ migrated: true });
   return { migrated, skipped };
 }
+
+export interface McpImportCandidate {
+  source: string;
+  origin: string;
+  serverId: string;
+  name: string;
+  transport: string;
+  command: string;
+  args: string[];
+  cwd: string;
+  url: string;
+  envNames: string[];
+  headerNames: string[];
+  hasSecretValues: boolean;
+  trusted: boolean;
+}
+
+export interface McpImportSummary {
+  imported: number;
+  backups: string[];
+}
+
+export interface McpOAuthStart {
+  authUrl: string;
+  redirectUri: string;
+  state: string;
+}
+
+export interface McpOAuthStatus {
+  signedIn: boolean;
+  expiresAt?: number;
+  needsReauth: boolean;
+}

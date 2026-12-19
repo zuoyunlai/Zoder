@@ -19,6 +19,7 @@ percent-encoding = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
+toml = "1.2"
 sha2 = "0.11"
 sha1 = "0.11"
 url = "2"
@@ -39,7 +40,7 @@ tree-sitter-javascript = "0.25.0"
 tree-sitter-python = "0.25.0"
 tree-sitter-go = "0.25.0"
 tauri-plugin-updater = "2"
-reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "form", "blocking"] }
 rustls = "0.23"
 rustls-platform-verifier = "0.7"
 
@@ -57,6 +58,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_Controls_Dialogs",
+    "Win32_UI_Shell",
     "Win32_NetworkManagement_IpHelper",
     "Win32_Networking_WinSock",
     "Win32_UI_WindowsAndMessaging",

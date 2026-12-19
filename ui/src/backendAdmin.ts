@@ -18,7 +18,15 @@ import type {
   DiscoveredBackend,
   ResolvedPresetCommandView,
 } from "./backendProfiles";
-import type { McpGrantsFile, McpRegistryEntry, McpRegistryFile } from "./mcp";
+import type {
+  McpGrantsFile,
+  McpImportCandidate,
+  McpImportSummary,
+  McpOAuthStart,
+  McpOAuthStatus,
+  McpRegistryEntry,
+  McpRegistryFile,
+} from "./mcp";
 
 export function listBackends(): Promise<BackendListView> {
   return invoke<BackendListView>("backend_list");
@@ -155,4 +163,66 @@ export function clearMcpGrant(args: {
   serverId: string;
 }): Promise<McpGrantsFile> {
   return invoke<McpGrantsFile>("mcp_grant_clear", args);
+}
+
+export function mcpSecretSet(args: {
+  hostId: string;
+  serverId: string;
+  field: string;
+  value: string;
+}): Promise<void> {
+  return invoke<void>("mcp_secret_set", args);
+}
+
+export function mcpSecretClear(args: {
+  hostId: string;
+  serverId: string;
+  field: string;
+}): Promise<void> {
+  return invoke<void>("mcp_secret_clear", args);
+}
+
+export function mcpSecretPresent(args: {
+  hostId: string;
+  serverId: string;
+  field: string;
+}): Promise<boolean> {
+  return invoke<boolean>("mcp_secret_present", args);
+}
+
+export function scanMcpImports(workspace?: string): Promise<McpImportCandidate[]> {
+  return invoke<McpImportCandidate[]>("mcp_import_scan", {
+    workspace: workspace ?? null,
+  });
+}
+
+export function applyMcpImports(args: {
+  candidates: McpImportCandidate[];
+  mode: "copy" | "move";
+  confirm: boolean;
+}): Promise<McpImportSummary> {
+  return invoke<McpImportSummary>("mcp_import_apply", args);
+}
+
+export function mcpOauthBegin(hostId: string, serverId: string): Promise<McpOAuthStart> {
+  return invoke<McpOAuthStart>("mcp_oauth_begin", { hostId, serverId });
+}
+
+export function mcpOauthCompleteLoopback(state: string): Promise<McpOAuthStatus> {
+  return invoke<McpOAuthStatus>("mcp_oauth_complete_loopback", { state });
+}
+
+export function mcpOauthCompletePaste(
+  state: string,
+  callback: string,
+): Promise<McpOAuthStatus> {
+  return invoke<McpOAuthStatus>("mcp_oauth_complete_paste", { state, callback });
+}
+
+export function mcpOauthStatus(hostId: string, serverId: string): Promise<McpOAuthStatus> {
+  return invoke<McpOAuthStatus>("mcp_oauth_status", { hostId, serverId });
+}
+
+export function mcpOauthSignOut(hostId: string, serverId: string): Promise<void> {
+  return invoke<void>("mcp_oauth_sign_out", { hostId, serverId });
 }

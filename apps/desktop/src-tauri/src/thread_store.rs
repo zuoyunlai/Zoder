@@ -311,4 +311,28 @@ mod tests {
         assert_eq!(backups, 1);
         fs::remove_dir_all(root).ok();
     }
+
+    #[test]
+    fn t037_same_title_on_two_backends_hosts_and_workspaces_never_collide() {
+        let root = temp_root("t037");
+        let mut bundled = sample("t1", "bundled");
+        bundled.title = "Same title".to_string();
+        let mut claude = sample("t2", "claude");
+        claude.title = "Same title".to_string();
+        claude.host_id = "remote-box".to_string();
+        claude.workspace_scope = "remote".to_string();
+        upsert(&root, bundled).unwrap();
+        let file = upsert(&root, claude).unwrap();
+        assert_eq!(file.threads.len(), 2);
+        let stored = file
+            .threads
+            .iter()
+            .find(|thread| thread.thread_id == "t2")
+            .unwrap();
+        assert_eq!(stored.backend_id, "claude");
+        assert_eq!(stored.host_id, "remote-box");
+        assert_eq!(stored.workspace_scope, "remote");
+        assert_ne!(file.threads[0].thread_id, file.threads[1].thread_id);
+        fs::remove_dir_all(root).ok();
+    }
 }

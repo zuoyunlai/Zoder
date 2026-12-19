@@ -670,4 +670,58 @@ mod tests {
         assert!(load_grants(&root).unwrap().grants.is_empty());
         fs::remove_dir_all(root).ok();
     }
+
+    #[test]
+    fn t037_hosts_and_backends_do_not_cross_talk_and_corrupt_or_oversized_files_are_safe() {
+        let root = temp_root("t037");
+        let mut remote = entry("files", "npx");
+        remote.host_id = "remote-box".to_string();
+        upsert_entry(&root, entry("files", "npx")).unwrap();
+        upsert_entry(&root, remote).unwrap();
+        assert_eq!(load_registry(&root).unwrap().entries.len(), 2);
+
+        grant_set(&root, "local", "claude", None, "files", None).unwrap();
+        grant_set(&root, "remote-box", "claude", None, "files", None).unwrap();
+        grant_set(&root, "local", "codex", None, "files", None).unwrap();
+        let grants = load_grants(&root).unwrap();
+        // Deleting the remote entry drops only the remote grants.
+        let registry = delete_entry(&root, "remote-box", "files").unwrap();
+        assert!(registry.entries.iter().all(|item| item.host_id == "local"));
+        let local_entry = registry
+            .entries
+            .iter()
+            .find(|item| item.host_id == "local")
+            .unwrap();
+        assert!(entry_granted(local_entry, &grants, "claude", None));
+        assert!(entry_granted(local_entry, &grants, "codex", None));
+        let remaining = load_grants(&root).unwrap();
+        assert!(remaining
+            .grants
+            .iter()
+            .all(|grant| grant.host_id == "local"));
+
+        // Unsupported version is rejected.
+        crate::persist::save_json(
+            &registry_path(&root),
+            &serde_json::json!({ "version": 99, "entries": [] }),
+            MAX_BYTES,
+        )
+        .unwrap();
+        assert!(load_registry(&root).is_err());
+
+        // Corrupt file is backed up by persist and reported, not silently used.
+        fs::write(registry_path(&root), b"{broken").unwrap();
+        assert!(load_registry(&root).is_err());
+        let backup = fs::read_dir(&root).unwrap().flatten().any(|item| {
+            item.file_name()
+                .to_string_lossy()
+                .starts_with("mcp-registry.corrupt-")
+        });
+        assert!(backup);
+
+        // Oversized file is rejected.
+        fs::write(registry_path(&root), vec![b' '; MAX_BYTES + 1]).unwrap();
+        assert!(load_registry(&root).is_err());
+        fs::remove_dir_all(root).ok();
+    }
 }

@@ -19,6 +19,7 @@ use url::Url;
 
 mod ws_protocol;
 pub(crate) use ws_protocol::*;
+type LineTransform<'a> = &'a (dyn Fn(&str) -> Result<String, String> + Send + Sync);
 const MAX_CONNECTIONS: usize = 32;
 const MAX_HEAD: usize = 64 * 1024;
 /// Reclaim tunnels when neither side sends anything for this long. This is a
@@ -76,7 +77,7 @@ pub(crate) fn apply_bridge_credentials(
             return None;
         }
         if field == "oauth.token" {
-            crate::secrets::get_mcp_oauth(host, server, "token")
+            crate::mcp_oauth::token_for_bridge(host, server)
         } else {
             crate::secrets::get_mcp_secret(host, server, field)
         }
@@ -92,6 +93,7 @@ enum Upstream {
     Sidecar {
         port: Arc<AtomicU16>,
         secret: String,
+        credentials: Option<Arc<BridgeCredentialContext>>,
     },
     /// An external ACP agent running as a child process: NDJSON in and out of
     /// its pipes, with the bridge answering the WebSocket handshake itself.
@@ -107,6 +109,7 @@ enum Upstream {
     RemoteWs {
         target: RemoteWsTarget,
         token: Option<String>,
+        credentials: Option<Arc<BridgeCredentialContext>>,
     },
 }
 
@@ -147,7 +150,28 @@ impl Drop for AcpBridge {
 impl AcpBridge {
     pub fn start(port: Arc<AtomicU16>, secret: String) -> io::Result<Self> {
         Self::start_with(
-            Upstream::Sidecar { port, secret },
+            Upstream::Sidecar {
+                port,
+                secret,
+                credentials: None,
+            },
+            HEARTBEAT_INTERVAL,
+            HEARTBEAT_TIMEOUT,
+        )
+    }
+
+    /// Bundled sidecar bridge with the MCP credential hook enabled (P2 T029).
+    pub fn start_with_credentials(
+        port: Arc<AtomicU16>,
+        secret: String,
+        credentials: BridgeCredentialContext,
+    ) -> io::Result<Self> {
+        Self::start_with(
+            Upstream::Sidecar {
+                port,
+                secret,
+                credentials: Some(Arc::new(credentials)),
+            },
             HEARTBEAT_INTERVAL,
             HEARTBEAT_TIMEOUT,
         )
@@ -189,7 +213,25 @@ impl AcpBridge {
     /// policy is applied here, once, so no connection can be opened to an
     /// endpoint the user never could have configured. EB T008/T009 supply the
     /// resolved token (EB T019 supplies the value; until then it is `None`).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn start_remote_ws(url: &str, token: Option<String>) -> io::Result<Self> {
+        Self::start_remote_ws_inner(url, token, None)
+    }
+
+    /// Remote WebSocket bridge with the MCP credential hook enabled (P2 T029).
+    pub(crate) fn start_remote_ws_with_credentials(
+        url: &str,
+        token: Option<String>,
+        credentials: BridgeCredentialContext,
+    ) -> io::Result<Self> {
+        Self::start_remote_ws_inner(url, token, Some(Arc::new(credentials)))
+    }
+
+    fn start_remote_ws_inner(
+        url: &str,
+        token: Option<String>,
+        credentials: Option<Arc<BridgeCredentialContext>>,
+    ) -> io::Result<Self> {
         let target = validate_remote_ws(url)
             .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
         let token = token.filter(|token| !token.is_empty());
@@ -204,7 +246,11 @@ impl AcpBridge {
             }
         }
         Self::start_with(
-            Upstream::RemoteWs { target, token },
+            Upstream::RemoteWs {
+                target,
+                token,
+                credentials,
+            },
             HEARTBEAT_INTERVAL,
             HEARTBEAT_TIMEOUT,
         )
@@ -346,10 +392,15 @@ fn handle_client(
     }
 
     match upstream {
-        Upstream::Sidecar { port, secret } => relay_sidecar(
+        Upstream::Sidecar {
+            port,
+            secret,
+            credentials,
+        } => relay_sidecar(
             client,
             port,
             secret,
+            credentials.as_deref(),
             &head,
             strip_protocol,
             heartbeat_interval,
@@ -366,15 +417,97 @@ fn handle_client(
             heartbeat_timeout,
             bridge_stop,
         ),
-        Upstream::RemoteWs { target, token } => relay_remote_ws(
+        Upstream::RemoteWs {
+            target,
+            token,
+            credentials,
+        } => relay_remote_ws(
             client,
             target,
             token.as_deref(),
+            credentials.as_deref(),
             &head,
             heartbeat_interval,
             heartbeat_timeout,
             bridge_stop,
         ),
+    }
+}
+
+/// Reads masked client WebSocket frames and forwards them upstream through
+/// `forward`, applying the MCP credential transform to text frames. A transform
+/// error is answered to the client as a JSON-RPC error frame matching the
+/// request id, and the failing line is not forwarded (P2 T029).
+fn pump_ws_client_frames<R: Read>(
+    reader: &mut R,
+    forward: &mut dyn FnMut(u8, &[u8]) -> io::Result<()>,
+    client_writer: &Mutex<TcpStream>,
+    activity: &Mutex<Instant>,
+    stop: &AtomicBool,
+    transform: Option<LineTransform<'_>>,
+) -> io::Result<()> {
+    let mut frames = ClientFrames::new(reader);
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let frame = match frames.next_frame() {
+            Ok(frame) => frame,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::UnexpectedEof
+                        | io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) =>
+            {
+                return Ok(())
+            }
+            Err(_) if stop.load(Ordering::SeqCst) => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if let Ok(mut last) = activity.lock() {
+            *last = Instant::now();
+        }
+        match frame {
+            ClientFrame::Text(payload) => {
+                let text = std::str::from_utf8(&payload).map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidData, "client message is not UTF-8")
+                })?;
+                let forwarded = match transform {
+                    Some(transform) => match transform(text) {
+                        Ok(rewritten) => rewritten.into_bytes(),
+                        Err(message) => {
+                            let id = serde_json::from_str::<serde_json::Value>(text)
+                                .ok()
+                                .and_then(|value| value.get("id").cloned())
+                                .unwrap_or(serde_json::Value::Null);
+                            let error = serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "error": { "code": -32602, "message": message }
+                            })
+                            .to_string();
+                            let mut guard = client_writer
+                                .lock()
+                                .map_err(|_| io::Error::other("client writer poisoned"))?;
+                            write_server_text_frame(&mut *guard, error.as_bytes())?;
+                            guard.flush()?;
+                            continue;
+                        }
+                    },
+                    None => payload,
+                };
+                forward(0x1, &forwarded)?;
+            }
+            ClientFrame::Ping(payload) => forward(0x9, &payload)?,
+            ClientFrame::Pong => forward(0xa, &[])?,
+            ClientFrame::Close(payload) => {
+                let _ = forward(0x8, &payload);
+                return Ok(());
+            }
+        }
     }
 }
 
@@ -385,6 +518,7 @@ fn relay_sidecar(
     mut client: TcpStream,
     upstream_port: &Arc<AtomicU16>,
     secret: &str,
+    credentials: Option<&BridgeCredentialContext>,
     head: &str,
     strip_protocol: Option<&str>,
     heartbeat_interval: Duration,
@@ -445,20 +579,37 @@ fn relay_sidecar(
     let upstream_done = done_tx.clone();
     let upstream_activity = Arc::clone(&activity);
     let upstream_done_flag = Arc::clone(&done);
+    let upstream_client_writer = Arc::clone(&client_writer);
+    let context = credentials.cloned();
     let to_upstream = thread::spawn(move || {
-        let mut buffer = [0u8; 8192];
-        loop {
-            match client_reader.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(read) => {
-                    if sidecar_writer.write_all(&buffer[..read]).is_err() {
-                        break;
+        if let Some(context) = context {
+            let transform = move |line: &str| apply_bridge_credentials(line, &context);
+            let _ = pump_ws_client_frames(
+                &mut client_reader,
+                &mut |opcode, payload| {
+                    let frame = encode_client_masked_frame(opcode, payload)?;
+                    sidecar_writer.write_all(&frame)
+                },
+                &upstream_client_writer,
+                &upstream_activity,
+                &upstream_done_flag,
+                Some(&transform),
+            );
+        } else {
+            let mut buffer = [0u8; 8192];
+            loop {
+                match client_reader.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(read) => {
+                        if sidecar_writer.write_all(&buffer[..read]).is_err() {
+                            break;
+                        }
+                        if let Ok(mut last) = upstream_activity.lock() {
+                            *last = Instant::now();
+                        }
                     }
-                    if let Ok(mut last) = upstream_activity.lock() {
-                        *last = Instant::now();
-                    }
+                    Err(_) => break,
                 }
-                Err(_) => break,
             }
         }
         let _ = sidecar_writer.shutdown(Shutdown::Write);
@@ -909,10 +1060,12 @@ fn remote_tls_config() -> io::Result<Arc<rustls::ClientConfig>> {
 /// ever speaks to the loopback bridge, so the bridge dials the remote itself and
 /// builds the upgrade from the client's own head: same key, remote authority,
 /// resolved token. Nothing here logs a header or a payload.
+#[allow(clippy::too_many_arguments)]
 fn relay_remote_ws(
     mut client: TcpStream,
     target: &RemoteWsTarget,
     token: Option<&str>,
+    credentials: Option<&BridgeCredentialContext>,
     head: &str,
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
@@ -942,6 +1095,7 @@ fn relay_remote_ws(
             socket,
             target,
             token,
+            credentials,
             head,
             heartbeat_interval,
             heartbeat_timeout,
@@ -953,6 +1107,7 @@ fn relay_remote_ws(
             socket,
             target,
             token,
+            credentials,
             head,
             heartbeat_interval,
             heartbeat_timeout,
@@ -988,6 +1143,7 @@ fn relay_remote_plain(
     mut remote: TcpStream,
     target: &RemoteWsTarget,
     token: Option<&str>,
+    credentials: Option<&BridgeCredentialContext>,
     head: &str,
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
@@ -1015,32 +1171,48 @@ fn relay_remote_plain(
     let upstream_done = done_tx.clone();
     let upstream_activity = Arc::clone(&activity);
     let upstream_done_flag = Arc::clone(&done);
+    let upstream_client_writer = Arc::clone(&client_writer);
+    let context = credentials.cloned();
     let to_remote = thread::spawn(move || {
-        let mut buffer = [0u8; 8192];
-        loop {
-            if upstream_done_flag.load(Ordering::SeqCst) {
-                break;
-            }
-            match client_reader.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(read) => {
-                    if remote_writer.write_all(&buffer[..read]).is_err() {
-                        break;
-                    }
-                    if let Ok(mut last) = upstream_activity.lock() {
-                        *last = Instant::now();
-                    }
+        if let Some(context) = context {
+            let transform = move |line: &str| apply_bridge_credentials(line, &context);
+            let _ = pump_ws_client_frames(
+                &mut client_reader,
+                &mut |opcode, payload| {
+                    let frame = encode_client_masked_frame(opcode, payload)?;
+                    remote_writer.write_all(&frame)
+                },
+                &upstream_client_writer,
+                &upstream_activity,
+                &upstream_done_flag,
+                Some(&transform),
+            );
+        } else {
+            let mut buffer = [0u8; 8192];
+            loop {
+                if upstream_done_flag.load(Ordering::SeqCst) {
+                    break;
                 }
-                // A quiet client is not an error: the read timeout is the poll.
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::WouldBlock
-                            | io::ErrorKind::TimedOut
-                            | io::ErrorKind::Interrupted
-                    ) => {}
-                Err(_) if upstream_done_flag.load(Ordering::SeqCst) => break,
-                Err(_) => break,
+                match client_reader.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(read) => {
+                        if remote_writer.write_all(&buffer[..read]).is_err() {
+                            break;
+                        }
+                        if let Ok(mut last) = upstream_activity.lock() {
+                            *last = Instant::now();
+                        }
+                    }
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::WouldBlock
+                                | io::ErrorKind::TimedOut
+                                | io::ErrorKind::Interrupted
+                        ) => {}
+                    Err(_) if upstream_done_flag.load(Ordering::SeqCst) => break,
+                    Err(_) => break,
+                }
             }
         }
         let _ = remote_writer.shutdown(Shutdown::Write);
@@ -1099,6 +1271,7 @@ fn relay_remote_tls(
     socket: TcpStream,
     target: &RemoteWsTarget,
     token: Option<&str>,
+    credentials: Option<&BridgeCredentialContext>,
     head: &str,
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
@@ -1146,12 +1319,21 @@ fn relay_remote_tls(
     let reader_queue = Arc::clone(&queue);
     let reader_activity = Arc::clone(&activity);
     let reader_done = Arc::clone(&done);
+    let reader_writer = Arc::clone(&client_writer);
+    let context = credentials.cloned();
     let client_pump = thread::spawn(move || {
+        let transform =
+            context.map(|context| move |line: &str| apply_bridge_credentials(line, &context));
+        let transform_ref: Option<LineTransform<'_>> = transform
+            .as_ref()
+            .map(|value| value as &(dyn Fn(&str) -> Result<String, String> + Send + Sync));
         let result = pump_remote_client(
             &mut client_reader,
             &reader_queue,
+            &reader_writer,
             &reader_activity,
             &reader_done,
+            transform_ref,
         );
         let _ = stop_tx.send(result);
     });
@@ -1189,39 +1371,52 @@ fn relay_remote_tls(
 fn pump_remote_client(
     reader: &mut TcpStream,
     queue: &ByteQueue,
+    client_writer: &Mutex<TcpStream>,
     activity: &Mutex<Instant>,
     stop: &AtomicBool,
+    transform: Option<LineTransform<'_>>,
 ) -> io::Result<()> {
-    let mut buffer = [0u8; 8192];
-    loop {
-        if stop.load(Ordering::SeqCst) {
-            return Ok(());
-        }
-        let read = match reader.read(&mut buffer) {
-            Ok(read) => read,
-            // A client that vanished, or a socket the watchdog closed, is a
-            // clean end rather than a connection failure.
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::UnexpectedEof
-                        | io::ErrorKind::WouldBlock
-                        | io::ErrorKind::TimedOut
-                ) =>
-            {
-                return Ok(())
+    let Some(transform) = transform else {
+        let mut buffer = [0u8; 8192];
+        loop {
+            if stop.load(Ordering::SeqCst) {
+                return Ok(());
             }
-            Err(_) if stop.load(Ordering::SeqCst) => return Ok(()),
-            Err(error) => return Err(error),
-        };
-        if read == 0 {
-            return Ok(());
+            let read = match reader.read(&mut buffer) {
+                Ok(read) => read,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::UnexpectedEof
+                            | io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    return Ok(())
+                }
+                Err(_) if stop.load(Ordering::SeqCst) => return Ok(()),
+                Err(error) => return Err(error),
+            };
+            if read == 0 {
+                return Ok(());
+            }
+            queue.push(&buffer[..read])?;
+            if let Ok(mut last) = activity.lock() {
+                *last = Instant::now();
+            }
         }
-        queue.push(&buffer[..read])?;
-        if let Ok(mut last) = activity.lock() {
-            *last = Instant::now();
-        }
-    }
+    };
+    pump_ws_client_frames(
+        reader,
+        &mut |opcode, payload| {
+            let frame = encode_client_masked_frame(opcode, payload)?;
+            queue.push(&frame)
+        },
+        client_writer,
+        activity,
+        stop,
+        Some(transform),
+    )
 }
 
 /// The single thread that owns the TLS stream: it flushes what the client
@@ -1515,6 +1710,7 @@ mod tests {
             Upstream::Sidecar {
                 port: Arc::new(AtomicU16::new(upstream_port)),
                 secret: "sidecar-secret".to_string(),
+                credentials: None,
             },
             Duration::from_millis(50),
             Duration::from_millis(200),
@@ -3018,6 +3214,7 @@ mod tests {
                 client,
                 &target,
                 Some("resolved-token"),
+                None,
                 &head,
                 Duration::from_secs(9),
                 Duration::from_secs(9),
@@ -3219,5 +3416,103 @@ mod tests {
         assert!(result.is_ok());
         let forwarded = receiver.try_recv().expect("rewritten line queued");
         assert!(String::from_utf8_lossy(&forwarded).contains("session/load"));
+    }
+
+    #[test]
+    fn sidecar_credentials_transform_rejects_missing_secret_without_forwarding() {
+        let root = std::env::temp_dir().join(format!(
+            "zoder-bridge-creds-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let entry = crate::mcp_registry::McpRegistryEntry {
+            server_id: "files".to_string(),
+            host_id: "test-host".to_string(),
+            name: "Files".to_string(),
+            transport: "stdio".to_string(),
+            command: "npx".to_string(),
+            args: vec!["-y".to_string(), "srv".to_string()],
+            cwd: String::new(),
+            url: String::new(),
+            env_names: vec!["API_KEY".to_string()],
+            header_names: Vec::new(),
+            workspace_overrides: Vec::new(),
+            status: "ok".to_string(),
+            oauth: false,
+            source: "manual".to_string(),
+        };
+        crate::mcp_registry::upsert_entry(&root, entry).unwrap();
+        crate::mcp_registry::grant_set(&root, "test-host", "bundled", None, "files", None).unwrap();
+
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut conn, _) = upstream.accept().unwrap();
+            let _ = read_test_head(&mut conn);
+            conn.write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+            )
+            .unwrap();
+            conn.set_read_timeout(Some(Duration::from_millis(500)))
+                .unwrap();
+            let mut buffer = [0u8; 256];
+            let read = conn.read(&mut buffer);
+            assert!(
+                matches!(read, Ok(0) | Err(_)),
+                "the rejected request must not reach the upstream"
+            );
+        });
+        let credentials = BridgeCredentialContext {
+            root: root.clone(),
+            backend_id: "bundled".to_string(),
+            host_id: "test-host".to_string(),
+            workspace_id: None,
+        };
+        let proxy = AcpBridge::start_with_credentials(
+            Arc::new(AtomicU16::new(upstream_port)),
+            "sidecar-secret".to_string(),
+            credentials,
+        )
+        .unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .write_all(handshake(proxy.port, &proxy.ticket).as_bytes())
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "session/new",
+            "params": {
+                "mcpServers": [{
+                    "name": "Files",
+                    "command": "npx",
+                    "args": ["-y", "srv"],
+                    "env": [{"name": "API_KEY", "value": "${secret:API_KEY}"}]
+                }]
+            }
+        })
+        .to_string();
+        client
+            .write_all(&client_frame(0x1, true, request.as_bytes()))
+            .unwrap();
+        let reply = read_server_frame(&mut client);
+        let parsed: serde_json::Value = serde_json::from_slice(&reply).unwrap();
+        assert_eq!(parsed["id"], 7);
+        assert_eq!(parsed["error"]["code"], -32602);
+        assert!(parsed["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Files"));
+        server.join().unwrap();
+        std::fs::remove_dir_all(root).ok();
     }
 }

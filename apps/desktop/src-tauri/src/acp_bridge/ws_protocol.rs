@@ -1,6 +1,7 @@
 //! WebSocket framing, handshake and NDJSON codec helpers for the ACP bridge.
 
 use super::*;
+use rand::RngCore;
 use sha1::{Digest, Sha1 as Sha1Hasher};
 
 /// Where one remote frame ends, for a relay that forwards raw bytes rather than
@@ -319,6 +320,34 @@ pub(crate) fn lift_subagent_task(payload: &str) -> Option<(String, Option<String
         }
     });
     Some((value.to_string(), Some(native.to_string())))
+}
+
+/// Encodes one masked client-to-server frame (single FIN frame) so the bridge
+/// can forward client WebSocket frames upstream after re-framing transformed
+/// payloads (P2 T029 sidecar/RemoteWs paths).
+pub(crate) fn encode_client_masked_frame(opcode: u8, payload: &[u8]) -> io::Result<Vec<u8>> {
+    let length = payload.len();
+    if length > MAX_STDIO_MESSAGE {
+        return Err(invalid_data("client message exceeds 8 MiB"));
+    }
+    let mut out = Vec::with_capacity(length + 14);
+    out.push(0x80 | (opcode & 0x0f));
+    if length < 126 {
+        out.push(0x80 | length as u8);
+    } else if length <= u16::MAX as usize {
+        out.push(0x80 | 126);
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+    } else {
+        out.push(0x80 | 127);
+        out.extend_from_slice(&(length as u64).to_be_bytes());
+    }
+    let mut mask = [0u8; 4];
+    rand::rng().fill_bytes(&mut mask);
+    out.extend_from_slice(&mask);
+    for (index, byte) in payload.iter().enumerate() {
+        out.push(byte ^ mask[index % 4]);
+    }
+    Ok(out)
 }
 
 pub(crate) fn write_server_text_frame(writer: &mut impl Write, payload: &[u8]) -> io::Result<()> {

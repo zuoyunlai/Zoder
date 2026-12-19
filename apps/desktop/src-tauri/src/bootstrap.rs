@@ -316,7 +316,24 @@ impl RestartHost for RealRestartHost<'_> {
 /// messages it always used: a spawn failure carries the log-file suffix, a bridge
 /// failure does not. The returned reason is already user-facing and prefixed.
 pub fn start_bundled_bridge(state: &BackendState) -> Result<(), String> {
-    let bridge = match AcpBridge::start(std::sync::Arc::clone(&state.port), state.token.clone()) {
+    let credentials = match crate::data_root() {
+        Ok(root) => crate::acp_bridge::BridgeCredentialContext {
+            root,
+            backend_id: "bundled".to_string(),
+            host_id: "local".to_string(),
+            workspace_id: None,
+        },
+        Err(error) => {
+            let reason = format!("无法启动 ACP 票据代理：{error}");
+            state.set_status(BackendRunStatus::error(reason.clone()));
+            return Err(reason);
+        }
+    };
+    let bridge = match AcpBridge::start_with_credentials(
+        std::sync::Arc::clone(&state.port),
+        state.token.clone(),
+        credentials,
+    ) {
         Ok(bridge) => bridge,
         Err(error) => {
             let reason = format!("无法启动 ACP 票据代理：{error}");
@@ -1087,7 +1104,22 @@ fn apply_external_locked(
             } else {
                 None
             };
-            match AcpBridge::start_remote_ws(url, token) {
+            let credentials = match crate::data_root() {
+                Ok(root) => crate::acp_bridge::BridgeCredentialContext {
+                    root,
+                    backend_id: profile.id.clone(),
+                    host_id: profile.id.clone(),
+                    workspace_id: None,
+                },
+                Err(error) => {
+                    return Err(fail_start(
+                        state,
+                        expected_apply_epoch,
+                        format!("无法启动 ACP 票据代理：{error}"),
+                    ))
+                }
+            };
+            match AcpBridge::start_remote_ws_with_credentials(url, token, credentials) {
                 Ok(bridge) => {
                     // A superseded start drops the bridge, which closes its
                     // listener; nothing is stored and no status is written.

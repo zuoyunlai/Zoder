@@ -20,11 +20,14 @@ mod hooks_info;
 mod html_preview;
 mod image_cache;
 mod image_preview;
+mod library;
 mod local_control;
 mod local_http;
 mod log_viewer;
 mod logging;
 mod lsp;
+mod mcp_import;
+mod mcp_oauth;
 mod mcp_registry;
 mod mcp_secrets;
 mod media;
@@ -62,6 +65,7 @@ mod workspace;
 mod workspace_scope;
 mod workspace_trust;
 mod workspace_watch;
+mod zoder_mcp;
 
 use goose::{generate_token, prepare_goose_home, ActiveBackend, BackendRunStatus, BackendState};
 use std::sync::Mutex;
@@ -389,6 +393,22 @@ fn main() {
             mcp_registry::mcp_secret_set,
             mcp_registry::mcp_secret_clear,
             mcp_registry::mcp_secret_present,
+            mcp_import::mcp_import_scan,
+            mcp_import::mcp_import_apply,
+            mcp_oauth::mcp_oauth_begin,
+            mcp_oauth::mcp_oauth_complete_loopback,
+            mcp_oauth::mcp_oauth_complete_paste,
+            mcp_oauth::mcp_oauth_status,
+            mcp_oauth::mcp_oauth_refresh,
+            mcp_oauth::mcp_oauth_ensure_token,
+            mcp_oauth::mcp_oauth_sign_out,
+            library::library_list,
+            library::library_plan,
+            library::library_apply,
+            library::library_remove,
+            library::library_bindings_list,
+            library::library_binding_set,
+            library::library_copy_remote,
             bootstrap::backend_resolve_preset,
             bootstrap::backend_env_set,
             bootstrap::backend_env_clear,

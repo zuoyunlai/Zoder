@@ -36,6 +36,8 @@ import {
 } from "../../skillsLock";
 import { SessionRenameDialog } from "../SessionRenameDialog";
 import { UnsupportedNotice } from "../UnsupportedNotice";
+import { useFeature } from "../../features";
+import { LibrarySettings } from "./LibrarySettings";
 import { runSkillProbe, type SkillProbeVerdict } from "../../skillProbe";
 import {
   DEFAULT_PROBE_PROMPT,
@@ -65,6 +67,7 @@ export function SkillSettings() {
   const currentId = useAppStore((state) => state.currentId);
   const listTools = useAppStore((state) => state.listTools);
   const disabled = useCapability("skills") === "off";
+  const sharedLibrary = useFeature("SharedLibrary");
   const usageCounts = skillUsage(items);
   const [usageTotals, setUsageTotals] = useState(() => loadSkillUsage());
   const [toolNames, setToolNames] = useState<Set<string> | null>(null);
@@ -872,6 +875,7 @@ export function SkillSettings() {
 
   return (
     <div className="space-y-4">
+      {sharedLibrary ? <LibrarySettings workspace={workspace ?? ""} /> : null}
       <div className="flex items-start justify-between gap-2">
         <div>
           <h3 className="flex items-center gap-2 text-sm font-medium">

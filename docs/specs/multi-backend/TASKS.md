@@ -47,17 +47,17 @@
 
 - [x] T025 [FR-011] 新增 `apps/desktop/src-tauri/src/mcp_registry.rs`：`mcp-registry.json`（按 host、稀疏工作区覆盖、状态诊断）与 `mcp-grants.json`（`McpGrant` 含 `hostId/backendId/workspaceId?/serverId/trustedHash/credentialDelivery?/state`；`trustedHash` 只覆盖非秘密目标，秘密轮换不重确认），经 `persist.rs` 写入；在 `main.rs` 注册读写命令并补 Rust 测试。
 - [x] T026 [FR-011] 扩展 `ui/src/mcp.ts` 增加 `toAcpMcpServersForGrant(hostId, backendId, workspaceId?)` 输出 `${secret:<name>}` 引用；实现从 localStorage `zoder.mcpServers` 一次性迁移到 `local` host 注册表（保留回滚副本）并补测试。
-- [ ] T027 [FR-011] 新增 `ui/src/components/settings/McpSettings.tsx`：host 切换、添加/编辑服务器、后端与稀疏工作区开关、授予/撤销确认摘要与状态诊断，补 UI 测试。
-- [ ] T028 [FR-011] 在 `apps/desktop/src-tauri/src/mcp_registry.rs` 实现原生配置只读扫描（`~/.claude.json`、Codex `config.toml`、仓库 `.mcp.json`/`.cursor/mcp.json`）：`MAX_JSON_BYTES` 大小上限、脱敏摘要、仓库来源受 `workspace-trust` 门禁且默认不可信、逐条命令确认、Copy/Move 写前备份到 `mcp-import-backups/`、私密值不回写；引入 `toml` crate 并更新 `THIRD_PARTY_NOTICES.md` 与锁文件，补 Rust 测试。
-- [ ] T029 [FR-017] 在 `apps/desktop/src-tauri/src/acp_bridge.rs` 实现出站 `session/new`/`session/load` 的 `${secret:<name>}` 解析与 OAuth header 注入，并在注入前校验 grant 的 `hostId`（本机凭据不得注入远端 host，远端需 `credentialDelivery` 确认）；失败拒绝转发；补转发/拒绝/不记录秘密/host 边界测试。
-- [ ] T030 [FR-011] 新增 `apps/desktop/src-tauri/src/mcp_oauth.rs`：读取受保护资源/授权服务器元数据、PKCE + `state`、随机回环端口单次回调（复用 `local_http.rs`）、必要时动态客户端注册、粘贴回调回退、用 `windows-sys` `ShellExecuteW` 打开浏览器、令牌与刷新令牌存凭据管理器并刷新、过期提示重新授权、撤销删除令牌；补 Rust 测试。
-- [ ] T031 [FR-011] 为 `mcp_oauth.rs` 与 `mcp_registry.rs` 补生命周期测试：长会话过期优先刷新、无法刷新提示重新授权、粘贴回调成功、`state` 不匹配拒绝、撤销后新会话不带令牌、确认页说明令牌进入后端进程内存、日志/文件扫描不到令牌。
-- [ ] T032 [FR-012] 新增 `apps/desktop/src-tauri/src/library.rs` 与 `ui/src/library.ts`：规范技能存储、投影目录表（只启用 `docs/compatibility/acp-backends.md` 已核实的目录）、默认复制与默认关闭的 junction 选项（不可用回退复制，链接记录 manifest 并做 containment 校验）、仓库目录投影受工作区信任门禁约束、`hostId/workspaceId?` 绑定且复制到远端不带秘密。
-- [ ] T033 [FR-012] 在 `library.rs` 实现更新计划（No change/Will update/Will link/Left alone + 原因 + 计划摘要）、写前复核 `Changed since you reviewed it`、`library-backups/` 备份、严格“未改动副本”判定与“不删除非 Zoder 创建文件夹”，补 Rust 测试。
-- [ ] T034 [FR-012] 新增 `ui/src/components/settings/LibrarySettings.tsx`：技能矩阵（来源 × 后端、冲突/Left alone/不支持）、计划预览与复核、junction 开关与说明、原生开关优先与无原生开关的如实标注，补 UI 测试。
-- [ ] T035 [FR-012] [FR-013] 在 `apps/desktop/src-tauri/src/zoder_mcp.rs` 创建基础服务骨架（回环 HTTP + 本机票据 + `zoder_guide` 工具）并实现版本化指南；在 `library.rs` 生成 Zoder 能力 stub 技能（仅投影给已授予 Zoder MCP 的后端），补内容版本一致与取消授权后移除 stub 的测试。
-- [ ] T036 [NFR-001] 为 `library.rs` 与 `persist.rs` 补安全测试：`..` 穿越/符号链接逃逸/junction 逃逸拒绝、用户同名文件不被覆盖、撤销后仅删自有未改文件、manifest 损坏降级、超大外部 JSON 拒绝。
-- [ ] T037 [NFR-008] 为 `threads.json`、`mcp-registry.json`、`mcp-grants.json` 补 host/工作区稀疏维度、版本化、大小上限、损坏备份与双后端/双 host 同名不串号测试。
+- [x] T027 [FR-011] 新增 `ui/src/components/settings/McpSettings.tsx`：host 切换、添加/编辑服务器、后端与稀疏工作区开关、授予/撤销确认摘要与状态诊断，补 UI 测试。
+- [x] T028 [FR-011] 在 `apps/desktop/src-tauri/src/mcp_registry.rs` 实现原生配置只读扫描（`~/.claude.json`、Codex `config.toml`、仓库 `.mcp.json`/`.cursor/mcp.json`）：`MAX_JSON_BYTES` 大小上限、脱敏摘要、仓库来源受 `workspace-trust` 门禁且默认不可信、逐条命令确认、Copy/Move 写前备份到 `mcp-import-backups/`、私密值不回写；引入 `toml` crate 并更新 `THIRD_PARTY_NOTICES.md` 与锁文件，补 Rust 测试。
+- [x] T029 [FR-017] 在 `apps/desktop/src-tauri/src/acp_bridge.rs` 实现出站 `session/new`/`session/load` 的 `${secret:<name>}` 解析与 OAuth header 注入，并在注入前校验 grant 的 `hostId`（本机凭据不得注入远端 host，远端需 `credentialDelivery` 确认）；失败拒绝转发；补转发/拒绝/不记录秘密/host 边界测试。
+- [x] T030 [FR-011] 新增 `apps/desktop/src-tauri/src/mcp_oauth.rs`：读取受保护资源/授权服务器元数据、PKCE + `state`、随机回环端口单次回调（复用 `local_http.rs`）、必要时动态客户端注册、粘贴回调回退、用 `windows-sys` `ShellExecuteW` 打开浏览器、令牌与刷新令牌存凭据管理器并刷新、过期提示重新授权、撤销删除令牌；补 Rust 测试。
+- [x] T031 [FR-011] 为 `mcp_oauth.rs` 与 `mcp_registry.rs` 补生命周期测试：长会话过期优先刷新、无法刷新提示重新授权、粘贴回调成功、`state` 不匹配拒绝、撤销后新会话不带令牌、确认页说明令牌进入后端进程内存、日志/文件扫描不到令牌。
+- [x] T032 [FR-012] 新增 `apps/desktop/src-tauri/src/library.rs` 与 `ui/src/library.ts`：规范技能存储、投影目录表（只启用 `docs/compatibility/acp-backends.md` 已核实的目录）、默认复制与默认关闭的 junction 选项（不可用回退复制，链接记录 manifest 并做 containment 校验）、仓库目录投影受工作区信任门禁约束、`hostId/workspaceId?` 绑定且复制到远端不带秘密。
+- [x] T033 [FR-012] 在 `library.rs` 实现更新计划（No change/Will update/Will link/Left alone + 原因 + 计划摘要）、写前复核 `Changed since you reviewed it`、`library-backups/` 备份、严格“未改动副本”判定与“不删除非 Zoder 创建文件夹”，补 Rust 测试。
+- [x] T034 [FR-012] 新增 `ui/src/components/settings/LibrarySettings.tsx`：技能矩阵（来源 × 后端、冲突/Left alone/不支持）、计划预览与复核、junction 开关与说明、原生开关优先与无原生开关的如实标注，补 UI 测试。
+- [x] T035 [FR-012] [FR-013] 在 `apps/desktop/src-tauri/src/zoder_mcp.rs` 创建基础服务骨架（回环 HTTP + 本机票据 + `zoder_guide` 工具）并实现版本化指南；在 `library.rs` 生成 Zoder 能力 stub 技能（仅投影给已授予 Zoder MCP 的后端），补内容版本一致与取消授权后移除 stub 的测试。
+- [x] T036 [NFR-001] 为 `library.rs` 与 `persist.rs` 补安全测试：`..` 穿越/符号链接逃逸/junction 逃逸拒绝、用户同名文件不被覆盖、撤销后仅删自有未改文件、manifest 损坏降级、超大外部 JSON 拒绝。
+- [x] T037 [NFR-008] 为 `threads.json`、`mcp-registry.json`、`mcp-grants.json` 补 host/工作区稀疏维度、版本化、大小上限、损坏备份与双后端/双 host 同名不串号测试。
 
 ## Phase 3: 跨后端协作
 
