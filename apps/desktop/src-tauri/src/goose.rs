@@ -90,23 +90,16 @@ pub struct BackendState {
     pub cwd: String,
     pub home: PathBuf,
     pub pid_file: PathBuf,
-    /// Loopback bridge handing the WebView a per-run ticket instead of `token`.
-    /// `None` while no bridge is up: an external backend is still starting, or
-    /// its start failed.
-    pub proxy: std::sync::RwLock<Option<crate::acp_bridge::AcpBridge>>,
     pub child: Mutex<Option<Child>>,
     /// Set when the app starts shutting down; in-flight restarts abort.
     pub exiting: std::sync::atomic::AtomicBool,
     /// Keeps the Job Object handle alive so the sidecar dies with the app.
     pub job: Mutex<Option<usize>>,
-    /// Bumped on every change of the effective backend (the active id plus the
-    /// active profile's transport): a select, a delete of the active profile that
-    /// falls back to bundled, and a save that replaces the active profile's
-    /// transport. A reconnect that started against an older backend is dropped
-    /// instead of applied. This is the *public* epoch; runtime ownership is
-    /// tracked separately by `apply_epoch` below, so a file-level bump never
-    /// invalidates an in-flight start.
-    pub backend_generation: std::sync::atomic::AtomicU64,
+    /// Per-backend runtime metadata (P0): generation map, incarnation, liveness
+    /// and per-backend restart gates.
+    pub runtimes: crate::backend_runtime::RuntimeRegistry,
+    /// The public reconnect epoch used to be one global counter; it now lives in
+    /// `runtimes` keyed by backend id (`generation(id)` / `bump_generation(id)`).
     /// The private runtime-ownership epoch. Bumped **only** by
     /// `bootstrap::switch_runtime`, under `RUNTIME_APPLY`, at the start of every
     /// switch; read only by that module's apply guard. It exists to invalidate a
@@ -149,6 +142,13 @@ impl BackendState {
     }
 
     pub fn set_active(&self, active: ActiveBackend) {
+        let id = active.id().to_string();
+        let kind = active.kind().to_string();
+        self.runtimes.ensure(&id);
+        self.runtimes.set_kind(&id, &kind);
+        // Entering an active backend starts a new runtime instance; every
+        // transition bumps the incarnation so stale bindings/回执 can be fenced.
+        self.runtimes.begin_incarnation(&id);
         *self
             .active
             .write()
@@ -163,44 +163,96 @@ impl BackendState {
     }
 
     pub fn set_status(&self, status: BackendRunStatus) {
+        let id = self.active_backend().id().to_string();
+        match status {
+            BackendRunStatus::Starting => {
+                self.runtimes.ensure(&id);
+                self.runtimes
+                    .set_liveness(&id, crate::backend_runtime::Liveness::Unverifiable);
+            }
+            BackendRunStatus::Ready => {
+                self.runtimes.ensure(&id);
+                self.runtimes
+                    .set_liveness(&id, crate::backend_runtime::Liveness::Live);
+            }
+            BackendRunStatus::Error { .. } => {}
+        }
         *self
             .status
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = status;
     }
 
-    /// The loopback port of the running bridge, when one is up.
+    /// Public reconnect generation for one backend (P0 T003), via
+    /// [`RuntimeRegistry::generation`].
+    pub fn bump_generation(&self, backend_id: &str) -> u64 {
+        self.runtimes.bump_generation(backend_id)
+    }
+
+    /// Generation of the backend currently marked active.
+    pub fn active_generation(&self) -> u64 {
+        let id = self.active_backend().id().to_string();
+        self.runtimes.generation(&id)
+    }
+
+    pub fn active_incarnation(&self) -> u64 {
+        let id = self.active_backend().id().to_string();
+        self.runtimes.incarnation(&id)
+    }
+
+    pub fn active_liveness(&self) -> crate::backend_runtime::Liveness {
+        let id = self.active_backend().id().to_string();
+        self.runtimes.liveness(&id)
+    }
+
+    pub fn mark_active_liveness(&self, liveness: crate::backend_runtime::Liveness) {
+        let id = self.active_backend().id().to_string();
+        self.runtimes.set_liveness(&id, liveness);
+    }
+
+    /// Fencing predicate for receipts (P0 T004): a receipt naming a backend and
+    /// incarnation is accepted only while that incarnation is still current.
+    #[cfg(test)]
+    pub fn accepts_receipt(&self, backend_id: &str, incarnation: u64) -> bool {
+        self.runtimes.incarnation(backend_id) == incarnation
+    }
+
+    pub fn runtime_snapshot(&self, backend_id: &str) -> crate::backend_runtime::RuntimeSnapshot {
+        self.runtimes.snapshot(backend_id)
+    }
+
+    pub fn try_enter_restart(
+        &self,
+        backend_id: &str,
+    ) -> Option<crate::backend_runtime::RestartGuard> {
+        self.runtimes.try_enter(backend_id)
+    }
+
+    /// The loopback port of the active runtime's bridge, when one is up.
     pub fn proxy_port(&self) -> Option<u16> {
-        self.proxy
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .as_ref()
-            .map(|bridge| bridge.port)
+        let id = self.active_backend().id().to_string();
+        self.runtimes.proxy_port(&id)
     }
 
     /// What the WebView dials: the bridge port plus its per-run ticket.
     pub fn acp_target(&self) -> Option<(u16, String)> {
-        self.proxy
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .as_ref()
-            .map(|bridge| (bridge.port, bridge.ticket.clone()))
+        let id = self.active_backend().id().to_string();
+        self.runtimes.proxy_target(&id)
     }
 
     pub fn set_proxy(&self, bridge: Option<crate::acp_bridge::AcpBridge>) {
-        *self
-            .proxy
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = bridge;
+        if bridge.is_some() {
+            self.mark_active_liveness(crate::backend_runtime::Liveness::Live);
+        }
+        let id = self.active_backend().id().to_string();
+        self.runtimes.set_proxy(&id, bridge);
     }
 
-    /// Takes the bridge out; dropping it stops the loopback listener and with it
-    /// every tunnel that pointed at the old upstream.
+    /// Takes the active runtime's bridge out; dropping it stops the loopback
+    /// listener and with it every tunnel that pointed at the old upstream.
     pub fn take_proxy(&self) -> Option<crate::acp_bridge::AcpBridge> {
-        self.proxy
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take()
+        let id = self.active_backend().id().to_string();
+        self.runtimes.take_proxy(&id)
     }
 }
 

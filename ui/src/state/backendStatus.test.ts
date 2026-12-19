@@ -175,6 +175,19 @@ describe("backend runtime status", () => {
     expect(store.getState().currentId).toBeNull();
   });
 
+  it("resets the backend when the incarnation changes with the same generation (P0 T004)", async () => {
+    const { store, created } = statusHarness();
+    await store.getState().init();
+    store.getState().applyBackendStatus({ ...READY_1, incarnation: 1 });
+    const first = created[0];
+
+    store.getState().applyBackendStatus({ ...READY_1, incarnation: 2 });
+    expect(store.getState().backendStatus?.incarnation).toBe(2);
+    await vi.waitFor(() => expect(created).toHaveLength(2));
+    await vi.waitFor(() => expect(ids(store)).toEqual(["conn2-s1"]));
+    expect(first.closed).toBe(true);
+  });
+
   it("resets once when an errored generation later becomes ready", async () => {
     const { store, created } = statusHarness();
     await store.getState().init();

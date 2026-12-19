@@ -361,6 +361,7 @@ export function AttentionCenter({
                             <span className="block truncate text-xs text-muted-foreground">
                               {t(KIND_LABEL[item.kind])} ·{" "}
                               {relativeTime(item.createdAt, now, t)}
+                              {item.backendId ? ` · ${item.backendId}` : ""}
                             </span>
                           </span>
                         </button>

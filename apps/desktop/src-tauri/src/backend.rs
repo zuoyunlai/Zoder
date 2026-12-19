@@ -180,7 +180,7 @@ impl StdioSupervisor {
 
     fn terminate(&mut self) {
         if let Some(mut child) = self.child.take() {
-            crate::process_util::kill_and_wait(&mut child);
+            let _ = crate::process_util::kill_and_wait(&mut child);
         }
         // `KILL_ON_JOB_CLOSE` takes the grandchildren with it; killing only the
         // direct child would orphan them.

@@ -8,6 +8,7 @@ mod app_store;
 mod backend;
 mod backend_presets;
 mod backend_profile;
+mod backend_runtime;
 mod bootstrap;
 mod claude_agents;
 mod drafts;
@@ -26,6 +27,7 @@ mod lsp;
 mod media;
 mod notify;
 mod pairing;
+mod persist;
 mod platform;
 mod preview_proxy;
 mod process_util;
@@ -49,6 +51,7 @@ mod snapshot_maintenance;
 mod snapshots;
 mod symbol_index;
 mod terminal;
+mod thread_store;
 mod transcript_archive;
 mod updater;
 mod voice;
@@ -165,11 +168,10 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         cwd,
         home,
         pid_file,
-        proxy: std::sync::RwLock::new(None),
         child: Mutex::new(None),
         exiting: std::sync::atomic::AtomicBool::new(false),
         job: Mutex::new(None),
-        backend_generation: std::sync::atomic::AtomicU64::new(0),
+        runtimes: crate::backend_runtime::RuntimeRegistry::new(),
         apply_epoch: std::sync::atomic::AtomicU64::new(0),
         active: std::sync::RwLock::new(active),
         status: std::sync::RwLock::new(status),
@@ -294,9 +296,9 @@ fn spawn_external_backend_monitor(app: &tauri::App) {
         drop(guard);
         crate::log_error!("backend", "external backend exited on its own");
         state.set_status(BackendRunStatus::error("外部后端已退出"));
-        state
-            .backend_generation
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        state.mark_active_liveness(crate::backend_runtime::Liveness::Exited);
+        let active_id = state.active_backend().id().to_string();
+        state.bump_generation(&active_id);
         crate::bootstrap::emit_backend_changed(&handle, &state);
     });
 }
@@ -365,6 +367,10 @@ fn main() {
             bootstrap::backend_save,
             bootstrap::backend_delete,
             bootstrap::backend_select,
+            thread_store::thread_list,
+            thread_store::thread_upsert,
+            thread_store::thread_set_binding,
+            thread_store::thread_delete,
             bootstrap::backend_status,
             bootstrap::backend_test,
             bootstrap::backend_test_cancel,

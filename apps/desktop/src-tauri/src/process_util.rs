@@ -29,9 +29,15 @@ impl StderrTail {
     }
 }
 
-pub(crate) fn kill_and_wait(child: &mut Child) {
+/// Kills the child and waits for its exit. `Ok` is the only exit proof; a failed
+/// wait is reported as `stop_unknown` so callers never claim `exited` without it
+/// (P0 T005 / NFR-002).
+pub(crate) fn kill_and_wait(child: &mut Child) -> Result<(), String> {
     let _ = child.kill();
-    let _ = child.wait();
+    child
+        .wait()
+        .map(|_| ())
+        .map_err(|error| format!("stop_unknown: {error}"))
 }
 
 #[cfg(windows)]
@@ -72,5 +78,17 @@ mod tests {
         let text = tail.text();
         assert_eq!(text.len(), STDERR_LIMIT_BYTES);
         assert!(text.ends_with("tail"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn kill_and_wait_reports_exit_proof_after_the_child_exits() {
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "exit", "0"])
+            .spawn()
+            .unwrap();
+        // Either the kill lands or the child already exited; both must end in a
+        // proved exit (`Ok`), never an error-free silent success without a wait.
+        assert!(super::kill_and_wait(&mut child).is_ok());
     }
 }

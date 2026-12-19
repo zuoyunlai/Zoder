@@ -15,16 +15,16 @@
 
 ## Phase 0: 地基（无用户可见变化）
 
-- [ ] T001 [FR-001] 在 `apps/desktop/src-tauri/src/backend_runtime.rs` 新增 `BackendRuntime` 与 `RuntimeRegistry`，把 `apps/desktop/src-tauri/src/bootstrap.rs` 现有的单一 proxy/port 改为按 `backendId` 索引的运行时；内置 goose 作为唯一实例保持现有启动路径。
-- [ ] T002 [FR-001] 改造 `apps/desktop/src-tauri/src/acp_bridge.rs` 使每个运行时持有独立 `AcpBridge`、回环端口与一次性票据，并补多实例转发隔离的 Rust 测试。
-- [ ] T003 [FR-005] 把 `apps/desktop/src-tauri/src/bootstrap.rs` 与 `goose.rs` 的全局 `backend_generation` 改为 `HashMap<backendId, u64>`，同步 `ui/src/state/store.ts` 与 `ui/src/backendCapabilities.ts` 的探针键为 `${backendId}:${generation}:${id}`。
-- [ ] T004 [FR-005] 在 `apps/desktop/src-tauri/src/backend_runtime.rs`、`acp_bridge.rs`、`bootstrap.rs` 加入单调 `incarnation`/epoch 与旧连接/旧探针/旧回执 fencing，UI `ui/src/state/store.ts` 携带并校验 `incarnation`，补 Rust 与 store 测试。
-- [ ] T005 [NFR-002] 在 `apps/desktop/src-tauri/src/process_util.rs`、`backend_runtime.rs` 实现 `live/unverifiable/exited` 三态存续（`lost` 归入 `unverifiable`）与 `stop_unknown` 错误；定义“先持久化后唤醒”的写序接口（实际消息落地在 T040 的编排模型中接入）；补 Rust 测试。
-- [ ] T006 [FR-002] 新增 `apps/desktop/src-tauri/src/thread_store.rs`（`threads.json`，版本化、大小上限、损坏备份/降级）与 `ZoderThread { threadId, backendId, acpSessionId?, workspace, workspaceScope, hostId, title, relation, parentThreadId?, permissionMode?, isolation?, createdAt, updatedAt }`，在 `apps/desktop/src-tauri/src/main.rs` 注册读写命令并补 Rust 测试。
-- [ ] T007 [FR-002] 重构 `ui/src/state/store.ts`：以 `connections` 连接池与按 `threadId` 的 transcript 替换单一 `connection`/`currentId`，统一从线程解析后端；在 `ui/src/threads.ts` 增加线程索引类型与 Tauri 命令封装。
-- [ ] T008 [FR-004] 让 `ui/src/state/store.ts`、`ui/src/state/attention.ts` 的待审批、elicitation、错误与用量项携带 `backendId`/`threadId`，在 `ui/src/components/AttentionCenter.tsx` 渲染归属标签并补 `*.test.ts(x)`。
-- [ ] T009 [NFR-008] 新增 `apps/desktop/src-tauri/src/persist.rs` 共享存储（每文件互斥锁、单写者串行、临时文件+原子重命名、版本化、大小上限、损坏备份），供 `threads.json`/`orchestration.json`/`mcp-registry.json`/`mcp-grants.json` 使用；把 `bootstrap.rs:95` 的全局 `RESTART_GATE` 改为按 `backendId` 的 gate，并补并发/原子写/Rust 测试。
-- [ ] T010 [FR-003] 为 `MultiBackend` 关闭路径补回归测试（`ui/src/state/switching.test.ts`、`ui/src/state/store.test.ts`、Rust `bootstrap` 测试），断言启动参数、进程与清空语义与改造前一致。
+- [x] T001 [FR-001] 在 `apps/desktop/src-tauri/src/backend_runtime.rs` 新增 `BackendRuntime` 与 `RuntimeRegistry`，把 `apps/desktop/src-tauri/src/bootstrap.rs` 现有的单一 proxy/port 改为按 `backendId` 索引的运行时；内置 goose 作为唯一实例保持现有启动路径。
+- [x] T002 [FR-001] 改造 `apps/desktop/src-tauri/src/acp_bridge.rs` 使每个运行时持有独立 `AcpBridge`、回环端口与一次性票据，并补多实例转发隔离的 Rust 测试。
+- [x] T003 [FR-005] 把 `apps/desktop/src-tauri/src/bootstrap.rs` 与 `goose.rs` 的全局 `backend_generation` 改为 `HashMap<backendId, u64>`，同步 `ui/src/state/store.ts` 与 `ui/src/backendCapabilities.ts` 的探针键为 `${backendId}:${generation}:${id}`。
+- [x] T004 [FR-005] 在 `apps/desktop/src-tauri/src/backend_runtime.rs`、`acp_bridge.rs`、`bootstrap.rs` 加入单调 `incarnation`/epoch 与旧连接/旧探针/旧回执 fencing，UI `ui/src/state/store.ts` 携带并校验 `incarnation`，补 Rust 与 store 测试。
+- [x] T005 [NFR-002] 在 `apps/desktop/src-tauri/src/process_util.rs`、`backend_runtime.rs` 实现 `live/unverifiable/exited` 三态存续（`lost` 归入 `unverifiable`）与 `stop_unknown` 错误；定义“先持久化后唤醒”的写序接口（实际消息落地在 T040 的编排模型中接入）；补 Rust 测试。
+- [x] T006 [FR-002] 新增 `apps/desktop/src-tauri/src/thread_store.rs`（`threads.json`，版本化、大小上限、损坏备份/降级）与 `ZoderThread { threadId, backendId, acpSessionId?, workspace, workspaceScope, hostId, title, relation, parentThreadId?, permissionMode?, isolation?, createdAt, updatedAt }`，在 `apps/desktop/src-tauri/src/main.rs` 注册读写命令并补 Rust 测试。
+- [x] T007 [FR-002] 重构 `ui/src/state/store.ts`：以 `connections` 连接池与按 `threadId` 的 transcript 替换单一 `connection`/`currentId`，统一从线程解析后端；在 `ui/src/threads.ts` 增加线程索引类型与 Tauri 命令封装。
+- [x] T008 [FR-004] 让 `ui/src/state/store.ts`、`ui/src/state/attention.ts` 的待审批、elicitation、错误与用量项携带 `backendId`/`threadId`，在 `ui/src/components/AttentionCenter.tsx` 渲染归属标签并补 `*.test.ts(x)`。
+- [x] T009 [NFR-008] 新增 `apps/desktop/src-tauri/src/persist.rs` 共享存储（每文件互斥锁、单写者串行、临时文件+原子重命名、版本化、大小上限、损坏备份），供 `threads.json`/`orchestration.json`/`mcp-registry.json`/`mcp-grants.json` 使用；把 `bootstrap.rs:95` 的全局 `RESTART_GATE` 改为按 `backendId` 的 gate，并补并发/原子写/Rust 测试。
+- [x] T010 [FR-003] 为 `MultiBackend` 关闭路径补回归测试（`ui/src/state/switching.test.ts`、`ui/src/state/store.test.ts`、Rust `bootstrap` 测试），断言启动参数、进程与清空语义与改造前一致。
 
 ## Phase 1: 并发、能力驱动与发现向导
 

@@ -56,6 +56,8 @@ export interface ConnectionNotificationDeps {
   failedSessions: Set<string>;
   runningSessions: Set<string>;
   sessionSnapshots: Map<string, SessionSnapshot>;
+  /** Maps an ACP session id to its Zoder thread id for transcript snapshots (P0 T007). */
+  threadIdFor?: (sessionId: string) => string;
   syncRunning: () => void;
   notifyIdle: (sessionId: string) => void;
   resolvePermissionsForSession: (
@@ -88,6 +90,7 @@ export function registerConnectionNotifications(
     failedSessions,
     runningSessions,
     sessionSnapshots,
+    threadIdFor = (sessionId: string) => sessionId,
     syncRunning,
     notifyIdle,
     resolvePermissionsForSession,
@@ -281,7 +284,7 @@ export function registerConnectionNotifications(
       // the open view.
       const snapshot = takeSnapshot(
         sessionSnapshots,
-        notification.sessionId,
+        threadIdFor(notification.sessionId),
       );
       const items = applyUpdate(snapshot?.items ?? [], notification, {
         forceNewUserMessage:
@@ -291,7 +294,7 @@ export function registerConnectionNotifications(
       });
       if (snapshot && items === snapshot.items) return;
       if (!snapshot && items.length === 0) return;
-      saveSnapshot(sessionSnapshots, notification.sessionId, {
+      saveSnapshot(sessionSnapshots, threadIdFor(notification.sessionId), {
         items,
         status: snapshot?.status ?? "ready",
         usage: snapshot?.usage ?? null,

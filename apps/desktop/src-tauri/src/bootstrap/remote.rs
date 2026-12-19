@@ -397,7 +397,8 @@ pub fn retire_remote_session(state: &BackendState) -> bool {
 /// excludes the other holder, [`backend_select`].
 pub fn bump_reconnect_epoch(state: &BackendState) {
     let _apply_guard = lock_runtime();
-    state.backend_generation.fetch_add(1, Ordering::SeqCst);
+    let active_id = state.active_backend().id().to_string();
+    state.bump_generation(&active_id);
 }
 
 /// Disconnects any active SSH connection (T004). Idempotent: calling
@@ -416,7 +417,10 @@ pub fn remote_disconnect(
     // or a restart does, so it is a runtime command and takes the same single
     // claim (EB T011, ruling 2): a disconnect landing between a switch's teardown
     // and its start used to stop the backend that switch had just started.
-    let _runtime_guard = RESTART_GATE.enter().ok_or("后端正在切换或重启，请稍候")?;
+    let active_id = state.active_backend().id().to_string();
+    let _runtime_guard = state
+        .try_enter_restart(&active_id)
+        .ok_or("后端正在切换或重启，请稍候")?;
 
     let retired = retire_remote_session(&state);
 
@@ -485,7 +489,10 @@ pub async fn remote_connect(
     // The guard is held across the dial on purpose. That is also what makes a
     // slow external `apply_external` and a remote dial mutually exclusive rather
     // than interleaved, and the refusal text is the user-facing answer.
-    let _runtime_guard = RESTART_GATE.enter().ok_or("后端正在切换或重启，请稍候")?;
+    let active_id = state.active_backend().id().to_string();
+    let _runtime_guard = state
+        .try_enter_restart(&active_id)
+        .ok_or("后端正在切换或重启，请稍候")?;
 
     // 1. Load backends.json and find the profile.
     let file = match load_backends() {

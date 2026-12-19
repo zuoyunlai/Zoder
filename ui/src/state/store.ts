@@ -28,6 +28,7 @@ import {
   withConfigValue,
 } from "./storeHelpers";
 import { connectAcp, safeRequest } from "../acp/connection";
+import { threadIdForSession } from "../threadBinding";
 import {
   effectiveAvailability,
   recordCapabilityProbe,
@@ -146,6 +147,10 @@ export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
  */
 export interface BackendStatus {
   generation: number;
+  /** Monotonic runtime incarnation (P0 T004); absent on legacy payloads. */
+  incarnation?: number;
+  /** `"live" | "unverifiable" | "exited"` (P0 T005). */
+  liveness?: string;
   activeId: string;
   kind: string; // "bundled" | "stdio" | "websocket" | "ssh"
   state: "starting" | "ready" | "error";
@@ -203,6 +208,8 @@ export interface AppState {
   workspaceTrustPrompt: { path: string } | null;
   workspaceTrustError: string | null;
   currentId: string | null;
+  /** Zoder thread identity of `currentId` (P0 T007/T008); null when no session. */
+  currentThreadId: string | null;
   items: TranscriptItem[];
   usage: Usage | null;
   usageBySession: Record<string, SessionUsage>;
@@ -372,19 +379,25 @@ function createState(
   connectionFactory: () => Promise<AcpConnection>,
   bootstrapProvider: () => Promise<Bootstrap>,
 ): AppState {
-  let connection: AcpConnection | null = null;
+  // Per-backend connection pool (P0 T007). One active backend right now; the
+  // map is keyed by backend id so P1 can keep several runtimes open at once.
+  const connections = new Map<string, AcpConnection>();
   let bootstrap: Bootstrap | null = null;
   let connecting: Promise<AcpConnection> | null = null;
   let closedSignal: Promise<never> | null = null;
   let pendingPermissions: Array<{
     attentionId: string;
     sessionId: string;
+    backendId: string;
+    threadId?: string;
     request: RequestPermissionRequest;
     resolve: (response: RequestPermissionResponse) => void;
   }> = [];
   const pendingElicitations: Array<{
     attentionId: string;
     sessionId: string;
+    backendId: string;
+    threadId?: string;
     request: CreateElicitationRequest;
     resolve: (response: CreateElicitationResponse) => void;
   }> = [];
@@ -467,7 +480,9 @@ function createState(
     const state = get();
     const leaving = state.currentId;
     if (!leaving || leaving === targetId) return;
-    saveSnapshot(sessionSnapshots, leaving, {
+    // Transcript snapshots are keyed by the Zoder thread id (P0 T007), so a
+    // session restored under another binding still finds its view by thread.
+    saveSnapshot(sessionSnapshots, threadIdFor(leaving), {
       items: state.items,
       status: state.status,
       usage: state.usage,
@@ -611,9 +626,9 @@ function createState(
     if (!running) return;
     if (get().currentId === sessionId) {
       await get().cancel();
-    } else if (connection) {
+    } else if (activeConnection()) {
       try {
-        await connection.cancel(sessionId);
+        await activeConnection()!.cancel(sessionId);
       } catch {
         // The run may already have ended; waiting below is still safe.
       }
@@ -1009,7 +1024,14 @@ function createState(
   }
 
   function addAttention(item: AttentionItem) {
-    attentionItems = addAttentionItem(attentionItems, item);
+    // P0 T008: every attention item carries the backend that produced it, even
+    // when the caller (e.g. a connection notification) did not set it.
+    const attributed: AttentionItem = {
+      ...item,
+      backendId: item.backendId ?? backendScope(),
+      threadId: item.threadId ?? threadIdFor(item.sessionId),
+    };
+    attentionItems = addAttentionItem(attentionItems, attributed);
     publishAttention();
   }
 
@@ -1095,6 +1117,22 @@ function createState(
     return bootstrap?.backendId || BUNDLED_BACKEND_ID;
   }
 
+  /** Stable Zoder thread id for an ACP session on the current backend. */
+  function threadIdFor(sessionId: string): string {
+    return threadIdForSession(backendScope(), sessionId);
+  }
+
+  /** The connection for the backend the UI is bound to (single active in P0). */
+  function activeConnection(): AcpConnection | null {
+    return connections.get(backendScope()) ?? null;
+  }
+
+  function forgetConnection(conn: AcpConnection) {
+    for (const [scope, existing] of connections) {
+      if (existing === conn) connections.delete(scope);
+    }
+  }
+
   /**
    * MCP entries for `session/new`/`session/load`. `bootstrap` is authoritative
    * once connected, so the current scope decides it; only the bundled backend
@@ -1105,7 +1143,7 @@ function createState(
   }
 
   async function ensureConnection(): Promise<AcpConnection> {
-    if (connection) return connection;
+    if (activeConnection()) return activeConnection()!;
     if (!connecting) {
       const epoch = connectEpoch;
       connecting = (async () => {
@@ -1113,6 +1151,9 @@ function createState(
         if (epoch !== connectEpoch) throw new Error("后端已切换，连接已取消");
         bootstrap = resolved;
         rememberBackendScope(resolved);
+        const scope = resolved.backendId || BUNDLED_BACKEND_ID;
+        const pooled = connections.get(scope);
+        if (pooled) return pooled;
         if (resolved.readOnly) set({ readOnly: true });
         const effectiveScope = resolved.workspaceScope || "local";
         // `workspaceScope` is derived on the Rust side by the single predicate
@@ -1170,6 +1211,7 @@ function createState(
           failedSessions,
           runningSessions,
           sessionSnapshots,
+          threadIdFor,
           syncRunning,
           notifyIdle,
           resolvePermissionsForSession,
@@ -1181,10 +1223,12 @@ function createState(
           if (discardedConnections.has(conn) || initRetryActive) {
             return;
           }
-          if (connection === conn) {
-            connection = null;
-            connecting = null;
-            closedSignal = null;
+          if (connections.get(scope) === conn) {
+            connections.delete(scope);
+            if (backendScope() === scope) {
+              connecting = null;
+              closedSignal = null;
+            }
           }
           const runningIds = [...runningSessions];
           activeRunBySession.clear();
@@ -1214,7 +1258,7 @@ function createState(
             }));
           }
           rejectClosed?.(new Error("连接已断开，请重连"));
-          if (!connection) {
+          if (!activeConnection()) {
             if (wasStreaming) reconnectInterrupted = true;
             scheduleReconnect();
           }
@@ -1237,6 +1281,8 @@ function createState(
               pendingPermissions.push({
                 attentionId: "",
                 sessionId: target,
+                backendId: backendScope(),
+                threadId: threadIdFor(target),
                 request: candidate,
                 resolve,
               });
@@ -1248,6 +1294,8 @@ function createState(
             pendingPermissions.push({
               attentionId,
               sessionId: target,
+              backendId: backendScope(),
+              threadId: threadIdFor(target),
               request: candidate,
               resolve,
             });
@@ -1270,6 +1318,8 @@ function createState(
             pendingElicitations.push({
               attentionId,
               sessionId,
+              backendId: backendScope(),
+              threadId: sessionId ? threadIdFor(sessionId) : undefined,
               request,
               resolve,
             });
@@ -1292,7 +1342,7 @@ function createState(
             syncElicitation();
           });
         });
-        connection = conn;
+        connections.set(scope, conn);
         void cleanupStaleSideSession(conn);
         return conn;
       })().catch((error) => {
@@ -1358,7 +1408,7 @@ function createState(
 
   function discardConnection(conn: AcpConnection) {
     discardedConnections.add(conn);
-    if (connection === conn) connection = null;
+    forgetConnection(conn);
     connecting = null;
     closedSignal = null;
     try {
@@ -1644,6 +1694,7 @@ function createState(
     workspaceTrustPrompt: null,
     workspaceTrustError: null,
     currentId: null,
+    currentThreadId: null,
     items: [],
     usage: null,
     usageBySession: {},
@@ -1706,7 +1757,7 @@ function createState(
       // Tear the side chat down on the outgoing connection itself. Going
       // through closeSideChat would await ensureConnection, which can sit in
       // the reconnect retry budget and stall the switch on the old backend.
-      const old = connection;
+      const old = activeConnection();
       const side = get().sideChat;
       if (side) {
         // Bump first: in-flight side chat work must not write after an await.
@@ -1740,7 +1791,8 @@ function createState(
       sideChatEpoch += 1;
       resolveAllPermissions({ outcome: { outcome: "cancelled" } });
       cancelPendingElicitations();
-      if (connection) discardConnection(connection);
+      for (const conn of [...connections.values()]) discardConnection(conn);
+      connections.clear();
       connecting = null;
       closedSignal = null;
       activeRunBySession.clear();
@@ -1760,6 +1812,7 @@ function createState(
         workspaceTrustPrompt: null,
         workspaceTrustError: null,
         currentId: null,
+        currentThreadId: null,
         items: [],
         usage: null,
         usageBySession: {},
@@ -1787,7 +1840,7 @@ function createState(
     applyBackendStatus(status) {
       set({ backendStatus: status });
       if (status.state === "error") return;
-      const key = `${status.activeId}:${status.kind}:${status.generation}`;
+      const key = `${status.activeId}:${status.kind}:${status.generation}:${status.incarnation ?? "legacy"}`;
       if (runtimeKey === null) {
         runtimeKey = key;
         return;
@@ -2238,6 +2291,7 @@ function createState(
         );
         set({
           currentId: created.sessionId,
+          currentThreadId: threadIdFor(created.sessionId),
           items: [],
           queued: 0,
           status: "ready",
@@ -2408,6 +2462,7 @@ function createState(
           saveQueued(queuedBySession);
           set({
             currentId: null,
+            currentThreadId: null,
             items: [],
             usage: null,
 
@@ -2449,6 +2504,7 @@ function createState(
           saveQueued(queuedBySession);
           set({
             currentId: null,
+            currentThreadId: null,
             items: [],
             usage: null,
 
@@ -2549,6 +2605,7 @@ function createState(
           saveLeavingSnapshot(id);
           set({
             currentId: id,
+          currentThreadId: threadIdFor(id),
             items: [],
             usage: null,
 
@@ -2577,9 +2634,10 @@ function createState(
         return { usageBySession };
       });
       saveLeavingSnapshot(id);
-      const snapshot = takeSnapshot(sessionSnapshots, id);
+      const snapshot = takeSnapshot(sessionSnapshots, threadIdFor(id));
       set({
         currentId: id,
+          currentThreadId: threadIdFor(id),
         items: snapshot ? [...snapshot.items] : [],
         usage: snapshot?.usage ?? null,
 
@@ -2730,10 +2788,10 @@ function createState(
 
       saveWorkspace(path, backendScope(), get().workspaceScope);
       resolveAllPermissions({ outcome: { outcome: "cancelled" } });
-      if (connection) {
+      if (activeConnection()) {
         for (const sessionId of activeRunBySession.keys()) {
           try {
-            await connection.cancel(sessionId);
+            await activeConnection()!.cancel(sessionId);
           } catch {
             // The run may already have ended.
           }
@@ -2751,6 +2809,7 @@ function createState(
         workspaceTrustLoaded: true,
         workspaceTrustError: null,
         currentId: null,
+        currentThreadId: null,
         items: [],
         usage: null,
 
@@ -2774,7 +2833,7 @@ function createState(
       // Mirror `resetBackend`'s teardown order: the sessions, the side chat and the
       // pending permission/elicitation promises all belong to the runtime being left
       // behind, so they must not survive into the new scope (AC-011 / AC-009).
-      const old = connection;
+      const old = activeConnection();
       const side = get().sideChat;
       if (side) {
         // Bump first: in-flight side chat work must not write after an await.
@@ -2808,7 +2867,8 @@ function createState(
       sideChatEpoch += 1;
       resolveAllPermissions({ outcome: { outcome: "cancelled" } });
       cancelPendingElicitations();
-      if (connection) discardConnection(connection);
+      for (const conn of [...connections.values()]) discardConnection(conn);
+      connections.clear();
       connecting = null;
       closedSignal = null;
       activeRunBySession.clear();
@@ -2826,6 +2886,7 @@ function createState(
         workspaceTrustError: null,
         sessions: [],
         currentId: null,
+        currentThreadId: null,
         items: [],
         usage: null,
         contextReport: null,
@@ -3035,8 +3096,8 @@ function createState(
       }
       set({ status: "ready" });
       if (sessionId) notifyIdle(sessionId);
-      if (sessionId && connection) {
-        await connection.cancel(sessionId);
+      if (sessionId && activeConnection()) {
+        await activeConnection()!.cancel(sessionId);
       }
     },
 
@@ -3255,8 +3316,8 @@ function createState(
 
     async setMode(modeId: string) {
       const sessionId = get().currentId;
-      if (sessionId && connection) {
-        await connection.setMode(sessionId, modeId);
+      if (sessionId && activeConnection()) {
+        await activeConnection()!.setMode(sessionId, modeId);
         const modes = get().modes as {
           currentModeId?: string;
         } | null;
@@ -3268,9 +3329,9 @@ function createState(
 
     async setProvider(providerId: string) {
       const sessionId = get().currentId;
-      if (!sessionId || !connection) return;
+      if (!sessionId || !activeConnection()) return;
       try {
-        const response = await connection.setConfigOption(
+        const response = await activeConnection()!.setConfigOption(
           sessionId,
           "provider",
           providerId,
@@ -3293,7 +3354,7 @@ function createState(
           configValue(nextOptions, "model") !== savedModel
         ) {
           try {
-            const modelResponse = await connection.setConfigOption(
+            const modelResponse = await activeConnection()!.setConfigOption(
               sessionId,
               "model",
               savedModel,
@@ -3314,9 +3375,9 @@ function createState(
 
     async setModel(modelId: string) {
       const sessionId = get().currentId;
-      if (!sessionId || !connection) return;
+      if (!sessionId || !activeConnection()) return;
       try {
-        const response = await connection.setConfigOption(
+        const response = await activeConnection()!.setConfigOption(
           sessionId,
           "model",
           modelId,
@@ -3337,9 +3398,9 @@ function createState(
 
     async setThinkingEffort(value: string) {
       const sessionId = get().currentId;
-      if (!sessionId || !connection) return;
+      if (!sessionId || !activeConnection()) return;
       try {
-        const response = await connection.setConfigOption(
+        const response = await activeConnection()!.setConfigOption(
           sessionId,
           "thinking_effort",
           value,

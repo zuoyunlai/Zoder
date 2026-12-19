@@ -12,6 +12,10 @@ export interface AttentionItem {
   summary: string;
   createdAt: number;
   read: boolean;
+  /** Backend that produced this item (P0 T008); absent on legacy persisted items. */
+  backendId?: string;
+  /** Zoder thread id once the UI binds through thread_store (P0 T008). */
+  threadId?: string;
 }
 
 export const ATTENTION_STORAGE_KEY = "zoder.attention";
@@ -205,6 +209,12 @@ function parseAttentionItem(value: unknown): AttentionItem | null {
     summary: raw.summary,
     createdAt: raw.createdAt,
     read: raw.read,
+    ...(typeof raw.backendId === "string" && raw.backendId
+      ? { backendId: raw.backendId }
+      : {}),
+    ...(typeof raw.threadId === "string" && raw.threadId
+      ? { threadId: raw.threadId }
+      : {}),
   };
 }
 

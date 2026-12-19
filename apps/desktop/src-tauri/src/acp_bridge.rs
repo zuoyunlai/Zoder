@@ -3011,4 +3011,68 @@ mod tests {
         );
         let _ = relay.join();
     }
+
+    fn echo_upstream(tag: &'static [u8]) -> (u16, thread::JoinHandle<String>) {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = upstream.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            let (mut conn, _) = upstream.accept().unwrap();
+            let head = read_test_head(&mut conn);
+            conn.write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+            )
+            .unwrap();
+            let mut ping = [0u8; 4];
+            conn.read_exact(&mut ping).unwrap();
+            conn.write_all(&server_frame(tag)).unwrap();
+            conn.flush().unwrap();
+            head
+        });
+        (port, handle)
+    }
+
+    #[test]
+    fn two_bridges_serve_independent_ports_tickets_and_upstreams() {
+        let (alpha_port, alpha_server) = echo_upstream(b"alpha");
+        let (beta_port, beta_server) = echo_upstream(b"beta");
+        let alpha = AcpBridge::start(
+            Arc::new(AtomicU16::new(alpha_port)),
+            "alpha-secret".to_string(),
+        )
+        .unwrap();
+        let beta = AcpBridge::start(
+            Arc::new(AtomicU16::new(beta_port)),
+            "beta-secret".to_string(),
+        )
+        .unwrap();
+        assert_ne!(
+            alpha.port, beta.port,
+            "each runtime gets its own bridge port"
+        );
+        assert_ne!(
+            alpha.ticket, beta.ticket,
+            "each runtime gets its own ticket"
+        );
+
+        for (bridge, tag) in [(&alpha, b"alpha".as_slice()), (&beta, b"beta".as_slice())] {
+            let mut client = TcpStream::connect(("127.0.0.1", bridge.port)).unwrap();
+            client
+                .write_all(handshake(bridge.port, &bridge.ticket).as_bytes())
+                .unwrap();
+            let response = read_test_head(&mut client);
+            assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+            client.write_all(b"ping").unwrap();
+            assert_eq!(
+                read_server_frame(&mut client),
+                tag,
+                "wrong upstream relayed"
+            );
+        }
+        let alpha_head = alpha_server.join().unwrap();
+        let beta_head = beta_server.join().unwrap();
+        assert!(alpha_head.contains("alpha-secret"), "{alpha_head}");
+        assert!(!alpha_head.contains("beta-secret"), "{alpha_head}");
+        assert!(beta_head.contains("beta-secret"), "{beta_head}");
+        assert!(!beta_head.contains("alpha-secret"), "{beta_head}");
+    }
 }

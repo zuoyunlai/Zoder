@@ -430,7 +430,7 @@ impl SftpChannel {
             // Closing the request stream first lets a well-behaved subsystem exit
             // on its own; kill covers the ones that do not.
             self.stdin = None;
-            crate::process_util::kill_and_wait(&mut self.child);
+            let _ = crate::process_util::kill_and_wait(&mut self.child);
             self.stderr_tail = self.drain_stderr();
             self.stdout = None;
         }

@@ -27,6 +27,10 @@ export interface Bootstrap {
    * generation no longer matches is dropped (TECH.md:107). Absent off desktop.
    */
   generation?: number;
+  /** Monotonic runtime incarnation (P0 T004); absent on legacy payloads. */
+  incarnation?: number;
+  /** `"live" | "unverifiable" | "exited"` (P0 T005); absent on legacy payloads. */
+  liveness?: string;
   readOnly?: boolean;
 }
 
@@ -117,6 +121,12 @@ export function storedBootstrap(): Bootstrap | null {
         : {}),
       ...(typeof parsed.generation === "number"
         ? { generation: parsed.generation }
+        : {}),
+      ...(typeof parsed.incarnation === "number"
+        ? { incarnation: parsed.incarnation }
+        : {}),
+      ...(typeof parsed.liveness === "string"
+        ? { liveness: parsed.liveness }
         : {}),
       ...(parsed.readOnly ? { readOnly: true } : {}),
     };

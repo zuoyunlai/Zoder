@@ -481,6 +481,20 @@ describe("AttentionCenter", () => {
     expect(screen.getByText("暂无通知")).toBeInTheDocument();
   });
 
+  it("shows the backend that produced an item (P0 T008)", () => {
+    renderInbox(
+      <AttentionCenter
+        items={[item({ id: "p1", backendId: "claude-code" })]}
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
+    expect(screen.getByText((text) => text.includes("claude-code"))).toBeInTheDocument();
+  });
+
   it("closes on Escape", () => {
     renderInbox(
       <AttentionCenter

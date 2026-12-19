@@ -122,20 +122,29 @@ export function availability(
 type ProbeResult = "on" | "off";
 
 /**
- * Probe results, keyed `${generation}:${id}`. The generation identifies the
- * runtime the probe belongs to, so a backend switch (generation bump) leaves
+ * Probe results, keyed `${backendId}:${generation}:${id}` (P0 T003). Both the
+ * backend id and its per-backend generation identify the runtime the probe
+ * belongs to, so switching backends or bumping one backend's generation leaves
  * old entries unmatched and every row starts `unknown` again — no cleanup.
  */
 const probes = new Map<string, ProbeResult>();
 const listeners = new Set<() => void>();
 let registryVersion = 0;
 
-function currentGeneration(): number {
-  return useAppStore.getState().backendStatus?.generation ?? 0;
+function currentIdentity(): { backendId: string; generation: number } {
+  const status = useAppStore.getState().backendStatus;
+  return {
+    backendId: status?.activeId ?? "",
+    generation: status?.generation ?? 0,
+  };
 }
 
-function probeKey(generation: number, id: CapabilityId): string {
-  return `${generation}:${id}`;
+function probeKey(
+  backendId: string,
+  generation: number,
+  id: CapabilityId,
+): string {
+  return `${backendId}:${generation}:${id}`;
 }
 
 function notify(): void {
@@ -155,7 +164,8 @@ export function recordCapabilityProbe(
   id: CapabilityId,
   supported: boolean,
 ): void {
-  probes.set(probeKey(currentGeneration(), id), supported ? "on" : "off");
+  const { backendId, generation } = currentIdentity();
+  probes.set(probeKey(backendId, generation, id), supported ? "on" : "off");
   notify();
 }
 
@@ -178,11 +188,12 @@ function getRegistryVersion(): number {
 
 function applyProbe(
   id: CapabilityId,
+  backendId: string,
   generation: number,
   fallback: Availability,
 ): Availability {
   if (fallback !== "unknown") return fallback;
-  return probes.get(probeKey(generation, id)) ?? "unknown";
+  return probes.get(probeKey(backendId, generation, id)) ?? "unknown";
 }
 
 /**
@@ -194,9 +205,10 @@ function capabilityAnswer(
   id: CapabilityId,
   agent: Implementation | null,
   caps: AgentCapabilities | null,
+  backendId: string,
   generation: number,
 ): Availability {
-  return applyProbe(id, generation, availability(id, agent, caps));
+  return applyProbe(id, backendId, generation, availability(id, agent, caps));
 }
 
 /**
@@ -212,7 +224,8 @@ export function effectiveAvailability(
   agent: Implementation | null,
   caps: AgentCapabilities | null,
 ): Availability {
-  return capabilityAnswer(id, agent, caps, currentGeneration());
+  const { backendId, generation } = currentIdentity();
+  return capabilityAnswer(id, agent, caps, backendId, generation);
 }
 
 /**
@@ -223,14 +236,19 @@ export function effectiveAvailability(
  */
 export function useCapability(id: CapabilityId): Availability {
   const info = useAppStore((state) => state.backendInfo);
-  const generation = useAppStore(
-    (state) => state.backendStatus?.generation ?? 0,
+  const identity = useAppStore((state) =>
+    JSON.stringify([
+      state.backendStatus?.activeId ?? "",
+      state.backendStatus?.generation ?? 0,
+    ]),
   );
   useSyncExternalStore(subscribe, getRegistryVersion, getRegistryVersion);
+  const [backendId, generation] = JSON.parse(identity) as [string, number];
   return capabilityAnswer(
     id,
     info?.agentInfo ?? null,
     info?.agentCapabilities ?? null,
+    backendId,
     generation,
   );
 }

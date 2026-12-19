@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { threadIdForSession } from "../threadBinding";
 import type {
   InitializeResponse,
   PromptResponse,
@@ -1504,6 +1505,32 @@ describe("app store sessions", () => {
 
     await store.getState().openSession("s2");
     expect(store.getState().permission?.title).toBe("写文件");
+
+    store.getState().answerPermission("allow");
+    await expect(pending).resolves.toEqual({
+      outcome: { outcome: "selected", optionId: "allow" },
+    });
+  });
+
+  it("attributes permissions, attention and the current session to a Zoder thread (P0 T008)", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s1");
+
+    expect(store.getState().currentThreadId).toBe(
+      threadIdForSession("bundled", "s1"),
+    );
+
+    const pending = connection.requestPermission({
+      sessionId: store.getState().currentId as string,
+      toolCall: { toolCallId: "t1", title: "写文件" },
+      options: [{ optionId: "allow", name: "允许", kind: "allow_once" }],
+    });
+
+    const attention = store.getState().attention[0];
+    expect(attention.backendId).toBe("bundled");
+    expect(attention.threadId).toBe(threadIdForSession("bundled", "s1"));
 
     store.getState().answerPermission("allow");
     await expect(pending).resolves.toEqual({

@@ -28,11 +28,17 @@ pub struct Bootstrap {
     /// session is dialled without switching the active backend, so the kind alone
     /// reported "local" beside a remote path, which is the shape FR-005 forbids.
     pub workspace_scope: String,
-    /// Public reconnect epoch; the UI drops reconnect results whose generation is
-    /// stale (TECH.md:107).
+    /// Public reconnect epoch for the active backend; the UI drops reconnect
+    /// results whose generation is stale (TECH.md:107).
     pub generation: u64,
+    /// Monotonic runtime incarnation (P0): changes on every runtime instance so
+    /// stale connections/receipts can be fenced.
+    pub incarnation: u64,
+    /// `"live" | "unverifiable" | "exited"` (P0): exit is only claimed with proof.
+    pub liveness: String,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bootstrap_payload(
     target: Option<(u16, String)>,
     cwd: &str,
@@ -40,6 +46,8 @@ fn bootstrap_payload(
     backend_kind: &str,
     generation: u64,
     remote_scope: bool,
+    incarnation: u64,
+    liveness: &str,
 ) -> Bootstrap {
     Bootstrap {
         acp_url: target
@@ -56,6 +64,8 @@ fn bootstrap_payload(
             "local".to_string()
         },
         generation,
+        incarnation,
+        liveness: liveness.to_string(),
     }
 }
 
@@ -67,8 +77,10 @@ pub fn bootstrap(state: State<'_, BackendState>) -> Bootstrap {
         &state.cwd,
         active.id(),
         active.kind(),
-        state.backend_generation.load(Ordering::SeqCst),
+        state.active_generation(),
         crate::workspace_scope::remote_scope_declared(&state),
+        state.active_incarnation(),
+        state.active_liveness().name(),
     )
 }
 
@@ -85,47 +97,6 @@ pub fn has_provider_key(provider: String) -> bool {
 #[tauri::command]
 pub fn clear_provider_key(provider: String) -> Result<(), String> {
     secrets::clear_provider_key(&provider)
-}
-
-/// One runtime command at a time: `backend_select` and `restart_backend` both
-/// tear down and start the runtime, so letting them interleave would stop the
-/// backend one of them just started. A single claim (EB T011) replaces the old
-/// load-then-CAS pair of separate flags, which let both commands pass their
-/// checks and run concurrently.
-static RESTART_GATE: RestartGate = RestartGate::new();
-
-struct RestartGate(std::sync::atomic::AtomicBool);
-
-impl RestartGate {
-    const fn new() -> Self {
-        RestartGate(std::sync::atomic::AtomicBool::new(false))
-    }
-
-    fn enter(&self) -> Option<RestartGuard<'_>> {
-        self.0
-            .compare_exchange(
-                false,
-                true,
-                std::sync::atomic::Ordering::SeqCst,
-                std::sync::atomic::Ordering::SeqCst,
-            )
-            .is_ok()
-            .then_some(RestartGuard { gate: self })
-    }
-}
-
-/// Held for the whole command; dropping it — including on every early return —
-/// releases the runtime.
-struct RestartGuard<'a> {
-    gate: &'a RestartGate,
-}
-
-impl Drop for RestartGuard<'_> {
-    fn drop(&mut self) {
-        self.gate
-            .0
-            .store(false, std::sync::atomic::Ordering::SeqCst);
-    }
 }
 
 /// The bundled sidecar's start loop, extracted from `restart_backend` so that
@@ -443,7 +414,10 @@ pub fn restart_backend(
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
 ) -> Result<(), String> {
-    let _runtime_guard = RESTART_GATE.enter().ok_or("后端正在切换或重启，请稍候")?;
+    let active_id = state.active_backend().id().to_string();
+    let _runtime_guard = state
+        .try_enter_restart(&active_id)
+        .ok_or("后端正在切换或重启，请稍候")?;
 
     if state.exiting.load(Ordering::SeqCst) {
         return Err("应用正在退出".to_string());
@@ -513,6 +487,8 @@ pub struct BackendListView {
 #[serde(rename_all = "camelCase")]
 pub struct BackendStatusView {
     pub generation: u64,
+    pub incarnation: u64,
+    pub liveness: String,
     pub active_id: String,
     /// `"bundled" | "stdio" | "websocket" | "ssh"`.
     pub kind: String,
@@ -573,9 +549,12 @@ fn list_view(file: backend::BackendsFile) -> BackendListView {
 /// carry the outcome of the last start or switch.
 fn status_view(state: &BackendState) -> BackendStatusView {
     let active = state.active_backend();
+    let snapshot = state.runtime_snapshot(active.id());
     let status = state.run_status();
     BackendStatusView {
-        generation: state.backend_generation.load(Ordering::SeqCst),
+        generation: snapshot.generation,
+        incarnation: snapshot.incarnation,
+        liveness: snapshot.liveness.name().to_string(),
         active_id: active.id().to_string(),
         kind: active.kind().to_string(),
         state: status.name().to_string(),
@@ -661,7 +640,8 @@ pub fn backend_save(
 ) -> Result<BackendListView, String> {
     let (file, changed) = mutate_backends(|file| backend::upsert_profile(file, profile))?;
     if changed {
-        state.backend_generation.fetch_add(1, Ordering::SeqCst);
+        let active_id = file.active_id.clone();
+        state.bump_generation(&active_id);
     }
     emit_backend_changed(&app, &state);
     Ok(list_view(file))
@@ -709,7 +689,9 @@ pub fn backend_delete(
     // (EB T011, ruling 2). Claiming it *before* the file is written is the point: a
     // teardown landing between a switch's teardown and its start is exactly what that
     // ruling exists to prevent, and the claim is held for the whole command.
-    let _runtime_guard = RESTART_GATE.enter().ok_or("后端正在切换或重启，请稍候")?;
+    let _runtime_guard = state
+        .try_enter_restart(&id)
+        .ok_or("后端正在切换或重启，请稍候")?;
     let mut removed: Option<backend::BackendProfile> = None;
     let (file, changed) = mutate_backends(|file| {
         removed = file
@@ -777,7 +759,8 @@ pub fn backend_delete(
         }
     }
     if changed {
-        state.backend_generation.fetch_add(1, Ordering::SeqCst);
+        let active_id = file.active_id.clone();
+        state.bump_generation(&active_id);
     }
     emit_backend_changed(&app, &state);
     Ok(list_view(file))
@@ -1263,6 +1246,10 @@ fn store_external_stdio(
 /// holds the lock across its spawn/dial, so a select arriving during a slow
 /// external start queues until that start's retry budget ends.
 fn switch_runtime(state: &BackendState, target: &SwitchTarget) -> Result<(), String> {
+    let target_id = match target {
+        SwitchTarget::Bundled => backend::BUNDLED_ID.to_string(),
+        SwitchTarget::External(profile) => profile.id.clone(),
+    };
     // Phase A: claim the runtime, then tear the old one down. The epoch is bumped
     // before `Starting` is published, so a startup apply that observes either of
     // them sees a switch rather than a free runtime.
@@ -1301,7 +1288,7 @@ fn switch_runtime(state: &BackendState, target: &SwitchTarget) -> Result<(), Str
     // one bump happens per switch, failed or not.
     {
         let _guard = lock_runtime();
-        state.backend_generation.fetch_add(1, Ordering::SeqCst);
+        state.bump_generation(&target_id);
     }
 
     outcome
@@ -1332,7 +1319,9 @@ pub fn backend_select(
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
 ) -> Result<BackendListView, String> {
-    let _runtime_guard = RESTART_GATE.enter().ok_or("后端正在切换或重启，请稍候")?;
+    let _runtime_guard = state
+        .try_enter_restart(&id)
+        .ok_or("后端正在切换或重启，请稍候")?;
     if state.exiting.load(Ordering::SeqCst) {
         return Err("应用正在退出".to_string());
     }
@@ -2061,7 +2050,7 @@ mod tests {
 
         // The claim is taken before the file is written; afterwards it is too late to
         // exclude a switch that had already started its own teardown.
-        let gate = body.find("RESTART_GATE.enter()").expect(
+        let gate = body.find("try_enter_restart(&id)").expect(
             "backend_delete no longer claims the runtime gate, so a teardown \
                      here can land between a switch's stop and its start",
         );
@@ -2960,11 +2949,10 @@ mod tests {
             cwd: root.to_string_lossy().into_owned(),
             home: root.to_path_buf(),
             pid_file: root.join("goose-sidecar.pid"),
-            proxy: std::sync::RwLock::new(None),
             child: std::sync::Mutex::new(None),
             exiting: std::sync::atomic::AtomicBool::new(false),
             job: std::sync::Mutex::new(None),
-            backend_generation: std::sync::atomic::AtomicU64::new(0),
+            runtimes: crate::backend_runtime::RuntimeRegistry::new(),
             apply_epoch: std::sync::atomic::AtomicU64::new(0),
             active: std::sync::RwLock::new(ActiveBackend::Bundled),
             status: std::sync::RwLock::new(BackendRunStatus::Starting),
@@ -3027,7 +3015,7 @@ mod tests {
     fn status_view_reports_the_runtime_state_not_the_file() {
         let root = temp_root("status-view");
         let state = test_state(&root);
-        state.backend_generation.store(7, Ordering::SeqCst);
+        state.runtimes.set_generation("bundled", 7);
 
         let starting = status_view(&state);
         assert_eq!(starting.generation, 7);
@@ -3040,17 +3028,57 @@ mod tests {
             id: "local".to_string(),
             kind: "stdio",
         });
+        // Generations are per backend (P0 T003): the new backend starts at its
+        // own value instead of inheriting bundled's 7.
+        assert_eq!(state.active_generation(), 0);
+        state.runtimes.set_generation("local", 9);
         state.set_status(BackendRunStatus::error("外部后端已退出"));
         let value = serde_json::to_value(status_view(&state)).unwrap();
         assert_eq!(value["activeId"], "local");
         assert_eq!(value["kind"], "stdio");
-        assert_eq!(value["generation"], 7);
+        assert_eq!(value["generation"], 9);
         assert_eq!(value["state"], "error");
         assert_eq!(value["reason"], "外部后端已退出");
         // The reason is omitted entirely for a healthy backend.
         state.set_status(BackendRunStatus::Ready);
         let value = serde_json::to_value(status_view(&state)).unwrap();
         assert!(value.get("reason").is_none(), "{value}");
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn incarnation_and_liveness_track_the_active_runtime_instance() {
+        let root = temp_root("incarnation-liveness");
+        let state = test_state(&root);
+
+        state.set_active(ActiveBackend::Bundled);
+        let first = state.active_incarnation();
+        assert!(first >= 1);
+        assert!(state.accepts_receipt("bundled", first));
+        state.set_status(BackendRunStatus::Ready);
+        let view = status_view(&state);
+        assert_eq!(view.incarnation, first);
+        assert_eq!(view.liveness, "live");
+
+        // A new runtime instance bumps the incarnation; the old receipt is fenced.
+        state.set_status(BackendRunStatus::Starting);
+        assert_eq!(status_view(&state).liveness, "unverifiable");
+        state.set_active(ActiveBackend::Bundled);
+        let second = state.active_incarnation();
+        assert!(second > first);
+        assert!(!state.accepts_receipt("bundled", first));
+        assert!(state.accepts_receipt("bundled", second));
+
+        // Switching backend keeps per-backend incarnations independent.
+        state.set_active(ActiveBackend::External {
+            id: "claude".to_string(),
+            kind: "stdio",
+        });
+        assert_eq!(state.active_incarnation(), 1);
+        assert_eq!(state.runtime_snapshot("bundled").incarnation, second);
+        state.mark_active_liveness(crate::backend_runtime::Liveness::Exited);
+        assert_eq!(status_view(&state).liveness, "exited");
 
         std::fs::remove_dir_all(root).ok();
     }
@@ -3144,15 +3172,14 @@ mod tests {
         let state = test_state(&root);
         let target = SwitchTarget::External(Box::new(long_lived_profile("long-lived", &root)));
 
-        let generation = state.backend_generation.load(Ordering::SeqCst);
+        let generation = state.runtimes.generation("long-lived");
         let apply_epoch = state.apply_epoch.load(Ordering::SeqCst);
         switch_runtime(&state, &target).expect("the dummy backend must start");
-        // Exactly one bump per switch, and it happens inside `switch_runtime`
-        // (the command no longer adds a second one).
+        // Exactly one bump per switch for the target backend, inside `switch_runtime`.
         assert_eq!(
-            state.backend_generation.load(Ordering::SeqCst),
+            state.active_generation(),
             generation + 1,
-            "one switch must bump the epoch exactly once"
+            "one switch must bump the target backend's generation exactly once"
         );
         // The private runtime epoch moves in lockstep: one claim per switch.
         assert_eq!(
@@ -3185,7 +3212,7 @@ mod tests {
         assert!(accepted.starts_with("HTTP/1.1 101"), "{accepted}");
 
         // Switching to SSH tears the stdio runtime down and starts the SSH child.
-        let generation = state.backend_generation.load(Ordering::SeqCst);
+        let generation = state.runtimes.generation("ssh-dev");
         let apply_epoch = state.apply_epoch.load(Ordering::SeqCst);
         let outcome = switch_runtime(
             &state,
@@ -3205,10 +3232,7 @@ mod tests {
         // SSH spawn succeeds (the process starts), so the switch succeeds.
         assert!(outcome.is_ok(), "SSH spawn must succeed: {:?}", outcome);
         // The switch bumps the generation and epoch.
-        assert_eq!(
-            state.backend_generation.load(Ordering::SeqCst),
-            generation + 1
-        );
+        assert_eq!(state.active_generation(), generation + 1);
         assert_eq!(
             state.apply_epoch.load(Ordering::SeqCst),
             apply_epoch + 1,
@@ -3250,7 +3274,7 @@ mod tests {
             let supervisor = guard.as_mut().expect("the supervisor must be recorded");
             supervisor.pid().expect("pid")
         };
-        let generation = state.backend_generation.load(Ordering::SeqCst);
+        let generation = state.active_generation();
         let apply_epoch = state.apply_epoch.load(Ordering::SeqCst);
 
         restart_runtime(&state, Some(&file))
@@ -3271,7 +3295,7 @@ mod tests {
         );
         // One switch per restart: exactly one bump of each epoch.
         assert_eq!(
-            state.backend_generation.load(Ordering::SeqCst),
+            state.active_generation(),
             generation + 1,
             "an external restart must bump the public epoch exactly once"
         );
@@ -3332,7 +3356,7 @@ mod tests {
             id: "ssh-dev".to_string(),
             kind: "ssh",
         });
-        let generation = state.backend_generation.load(Ordering::SeqCst);
+        let generation = state.active_generation();
 
         restart_runtime(&state, Some(&file)).expect("switch outcomes are conveyed by the status");
 
@@ -3340,7 +3364,7 @@ mod tests {
         // The connection will fail asynchronously when the child exits.
         assert_eq!(state.run_status().name(), "ready");
         assert_eq!(
-            state.backend_generation.load(Ordering::SeqCst),
+            state.active_generation(),
             generation + 1,
             "a successful external restart is still one switch"
         );
@@ -3383,7 +3407,7 @@ mod tests {
             kind: "stdio",
         });
         state.set_status(BackendRunStatus::error("外部后端已退出"));
-        let generation = state.backend_generation.load(Ordering::SeqCst);
+        let generation = state.active_generation();
         let apply_epoch = state.apply_epoch.load(Ordering::SeqCst);
         let file = backends_file("other", vec![profile("other", stdio("goose.exe"))]);
 
@@ -3391,7 +3415,7 @@ mod tests {
             restart_runtime(&state, Some(&file)).expect_err("a missing profile must be refused");
 
         assert!(error.contains("不存在的后端配置 id"), "{error}");
-        assert_eq!(state.backend_generation.load(Ordering::SeqCst), generation);
+        assert_eq!(state.active_generation(), generation);
         assert_eq!(state.apply_epoch.load(Ordering::SeqCst), apply_epoch);
         assert_eq!(
             state.run_status(),
@@ -3423,7 +3447,7 @@ mod tests {
         // A sidecar port proves the bundled path was not taken: nothing may clear
         // it on a refused restart.
         state.port.store(4321, Ordering::SeqCst);
-        let generation = state.backend_generation.load(Ordering::SeqCst);
+        let generation = state.active_generation();
         let apply_epoch = state.apply_epoch.load(Ordering::SeqCst);
         let file = backends_file("local", vec![profile("local", BackendTransport::Bundled)]);
 
@@ -3431,7 +3455,7 @@ mod tests {
             .expect_err("an external restart must never resolve to the built-in backend");
 
         assert_eq!(error, "活动后端配置不是外部传输");
-        assert_eq!(state.backend_generation.load(Ordering::SeqCst), generation);
+        assert_eq!(state.active_generation(), generation);
         assert_eq!(state.apply_epoch.load(Ordering::SeqCst), apply_epoch);
         assert_eq!(
             state.run_status(),
@@ -3471,13 +3495,13 @@ mod tests {
         state.exiting.store(true, Ordering::SeqCst);
         state.port.store(4321, Ordering::SeqCst);
         state.set_status(BackendRunStatus::error("上一次启动失败"));
-        let generation = state.backend_generation.load(Ordering::SeqCst);
+        let generation = state.active_generation();
 
         let error = restart_runtime(&state, None).expect_err("a restart while exiting fails");
 
         assert_eq!(error, "应用正在退出");
         assert_eq!(
-            state.backend_generation.load(Ordering::SeqCst),
+            state.active_generation(),
             generation,
             "a failed bundled restart must not bump the epoch"
         );
@@ -3564,7 +3588,8 @@ mod tests {
         // The startup thread captures the runtime epoch before spawning the child.
         let expected_apply_epoch = state.apply_epoch.load(Ordering::SeqCst);
         // Mid-flight, a save/delete/death-monitor bumps only the public epoch.
-        state.backend_generation.fetch_add(1, Ordering::SeqCst);
+        let active_id = state.active_backend().id().to_string();
+        state.bump_generation(&active_id);
 
         let mut supervisor = backend::StdioSupervisor::new();
         supervisor.start(&profile, &[]).expect("the dummy child");
@@ -4020,7 +4045,7 @@ mod tests {
         assert!(state.proxy_port().is_some(), "the premise: a live session");
         assert_eq!(remote_status_view(&state).state, "connected");
 
-        let before = state.backend_generation.load(Ordering::SeqCst);
+        let before = state.active_generation();
         assert!(
             retire_remote_session(&state),
             "a live session reported nothing to retire"
@@ -4033,7 +4058,7 @@ mod tests {
             "the bridge was not handed back, so its listener still answers"
         );
         assert_eq!(
-            state.backend_generation.load(Ordering::SeqCst),
+            state.active_generation(),
             before + 1,
             "the reconnect epoch did not move with the runtime"
         );
@@ -4070,7 +4095,7 @@ mod tests {
             include_str!("bootstrap/remote.rs"),
             include_str!("bootstrap.rs")
         ));
-        const CLAIM: &str = "RESTART_GATE.enter().ok_or(\"后端正在切换或重启，请稍候\")?";
+        const CLAIM: &str = "try_enter_restart(";
 
         // Comments and layout are stripped because they move when a file is
         // reformatted: the order of the *statements* is what has to stay pinned.
@@ -4585,6 +4610,8 @@ mod tests {
             backend_kind: active.kind().to_string(),
             workspace_scope: scope.to_string(),
             generation: 0,
+            incarnation: 0,
+            liveness: "unverifiable".to_string(),
         };
         let value = serde_json::to_value(&boot).unwrap();
         assert_eq!(value["workspaceScope"], "remote");
@@ -4715,11 +4742,15 @@ mod tests {
 
     #[test]
     fn restart_gate_rejects_overlapping_restart() {
-        let gate = RestartGate::new();
-        let first = gate.enter().expect("first enter");
-        assert!(gate.enter().is_none());
+        let state = crate::workspace_scope::test_backend_state();
+        let first = state.try_enter_restart("a").expect("first enter");
+        assert!(state.try_enter_restart("a").is_none());
+        assert!(
+            state.try_enter_restart("b").is_some(),
+            "other backends stay independent"
+        );
         drop(first);
-        assert!(gate.enter().is_some());
+        assert!(state.try_enter_restart("a").is_some());
     }
 
     #[test]
@@ -4731,6 +4762,8 @@ mod tests {
             "ssh",
             4,
             true,
+            2,
+            "live",
         );
         assert_eq!(payload.acp_url, "ws://127.0.0.1:5199/acp#ticket-auth");
         assert_eq!(payload.token, "ticket-1");
@@ -4745,7 +4778,16 @@ mod tests {
     /// endpoint to dial, so the URL and token stay empty.
     #[test]
     fn bootstrap_payload_is_empty_without_a_bridge() {
-        let payload = bootstrap_payload(None, r"C:\work", "bundled", "bundled", 0, false);
+        let payload = bootstrap_payload(
+            None,
+            r"C:\work",
+            "bundled",
+            "bundled",
+            0,
+            false,
+            0,
+            "unverifiable",
+        );
         assert_eq!(payload.acp_url, "");
         assert_eq!(payload.token, "");
         assert_eq!(payload.cwd, r"C:\work");
@@ -4774,6 +4816,8 @@ mod tests {
             active.kind(),
             0,
             crate::workspace_scope::remote_scope_declared(&state),
+            0,
+            "unverifiable",
         );
         assert_eq!(payload.workspace_scope, "remote");
         assert_eq!(payload.backend_kind, "bundled");
@@ -4816,6 +4860,8 @@ mod tests {
                 active.kind(),
                 0,
                 crate::workspace_scope::remote_scope_declared(&state),
+                0,
+                "unverifiable",
             );
             assert_eq!(payload.workspace_scope, expected, "{label}");
             assert_eq!(
