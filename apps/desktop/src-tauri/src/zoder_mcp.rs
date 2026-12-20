@@ -424,6 +424,21 @@ pub struct ZoderMcpServer {
 
 impl ZoderMcpServer {
     pub fn start() -> std::io::Result<Self> {
+        Self::start_inner(None)
+    }
+
+    /// Test/integration constructor with a fixed data root and delegation targets.
+    #[cfg(test)]
+    pub fn start_with_context(
+        root: std::path::PathBuf,
+        targets: Vec<DelegateTarget>,
+    ) -> std::io::Result<Self> {
+        Self::start_inner(Some((root, targets)))
+    }
+
+    fn start_inner(
+        fixed_context: Option<(std::path::PathBuf, Vec<DelegateTarget>)>,
+    ) -> std::io::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let port = listener.local_addr()?.port();
         let ticket = crate::goose::generate_token();
@@ -467,12 +482,20 @@ impl ZoderMcpServer {
                             respond(&mut stream, "404 Not Found", "{}");
                             continue;
                         }
-                        let root = crate::data_root().unwrap_or_default();
-                        let context = ServiceContext::new(
-                            root.clone(),
-                            load_delegate_targets(&root),
-                            &now_secs().to_string(),
-                        );
+                        let context = if let Some((root, targets)) = &fixed_context {
+                            ServiceContext::new(
+                                root.clone(),
+                                targets.clone(),
+                                &now_secs().to_string(),
+                            )
+                        } else {
+                            let root = crate::data_root().unwrap_or_default();
+                            ServiceContext::new(
+                                root.clone(),
+                                load_delegate_targets(&root),
+                                &now_secs().to_string(),
+                            )
+                        };
                         match handle_rpc_with_service(&body, &caller, &context) {
                             Some(response) => respond(&mut stream, "200 OK", &response.to_string()),
                             None => respond(&mut stream, "400 Bad Request", "{}"),
@@ -2108,6 +2131,204 @@ mod tests {
         )
         .unwrap();
         assert_eq!(orphaned["delivery"], "query_only");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn t046_http_delegation_roundtrip_and_caller_scope_rejection() {
+        let root = std::env::temp_dir().join(format!(
+            "zoder-zoder-mcp-e2e-{}-{}",
+            std::process::id(),
+            now_secs()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        for thread in [
+            test_thread("p1", "claude-code", None, "Parent"),
+            test_thread("c1", "codex", Some("p1"), "Secret child title"),
+            test_thread("o1", "codex", None, "Hidden other"),
+        ] {
+            crate::thread_store::upsert(&root, thread).unwrap();
+        }
+        let server = ZoderMcpServer::start_with_context(
+            root.clone(),
+            vec![DelegateTarget {
+                backend_id: "codex".to_string(),
+                trusted: true,
+                enabled: true,
+                delegable: true,
+                models: vec!["gpt-5".to_string()],
+            }],
+        )
+        .unwrap();
+        let parent_token = server.issue_caller(
+            CallerScope {
+                backend_id: "claude-code".to_string(),
+                incarnation: 1,
+                thread_id: Some("p1".to_string()),
+                cross_backend: false,
+            },
+            now_secs(),
+            300,
+        );
+        let child_token = server.issue_caller(
+            CallerScope {
+                backend_id: "codex".to_string(),
+                incarnation: 2,
+                thread_id: Some("c1".to_string()),
+                cross_backend: true,
+            },
+            now_secs(),
+            300,
+        );
+        let call = |token: &str, name: &str, arguments: serde_json::Value| -> serde_json::Value {
+            let body = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": { "name": name, "arguments": arguments }
+            })
+            .to_string();
+            let reply = post(server.port, token, &body);
+            let json_body = reply.split("\r\n\r\n").nth(1).unwrap_or("{}");
+            serde_json::from_str(json_body).unwrap_or_else(|_| serde_json::json!({}))
+        };
+
+        // Caller-scope enforcement: parent only sees own subtree; reading a
+        // cross-backend child is rejected without leaking its title.
+        let listed = call(&parent_token, "thread_list", serde_json::json!({}));
+        let listed_ids: Vec<&str> = listed["result"]["structuredContent"]["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["threadId"].as_str().unwrap())
+            .collect();
+        assert_eq!(listed_ids, vec!["p1"]);
+        let rejected = call(
+            &parent_token,
+            "thread_read",
+            serde_json::json!({ "threadId": "c1" }),
+        );
+        let rejected_text = rejected.to_string();
+        assert!(rejected["error"].is_object(), "{rejected_text}");
+        assert!(!rejected_text.contains("Secret child title"));
+
+        // Worker thread scope only sees its own subtree.
+        let child_list = call(&child_token, "thread_list", serde_json::json!({}));
+        let child_ids: Vec<&str> = child_list["result"]["structuredContent"]["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["threadId"].as_str().unwrap())
+            .collect();
+        assert_eq!(child_ids, vec!["c1"]);
+        assert!(call(
+            &child_token,
+            "thread_read",
+            serde_json::json!({ "threadId": "p1" })
+        )["error"]
+            .is_object());
+
+        // delegate_task over HTTP: persisted task/dispatch + child thread.
+        let delegated = call(
+            &parent_token,
+            "delegate_task",
+            serde_json::json!({
+                "taskId": "t1",
+                "dispatchId": "d1",
+                "spec": "Inspect the repo",
+                "backendId": "codex",
+                "model": "gpt-5",
+                "childThreadId": "child1"
+            }),
+        );
+        assert_eq!(
+            delegated["result"]["structuredContent"]["status"], "dispatched",
+            "{delegated}"
+        );
+        // Idempotent duplicate taskId is rejected.
+        let duplicate = call(
+            &parent_token,
+            "delegate_task",
+            serde_json::json!({
+                "taskId": "t1",
+                "dispatchId": "d1b",
+                "spec": "Inspect again",
+                "backendId": "codex",
+                "model": "gpt-5"
+            }),
+        );
+        assert!(duplicate["error"].is_object());
+
+        let worker_token = server.issue_caller(
+            CallerScope {
+                backend_id: "codex".to_string(),
+                incarnation: 2,
+                thread_id: Some("child1".to_string()),
+                cross_backend: false,
+            },
+            now_secs(),
+            300,
+        );
+        // Wrong worker cannot complete another dispatch.
+        assert!(call(
+            &child_token,
+            "worker_done",
+            serde_json::json!({"taskId": "t1", "dispatchId": "d1", "outcome": "succeeded"})
+        )["error"]
+            .is_object());
+        let done = call(
+            &worker_token,
+            "worker_done",
+            serde_json::json!({
+                "taskId": "t1",
+                "dispatchId": "d1",
+                "outcome": "succeeded",
+                "result": "all good"
+            }),
+        );
+        assert_eq!(
+            done["result"]["structuredContent"]["status"], "completed",
+            "{done}"
+        );
+        assert_eq!(done["result"]["structuredContent"]["delivery"], "prompt");
+        assert!(done["result"]["structuredContent"]["wakePrompt"]
+            .as_str()
+            .unwrap()
+            .contains("[system]"));
+        // Duplicate worker_done report is rejected.
+        assert!(call(
+            &worker_token,
+            "worker_done",
+            serde_json::json!({"taskId": "t1", "dispatchId": "d1", "outcome": "succeeded"})
+        )["error"]
+            .is_object());
+
+        // Gate first answer wins; a conflicting answer is rejected.
+        assert!(call(
+            &parent_token,
+            "task_gate_create",
+            serde_json::json!({
+                "taskId": "t1",
+                "gateId": "g1",
+                "question": "Ship?",
+                "options": ["yes", "no"]
+            })
+        )["error"]
+            .is_null());
+        let resolved = call(
+            &parent_token,
+            "task_gate_resolve",
+            serde_json::json!({"gateId": "g1", "answer": "yes"}),
+        );
+        assert_eq!(resolved["result"]["structuredContent"]["resolution"], "yes");
+        assert_eq!(
+            call(
+                &parent_token,
+                "task_gate_resolve",
+                serde_json::json!({"gateId": "g1", "answer": "no"})
+            )["error"]["message"],
+            "answer_conflict"
+        );
         std::fs::remove_dir_all(root).ok();
     }
 }

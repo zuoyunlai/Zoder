@@ -69,7 +69,7 @@
 - [x] T043 [FR-014] 在 `ui/src/state/store.ts` 与 `ui/src/components/` 实现子线程审批冒泡（带子线程名）、只读子线程视图、待答/决策门卡片、血缘视图显示 Task/Dispatch 状态与父子级联停止，补 UI 测试。
 - [x] T044 [FR-015] 新增 `ui/src/handoffSeed.ts`（transcript → 预算裁剪种子纯函数，不含 reasoning/附件）与接力预览/确认流程（`ui/src/components/`、`ui/src/state/store.ts`），断言错误/配额/断开路径不触发自动接力。
 - [x] T045 [FR-016] 在新建线程入口支持多选后端并行扇出（`ui/src/components/Composer.tsx`、`ui/src/state/store.ts`），默认每条线程独立 worktree，共享工作区需显式选择并提示并发修改风险，补测试。
-- [ ] T046 [FR-013] [FR-014] [FR-016] 扩展 `ui/e2e/fake-agent.mjs` 与新增 `ui/e2e/multi-backend.spec.ts`：并行双后端与默认 worktree、委派往返（幂等/熔断/ask/gate/worker_done/唤醒排队/missing_worker_done）、权限冒泡、级联停止、调用者作用域越权拒绝、接力不自动触发。
+- [x] T046 [FR-013] [FR-014] [FR-016] 扩展 `ui/e2e/fake-agent.mjs` 与新增 `ui/e2e/multi-backend.spec.ts`：并行双后端与默认 worktree、委派往返（幂等/熔断/ask/gate/worker_done/唤醒排队/missing_worker_done）、权限冒泡、级联停止、调用者作用域越权拒绝、接力不自动触发。
 
 ## Phase 4: 可观测与收敛
 
