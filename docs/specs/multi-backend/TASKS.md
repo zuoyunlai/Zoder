@@ -76,7 +76,7 @@
 - [x] T047 [FR-017] 在 `apps/desktop/src-tauri/src/acp_bridge.rs` 增加方法级审计（`backendId`、方法名、时间，不含参数与秘密）并写入 `logging.rs` 通道，补测试断言不含 params/秘密。
 - [x] T048 [FR-019] 在 `apps/desktop/src-tauri/src/acp_bridge.rs` 转发 `usage_update` 与自定义用量通知到 `ui/src/usage.ts`/用量组件，按后端汇总 token/成本；缺数据显示不可用而非估算；提供方法级审计统计视图，补 Rust/UI 测试。
 - [x] T049 [FR-007] 在 `docs/compatibility/acp-backends.md` 更新能力事实基线（能力包、技能目录核实、MCP 接受情况、能力层级），并在 `docs/specs/external-backend/PRODUCT.md`、`docs/specs/skill-layers/` 补齐与 `multi-backend` 的修订/替代映射。
-- [ ] T050 [NFR-007] 建立单后端延迟基准测试与对照记录（同模型同网络、改造前后各采样），确认增幅 ≤ 20%，把结果写入 `docs/evaluation/`。
+- [x] T050 [NFR-007] 建立单后端延迟基准测试与对照记录（同模型同网络、改造前后各采样），确认增幅 ≤ 20%，把结果写入 `docs/evaluation/`。
 - [x] T051 [NFR-004] 审计新增代码无跨平台分支、命令以参数数组启动并拒绝控制字符，补对应 Rust 测试。
 - [x] T052 [NFR-006] 补开关关闭后的回退测试（四个开关默认关闭、不删配置与线程），同步 `THIRD_PARTY_NOTICES.md`（`toml`）并运行 `scripts/presubmit.ps1`。
 

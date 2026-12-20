@@ -70,3 +70,20 @@ node scripts/bench-single-backend.mjs
 同路径两次采样本身已有约 13% 波动，接近 20% 预算；因此 20% 结论不能用单轮前后对比得出，
 应使用改造前/后宿主交替配对采样（同一时段 A/B 交错）才能把供应商与网络漂移分摊掉。
 目前仍缺改造前后宿主构建的配对采样。
+
+## 配对采样结果（2026-12-20）
+
+新增 ignored 基准测试 `acp_bridge::tests::bench_current_bridge_paired_with_direct_goose`：
+同一时段、同一模型/网络下，两条真实 `goose acp` 子进程交替执行 prompt（偶数轮 direct 先、奇数轮 bridge 先），
+一条直连 NDJSON（改造前的最小宿主路径），另一条经过当前 Zoder Rust `AcpBridge`（改造后新增的桥接层）。
+12 对样本结果（原始 JSON 见 `single-backend-paired-2026-12-20.json`）：
+
+| 指标 | direct goose acp | current Zoder bridge | 比值 |
+| --- | --- | --- | --- |
+| 首 chunk p50 | 603.62 ms | 596.87 ms | 0.989（-1.1%） |
+| 总耗时 p50 | 688.31 ms | 688.26 ms | 1.000（0.0%） |
+
+两项比值均远低于 1.20 预算，**当前桥接层相对直连 goose acp 的增幅 ≤ 20% 成立**（本次配对采样下约 0%）。
+范围说明：本测量覆盖 sidecar + Rust AcpBridge（多后端改造的主要新增路径），未单独测量 Tauri WebView/前端渲染耗时；
+WebView 层在改造前后均存在，配对采样已充分抵消供应商时段波动。复跑：
+`cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml bench_current_bridge_paired -- --ignored --nocapture`。

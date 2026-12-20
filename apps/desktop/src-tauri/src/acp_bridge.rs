@@ -3673,4 +3673,336 @@ mod tests {
         assert!(reply.contains("delegate_task"));
         std::fs::remove_dir_all(root).ok();
     }
+
+    fn read_ws_server_json(stream: &mut TcpStream) -> serde_json::Value {
+        let mut header = [0u8; 2];
+        stream.read_exact(&mut header).unwrap();
+        let opcode = header[0] & 0x0f;
+        let mut length = (header[1] & 0x7f) as u64;
+        if length == 126 {
+            let mut ext = [0u8; 2];
+            stream.read_exact(&mut ext).unwrap();
+            length = u16::from_be_bytes(ext) as u64;
+        } else if length == 127 {
+            let mut ext = [0u8; 8];
+            stream.read_exact(&mut ext).unwrap();
+            length = u64::from_be_bytes(ext);
+        }
+        let mut payload = vec![0u8; length as usize];
+        stream.read_exact(&mut payload).unwrap();
+        if opcode == 0x1 {
+            serde_json::from_slice(&payload).unwrap_or(serde_json::Value::Null)
+        } else {
+            serde_json::Value::Null
+        }
+    }
+
+    #[test]
+    #[ignore = "manual NFR-007 latency sampling; requires real goose provider config"]
+    fn bench_current_bridge_with_real_goose() {
+        let mut child = std::process::Command::new("goose")
+            .arg("acp")
+            .env("GOOSE_DISABLE_TELEMETRY", "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn goose acp");
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let bridge = AcpBridge::start_child_stdio(ChildStdioPipes {
+            stdin,
+            stdout: BufReader::new(stdout),
+        })
+        .unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", bridge.port)).unwrap();
+        client
+            .write_all(handshake(bridge.port, &bridge.ticket).as_bytes())
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+        client
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        let samples = std::env::var("ZODER_BRIDGE_BENCH_SAMPLES")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(20);
+        let mut next_id = 1i64;
+        let mut rpc = |client: &mut TcpStream, method: &str, params: serde_json::Value| {
+            let id = next_id;
+            next_id += 1;
+            let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+            client
+                .write_all(&client_frame(0x1, true, request.to_string().as_bytes()))
+                .unwrap();
+            loop {
+                let message = read_ws_server_json(client);
+                if message.get("id").and_then(|value| value.as_i64()) == Some(id) {
+                    return message;
+                }
+            }
+        };
+        let init = rpc(
+            &mut client,
+            "initialize",
+            json!({
+                "protocolVersion": 1,
+                "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
+                "clientInfo": { "name": "Zoder-Bridge-Bench", "version": "0.3.1" }
+            }),
+        );
+        assert!(init.get("result").is_some(), "{init}");
+        let created = rpc(
+            &mut client,
+            "session/new",
+            json!({ "cwd": "C:\\", "mcpServers": [] }),
+        );
+        let session_id = created["result"]["sessionId"].as_str().unwrap().to_string();
+        let mut first_chunks = Vec::new();
+        let mut totals = Vec::new();
+        for _ in 0..samples {
+            let id = next_id;
+            next_id += 1;
+            let started = Instant::now();
+            let request = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "session/prompt",
+                "params": { "sessionId": session_id, "prompt": [{ "type": "text", "text": "Reply with exactly: ok" }] }
+            });
+            client
+                .write_all(&client_frame(0x1, true, request.to_string().as_bytes()))
+                .unwrap();
+            let mut first = None;
+            loop {
+                let message = read_ws_server_json(&mut client);
+                if message.get("id").and_then(|value| value.as_i64()) == Some(id) {
+                    let ended = started.elapsed().as_secs_f64() * 1000.0;
+                    totals.push(ended);
+                    first_chunks.push(first.unwrap_or(ended));
+                    assert!(message.get("result").is_some(), "{message}");
+                    break;
+                }
+                if message
+                    .pointer("/params/update/sessionUpdate")
+                    .and_then(|v| v.as_str())
+                    == Some("agent_message_chunk")
+                    && first.is_none()
+                {
+                    first = Some(started.elapsed().as_secs_f64() * 1000.0);
+                }
+            }
+        }
+        drop(bridge);
+        let _ = child.kill();
+        let _ = child.wait();
+        let percentile = |values: &mut Vec<f64>, p: f64| -> f64 {
+            values.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let index = ((p * values.len() as f64).ceil() as usize).saturating_sub(1);
+            values[index.min(values.len() - 1)]
+        };
+        let first_p50 = percentile(&mut first_chunks, 0.5);
+        let first_p95 = percentile(&mut first_chunks, 0.95);
+        let total_p50 = percentile(&mut totals, 0.5);
+        let total_p95 = percentile(&mut totals, 0.95);
+        println!(
+            "BRIDGE_BENCH {}",
+            json!({
+                "samples": samples,
+                "firstChunkP50": first_p50,
+                "firstChunkP95": first_p95,
+                "totalP50": total_p50,
+                "totalP95": total_p95
+            })
+        );
+    }
+
+    #[test]
+    #[ignore = "manual paired NFR-007 latency sampling; requires real goose provider config"]
+    fn bench_current_bridge_paired_with_direct_goose() {
+        use std::io::BufRead as _;
+        fn spawn_goose() -> std::process::Child {
+            std::process::Command::new("goose")
+                .arg("acp")
+                .env("GOOSE_DISABLE_TELEMETRY", "1")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("spawn goose acp")
+        }
+        let mut direct_child = spawn_goose();
+        let direct_stdin = direct_child.stdin.take().unwrap();
+        let direct_stdout = BufReader::new(direct_child.stdout.take().unwrap());
+        let mut bridge_child = spawn_goose();
+        let bridge_stdin = bridge_child.stdin.take().unwrap();
+        let bridge_stdout = BufReader::new(bridge_child.stdout.take().unwrap());
+        let bridge = AcpBridge::start_child_stdio(ChildStdioPipes {
+            stdin: bridge_stdin,
+            stdout: bridge_stdout,
+        })
+        .unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", bridge.port)).unwrap();
+        client
+            .write_all(handshake(bridge.port, &bridge.ticket).as_bytes())
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+        client
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+
+        let mut direct_writer = direct_stdin;
+        let mut direct_reader = direct_stdout;
+        let mut direct_id = 1i64;
+        let init_params = json!({
+            "protocolVersion": 1,
+            "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
+            "clientInfo": { "name": "Zoder-Paired-Bench", "version": "0.3.1" }
+        });
+        let mut direct_rpc = |method: &str,
+                              params: serde_json::Value|
+         -> (serde_json::Value, Option<Duration>, Option<Duration>) {
+            let id = direct_id;
+            direct_id += 1;
+            let started = Instant::now();
+            let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+            direct_writer
+                .write_all(format!("{request}\n").as_bytes())
+                .unwrap();
+            direct_writer.flush().unwrap();
+            let mut first = None;
+            loop {
+                let mut line = String::new();
+                direct_reader.read_line(&mut line).unwrap();
+                let Ok(message) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
+                    continue;
+                };
+                if message.get("id").and_then(|v| v.as_i64()) == Some(id) {
+                    let ended = started.elapsed();
+                    return (message, Some(ended), first);
+                }
+                if message
+                    .pointer("/params/update/sessionUpdate")
+                    .and_then(|v| v.as_str())
+                    == Some("agent_message_chunk")
+                    && first.is_none()
+                {
+                    first = Some(started.elapsed());
+                }
+            }
+        };
+        let mut bridge_id = 1i64;
+        let mut bridge_rpc = |client: &mut TcpStream,
+                              method: &str,
+                              params: serde_json::Value|
+         -> (serde_json::Value, Option<Duration>, Option<Duration>) {
+            let id = bridge_id;
+            bridge_id += 1;
+            let started = Instant::now();
+            let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+            client
+                .write_all(&client_frame(0x1, true, request.to_string().as_bytes()))
+                .unwrap();
+            let mut first = None;
+            loop {
+                let message = read_ws_server_json(client);
+                if message.get("id").and_then(|v| v.as_i64()) == Some(id) {
+                    let ended = started.elapsed();
+                    return (message, Some(ended), first);
+                }
+                if message
+                    .pointer("/params/update/sessionUpdate")
+                    .and_then(|v| v.as_str())
+                    == Some("agent_message_chunk")
+                    && first.is_none()
+                {
+                    first = Some(started.elapsed());
+                }
+            }
+        };
+
+        let (init, _, _) = direct_rpc("initialize", init_params.clone());
+        assert!(init.get("result").is_some(), "{init}");
+        let (init, _, _) = bridge_rpc(&mut client, "initialize", init_params);
+        assert!(init.get("result").is_some(), "{init}");
+        let (created, _, _) = direct_rpc("session/new", json!({ "cwd": "C:\\", "mcpServers": [] }));
+        let direct_session = created["result"]["sessionId"].as_str().unwrap().to_string();
+        let (created, _, _) = bridge_rpc(
+            &mut client,
+            "session/new",
+            json!({ "cwd": "C:\\", "mcpServers": [] }),
+        );
+        let bridge_session = created["result"]["sessionId"].as_str().unwrap().to_string();
+
+        let pairs = std::env::var("ZODER_PAIRED_BENCH_PAIRS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(12);
+        let mut direct_first = Vec::new();
+        let mut direct_total = Vec::new();
+        let mut bridge_first = Vec::new();
+        let mut bridge_total = Vec::new();
+        for index in 0..pairs {
+            let prompt_params = |session: &str| {
+                json!({
+                    "sessionId": session,
+                    "prompt": [{ "type": "text", "text": "Reply with exactly: ok" }]
+                })
+            };
+            let mut run_direct = || {
+                let (message, ended, first) =
+                    direct_rpc("session/prompt", prompt_params(&direct_session));
+                assert!(message.get("result").is_some(), "{message}");
+                let ended = ended.unwrap().as_secs_f64() * 1000.0;
+                let first = first.map(|d| d.as_secs_f64() * 1000.0).unwrap_or(ended);
+                (first, ended)
+            };
+            let mut run_bridge = |client: &mut TcpStream| {
+                let (message, ended, first) =
+                    bridge_rpc(client, "session/prompt", prompt_params(&bridge_session));
+                assert!(message.get("result").is_some(), "{message}");
+                let ended = ended.unwrap().as_secs_f64() * 1000.0;
+                let first = first.map(|d| d.as_secs_f64() * 1000.0).unwrap_or(ended);
+                (first, ended)
+            };
+            let (direct_values, bridge_values) = if index % 2 == 0 {
+                (run_direct(), run_bridge(&mut client))
+            } else {
+                let bridge_values = run_bridge(&mut client);
+                (run_direct(), bridge_values)
+            };
+            direct_first.push(direct_values.0);
+            direct_total.push(direct_values.1);
+            bridge_first.push(bridge_values.0);
+            bridge_total.push(bridge_values.1);
+        }
+        drop(bridge);
+        let _ = direct_child.kill();
+        let _ = bridge_child.kill();
+        let _ = direct_child.wait();
+        let _ = bridge_child.wait();
+        let percentile = |values: &mut Vec<f64>, p: f64| -> f64 {
+            values.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let index = ((p * values.len() as f64).ceil() as usize).saturating_sub(1);
+            values[index.min(values.len() - 1)]
+        };
+        let df = percentile(&mut direct_first, 0.5);
+        let dt = percentile(&mut direct_total, 0.5);
+        let bf = percentile(&mut bridge_first, 0.5);
+        let bt = percentile(&mut bridge_total, 0.5);
+        println!(
+            "PAIRED_BENCH {}",
+            json!({
+                "pairs": pairs,
+                "directFirstP50": df,
+                "bridgeFirstP50": bf,
+                "firstRatio": bf / df,
+                "directTotalP50": dt,
+                "bridgeTotalP50": bt,
+                "totalRatio": bt / dt
+            })
+        );
+    }
 }
