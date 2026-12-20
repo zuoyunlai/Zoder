@@ -15,10 +15,13 @@
  *   ZODER_BENCH_OUT       optional result JSON output path
  */
 import { writeFileSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 
 const url = process.env.ZODER_BENCH_ACP_URL;
-if (!url) {
-  console.error("ZODER_BENCH_ACP_URL is required");
+const stdioIndex = process.argv.indexOf("--stdio");
+const stdioCommand = stdioIndex >= 0 ? process.argv.slice(stdioIndex + 1) : null;
+if (!url && (!stdioCommand || stdioCommand.length === 0)) {
+  console.error("Set ZODER_BENCH_ACP_URL or pass --stdio <command> [args...]");
   process.exit(2);
 }
 const prompt = process.env.ZODER_BENCH_PROMPT ?? "Reply with exactly: ok";
@@ -35,23 +38,67 @@ function percentile(values, p) {
 }
 
 async function run() {
-  const ws = new WebSocket(url);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve, { once: true });
-    ws.addEventListener("error", () => reject(new Error("websocket error")), {
-      once: true,
+  let onMessage;
+  let sendLine;
+  let closeTransport;
+  if (url) {
+    const ws = new WebSocket(url);
+    await new Promise((resolve, reject) => {
+      ws.addEventListener("open", resolve, { once: true });
+      ws.addEventListener("error", () => reject(new Error("websocket error")), {
+        once: true,
+      });
     });
-  });
+    onMessage = (handler) =>
+      ws.addEventListener("message", (event) => {
+        try {
+          handler(JSON.parse(String(event.data)));
+        } catch {
+          // ignore malformed frames
+        }
+      });
+    sendLine = (message) => ws.send(JSON.stringify(message));
+    closeTransport = () => ws.close(1000, "done");
+  } else {
+    const [command, ...args] = stdioCommand;
+    const child = spawn(command, args, {
+      stdio: ["pipe", "pipe", "inherit"],
+      env: { ...process.env, GOOSE_DISABLE_TELEMETRY: "1" },
+    });
+    let buffer = "";
+    let handler = () => {};
+    onMessage = (next) => {
+      handler = next;
+    };
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      buffer += chunk;
+      let newline;
+      while ((newline = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (!line) continue;
+        try {
+          handler(JSON.parse(line));
+        } catch {
+          // ignore non-JSON log lines
+        }
+      }
+    });
+    sendLine = (message) => child.stdin.write(`${JSON.stringify(message)}\n`);
+    closeTransport = () => {
+      try {
+        child.stdin.end();
+      } catch {
+        // already closed
+      }
+      child.kill();
+    };
+  }
   let nextId = 1;
   const pending = new Map();
   let firstChunkAt = null;
-  ws.addEventListener("message", (event) => {
-    let message;
-    try {
-      message = JSON.parse(String(event.data));
-    } catch {
-      return;
-    }
+  onMessage((message) => {
     if (message.id !== undefined && pending.has(message.id)) {
       const { resolve, reject } = pending.get(message.id);
       pending.delete(message.id);
@@ -71,7 +118,7 @@ async function run() {
     new Promise((resolve, reject) => {
       const id = nextId++;
       pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+      sendLine({ jsonrpc: "2.0", id, method, params });
     });
 
   await rpc("initialize", {
@@ -110,7 +157,7 @@ async function run() {
   } catch {
     // cancel is best-effort after the samples.
   }
-  ws.close(1000, "done");
+  closeTransport();
   const summary = {
     firstChunkP50: percentile(firstChunks, 0.5),
     firstChunkP95: percentile(firstChunks, 0.95),

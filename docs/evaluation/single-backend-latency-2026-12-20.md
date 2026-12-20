@@ -49,3 +49,8 @@ node scripts/bench-single-backend.mjs
 用 `fake-agent.mjs` 连续跑两次各 5 个样本：第一次保存为 `before` 基线，第二次通过
 `ZODER_BENCH_BASELINE` 对比，脚本输出 `baseline firstChunkP50 ratio=0.667 totalP50 ratio=1.000`，
 退出码 0，说明基线读取与 ≤20% 阈值判断路径可运行（未在本轮构造超阈值失败输入）。该结果仍是本地回环替身，不是真实模型对照。
+
+## stdio 传输与真实 provider 尝试（2026-12-20）
+
+- 脚本新增 `--stdio <command> [args...]` 模式（NDJSON 经子进程 stdin/stdout，`GOOSE_DISABLE_TELEMETRY=1`），可用于直接采样 `goose acp` 等 stdio 后端；已用 `node ui/e2e/fake-agent.mjs --stdio` 冒烟通过（3 样本，首 chunk p50 0.3 ms / 总 p50 0.4 ms，仍然只是回环替身）。
+- 尝试用本机 `goose acp`（1.61.1）跑真实采样时 `session/new` 前即返回 `Internal error`，未产出样本（未排查 provider/认证配置）；因此 T050 仍缺真实模型同模型同网络的 before/after 对照与 ≤20% 结论。
