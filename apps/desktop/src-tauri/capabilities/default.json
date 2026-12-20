@@ -190,6 +190,9 @@
     "allow-library-bindings-list",
     "allow-library-binding-set",
     "allow-library-copy-remote",
-    "allow-workspace-git-worktree-create"
+    "allow-workspace-git-worktree-create",
+    "allow-terminal-backend-capabilities",
+    "allow-terminal-backend-start",
+    "allow-terminal-backend-status"
   ]
 }

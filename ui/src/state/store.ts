@@ -100,6 +100,13 @@ import {
   type DelegationGate,
 } from "../delegation";
 import { planFanout, type FanoutBackend, type FanoutLane } from "../fanout";
+import {
+  buildContinuationSeed,
+  continuationSupport,
+  type ContinuationSeed,
+  type ContinuationSourceKind,
+  type ContinuationTarget,
+} from "../continuation";
 import { upsertThread } from "../threads";
 import {
   loadLastModel,
@@ -252,6 +259,13 @@ export interface AppState {
   sideChat: SideChatState | null;
   /** Lossy cross-backend handoff preview (P3 T044); null unless user-triggered. */
   handoff: HandoffPreviewState | null;
+  /** Lossy terminal/chat continuation preview (T054). */
+  continuation: {
+    seed: ContinuationSeed;
+    sourceLabel: string;
+    target: ContinuationTarget;
+    unsupportedReason?: string;
+  } | null;
   /** Parallel fan-out backend selections for the new-thread entry (P3 T045). */
   fanoutBackends: string[];
   fanoutSharedWorkspace: boolean;
@@ -295,6 +309,17 @@ export interface AppState {
   }): void;
   confirmHandoff(): Promise<void>;
   cancelHandoff(): void;
+  openContinuationPreview(input: {
+    sourceKind: ContinuationSourceKind;
+    target: ContinuationTarget;
+    sourceId?: string;
+    sourceLabel?: string;
+    chatItems?: TranscriptItem[];
+    terminalRaw?: string;
+    budgetChars?: number;
+  }): void;
+  confirmContinuation(): Promise<void>;
+  cancelContinuation(): void;
   setFanoutBackends(ids: string[]): void;
   setFanoutSharedWorkspace(shared: boolean): void;
   submitFanout(backends: FanoutBackend[], text: string): Promise<FanoutLane[]>;
@@ -1773,6 +1798,7 @@ function createState(
     permission: null,
     sideChat: null,
     handoff: null,
+    continuation: null,
     fanoutBackends: [],
     fanoutSharedWorkspace: false,
     delegationAsks: [],
@@ -2481,6 +2507,90 @@ function createState(
 
     cancelHandoff() {
       set({ handoff: null });
+    },
+
+    openContinuationPreview({
+      sourceKind,
+      target,
+      sourceId,
+      sourceLabel,
+      chatItems,
+      terminalRaw,
+      budgetChars,
+    }) {
+      const support = continuationSupport(target);
+      const label =
+        sourceLabel ??
+        (sourceKind === "chat"
+          ? get().sessions.find((session) => session.sessionId === get().currentId)?.title ??
+            ""
+          : sourceId ?? "");
+      const seed = buildContinuationSeed({
+        sourceKind,
+        sourceId: sourceId ?? get().currentId ?? undefined,
+        sourceLabel: label,
+        chatItems: chatItems ?? (sourceKind === "chat" ? get().items : []),
+        terminalRaw,
+        budgetChars,
+      });
+      set({
+        continuation: {
+          seed,
+          sourceLabel: label,
+          target,
+          unsupportedReason: support.enabled ? undefined : support.reason,
+        },
+      });
+    },
+
+    cancelContinuation() {
+      set({ continuation: null });
+    },
+
+    async confirmContinuation() {
+      const preview = get().continuation;
+      if (!preview || preview.unsupportedReason) return;
+      if (get().readOnly) {
+        set({ error: "只读连接无法创建会话" });
+        return;
+      }
+      set({ continuation: null });
+      try {
+        if (preview.target.kind === "terminal") {
+          if (!isTauri()) {
+            set({ error: "请先在桌面端启动终端托管后端" });
+            return;
+          }
+          const core = await import("@tauri-apps/api/core");
+          const list = await core.invoke<Array<{ id: string; kind: string }>>(
+            "terminal_list",
+          );
+          const terminal = (list ?? []).find((item) => item.kind === "terminal-backend");
+          if (!terminal) {
+            set({ error: "请先启动终端托管后端" });
+            return;
+          }
+          await core.invoke("terminal_input", {
+            id: terminal.id,
+            data: `${preview.seed.text}\r`,
+          });
+          set({ notice: "已发送到终端（有损续接），原会话已保留" });
+          return;
+        }
+        if (preview.target.backendId !== backendScope() && isTauri()) {
+          const core = await import("@tauri-apps/api/core");
+          await core.invoke("backend_select", { id: preview.target.backendId });
+          await get().resetBackend();
+          await get().init();
+          if (get().status === "error" || get().error) return;
+        }
+        await get().newSession();
+        if (get().error || !get().currentId) return;
+        await get().send(preview.seed.text, []);
+        set({ notice: "已在新会话继续（有损续接），原会话已保留" });
+      } catch (error) {
+        set({ error: errorMessage(error) });
+      }
     },
 
     async confirmHandoff() {

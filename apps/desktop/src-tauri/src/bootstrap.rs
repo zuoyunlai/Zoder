@@ -671,7 +671,8 @@ pub fn backend_save(
 /// touching the vault.
 fn credential_cleanup_plan(profile: &backend::BackendProfile) -> (Vec<String>, bool) {
     match &profile.transport {
-        backend::BackendTransport::Stdio { env_names, .. } => (env_names.clone(), false),
+        backend::BackendTransport::Stdio { env_names, .. }
+        | backend::BackendTransport::Terminal { env_names, .. } => (env_names.clone(), false),
         backend::BackendTransport::WebSocket { token_ref, .. } => (Vec::new(), token_ref.is_some()),
         backend::BackendTransport::Bundled | backend::BackendTransport::Ssh { .. } => {
             (Vec::new(), false)
@@ -1139,6 +1140,21 @@ fn apply_external_locked(
                 )),
             }
         }
+        backend::BackendTransport::Terminal { .. } => {
+            // Terminal-hosted backends do not speak structured ACP: mark the
+            // runtime kind/incarnation for UI attribution, then tell the caller
+            // to use the terminal view rather than opening an ACP bridge.
+            state.runtimes.begin_incarnation(&profile.id);
+            state.runtimes.set_kind(&profile.id, "terminal");
+            state
+                .runtimes
+                .set_liveness(&profile.id, crate::backend_runtime::Liveness::Unverifiable);
+            Err(fail_start(
+                state,
+                expected_apply_epoch,
+                "终端托管后端不提供结构化 ACP 连接，请在终端视图中启动".to_string(),
+            ))
+        }
         backend::BackendTransport::Ssh { .. } => {
             // T004: spawn the SSH child with the documented retry budget and
             // create an ACP bridge over its stdout. The environment is empty:
@@ -1546,6 +1562,11 @@ pub fn backend_test(profile: backend::BackendProfile) -> BackendTestView {
         backend::BackendTransport::Ssh { .. } => (
             None,
             Some("测试连接暂不支持该传输（SSH 在 remote-workspace 规格中启用）".to_string()),
+            None,
+        ),
+        backend::BackendTransport::Terminal { .. } => (
+            None,
+            Some("终端托管后端不使用 ACP 测试连接，请在原始终端中确认 CLI 可用".to_string()),
             None,
         ),
         backend::BackendTransport::Bundled => {

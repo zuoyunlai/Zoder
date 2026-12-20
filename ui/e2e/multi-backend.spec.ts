@@ -67,6 +67,7 @@ test.describe("browser preview", () => {
 });
 
 interface MockOptions {
+  terminalRaw?: string;
   threads?: unknown[];
   orchestration?: {
     tasks: unknown[];
@@ -93,6 +94,8 @@ async function mockTauri(page: Page, options: MockOptions = {}) {
           messages: [],
           gates: [],
         },
+        terminalRaw: initial.terminalRaw ?? "\u001b[32mTerminal ready\u001b[0m\r\nPrompt>",
+        terminalInputs: [] as Array<{ id: string; data: string }>,
         worktreeCalls: [] as Array<{ workspace: string; name: string }>,
         threadUpserts: [] as Array<Record<string, unknown>>,
         threadDeletes: [] as string[],
@@ -199,9 +202,25 @@ async function mockTauri(page: Page, options: MockOptions = {}) {
               return { enabled: false };
             case "remote_status":
               return { state: "idle", profileId: null, error: null };
+            case "terminal_list":
+              return [
+                {
+                  id: "term1",
+                  running: true,
+                  kind: "terminal-backend",
+                  shell: "node",
+                  cwd: "C:\\",
+                  cols: 100,
+                  rows: 30,
+                },
+              ];
+            case "terminal_snapshot":
+              return state.terminalRaw;
+            case "terminal_input":
+              state.terminalInputs.push({ id: args.id, data: args.data });
+              return null;
             case "get_redaction_rules":
             case "draft_list":
-            case "terminal_list":
             case "list_workspace_dir":
             case "list_workspace_trust":
               return [];
@@ -225,7 +244,12 @@ async function mockTauri(page: Page, options: MockOptions = {}) {
         "zoder.features",
         JSON.stringify({
           version: 1,
-          values: { MultiBackend: true, SharedLibrary: true, ZoderMcp: true },
+          values: {
+            MultiBackend: true,
+            SharedLibrary: true,
+            ZoderMcp: true,
+            TerminalBackend: true,
+          },
         }),
       );
       localStorage.setItem(
@@ -498,5 +522,28 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
     ).toBeVisible({ timeout: 5000 });
     await page.getByRole("button", { name: "允许一次" }).click();
     await expect(page.getByRole("dialog", { name: "需要审批" })).toBeHidden();
+  });
+
+  test("continues a terminal-hosted session in chat as a lossy copy and keeps the source", async ({
+    page,
+  }) => {
+    await mockTauri(page, { terminalRaw: "\u001b[32mPrompt> fix tests\u001b[0m" });
+    await page.goto("http://localhost:4173/");
+    await page.getByRole("button", { name: /^新建会话/ }).click();
+    await expect(page.getByText("终端托管后端")).toBeVisible({ timeout: 5000 });
+    await page.getByRole("button", { name: "在对话中继续（有损）" }).click();
+    const preview = page.getByRole("dialog", { name: "有损续接预览" });
+    await expect(preview).toBeVisible();
+    const seed = preview.getByLabel("续接种子预览");
+    await expect(seed).toContainText("[有损续接种子]");
+    await expect(seed).toContainText("Prompt> fix tests");
+    await expect(seed).not.toContainText("\u001b[32m");
+    await page.getByRole("button", { name: "确认继续（有损）" }).click();
+    await expect(page.getByText(/已在新会话继续（有损续接），原会话已保留/)).toBeVisible({
+      timeout: 10000,
+    });
+    await expect(
+      page.getByTestId("message-list").getByText(/\[有损续接种子\]/),
+    ).toBeVisible();
   });
 });

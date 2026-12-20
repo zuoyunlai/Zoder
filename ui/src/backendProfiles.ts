@@ -16,6 +16,13 @@ export type BackendTransport =
       cwd: string;
       envNames: string[];
     }
+  | {
+      kind: "terminal";
+      command: string;
+      args: string[];
+      cwd: string;
+      envNames: string[];
+    }
   | { kind: "webSocket"; url: string; tokenRef?: string | null }
   | {
       kind: "ssh";
@@ -124,6 +131,21 @@ export function describeBackendTarget(
             value: transport.args.length > 0 ? transport.args.join(" ") : null,
           },
           { labelKey: "工作目录", value: transport.cwd || null },
+        ],
+      };
+    case "terminal":
+      return {
+        rows: [
+          { labelKey: "可执行文件", value: resolved || transport.command },
+          {
+            labelKey: "参数",
+            value: transport.args.length > 0 ? transport.args.join(" ") : null,
+          },
+          { labelKey: "工作目录", value: transport.cwd || null },
+          {
+            labelKey: "能力层级",
+            value: "终端托管（降级）：不支持结构化审批卡/能力探测/工具卡",
+          },
         ],
       };
     case "webSocket":

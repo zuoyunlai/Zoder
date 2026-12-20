@@ -36,6 +36,14 @@ pub enum BackendTransport {
         url: String,
         token_ref: Option<String>,
     },
+    /// Terminal-hosted CLI agent (Phase 5 / FR-018): no structured ACP, shown
+    /// as a visible raw terminal plus a cleansed transcript.
+    Terminal {
+        command: String,
+        args: Vec<String>,
+        cwd: String,
+        env_names: Vec<String>,
+    },
     Ssh {
         host: String,
         user: String,
@@ -359,6 +367,34 @@ pub fn validate_profile(profile: &BackendProfile) -> Vec<String> {
                 }
             }
         }
+        BackendTransport::Terminal {
+            command,
+            args,
+            cwd,
+            env_names,
+        } => {
+            if command.trim().is_empty() {
+                problems.push("终端托管后端的命令不能为空".to_string());
+            }
+            if contains_control_char(command) {
+                problems.push("终端托管后端的命令包含控制字符".to_string());
+            }
+            for (index, argument) in args.iter().enumerate() {
+                if contains_control_char(argument) {
+                    problems.push(format!("终端托管后端的第 {} 个参数包含控制字符", index + 1));
+                }
+            }
+            if contains_control_char(cwd) {
+                problems.push("终端托管后端的工作目录包含控制字符".to_string());
+            }
+            for name in env_names {
+                if check_env_name(profile, name).is_err() {
+                    problems.push(format!(
+                        "环境变量名 {name:?} 不合法：不能为空，也不能包含 = 或 NUL"
+                    ));
+                }
+            }
+        }
         BackendTransport::WebSocket { url, token_ref } => {
             match Url::parse(url) {
                 Ok(parsed) => {
@@ -568,6 +604,7 @@ pub fn transport_kind(transport: &BackendTransport) -> &'static str {
         BackendTransport::Stdio { .. } => "stdio",
         BackendTransport::WebSocket { .. } => "websocket",
         BackendTransport::Ssh { .. } => "ssh",
+        BackendTransport::Terminal { .. } => "terminal",
     }
 }
 
@@ -634,6 +671,7 @@ pub fn resolved_description(profile: &BackendProfile) -> String {
         BackendTransport::Ssh {
             host, user, port, ..
         } => format!("{user}@{host}:{port}"),
+        BackendTransport::Terminal { command, .. } => resolve_stdio_executable(command),
     }
 }
 
@@ -690,6 +728,14 @@ pub fn profile_fingerprint(profile: &BackendProfile) -> String {
         BackendTransport::WebSocket { url, .. } => {
             components.push(transport_kind(&profile.transport).to_string());
             components.push(display_url(url));
+        }
+        BackendTransport::Terminal {
+            command, args, cwd, ..
+        } => {
+            components.push(transport_kind(&profile.transport).to_string());
+            components.push(resolve_stdio_executable(command));
+            components.extend(args.iter().cloned());
+            components.push(cwd.clone());
         }
         BackendTransport::Ssh {
             host,

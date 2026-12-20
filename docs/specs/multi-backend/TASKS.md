@@ -82,6 +82,6 @@
 
 ## Phase 5: 终端托管（可选）
 
-- [ ] T053 [FR-018] 新增 `apps/desktop/src-tauri/src/terminal_backend.rs` 与 `BackendRuntime` 的 `transportKind: "terminal"` 上游（复用 `terminal.rs` ConPTY、Job Object、三态存续）；界面同时提供清洗后 transcript 与可见原始终端视图、用户在该视图回答 CLI 提示、如实标注不支持结构化能力；用 `ui/e2e/fake-agent.mjs --terminal` 补 e2e。
-- [ ] T054 [FR-018] 实现“在终端/对话中继续”复制流程（`ui/src/components/`、`ui/src/state/store.ts`）：仅在支持原生续接/可导入时启用，裁剪并标注有损、原会话保留，不支持禁用并说明，补 UI/e2e 测试。
-- [ ] T055 [FR-018] [NFR-006] 在 `docs/compatibility/acp-backends.md` 增加终端托管能力层级与支持状态，验证 `TerminalBackend` 关闭时隐藏入口、停止新建 PTY 且不影响前四期行为。
+- [x] T053 [FR-018] 新增 `apps/desktop/src-tauri/src/terminal_backend.rs` 与 `BackendRuntime` 的 `transportKind: "terminal"` 上游（复用 `terminal.rs` ConPTY、Job Object、三态存续）；界面同时提供清洗后 transcript 与可见原始终端视图、用户在该视图回答 CLI 提示、如实标注不支持结构化能力；用 `ui/e2e/fake-agent.mjs --terminal` 补 e2e。
+- [x] T054 [FR-018] 实现“在终端/对话中继续”复制流程（`ui/src/components/`、`ui/src/state/store.ts`）：仅在支持原生续接/可导入时启用，裁剪并标注有损、原会话保留，不支持禁用并说明，补 UI/e2e 测试。
+- [x] T055 [FR-018] [NFR-006] 在 `docs/compatibility/acp-backends.md` 增加终端托管能力层级与支持状态，验证 `TerminalBackend` 关闭时隐藏入口、停止新建 PTY 且不影响前四期行为。

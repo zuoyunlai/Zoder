@@ -2131,6 +2131,25 @@ const EN: Record<string, string> = {
     "Target backend: {backend}; {included} messages kept, {dropped} dropped, {attachments} attachments omitted.",
   "接力种子预览": "Handoff seed preview",
   "确认在新后端线程继续": "Confirm and continue in new backend thread",
+  "有损续接预览": "Lossy continuation preview",
+  "有损：仅复制裁剪后的可移植内容，原会话 {source} 会保留。":
+    "Lossy: only trimmed portable content is copied; source session {source} is kept.",
+  "目标：{target}（{kind}）": "Target: {target} ({kind})",
+  "对话": "Chat",
+  "续接种子预览": "Continuation seed preview",
+  "确认继续（有损）": "Confirm and continue (lossy)",
+  "目标后端不支持原生续接或导入，无法继续":
+    "Target backend supports neither native resume nor import; continuation is unavailable",
+  "在对话中继续（有损）": "Continue in chat (lossy)",
+  "在终端中继续（有损）": "Continue in terminal (lossy)",
+  "复制裁剪后的对话到终端托管后端":
+    "Copy the trimmed conversation to a terminal-hosted backend",
+  "已发送到终端（有损续接），原会话已保留":
+    "Sent to terminal (lossy continuation); the source session is kept",
+  "已在新会话继续（有损续接），原会话已保留":
+    "Continued in a new session (lossy); the source session is kept",
+  "请先在桌面端启动终端托管后端":
+    "Start a terminal-hosted backend in the desktop app first",
   "跨后端接力": "Cross-backend handoff",
   "预览有损种子并在新线程继续": "Preview a lossy seed and continue in a new thread",
   "并行扇出后端": "Fan out across backends",
@@ -2154,6 +2173,13 @@ const EN: Record<string, string> = {
   "tokens {total} · 成本 {cost}": "tokens {total} · cost {cost}",
   "无用量数据": "No usage data",
   "无审计记录": "No audit records",
+  "终端托管：不支持结构化审批卡、能力探测与工具卡；请在下方原始终端中直接回答 CLI 提示。":
+    "Terminal-hosted: structured approval cards, capability probes and tool cards are unsupported; answer CLI prompts directly in the raw terminal below.",
+  "清洗后的对话转录": "Cleansed transcript",
+  "可见的原始终端": "Visible raw terminal",
+  "终端输入": "Terminal input",
+  "能力层级：终端托管（降级）；结构化能力：ACP":
+    "Capability tier: terminal-hosted (degraded); structured tier: ACP",
   "子线程 {name} 正在请求权限": "Child thread {name} is requesting permission",
 };
 

@@ -59,6 +59,7 @@ mod snapshot_maintenance;
 mod snapshots;
 mod symbol_index;
 mod terminal;
+mod terminal_backend;
 mod thread_store;
 mod transcript_archive;
 mod updater;
@@ -527,6 +528,9 @@ fn main() {
             workspace::workspace_git_log,
             workspace::workspace_git_worktrees,
             workspace::workspace_git_worktree_create,
+            terminal_backend::terminal_backend_capabilities,
+            terminal_backend::terminal_backend_start,
+            terminal_backend::terminal_backend_status,
             workspace::pick_workspace_folder,
             workspace::workspace_git_checkout,
             workspace::search_workspace_entries,

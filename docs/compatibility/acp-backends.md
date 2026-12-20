@@ -288,3 +288,9 @@ node probe.mjs config-goose.json    # 每个预设一份 config：command + args
 - **MCP 接受情况**：`initialize` 的 `mcpCapabilities`：Claude Code `{http: true, sse: true, acp: true}`；Codex `{acp: true, http: true, sse: false}`；goose 见 §2。Zoder 自身通过回环 HTTP MCP（`zoder_mcp.rs`）向显式授予 `zoder` 条目的后端提供工具面，未授予时不注入任何条目；其他 MCP 条目经 host 注册表 + 逐后端 grant 由 Rust 桥在 `session/new`/`session/load` 中解析 `${secret:<name>}` 与 OAuth bearer，host 不匹配即拒绝。
 - **能力层级**：结构化 ACP 为最高层级；Phase 5 的终端托管适配器为降级层级，界面必须标注不带结构化审批卡/能力探测/工具卡；不支持原生续接时“继续”入口禁用。
 - **凭据与审计边界**：秘密/OAuth 令牌只存 Windows 凭据管理器并绑定 `hostId`；桥审计只记录 `backendId`、方法名与时间，不含 params/秘密。
+
+### 10.1 终端托管状态（Phase 5）
+
+- 能力层级：`terminal-hosted`（降级），`terminal_backend_capabilities` 明确返回 `structuredAcp: false`、`approvalCards: false`、`capabilityProbe: false`、`toolCards: false`、`rawTerminal: true`、`cleansedTranscript: true`。
+- 已落地：`terminal_backend.rs` 配置校验/确认哈希/argv 数组（拒绝控制字符）与 `clean_terminal_output` 清洗；复用 `terminal.rs` 的 ConPTY + Job Object 启动受管终端；UI `TerminalBackendView` 在 `TerminalBackend` 关闭时隐藏，开启时同时显示清洗后转录与原始终端输入；`fake-agent.mjs --terminal` 提供终端托管替身。
+- 未完成：ACP 运行时 `transportKind: "terminal"` 的完整桥接、终端/对话“继续”复制流程（T054）以及桌面端真实夹具 e2e；结构化审批永不在终端托管中伪装为卡片，用户直接在原始终端回答 CLI 提示。

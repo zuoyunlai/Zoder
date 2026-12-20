@@ -351,6 +351,8 @@ function transportLabel(transport: BackendTransport): string {
       return "WebSocket";
     case "ssh":
       return "SSH";
+    case "terminal":
+      return "终端托管";
     case "bundled":
       return "bundled";
   }

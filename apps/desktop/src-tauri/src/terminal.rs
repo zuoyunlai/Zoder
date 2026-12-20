@@ -1091,6 +1091,74 @@ fn spawn_for(
     )
 }
 
+/// Spawns a user-confirmed CLI agent in the same ConPTY + Job Object path a
+/// local terminal uses (Phase 5 T053). Arguments are an argv array, never a
+/// shell string; control characters were rejected by `terminal_backend`.
+pub(crate) fn terminal_info_by_id(state: &TerminalState, id: &str) -> Option<TerminalInfo> {
+    let guard = lock_terminal_map(&state.0).ok()?;
+    guard.get(id).map(|terminal| terminal.info())
+}
+
+pub(crate) fn spawn_backend_terminal(
+    app: &AppHandle,
+    state: &TerminalState,
+    id: &str,
+    profile_id: &str,
+    workspace: &str,
+    argv: &[String],
+) -> Result<TerminalInfo, String> {
+    if argv.is_empty() {
+        return Err("终端后端缺少命令".to_string());
+    }
+    let root = validate_workspace(workspace)?;
+    let command_line = argv
+        .iter()
+        .map(|arg| quote_windows_arg(arg))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let output_id = id.to_string();
+    let exit_id = id.to_string();
+    let output_app = app.clone();
+    let exit_app = app.clone();
+    let terminal = spawn_terminal_with(
+        SpawnConfig {
+            id: id.to_string(),
+            cwd: &root,
+            display_cwd: None,
+            cols: DEFAULT_COLS,
+            rows: DEFAULT_ROWS,
+            command_line: &command_line,
+            shell: argv[0].clone(),
+            kind: "terminal-backend",
+            profile_id: Some(profile_id.to_string()),
+            ssh_env: false,
+            sanitize_stderr: false,
+        },
+        move |chunk| {
+            let _ = output_app.emit(
+                "terminal://output",
+                TerminalOutput {
+                    id: output_id.clone(),
+                    data: String::from_utf8_lossy(chunk).into_owned(),
+                },
+            );
+        },
+        move |code| {
+            let _ = exit_app.emit(
+                "terminal://exit",
+                TerminalExit {
+                    id: exit_id.clone(),
+                    code,
+                },
+            );
+        },
+    )?;
+    let info = terminal.info();
+    let mut guard = lock_terminal_map(&state.0)?;
+    insert_terminal(&mut guard, terminal)?;
+    Ok(info)
+}
+
 #[tauri::command(async)]
 pub fn terminal_start(
     backend: State<'_, crate::goose::BackendState>,

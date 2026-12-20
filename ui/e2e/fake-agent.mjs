@@ -834,7 +834,23 @@ function startBridge(port) {
 const [mode, ...modeArgs] = process.argv.slice(2);
 
 // One process, one mode: only the default branch builds the in-process fake.
-if (mode === "--stdio") {
+if (mode === "--terminal") {
+  // Terminal-hosted stand-in: raw ANSI output, echoes stdin lines, exits on EOF.
+  process.stdout.write("\x1b[32mTerminal agent ready\x1b[0m\r\n> ");
+  process.stdin.setEncoding("utf8");
+  let buffer = "";
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk;
+    let newline;
+    while ((newline = buffer.indexOf("\r")) >= 0 || (newline = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, newline);
+      buffer = buffer.slice(newline + 1);
+      process.stdout.write(`echo:${line}\r\n> `);
+      if (line.trim() === "exit") process.exit(0);
+    }
+  });
+  process.stdin.on("end", () => process.exit(0));
+} else if (mode === "--stdio") {
   runStdioAgent();
 } else if (mode === "--bridge-stdio") {
   startBridge(Number(modeArgs[0] ?? BRIDGE_PORT));

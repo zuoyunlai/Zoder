@@ -185,3 +185,61 @@ describe("fanout store execution (P3 T045)", () => {
     expect(store.getState().notice).toContain("并发修改风险");
   });
 });
+
+describe("continuation store flow (T054)", () => {
+  it("previews a lossy chat continuation and seeds a new session, keeping source", async () => {
+    const connection = new HandoffConnection();
+    const store = await makeStore(connection);
+    await store.getState().init();
+    await store.getState().newSession();
+    store.getState().openContinuationPreview({
+      sourceKind: "chat",
+      sourceId: "s1",
+      sourceLabel: "Source chat",
+      chatItems: [
+        { kind: "user", id: "u1", text: "keep this" },
+        { kind: "thought", id: "t1", text: "hidden reasoning" },
+        { kind: "assistant", id: "a1", text: "answer" },
+      ],
+      target: {
+        backendId: "bundled",
+        name: "goose",
+        kind: "chat",
+        nativeResume: false,
+        importable: true,
+      },
+    });
+    const preview = store.getState().continuation;
+    expect(preview?.seed.text).toContain("[有损续接种子]");
+    expect(preview?.seed.text).toContain("keep this");
+    expect(preview?.seed.text).not.toContain("hidden reasoning");
+    await store.getState().confirmContinuation();
+    expect(store.getState().continuation).toBeNull();
+    expect(connection.prompts.at(-1)?.text).toContain("[有损续接种子]");
+    expect(store.getState().notice).toContain("原会话已保留");
+  });
+
+  it("refuses unsupported targets with a visible reason", async () => {
+    const connection = new HandoffConnection();
+    const store = await makeStore(connection);
+    await store.getState().init();
+    store.getState().openContinuationPreview({
+      sourceKind: "terminal",
+      sourceId: "t1",
+      terminalRaw: "hello",
+      target: {
+        backendId: "x",
+        name: "X",
+        kind: "terminal",
+        nativeResume: false,
+        importable: false,
+      },
+    });
+    expect(store.getState().continuation?.unsupportedReason).toContain(
+      "不支持原生续接或导入",
+    );
+    const before = connection.prompts.length;
+    await store.getState().confirmContinuation();
+    expect(connection.prompts.length).toBe(before);
+  });
+});

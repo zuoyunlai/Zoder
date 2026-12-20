@@ -206,6 +206,9 @@ const GATED_COMMANDS: &[&str] = &[
     "library_binding_set",
     "library_copy_remote",
     "workspace_git_worktree_create",
+    "terminal_backend_capabilities",
+    "terminal_backend_start",
+    "terminal_backend_status",
 ];
 
 fn main() {

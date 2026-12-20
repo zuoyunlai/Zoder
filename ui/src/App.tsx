@@ -33,6 +33,8 @@ import { WorkspaceTrustDialog } from "./components/WorkspaceTrustDialog";
 import { AttentionCenter } from "./components/AttentionCenter";
 import { DelegationDock } from "./components/DelegationDock";
 import { HandoffPreview } from "./components/HandoffPreview";
+import { TerminalBackendPanel } from "./components/TerminalBackendPanel";
+import { ContinuationPreview } from "./components/ContinuationPreview";
 import { NewProjectDialog } from "./components/NewProjectDialog";
 import { ArchiveManager } from "./components/ArchiveManager";
 import { PermissionDialog } from "./components/PermissionDialog";
@@ -182,6 +184,7 @@ export default function App() {
   const symbolIndexEnabled = useFeature("SymbolIndex");
   const remoteWorkspaceEnabled = useFeature("RemoteWorkspace");
   const multiBackendEnabled = useFeature("MultiBackend");
+  const terminalBackendEnabled = useFeature("TerminalBackend");
   const discoveryWizardOpen = useAppStore(
     (state) => state.discoveryWizardOpen,
   );
@@ -220,6 +223,11 @@ export default function App() {
   const openHandoffPreview = useAppStore((state) => state.openHandoffPreview);
   const confirmHandoff = useAppStore((state) => state.confirmHandoff);
   const cancelHandoff = useAppStore((state) => state.cancelHandoff);
+  const continuation = useAppStore((state) => state.continuation);
+  const openContinuationPreview = useAppStore((state) => state.openContinuationPreview);
+  const confirmContinuation = useAppStore((state) => state.confirmContinuation);
+  const cancelContinuation = useAppStore((state) => state.cancelContinuation);
+  const currentItems = useAppStore((state) => state.items);
   const usage = useAppStore((state) => state.usage);
   const usageBySession = useAppStore((state) => state.usageBySession);
   const guardrailsEnabled = useGuardrailsEnabled();
@@ -1627,6 +1635,45 @@ export default function App() {
         if (currentSession) void handleExport(currentSession);
       },
     },
+    ...(terminalBackendEnabled
+      ? [
+          {
+            id: "continue-terminal",
+            group: "command" as const,
+            icon: <ArrowRightLeft className="h-4 w-4" />,
+            label: t("在终端中继续（有损）"),
+            description: t("复制裁剪后的对话到终端托管后端"),
+            onSelect: () => {
+              if (!currentId) return;
+              const terminalProfile = backendList?.profiles.find(
+                (profile) => profile.transport.kind === "terminal",
+              );
+              const target = terminalProfile
+                ? {
+                    backendId: terminalProfile.id,
+                    name: terminalProfile.name,
+                    kind: "terminal" as const,
+                    nativeResume: false,
+                    importable: true,
+                  }
+                : {
+                    backendId: "",
+                    name: t("终端托管"),
+                    kind: "terminal" as const,
+                    nativeResume: false,
+                    importable: false,
+                  };
+              openContinuationPreview({
+                sourceKind: "chat",
+                target,
+                sourceId: currentId,
+                sourceLabel: currentSession?.title ?? "",
+                chatItems: currentItems,
+              });
+            },
+          },
+        ]
+      : []),
     {
       id: "handoff",
       group: "command",
@@ -2059,6 +2106,7 @@ export default function App() {
             {multiBackendEnabled && currentId && currentThreadId ? (
               <DelegationDock rootThreadId={currentThreadId} />
             ) : null}
+            {terminalBackendEnabled ? <TerminalBackendPanel /> : null}
           </main>
 
           {isDesktop && rightOpen ? (
@@ -2215,6 +2263,20 @@ export default function App() {
                 targetBackendName={crossHandoff.targetBackendName}
                 onConfirm={() => void confirmHandoff()}
                 onCancel={cancelHandoff}
+              />
+            </div>
+          </div>
+        ) : null}
+        {continuation ? (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+            <div className="w-full max-w-lg">
+              <ContinuationPreview
+                seed={continuation.seed}
+                sourceLabel={continuation.sourceLabel}
+                target={continuation.target}
+                unsupportedReason={continuation.unsupportedReason}
+                onConfirm={() => void confirmContinuation()}
+                onCancel={cancelContinuation}
               />
             </div>
           </div>
