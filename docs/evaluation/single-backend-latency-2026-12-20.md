@@ -55,3 +55,18 @@ node scripts/bench-single-backend.mjs
 - 脚本新增 `--stdio <command> [args...]` 模式（NDJSON 经子进程 stdin/stdout，`GOOSE_DISABLE_TELEMETRY=1`），可用于直接采样 `goose acp` 等 stdio 后端；已用 `node ui/e2e/fake-agent.mjs --stdio` 冒烟通过（3 样本，首 chunk p50 0.3 ms / 总 p50 0.4 ms，仍然只是回环替身）。
 - 本机 `goose acp`（1.61.1）最初在 `session/prompt` 返回 `-32603 Internal error`；排查确认根因是 `%APPDATA%\Block\goose\data\sessions\sessions.db` 的 SQLite 损坏（`database disk image is malformed`，code 11），已将会话库三文件备份为 `*.corrupt-20261220-155642` 后重试。同时 `session/new` 的 `_meta.extensionResults` 报告一个失效的 `mcp-test` 扩展（指向不存在的 `G:\rustcode\eval\mcp-test\server.mjs`），不影响本轮会话。
 - 会话库恢复后，真实 DeepSeek 模型（`goose acp`，8k 上下文配置）5 样本：首 chunk p50 **667.5 ms** / p95 1128.7 ms；总耗时 p50 **724.6 ms** / p95 1141.3 ms，原始结果见 `single-backend-goose-baseline-2026-12-20.json`。这是当前外部 `goose acp` 直接连接的基线，不是经过 Zoder 桌面 app 的“改造后”路径；同模型同网络 before/after 对照与 ≤20% 结论仍需用改造前/后宿主构建各采样一次（供应商侧波动较大，建议 20 样本以上并固定时段）。
+
+## 20 样本基线与重复性（2026-12-20）
+
+同一 prompt、同一 provider（DeepSeek）、同一网络下连续两轮各 20 样本：
+
+| 轮次 | firstChunkP50 | firstChunkP95 | totalP50 | totalP95 |
+| --- | --- | --- | --- | --- |
+| 基线 A | 547.8 ms | 972.4 ms | 598.1 ms | 1027.0 ms |
+| 重复 B | 621.6 ms | 1167.9 ms | 676.2 ms | 1214.8 ms |
+
+两轮同一路径的 p50 比值：首 chunk 1.135（+13.5%），总耗时 1.130（+13.0%）。原始结果见
+`single-backend-goose-baseline-20-2026-12-20.json`、`single-backend-goose-repeat-20-2026-12-20.json`。
+同路径两次采样本身已有约 13% 波动，接近 20% 预算；因此 20% 结论不能用单轮前后对比得出，
+应使用改造前/后宿主交替配对采样（同一时段 A/B 交错）才能把供应商与网络漂移分摊掉。
+目前仍缺改造前后宿主构建的配对采样。
