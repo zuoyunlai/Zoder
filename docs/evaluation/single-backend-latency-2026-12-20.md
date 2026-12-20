@@ -43,3 +43,9 @@ node scripts/bench-single-backend.mjs
 `single-backend-before.json` / `single-backend-after.json` 的 live 对照与 ≤20% 结论。
 完成方式：在同一台机器、同一 provider/模型/网络下，用改造前构建与当前构建分别运行
 脚本各 20 次（先运行前一份并保存为 baseline），把两份 JSON 与结论补充到本节。
+
+## 基线比较路径验证（2026-12-20，回环）
+
+用 `fake-agent.mjs` 连续跑两次各 5 个样本：第一次保存为 `before` 基线，第二次通过
+`ZODER_BENCH_BASELINE` 对比，脚本输出 `baseline firstChunkP50 ratio=0.667 totalP50 ratio=1.000`，
+退出码 0，说明基线读取与 ≤20% 阈值判断路径可运行（未在本轮构造超阈值失败输入）。该结果仍是本地回环替身，不是真实模型对照。
