@@ -522,6 +522,12 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
     ).toBeVisible({ timeout: 5000 });
     await page.getByRole("button", { name: "允许一次" }).click();
     await expect(page.getByRole("dialog", { name: "需要审批" })).toBeHidden();
+
+    // Stopping the parent cascades session/cancel down to the delegated child.
+    await page
+      .getByRole("button", { name: "停止父线程并级联停止子线程" })
+      .click();
+    await expect(page.getByText("child cancelled")).toBeVisible({ timeout: 5000 });
   });
 
   test("continues a terminal-hosted session in chat as a lossy copy and keeps the source", async ({

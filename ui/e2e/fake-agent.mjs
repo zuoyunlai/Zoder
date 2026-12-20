@@ -523,6 +523,13 @@ function handleDefaultConnection(socket, request) {
       }
 
       case "session/cancel":
+        if (message.params?.sessionId === "child-session") {
+          // Cascade stop from the parent reaches a delegated child session.
+          notify({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "child cancelled" },
+          });
+        }
         if (heldPromptId !== null) {
           respond(heldPromptId, { stopReason: "cancelled" });
           heldPromptId = null;

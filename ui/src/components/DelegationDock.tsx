@@ -45,6 +45,7 @@ function toNodes(threads: ZoderThread[], rootThreadId?: string): DelegationThrea
     threadId: thread.threadId,
     backendId: thread.backendId,
     title: thread.title,
+    acpSessionId: thread.acpSessionId,
     parentThreadId: thread.parentThreadId,
     readOnly: Boolean(thread.parentThreadId) && thread.threadId !== rootThreadId,
   }));
@@ -58,6 +59,7 @@ function toNodes(threads: ZoderThread[], rootThreadId?: string): DelegationThrea
 export function DelegationDock({ rootThreadId }: { rootThreadId: string }) {
   const setDelegationState = useAppStore((state) => state.setDelegationState);
   const setDelegatedSessions = useAppStore((state) => state.setDelegatedSessions);
+  const cancelThreadSessions = useAppStore((state) => state.cancelThreadSessions);
   const [threads, setThreads] = useState<DelegationThreadNode[]>([]);
   const [tasks, setTasks] = useState<DelegationTask[]>([]);
   const [dispatches, setDispatches] = useState<DelegationDispatch[]>([]);
@@ -125,6 +127,15 @@ export function DelegationDock({ rootThreadId }: { rootThreadId: string }) {
         dispatches={dispatches}
         asks={asks}
         gates={gates}
+        onStopCascade={(threadIds) => {
+          const sessionIds = threadIds
+            .map(
+              (threadId) =>
+                threads.find((thread) => thread.threadId === threadId)?.acpSessionId,
+            )
+            .filter((sessionId): sessionId is string => Boolean(sessionId));
+          void cancelThreadSessions(sessionIds);
+        }}
       />
     </div>
   );

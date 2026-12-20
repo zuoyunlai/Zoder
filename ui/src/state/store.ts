@@ -325,6 +325,7 @@ export interface AppState {
   submitFanout(backends: FanoutBackend[], text: string): Promise<FanoutLane[]>;
   setDelegationState(asks: DelegationAsk[], gates: DelegationGate[]): void;
   setDelegatedSessions(sessions: Record<string, string>): void;
+  cancelThreadSessions(sessionIds: string[]): Promise<void>;
   answerDelegationGate(
     gateId: string,
     answer: string,
@@ -2723,6 +2724,18 @@ function createState(
 
     setDelegatedSessions(sessions) {
       set({ delegatedSessions: sessions });
+    },
+
+    async cancelThreadSessions(sessionIds) {
+      for (const sessionId of sessionIds) {
+        for (const conn of connections.values()) {
+          try {
+            await conn.cancel(sessionId);
+          } catch {
+            // A finished or unknown session is already stopped.
+          }
+        }
+      }
     },
 
     async answerDelegationGate(gateId, answer) {

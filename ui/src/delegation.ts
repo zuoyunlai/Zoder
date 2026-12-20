@@ -2,6 +2,7 @@ export interface DelegationThreadNode {
   threadId: string;
   backendId: string;
   title: string;
+  acpSessionId?: string;
   parentThreadId?: string;
   /** Read-only child threads cannot be edited from the parent view. */
   readOnly?: boolean;
