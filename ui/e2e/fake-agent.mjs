@@ -227,6 +227,7 @@ function handleDefaultConnection(socket, request) {
               embeddedContext: false,
             },
             sessionCapabilities: { list: {} },
+            _meta: { goose: {} },
           },
           // This mode emulates the goose engine's whole method set, so it must
           // report the goose identity: the capability gate enables every
