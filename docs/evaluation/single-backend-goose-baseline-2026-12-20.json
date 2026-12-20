@@ -1,0 +1,25 @@
+{
+  "measuredAt": "2026-12-20T07:56:55.772Z",
+  "summary": {
+    "firstChunkP50": 667.5,
+    "firstChunkP95": 1128.7,
+    "totalP50": 724.6,
+    "totalP95": 1141.3,
+    "samples": 5,
+    "prompt": "Reply with exactly: ok"
+  },
+  "firstChunks": [
+    1128.7,
+    615,
+    516.9,
+    667.5,
+    674.7
+  ],
+  "totalMs": [
+    1141.3,
+    671.3,
+    619.3,
+    724.6,
+    726
+  ]
+}
