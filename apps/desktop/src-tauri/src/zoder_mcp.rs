@@ -1788,6 +1788,9 @@ mod tests {
         let mut restored = entry;
         restored.url = "http://127.0.0.1:1/mcp".to_string();
         upsert_entry(&root, restored).unwrap();
+        // Target edits revoke grants; restoring the target needs fresh confirmation.
+        assert!(load_grants(&root).unwrap().grants.is_empty());
+        grant_set(&root, "local", "claude-code", None, ZODER_SERVER_ID, None).unwrap();
         let registry = load_registry(&root).unwrap();
         let grants = load_grants(&root).unwrap();
         let injected = server

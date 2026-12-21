@@ -282,19 +282,45 @@ pub fn load_snapshot(root: &Path) -> Result<(McpRegistryFile, McpGrantsFile), St
     })
 }
 
+fn target_requires_reconfirm(old: &McpRegistryEntry, new: &McpRegistryEntry) -> bool {
+    old.host_id != new.host_id
+        || old.server_id != new.server_id
+        || old.transport != new.transport
+        || old.command != new.command
+        || old.args != new.args
+        || old.cwd != new.cwd
+        || old.url != new.url
+        || old.env_names != new.env_names
+        || old.header_names != new.header_names
+        || old.oauth != new.oauth
+}
+
 pub fn upsert_entry(root: &Path, entry: McpRegistryEntry) -> Result<McpRegistryFile, String> {
     validate_entry(&entry)?;
-    let path = registry_path(root);
-    crate::persist::with_file_locks(&[&path], || {
+    let registry_file = registry_path(root);
+    let grants_file = grants_path(root);
+    crate::persist::with_file_locks(&[&registry_file, &grants_file], || {
         let mut file = load_registry(root)?;
+        let mut revoke_grants = false;
         if let Some(existing) = file.entries.iter_mut().find(|existing| {
             existing.host_id == entry.host_id && existing.server_id == entry.server_id
         }) {
+            revoke_grants = target_requires_reconfirm(existing, &entry);
             *existing = entry.clone();
         } else {
             file.entries.push(entry.clone());
         }
-        crate::persist::save_json_unlocked(&path, &file, MAX_BYTES)?;
+        if revoke_grants {
+            // The confirmed non-secret target changed: revoke existing grants so
+            // the user must explicitly re-confirm the new command/URL before any
+            // backend receives this server (FR-011).
+            let mut grants = load_grants(root)?;
+            grants.grants.retain(|grant| {
+                !(grant.host_id == entry.host_id && grant.server_id == entry.server_id)
+            });
+            crate::persist::save_json_unlocked(&grants_file, &grants, MAX_BYTES)?;
+        }
+        crate::persist::save_json_unlocked(&registry_file, &file, MAX_BYTES)?;
         Ok(file)
     })
 }
@@ -787,6 +813,37 @@ mod tests {
         let mut changed = saved.entries[0].clone();
         changed.command = "other".to_string();
         assert_ne!(trusted_hash_for(&changed, "claude-code"), before);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn changing_confirmed_target_revokes_grants_but_unchanged_target_keeps_them() {
+        let root = temp_root("reconfirm");
+        let mut original = entry("files", "npx");
+        original.env_names = vec!["API_KEY".to_string()];
+        upsert_entry(&root, original.clone()).unwrap();
+        grant_set(&root, "local", "claude-code", None, "files", None).unwrap();
+
+        // Saving with the same non-secret target (e.g. secret rotation or status
+        // refresh) does not invalidate the existing confirmation.
+        let mut same_target = original.clone();
+        same_target.status = "needs-sign-in".to_string();
+        same_target.workspace_overrides = vec![WorkspaceOverride {
+            workspace_id: "C:\\w1".to_string(),
+            enabled: false,
+        }];
+        upsert_entry(&root, same_target).unwrap();
+        assert_eq!(load_grants(&root).unwrap().grants.len(), 1);
+
+        let mut changed = original;
+        changed.args.push("--new-flag".to_string());
+        upsert_entry(&root, changed.clone()).unwrap();
+        assert!(load_grants(&root).unwrap().grants.is_empty());
+        let renewed = grant_set(&root, "local", "claude-code", None, "files", None).unwrap();
+        assert_eq!(
+            renewed.grants[0].trusted_hash,
+            trusted_hash_for(&changed, "claude-code")
+        );
         fs::remove_dir_all(root).ok();
     }
 
