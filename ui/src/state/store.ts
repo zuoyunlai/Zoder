@@ -347,7 +347,9 @@ export interface AppState {
   submitFanout(backends: FanoutBackend[], text: string): Promise<FanoutLane[]>;
   setDelegationState(asks: DelegationAsk[], gates: DelegationGate[]): void;
   setDelegatedSessions(sessions: Record<string, string>): void;
-  cancelThreadSessions(sessionIds: string[]): Promise<void>;
+  cancelThreadSessions(
+    targets: Array<{ sessionId: string; backendId?: string }>,
+  ): Promise<void>;
   answerDelegationGate(
     gateId: string,
     answer: string,
@@ -3525,7 +3527,7 @@ function createState(
       set({ delegatedSessions: sessions });
     },
 
-    async cancelThreadSessions(sessionIds) {
+    async cancelThreadSessions(sessionTargets) {
       let backendBySession = new Map<string, string>();
       try {
         const file = await listThreads();
@@ -3537,25 +3539,26 @@ function createState(
       } catch {
         // Fall back to cancelling every pooled connection.
       }
-      for (const sessionId of sessionIds) {
-        const backendId = backendBySession.get(sessionId);
+      for (const target of sessionTargets) {
+        const sessionId = target.sessionId;
+        const backendId = target.backendId ?? backendBySession.get(sessionId);
         void settleDelegationTurn(sessionId, "cancelled", backendId);
-        const targets: AcpConnection[] = [];
+        const cancelTargets: AcpConnection[] = [];
         if (backendId) {
           const pooled = connections.get(backendId);
           if (pooled) {
-            targets.push(pooled);
+            cancelTargets.push(pooled);
           } else {
             try {
-              targets.push(await ensureConnectionFor(backendId));
+              cancelTargets.push(await ensureConnectionFor(backendId));
             } catch {
               // The runtime may already be stopped.
             }
           }
         } else {
-          targets.push(...connections.values());
+          cancelTargets.push(...connections.values());
         }
-        for (const conn of targets) {
+        for (const conn of cancelTargets) {
           try {
             await conn.cancel(sessionId);
           } catch {

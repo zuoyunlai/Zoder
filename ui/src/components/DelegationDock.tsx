@@ -121,13 +121,23 @@ export function DelegationDock({ rootThreadId }: { rootThreadId: string }) {
         asks={asks}
         gates={gates}
         onStopCascade={(threadIds) => {
-          const sessionIds = threadIds
-            .map(
-              (threadId) =>
-                threads.find((thread) => thread.threadId === threadId)?.acpSessionId,
-            )
-            .filter((sessionId): sessionId is string => Boolean(sessionId));
-          void cancelThreadSessions(sessionIds);
+          const targets = threadIds
+            .map((threadId) => {
+              const thread = threads.find((item) => item.threadId === threadId);
+              return thread?.acpSessionId
+                ? {
+                    sessionId: thread.acpSessionId,
+                    backendId: thread.backendId,
+                  }
+                : null;
+            })
+            .filter(
+              (
+                target,
+              ): target is { sessionId: string; backendId: string } =>
+                Boolean(target),
+            );
+          void cancelThreadSessions(targets);
         }}
         onAnswerGate={(gate) => {
           if (gate.resolution !== undefined) {

@@ -299,7 +299,9 @@ describe("multi-runtime connection pool", () => {
       },
     ];
     await store.getState().init();
-    await store.getState().cancelThreadSessions(["beta-session"]);
+    await store.getState().cancelThreadSessions([
+      { sessionId: "beta-session", backendId: "beta" },
+    ]);
 
     const beta = forBackend("beta");
     const alpha = forBackend("alpha");
@@ -308,6 +310,55 @@ describe("multi-runtime connection pool", () => {
     expect(commands("orchestration_settle_turn")).toContainEqual([
       "orchestration_settle_turn",
       { threadId: "c-beta", reason: "cancelled" },
+    ]);
+  });
+
+  it("keeps cascade cancel on the requested backend when child session ids collide", async () => {
+    const { store, forBackend } = harness();
+    threads = [
+      {
+        threadId: "c-beta",
+        backendId: "beta",
+        acpSessionId: "shared-session",
+        workspace: "C:\\work",
+        workspaceScope: "local",
+        hostId: "local",
+        title: "Beta child",
+        relation: "delegated",
+        parentThreadId: "p-alpha",
+        createdAt: "1",
+        updatedAt: "1",
+      },
+      {
+        threadId: "c-alpha",
+        backendId: "alpha",
+        acpSessionId: "shared-session",
+        workspace: "C:\\work",
+        workspaceScope: "local",
+        hostId: "local",
+        title: "Alpha child",
+        relation: "delegated",
+        parentThreadId: "p-alpha",
+        createdAt: "1",
+        updatedAt: "1",
+      },
+    ];
+    await store.getState().init();
+    await store.getState().cancelThreadSessions([
+      { sessionId: "shared-session", backendId: "beta" },
+    ]);
+
+    const beta = forBackend("beta");
+    const alpha = forBackend("alpha");
+    expect(beta?.cancelled).toContain("shared-session");
+    expect(alpha?.cancelled).not.toContain("shared-session");
+    expect(commands("orchestration_settle_turn")).toContainEqual([
+      "orchestration_settle_turn",
+      { threadId: "c-beta", reason: "cancelled" },
+    ]);
+    expect(commands("orchestration_settle_turn")).not.toContainEqual([
+      "orchestration_settle_turn",
+      { threadId: "c-alpha", reason: "cancelled" },
     ]);
   });
 });
