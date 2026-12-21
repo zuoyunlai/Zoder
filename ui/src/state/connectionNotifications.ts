@@ -70,7 +70,7 @@ export interface ConnectionNotificationDeps {
     patch: ActiveSessionPatch,
     backendId?: string,
   ) => void;
-  sessionLabel: (sessionId: string) => string;
+  sessionLabel: (sessionId: string, backendId?: string) => string;
   addAttention: (item: AttentionItem) => void;
   /** Notifies orchestration that a session turn ended (FR-014). */
   onTurnEnded?: (sessionId: string, failed: boolean) => void;
@@ -218,7 +218,7 @@ export function registerConnectionNotifications(
           notification.sessionId,
           notification.update.toolCallId,
           event.progress,
-          sessionLabel(notification.sessionId),
+          sessionLabel(notification.sessionId, connectionBackendId),
           Date.now(),
         );
         if (item) {
@@ -296,7 +296,7 @@ export function registerConnectionNotifications(
               sessionId,
               kind: "done",
               title: "",
-              summary: sessionLabel(sessionId),
+              summary: sessionLabel(sessionId, connectionBackendId),
               createdAt: Date.now(),
               read: false,
               backendId: connectionBackendId,
@@ -481,7 +481,7 @@ export function registerConnectionNotifications(
             custom.sessionId,
             toolCallId,
             event.progress,
-            sessionLabel(custom.sessionId),
+            sessionLabel(custom.sessionId, connectionBackendId),
             Date.now(),
           );
           if (item) {

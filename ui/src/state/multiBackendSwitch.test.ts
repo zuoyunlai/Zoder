@@ -696,6 +696,56 @@ describe("multi-backend active switch", () => {
     ]);
   });
 
+  it("uses the owning backend label for inactive completion attention items", async () => {
+    const alpha = new PoolConnection("alpha", "shared-session");
+    const beta = new PoolConnection("beta", "shared-session");
+    const store = createAppStore(
+      async () => (activeId === "alpha" ? alpha : beta),
+      async () => bootFor(activeId),
+    );
+    await store.getState().init();
+    store.setState({
+      currentId: "shared-session",
+      currentThreadId: "source-thread",
+      sessions: [
+        {
+          sessionId: "shared-session",
+          cwd: "C:\\work",
+          title: "Source thread",
+        } as never,
+      ],
+      items: [{ kind: "user", id: "u1", text: "hello" }],
+    });
+    store.getState().openHandoffPreview({
+      backendId: "beta",
+      backendName: "Beta",
+    });
+    await store.getState().confirmHandoff();
+    expect(activeId).toBe("beta");
+    store.setState({
+      sessions: [
+        {
+          sessionId: "shared-session",
+          cwd: "C:\\work",
+          title: "Beta main",
+        } as never,
+      ],
+    });
+    store.getState().setDelegatedSessions({
+      "alpha:shared-session": "Alpha worker",
+    });
+
+    alpha.emitRun("shared-session", "run-alpha");
+    alpha.emitRun("shared-session", null);
+
+    const item = store
+      .getState()
+      .attention.find(
+        (entry) => entry.backendId === "alpha" && entry.kind === "done",
+      );
+    expect(item?.summary).toBe("Alpha worker");
+  });
+
   it("labels bubbled delegated approvals from the owning backend when session ids collide", async () => {
     const alpha = new PoolConnection("alpha", "shared-session");
     const beta = new PoolConnection("beta", "shared-session");

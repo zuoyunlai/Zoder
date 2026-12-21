@@ -1112,7 +1112,7 @@ function createState(
             threadId: first.threadId,
             childThreadName: bubbled
               ? delegatedName(first.sessionId, first.backendId) ??
-                sessionLabel(first.sessionId)
+                sessionLabel(first.sessionId, first.backendId)
               : undefined,
           }
         : null,
@@ -1274,10 +1274,24 @@ function createState(
     if (changed) publishAttention();
   }
 
-  function sessionLabel(sessionId: string): string {
-    const session = get().sessions.find((item) => item.sessionId === sessionId);
-    const title = session?.title?.trim();
-    return title || sessionId;
+  function sessionLabel(
+    sessionId: string,
+    backendId: string = backendScope(),
+  ): string {
+    if (backendId === backendScope()) {
+      const session = get().sessions.find(
+        (item) => item.sessionId === sessionId,
+      );
+      const title = session?.title?.trim();
+      if (title) return title;
+      return sessionId;
+    }
+    const delegated = get().delegatedSessions;
+    return (
+      delegated[`${backendId}:${sessionId}`] ??
+      delegated[sessionId]?.trim() ??
+      sessionId
+    ) || sessionId;
   }
 
   function resolvePermissionsForSession(
@@ -1642,7 +1656,7 @@ function createState(
       notifyIdle,
       resolvePermissionsForSession,
       patchActiveSession,
-      sessionLabel,
+      sessionLabel: (sessionId, backendId) => sessionLabel(sessionId, backendId),
       addAttention,
       onTurnEnded: (sessionId, failed) => {
         void settleDelegationTurn(
@@ -1697,7 +1711,7 @@ function createState(
           sessionId: target,
           kind: "permission",
           title: candidate.toolCall?.title ?? "",
-          summary: sessionLabel(target),
+          summary: sessionLabel(target, scope),
           createdAt: Date.now(),
           read: false,
           backendId: scope,
@@ -1730,7 +1744,7 @@ function createState(
             sessionId,
             kind: "elicitation",
             title: title ?? "",
-            summary: sessionLabel(sessionId),
+            summary: sessionLabel(sessionId, scope),
             createdAt: Date.now(),
             read: false,
             backendId: scope,
