@@ -411,6 +411,101 @@ pub fn grant_clear(
     })
 }
 
+/// Updates one registry entry's diagnostic status under the shared lock and
+/// returns the stored entry.
+pub fn update_entry_status(
+    root: &Path,
+    host_id: &str,
+    server_id: &str,
+    status: &str,
+) -> Result<McpRegistryEntry, String> {
+    let path = registry_path(root);
+    crate::persist::with_file_locks(&[&path], || {
+        let mut file = load_registry(root)?;
+        let entry = file
+            .entries
+            .iter_mut()
+            .find(|entry| entry.host_id == host_id && entry.server_id == server_id)
+            .ok_or_else(|| format!("MCP 服务器不存在：{host_id}/{server_id}"))?;
+        entry.status = status.to_string();
+        let stored = entry.clone();
+        crate::persist::save_json_unlocked(&path, &file, MAX_BYTES)?;
+        Ok(stored)
+    })
+}
+
+/// Pure status diagnosis for one registry entry. Closures keep the checks
+/// injectable so tests do not spawn commands or touch the network.
+pub fn diagnose_status(
+    entry: &McpRegistryEntry,
+    oauth_needs_sign_in: Option<bool>,
+    command_available: impl Fn(&str) -> bool,
+    secret_present: impl Fn(&str) -> bool,
+    http_reachable: impl Fn(&str) -> bool,
+) -> &'static str {
+    if entry.oauth && oauth_needs_sign_in.unwrap_or(true) {
+        return "needs-sign-in";
+    }
+    match entry.transport.as_str() {
+        "stdio" => {
+            if entry.command.trim().is_empty() {
+                return "startup-error";
+            }
+            if !command_available(entry.command.trim()) {
+                return "command-not-found";
+            }
+            for name in &entry.env_names {
+                if !secret_present(&format!("env.{name}")) {
+                    return "startup-error";
+                }
+            }
+            "ok"
+        }
+        "http" => {
+            if !(entry.url.starts_with("http://") || entry.url.starts_with("https://")) {
+                return "startup-error";
+            }
+            for name in &entry.header_names {
+                if !secret_present(&format!("header.{name}")) {
+                    return "startup-error";
+                }
+            }
+            if !http_reachable(entry.url.trim()) {
+                return "unreachable";
+            }
+            "ok"
+        }
+        _ => "startup-error",
+    }
+}
+
+fn mcp_command_available(command: &str) -> bool {
+    if command.contains(['/', '\\']) {
+        return Path::new(command).is_file();
+    }
+    crate::backend::probe_dependency(command).available
+}
+
+fn mcp_http_reachable(raw_url: &str) -> bool {
+    use std::net::{TcpStream, ToSocketAddrs};
+    use std::time::Duration;
+    let Ok(url) = url::Url::parse(raw_url) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let port =
+        url.port_or_known_default()
+            .unwrap_or_else(|| if url.scheme() == "https" { 443 } else { 80 });
+    let Ok(addresses) = (host, port).to_socket_addrs() else {
+        return false;
+    };
+    addresses
+        .into_iter()
+        .any(|address| TcpStream::connect_timeout(&address, Duration::from_millis(800)).is_ok())
+}
+
 /// True when `entry` is granted to `backend_id` for this host/workspace. A
 /// grant tied to a backend covers all of its workspaces unless the registry's
 /// sparse workspace override disables it there.
@@ -464,6 +559,39 @@ pub fn mcp_registry_save(entry: McpRegistryEntry) -> Result<McpRegistryFile, Str
 pub fn mcp_registry_delete(host_id: String, server_id: String) -> Result<McpRegistryFile, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
     delete_entry(&crate::data_root()?, &host_id, &server_id)
+}
+
+#[tauri::command(async)]
+pub fn mcp_registry_diagnose(
+    host_id: String,
+    server_id: String,
+) -> Result<McpRegistryEntry, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
+    let root = crate::data_root()?;
+    let registry = load_registry(&root)?;
+    let entry = registry
+        .entries
+        .iter()
+        .find(|entry| entry.host_id == host_id && entry.server_id == server_id)
+        .cloned()
+        .ok_or_else(|| format!("MCP 服务器不存在：{host_id}/{server_id}"))?;
+    let oauth_needs_sign_in = if entry.oauth {
+        Some(
+            crate::mcp_oauth::mcp_oauth_status(host_id.clone(), server_id.clone())
+                .map(|status| !status.signed_in || status.needs_reauth)
+                .unwrap_or(true),
+        )
+    } else {
+        None
+    };
+    let status = diagnose_status(
+        &entry,
+        oauth_needs_sign_in,
+        mcp_command_available,
+        |field| crate::secrets::has_mcp_secret(&host_id, &server_id, field),
+        mcp_http_reachable,
+    );
+    update_entry_status(&root, &host_id, &server_id, status)
 }
 
 #[tauri::command]
@@ -756,6 +884,57 @@ mod tests {
             .entries
             .iter()
             .any(|item| item.server_id == "files"));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn diagnose_status_and_update_entry_cover_registry_diagnostics() {
+        let root = temp_root("diagnose");
+        let mut stdio = entry("files", "npx");
+        stdio.env_names = vec!["API_KEY".to_string()];
+        upsert_entry(&root, stdio.clone()).unwrap();
+        assert_eq!(
+            diagnose_status(&stdio, None, |_| false, |_| true, |_| true),
+            "command-not-found"
+        );
+        assert_eq!(
+            diagnose_status(&stdio, None, |_| true, |_| false, |_| true),
+            "startup-error"
+        );
+        assert_eq!(
+            diagnose_status(&stdio, None, |_| true, |_| true, |_| true),
+            "ok"
+        );
+        let updated = update_entry_status(&root, "local", "files", "command-not-found").unwrap();
+        assert_eq!(updated.status, "command-not-found");
+        assert_eq!(
+            load_registry(&root).unwrap().entries[0].status,
+            "command-not-found"
+        );
+        assert!(update_entry_status(&root, "local", "missing", "ok").is_err());
+
+        let mut http = entry("remote", "");
+        http.transport = "http".to_string();
+        http.url = "https://example.test/mcp".to_string();
+        http.oauth = true;
+        assert_eq!(
+            diagnose_status(&http, Some(true), |_| true, |_| true, |_| true),
+            "needs-sign-in"
+        );
+        assert_eq!(
+            diagnose_status(&http, Some(false), |_| true, |_| true, |_| true),
+            "ok"
+        );
+        http.oauth = false;
+        http.header_names = vec!["Authorization".to_string()];
+        assert_eq!(
+            diagnose_status(&http, None, |_| true, |_| true, |_| false),
+            "unreachable"
+        );
+        assert_eq!(
+            diagnose_status(&http, None, |_| true, |_| true, |_| true),
+            "ok"
+        );
         fs::remove_dir_all(root).ok();
     }
 

@@ -170,6 +170,7 @@
     "allow-mcp-grants-list",
     "allow-mcp-registry-save",
     "allow-mcp-registry-delete",
+    "allow-mcp-registry-diagnose",
     "allow-mcp-grant-set",
     "allow-mcp-grant-clear",
     "allow-mcp-secret-set",

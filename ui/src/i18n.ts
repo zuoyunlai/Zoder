@@ -2128,6 +2128,7 @@ const EN: Record<string, string> = {
   "有损：仅包含用户与助手文本，不含推理、工具输出和附件；源线程 {source} 会保留。":
     "Lossy: only user and assistant text is included — no reasoning, tool output or attachments; source thread {source} is kept.",
   "目标后端": "Target backend",
+  "检查状态": "Check status",
   "委派上限": "Delegation limits",
   "允许跨后端线程操作": "Allow cross-backend thread actions",
   "允许 Zoder MCP 对子线程树中其他后端的线程执行读取、发送与中断；默认关闭，仅限本线程子树。":

@@ -146,6 +146,16 @@ export function deleteMcpRegistryEntry(
   return invoke<McpRegistryFile>("mcp_registry_delete", { hostId, serverId });
 }
 
+export function diagnoseMcpRegistryEntry(
+  hostId: string,
+  serverId: string,
+): Promise<McpRegistryEntry> {
+  return invoke<McpRegistryEntry>("mcp_registry_diagnose", {
+    hostId,
+    serverId,
+  });
+}
+
 export function setMcpGrant(args: {
   hostId: string;
   backendId: string;

@@ -50,6 +50,11 @@ vi.mock("../../backendAdmin", () => ({
     return registry;
   }),
   deleteMcpRegistryEntry: vi.fn(async () => registry),
+  diagnoseMcpRegistryEntry: vi.fn(async (hostId: string, serverId: string) => {
+    calls.push(["diagnose", { hostId, serverId }]);
+    registry.entries[0].status = "ok";
+    return registry.entries[0];
+  }),
   setMcpGrant: vi.fn(async (args: Record<string, unknown>) => {
     calls.push(["grant", args]);
     grants = {
@@ -136,6 +141,7 @@ vi.mock("../../backendAdmin", () => ({
 describe("McpRegistrySettings (P2 T027)", () => {
   beforeEach(() => {
     calls.length = 0;
+    registry.entries[0].status = "needs-sign-in";
     grants = { version: 1, grants: [] };
     secretPresent = false;
     window.localStorage.clear();
@@ -166,6 +172,20 @@ describe("McpRegistrySettings (P2 T027)", () => {
     fireEvent.click(screen.getByLabelText("Claude"));
     fireEvent.click(screen.getByRole("button", { name: "确认撤销" }));
     await waitFor(() => expect(calls.some(([kind]) => kind === "clear")).toBe(true));
+  });
+
+  it("re-diagnoses an entry and refreshes its displayed status", async () => {
+    render(<McpRegistrySettings />);
+    await screen.findByText("Files");
+    expect(screen.getByText("需登录")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "检查状态" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual([
+        "diagnose",
+        { hostId: "local", serverId: "files" },
+      ]),
+    );
+    await waitFor(() => expect(screen.getByText("正常")).toBeInTheDocument());
   });
 
   it("adds a sparse workspace override (disabled in that workspace)", async () => {

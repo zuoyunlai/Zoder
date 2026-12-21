@@ -464,6 +464,7 @@ fn main() {
             mcp_registry::mcp_grants_list,
             mcp_registry::mcp_registry_save,
             mcp_registry::mcp_registry_delete,
+            mcp_registry::mcp_registry_diagnose,
             mcp_registry::mcp_grant_set,
             mcp_registry::mcp_grant_clear,
             mcp_registry::mcp_secret_set,

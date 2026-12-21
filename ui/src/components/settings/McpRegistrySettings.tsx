@@ -7,6 +7,7 @@ import {
   applyMcpImports,
   clearMcpGrant,
   deleteMcpRegistryEntry,
+  diagnoseMcpRegistryEntry,
   listBackends,
   listMcpGrants,
   listMcpRegistry,
@@ -817,6 +818,21 @@ export function McpRegistrySettings() {
                       </p>
                     </div>
                     <div className="flex shrink-0 gap-1">
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() =>
+                          void run(`${entry.serverId}:diagnose`, async () => {
+                            await diagnoseMcpRegistryEntry(
+                              entry.hostId,
+                              entry.serverId,
+                            );
+                          })
+                        }
+                        className="rounded border border-border px-2 py-0.5 text-[11px] disabled:opacity-50"
+                      >
+                        {t("检查状态")}
+                      </button>
                       <button
                         type="button"
                         disabled={busy !== null}
