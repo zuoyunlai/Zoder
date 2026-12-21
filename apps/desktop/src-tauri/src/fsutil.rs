@@ -34,15 +34,10 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let mut file = File::create(&temp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        if let Err(rename_error) = fs::rename(&temp, path) {
-            fs::copy(&temp, path).map_err(|copy_error| {
-                io::Error::new(
-                    copy_error.kind(),
-                    format!("{rename_error}; copy fallback failed: {copy_error}"),
-                )
-            })?;
-        }
-        Ok(())
+        // An atomic replace either succeeds or reports failure. Copying over the
+        // target would expose a half-written file and let existing readers see
+        // partial bytes, so the target stays untouched when rename is refused.
+        fs::rename(&temp, path)
     })();
     let _ = fs::remove_file(&temp);
     result
@@ -68,6 +63,46 @@ mod tests {
         atomic_write(&path, b"second\n").unwrap();
 
         assert_eq!(fs::read_to_string(&path).unwrap(), "second\n");
+        assert!(!fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().ends_with(".tmp")));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rename_failure_keeps_the_original_file_intact() {
+        use std::fs::OpenOptions;
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const FILE_SHARE_READ: u32 = 0x1;
+        const FILE_SHARE_WRITE: u32 = 0x2;
+        let dir = std::env::temp_dir().join(format!(
+            "zoder-fsutil-blocked-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        atomic_write(&path, b"old complete contents").unwrap();
+        let blocking = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&path)
+            .unwrap();
+
+        let result = atomic_write(&path, b"new contents");
+        assert!(
+            result.is_err(),
+            "a rename refused by an open handle must not fall back to copying"
+        );
+        drop(blocking);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old complete contents");
         assert!(!fs::read_dir(&dir)
             .unwrap()
             .flatten()
