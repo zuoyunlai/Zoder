@@ -22,6 +22,12 @@ import { createAppStore } from "./store";
 
 class PoolConnection implements AcpConnection {
   prompts: Array<{ sessionId: string; text: string }> = [];
+  newSessionCalls: Array<{
+    cwd?: string;
+    mcpServers?: unknown;
+    recipeId?: string;
+    threadId?: string;
+  }> = [];
   closed = false;
   sessions = 0;
   sessionList: Array<Record<string, unknown>> = [];
@@ -94,7 +100,13 @@ class PoolConnection implements AcpConnection {
   async listSessions() {
     return { sessions: this.sessionList } as never;
   }
-  async newSession() {
+  async newSession(
+    cwd?: string,
+    mcpServers?: unknown,
+    recipeId?: string,
+    threadId?: string,
+  ) {
+    this.newSessionCalls.push({ cwd, mcpServers, recipeId, threadId });
     this.sessions += 1;
     return {
       sessionId:
@@ -208,6 +220,7 @@ describe("multi-backend active switch", () => {
 
   afterEach(() => {
     setFeatureEnabled("MultiBackend", false);
+    setFeatureEnabled("SharedLibrary", false);
   });
 
   it("switches a handoff target without closing the previous backend connection", async () => {
@@ -518,6 +531,164 @@ describe("multi-backend active switch", () => {
 
     beta.emitRun("shared-session", null);
     expect(store.getState().running).toEqual([]);
+  });
+
+  it("resolves delegated child MCP grants for the target host and workspace", async () => {
+    setFeatureEnabled("SharedLibrary", true);
+    const alpha = new PoolConnection("alpha");
+    const beta = new PoolConnection("beta", "beta-child-session");
+    const betaBoot: Bootstrap = {
+      ...bootFor("beta"),
+      backendKind: "websocket",
+      acpUrl: "ws://beta/acp",
+    };
+    const baseImplementation = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (...callArgs: unknown[]) => {
+      const command = String(callArgs[0]);
+      switch (command) {
+        case "backend_runtime_ensure":
+          return betaBoot;
+        case "mcp_registry_list":
+          return {
+            version: 1,
+            entries: [
+              {
+                serverId: "beta-mcp",
+                hostId: "beta",
+                name: "Beta MCP",
+                transport: "stdio",
+                command: "node",
+                args: ["server.js"],
+                cwd: "",
+                url: "",
+                envNames: [],
+                headerNames: [],
+                workspaceOverrides: [],
+                status: "ok",
+                oauth: false,
+                source: "manual",
+              },
+              {
+                serverId: "local-mcp",
+                hostId: "local",
+                name: "Local MCP",
+                transport: "stdio",
+                command: "node",
+                args: ["local.js"],
+                cwd: "",
+                url: "",
+                envNames: [],
+                headerNames: [],
+                workspaceOverrides: [],
+                status: "ok",
+                oauth: false,
+                source: "manual",
+              },
+            ],
+          };
+        case "mcp_grants_list":
+          return {
+            version: 1,
+            grants: [
+              {
+                grantId: "g-beta",
+                hostId: "beta",
+                backendId: "beta",
+                workspaceId: "C:\\child-work",
+                serverId: "beta-mcp",
+                trustedHash: "h",
+                state: "on",
+              },
+              {
+                grantId: "g-local",
+                hostId: "local",
+                backendId: "beta",
+                workspaceId: "C:\\child-work",
+                serverId: "local-mcp",
+                trustedHash: "h",
+                state: "on",
+              },
+            ],
+          };
+        case "orchestration_claim_dispatch":
+          return {
+            dispatchId: "d1",
+            taskId: "t1",
+            backendId: "beta",
+            threadId: "c1",
+            attempt: 1,
+            deliveryState: "claimed",
+            deliveryAttempts: 1,
+          };
+        case "orchestration_ack_dispatch":
+          return { dispatchId: "d1", deliveryState: "delivered" };
+        case "thread_upsert":
+          return { version: 1, threads: [] };
+        default:
+          return baseImplementation?.(...callArgs);
+      }
+    });
+    const store = createAppStore(
+      async (boot) => (boot?.backendId === "beta" ? beta : alpha),
+      async () => bootFor("alpha"),
+    );
+    await store.getState().init();
+    store.setState({ workspace: "C:\\work" });
+    const childThread = {
+      threadId: "c1",
+      backendId: "beta",
+      workspace: "C:\\child-work",
+      workspaceScope: "local" as const,
+      hostId: "beta",
+      title: "Delegated work",
+      relation: "delegated" as const,
+      parentThreadId: "p1",
+      createdAt: "1",
+      updatedAt: "1",
+    };
+
+    await store.getState().deliverDelegationDispatches(
+      [
+        {
+          taskId: "t1",
+          status: "dispatched",
+          spec: "do work",
+          currentDispatchId: "d1",
+        },
+      ],
+      [
+        {
+          dispatchId: "d1",
+          taskId: "t1",
+          backendId: "beta",
+          threadId: "c1",
+          attempt: 1,
+          deliveryState: "pending",
+        },
+      ],
+      [childThread],
+    );
+
+    expect(beta.newSessionCalls).toHaveLength(1);
+    expect(beta.newSessionCalls[0]).toEqual({
+      cwd: "C:\\child-work",
+      recipeId: undefined,
+      threadId: "c1",
+      mcpServers: [
+        {
+          name: "Beta MCP",
+          command: "node",
+          args: ["server.js"],
+          env: [],
+        },
+      ],
+    });
+    expect(beta.prompts).toEqual([
+      {
+        sessionId: "beta-child-session",
+        text: "[Zoder delegation task t1, dispatch d1; call worker_done with these IDs when done]\ndo work",
+      },
+    ]);
   });
 
   it("routes colliding approvals and elicitations by owning backend", async () => {

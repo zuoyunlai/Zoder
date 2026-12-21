@@ -508,6 +508,9 @@ function createState(
   // map is keyed by backend id so P1 can keep several runtimes open at once.
   const connections = new Map<string, AcpConnection>();
   const connectingByBackend = new Map<string, Promise<AcpConnection>>();
+  /** Last known transport kind per backend, used to resolve host-local vs
+   * remote-host MCP grants for non-active or newly ensured runtimes. */
+  const backendKinds = new Map<string, string>();
   let bootstrap: Bootstrap | null = null;
   let connecting: Promise<AcpConnection> | null = null;
   /** Maps `(backendId, acpSessionId)` to the persisted ZoderThread id. */
@@ -1349,12 +1352,55 @@ function createState(
     );
   }
 
+  function normalizeBackendKind(kind?: string): string | undefined {
+    const normalized = kind?.trim().toLowerCase();
+    return normalized || undefined;
+  }
+
+  function rememberBackendKind(backendId: string, kind?: string) {
+    const normalized = normalizeBackendKind(kind);
+    if (backendId && normalized) backendKinds.set(backendId, normalized);
+  }
+
+  function backendKindFor(backendId: string): string | undefined {
+    if (!backendId || backendId === BUNDLED_BACKEND_ID) return "bundled";
+    if (backendId === backendScope()) {
+      const activeKind = normalizeBackendKind(bootstrap?.backendKind);
+      if (activeKind) return activeKind;
+    }
+    return backendKinds.get(backendId);
+  }
+
   function hostIdForBackend(backendId: string): string {
-    const kind = bootstrap?.backendKind;
+    const kind = backendKindFor(backendId);
     return backendId !== BUNDLED_BACKEND_ID &&
       (kind === "websocket" || kind === "ssh")
       ? backendId
       : "local";
+  }
+
+  function workspaceScopeForBackend(backendId: string): "local" | "remote" {
+    return backendKindFor(backendId) === "ssh" ? "remote" : "local";
+  }
+
+  async function ensureBackendKinds(): Promise<void> {
+    if (!isTauri()) return;
+    try {
+      const core = await import("@tauri-apps/api/core");
+      const list = await core.invoke<{
+        profiles?: Array<{
+          id?: string;
+          transport?: { kind?: string };
+        }>;
+      }>("backend_list");
+      for (const profile of list?.profiles ?? []) {
+        if (profile?.id) {
+          rememberBackendKind(profile.id, profile.transport?.kind);
+        }
+      }
+    } catch {
+      // Keep already known kinds; callers fall back to the local host.
+    }
   }
 
   /** Loads persisted thread bindings so `threadIdFor` matches `threads.json`. */
@@ -1542,6 +1588,7 @@ function createState(
    */
   async function resolveMcpServers(
     backendId: string = backendScope(),
+    workspaceId?: string,
   ): Promise<McpServer[]> {
     if (!isTauri()) return toAcpMcpServersForBackend(backendId);
     if (!isFeatureEnabled("SharedLibrary")) {
@@ -1549,19 +1596,16 @@ function createState(
         ? toAcpMcpServersForBackend(backendId)
         : [];
     }
-    const kind = bootstrap?.backendKind;
-    const hostId =
-      backendId !== BUNDLED_BACKEND_ID &&
-      (kind === "websocket" || kind === "ssh")
-        ? backendId
-        : "local";
     try {
       const core = await import("@tauri-apps/api/core");
+      if (backendId !== BUNDLED_BACKEND_ID && !backendKindFor(backendId)) {
+        await ensureBackendKinds();
+      }
       return await loadMcpServersForGrant(
         (command, args) => core.invoke(command, args),
         backendId,
-        hostId,
-        get().workspace || undefined,
+        hostIdForBackend(backendId),
+        workspaceId || get().workspace || undefined,
       );
     } catch (error) {
       logError("mcp-resolve", error);
@@ -1701,6 +1745,7 @@ function createState(
         bootstrap = resolved;
         rememberBackendScope(resolved);
         const scope = resolved.backendId || BUNDLED_BACKEND_ID;
+        rememberBackendKind(scope, resolved.backendKind);
         const pooled = connections.get(scope);
         if (pooled) return pooled;
         if (resolved.readOnly) set({ readOnly: true });
@@ -1817,6 +1862,7 @@ function createState(
       if (!boot || typeof boot !== "object" || !boot.acpUrl) {
         throw new Error("后端运行时未就绪");
       }
+      rememberBackendKind(backendId, boot.backendKind);
       const conn = await connectionFactory(boot);
       try {
         await conn.initialize();
@@ -2342,6 +2388,7 @@ function createState(
         // per-backend usage stay intact so other runtimes keep working.
         rememberBackendScope(nextBootstrap);
         const nextScope = nextBootstrap.backendId || BUNDLED_BACKEND_ID;
+        rememberBackendKind(nextScope, nextBootstrap.backendKind);
         if (nextScope === previousScope) {
           const stale = connections.get(previousScope);
           if (stale) {
@@ -3294,6 +3341,7 @@ function createState(
         return [];
       }
       try {
+        await ensureBackendKinds();
         const plan = planFanout({
           backends,
           workspace: get().workspace,
@@ -3328,8 +3376,8 @@ function createState(
               threadId: lane.threadId,
               backendId: lane.backendId,
               workspace: workspacePath,
-              workspaceScope: get().workspaceScope,
-              hostId: "local",
+              workspaceScope: workspaceScopeForBackend(lane.backendId),
+              hostId: hostIdForBackend(lane.backendId),
               title: text.trim().slice(0, 60) || lane.name,
               relation: "main",
               isolation,
@@ -3337,7 +3385,10 @@ function createState(
               updatedAt: now,
             });
             const conn = await ensureConnectionFor(lane.backendId);
-            const mcpServers = await resolveMcpServers(lane.backendId);
+            const mcpServers = await resolveMcpServers(
+              lane.backendId,
+              workspacePath,
+            );
             const session = await conn.newSession(
               workspacePath,
               mcpServers,
@@ -3349,8 +3400,8 @@ function createState(
               backendId: lane.backendId,
               acpSessionId: session.sessionId,
               workspace: workspacePath,
-              workspaceScope: get().workspaceScope,
-              hostId: "local",
+              workspaceScope: workspaceScopeForBackend(lane.backendId),
+              hostId: hostIdForBackend(lane.backendId),
               title: text.trim().slice(0, 60) || lane.name,
               relation: "main",
               isolation,
@@ -3396,8 +3447,8 @@ function createState(
               threadId: lane.threadId,
               backendId: lane.backendId,
               workspace: workspacePath,
-              workspaceScope: get().workspaceScope,
-              hostId: "local",
+              workspaceScope: workspaceScopeForBackend(lane.backendId),
+              hostId: hostIdForBackend(lane.backendId),
               title: text.trim().slice(0, 60) || lane.name,
               relation: "main",
               isolation:
@@ -3431,8 +3482,8 @@ function createState(
                   backendId: lane.backendId,
                   acpSessionId: sessionId,
                   workspace: workspacePath,
-                  workspaceScope: get().workspaceScope,
-                  hostId: "local",
+                  workspaceScope: workspaceScopeForBackend(lane.backendId),
+                  hostId: hostIdForBackend(lane.backendId),
                   title: text.trim().slice(0, 60) || lane.name,
                   relation: "main",
                   isolation:
@@ -3751,9 +3802,13 @@ function createState(
           if (!claimed) continue;
           try {
             const conn = await ensureConnectionFor(dispatch.backendId);
-            const mcpServers = await resolveMcpServers(dispatch.backendId);
+            const sessionWorkspace = thread.workspace || get().workspace;
+            const mcpServers = await resolveMcpServers(
+              dispatch.backendId,
+              sessionWorkspace,
+            );
             const created = await conn.newSession(
-              thread.workspace || get().workspace,
+              sessionWorkspace,
               mcpServers,
               undefined,
               thread.threadId,
