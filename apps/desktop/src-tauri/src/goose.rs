@@ -97,7 +97,7 @@ pub struct BackendState {
     pub job: Mutex<Option<usize>>,
     /// Per-backend runtime metadata (P0): generation map, incarnation, liveness
     /// and per-backend restart gates.
-    pub runtimes: crate::backend_runtime::RuntimeRegistry,
+    pub runtimes: std::sync::Arc<crate::backend_runtime::RuntimeRegistry>,
     /// The public reconnect epoch used to be one global counter; it now lives in
     /// `runtimes` keyed by backend id (`generation(id)` / `bump_generation(id)`).
     /// The private runtime-ownership epoch. Bumped **only** by
@@ -116,6 +116,10 @@ pub struct BackendState {
     /// The running stdio backend, if any. Stopping or dropping the supervisor
     /// terminates its process tree (EB T003).
     pub external: Mutex<Option<crate::backend::StdioSupervisor>>,
+    /// Extra pooled stdio runtimes keyed by backend id (MultiBackend P1).
+    pub extra_external: Mutex<std::collections::HashMap<String, crate::backend::StdioSupervisor>>,
+    /// Extra pooled SSH runtimes keyed by backend id (MultiBackend P1).
+    pub extra_ssh: Mutex<std::collections::HashMap<String, crate::remote_ssh::SshSupervisor>>,
     /// Remote connection state for the `remote://changed` event (T004).
     pub remote_state: std::sync::RwLock<crate::bootstrap::RemoteConnectionState>,
     /// Human-readable reason for the current remote state (T004).
@@ -253,6 +257,51 @@ impl BackendState {
     pub fn take_proxy(&self) -> Option<crate::acp_bridge::AcpBridge> {
         let id = self.active_backend().id().to_string();
         self.runtimes.take_proxy(&id)
+    }
+
+    /// Stops every pooled runtime and drops all bridges; used on exit so no
+    /// child or loopback listener outlives Zoder (NFR-002).
+    pub fn shutdown_all_runtimes(&self) {
+        drop(self.take_proxy());
+        let external = {
+            let mut guard = self
+                .external
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.take()
+        };
+        if let Some(mut supervisor) = external {
+            supervisor.stop();
+        }
+        let extra_external: Vec<_> = {
+            let mut guard = self
+                .extra_external
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.drain().map(|(_, supervisor)| supervisor).collect()
+        };
+        for mut supervisor in extra_external {
+            supervisor.stop();
+        }
+        let extra_ssh: Vec<_> = {
+            let mut guard = self
+                .extra_ssh
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.drain().map(|(_, child)| child).collect()
+        };
+        for mut child in extra_ssh {
+            child.stop();
+        }
+        let remote_ssh = self
+            .remote_ssh_child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(mut child) = remote_ssh {
+            child.stop();
+        }
+        self.runtimes.drop_all_proxies();
     }
 }
 

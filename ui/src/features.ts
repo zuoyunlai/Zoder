@@ -142,3 +142,22 @@ export function useFeature(id: FeatureId): boolean {
     () => store.get()[id],
   );
 }
+
+/** Effective feature map (for syncing to the Rust-side gate). */
+export function allFeatureFlags(): FeatureSettings {
+  return { ...store.get() };
+}
+
+export function subscribeFeatureFlags(listener: () => void): () => void {
+  return store.subscribe(listener);
+}
+
+/**
+ * Mirrors the WebView switches into `features.json` so Rust commands enforce
+ * the same kill switches. Outside Tauri this is a no-op.
+ */
+export async function syncFeatureFlagsToBackend(): Promise<void> {
+  const core = await import("@tauri-apps/api/core");
+  if (!core.isTauri()) return;
+  await core.invoke("features_set", { flags: allFeatureFlags() });
+}

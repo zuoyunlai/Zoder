@@ -77,6 +77,11 @@ pub struct CallerScope {
 struct TokenEntry {
     scope: CallerScope,
     expires_at: u64,
+    /// Bound injected tokens carry the host/workspace so every request can
+    /// re-check the grant and its trusted hash (runtime_ensure).
+    host_id: Option<String>,
+    workspace_id: Option<String>,
+    root: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Default)]
@@ -99,6 +104,32 @@ impl CallerTokens {
             TokenEntry {
                 scope,
                 expires_at: now.saturating_add(ttl_secs.max(1)),
+                host_id: None,
+                workspace_id: None,
+                root: None,
+            },
+        );
+        token
+    }
+
+    fn issue_bound(
+        &mut self,
+        scope: CallerScope,
+        root: &std::path::Path,
+        host_id: &str,
+        workspace_id: Option<&str>,
+        now: u64,
+        ttl_secs: u64,
+    ) -> String {
+        let token = crate::goose::generate_token();
+        self.tokens.insert(
+            token.clone(),
+            TokenEntry {
+                scope,
+                expires_at: now.saturating_add(ttl_secs.max(1)),
+                host_id: Some(host_id.to_string()),
+                workspace_id: workspace_id.map(str::to_string),
+                root: Some(root.to_path_buf()),
             },
         );
         token
@@ -113,6 +144,44 @@ impl CallerTokens {
             }
             None => None,
         }
+    }
+
+    /// Per-request `runtime_ensure` for tokens issued by injection: verifies
+    /// expiry and re-checks the persisted grant/trusted_hash before dispatch.
+    fn validate_request(&mut self, token: &str, now: u64) -> Option<CallerScope> {
+        let (scope, host_id, workspace_id, root) = {
+            let entry = self.tokens.get(token)?;
+            if entry.expires_at <= now {
+                self.tokens.remove(token);
+                return None;
+            }
+            (
+                entry.scope.clone(),
+                entry.host_id.clone(),
+                entry.workspace_id.clone(),
+                entry.root.clone(),
+            )
+        };
+        if let Some(host_id) = host_id {
+            let root = root.as_deref()?;
+            if !crate::features::is_enabled(root, crate::features::ZODER_MCP) {
+                self.tokens.remove(token);
+                return None;
+            }
+            let registry = crate::mcp_registry::load_registry(root).ok()?;
+            let grants = crate::mcp_registry::load_grants(root).ok()?;
+            if !zoder_grant_present(
+                &registry,
+                &grants,
+                &host_id,
+                &scope.backend_id,
+                workspace_id.as_deref(),
+            ) {
+                self.tokens.remove(token);
+                return None;
+            }
+        }
+        Some(scope)
     }
 
     pub fn revoke(&mut self, token: &str) {
@@ -176,6 +245,7 @@ pub fn zoder_grant_present(
 /// grant exists for that host/backend/workspace.
 #[allow(clippy::too_many_arguments)]
 pub fn injection_entry(
+    root: &std::path::Path,
     registry: &crate::mcp_registry::McpRegistryFile,
     grants: &crate::mcp_registry::McpGrantsFile,
     tokens: &mut CallerTokens,
@@ -191,13 +261,16 @@ pub fn injection_entry(
     {
         return None;
     }
-    let token = tokens.issue(
+    let token = tokens.issue_bound(
         CallerScope {
             backend_id: backend_id.to_string(),
             incarnation,
             thread_id,
             cross_backend: false,
         },
+        root,
+        host_id,
+        workspace_id,
         now,
         CALLER_TOKEN_TTL_SECS,
     );
@@ -422,6 +495,61 @@ pub struct ZoderMcpServer {
     handle: Option<JoinHandle<()>>,
 }
 
+fn serve_connection(
+    mut stream: TcpStream,
+    accept_tokens: Arc<std::sync::Mutex<CallerTokens>>,
+    accept_ticket: String,
+    fixed_context: Option<(std::path::PathBuf, Vec<DelegateTarget>)>,
+    accept_stop: Arc<AtomicBool>,
+) {
+    if accept_stop.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some((request_line, presented, body)) = read_request(&mut stream) else {
+        respond(&mut stream, "400 Bad Request", "{}");
+        return;
+    };
+    let is_master = constant_time_eq(presented.as_bytes(), accept_ticket.as_bytes());
+    let caller = if is_master {
+        Some(CallerScope {
+            backend_id: "master".to_string(),
+            incarnation: 1,
+            thread_id: None,
+            cross_backend: true,
+        })
+    } else {
+        accept_tokens
+            .lock()
+            .ok()
+            .and_then(|mut tokens| tokens.validate_request(&presented, now_secs()))
+    };
+    let Some(caller) = caller else {
+        respond(&mut stream, "401 Unauthorized", "{}");
+        return;
+    };
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or_default();
+    let target = parts.next().unwrap_or_default();
+    if method != "POST" || target != "/mcp" {
+        respond(&mut stream, "404 Not Found", "{}");
+        return;
+    }
+    let context = if let Some((root, targets)) = &fixed_context {
+        ServiceContext::new(root.clone(), targets.clone(), &now_secs().to_string())
+    } else {
+        let root = crate::data_root().unwrap_or_default();
+        ServiceContext::new(
+            root.clone(),
+            load_delegate_targets(&root),
+            &now_secs().to_string(),
+        )
+    };
+    match handle_rpc_with_service(&body, &caller, &context) {
+        Some(response) => respond(&mut stream, "200 OK", &response.to_string()),
+        None => respond(&mut stream, "400 Bad Request", "{}"),
+    }
+}
+
 impl ZoderMcpServer {
     pub fn start() -> std::io::Result<Self> {
         Self::start_inner(None)
@@ -450,56 +578,14 @@ impl ZoderMcpServer {
         let handle = thread::spawn(move || {
             while !accept_stop.load(Ordering::SeqCst) {
                 match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        let Some((request_line, presented, body)) = read_request(&mut stream)
-                        else {
-                            respond(&mut stream, "400 Bad Request", "{}");
-                            continue;
-                        };
-                        let is_master =
-                            constant_time_eq(presented.as_bytes(), accept_ticket.as_bytes());
-                        let caller = if is_master {
-                            Some(CallerScope {
-                                backend_id: "master".to_string(),
-                                incarnation: 1,
-                                thread_id: None,
-                                cross_backend: true,
-                            })
-                        } else {
-                            accept_tokens
-                                .lock()
-                                .ok()
-                                .and_then(|mut tokens| tokens.validate(&presented, now_secs()))
-                        };
-                        let Some(caller) = caller else {
-                            respond(&mut stream, "401 Unauthorized", "{}");
-                            continue;
-                        };
-                        let mut parts = request_line.split_whitespace();
-                        let method = parts.next().unwrap_or_default();
-                        let target = parts.next().unwrap_or_default();
-                        if method != "POST" || target != "/mcp" {
-                            respond(&mut stream, "404 Not Found", "{}");
-                            continue;
-                        }
-                        let context = if let Some((root, targets)) = &fixed_context {
-                            ServiceContext::new(
-                                root.clone(),
-                                targets.clone(),
-                                &now_secs().to_string(),
-                            )
-                        } else {
-                            let root = crate::data_root().unwrap_or_default();
-                            ServiceContext::new(
-                                root.clone(),
-                                load_delegate_targets(&root),
-                                &now_secs().to_string(),
-                            )
-                        };
-                        match handle_rpc_with_service(&body, &caller, &context) {
-                            Some(response) => respond(&mut stream, "200 OK", &response.to_string()),
-                            None => respond(&mut stream, "400 Bad Request", "{}"),
-                        }
+                    Ok((stream, _)) => {
+                        let tokens = Arc::clone(&accept_tokens);
+                        let ticket = accept_ticket.clone();
+                        let fixed = fixed_context.clone();
+                        let conn_stop = Arc::clone(&accept_stop);
+                        thread::spawn(move || {
+                            serve_connection(stream, tokens, ticket, fixed, conn_stop);
+                        });
                     }
                     Err(_) => break,
                 }
@@ -516,6 +602,14 @@ impl ZoderMcpServer {
 }
 
 impl ZoderMcpServer {
+    #[cfg(test)]
+    pub(crate) fn token_scope(&self, token: &str) -> Option<CallerScope> {
+        self.tokens
+            .lock()
+            .ok()
+            .and_then(|tokens| tokens.tokens.get(token).map(|entry| entry.scope.clone()))
+    }
+
     pub fn issue_caller(&self, scope: CallerScope, now: u64, ttl_secs: u64) -> String {
         self.tokens
             .lock()
@@ -528,6 +622,7 @@ impl ZoderMcpServer {
     #[allow(clippy::too_many_arguments)]
     pub fn injection_for(
         &self,
+        root: &std::path::Path,
         registry: &crate::mcp_registry::McpRegistryFile,
         grants: &crate::mcp_registry::McpGrantsFile,
         host_id: &str,
@@ -539,6 +634,7 @@ impl ZoderMcpServer {
     ) -> Option<Value> {
         let mut tokens = self.tokens.lock().ok()?;
         injection_entry(
+            root,
             registry,
             grants,
             &mut tokens,
@@ -598,45 +694,12 @@ pub struct DelegateTarget {
     pub models: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct OrchestrationPolicyFile {
-    #[serde(default)]
-    version: u32,
-    #[serde(default)]
-    targets: Vec<PolicyTarget>,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PolicyTarget {
-    backend_id: String,
-    #[serde(default)]
-    trusted: bool,
-    #[serde(default)]
-    enabled: bool,
-    #[serde(default)]
-    delegable: bool,
-    #[serde(default)]
-    models: Vec<String>,
-}
-
 /// Loads the delegation allowlist (`orchestration-policy.json`). Missing or
 /// malformed files yield an empty list, so nothing becomes delegable by default.
 pub fn load_delegate_targets(root: &std::path::Path) -> Vec<DelegateTarget> {
-    let path = root.join("orchestration-policy.json");
-    let Ok(bytes) = std::fs::read(&path) else {
+    let Ok(file) = crate::orchestration::load_policy(root) else {
         return Vec::new();
     };
-    if bytes.len() > crate::persist::DEFAULT_MAX_BYTES {
-        return Vec::new();
-    }
-    let Ok(file) = serde_json::from_slice::<OrchestrationPolicyFile>(&bytes) else {
-        return Vec::new();
-    };
-    if file.version != 0 && file.version != 1 {
-        return Vec::new();
-    }
     file.targets
         .into_iter()
         .map(|target| DelegateTarget {
@@ -893,18 +956,15 @@ fn tool_delegate_task(
     if mode != "async" && mode != "sync" {
         return Err("委派模式只能是 async 或 sync".to_string());
     }
-    let mut sync_timeout = false;
+    let mut wait_budget_secs = 0u64;
     if mode == "sync" {
-        let budget = args
+        wait_budget_secs = args
             .get("waitBudgetSecs")
             .and_then(Value::as_u64)
             .unwrap_or(MAX_SYNC_BUDGET_SECS);
-        if budget > MAX_SYNC_BUDGET_SECS {
+        if wait_budget_secs > MAX_SYNC_BUDGET_SECS {
             return Err(format!("同步等待预算不能超过 {MAX_SYNC_BUDGET_SECS} 秒"));
         }
-        // No blocking wait happens inside this pure dispatch layer: the task
-        // keeps running in the background and the caller receives pending.
-        sync_timeout = true;
     }
     crate::orchestration::create_task(
         &context.root,
@@ -956,14 +1016,77 @@ fn tool_delegate_task(
         updated_at: context.now_iso.clone(),
     };
     crate::thread_store::upsert(&context.root, child)?;
+    if mode == "sync" {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait_budget_secs);
+        loop {
+            let file = crate::orchestration::load(&context.root)?;
+            if let Some(task) = file.tasks.iter().find(|task| task.task_id == task_id) {
+                let finished = matches!(
+                    task.status,
+                    crate::orchestration::TaskStatus::Completed
+                        | crate::orchestration::TaskStatus::Failed
+                        | crate::orchestration::TaskStatus::Blocked
+                );
+                if finished {
+                    let status = match task.status {
+                        crate::orchestration::TaskStatus::Completed => "completed",
+                        crate::orchestration::TaskStatus::Failed => "failed",
+                        crate::orchestration::TaskStatus::Blocked => "blocked",
+                        _ => "dispatched",
+                    };
+                    let mut receipt = json!({
+                        "taskId": task_id,
+                        "dispatchId": dispatch_id,
+                        "threadId": child_thread_id,
+                        "mode": mode,
+                        "status": status,
+                        "taskState": status,
+                        "waitTimeout": false,
+                        "requested": requested,
+                        "effective": effective,
+                    });
+                    if let Some(result) = task.result.as_deref() {
+                        receipt["result"] = Value::String(result.to_string());
+                    }
+                    if let Some(reason) = task.failure_reason.as_deref() {
+                        receipt["failureReason"] = Value::String(reason.to_string());
+                    }
+                    if let Some(reason) = task.blocked_reason.as_deref() {
+                        receipt["blockedReason"] = Value::String(reason.to_string());
+                    }
+                    return Ok(receipt);
+                }
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let remaining = deadline.saturating_duration_since(now);
+            std::thread::sleep(std::cmp::min(
+                remaining,
+                std::time::Duration::from_millis(20),
+            ));
+        }
+        return Ok(json!({
+            "taskId": task_id,
+            "dispatchId": dispatch_id,
+            "threadId": child_thread_id,
+            "mode": mode,
+            "status": "pending",
+            "taskState": "dispatched",
+            "waitTimeout": true,
+            "requested": requested,
+            "effective": effective,
+        }));
+    }
     Ok(json!({
         "taskId": task_id,
         "dispatchId": dispatch_id,
         "threadId": child_thread_id,
         "mode": mode,
-        "status": if sync_timeout { "pending" } else { "dispatched" },
+        "status": "dispatched",
         "taskState": "dispatched",
-        "waitTimeout": sync_timeout,
+        "waitTimeout": false,
         "requested": requested,
         "effective": effective,
     }))
@@ -1021,8 +1144,12 @@ fn tool_worker_done(
                 body: wake.clone(),
                 answer: None,
                 answered_by: None,
+                parent_thread_id: task.parent_thread_id.clone(),
+                delivery_state: Some("pending".to_string()),
+                delivery_attempts: None,
+                delivered_at: None,
             },
-        );
+        )?;
         response["wakePrompt"] = Value::String(wake);
     }
     Ok(response)
@@ -1048,6 +1175,17 @@ fn tool_task_ask(
             body: body.to_string(),
             answer: None,
             answered_by: None,
+            parent_thread_id: crate::orchestration::load(&context.root)
+                .ok()
+                .and_then(|file| {
+                    file.tasks
+                        .iter()
+                        .find(|task| task.task_id == task_id)
+                        .and_then(|task| task.parent_thread_id.clone())
+                }),
+            delivery_state: None,
+            delivery_attempts: None,
+            delivered_at: None,
         },
     )?;
     let delivery = if context.parent_busy || context.requires_human {
@@ -1250,6 +1388,10 @@ pub fn call_tool(
                     body: format!("to={thread_id}:{body}"),
                     answer: None,
                     answered_by: None,
+                    parent_thread_id: Some(thread_id.to_string()),
+                    delivery_state: None,
+                    delivery_attempts: None,
+                    delivered_at: None,
                 },
             )?;
             Ok(json!({ "threadId": thread_id, "messageId": message_id, "delivered": true }))
@@ -1352,6 +1494,7 @@ mod tests {
         // Default: nothing is injected.
         let grants = load_grants(&root).unwrap();
         assert!(injection_entry(
+            &root,
             &registry,
             &grants,
             &mut tokens,
@@ -1379,6 +1522,7 @@ mod tests {
             &registry, &grants, "local", "codex", None
         ));
         let injected = injection_entry(
+            &root,
             &registry,
             &grants,
             &mut tokens,
@@ -1441,6 +1585,7 @@ mod tests {
 
         // Re-issue, then revoke the grant: runtime_ensure rejects it.
         let injected = injection_entry(
+            &root,
             &registry,
             &grants,
             &mut tokens,
@@ -1500,6 +1645,309 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
         );
         assert!(rejected.starts_with("HTTP/1.1 401"));
+    }
+
+    #[test]
+    fn bound_caller_token_is_revalidated_against_grant_and_trusted_hash_per_request() {
+        use crate::mcp_registry::{
+            grant_clear, grant_set, load_grants, load_registry, upsert_entry, McpRegistryEntry,
+        };
+        let root = std::env::temp_dir().join(format!(
+            "zoder-zoder-mcp-ensure-{}-{}",
+            std::process::id(),
+            now_secs()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        crate::thread_store::upsert(&root, test_thread("p1", "claude-code", None, "Parent"))
+            .unwrap();
+        let entry = McpRegistryEntry {
+            server_id: ZODER_SERVER_ID.to_string(),
+            host_id: "local".to_string(),
+            name: "Zoder".to_string(),
+            transport: "http".to_string(),
+            command: String::new(),
+            args: Vec::new(),
+            cwd: String::new(),
+            url: "http://127.0.0.1:1/mcp".to_string(),
+            env_names: Vec::new(),
+            header_names: Vec::new(),
+            workspace_overrides: Vec::new(),
+            status: "ok".to_string(),
+            oauth: false,
+            source: "manual".to_string(),
+        };
+        upsert_entry(&root, entry.clone()).unwrap();
+        grant_set(&root, "local", "claude-code", None, ZODER_SERVER_ID, None).unwrap();
+        crate::features::set_flags(
+            &root,
+            std::collections::BTreeMap::from([(crate::features::ZODER_MCP.to_string(), true)]),
+        )
+        .unwrap();
+        let server = ZoderMcpServer::start_with_context(root.clone(), Vec::new()).unwrap();
+        let registry = load_registry(&root).unwrap();
+        let grants = load_grants(&root).unwrap();
+        let injected = server
+            .injection_for(
+                &root,
+                &registry,
+                &grants,
+                "local",
+                "claude-code",
+                3,
+                None,
+                Some("p1".to_string()),
+                now_secs(),
+            )
+            .expect("granted backend receives an entry");
+        let token = injected["headers"][0]["value"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"thread_list","arguments":{}}}"#;
+        let allowed = post(server.port, &token, body);
+        assert!(allowed.starts_with("HTTP/1.1 200"), "{allowed}");
+        let parsed: Value =
+            serde_json::from_str(allowed.split("\r\n\r\n").nth(1).unwrap_or("{}")).unwrap();
+        assert_eq!(
+            parsed["result"]["structuredContent"]["threads"][0]["threadId"],
+            "p1"
+        );
+
+        // Changing the confirmed target hash invalidates the bound token.
+        let mut changed = entry.clone();
+        changed.url = "http://127.0.0.1:2/mcp".to_string();
+        upsert_entry(&root, changed).unwrap();
+        let rejected = post(server.port, &token, body);
+        assert!(rejected.starts_with("HTTP/1.1 401"), "{rejected}");
+
+        // Re-issue after restoring the target, then revoke the grant.
+        let mut restored = entry;
+        restored.url = "http://127.0.0.1:1/mcp".to_string();
+        upsert_entry(&root, restored).unwrap();
+        let registry = load_registry(&root).unwrap();
+        let grants = load_grants(&root).unwrap();
+        let injected = server
+            .injection_for(
+                &root,
+                &registry,
+                &grants,
+                "local",
+                "claude-code",
+                3,
+                None,
+                Some("p1".to_string()),
+                now_secs(),
+            )
+            .unwrap();
+        let token2 = injected["headers"][0]["value"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(post(server.port, &token2, body).starts_with("HTTP/1.1 200"));
+        // Turning the ZoderMcp feature off invalidates bound tokens immediately.
+        crate::features::set_flags(
+            &root,
+            std::collections::BTreeMap::from([(crate::features::ZODER_MCP.to_string(), false)]),
+        )
+        .unwrap();
+        let feature_off = post(server.port, &token2, body);
+        assert!(feature_off.starts_with("HTTP/1.1 401"), "{feature_off}");
+        crate::features::set_flags(
+            &root,
+            std::collections::BTreeMap::from([(crate::features::ZODER_MCP.to_string(), true)]),
+        )
+        .unwrap();
+        let registry = load_registry(&root).unwrap();
+        let grants = load_grants(&root).unwrap();
+        let injected = server
+            .injection_for(
+                &root,
+                &registry,
+                &grants,
+                "local",
+                "claude-code",
+                3,
+                None,
+                Some("p1".to_string()),
+                now_secs(),
+            )
+            .unwrap();
+        let token3 = injected["headers"][0]["value"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(post(server.port, &token3, body).starts_with("HTTP/1.1 200"));
+        grant_clear(&root, "local", "claude-code", None, ZODER_SERVER_ID).unwrap();
+        let revoked = post(server.port, &token2, body);
+        assert!(revoked.starts_with("HTTP/1.1 401"), "{revoked}");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn policy_file_gates_delegate_task_until_explicitly_delegable() {
+        let root = std::env::temp_dir().join(format!(
+            "zoder-zoder-mcp-policy-{}-{}",
+            std::process::id(),
+            now_secs()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        crate::thread_store::upsert(&root, test_thread("p1", "claude-code", None, "Parent"))
+            .unwrap();
+        let policy_target = |delegable: bool| {
+            vec![crate::orchestration::DelegatePolicyTarget {
+                backend_id: "codex".to_string(),
+                trusted: true,
+                enabled: true,
+                delegable,
+                models: vec!["gpt-5".to_string()],
+            }]
+        };
+        crate::orchestration::save_policy(&root, policy_target(false)).unwrap();
+        let server =
+            ZoderMcpServer::start_with_context(root.clone(), load_delegate_targets(&root)).unwrap();
+        let token = server.issue_caller(
+            CallerScope {
+                backend_id: "claude-code".to_string(),
+                incarnation: 1,
+                thread_id: Some("p1".to_string()),
+                cross_backend: false,
+            },
+            now_secs(),
+            300,
+        );
+        let call = |arguments: Value| -> Value {
+            let body = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": { "name": "delegate_task", "arguments": arguments }
+            })
+            .to_string();
+            let reply = post(server.port, &token, &body);
+            let json_body = reply.split("\r\n\r\n").nth(1).unwrap_or("{}");
+            serde_json::from_str(json_body).unwrap_or_else(|_| serde_json::json!({}))
+        };
+        let denied = call(serde_json::json!({
+            "taskId": "t1",
+            "dispatchId": "d1",
+            "spec": "Inspect the repo",
+            "backendId": "codex",
+            "model": "gpt-5"
+        }));
+        assert!(
+            denied["error"].is_object(),
+            "undelegable target must be rejected: {denied}"
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn sync_delegate_task_waits_for_concurrent_worker_done_until_completion() {
+        let root = std::env::temp_dir().join(format!(
+            "zoder-zoder-mcp-sync-{}-{}",
+            std::process::id(),
+            now_secs()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        crate::thread_store::upsert(&root, test_thread("p1", "claude-code", None, "Parent"))
+            .unwrap();
+        let server = ZoderMcpServer::start_with_context(
+            root.clone(),
+            vec![DelegateTarget {
+                backend_id: "codex".to_string(),
+                trusted: true,
+                enabled: true,
+                delegable: true,
+                models: vec!["gpt-5".to_string()],
+            }],
+        )
+        .unwrap();
+        let parent_token = server.issue_caller(
+            CallerScope {
+                backend_id: "claude-code".to_string(),
+                incarnation: 1,
+                thread_id: Some("p1".to_string()),
+                cross_backend: false,
+            },
+            now_secs(),
+            300,
+        );
+        let worker_token = server.issue_caller(
+            CallerScope {
+                backend_id: "codex".to_string(),
+                incarnation: 2,
+                thread_id: Some("sync-child".to_string()),
+                cross_backend: false,
+            },
+            now_secs(),
+            300,
+        );
+        let worker_root = root.clone();
+        let worker = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            loop {
+                let exists = crate::orchestration::load(&worker_root)
+                    .map(|file| {
+                        file.dispatches.iter().any(|dispatch| {
+                            dispatch.dispatch_id == "d1" && dispatch.thread_id == "sync-child"
+                        })
+                    })
+                    .unwrap_or(false);
+                if exists || std::time::Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            let body = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "worker_done",
+                    "arguments": {
+                        "taskId": "t1",
+                        "dispatchId": "d1",
+                        "outcome": "succeeded",
+                        "result": "finished in time"
+                    }
+                }
+            })
+            .to_string();
+            post(server.port, &worker_token, &body)
+        });
+        let body = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "delegate_task",
+                "arguments": {
+                    "taskId": "t1",
+                    "dispatchId": "d1",
+                    "spec": "Inspect the repo",
+                    "backendId": "codex",
+                    "model": "gpt-5",
+                    "mode": "sync",
+                    "waitBudgetSecs": 5,
+                    "childThreadId": "sync-child"
+                }
+            }
+        })
+        .to_string();
+        let reply = post(server.port, &parent_token, &body);
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        let parsed: Value =
+            serde_json::from_str(reply.split("\r\n\r\n").nth(1).unwrap_or("{}")).unwrap();
+        let receipt = &parsed["result"]["structuredContent"];
+        assert_eq!(receipt["status"], "completed", "{parsed}");
+        assert_eq!(receipt["taskState"], "completed");
+        assert_eq!(receipt["waitTimeout"], false);
+        assert_eq!(receipt["result"], "finished in time");
+        let worker_reply = worker.join().unwrap();
+        assert!(worker_reply.starts_with("HTTP/1.1 200"), "{worker_reply}");
+        std::fs::remove_dir_all(root).ok();
     }
 
     fn test_thread(
@@ -1780,7 +2228,7 @@ mod tests {
             &delegate_args(
                 "t2",
                 "d2",
-                json!({"mode": "sync", "waitBudgetSecs": 30, "childThreadId": "child2"}),
+                json!({"mode": "sync", "waitBudgetSecs": 0, "childThreadId": "child2"}),
             ),
         )
         .unwrap();
@@ -2076,6 +2524,15 @@ mod tests {
         assert_eq!(done["delivery"], "prompt");
         assert!(done["wakePrompt"].as_str().unwrap().contains("[system]"));
         assert!(done["wakePrompt"].as_str().unwrap().contains("all good"));
+        let wake_file = crate::orchestration::load(&root).unwrap();
+        let wake = wake_file
+            .messages
+            .iter()
+            .find(|message| message.kind == "wake" && message.task_id.as_deref() == Some("t1"))
+            .expect("worker_done persists the wake before delivery");
+        assert_eq!(wake.parent_thread_id.as_deref(), Some("p1"));
+        assert_eq!(wake.delivery_state.as_deref(), Some("pending"));
+        assert_eq!(wake.dispatch_id.as_deref(), Some("d1"));
         // Duplicate report is rejected.
         assert!(call_tool(
             &context,
@@ -2295,6 +2752,12 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("[system]"));
+        let persisted_wake = crate::orchestration::pending_wakes(&root, Some("p1"))
+            .unwrap()
+            .into_iter()
+            .find(|message| message.message_id == "wake-t1-d1")
+            .expect("HTTP worker_done persists a pending wake addressed to the parent");
+        assert_eq!(persisted_wake.delivery_state.as_deref(), Some("pending"));
         // Duplicate worker_done report is rejected.
         assert!(call(
             &worker_token,

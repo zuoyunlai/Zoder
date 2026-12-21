@@ -57,7 +57,7 @@ export interface ConnectionNotificationDeps {
   runningSessions: Set<string>;
   sessionSnapshots: Map<string, SessionSnapshot>;
   /** Maps an ACP session id to its Zoder thread id for transcript snapshots (P0 T007). */
-  threadIdFor?: (sessionId: string) => string;
+  threadIdFor?: (sessionId: string, backendId?: string) => string;
   syncRunning: () => void;
   notifyIdle: (sessionId: string) => void;
   resolvePermissionsForSession: (
@@ -70,6 +70,8 @@ export interface ConnectionNotificationDeps {
   ) => void;
   sessionLabel: (sessionId: string) => string;
   addAttention: (item: AttentionItem) => void;
+  /** Notifies orchestration that a session turn ended (FR-014). */
+  onTurnEnded?: (sessionId: string, failed: boolean) => void;
   /** Backend that owns this connection, for per-backend usage aggregation. */
   backendId?: string;
 }
@@ -99,8 +101,11 @@ export function registerConnectionNotifications(
     patchActiveSession,
     sessionLabel,
     addAttention,
+    onTurnEnded,
     backendId: connectionBackendId = "bundled",
   } = deps;
+  const resolveThreadId = (sessionId: string) =>
+    threadIdFor(sessionId, connectionBackendId);
 
   conn.onSessionUpdate((notification: SessionNotification) => {
     if (
@@ -203,7 +208,13 @@ export function registerConnectionNotifications(
           sessionLabel(notification.sessionId),
           Date.now(),
         );
-        if (item) addAttention(item);
+        if (item) {
+          addAttention({
+            ...item,
+            backendId: connectionBackendId,
+            threadId: resolveThreadId(notification.sessionId),
+          });
+        }
       }
     }
     if (notification.update.sessionUpdate === "tool_call") {
@@ -250,6 +261,7 @@ export function registerConnectionNotifications(
           const failed = failedSessions.delete(sessionId);
           if (hadActiveRun) {
             publishLocalEvent("turn.end", sessionId, { failed });
+            onTurnEnded?.(sessionId, failed);
           }
           activeRunBySession.delete(sessionId);
           runningSessions.delete(sessionId);
@@ -267,6 +279,8 @@ export function registerConnectionNotifications(
               summary: sessionLabel(sessionId),
               createdAt: Date.now(),
               read: false,
+              backendId: connectionBackendId,
+              threadId: resolveThreadId(sessionId),
             });
           }
         }
@@ -287,7 +301,7 @@ export function registerConnectionNotifications(
       // the open view.
       const snapshot = takeSnapshot(
         sessionSnapshots,
-        threadIdFor(notification.sessionId),
+        resolveThreadId(notification.sessionId),
       );
       const items = applyUpdate(snapshot?.items ?? [], notification, {
         forceNewUserMessage:
@@ -297,7 +311,7 @@ export function registerConnectionNotifications(
       });
       if (snapshot && items === snapshot.items) return;
       if (!snapshot && items.length === 0) return;
-      saveSnapshot(sessionSnapshots, threadIdFor(notification.sessionId), {
+      saveSnapshot(sessionSnapshots, resolveThreadId(notification.sessionId), {
         items,
         status: snapshot?.status ?? "ready",
         usage: snapshot?.usage ?? null,

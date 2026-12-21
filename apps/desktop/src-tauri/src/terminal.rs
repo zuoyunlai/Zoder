@@ -553,6 +553,26 @@ struct SpawnConfig<'a> {
     ssh_env: bool,
     /// Capture stderr through its own pipe and sanitize it line by line.
     sanitize_stderr: bool,
+    /// Extra environment values resolved by the caller (e.g. backend env names).
+    /// Values are merged into the child block and never logged.
+    extra_env: &'a [(String, String)],
+}
+
+fn merged_env_vars(
+    base: impl Iterator<Item = (OsString, OsString)>,
+    extra: &[(String, String)],
+) -> Vec<(OsString, OsString)> {
+    let mut vars: Vec<(OsString, OsString)> = base
+        .filter(|(name, _)| {
+            !extra
+                .iter()
+                .any(|(extra_name, _)| name.to_string_lossy().eq_ignore_ascii_case(extra_name))
+        })
+        .collect();
+    for (name, value) in extra {
+        vars.push((OsString::from(name), OsString::from(value)));
+    }
+    vars
 }
 
 fn spawn_terminal_with<O, E>(
@@ -576,6 +596,7 @@ where
         profile_id,
         ssh_env,
         sanitize_stderr,
+        extra_env,
     } = config;
     let (cols, rows) = clamp_size(cols, rows);
     // SAFETY: the whole block follows the documented ConPTY + CreateProcessW
@@ -720,7 +741,8 @@ where
                 .filter(|(name, _)| crate::remote_ssh::is_ssh_env_allowed(&name.to_string_lossy()));
             sanitized_env_block(vars)
         } else {
-            sanitized_env_block(std::env::vars_os())
+            let merged = merged_env_vars(std::env::vars_os(), extra_env);
+            sanitized_env_block(merged.into_iter())
         };
         let cwd_wide = wide(cwd);
         let mut process_info: PROCESS_INFORMATION = std::mem::zeroed();
@@ -1069,6 +1091,7 @@ fn spawn_for(
             profile_id: None,
             ssh_env: false,
             sanitize_stderr: false,
+            extra_env: &[],
         },
         move |chunk| {
             let _ = output_app.emit(
@@ -1099,6 +1122,37 @@ pub(crate) fn terminal_info_by_id(state: &TerminalState, id: &str) -> Option<Ter
     guard.get(id).map(|terminal| terminal.info())
 }
 
+/// Stops the terminal-hosted backend bound to `profile_id`, if any. The
+/// terminal is removed and dropped, which terminates its Job Object tree.
+pub(crate) fn stop_backend_terminal_for_profile(
+    state: &TerminalState,
+    profile_id: &str,
+) -> Result<Option<TerminalInfo>, String> {
+    let removed = {
+        let mut guard = lock_terminal_map(&state.0)?;
+        let ids: Vec<String> = guard
+            .values()
+            .filter(|terminal| {
+                terminal.kind == "terminal-backend"
+                    && terminal.profile_id.as_deref() == Some(profile_id)
+            })
+            .map(|terminal| terminal.id.clone())
+            .collect();
+        let mut last_info = None;
+        let mut removed = Vec::new();
+        for id in ids {
+            if let Some(terminal) = take_terminal(&mut guard, &id) {
+                last_info = Some(terminal.info());
+                removed.push(terminal);
+            }
+        }
+        (removed, last_info)
+    };
+    drop(removed.0);
+    Ok(removed.1)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_backend_terminal(
     app: &AppHandle,
     state: &TerminalState,
@@ -1106,6 +1160,8 @@ pub(crate) fn spawn_backend_terminal(
     profile_id: &str,
     workspace: &str,
     argv: &[String],
+    extra_env: &[(String, String)],
+    on_exit: Option<Box<dyn Fn(i32) + Send>>,
 ) -> Result<TerminalInfo, String> {
     if argv.is_empty() {
         return Err("终端后端缺少命令".to_string());
@@ -1133,6 +1189,7 @@ pub(crate) fn spawn_backend_terminal(
             profile_id: Some(profile_id.to_string()),
             ssh_env: false,
             sanitize_stderr: false,
+            extra_env,
         },
         move |chunk| {
             let _ = output_app.emit(
@@ -1144,6 +1201,9 @@ pub(crate) fn spawn_backend_terminal(
             );
         },
         move |code| {
+            if let Some(hook) = on_exit.as_ref() {
+                hook(code);
+            }
             let _ = exit_app.emit(
                 "terminal://exit",
                 TerminalExit {
@@ -1351,6 +1411,7 @@ fn spawn_ssh_for(
             profile_id: Some(profile_id.to_string()),
             ssh_env: true,
             sanitize_stderr: true,
+            extra_env: &[],
         },
         move |chunk| {
             let _ = output_app.emit(
@@ -1715,10 +1776,62 @@ mod tests {
                 profile_id: None,
                 ssh_env: false,
                 sanitize_stderr: false,
+                extra_env: &[],
             },
             on_output,
             on_exit,
         )
+    }
+
+    #[test]
+    fn merges_extra_env_case_insensitively_without_leaking_internal_names() {
+        let base = vec![
+            ("PATH".to_string(), "C:\\bin".to_string()),
+            ("Agent_Token".to_string(), "old".to_string()),
+        ]
+        .into_iter()
+        .map(|(name, value)| (OsString::from(name), OsString::from(value)));
+        let merged = merged_env_vars(
+            base,
+            &[("AGENT_TOKEN".to_string(), "new-secret".to_string())],
+        );
+        let block = sanitized_env_block(merged.into_iter());
+        let text = String::from_utf16_lossy(&block);
+        assert!(text.contains("PATH=C:\\bin"));
+        assert!(text.contains("AGENT_TOKEN=new-secret"));
+        assert!(!text.to_lowercase().contains("agent_token=old"));
+    }
+
+    #[test]
+    fn stops_only_the_backend_terminal_for_the_requested_profile() {
+        let mut map = HashMap::new();
+        let mut backend = spawn_test_id(
+            "backend",
+            &cmd_line("ping -n 5 127.0.0.1 >nul"),
+            |_| {},
+            |_| {},
+        )
+        .expect("spawn backend terminal");
+        backend.kind = "terminal-backend".to_string();
+        backend.profile_id = Some("cli-agent".to_string());
+        let mut other = spawn_test_id(
+            "other",
+            &cmd_line("ping -n 5 127.0.0.1 >nul"),
+            |_| {},
+            |_| {},
+        )
+        .expect("spawn other terminal");
+        other.profile_id = Some("other-agent".to_string());
+        map.insert("backend".to_string(), backend);
+        map.insert("other".to_string(), other);
+        let state = TerminalState(Mutex::new(map));
+        let removed = stop_backend_terminal_for_profile(&state, "cli-agent")
+            .unwrap()
+            .expect("removes matching backend terminal");
+        assert_eq!(removed.profile_id.as_deref(), Some("cli-agent"));
+        let guard = state.0.lock().unwrap();
+        assert!(!guard.contains_key("backend"));
+        assert!(guard.contains_key("other"));
     }
 
     #[test]
@@ -1753,6 +1866,40 @@ mod tests {
         assert_eq!(code, 0);
         let text = String::from_utf8_lossy(&output.lock().unwrap()).into_owned();
         assert!(text.contains("hello"), "{text}");
+        drop(terminal);
+    }
+
+    #[test]
+    fn injects_extra_env_values_into_the_terminal_child() {
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sink = Arc::clone(&output);
+        let extra = vec![("AGENT_TEST_TOKEN".to_string(), "broker-value-1".to_string())];
+        let terminal = spawn_terminal_with(
+            SpawnConfig {
+                id: "env-test".to_string(),
+                cwd: Path::new("C:\\"),
+                display_cwd: None,
+                cols: 80,
+                rows: 24,
+                command_line: &cmd_line("echo %AGENT_TEST_TOKEN%"),
+                shell: "cmd.exe".to_string(),
+                kind: "terminal-backend",
+                profile_id: Some("cli-agent".to_string()),
+                ssh_env: false,
+                sanitize_stderr: false,
+                extra_env: &extra,
+            },
+            move |chunk| sink.lock().unwrap().extend_from_slice(chunk),
+            move |code| {
+                let _ = tx.send(code);
+            },
+        )
+        .unwrap();
+        let code = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(code, 0);
+        let text = String::from_utf8_lossy(&output.lock().unwrap()).into_owned();
+        assert!(text.contains("broker-value-1"), "{text}");
         drop(terminal);
     }
 
@@ -2432,6 +2579,7 @@ mod tests {
                 profile_id: Some("prod".to_string()),
                 ssh_env: true,
                 sanitize_stderr: true,
+                extra_env: &[],
             },
             on_output,
             on_exit,

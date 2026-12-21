@@ -36,4 +36,35 @@ describe("HandoffPreview", () => {
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
+
+  it("lets the user pick among multiple handoff targets", () => {
+    const onTargetChange = vi.fn();
+    const seed = buildHandoffSeed([{ kind: "user", id: "u1", text: "hi" }], {
+      sourceThreadId: "th-source",
+      sourceTitle: "Source thread",
+    });
+    render(
+      <HandoffPreview
+        seed={seed}
+        sourceTitle="Source thread"
+        targetBackendName="Codex"
+        targets={[
+          { backendId: "codex", backendName: "Codex" },
+          { backendId: "claude", backendName: "Claude" },
+        ]}
+        selectedTargetId="codex"
+        onTargetChange={onTargetChange}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    const select = screen.getByLabelText("目标后端") as HTMLSelectElement;
+    expect(select.value).toBe("codex");
+    expect(Array.from(select.options).map((option) => option.textContent)).toEqual([
+      "Codex",
+      "Claude",
+    ]);
+    fireEvent.change(select, { target: { value: "claude" } });
+    expect(onTargetChange).toHaveBeenCalledWith("claude");
+  });
 });

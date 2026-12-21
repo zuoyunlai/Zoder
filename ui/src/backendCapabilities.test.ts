@@ -7,7 +7,9 @@ import type {
 } from "@agentclientprotocol/sdk";
 import {
   availability,
+  capabilityIdentity,
   recordCapabilityProbe,
+  recordCapabilityProbeFor,
   resetCapabilityProbes,
   useCapability,
   type CapabilityId,
@@ -150,9 +152,10 @@ describe("availability", () => {
       expect(availability(id, GOOSE, gooseCaps)).toBe("on");
       // A backend declaring the marker gets the pack even with another name.
       expect(availability(id, CLAUDE_CODE, gooseCaps)).toBe("on");
-      // An explicit handshake without the marker is deterministically off.
-      expect(availability(id, GOOSE, ALL_SESSION_CAPS)).toBe("off");
-      expect(availability(id, CLAUDE_CODE, ALL_SESSION_CAPS)).toBe("off");
+      // Without the marker the row stays unknown until an actual method probe
+      // proves support or returns -32601 (FR-005).
+      expect(availability(id, GOOSE, ALL_SESSION_CAPS)).toBe("unknown");
+      expect(availability(id, CLAUDE_CODE, ALL_SESSION_CAPS)).toBe("unknown");
       expect(availability(id, null, null)).toBe("unknown");
     }
   });
@@ -160,7 +163,9 @@ describe("availability", () => {
   it("keeps session operations inside the goose extension family", () => {
     const gooseCaps = { _meta: { goose: {} } } as AgentCapabilities;
     expect(availability("sessionOps", GOOSE, gooseCaps)).toBe("on");
-    expect(availability("sessionOps", CLAUDE_CODE, ALL_SESSION_CAPS)).toBe("off");
+    expect(availability("sessionOps", CLAUDE_CODE, ALL_SESSION_CAPS)).toBe(
+      "unknown",
+    );
     expect(availability("sessionOps", null, null)).toBe("unknown");
   });
 
@@ -179,7 +184,7 @@ describe("useCapability", () => {
     expect(renderCapability("runtimeConfig").result.current).toBe("off");
 
     setRuntime(handshake(CLAUDE_CODE, {} as AgentCapabilities));
-    expect(renderCapability("suggest").result.current).toBe("off");
+    expect(renderCapability("suggest").result.current).toBe("unknown");
 
     setRuntime(null);
     expect(renderCapability("suggest").result.current).toBe("unknown");
@@ -256,6 +261,77 @@ describe("useCapability", () => {
     expect(result.current).toBe("on");
 
     act(() => resetCapabilityProbes());
+    expect(result.current).toBe("unknown");
+  });
+
+  it("enables a goose family on a non-goose backend after a successful method probe", () => {
+    setRuntime(handshake(CLAUDE_CODE, {} as AgentCapabilities), 1);
+    const tools = renderCapability("tools");
+    expect(tools.result.current).toBe("unknown");
+    act(() => recordCapabilityProbe("tools", true));
+    expect(tools.result.current).toBe("on");
+    act(() => recordCapabilityProbe("skills", false));
+    expect(renderCapability("skills").result.current).toBe("off");
+  });
+
+  it("isolates probes per backend id and incarnation and fences stale probes", () => {
+    act(() =>
+      useAppStore.setState({
+        backendInfo: handshake(CLAUDE_CODE, {} as AgentCapabilities),
+        backendStatus: {
+          generation: 1,
+          incarnation: 1,
+          activeId: "backend-a",
+          kind: "stdio",
+          state: "ready",
+        },
+      }),
+    );
+    const { result, rerender } = renderHook(() => useCapability("tools"));
+    const oldIdentity = capabilityIdentity();
+    act(() => recordCapabilityProbe("tools", true));
+    expect(result.current).toBe("on");
+
+    // Same generation/incarnation on another backend never sees A's probe.
+    act(() =>
+      useAppStore.setState({
+        backendStatus: {
+          generation: 1,
+          incarnation: 1,
+          activeId: "backend-b",
+          kind: "stdio",
+          state: "ready",
+        },
+      }),
+    );
+    rerender();
+    expect(result.current).toBe("unknown");
+
+    // Back to A, then restart with a new incarnation: old probe is fenced.
+    act(() =>
+      useAppStore.setState({
+        backendStatus: {
+          generation: 1,
+          incarnation: 2,
+          activeId: "backend-a",
+          kind: "stdio",
+          state: "ready",
+        },
+      }),
+    );
+    rerender();
+    expect(result.current).toBe("unknown");
+
+    // A stale async probe from the old incarnation cannot poison the new one.
+    act(() => {
+      expect(
+        recordCapabilityProbeFor("tools", false, {
+          ...oldIdentity,
+          incarnation: 1,
+        }),
+      ).toBe(false);
+    });
+    rerender();
     expect(result.current).toBe("unknown");
   });
 });

@@ -22,6 +22,7 @@ export interface DelegationPanelProps {
   onStopCascade?: (threadIds: string[]) => void;
   onOpenThread?: (threadId: string) => void;
   onAnswerGate?: (gate: DelegationGate) => void;
+  onAnswerAsk?: (ask: DelegationAsk, answer: string) => void;
 }
 
 /**
@@ -39,9 +40,11 @@ export function DelegationPanel({
   onStopCascade,
   onOpenThread,
   onAnswerGate,
+  onAnswerAsk,
 }: DelegationPanelProps) {
   const t = useT();
   const [gates, setGates] = useState(initialGates);
+  const [askAnswers, setAskAnswers] = useState<Record<string, string>>({});
   const [conflict, setConflict] = useState<string | null>(null);
   useEffect(() => {
     setGates(initialGates);
@@ -112,6 +115,33 @@ export function DelegationPanel({
                   {t("来自子线程：{name}").replace("{name}", askThreadName(ask, threads))}
                 </p>
                 <p>{ask.body}</p>
+                {onAnswerAsk ? (
+                  <div className="mt-1 flex gap-1">
+                    <input
+                      type="text"
+                      aria-label={t("回答子线程问题")}
+                      value={askAnswers[ask.messageId] ?? ""}
+                      onChange={(event) =>
+                        setAskAnswers((current) => ({
+                          ...current,
+                          [ask.messageId]: event.target.value,
+                        }))
+                      }
+                      className="min-w-0 flex-1 rounded border border-border bg-background px-1.5 py-0.5"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const answer = (askAnswers[ask.messageId] ?? "").trim();
+                        if (!answer) return;
+                        onAnswerAsk(ask, answer);
+                      }}
+                      className="rounded border border-border px-2 py-0.5"
+                    >
+                      {t("提交回答")}
+                    </button>
+                  </div>
+                ) : null}
               </div>
             ))}
         </div>

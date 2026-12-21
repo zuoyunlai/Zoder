@@ -125,9 +125,7 @@ describe("native subagent events", () => {
     });
     await store.getState().init();
     await store.getState().newSession();
-    expect(store.getState().currentThreadId).toBe(
-      threadIdForSession("claude-code", "s1"),
-    );
+    expect(store.getState().currentThreadId).toMatch(/^t-/);
 
     connection.emitCustom({
       sessionId: "s2",

@@ -7,14 +7,35 @@ import { cleanTerminalOutput } from "../terminalBackend";
  * (where CLI prompts are answered) beside the cleansed transcript, and labels
  * structured capabilities as unsupported. Hidden when TerminalBackend is off.
  */
+export type TerminalBackendProfileOption = {
+  id: string;
+  name: string;
+};
+
 export function TerminalBackendView({
   rawOutput,
   onInput,
   onContinueInChat,
+  profiles = [],
+  selectedProfileId,
+  onSelectProfile,
+  onStart,
+  onStop,
+  busy = false,
+  statusText,
+  error,
 }: {
   rawOutput: string;
   onInput?: (text: string) => void;
   onContinueInChat?: () => void;
+  profiles?: TerminalBackendProfileOption[];
+  selectedProfileId?: string;
+  onSelectProfile?: (profileId: string) => void;
+  onStart?: () => void;
+  onStop?: () => void;
+  busy?: boolean;
+  statusText?: string;
+  error?: string | null;
 }) {
   const t = useT();
   const enabled = useFeature("TerminalBackend");
@@ -23,6 +44,54 @@ export function TerminalBackendView({
   return (
     <section className="space-y-2 rounded-md border border-border p-3 text-xs">
       <h3 className="text-sm font-medium">{t("终端托管后端")}</h3>
+      {profiles.length > 0 || onStart || onStop ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {profiles.length > 0 ? (
+            <select
+              aria-label={t("选择终端托管后端")}
+              value={selectedProfileId ?? ""}
+              onChange={(event) => onSelectProfile?.(event.target.value)}
+              className="rounded border border-input bg-background px-2 py-1 text-xs"
+            >
+              {profiles.map((profile) => (
+                <option key={profile.id} value={profile.id}>
+                  {profile.name}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          {onStart ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onStart}
+              className="rounded border border-border px-2 py-0.5 text-xs disabled:opacity-50"
+            >
+              {t("启动终端托管后端")}
+            </button>
+          ) : null}
+          {onStop ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onStop}
+              className="rounded border border-border px-2 py-0.5 text-xs disabled:opacity-50"
+            >
+              {t("停止终端托管后端")}
+            </button>
+          ) : null}
+          {statusText ? (
+            <span role="status" className="text-xs text-muted-foreground">
+              {statusText}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
       <p role="note" className="text-muted-foreground">
         {t("终端托管：不支持结构化审批卡、能力探测与工具卡；请在下方原始终端中直接回答 CLI 提示。")}
       </p>

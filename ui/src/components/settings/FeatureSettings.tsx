@@ -10,6 +10,7 @@ import { BUNDLED_BACKEND_ID } from "../../workspace";
 import {
   FEATURE_DEFINITIONS,
   setFeatureEnabled,
+  syncFeatureFlagsToBackend,
   useFeature,
   type FeatureId,
 } from "../../features";
@@ -86,6 +87,16 @@ export function FeatureSettings() {
       }
     }
     setFeatureEnabled(id, enabled);
+    try {
+      await syncFeatureFlagsToBackend();
+    } catch (syncError) {
+      logError("feature-sync", syncError);
+      setError(
+        t("无法同步功能开关到后端：{message}", {
+          message: errorMessage(syncError),
+        }),
+      );
+    }
   }
 
   return (

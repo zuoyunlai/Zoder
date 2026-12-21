@@ -54,4 +54,30 @@ describe("ContinuationPreview (T054)", () => {
     expect(screen.getByRole("button", { name: "确认继续（有损）" })).toBeDisabled();
     expect(screen.getByRole("alert").textContent).toContain("不支持原生续接或导入");
   });
+
+  it("lets the user pick among multiple continuation targets", () => {
+    const onTargetChange = vi.fn();
+    const terminalTarget = {
+      backendId: "cli",
+      name: "CLI",
+      kind: "terminal" as const,
+      nativeResume: false,
+      importable: true,
+    };
+    render(
+      <ContinuationPreview
+        seed={seed}
+        sourceLabel="CLI"
+        target={target}
+        targets={[target, terminalTarget]}
+        onTargetChange={onTargetChange}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    const select = screen.getByLabelText("目标后端") as HTMLSelectElement;
+    expect(select.value).toBe("chat:codex");
+    fireEvent.change(select, { target: { value: "terminal:cli" } });
+    expect(onTargetChange).toHaveBeenCalledWith(terminalTarget);
+  });
 });

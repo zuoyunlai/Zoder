@@ -31,3 +31,12 @@ export function threadIdForSession(
 export function isThreadId(value: string): boolean {
   return /^[A-Za-z0-9._-]{1,64}$/.test(value);
 }
+
+/** Pre-allocates a Zoder-owned thread id before session/new (FR-002). */
+export function newThreadId(): string {
+  const random =
+    typeof globalThis.crypto?.randomUUID === "function"
+      ? globalThis.crypto.randomUUID().replace(/-/g, "").slice(0, 24)
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
+  return `t-${random}`;
+}

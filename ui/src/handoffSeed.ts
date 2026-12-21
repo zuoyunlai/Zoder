@@ -18,12 +18,19 @@ export function automaticHandoffAllowed(trigger: HandoffTrigger): boolean {
   return trigger === "user";
 }
 
+export interface HandoffTargetOption {
+  backendId: string;
+  backendName: string;
+}
+
 export interface HandoffPreviewState {
   seed: HandoffSeed;
   sourceThreadId?: string;
+  sourceBackendId: string;
   sourceTitle: string;
   targetBackendId: string;
   targetBackendName: string;
+  targetOptions: HandoffTargetOption[];
 }
 
 export interface HandoffSeedOptions {

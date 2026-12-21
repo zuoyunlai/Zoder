@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-backend-runtime-ensure"
+description = "Enables the backend_runtime_ensure command without any pre-configured scope."
+commands.allow = ["backend_runtime_ensure"]
+
+[[permission]]
+identifier = "deny-backend-runtime-ensure"
+description = "Denies the backend_runtime_ensure command without any pre-configured scope."
+commands.deny = ["backend_runtime_ensure"]

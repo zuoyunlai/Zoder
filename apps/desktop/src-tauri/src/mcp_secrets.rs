@@ -45,6 +45,31 @@ fn matching_grant_hash_ok(
     })
 }
 
+fn delivery_confirmed(
+    grants: &McpGrantsFile,
+    ctx: &BridgeContext,
+    entry: &McpRegistryEntry,
+    field: &str,
+) -> bool {
+    if ctx.host_id == "local" {
+        return true;
+    }
+    grants.grants.iter().any(|grant| {
+        grant.state == "on"
+            && grant.host_id == entry.host_id
+            && grant.backend_id == ctx.backend_id
+            && grant.server_id == entry.server_id
+            && (grant.workspace_id.is_none() || grant.workspace_id == ctx.workspace_id)
+            && grant.credential_delivery.as_ref().is_some_and(|delivery| {
+                delivery.host_id == ctx.host_id
+                    && delivery
+                        .scopes
+                        .iter()
+                        .any(|scope| scope == "*" || scope == field)
+            })
+    })
+}
+
 fn resolve_server(
     server: &mut Value,
     ctx: &BridgeContext,
@@ -80,6 +105,9 @@ fn resolve_server(
             };
             if resolve_reference(value).is_some() {
                 let field = format!("env.{pair_name}");
+                if !delivery_confirmed(grants, ctx, entry, &field) {
+                    return Err(format!("远端 host 未确认凭据投递：{} {field}", entry.name));
+                }
                 let secret = lookup(&ctx.host_id, &entry.server_id, &field)
                     .ok_or_else(|| format!("缺少 MCP 凭据：{} {field}", entry.name))?;
                 pair["value"] = Value::String(secret);
@@ -98,6 +126,9 @@ fn resolve_server(
             };
             if resolve_reference(value).is_some() {
                 let field = format!("header.{pair_name}");
+                if !delivery_confirmed(grants, ctx, entry, &field) {
+                    return Err(format!("远端 host 未确认凭据投递：{} {field}", entry.name));
+                }
                 let secret = lookup(&ctx.host_id, &entry.server_id, &field)
                     .ok_or_else(|| format!("缺少 MCP 凭据：{} {field}", entry.name))?;
                 pair["value"] = Value::String(secret);
@@ -105,6 +136,12 @@ fn resolve_server(
         }
     }
     if entry.oauth {
+        if !delivery_confirmed(grants, ctx, entry, "oauth.token") {
+            return Err(format!(
+                "远端 host 未确认凭据投递：{} oauth.token",
+                entry.name
+            ));
+        }
         let token = lookup(&ctx.host_id, &entry.server_id, "oauth.token")
             .ok_or_else(|| format!("MCP OAuth 尚未授权：{}", entry.name))?;
         let headers = server
@@ -190,7 +227,9 @@ pub fn rewrite_client_message(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp_registry::{grant_set, upsert_entry, McpRegistryEntry, WorkspaceOverride};
+    use crate::mcp_registry::{
+        grant_set, upsert_entry, CredentialDelivery, McpRegistryEntry, WorkspaceOverride,
+    };
     use std::collections::HashMap;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -386,6 +425,76 @@ mod tests {
         };
         assert!(
             rewrite_client_message(&line("plain"), &blocked, &registry, &grants, &lookup).is_err()
+        );
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn remote_host_requires_confirmed_credential_delivery_scope() {
+        let root = temp_root("delivery");
+        let mut remote = entry("files", false);
+        remote.host_id = "remote-1".to_string();
+        let registry = upsert_entry(&root, remote).unwrap();
+        let grants = grant_set(&root, "remote-1", "claude", None, "files", None).unwrap();
+        let map: HashMap<(&str, &str, &str), &str> =
+            HashMap::from([(("remote-1", "files", "header.X-Key"), "remote-secret")]);
+        let lookup = lookup_map(&map);
+
+        let missing = rewrite_client_message(
+            &line("${secret:X-Key}"),
+            &ctx("remote-1", "claude"),
+            &registry,
+            &grants,
+            &lookup,
+        );
+        assert!(missing.unwrap_err().contains("未确认凭据投递"));
+
+        // Wrong scope still does not confirm this field.
+        let wrong_scope = grant_set(
+            &root,
+            "remote-1",
+            "claude",
+            None,
+            "files",
+            Some(CredentialDelivery {
+                host_id: "remote-1".to_string(),
+                scopes: vec!["env.OTHER".to_string()],
+            }),
+        )
+        .unwrap();
+        assert!(rewrite_client_message(
+            &line("${secret:X-Key}"),
+            &ctx("remote-1", "claude"),
+            &registry,
+            &wrong_scope,
+            &lookup,
+        )
+        .is_err());
+
+        let confirmed = grant_set(
+            &root,
+            "remote-1",
+            "claude",
+            None,
+            "files",
+            Some(CredentialDelivery {
+                host_id: "remote-1".to_string(),
+                scopes: vec!["header.X-Key".to_string()],
+            }),
+        )
+        .unwrap();
+        let out = rewrite_client_message(
+            &line("${secret:X-Key}"),
+            &ctx("remote-1", "claude"),
+            &registry,
+            &confirmed,
+            &lookup,
+        )
+        .unwrap();
+        let value: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            value["params"]["mcpServers"][0]["headers"][0]["value"],
+            "remote-secret"
         );
         fs::remove_dir_all(root).ok();
     }

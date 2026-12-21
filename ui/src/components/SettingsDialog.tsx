@@ -23,6 +23,7 @@ import {
 import { AgentSettings } from "./settings/AgentSettings";
 import { AppSettings } from "./settings/AppSettings";
 import { BackendSettings } from "./settings/BackendSettings";
+import { OrchestrationPolicySettings } from "./settings/OrchestrationPolicySettings";
 import { BundleSettings } from "./settings/BundleSettings";
 import { AutonomySettings } from "./settings/AutonomySettings";
 import { ChatSettings } from "./settings/ChatSettings";
@@ -274,6 +275,7 @@ export function SettingsDialog({
 }: SettingsDialogProps) {
   const t = useT();
   const externalBackends = useFeature("ExternalBackend");
+  const terminalBackend = useFeature("TerminalBackend");
   const remoteWorkspace = useFeature("RemoteWorkspace");
   const [section, setSection] = useState<Section>("models");
   const [navQuery, setNavQuery] = useState("");
@@ -323,7 +325,7 @@ export function SettingsDialog({
   // it (from a session where it was on) falls back to the flags page, where the
   // user can turn it back on instead of facing an empty pane.
   const hiddenSections = new Set<string>();
-  if (!externalBackends) hiddenSections.add("backends");
+  if (!externalBackends && !terminalBackend) hiddenSections.add("backends");
   if (!remoteWorkspace) hiddenSections.add("remote-workspace");
   const sections = SECTIONS.filter((item) => !hiddenSections.has(item.id));
   const activeSection: Section =
@@ -421,8 +423,11 @@ export function SettingsDialog({
             {activeSection === "autonomy" ? <AutonomySettings /> : null}
             {activeSection === "prompts" ? <PromptSettings /> : null}
             {activeSection === "models" ? <ModelSettings /> : null}
-            {activeSection === "backends" && externalBackends ? (
-              <BackendSettings />
+            {activeSection === "backends" && (externalBackends || terminalBackend) ? (
+              <>
+                <BackendSettings />
+                <OrchestrationPolicySettings />
+              </>
             ) : null}
             {activeSection === "schedules" ? (
               <ScheduleSettings onOpenSession={onOpenSession} />

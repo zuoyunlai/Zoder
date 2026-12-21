@@ -35,6 +35,15 @@ export interface DelegationAsk {
   answeredBy?: string;
 }
 
+export interface DelegationWakeMessage {
+  messageId: string;
+  parentThreadId?: string;
+  body: string;
+  deliveryState?: string;
+  deliveryAttempts?: number;
+  deliveredAt?: string;
+}
+
 export interface DelegationGate {
   gateId: string;
   taskId: string;

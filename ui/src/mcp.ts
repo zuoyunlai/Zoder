@@ -398,6 +398,13 @@ export async function migrateLegacyMcpServers(
       continue;
     }
     await call("mcp_registry_save", { entry });
+    await call("mcp_grant_set", {
+      hostId: entry.hostId,
+      backendId: BUNDLED_BACKEND_ID,
+      workspaceId: null,
+      serverId: entry.serverId,
+      credentialDelivery: null,
+    });
     for (const [name, value] of Object.entries(server.env)) {
       if (value) {
         await call("mcp_secret_set", {
@@ -422,6 +429,31 @@ export async function migrateLegacyMcpServers(
   }
   migrationStorage.save({ migrated: true });
   return { migrated, skipped };
+}
+
+/**
+ * Loads the host registry + grants, runs the one-time legacy migration, and
+ * returns ACP `mcpServers` for one backend. The Rust bridge resolves the
+ * `${secret:<name>}` references (and injects OAuth Authorization headers).
+ */
+export async function loadMcpServersForGrant(
+  call: (command: string, args?: Record<string, unknown>) => Promise<unknown>,
+  backendId: string,
+  hostId = "local",
+  workspaceId?: string,
+): Promise<McpServer[]> {
+  await migrateLegacyMcpServers(call);
+  const [registry, grants] = await Promise.all([
+    call("mcp_registry_list") as Promise<McpRegistryFile>,
+    call("mcp_grants_list") as Promise<McpGrantsFile>,
+  ]);
+  return toAcpMcpServersForGrant(
+    registry ?? { version: 1, entries: [] },
+    grants ?? { version: 1, grants: [] },
+    hostId,
+    backendId,
+    workspaceId,
+  );
 }
 
 export interface McpImportCandidate {

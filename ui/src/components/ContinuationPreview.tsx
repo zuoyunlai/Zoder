@@ -5,6 +5,8 @@ export interface ContinuationPreviewProps {
   seed: ContinuationSeed;
   sourceLabel: string;
   target: ContinuationTarget;
+  targets?: ContinuationTarget[];
+  onTargetChange?: (target: ContinuationTarget) => void;
   unsupportedReason?: string;
   onConfirm: () => void;
   onCancel: () => void;
@@ -15,6 +17,8 @@ export function ContinuationPreview({
   seed,
   sourceLabel,
   target,
+  targets = [],
+  onTargetChange,
   unsupportedReason,
   onConfirm,
   onCancel,
@@ -34,6 +38,33 @@ export function ContinuationPreview({
           sourceLabel,
         )}
       </p>
+      {targets.length > 1 && onTargetChange ? (
+        <label className="flex items-center gap-2 text-xs">
+          <span>{t("目标后端")}</span>
+          <select
+            aria-label={t("目标后端")}
+            value={`${target.kind}:${target.backendId}`}
+            onChange={(event) => {
+              const next = targets.find(
+                (candidate) =>
+                  `${candidate.kind}:${candidate.backendId}` === event.target.value,
+              );
+              if (next) onTargetChange(next);
+            }}
+            className="rounded border border-input bg-background px-1.5 py-0.5"
+          >
+            {targets.map((candidate) => (
+              <option
+                key={`${candidate.kind}:${candidate.backendId}`}
+                value={`${candidate.kind}:${candidate.backendId}`}
+              >
+                {candidate.name}（
+                {candidate.kind === "terminal" ? t("终端托管") : t("对话")}）
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
       <p className="text-xs text-muted-foreground">
         {t("目标：{target}（{kind}）").replace("{target}", target.name).replace(
           "{kind}",

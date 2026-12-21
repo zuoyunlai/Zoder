@@ -115,6 +115,46 @@ describe("handoff store flow (P3 T044)", () => {
     expect(sourceThreadId).toBeTruthy();
   });
 
+  it("prefers a non-source target, switches explicitly, and refuses a missing target", async () => {
+    const connection = new HandoffConnection();
+    const store = await makeStore(connection);
+    await store.getState().init();
+    await store.getState().newSession();
+    store.setState({
+      items: [
+        { kind: "user", id: "u1", text: "carry this over" },
+        { kind: "assistant", id: "a1", text: "done" },
+      ],
+    });
+    store.getState().openHandoffPreview({
+      backendId: "bundled",
+      backendName: "goose",
+      targets: [
+        { backendId: "claude", backendName: "Claude" },
+        { backendId: "codex", backendName: "Codex" },
+      ],
+    });
+    const opened = store.getState().handoff!;
+    expect(opened.targetBackendId).toBe("claude");
+    expect(opened.targetBackendName).toBe("Claude");
+    expect(opened.targetOptions).toHaveLength(2);
+    expect(opened.sourceBackendId).toBeTruthy();
+
+    store.getState().setHandoffTarget("codex", "wrong");
+    expect(store.getState().handoff?.targetBackendId).toBe("codex");
+    expect(store.getState().handoff?.targetBackendName).toBe("Codex");
+    store.getState().setHandoffTarget("missing", "Missing");
+    expect(store.getState().handoff?.targetBackendId).toBe("codex");
+
+    store.setState({
+      handoff: { ...store.getState().handoff!, targetBackendId: "" },
+    });
+    await store.getState().confirmHandoff();
+    expect(store.getState().error).toContain("请选择接力目标后端");
+    expect(store.getState().handoff).not.toBeNull();
+    expect(connection.prompts).toHaveLength(0);
+  });
+
   it("tracks fan-out selections and shared-workspace choice in the store", async () => {
     const connection = new HandoffConnection();
     const store = await makeStore(connection);
@@ -240,6 +280,56 @@ describe("continuation store flow (T054)", () => {
     );
     const before = connection.prompts.length;
     await store.getState().confirmContinuation();
+    expect(connection.prompts.length).toBe(before);
+  });
+
+  it("switches continuation targets and recomputes support", async () => {
+    const connection = new HandoffConnection();
+    const store = await makeStore(connection);
+    await store.getState().init();
+    const unsupported = {
+      backendId: "x",
+      name: "X",
+      kind: "terminal" as const,
+      nativeResume: false,
+      importable: false,
+    };
+    const supported = {
+      backendId: "bundled",
+      name: "goose",
+      kind: "chat" as const,
+      nativeResume: false,
+      importable: true,
+    };
+    store.getState().openContinuationPreview({
+      sourceKind: "terminal",
+      sourceId: "t1",
+      terminalRaw: "hello",
+      target: unsupported,
+      targets: [unsupported, supported],
+    });
+    expect(store.getState().continuation?.targetOptions).toHaveLength(2);
+    expect(store.getState().continuation?.unsupportedReason).toContain(
+      "不支持原生续接或导入",
+    );
+    store.getState().setContinuationTarget(supported);
+    expect(store.getState().continuation?.target.backendId).toBe("bundled");
+    expect(store.getState().continuation?.unsupportedReason).toBeUndefined();
+    store.getState().setContinuationTarget({
+      ...supported,
+      backendId: "not-listed",
+    });
+    expect(store.getState().continuation?.target.backendId).toBe("bundled");
+
+    store.setState({
+      continuation: {
+        ...store.getState().continuation!,
+        target: { ...supported, backendId: "" },
+      },
+    });
+    const before = connection.prompts.length;
+    await store.getState().confirmContinuation();
+    expect(store.getState().error).toContain("请选择续接目标后端");
     expect(connection.prompts.length).toBe(before);
   });
 });

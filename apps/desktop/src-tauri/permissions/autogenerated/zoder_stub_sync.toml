@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-zoder-stub-sync"
+description = "Enables the zoder_stub_sync command without any pre-configured scope."
+commands.allow = ["zoder_stub_sync"]
+
+[[permission]]
+identifier = "deny-zoder-stub-sync"
+description = "Denies the zoder_stub_sync command without any pre-configured scope."
+commands.deny = ["zoder_stub_sync"]

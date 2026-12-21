@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   legacyMcpEntry,
+  loadMcpServersForGrant,
   migrateLegacyMcpServers,
   saveMcpServers,
   toAcpMcpServersForGrant,
@@ -127,5 +128,65 @@ describe("legacy MCP migration (P2 T026)", () => {
 
   it("derives a valid server id from a free-form name", () => {
     expect(legacyMcpEntry({ name: "My MCP!", transport: "http", command: "", args: [], url: "https://x", headers: {}, env: {} }).serverId).toBe("my-mcp");
+  });
+
+  it("migrates legacy servers with a bundled grant and resolves only granted entries", async () => {
+    localStorage.clear();
+    saveMcpServers([
+      {
+        name: "Files",
+        transport: "stdio",
+        command: "npx",
+        args: ["-y", "srv"],
+        url: "",
+        headers: {},
+        env: { API_KEY: "secret-value" },
+      },
+    ]);
+    let registry = { version: 1, entries: [] as unknown[] };
+    let grants = { version: 1, grants: [] as unknown[] };
+    const call = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+      if (command === "mcp_registry_list") return registry;
+      if (command === "mcp_grants_list") return grants;
+      if (command === "mcp_registry_save") {
+        registry = { version: 1, entries: [args?.entry] };
+        return registry;
+      }
+      if (command === "mcp_grant_set") {
+        grants = {
+          version: 1,
+          grants: [
+            {
+              grantId: "local.bundled.files",
+              hostId: "local",
+              backendId: "bundled",
+              serverId: "files",
+              trustedHash: "h",
+              state: "on",
+            },
+          ],
+        };
+        return grants;
+      }
+      return null;
+    });
+
+    const bundled = await loadMcpServersForGrant(call, "bundled", "local");
+    expect(call).toHaveBeenCalledWith("mcp_grant_set", {
+      hostId: "local",
+      backendId: "bundled",
+      workspaceId: null,
+      serverId: "files",
+      credentialDelivery: null,
+    });
+    expect(bundled).toHaveLength(1);
+    expect(bundled[0]).toMatchObject({
+      name: "Files",
+      command: "npx",
+      env: [{ name: "API_KEY", value: "${secret:API_KEY}" }],
+    });
+    // Ungranted backends receive nothing from the registry.
+    const external = await loadMcpServersForGrant(call, "codex", "local");
+    expect(external).toEqual([]);
   });
 });

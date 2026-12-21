@@ -9,7 +9,10 @@ import {
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import type { InitializeResponse, SessionInfo } from "@agentclientprotocol/sdk";
-import { resetCapabilityProbes } from "../backendCapabilities";
+import {
+  recordCapabilityProbe,
+  resetCapabilityProbes,
+} from "../backendCapabilities";
 import { createProject } from "../projects";
 import { resetAll, setBinding } from "../shortcuts/store";
 import { useAppStore } from "../state/store";
@@ -519,6 +522,7 @@ describe("SessionList", () => {
 
   it("hides session ops on a backend without them", () => {
     useBackend(CLAUDE_INFO);
+    recordCapabilityProbe("sessionOps", false);
     renderList({
       sessions: [sessions[0], archivedSession],
       workspaces: [

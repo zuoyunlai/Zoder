@@ -18,6 +18,23 @@ pub const VERSION: u32 = 1;
 pub const MAX_BYTES: usize = crate::persist::DEFAULT_MAX_BYTES;
 pub const MAX_CONSECUTIVE_FAILURES: u32 = 3;
 const CORRUPT_PREFIX: &str = "orchestration.corrupt-";
+pub const CHANGED_EVENT: &str = "orchestration://changed";
+pub const MAX_WAKE_DELIVERY_ATTEMPTS: u32 = 3;
+
+static APP_HANDLE: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
+/// Registers the app handle so background Zoder MCP tool calls can wake the UI
+/// immediately instead of waiting for the next poll tick.
+pub fn register_app_handle(handle: tauri::AppHandle) {
+    let _ = APP_HANDLE.set(handle);
+}
+
+fn notify_changed() {
+    if let Some(app) = APP_HANDLE.get() {
+        use tauri::Emitter;
+        let _ = app.emit(CHANGED_EVENT, ());
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -90,6 +107,17 @@ pub struct Message {
     pub answer: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered_by: Option<String>,
+    /// Parent thread a wake/ask is addressed to (FR-014). Persisted before wake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_thread_id: Option<String>,
+    /// Wake delivery state: pending | claimed:<mode> | queued | delivered |
+    /// failed | query_only. Enforces persist-before-wake and single delivery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_attempts: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivered_at: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,7 +190,7 @@ fn mutate<R>(
     root: &Path,
     edit: impl FnOnce(&mut OrchestrationFile) -> Result<R, String>,
 ) -> Result<R, String> {
-    crate::persist::with_locked_file::<OrchestrationFile, Result<R, String>>(
+    let result = crate::persist::with_locked_file::<OrchestrationFile, Result<R, String>>(
         &orchestration_path(root),
         MAX_BYTES,
         CORRUPT_PREFIX,
@@ -172,7 +200,9 @@ fn mutate<R>(
             }
             edit(file)
         },
-    )?
+    )??;
+    notify_changed();
+    Ok(result)
 }
 
 fn valid_id(value: &str) -> bool {
@@ -399,20 +429,161 @@ pub fn settle_turn_without_done(
     now: &str,
 ) -> Result<Task, String> {
     mutate(root, |file| {
-        let (task, dispatch) = current_dispatch_mut(file, task_id, dispatch_id)?;
-        match settlement {
-            TurnSettlement::Unverifiable => {
-                task.status = TaskStatus::Blocked;
-                task.blocked_reason = Some("unverifiable".to_string());
-                task.updated_at = now.to_string();
-                Ok(task.clone())
-            }
-            TurnSettlement::ExitedWithoutDone => {
-                dispatch.outcome = Some(DispatchOutcome::Failed);
-                apply_failure(task, now, Some("missing_worker_done".to_string()));
-                Ok(task.clone())
+        settle_locked(file, task_id, dispatch_id, settlement, now)
+    })
+}
+
+fn settle_locked(
+    file: &mut OrchestrationFile,
+    task_id: &str,
+    dispatch_id: &str,
+    settlement: TurnSettlement,
+    now: &str,
+) -> Result<Task, String> {
+    let (task, dispatch) = current_dispatch_mut(file, task_id, dispatch_id)?;
+    match settlement {
+        TurnSettlement::Unverifiable => {
+            task.status = TaskStatus::Blocked;
+            task.blocked_reason = Some("unverifiable".to_string());
+            task.updated_at = now.to_string();
+            Ok(task.clone())
+        }
+        TurnSettlement::ExitedWithoutDone => {
+            dispatch.outcome = Some(DispatchOutcome::Failed);
+            apply_failure(task, now, Some("missing_worker_done".to_string()));
+            Ok(task.clone())
+        }
+    }
+}
+
+/// Settles the active dispatch (if any) belonging to a thread whose turn just
+/// ended without `worker_done` (FR-014). Idempotent: a task already completed,
+/// failed, blocked or without an active dispatch returns `Ok(None)`.
+pub fn settle_thread_turn(
+    root: &Path,
+    thread_id: &str,
+    settlement: TurnSettlement,
+    now: &str,
+) -> Result<Option<Task>, String> {
+    mutate(root, |file| {
+        let Some((task_id, dispatch_id)) = file
+            .dispatches
+            .iter()
+            .rev()
+            .find(|dispatch| {
+                dispatch.thread_id == thread_id
+                    && dispatch.outcome.is_none()
+                    && file.tasks.iter().any(|task| {
+                        task.task_id == dispatch.task_id
+                            && task.current_dispatch_id.as_deref()
+                                == Some(dispatch.dispatch_id.as_str())
+                            && task.status == TaskStatus::Dispatched
+                    })
+            })
+            .map(|dispatch| (dispatch.task_id.clone(), dispatch.dispatch_id.clone()))
+        else {
+            return Ok(None);
+        };
+        settle_locked(file, &task_id, &dispatch_id, settlement, now).map(Some)
+    })
+}
+
+/// Pending wake messages persisted for a parent thread (or all parents).
+pub fn pending_wakes(root: &Path, parent_thread_id: Option<&str>) -> Result<Vec<Message>, String> {
+    let file = load(root)?;
+    Ok(file
+        .messages
+        .into_iter()
+        .filter(|message| {
+            message.kind == "wake"
+                && message.delivery_state.as_deref() == Some("pending")
+                && parent_thread_id
+                    .is_none_or(|parent| message.parent_thread_id.as_deref() == Some(parent))
+        })
+        .collect())
+}
+
+/// Atomically claims one pending wake for delivery. Returns `None` when the
+/// message was already claimed/delivered, has exhausted attempts, or its
+/// parent thread no longer exists (in which case it becomes `query_only`).
+pub fn claim_wake(
+    root: &Path,
+    message_id: &str,
+    mode: &str,
+    now: &str,
+) -> Result<Option<Message>, String> {
+    if mode != "prompt" && mode != "queued" {
+        return Err("wake 投递模式只能是 prompt 或 queued".to_string());
+    }
+    let parent_exists = |parent: &str| {
+        crate::thread_store::load(root)
+            .map(|file| file.threads.iter().any(|thread| thread.thread_id == parent))
+            .unwrap_or(false)
+    };
+    mutate(root, |file| {
+        let Some(message) = file
+            .messages
+            .iter_mut()
+            .find(|message| message.message_id == message_id && message.kind == "wake")
+        else {
+            return Ok(None);
+        };
+        if message.delivery_state.as_deref() != Some("pending") {
+            return Ok(None);
+        }
+        if let Some(parent) = message.parent_thread_id.as_deref() {
+            if !parent_exists(parent) {
+                message.delivery_state = Some("query_only".to_string());
+                return Ok(None);
             }
         }
+        let attempts = message.delivery_attempts.unwrap_or(0);
+        if attempts >= MAX_WAKE_DELIVERY_ATTEMPTS {
+            message.delivery_state = Some("failed".to_string());
+            return Ok(None);
+        }
+        message.delivery_attempts = Some(attempts + 1);
+        message.delivery_state = Some(format!("claimed:{mode}"));
+        let _ = now;
+        Ok(Some(message.clone()))
+    })
+}
+
+/// Records the outcome of a claimed wake. `pending` releases a failed attempt
+/// for retry; `queued`/`delivered` make it terminal so it is never replayed.
+pub fn ack_wake(
+    root: &Path,
+    message_id: &str,
+    state: &str,
+    now: &str,
+) -> Result<Option<Message>, String> {
+    if !matches!(
+        state,
+        "pending" | "queued" | "delivered" | "failed" | "query_only"
+    ) {
+        return Err("wake 状态不合法".to_string());
+    }
+    mutate(root, |file| {
+        let Some(message) = file
+            .messages
+            .iter_mut()
+            .find(|message| message.message_id == message_id && message.kind == "wake")
+        else {
+            return Ok(None);
+        };
+        if message
+            .delivery_state
+            .as_deref()
+            .is_none_or(|value| !value.starts_with("claimed:"))
+            && state != "pending"
+        {
+            return Ok(None);
+        }
+        message.delivery_state = Some(state.to_string());
+        if matches!(state, "queued" | "delivered") {
+            message.delivered_at = Some(now.to_string());
+        }
+        Ok(Some(message.clone()))
     })
 }
 
@@ -569,6 +740,218 @@ pub fn orchestration_list() -> Result<OrchestrationFile, String> {
     load(&crate::data_root()?)
 }
 
+/// Convert a turn-end reason + runtime liveness into the settlement rule:
+/// unverifiable/lost runtimes block instead of failing; only an actual exit
+/// proof or normal turn end counts as missing_worker_done.
+pub fn settlement_for_turn_end(
+    reason: &str,
+    liveness: crate::backend_runtime::Liveness,
+) -> TurnSettlement {
+    match reason {
+        "disconnected" | "lost" | "unverifiable" | "error" => {
+            if liveness == crate::backend_runtime::Liveness::Exited {
+                TurnSettlement::ExitedWithoutDone
+            } else {
+                TurnSettlement::Unverifiable
+            }
+        }
+        _ => TurnSettlement::ExitedWithoutDone,
+    }
+}
+
+/// Called by the UI when a turn ends (normal completion, cancel, error or
+/// transport disconnect) so a dispatch without `worker_done` is settled as
+/// `missing_worker_done` unless the runtime is unverifiable.
+#[tauri::command]
+pub fn orchestration_settle_turn(
+    thread_id: String,
+    reason: Option<String>,
+    state: tauri::State<'_, crate::goose::BackendState>,
+) -> Result<Option<Task>, String> {
+    let root = crate::data_root()?;
+    let file = load(&root)?;
+    let Some(dispatch) = file.dispatches.iter().rev().find(|dispatch| {
+        dispatch.thread_id == thread_id
+            && dispatch.outcome.is_none()
+            && file.tasks.iter().any(|task| {
+                task.task_id == dispatch.task_id
+                    && task.current_dispatch_id.as_deref() == Some(dispatch.dispatch_id.as_str())
+                    && task.status == TaskStatus::Dispatched
+            })
+    }) else {
+        return Ok(None);
+    };
+    let liveness = state.runtime_snapshot(&dispatch.backend_id).liveness;
+    let settlement = settlement_for_turn_end(reason.as_deref().unwrap_or("completed"), liveness);
+    settle_thread_turn(
+        &root,
+        &thread_id,
+        settlement,
+        &crate::thread_store::now_iso(),
+    )
+}
+
+#[tauri::command]
+pub fn orchestration_answer_gate(gate_id: String, answer: String) -> Result<Gate, String> {
+    resolve_gate(&crate::data_root()?, &gate_id, &answer, "user")
+}
+
+#[tauri::command]
+pub fn orchestration_answer_ask(message_id: String, answer: String) -> Result<Message, String> {
+    answer_message(&crate::data_root()?, &message_id, &answer, "user")
+}
+
+#[tauri::command]
+pub fn orchestration_claim_wake(
+    message_id: String,
+    mode: String,
+) -> Result<Option<Message>, String> {
+    claim_wake(
+        &crate::data_root()?,
+        &message_id,
+        &mode,
+        &crate::thread_store::now_iso(),
+    )
+}
+
+#[tauri::command]
+pub fn orchestration_ack_wake(
+    message_id: String,
+    state: String,
+) -> Result<Option<Message>, String> {
+    ack_wake(
+        &crate::data_root()?,
+        &message_id,
+        &state,
+        &crate::thread_store::now_iso(),
+    )
+}
+
+/// Persistent delegation allowlist (`orchestration-policy.json`, FR-013).
+/// Every target defaults to `delegable: false`; the UI must opt a backend in
+/// explicitly before Zoder MCP `delegate_task` can route to it.
+pub const POLICY_FILE: &str = "orchestration-policy.json";
+pub const POLICY_VERSION: u32 = 1;
+const POLICY_CORRUPT_PREFIX: &str = "orchestration-policy.corrupt-";
+pub const MAX_POLICY_TARGETS: usize = 32;
+pub const MAX_POLICY_MODELS: usize = 32;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DelegatePolicyTarget {
+    pub backend_id: String,
+    #[serde(default)]
+    pub trusted: bool,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub delegable: bool,
+    #[serde(default)]
+    pub models: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DelegatePolicyFile {
+    pub version: u32,
+    #[serde(default)]
+    pub targets: Vec<DelegatePolicyTarget>,
+}
+
+impl Default for DelegatePolicyFile {
+    fn default() -> Self {
+        Self {
+            version: POLICY_VERSION,
+            targets: Vec::new(),
+        }
+    }
+}
+
+pub fn policy_path(root: &Path) -> PathBuf {
+    root.join(POLICY_FILE)
+}
+
+fn valid_policy_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+}
+
+pub fn load_policy(root: &Path) -> Result<DelegatePolicyFile, String> {
+    let path = policy_path(root);
+    match crate::persist::load_json::<DelegatePolicyFile>(&path, MAX_BYTES, POLICY_CORRUPT_PREFIX)?
+    {
+        Some(file) if file.version == POLICY_VERSION => Ok(file),
+        Some(file) => Err(format!(
+            "{} 的版本 {} 不受支持",
+            path.display(),
+            file.version
+        )),
+        None => Ok(DelegatePolicyFile::default()),
+    }
+}
+
+pub fn save_policy(
+    root: &Path,
+    targets: Vec<DelegatePolicyTarget>,
+) -> Result<DelegatePolicyFile, String> {
+    if targets.len() > MAX_POLICY_TARGETS {
+        return Err(format!("编排策略最多允许 {MAX_POLICY_TARGETS} 个后端"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut normalized = Vec::with_capacity(targets.len());
+    for mut target in targets {
+        if !valid_policy_id(&target.backend_id) {
+            return Err("编排策略中的后端标识不合法".to_string());
+        }
+        if !seen.insert(target.backend_id.clone()) {
+            return Err(format!("编排策略中重复的后端：{}", target.backend_id));
+        }
+        if target.models.len() > MAX_POLICY_MODELS {
+            return Err(format!(
+                "{} 的模型清单超过 {MAX_POLICY_MODELS} 项",
+                target.backend_id
+            ));
+        }
+        let mut models = Vec::new();
+        for model in target.models {
+            let trimmed = model.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed.len() > 128 || !models.iter().any(|existing: &String| existing == trimmed) {
+                if trimmed.len() > 128 {
+                    return Err("模型标识过长".to_string());
+                }
+                models.push(trimmed.to_string());
+            }
+        }
+        target.models = models;
+        normalized.push(target);
+    }
+    let file = DelegatePolicyFile {
+        version: POLICY_VERSION,
+        targets: normalized,
+    };
+    crate::persist::save_json(&policy_path(root), &file, MAX_BYTES)?;
+    Ok(file)
+}
+
+#[tauri::command]
+pub fn orchestration_policy_get() -> Result<DelegatePolicyFile, String> {
+    load_policy(&crate::data_root()?)
+}
+
+#[tauri::command]
+pub fn orchestration_policy_set(
+    targets: Vec<DelegatePolicyTarget>,
+) -> Result<DelegatePolicyFile, String> {
+    crate::features::require(crate::features::ZODER_MCP)?;
+    save_policy(&crate::data_root()?, targets)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -586,6 +969,58 @@ mod tests {
         ));
         fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn policy_defaults_to_empty_and_round_trips_explicit_targets() {
+        let root = temp_root("policy");
+        let empty = load_policy(&root).unwrap();
+        assert!(empty.targets.is_empty());
+        let saved = save_policy(
+            &root,
+            vec![DelegatePolicyTarget {
+                backend_id: "claude-code".to_string(),
+                trusted: true,
+                enabled: true,
+                delegable: true,
+                models: vec![" sonnet ".to_string(), "sonnet".to_string(), "".to_string()],
+            }],
+        )
+        .unwrap();
+        assert_eq!(saved.targets[0].models, vec!["sonnet".to_string()]);
+        let loaded = load_policy(&root).unwrap();
+        assert_eq!(loaded, saved);
+        assert!(save_policy(
+            &root,
+            vec![DelegatePolicyTarget {
+                backend_id: "../evil".to_string(),
+                trusted: true,
+                enabled: true,
+                delegable: true,
+                models: Vec::new(),
+            }]
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn policy_corrupt_file_is_backed_up_and_treated_as_empty() {
+        let root = temp_root("policy-corrupt");
+        fs::write(policy_path(&root), b"{not-json").unwrap();
+        assert!(load_policy(&root).is_err());
+        // The MCP server fails closed to an empty allowlist on corrupt policy.
+        assert!(crate::zoder_mcp::load_delegate_targets(&root).is_empty());
+        let backups = fs::read_dir(&root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(POLICY_CORRUPT_PREFIX)
+            })
+            .count();
+        assert_eq!(backups, 1);
     }
 
     fn dispatch_ready(
@@ -714,6 +1149,119 @@ mod tests {
     }
 
     #[test]
+    fn settle_thread_turn_finds_active_dispatch_and_maps_liveness_rules() {
+        let root = temp_root("settle-thread");
+        create_task(&root, "t1", "work", Some("p1".to_string()), "1").unwrap();
+        mark_ready(&root, "t1", "2").unwrap();
+        dispatch_task(&root, "d1", "t1", "codex", "c1", "k1", None, None, "2").unwrap();
+        // A different thread's turn end does not touch this dispatch.
+        assert!(
+            settle_thread_turn(&root, "other", TurnSettlement::ExitedWithoutDone, "3")
+                .unwrap()
+                .is_none()
+        );
+        let settled = settle_thread_turn(&root, "c1", TurnSettlement::Unverifiable, "3")
+            .unwrap()
+            .expect("active dispatch is settled");
+        assert_eq!(settled.status, TaskStatus::Blocked);
+        assert_eq!(settled.blocked_reason.as_deref(), Some("unverifiable"));
+        // Idempotent: a second turn end does not mutate or fail a blocked task.
+        assert!(
+            settle_thread_turn(&root, "c1", TurnSettlement::ExitedWithoutDone, "4")
+                .unwrap()
+                .is_none()
+        );
+
+        create_task(&root, "t2", "work", Some("p1".to_string()), "1").unwrap();
+        mark_ready(&root, "t2", "2").unwrap();
+        dispatch_task(&root, "d2", "t2", "codex", "c2", "k2", None, None, "2").unwrap();
+        let settled = settle_thread_turn(&root, "c2", TurnSettlement::ExitedWithoutDone, "3")
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled.status, TaskStatus::Failed);
+        assert_eq!(
+            settled.failure_reason.as_deref(),
+            Some("missing_worker_done")
+        );
+
+        use crate::backend_runtime::Liveness;
+        assert_eq!(
+            settlement_for_turn_end("completed", Liveness::Live),
+            TurnSettlement::ExitedWithoutDone
+        );
+        assert_eq!(
+            settlement_for_turn_end("disconnected", Liveness::Unverifiable),
+            TurnSettlement::Unverifiable
+        );
+        assert_eq!(
+            settlement_for_turn_end("disconnected", Liveness::Exited),
+            TurnSettlement::ExitedWithoutDone
+        );
+        assert_eq!(
+            settlement_for_turn_end("error", Liveness::Live),
+            TurnSettlement::Unverifiable
+        );
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn wake_outbox_claims_once_and_fails_closed_for_missing_parent() {
+        let root = temp_root("wake-outbox");
+        let parent = crate::thread_store::ZoderThread {
+            thread_id: "p1".to_string(),
+            backend_id: "bundled".to_string(),
+            acp_session_id: Some("s1".to_string()),
+            workspace: "C:\\work".to_string(),
+            workspace_scope: "local".to_string(),
+            host_id: "local".to_string(),
+            title: "Parent".to_string(),
+            relation: crate::thread_store::ThreadRelation::Main,
+            parent_thread_id: None,
+            permission_mode: None,
+            isolation: Some(crate::thread_store::ThreadIsolation::Shared),
+            created_at: "1".to_string(),
+            updated_at: "1".to_string(),
+        };
+        crate::thread_store::upsert(&root, parent).unwrap();
+        let wake = |id: &str, parent: Option<&str>| Message {
+            message_id: id.to_string(),
+            dispatch_id: Some("d1".to_string()),
+            task_id: Some("t1".to_string()),
+            kind: "wake".to_string(),
+            body: "[system] done".to_string(),
+            answer: None,
+            answered_by: None,
+            parent_thread_id: parent.map(str::to_string),
+            delivery_state: Some("pending".to_string()),
+            delivery_attempts: None,
+            delivered_at: None,
+        };
+        record_message(&root, wake("w1", Some("p1"))).unwrap();
+        record_message(&root, wake("w2", Some("deleted-parent"))).unwrap();
+        assert_eq!(pending_wakes(&root, Some("p1")).unwrap().len(), 1);
+        assert_eq!(pending_wakes(&root, None).unwrap().len(), 2);
+
+        let claimed = claim_wake(&root, "w1", "prompt", "5").unwrap().unwrap();
+        assert_eq!(claimed.delivery_state.as_deref(), Some("claimed:prompt"));
+        assert_eq!(claimed.delivery_attempts, Some(1));
+        // A second concurrent claim cannot deliver the same wake again.
+        assert!(claim_wake(&root, "w1", "queued", "5").unwrap().is_none());
+        let delivered = ack_wake(&root, "w1", "delivered", "6").unwrap().unwrap();
+        assert_eq!(delivered.delivery_state.as_deref(), Some("delivered"));
+        assert_eq!(delivered.delivered_at.as_deref(), Some("6"));
+        assert!(pending_wakes(&root, Some("p1")).unwrap().is_empty());
+        assert!(claim_wake(&root, "w1", "prompt", "7").unwrap().is_none());
+
+        // Parent deletion before delivery turns the wake into query_only.
+        assert!(claim_wake(&root, "w2", "prompt", "5").unwrap().is_none());
+        let file = load(&root).unwrap();
+        let orphan = file.messages.iter().find(|m| m.message_id == "w2").unwrap();
+        assert_eq!(orphan.delivery_state.as_deref(), Some("query_only"));
+        assert!(ack_wake(&root, "w1", "bogus", "8").is_err());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn gates_and_asks_take_the_first_answer_and_report_conflicts() {
         let root = temp_root("gates");
         create_task(&root, "t1", "work", None, "1").unwrap();
@@ -768,6 +1316,10 @@ mod tests {
                 body: "Which branch?".to_string(),
                 answer: None,
                 answered_by: None,
+                parent_thread_id: Some("p1".to_string()),
+                delivery_state: None,
+                delivery_attempts: None,
+                delivered_at: None,
             },
         )
         .unwrap();

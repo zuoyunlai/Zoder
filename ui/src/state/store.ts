@@ -28,12 +28,13 @@ import {
   withConfigValue,
 } from "./storeHelpers";
 import { connectAcp, safeRequest } from "../acp/connection";
-import { threadIdForSession } from "../threadBinding";
+import { newThreadId, threadIdForSession } from "../threadBinding";
 import { markDiscoveryWizardShown } from "../onboarding";
 import { translate } from "../i18n";
 import {
+  capabilityIdentity,
   effectiveAvailability,
-  recordCapabilityProbe,
+  recordCapabilityProbeFor,
   type Availability,
   type CapabilityId,
 } from "../backendCapabilities";
@@ -89,15 +90,18 @@ import {
   type SkillLockStatus,
 } from "../skillsLock";
 import { logError } from "../log";
-import { toAcpMcpServersForBackend } from "../mcp";
+import { loadMcpServersForGrant, toAcpMcpServersForBackend } from "../mcp";
 import {
   buildHandoffSeed,
   type HandoffPreviewState,
+  type HandoffTargetOption,
 } from "../handoffSeed";
 import {
   resolveGateFirstWin,
   type DelegationAsk,
   type DelegationGate,
+  type DelegationThreadNode,
+  type DelegationWakeMessage,
 } from "../delegation";
 import { planFanout, type FanoutBackend, type FanoutLane } from "../fanout";
 import {
@@ -107,7 +111,8 @@ import {
   type ContinuationSourceKind,
   type ContinuationTarget,
 } from "../continuation";
-import { upsertThread } from "../threads";
+import { listThreads, upsertThread } from "../threads";
+import { isFeatureEnabled } from "../features";
 import {
   loadLastModel,
   loadLastProvider,
@@ -264,6 +269,7 @@ export interface AppState {
     seed: ContinuationSeed;
     sourceLabel: string;
     target: ContinuationTarget;
+    targetOptions: ContinuationTarget[];
     unsupportedReason?: string;
   } | null;
   /** Parallel fan-out backend selections for the new-thread entry (P3 T045). */
@@ -289,6 +295,8 @@ export interface AppState {
   markDiscoveryWizardSeen(): void;
   retryBackend(): Promise<void>;
   restoreBundledBackend(): Promise<void>;
+  /** Stops one pooled (non-active) runtime without disturbing other backends. */
+  stopBackendRuntime(backendId: string): Promise<void>;
   /** Mirrors one `remote://changed` payload (FR-002) and follows it with the scope. */
   applyRemoteStatus(view: RemoteStatusView): void;
   /** Connects a profile and enters its remote scope; resolves success. */
@@ -306,18 +314,22 @@ export interface AppState {
     backendId: string;
     backendName: string;
     budgetChars?: number;
+    targets?: HandoffTargetOption[];
   }): void;
+  setHandoffTarget(backendId: string, backendName: string): void;
   confirmHandoff(): Promise<void>;
   cancelHandoff(): void;
   openContinuationPreview(input: {
     sourceKind: ContinuationSourceKind;
     target: ContinuationTarget;
+    targets?: ContinuationTarget[];
     sourceId?: string;
     sourceLabel?: string;
     chatItems?: TranscriptItem[];
     terminalRaw?: string;
     budgetChars?: number;
   }): void;
+  setContinuationTarget(target: ContinuationTarget): void;
   confirmContinuation(): Promise<void>;
   cancelContinuation(): void;
   setFanoutBackends(ids: string[]): void;
@@ -330,6 +342,14 @@ export interface AppState {
     gateId: string,
     answer: string,
   ): Promise<"ok" | "empty" | "invalid_option" | "answer_conflict">;
+  answerDelegationAsk(
+    messageId: string,
+    answer: string,
+  ): Promise<"ok" | "empty" | "answer_conflict">;
+  deliverDelegationWakes(
+    messages: DelegationWakeMessage[],
+    threads: DelegationThreadNode[],
+  ): Promise<void>;
   openSession(id: string): Promise<void>;
   openSideChat(): Promise<void>;
   closeSideChat(): Promise<void>;
@@ -456,14 +476,19 @@ let trustResolver: ((decision: WorkspaceTrustDecision) => void) | null = null;
 function createState(
   set: SetState,
   get: GetState,
-  connectionFactory: () => Promise<AcpConnection>,
+  connectionFactory: (boot?: Bootstrap) => Promise<AcpConnection>,
   bootstrapProvider: () => Promise<Bootstrap>,
 ): AppState {
   // Per-backend connection pool (P0 T007). One active backend right now; the
   // map is keyed by backend id so P1 can keep several runtimes open at once.
   const connections = new Map<string, AcpConnection>();
+  const connectingByBackend = new Map<string, Promise<AcpConnection>>();
   let bootstrap: Bootstrap | null = null;
   let connecting: Promise<AcpConnection> | null = null;
+  /** Maps `(backendId, acpSessionId)` to the persisted ZoderThread id. */
+  const threadIdBySession = new Map<string, string>();
+  const wakeInFlight = new Set<string>();
+  let nextNewSessionThreadId: string | null = null;
   let closedSignal: Promise<never> | null = null;
   let pendingPermissions: Array<{
     attentionId: string;
@@ -951,7 +976,7 @@ function createState(
             await conn.loadSession(
               currentId,
               cwdForSession(currentId),
-              resolveMcpServers(),
+              await resolveMcpServers(),
             );
           } catch (error) {
             set({ error: errorMessage(error) });
@@ -1201,9 +1226,154 @@ function createState(
     return bootstrap?.backendId || BUNDLED_BACKEND_ID;
   }
 
-  /** Stable Zoder thread id for an ACP session on the current backend. */
-  function threadIdFor(sessionId: string): string {
-    return threadIdForSession(backendScope(), sessionId);
+  /** Stable Zoder thread id for an ACP session on a backend (defaults active). */
+  function threadIdFor(
+    sessionId: string,
+    explicitBackendId?: string,
+  ): string {
+    const backendId = explicitBackendId ?? backendScope();
+    return (
+      threadIdBySession.get(`${backendId}:${sessionId}`) ??
+      threadIdForSession(backendId, sessionId)
+    );
+  }
+
+  function hostIdForBackend(backendId: string): string {
+    const kind = bootstrap?.backendKind;
+    return backendId !== BUNDLED_BACKEND_ID &&
+      (kind === "websocket" || kind === "ssh")
+      ? backendId
+      : "local";
+  }
+
+  /** Loads persisted thread bindings so `threadIdFor` matches `threads.json`. */
+  async function syncThreadIndex(): Promise<void> {
+    if (!isTauri()) return;
+    try {
+      const file = await listThreads();
+      for (const thread of file.threads) {
+        if (thread.acpSessionId) {
+          threadIdBySession.set(
+            `${thread.backendId}:${thread.acpSessionId}`,
+            thread.threadId,
+          );
+        }
+      }
+    } catch (error) {
+      logError("thread-index", error);
+    }
+  }
+
+  /**
+   * Creates or finds the persisted ZoderThread binding for an ACP session
+   * (FR-002). `acpSessionId` is replaceable; the thread id stays stable for
+   * snapshots/attention. Falls back to the deterministic id outside Tauri.
+   */
+  async function ensureThreadBinding(
+    sessionId: string,
+    info?: { title?: string; cwd?: string },
+    forcedThreadId?: string,
+  ): Promise<string> {
+    const backendId = backendScope();
+    const key = `${backendId}:${sessionId}`;
+    const fallbackId = forcedThreadId ?? threadIdForSession(backendId, sessionId);
+    threadIdBySession.set(key, fallbackId);
+    if (!isTauri()) return fallbackId;
+    try {
+      const file = await listThreads();
+      const existing = file.threads.find(
+        (thread) =>
+          thread.acpSessionId === sessionId && thread.backendId === backendId,
+      );
+      if (existing) {
+        threadIdBySession.set(key, existing.threadId);
+        return existing.threadId;
+      }
+      const threadId = forcedThreadId ?? fallbackId;
+      const session = info ?? get().sessions.find((item) => item.sessionId === sessionId);
+      const now = new Date().toISOString();
+      await upsertThread({
+        threadId,
+        backendId,
+        acpSessionId: sessionId,
+        workspace: session?.cwd || get().workspace,
+        workspaceScope: get().workspaceScope,
+        hostId: hostIdForBackend(backendId),
+        title: session?.title?.trim() || "新会话",
+        relation: "main",
+        isolation: { kind: "shared" },
+        createdAt: now,
+        updatedAt: now,
+      });
+      threadIdBySession.set(key, threadId);
+      return threadId;
+    } catch (error) {
+      logError("thread-bind", error);
+      return fallbackId;
+    }
+  }
+
+  async function settleDelegationTurn(
+    sessionId: string,
+    reason: string,
+    explicitBackendId?: string,
+  ) {
+    if (!isTauri()) return;
+    try {
+      const core = await import("@tauri-apps/api/core");
+      const backendId = explicitBackendId ?? backendScope();
+      let threadId = threadIdFor(sessionId, backendId);
+      try {
+        const file = await listThreads();
+        const found = file.threads.find(
+          (thread) =>
+            thread.acpSessionId === sessionId &&
+            thread.backendId === backendId,
+        );
+        if (found) threadId = found.threadId;
+      } catch {
+        // Fall back to the deterministic session→thread id.
+      }
+      await core.invoke("orchestration_settle_turn", { threadId, reason });
+    } catch (error) {
+      logError("orchestration-settle", error);
+    }
+  }
+
+  function cancelBackendRequests(backendId: string) {
+    const remainingPermissions: typeof pendingPermissions = [];
+    for (const pending of pendingPermissions) {
+      if (pending.backendId === backendId) {
+        pending.resolve({ outcome: { outcome: "cancelled" } });
+      } else {
+        remainingPermissions.push(pending);
+      }
+    }
+    pendingPermissions = remainingPermissions;
+    attentionItems = attentionItems.filter(
+      (item) =>
+        !(
+          item.backendId === backendId &&
+          (item.kind === "permission" || item.kind === "elicitation")
+        ),
+    );
+    publishAttention();
+    syncPermissionState();
+
+    const remainingElicitations: typeof pendingElicitations = [];
+    for (const pending of pendingElicitations) {
+      if (pending.backendId === backendId) {
+        pending.resolve({ action: "cancel" });
+      } else {
+        remainingElicitations.push(pending);
+      }
+    }
+    pendingElicitations.splice(
+      0,
+      pendingElicitations.length,
+      ...remainingElicitations,
+    );
+    syncElicitation();
   }
 
   /** The connection for the backend the UI is bound to (single active in P0). */
@@ -1222,8 +1392,153 @@ function createState(
    * once connected, so the current scope decides it; only the bundled backend
    * inherits the local set (FR-017/AC-018).
    */
-  function resolveMcpServers(backendId: string = backendScope()): McpServer[] {
-    return toAcpMcpServersForBackend(backendId);
+  async function resolveMcpServers(
+    backendId: string = backendScope(),
+  ): Promise<McpServer[]> {
+    if (!isTauri()) return toAcpMcpServersForBackend(backendId);
+    if (!isFeatureEnabled("SharedLibrary")) {
+      return backendId === BUNDLED_BACKEND_ID
+        ? toAcpMcpServersForBackend(backendId)
+        : [];
+    }
+    const kind = bootstrap?.backendKind;
+    const hostId =
+      backendId !== BUNDLED_BACKEND_ID &&
+      (kind === "websocket" || kind === "ssh")
+        ? backendId
+        : "local";
+    try {
+      const core = await import("@tauri-apps/api/core");
+      return await loadMcpServersForGrant(
+        (command, args) => core.invoke(command, args),
+        backendId,
+        hostId,
+        get().workspace || undefined,
+      );
+    } catch (error) {
+      logError("mcp-resolve", error);
+      return backendId === BUNDLED_BACKEND_ID
+        ? toAcpMcpServersForBackend(backendId)
+        : [];
+    }
+  }
+
+  function bindConnectionHandlers(conn: AcpConnection, scope: string) {
+    registerConnectionNotifications(conn, {
+      get,
+      set,
+      uniqueId,
+      openReplayCaptures,
+      replayCaptures,
+      lastActivityBySession,
+      pendingCheckpoints,
+      racedCheckpoints,
+      pendingSteerMessages,
+      activeRunBySession,
+      failedSessions,
+      runningSessions,
+      sessionSnapshots,
+      threadIdFor: (sessionId) => threadIdFor(sessionId, scope),
+      syncRunning,
+      notifyIdle,
+      resolvePermissionsForSession,
+      patchActiveSession,
+      sessionLabel,
+      addAttention,
+      onTurnEnded: (sessionId, failed) => {
+        void settleDelegationTurn(
+          sessionId,
+          failed ? "error" : "completed",
+          scope,
+        );
+      },
+      backendId: scope,
+    });
+    conn.onPermissionRequest((request) => {
+      const candidate = request as RequestPermissionRequest;
+      const target = candidate?.sessionId;
+      if (
+        typeof target !== "string" ||
+        !Array.isArray(candidate?.options) ||
+        candidate.options.length === 0
+      ) {
+        return Promise.resolve({
+          outcome: { outcome: "cancelled" },
+        } as RequestPermissionResponse);
+      }
+      const sideSession = get().sideChat?.sessionId;
+      if (scope === backendScope() && sideSession && target === sideSession) {
+        return new Promise<RequestPermissionResponse>((resolve) => {
+          pendingPermissions.push({
+            attentionId: "",
+            sessionId: target,
+            backendId: scope,
+            threadId: threadIdFor(target, scope),
+            request: candidate,
+            resolve,
+          });
+          syncSidePermissionState();
+        });
+      }
+      return new Promise<RequestPermissionResponse>((resolve) => {
+        const attentionId = uniqueId("attention");
+        const threadId = threadIdFor(target, scope);
+        pendingPermissions.push({
+          attentionId,
+          sessionId: target,
+          backendId: scope,
+          threadId,
+          request: candidate,
+          resolve,
+        });
+        addAttention({
+          id: attentionId,
+          sessionId: target,
+          kind: "permission",
+          title: candidate.toolCall?.title ?? "",
+          summary: sessionLabel(target),
+          createdAt: Date.now(),
+          read: false,
+          backendId: scope,
+          threadId,
+        });
+        syncPermissionState();
+      });
+    });
+    conn.onElicitationRequest?.((request) => {
+      return new Promise<CreateElicitationResponse>((resolve) => {
+        const sessionId = (request as { sessionId?: string }).sessionId ?? "";
+        const attentionId = sessionId ? uniqueId("attention") : "";
+        const threadId = sessionId ? threadIdFor(sessionId, scope) : undefined;
+        pendingElicitations.push({
+          attentionId,
+          sessionId,
+          backendId: scope,
+          threadId,
+          request,
+          resolve,
+        });
+        if (sessionId) {
+          const title = (
+            request as {
+              requestedSchema?: { title?: string | null } | null;
+            }
+          ).requestedSchema?.title?.trim();
+          addAttention({
+            id: attentionId,
+            sessionId,
+            kind: "elicitation",
+            title: title ?? "",
+            summary: sessionLabel(sessionId),
+            createdAt: Date.now(),
+            read: false,
+            backendId: scope,
+            threadId,
+          });
+        }
+        syncElicitation();
+      });
+    });
   }
 
   async function ensureConnection(): Promise<AcpConnection> {
@@ -1281,29 +1596,7 @@ function createState(
         closed.catch(() => {});
         closedSignal = closed;
 
-        registerConnectionNotifications(conn, {
-          get,
-          set,
-          uniqueId,
-          openReplayCaptures,
-          replayCaptures,
-          lastActivityBySession,
-          pendingCheckpoints,
-          racedCheckpoints,
-          pendingSteerMessages,
-          activeRunBySession,
-          failedSessions,
-          runningSessions,
-          sessionSnapshots,
-          threadIdFor,
-          syncRunning,
-          notifyIdle,
-          resolvePermissionsForSession,
-          patchActiveSession,
-          sessionLabel,
-          addAttention,
-          backendId: scope,
-        });
+        bindConnectionHandlers(conn, scope);
         conn.onClosed(() => {
           if (discardedConnections.has(conn) || initRetryActive) {
             return;
@@ -1316,6 +1609,9 @@ function createState(
             }
           }
           const runningIds = [...runningSessions];
+          for (const sessionId of runningIds) {
+            void settleDelegationTurn(sessionId, "disconnected", scope);
+          }
           activeRunBySession.clear();
           pendingSteerMessages.clear();
           runningSessions.clear();
@@ -1348,85 +1644,6 @@ function createState(
             scheduleReconnect();
           }
         });
-        conn.onPermissionRequest((request) => {
-          const candidate = request as RequestPermissionRequest;
-          const target = candidate?.sessionId;
-          if (
-            typeof target !== "string" ||
-            !Array.isArray(candidate?.options) ||
-            candidate.options.length === 0
-          ) {
-            return Promise.resolve({
-              outcome: { outcome: "cancelled" },
-            } as RequestPermissionResponse);
-          }
-          const sideSession = get().sideChat?.sessionId;
-          if (sideSession && target === sideSession) {
-            return new Promise<RequestPermissionResponse>((resolve) => {
-              pendingPermissions.push({
-                attentionId: "",
-                sessionId: target,
-                backendId: backendScope(),
-                threadId: threadIdFor(target),
-                request: candidate,
-                resolve,
-              });
-              syncSidePermissionState();
-            });
-          }
-          return new Promise<RequestPermissionResponse>((resolve) => {
-            const attentionId = uniqueId("attention");
-            pendingPermissions.push({
-              attentionId,
-              sessionId: target,
-              backendId: backendScope(),
-              threadId: threadIdFor(target),
-              request: candidate,
-              resolve,
-            });
-            addAttention({
-              id: attentionId,
-              sessionId: target,
-              kind: "permission",
-              title: candidate.toolCall?.title ?? "",
-              summary: sessionLabel(target),
-              createdAt: Date.now(),
-              read: false,
-            });
-            syncPermissionState();
-          });
-        });
-        conn.onElicitationRequest?.((request) => {
-          return new Promise<CreateElicitationResponse>((resolve) => {
-            const sessionId = (request as { sessionId?: string }).sessionId ?? "";
-            const attentionId = sessionId ? uniqueId("attention") : "";
-            pendingElicitations.push({
-              attentionId,
-              sessionId,
-              backendId: backendScope(),
-              threadId: sessionId ? threadIdFor(sessionId) : undefined,
-              request,
-              resolve,
-            });
-            if (sessionId) {
-              const title = (
-                request as {
-                  requestedSchema?: { title?: string | null } | null;
-                }
-              ).requestedSchema?.title?.trim();
-              addAttention({
-                id: attentionId,
-                sessionId,
-                kind: "elicitation",
-                title: title ?? "",
-                summary: sessionLabel(sessionId),
-                createdAt: Date.now(),
-                read: false,
-              });
-            }
-            syncElicitation();
-          });
-        });
         connections.set(scope, conn);
         void cleanupStaleSideSession(conn);
         return conn;
@@ -1436,6 +1653,59 @@ function createState(
       });
     }
     return connecting;
+  }
+
+  /**
+   * Returns a connection for any backend in the pool. The active backend keeps
+   * using `ensureConnection`; other backends lazily start their own runtime via
+   * `backend_runtime_ensure` and dial its distinct loopback bridge/ticket.
+   */
+  async function ensureConnectionFor(
+    backendId: string,
+  ): Promise<AcpConnection> {
+    if (!backendId || backendId === backendScope()) {
+      return ensureConnection();
+    }
+    const existing = connections.get(backendId);
+    if (existing) return existing;
+    const inflight = connectingByBackend.get(backendId);
+    if (inflight) return inflight;
+    if (!isTauri()) {
+      throw new Error("当前环境不支持多后端并行连接");
+    }
+    let task: Promise<AcpConnection>;
+    task = (async () => {
+      const core = await import("@tauri-apps/api/core");
+      const boot = await core.invoke<Bootstrap | null>("backend_runtime_ensure", {
+        profileId: backendId,
+      });
+      if (!boot || typeof boot !== "object" || !boot.acpUrl) {
+        throw new Error("后端运行时未就绪");
+      }
+      const conn = await connectionFactory(boot);
+      try {
+        await conn.initialize();
+      } catch (error) {
+        conn.close();
+        throw error;
+      }
+      bindConnectionHandlers(conn, backendId);
+      conn.onClosed(() => {
+        if (connections.get(backendId) === conn) {
+          connections.delete(backendId);
+          connectingByBackend.delete(backendId);
+        }
+        cancelBackendRequests(backendId);
+      });
+      connections.set(backendId, conn);
+      return conn;
+    })().finally(() => {
+      if (connectingByBackend.get(backendId) === task) {
+        connectingByBackend.delete(backendId);
+      }
+    });
+    connectingByBackend.set(backendId, task);
+    return task;
   }
 
   /**
@@ -1465,11 +1735,13 @@ function createState(
     if (family && backendAvailability(family) === "off") {
       throw new Error(`当前后端不支持${label}`);
     }
+    const target = capabilityIdentity();
     const result = await safeRequest(call);
     if (!result.supported) {
-      if (family) recordCapabilityProbe(family, false);
+      if (family) recordCapabilityProbeFor(family, false, target);
       throw new Error(`当前后端不支持${label}`);
     }
+    if (family) recordCapabilityProbeFor(family, true, target);
     return result.result;
   }
 
@@ -1483,11 +1755,13 @@ function createState(
     call: () => Promise<T>,
   ): Promise<T> {
     if (family && backendAvailability(family) === "off") return fallback;
+    const target = capabilityIdentity();
     const result = await safeRequest(call);
     if (!result.supported) {
-      if (family) recordCapabilityProbe(family, false);
+      if (family) recordCapabilityProbeFor(family, false, target);
       return fallback;
     }
+    if (family) recordCapabilityProbeFor(family, true, target);
     return result.result;
   }
 
@@ -1568,6 +1842,7 @@ function createState(
       if (stale()) return;
       set({ error: errorMessage(error) });
     }
+    if (!stale()) void syncThreadIndex();
   }
 
   async function promptNow(
@@ -1653,6 +1928,7 @@ function createState(
         : null;
       if (statusLine) blocks.unshift({ type: "text", text: statusLine });
       const response = await promptWithWatchdog(conn, sessionId, blocks);
+      await settleDelegationTurn(sessionId, "completed");
       const promptMessageId = (
         response as
           | {
@@ -1683,6 +1959,7 @@ function createState(
       }
     } catch (error) {
       if (sessionId) {
+        void settleDelegationTurn(sessionId, "error");
         activeRunBySession.delete(sessionId);
         failedSessions.add(sessionId);
       }
@@ -1844,6 +2121,28 @@ function createState(
       } catch (error) {
         if (epoch !== connectEpoch) return;
         set({ status: "error", error: errorMessage(error) });
+      }
+    },
+
+    async stopBackendRuntime(backendId) {
+      if (backendId === backendScope()) {
+        throw new Error("不能通过连接池停止活动后端");
+      }
+      const conn = connections.get(backendId);
+      if (conn) {
+        discardedConnections.add(conn);
+        connections.delete(backendId);
+        connectingByBackend.delete(backendId);
+        try {
+          conn.close();
+        } catch {
+          // The socket may already be closed.
+        }
+      }
+      cancelBackendRequests(backendId);
+      if (isTauri()) {
+        const core = await import("@tauri-apps/api/core");
+        await core.invoke("backend_runtime_stop", { profileId: backendId });
       }
     },
 
@@ -2418,14 +2717,37 @@ function createState(
       cancelReconnect();
       try {
         const conn = await ensureConnection();
+        const pendingThreadId = nextNewSessionThreadId ?? newThreadId();
+        nextNewSessionThreadId = null;
+        const capabilityTarget = capabilityIdentity();
         const created = await conn.newSession(
           get().workspace,
-          resolveMcpServers(),
+          await resolveMcpServers(),
           recipeId,
+          pendingThreadId,
         );
+        if (created.modes) {
+          recordCapabilityProbeFor("modes", true, capabilityTarget);
+        }
+        if (Array.isArray(created.configOptions)) {
+          recordCapabilityProbeFor("configOptions", true, capabilityTarget);
+        }
+        const threadId = await ensureThreadBinding(
+          created.sessionId,
+          { title: "新会话", cwd: get().workspace },
+          pendingThreadId,
+        );
+        if (isTauri() && get().workspace) {
+          try {
+            const core = await import("@tauri-apps/api/core");
+            await core.invoke("zoder_stub_sync", { workspace: get().workspace });
+          } catch {
+            // Untrusted/read-only workspaces simply skip stub projection.
+          }
+        }
         set({
           currentId: created.sessionId,
-          currentThreadId: threadIdFor(created.sessionId),
+          currentThreadId: threadId,
           items: [],
           queued: 0,
           status: "ready",
@@ -2484,12 +2806,21 @@ function createState(
       }
     },
 
-    openHandoffPreview({ backendId, backendName, budgetChars }) {
+    openHandoffPreview({ backendId, backendName, budgetChars, targets }) {
       const state = get();
       const source = state.sessions.find(
         (session) => session.sessionId === state.currentId,
       );
       const sourceTitle = source?.title ?? "";
+      const sourceBackendId = backendScope();
+      const options: HandoffTargetOption[] =
+        targets && targets.length > 0
+          ? [...targets]
+          : [{ backendId: backendId || sourceBackendId, backendName }];
+      const preferred =
+        options.find((option) => option.backendId === backendId) ??
+        options.find((option) => option.backendId !== sourceBackendId) ??
+        options[0];
       const seed = buildHandoffSeed(state.items, {
         sourceThreadId: state.currentThreadId ?? undefined,
         sourceTitle,
@@ -2499,9 +2830,27 @@ function createState(
         handoff: {
           seed,
           sourceThreadId: state.currentThreadId ?? undefined,
+          sourceBackendId,
           sourceTitle,
-          targetBackendId: backendId,
-          targetBackendName: backendName,
+          targetBackendId: preferred.backendId,
+          targetBackendName: preferred.backendName,
+          targetOptions: options,
+        },
+      });
+    },
+
+    setHandoffTarget(backendId, backendName) {
+      const handoff = get().handoff;
+      if (!handoff) return;
+      const option = handoff.targetOptions.find(
+        (target) => target.backendId === backendId,
+      );
+      if (!option) return;
+      set({
+        handoff: {
+          ...handoff,
+          targetBackendId: option.backendId,
+          targetBackendName: option.backendName || backendName,
         },
       });
     },
@@ -2513,6 +2862,7 @@ function createState(
     openContinuationPreview({
       sourceKind,
       target,
+      targets,
       sourceId,
       sourceLabel,
       chatItems,
@@ -2534,11 +2884,35 @@ function createState(
         terminalRaw,
         budgetChars,
       });
+      const options =
+        targets && targets.length > 0
+          ? [...targets]
+          : [target];
       set({
         continuation: {
           seed,
           sourceLabel: label,
           target,
+          targetOptions: options,
+          unsupportedReason: support.enabled ? undefined : support.reason,
+        },
+      });
+    },
+
+    setContinuationTarget(target) {
+      const continuation = get().continuation;
+      if (!continuation) return;
+      const option = continuation.targetOptions.find(
+        (candidate) =>
+          candidate.backendId === target.backendId &&
+          candidate.kind === target.kind,
+      );
+      if (!option) return;
+      const support = continuationSupport(option);
+      set({
+        continuation: {
+          ...continuation,
+          target: option,
           unsupportedReason: support.enabled ? undefined : support.reason,
         },
       });
@@ -2551,6 +2925,10 @@ function createState(
     async confirmContinuation() {
       const preview = get().continuation;
       if (!preview || preview.unsupportedReason) return;
+      if (!preview.target.backendId) {
+        set({ error: "请选择续接目标后端" });
+        return;
+      }
       if (get().readOnly) {
         set({ error: "只读连接无法创建会话" });
         return;
@@ -2563,16 +2941,35 @@ function createState(
             return;
           }
           const core = await import("@tauri-apps/api/core");
-          const list = await core.invoke<Array<{ id: string; kind: string }>>(
-            "terminal_list",
+          const backendId = preview.target.backendId;
+          if (!backendId) {
+            set({ error: "请先配置并确认终端托管后端" });
+            return;
+          }
+          let terminalId: string | null = null;
+          const running = await core
+            .invoke<Array<{ terminalId: string; profileId: string; running: boolean }>>(
+              "terminal_backend_list",
+            )
+            .catch(() => []);
+          const existing = (running ?? []).find(
+            (row) => row.profileId === backendId && row.running,
           );
-          const terminal = (list ?? []).find((item) => item.kind === "terminal-backend");
-          if (!terminal) {
+          if (existing) {
+            terminalId = existing.terminalId;
+          } else {
+            const started = await core.invoke<{ id: string }>(
+              "terminal_backend_start_saved",
+              { backendId, workspace: get().workspace },
+            );
+            terminalId = started?.id ?? null;
+          }
+          if (!terminalId) {
             set({ error: "请先启动终端托管后端" });
             return;
           }
           await core.invoke("terminal_input", {
-            id: terminal.id,
+            id: terminalId,
             data: `${preview.seed.text}\r`,
           });
           set({ notice: "已发送到终端（有损续接），原会话已保留" });
@@ -2599,6 +2996,10 @@ function createState(
       if (!preview) return;
       if (get().readOnly) {
         set({ error: "只读连接无法创建会话" });
+        return;
+      }
+      if (!preview.targetBackendId) {
+        set({ error: "请选择接力目标后端" });
         return;
       }
       set({ handoff: null });
@@ -2645,63 +3046,152 @@ function createState(
         });
         const created: FanoutLane[] = [];
         const now = new Date().toISOString();
-        for (const lane of plan.lanes) {
-          let workspacePath = lane.workspace;
-          if (lane.isolation.kind === "worktree" && isTauri()) {
-            const core = await import("@tauri-apps/api/core");
-            const name = lane.isolation.path.split(/[\\/]/).pop() ?? lane.threadId;
-            workspacePath = await core.invoke<string>(
-              "workspace_git_worktree_create",
-              { workspace: get().workspace, name },
-            );
-          }
-          await upsertThread({
-            threadId: lane.threadId,
-            backendId: lane.backendId,
-            workspace: workspacePath,
-            workspaceScope: get().workspaceScope,
-            hostId: "local",
-            title: text.trim().slice(0, 60) || lane.name,
-            relation: "main",
-            isolation:
+        const usePool = isTauri() && isFeatureEnabled("MultiBackend");
+        if (usePool) {
+          const core = await import("@tauri-apps/api/core");
+          const prepared: Array<{
+            lane: FanoutLane;
+            workspacePath: string;
+            conn: AcpConnection;
+            sessionId: string;
+          }> = [];
+          for (const lane of plan.lanes) {
+            let workspacePath = lane.workspace;
+            if (lane.isolation.kind === "worktree") {
+              const name = lane.isolation.path.split(/[\\/]/).pop() ?? lane.threadId;
+              workspacePath = await core.invoke<string>(
+                "workspace_git_worktree_create",
+                { workspace: get().workspace, name },
+              );
+            }
+            const isolation =
               lane.isolation.kind === "worktree"
-                ? { kind: "worktree", path: workspacePath }
-                : { kind: "shared" },
-            createdAt: now,
-            updatedAt: now,
-          });
-          created.push({ ...lane, workspace: workspacePath });
-          if (isTauri()) {
-            if (lane.backendId !== backendScope()) {
+                ? { kind: "worktree" as const, path: workspacePath }
+                : { kind: "shared" as const };
+            await upsertThread({
+              threadId: lane.threadId,
+              backendId: lane.backendId,
+              workspace: workspacePath,
+              workspaceScope: get().workspaceScope,
+              hostId: "local",
+              title: text.trim().slice(0, 60) || lane.name,
+              relation: "main",
+              isolation,
+              createdAt: now,
+              updatedAt: now,
+            });
+            const conn = await ensureConnectionFor(lane.backendId);
+            const mcpServers = await resolveMcpServers(lane.backendId);
+            const session = await conn.newSession(
+              workspacePath,
+              mcpServers,
+              undefined,
+              lane.threadId,
+            );
+            await upsertThread({
+              threadId: lane.threadId,
+              backendId: lane.backendId,
+              acpSessionId: session.sessionId,
+              workspace: workspacePath,
+              workspaceScope: get().workspaceScope,
+              hostId: "local",
+              title: text.trim().slice(0, 60) || lane.name,
+              relation: "main",
+              isolation,
+              createdAt: now,
+              updatedAt: now,
+            });
+            threadIdBySession.set(
+              `${lane.backendId}:${session.sessionId}`,
+              lane.threadId,
+            );
+            prepared.push({ lane, workspacePath, conn, sessionId: session.sessionId });
+            created.push({ ...lane, workspace: workspacePath });
+          }
+          for (const lane of prepared) {
+            const blocks = promptContent(text, []);
+            void lane.conn.prompt(lane.sessionId, blocks).catch((error) => {
+              logError("fanout-prompt", error);
+            });
+          }
+          const last = prepared[prepared.length - 1];
+          if (last) {
+            set({
+              workspace: last.workspacePath,
+              currentId: last.sessionId,
+              currentThreadId: last.lane.threadId,
+              status: "ready",
+              error: null,
+            });
+          }
+        } else {
+          for (const lane of plan.lanes) {
+            let workspacePath = lane.workspace;
+            if (lane.isolation.kind === "worktree" && isTauri()) {
               const core = await import("@tauri-apps/api/core");
-              await core.invoke("backend_select", { id: lane.backendId });
-              await get().resetBackend();
+              const name = lane.isolation.path.split(/[\\/]/).pop() ?? lane.threadId;
+              workspacePath = await core.invoke<string>(
+                "workspace_git_worktree_create",
+                { workspace: get().workspace, name },
+              );
             }
-            set({ workspace: workspacePath, error: null });
-            await get().newSession();
-            if (get().error) {
-              throw new Error(get().error ?? "并行线程创建失败");
-            }
-            const sessionId = get().currentId;
-            if (sessionId) {
-              await upsertThread({
-                threadId: lane.threadId,
-                backendId: lane.backendId,
-                acpSessionId: sessionId,
-                workspace: workspacePath,
-                workspaceScope: get().workspaceScope,
-                hostId: "local",
-                title: text.trim().slice(0, 60) || lane.name,
-                relation: "main",
-                isolation:
-                  lane.isolation.kind === "worktree"
-                    ? { kind: "worktree", path: workspacePath }
-                    : { kind: "shared" },
-                createdAt: now,
-                updatedAt: now,
-              });
-              set({ currentThreadId: lane.threadId });
-              await get().send(text, []);
+            await upsertThread({
+              threadId: lane.threadId,
+              backendId: lane.backendId,
+              workspace: workspacePath,
+              workspaceScope: get().workspaceScope,
+              hostId: "local",
+              title: text.trim().slice(0, 60) || lane.name,
+              relation: "main",
+              isolation:
+                lane.isolation.kind === "worktree"
+                  ? { kind: "worktree", path: workspacePath }
+                  : { kind: "shared" },
+              createdAt: now,
+              updatedAt: now,
+            });
+            created.push({ ...lane, workspace: workspacePath });
+            if (isTauri()) {
+              if (lane.backendId !== backendScope()) {
+                const core = await import("@tauri-apps/api/core");
+                await core.invoke("backend_select", { id: lane.backendId });
+                await get().resetBackend();
+              }
+              set({ workspace: workspacePath, error: null });
+              nextNewSessionThreadId = lane.threadId;
+              try {
+                await get().newSession();
+              } finally {
+                nextNewSessionThreadId = null;
+              }
+              if (get().error) {
+                throw new Error(get().error ?? "并行线程创建失败");
+              }
+              const sessionId = get().currentId;
+              if (sessionId) {
+                await upsertThread({
+                  threadId: lane.threadId,
+                  backendId: lane.backendId,
+                  acpSessionId: sessionId,
+                  workspace: workspacePath,
+                  workspaceScope: get().workspaceScope,
+                  hostId: "local",
+                  title: text.trim().slice(0, 60) || lane.name,
+                  relation: "main",
+                  isolation:
+                    lane.isolation.kind === "worktree"
+                      ? { kind: "worktree", path: workspacePath }
+                      : { kind: "shared" },
+                  createdAt: now,
+                  updatedAt: now,
+                });
+                threadIdBySession.set(
+                  `${lane.backendId}:${sessionId}`,
+                  lane.threadId,
+                );
+                set({ currentThreadId: lane.threadId });
+                await get().send(text, []);
+              }
             }
           }
         }
@@ -2727,8 +3217,36 @@ function createState(
     },
 
     async cancelThreadSessions(sessionIds) {
+      let backendBySession = new Map<string, string>();
+      try {
+        const file = await listThreads();
+        backendBySession = new Map(
+          file.threads
+            .filter((thread) => thread.acpSessionId)
+            .map((thread) => [thread.acpSessionId as string, thread.backendId]),
+        );
+      } catch {
+        // Fall back to cancelling every pooled connection.
+      }
       for (const sessionId of sessionIds) {
-        for (const conn of connections.values()) {
+        const backendId = backendBySession.get(sessionId);
+        void settleDelegationTurn(sessionId, "cancelled", backendId);
+        const targets: AcpConnection[] = [];
+        if (backendId) {
+          const pooled = connections.get(backendId);
+          if (pooled) {
+            targets.push(pooled);
+          } else {
+            try {
+              targets.push(await ensureConnectionFor(backendId));
+            } catch {
+              // The runtime may already be stopped.
+            }
+          }
+        } else {
+          targets.push(...connections.values());
+        }
+        for (const conn of targets) {
           try {
             await conn.cancel(sessionId);
           } catch {
@@ -2748,6 +3266,37 @@ function createState(
         }
         return result.code;
       }
+      if (isTauri()) {
+        try {
+          const core = await import("@tauri-apps/api/core");
+          const saved = await core.invoke<DelegationGate | null>(
+            "orchestration_answer_gate",
+            { gateId, answer: result.gate.resolution },
+          );
+          set({
+            delegationGates: get().delegationGates.map((item) =>
+              item.gateId === gateId && saved && typeof saved === "object"
+                ? {
+                    ...item,
+                    ...saved,
+                    options: saved.options ?? item.options,
+                  }
+                : item,
+            ),
+            error: null,
+          });
+          return "ok";
+        } catch (error) {
+          const message = errorMessage(error);
+          if (message.includes("answer_conflict")) {
+            set({ error: "answer_conflict：已有不同决议" });
+            return "answer_conflict";
+          }
+          if (message.includes("不在选项")) return "invalid_option";
+          set({ error: message });
+          return "empty";
+        }
+      }
       set({
         delegationGates: get().delegationGates.map((item) =>
           item.gateId === gateId ? result.gate : item,
@@ -2755,6 +3304,129 @@ function createState(
         error: null,
       });
       return "ok";
+    },
+
+    async answerDelegationAsk(messageId, answer) {
+      const trimmed = answer.trim();
+      if (!trimmed) return "empty";
+      const ask = get().delegationAsks.find((item) => item.messageId === messageId);
+      if (!ask) return "empty";
+      if (ask.answer !== undefined) {
+        if (ask.answer === trimmed) return "ok";
+        set({ error: "answer_conflict：已有不同回答" });
+        return "answer_conflict";
+      }
+      if (isTauri()) {
+        try {
+          const core = await import("@tauri-apps/api/core");
+          const saved = await core.invoke<{
+            answer?: string;
+            answeredBy?: string;
+          } | null>("orchestration_answer_ask", {
+            messageId,
+            answer: trimmed,
+          });
+          set({
+            delegationAsks: get().delegationAsks.map((item) =>
+              item.messageId === messageId
+                ? {
+                    ...item,
+                    answer: saved?.answer ?? trimmed,
+                    answeredBy: saved?.answeredBy ?? "user",
+                  }
+                : item,
+            ),
+            error: null,
+          });
+          return "ok";
+        } catch (error) {
+          const message = errorMessage(error);
+          if (message.includes("answer_conflict")) {
+            set({ error: "answer_conflict：已有不同回答" });
+            return "answer_conflict";
+          }
+          set({ error: message });
+          return "empty";
+        }
+      }
+      set({
+        delegationAsks: get().delegationAsks.map((item) =>
+          item.messageId === messageId
+            ? { ...item, answer: trimmed, answeredBy: "user" }
+            : item,
+        ),
+        error: null,
+      });
+      return "ok";
+    },
+
+    async deliverDelegationWakes(messages, threads) {
+      if (!isTauri()) return;
+      const pending = messages.filter(
+        (message) =>
+          message.deliveryState === "pending" && Boolean(message.parentThreadId),
+      );
+      if (pending.length === 0) return;
+      let core: typeof import("@tauri-apps/api/core");
+      try {
+        core = await import("@tauri-apps/api/core");
+      } catch {
+        return;
+      }
+      const activeBackendId = bootstrap?.backendId || BUNDLED_BACKEND_ID;
+      for (const message of pending) {
+        if (wakeInFlight.has(message.messageId)) continue;
+        const parent = threads.find(
+          (thread) => thread.threadId === message.parentThreadId,
+        );
+        if (!parent || !parent.acpSessionId) continue;
+        const sessionId = parent.acpSessionId;
+        const isActiveBackend = parent.backendId === activeBackendId;
+        wakeInFlight.add(message.messageId);
+        try {
+          const idle = isIdleSession(sessionId);
+          const mode = idle ? "prompt" : "queued";
+          const claimed = await core.invoke<DelegationWakeMessage | null>(
+            "orchestration_claim_wake",
+            { messageId: message.messageId, mode },
+          );
+          if (!claimed) continue;
+          if (mode === "queued") {
+            enqueueMessage(sessionId, message.body, []);
+            await core.invoke("orchestration_ack_wake", {
+              messageId: message.messageId,
+              state: "queued",
+            });
+            continue;
+          }
+          try {
+            if (isActiveBackend && get().currentId === sessionId) {
+              await promptNow(message.body, []);
+            } else {
+              const conn = isActiveBackend
+                ? await ensureConnection()
+                : await ensureConnectionFor(parent.backendId);
+              await conn.prompt(sessionId, promptContent(message.body, []));
+            }
+            await core.invoke("orchestration_ack_wake", {
+              messageId: message.messageId,
+              state: "delivered",
+            });
+          } catch (error) {
+            logError("delegation-wake-deliver", error);
+            await core
+              .invoke("orchestration_ack_wake", {
+                messageId: message.messageId,
+                state: "pending",
+              })
+              .catch(() => {});
+          }
+        } catch (error) {
+          logError("delegation-wake-claim", error);
+        } finally {
+          wakeInFlight.delete(message.messageId);
+        }
+      }
     },
 
     async renameSession(id, title) {
@@ -2993,7 +3665,7 @@ function createState(
         await conn.loadSession(
           id,
           cwdForSession(id),
-          resolveMcpServers(),
+          await resolveMcpServers(),
         );
         return replayCaptures.get(id) ?? items;
       } finally {
@@ -3010,9 +3682,12 @@ function createState(
           // Its own load is replaying right now, so the view stays empty and
           // the replay the in-flight load already owns fills it.
           saveLeavingSnapshot(id);
+          const inFlightThreadId = isTauri()
+            ? await ensureThreadBinding(id)
+            : threadIdFor(id);
           set({
             currentId: id,
-          currentThreadId: threadIdFor(id),
+          currentThreadId: inFlightThreadId,
             items: [],
             usage: null,
 
@@ -3041,10 +3716,11 @@ function createState(
         return { usageBySession };
       });
       saveLeavingSnapshot(id);
-      const snapshot = takeSnapshot(sessionSnapshots, threadIdFor(id));
+      const openThreadId = isTauri() ? await ensureThreadBinding(id) : threadIdFor(id);
+      const snapshot = takeSnapshot(sessionSnapshots, openThreadId);
       set({
         currentId: id,
-          currentThreadId: threadIdFor(id),
+          currentThreadId: openThreadId,
         items: snapshot ? [...snapshot.items] : [],
         usage: snapshot?.usage ?? null,
 
@@ -3065,13 +3741,20 @@ function createState(
         openReplayCaptures.set(id, openCapture);
       }
       try {
+        const capabilityTarget = capabilityIdentity();
         const conn = await ensureConnection();
         const cwd = cwdForSession(id);
         const loaded = await conn.loadSession(
           id,
           cwd,
-          resolveMcpServers(),
+          await resolveMcpServers(),
         );
+        if (loaded.modes) {
+          recordCapabilityProbeFor("modes", true, capabilityTarget);
+        }
+        if (Array.isArray(loaded.configOptions)) {
+          recordCapabilityProbeFor("configOptions", true, capabilityTarget);
+        }
         if (openCapture) {
           const capturedReplay = openReplayCaptures.get(id) ?? openCapture;
           openReplayCaptures.delete(id);
@@ -3506,6 +4189,7 @@ function createState(
       if (sessionId) notifyIdle(sessionId);
       if (sessionId && activeConnection()) {
         await activeConnection()!.cancel(sessionId);
+        void settleDelegationTurn(sessionId, "cancelled");
       }
     },
 
@@ -3844,7 +4528,7 @@ export function nextBranchName(
 }
 
 export function createAppStore(
-  connectionFactory: () => Promise<AcpConnection>,
+  connectionFactory: (boot?: Bootstrap) => Promise<AcpConnection>,
   bootstrap: Bootstrap | (() => Promise<Bootstrap>),
 ) {
   const provider =
@@ -3858,8 +4542,8 @@ export const useAppStore = create<AppState>()((set, get) =>
   createState(
     set,
     get,
-    async () => {
-      const boot = await resolveBootstrap();
+    async (provided?: Bootstrap) => {
+      const boot = provided ?? (await resolveBootstrap());
       // Empty is a real backend state, not a crash: `usableAcpUrl` turns it into
       // the sentence the banner shows (F-3).
       return connectAcp({

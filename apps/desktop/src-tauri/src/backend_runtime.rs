@@ -170,6 +170,22 @@ impl RuntimeRegistry {
         self.with_entry(backend_id, |entry| entry.proxy.take())
     }
 
+    /// Drops every runtime's bridge (used on application exit so each loopback
+    /// listener and live tunnel is closed even for pooled runtimes).
+    pub fn drop_all_proxies(&self) {
+        let proxies: Vec<crate::acp_bridge::AcpBridge> = {
+            let mut entries = self
+                .entries
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            entries
+                .values_mut()
+                .filter_map(|entry| entry.proxy.take())
+                .collect()
+        };
+        drop(proxies);
+    }
+
     pub fn snapshot(&self, backend_id: &str) -> RuntimeSnapshot {
         self.with_entry(backend_id, |entry| RuntimeSnapshot {
             backend_id: backend_id.to_string(),

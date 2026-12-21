@@ -36,6 +36,10 @@ interface OrchestrationFile {
     body: string;
     answer?: string;
     answeredBy?: string;
+    parentThreadId?: string;
+    deliveryState?: string;
+    deliveryAttempts?: number;
+    deliveredAt?: string;
   }>;
   gates: Array<DelegationGate>;
 }
@@ -60,6 +64,9 @@ export function DelegationDock({ rootThreadId }: { rootThreadId: string }) {
   const setDelegationState = useAppStore((state) => state.setDelegationState);
   const setDelegatedSessions = useAppStore((state) => state.setDelegatedSessions);
   const cancelThreadSessions = useAppStore((state) => state.cancelThreadSessions);
+  const answerDelegationGate = useAppStore((state) => state.answerDelegationGate);
+  const answerDelegationAsk = useAppStore((state) => state.answerDelegationAsk);
+  const deliverDelegationWakes = useAppStore((state) => state.deliverDelegationWakes);
   const [threads, setThreads] = useState<DelegationThreadNode[]>([]);
   const [tasks, setTasks] = useState<DelegationTask[]>([]);
   const [dispatches, setDispatches] = useState<DelegationDispatch[]>([]);
@@ -103,15 +110,46 @@ export function DelegationDock({ rootThreadId }: { rootThreadId: string }) {
       setGates(orchestration.gates);
       setDelegationState(mappedAsks, orchestration.gates);
       setDelegatedSessions(childMap);
+      void deliverDelegationWakes(
+        (orchestration.messages ?? []).filter((message) => message.kind === "wake"),
+        nodes,
+      ).catch((error) => logError("delegation-wakes", error));
     } catch (error) {
       logError("delegation-dock", error);
     }
-  }, [rootThreadId, setDelegatedSessions, setDelegationState]);
+  }, [
+    rootThreadId,
+    deliverDelegationWakes,
+    setDelegatedSessions,
+    setDelegationState,
+  ]);
 
   useEffect(() => {
     void load();
     const timer = window.setInterval(() => void load(), 3000);
-    return () => window.clearInterval(timer);
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    if (isTauri()) {
+      void import("@tauri-apps/api/event")
+        .then(({ listen }) =>
+          listen("orchestration://changed", () => {
+            void load();
+          }),
+        )
+        .then((stop) => {
+          if (typeof stop !== "function") return;
+          if (disposed) stop();
+          else unlisten = stop;
+        })
+        .catch(() => {
+          // Polling above remains the fallback when events are unavailable.
+        });
+    }
+    return () => {
+      disposed = true;
+      unlisten?.();
+      window.clearInterval(timer);
+    };
   }, [load]);
 
   if (!threads.some((thread) => thread.parentThreadId)) return null;
@@ -135,6 +173,14 @@ export function DelegationDock({ rootThreadId }: { rootThreadId: string }) {
             )
             .filter((sessionId): sessionId is string => Boolean(sessionId));
           void cancelThreadSessions(sessionIds);
+        }}
+        onAnswerGate={(gate) => {
+          if (gate.resolution !== undefined) {
+            void answerDelegationGate(gate.gateId, gate.resolution);
+          }
+        }}
+        onAnswerAsk={(ask, answer) => {
+          void answerDelegationAsk(ask.messageId, answer);
         }}
       />
     </div>

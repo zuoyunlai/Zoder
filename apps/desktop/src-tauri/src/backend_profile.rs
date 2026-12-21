@@ -900,7 +900,8 @@ pub(crate) fn build_stdio_command_with_env(
     Ok(built)
 }
 
-/// The values for a stdio profile's declared `env_names`, in declaration order.
+/// The values for a stdio or terminal-hosted profile's declared `env_names`,
+/// in declaration order.
 ///
 /// These are the only environment values an external backend ever sees, and they
 /// come from the credential broker rather than the file. A name without a stored
@@ -911,8 +912,10 @@ pub fn backend_env_values(
     profile: &BackendProfile,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Vec<(String, String)> {
-    let BackendTransport::Stdio { env_names, .. } = &profile.transport else {
-        return Vec::new();
+    let env_names = match &profile.transport {
+        BackendTransport::Stdio { env_names, .. }
+        | BackendTransport::Terminal { env_names, .. } => env_names,
+        _ => return Vec::new(),
     };
     env_names
         .iter()

@@ -25,12 +25,18 @@ const { storeState } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("../../state/store", () => ({
-  useAppStore: (selector: (state: typeof storeState) => unknown) =>
-    selector(storeState),
-}));
+vi.mock("../../state/store", () => {
+  const useAppStore = (selector: (state: typeof storeState) => unknown) =>
+    selector(storeState);
+  (useAppStore as unknown as { getState: () => typeof storeState }).getState =
+    () => storeState;
+  return { useAppStore };
+});
 
-import { resetCapabilityProbes } from "../../backendCapabilities";
+import {
+  recordCapabilityProbe,
+  resetCapabilityProbes,
+} from "../../backendCapabilities";
 import { DiagnosticsSettings } from "./DiagnosticsSettings";
 
 const report = {
@@ -119,6 +125,7 @@ describe("DiagnosticsSettings", () => {
       kind: "bundled",
       state: "ready",
     };
+    recordCapabilityProbe("diagnostics", false);
     render(<DiagnosticsSettings />);
 
     expect(screen.getByRole("status")).toHaveTextContent(

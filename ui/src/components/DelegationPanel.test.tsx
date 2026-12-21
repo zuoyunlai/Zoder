@@ -65,4 +65,24 @@ describe("DelegationPanel (P3 T043)", () => {
     expect(screen.getByText("已决定：yes")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "no" })).toBeNull();
   });
+
+  it("submits an answer for a pending child ask", () => {
+    const onAnswerAsk = vi.fn();
+    render(
+      <DelegationPanel
+        rootThreadId="p1"
+        threads={threads}
+        tasks={tasks}
+        dispatches={dispatches}
+        asks={asks}
+        gates={[]}
+        onAnswerAsk={onAnswerAsk}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("回答子线程问题"), {
+      target: { value: "feature" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
+    expect(onAnswerAsk).toHaveBeenCalledWith(asks[0], "feature");
+  });
 });

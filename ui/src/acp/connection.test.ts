@@ -637,6 +637,32 @@ describe("connectAcp", () => {
     await expect(pending).resolves.toMatchObject({ sessionId: "s1" });
   });
 
+  it("carries the preallocated Zoder thread id in session/new metadata", async () => {
+    const { connection, socket } = await connect();
+
+    const pending = connection.newSession(
+      "C:\\work",
+      [],
+      "code-review",
+      "t-thread-1",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+
+    expect(frame.method).toBe("session/new");
+    expect(frame.params).toEqual({
+      cwd: "C:\\work",
+      mcpServers: [],
+      _meta: {
+        recipeId: "code-review",
+        zoder: { threadId: "t-thread-1" },
+      },
+    });
+
+    socket.respond(frame, { sessionId: "s1" });
+    await expect(pending).resolves.toMatchObject({ sessionId: "s1" });
+  });
+
   it("redacts secrets from exported sessions", async () => {
     const { connection, socket } = await connect();
 

@@ -57,7 +57,9 @@ let serverRequestId = 1000;
 function startDefaultServer() {
   const server = createServer(servePair);
   const wss = new WebSocketServer({ server, path: "/acp" });
-  wss.on("connection", handleDefaultConnection);
+  wss.on("connection", (socket, request) =>
+    handleDefaultConnection(socket, request, wss),
+  );
   server.listen(PORT);
   process.stderr.write(`[fake] listening on ${PORT}\n`);
 }
@@ -97,7 +99,7 @@ function configOptions(provider = "zoder-deepseek") {
   ];
 }
 
-function handleDefaultConnection(socket, request) {
+function handleDefaultConnection(socket, request, wss) {
   const url = new URL(request.url ?? "", `http://127.0.0.1:${PORT}`);
   if (url.searchParams.get("token") !== "test-token") {
     socket.close();
@@ -240,6 +242,7 @@ function handleDefaultConnection(socket, request) {
       case "session/new":
         sessionSeq += 1;
         sessionId = `fake-new-${sessionSeq}`;
+        socket.zoderSessionId = sessionId;
         sessionProvider = "zoder-deepseek";
         conversations.set(sessionId, {
           title: "新会话",
@@ -270,6 +273,7 @@ function handleDefaultConnection(socket, request) {
 
       case "session/load": {
         sessionId = message.params.sessionId;
+        socket.zoderSessionId = sessionId;
         const conversation = conversations.get(sessionId);
         for (const [index, entry] of (conversation?.messages ?? []).entries()) {
           notify({
@@ -525,10 +529,26 @@ function handleDefaultConnection(socket, request) {
       case "session/cancel":
         if (message.params?.sessionId === "child-session") {
           // Cascade stop from the parent reaches a delegated child session.
-          notify({
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "child cancelled" },
-          });
+          // With pooled multi-runtime connections, the child session lives on
+          // its own backend connection; surface the stop notice on every open
+          // session connection so the parent view observes the cascade.
+          for (const client of wss?.clients ?? []) {
+            const targetSessionId = client.zoderSessionId;
+            if (!targetSessionId || client.readyState !== WebSocket.OPEN) continue;
+            client.send(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                method: "session/update",
+                params: {
+                  sessionId: targetSessionId,
+                  update: {
+                    sessionUpdate: "agent_message_chunk",
+                    content: { type: "text", text: "child cancelled" },
+                  },
+                },
+              }),
+            );
+          }
         }
         if (heldPromptId !== null) {
           respond(heldPromptId, { stopReason: "cancelled" });

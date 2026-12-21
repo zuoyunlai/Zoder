@@ -1,10 +1,13 @@
 import { useT } from "../i18n";
-import type { HandoffSeed } from "../handoffSeed";
+import type { HandoffSeed, HandoffTargetOption } from "../handoffSeed";
 
 export interface HandoffPreviewProps {
   seed: HandoffSeed;
   sourceTitle: string;
   targetBackendName: string;
+  targets?: HandoffTargetOption[];
+  selectedTargetId?: string;
+  onTargetChange?: (backendId: string) => void;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -17,6 +20,9 @@ export function HandoffPreview({
   seed,
   sourceTitle,
   targetBackendName,
+  targets = [],
+  selectedTargetId,
+  onTargetChange,
   onConfirm,
   onCancel,
 }: HandoffPreviewProps) {
@@ -35,6 +41,23 @@ export function HandoffPreview({
             sourceTitle,
           )}
         </p>
+        {targets.length > 1 && onTargetChange ? (
+          <label className="flex items-center gap-2 text-xs">
+            <span>{t("目标后端")}</span>
+            <select
+              aria-label={t("目标后端")}
+              value={selectedTargetId ?? targets[0]?.backendId ?? ""}
+              onChange={(event) => onTargetChange(event.target.value)}
+              className="rounded border border-input bg-background px-1.5 py-0.5"
+            >
+              {targets.map((target) => (
+                <option key={target.backendId} value={target.backendId}>
+                  {target.backendName}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <p className="text-xs text-muted-foreground">
           {t("目标后端：{backend}；包含 {included} 条消息，丢弃 {dropped} 条，省略 {attachments} 个附件。")
             .replace("{backend}", targetBackendName)

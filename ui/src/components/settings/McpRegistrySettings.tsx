@@ -175,6 +175,7 @@ export function McpRegistrySettings() {
   const [pasteInputs, setPasteInputs] = useState<Record<string, string>>({});
   const [imports, setImports] = useState<McpImportCandidate[] | null>(null);
   const [importSelected, setImportSelected] = useState<Record<string, boolean>>({});
+  const [importMode, setImportMode] = useState<"copy" | "move">("copy");
   const [hasLegacy, setHasLegacy] = useState(() => {
     try {
       return loadMcpServers().length > 0;
@@ -298,6 +299,17 @@ export function McpRegistrySettings() {
           backendId,
           serverId: entry.serverId,
         });
+      }
+      if (
+        entry.serverId === "zoder" &&
+        entry.hostId === "local" &&
+        workspace
+      ) {
+        try {
+          await invoke("zoder_stub_sync", { workspace });
+        } catch (syncError) {
+          logError("zoder-stub-sync", syncError);
+        }
       }
     });
   }
@@ -436,21 +448,31 @@ export function McpRegistrySettings() {
     void run("import-scan", async () => {
       const scan = await scanMcpImports(workspace || undefined);
       setImports(scan);
-      setImportSelected(Object.fromEntries(scan.map((item) => [item.origin + "|" + item.name, true])));
+      setImportSelected({});
+      setImportMode("copy");
       setNotice(t("已扫描到 {count} 个可导入的 MCP 配置").replace("{count}", String(scan.length)));
     });
   }
 
-  function runImport() {
-    if (!imports) return;
-    const selected = imports.filter(
+  function selectedImports() {
+    return (imports ?? []).filter(
       (item) => item.trusted && importSelected[item.origin + "|" + item.name],
     );
+  }
+
+  function runImport() {
+    if (!imports) return;
+    const selected = selectedImports();
     if (selected.length === 0) return;
     void run("import-apply", async () => {
-      const result = await applyMcpImports({ candidates: selected, mode: "copy", confirm: true });
+      const result = await applyMcpImports({
+        candidates: selected,
+        mode: importMode,
+        confirm: true,
+      });
       setImports(null);
       setImportSelected({});
+      setImportMode("copy");
       setNotice(
         t("已导入 {count} 个 MCP 配置，备份 {backups} 份")
           .replace("{count}", String(result.imported))
@@ -559,6 +581,25 @@ export function McpRegistrySettings() {
           <p className="text-muted-foreground">
             {t("私密值不会随导入复制；导入前会先备份原配置文件。")}
           </p>
+          <label className="flex items-center gap-1">
+            <span>{t("导入方式")}</span>
+            <select
+              aria-label={t("导入方式")}
+              value={importMode}
+              onChange={(event) =>
+                setImportMode(event.target.value === "move" ? "move" : "copy")
+              }
+              className="rounded border border-input bg-background px-1.5 py-0.5"
+            >
+              <option value="copy">{t("复制（保留原配置）")}</option>
+              <option value="move">{t("移动（从原配置移除所选条目）")}</option>
+            </select>
+          </label>
+          {importMode === "move" ? (
+            <p role="note" className="text-[11px] text-amber-600 dark:text-amber-400">
+              {t("移动前会备份原配置文件；只删除你勾选的条目。")}
+            </p>
+          ) : null}
           {imports.length === 0 ? (
             <p className="text-muted-foreground">{t("没有找到可导入的 MCP 配置")}</p>
           ) : (
@@ -587,6 +628,9 @@ export function McpRegistrySettings() {
                       <p className="truncate font-mono text-[11px] text-muted-foreground">
                         {item.transport === "http" ? item.url : `${item.command} ${item.args.join(" ")}`}
                       </p>
+                      <p className="truncate font-mono text-[10px] text-muted-foreground">
+                        {item.origin}
+                      </p>
                       {item.hasSecretValues ? (
                         <p className="text-[11px] text-amber-600 dark:text-amber-400">
                           {t("包含私密值，仅导入名称，请导入后重新设置值")}
@@ -613,7 +657,7 @@ export function McpRegistrySettings() {
             </button>
             <button
               type="button"
-              disabled={busy !== null}
+              disabled={busy !== null || selectedImports().length === 0}
               onClick={runImport}
               className="rounded bg-primary px-2 py-0.5 text-[11px] text-primary-foreground disabled:opacity-50"
             >

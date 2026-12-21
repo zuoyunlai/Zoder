@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { LibraryProjection } from "./LibraryProjection";
@@ -92,5 +92,77 @@ describe("LibraryProjection", () => {
       digest: "digest-link",
       junction: true,
     });
+  });
+
+  it("shows the reviewed plan digest and persists per-backend projection bindings", async () => {
+    let bindings: Array<Record<string, unknown>> = [];
+    route((cmd, args) => {
+      if (cmd === "library_list") return ["demo"];
+      if (cmd === "library_bindings_list") return bindings;
+      if (cmd === "library_binding_set") {
+        bindings = [args.binding as Record<string, unknown>];
+        return bindings;
+      }
+      if (cmd === "library_plan") {
+        return {
+          skill: "demo",
+          canonicalHash: "abc",
+          digest: "digest-reviewed-1",
+          entries: [
+            { target: ".agents/skills", relativeFile: "demo/SKILL.md", action: "will-update" },
+            { target: ".claude/skills", relativeFile: "demo/SKILL.md", action: "no-change" },
+          ],
+        };
+      }
+      return [];
+    });
+    render(<LibraryProjection workspace="G:/demo" />);
+    const delivery = await screen.findByLabelText("投影方式：共享根（.agents/skills）");
+    fireEvent.change(delivery, { target: { value: "junction" } });
+    await screen.findByText("已保存投影绑定");
+    expect(mockedInvoke.mock.calls.find(([cmd]) => cmd === "library_binding_set")?.[1]).toEqual({
+      workspace: "G:/demo",
+      binding: {
+        hostId: "local",
+        backendId: "shared",
+        delivery: "junction",
+        state: "on",
+      },
+    });
+    const enabled = screen.getByLabelText("启用投影：共享根（.agents/skills）");
+    fireEvent.click(enabled);
+    await waitFor(() => {
+      const calls = mockedInvoke.mock.calls.filter(([cmd]) => cmd === "library_binding_set");
+      expect(calls.at(-1)?.[1]).toEqual({
+        workspace: "G:/demo",
+        binding: {
+          hostId: "local",
+          backendId: "shared",
+          delivery: "junction",
+          state: "off",
+        },
+      });
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "查看计划" }));
+    expect(await screen.findByText("digest-reviewed-1")).toBeTruthy();
+    expect(screen.getByText(/后端：共享根/)).toBeTruthy();
+  });
+
+  it("removes every projection with one explicit action", async () => {
+    const removed: string[] = [];
+    route((cmd, args) => {
+      if (cmd === "library_list") return ["demo", "review"];
+      if (cmd === "library_bindings_list") return [];
+      if (cmd === "library_remove") {
+        removed.push(String(args.skill));
+        return { removed: 2, retainedModified: 0 };
+      }
+      return [];
+    });
+    render(<LibraryProjection workspace="G:/demo" />);
+    fireEvent.click(await screen.findByRole("button", { name: "撤销全部投影" }));
+    await screen.findByText("已撤销全部投影：移除 4 份副本，保留 0 份已修改副本");
+    expect(removed).toEqual(["demo", "review"]);
   });
 });

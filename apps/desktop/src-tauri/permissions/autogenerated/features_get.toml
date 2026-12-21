@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-features-get"
+description = "Enables the features_get command without any pre-configured scope."
+commands.allow = ["features_get"]
+
+[[permission]]
+identifier = "deny-features-get"
+description = "Denies the features_get command without any pre-configured scope."
+commands.deny = ["features_get"]

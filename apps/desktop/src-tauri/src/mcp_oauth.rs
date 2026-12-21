@@ -510,6 +510,7 @@ pub fn open_browser(url: &str) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn mcp_oauth_begin(host_id: String, server_id: String) -> Result<AuthStart, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     let registry = crate::mcp_registry::load_registry(&crate::data_root()?)?;
     let entry = registry
         .entries
@@ -636,6 +637,7 @@ fn status_for(host_id: &str, server_id: &str) -> Result<OAuthStatus, String> {
 
 #[tauri::command]
 pub async fn mcp_oauth_complete_loopback(state: String) -> Result<OAuthStatus, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     let listener = pending_flows()
         .lock()
         .map_err(|_| "OAuth 状态锁不可用".to_string())?
@@ -655,6 +657,7 @@ pub async fn mcp_oauth_complete_paste(
     state: String,
     callback: String,
 ) -> Result<OAuthStatus, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     finish_flow(&state, &callback).await
 }
 
@@ -721,6 +724,7 @@ pub fn token_for_bridge(host_id: &str, server_id: &str) -> Option<String> {
 
 #[tauri::command]
 pub fn mcp_oauth_status(host_id: String, server_id: String) -> Result<OAuthStatus, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     status_for(&host_id, &server_id)
 }
 
@@ -756,6 +760,7 @@ pub async fn refresh_for(host_id: &str, server_id: &str) -> Result<TokenSet, Str
 
 #[tauri::command]
 pub async fn mcp_oauth_refresh(host_id: String, server_id: String) -> Result<OAuthStatus, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     refresh_for(&host_id, &server_id).await?;
     status_for(&host_id, &server_id)
 }
@@ -765,6 +770,7 @@ pub async fn mcp_oauth_refresh(host_id: String, server_id: String) -> Result<OAu
 /// re-authorization is required instead of failing silently.
 #[tauri::command]
 pub async fn mcp_oauth_ensure_token(host_id: String, server_id: String) -> Result<String, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     let token = crate::secrets::get_mcp_oauth(&host_id, &server_id, "token");
     let refresh = crate::secrets::get_mcp_oauth(&host_id, &server_id, "refresh").is_some();
     let expires_at = crate::secrets::get_mcp_oauth(&host_id, &server_id, "expires_at")
@@ -783,6 +789,7 @@ pub async fn mcp_oauth_ensure_token(host_id: String, server_id: String) -> Resul
 
 #[tauri::command]
 pub async fn mcp_oauth_sign_out(host_id: String, server_id: String) -> Result<(), String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     if let (Some(token), Some((_, _, _, Some(revocation)))) = (
         crate::secrets::get_mcp_oauth(&host_id, &server_id, "token"),
         cached_metadata(&host_id, &server_id),

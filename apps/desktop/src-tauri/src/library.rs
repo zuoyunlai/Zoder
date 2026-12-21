@@ -25,6 +25,17 @@ pub const VERIFIED_TARGETS: [(&str, &str, bool); 2] = [
 ];
 pub const TARGET_DIRS: [&str; 2] = [VERIFIED_TARGETS[0].0, VERIFIED_TARGETS[1].0];
 
+/// Serializes projection writes per process so two concurrent apply/remove
+/// operations cannot interleave manifest read-modify-write cycles. Binding
+/// writes use the shared persistence lock; this guards target trees/manifests.
+static LIBRARY_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock_library_writes() -> std::sync::MutexGuard<'static, ()> {
+    LIBRARY_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Per-backend/workspace projection binding (P2 T032). `junction` delivery is
 /// local-only; a remote host binding must use copy delivery.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +51,8 @@ pub struct ProjectionBinding {
     pub state: String,
 }
 
+pub const MAX_BINDINGS: usize = 128;
+
 pub fn validate_binding(binding: &ProjectionBinding) -> Result<(), String> {
     if !valid_skill_name(&binding.host_id) || !valid_skill_name(&binding.backend_id) {
         return Err("投影绑定的 hostId 或 backendId 不合法".to_string());
@@ -47,6 +60,9 @@ pub fn validate_binding(binding: &ProjectionBinding) -> Result<(), String> {
     if let Some(workspace) = binding.workspace_id.as_deref() {
         if workspace.trim().is_empty() {
             return Err("投影绑定的 workspaceId 不能为空".to_string());
+        }
+        if workspace.len() > 512 || workspace.chars().any(|c| c.is_control()) {
+            return Err("投影绑定的 workspaceId 过长或包含控制字符".to_string());
         }
     }
     if !matches!(binding.delivery.as_str(), "copy" | "junction") {
@@ -65,50 +81,80 @@ fn bindings_path(workspace: &Path) -> PathBuf {
     workspace.join(".zoder/library/bindings.json")
 }
 
-pub fn load_bindings(workspace: &Path) -> Result<Vec<ProjectionBinding>, String> {
-    let path = bindings_path(workspace);
-    let file: Option<BindingsFile> = crate::persist::load_json(
-        &path,
-        crate::persist::DEFAULT_MAX_BYTES,
-        "library-bindings.corrupt-",
-    )?;
-    Ok(file.map(|file| file.bindings).unwrap_or_default())
-}
-
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize)]
 struct BindingsFile {
-    #[serde(default)]
     version: u32,
     #[serde(default)]
     bindings: Vec<ProjectionBinding>,
 }
 
+impl Default for BindingsFile {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            bindings: Vec::new(),
+        }
+    }
+}
+
+const BINDINGS_VERSION: u32 = 1;
+const BINDINGS_CORRUPT_PREFIX: &str = "library-bindings.corrupt-";
+
+pub fn load_bindings(workspace: &Path) -> Result<Vec<ProjectionBinding>, String> {
+    let path = bindings_path(workspace);
+    match crate::persist::load_json::<BindingsFile>(
+        &path,
+        crate::persist::DEFAULT_MAX_BYTES,
+        BINDINGS_CORRUPT_PREFIX,
+    )? {
+        Some(file) if file.version == BINDINGS_VERSION => Ok(file.bindings),
+        Some(file) => Err(format!(
+            "{} 的版本 {} 不受支持",
+            path.display(),
+            file.version
+        )),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Serializes binding writes through the shared persistence lock (single
+/// writer, atomic rename, corrupt backup, size cap) so concurrent toggles from
+/// the UI cannot lose each other's updates (NFR-008).
 pub fn set_binding(
     workspace: &Path,
     binding: ProjectionBinding,
 ) -> Result<Vec<ProjectionBinding>, String> {
+    let _guard = lock_library_writes();
     validate_binding(&binding)?;
-    let mut bindings = load_bindings(workspace)?;
-    if let Some(existing) = bindings.iter_mut().find(|existing| {
-        existing.host_id == binding.host_id
-            && existing.backend_id == binding.backend_id
-            && existing.workspace_id == binding.workspace_id
-    }) {
-        *existing = binding;
-    } else {
-        bindings.push(binding);
-    }
-    let file = BindingsFile {
-        version: 1,
-        bindings: bindings.clone(),
-    };
-    let bytes = serde_json::to_vec_pretty(&file).map_err(|error| error.to_string())?;
-    if let Some(parent) = bindings_path(workspace).parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    crate::fsutil::atomic_write(&bindings_path(workspace), &bytes)
-        .map_err(|error| error.to_string())?;
-    Ok(bindings)
+    let path = bindings_path(workspace);
+    crate::persist::with_locked_file::<BindingsFile, Result<Vec<ProjectionBinding>, String>>(
+        &path,
+        crate::persist::DEFAULT_MAX_BYTES,
+        BINDINGS_CORRUPT_PREFIX,
+        |file| {
+            if file.version != 0 && file.version != BINDINGS_VERSION {
+                return Err(format!(
+                    "{} 的版本 {} 不受支持",
+                    path.display(),
+                    file.version
+                ));
+            }
+            file.version = BINDINGS_VERSION;
+            if let Some(existing) = file.bindings.iter_mut().find(|existing| {
+                existing.host_id == binding.host_id
+                    && existing.backend_id == binding.backend_id
+                    && existing.workspace_id == binding.workspace_id
+            }) {
+                *existing = binding.clone();
+            } else {
+                if file.bindings.len() >= MAX_BINDINGS {
+                    return Err(format!("投影绑定数量超过上限（{MAX_BINDINGS}）"));
+                }
+                file.bindings.push(binding.clone());
+            }
+            Ok(file.bindings.clone())
+        },
+    )?
 }
 
 fn contains_secret_marker(content: &str) -> bool {
@@ -343,6 +389,44 @@ fn is_link_path(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+fn target_backends(target: &str) -> &'static [&'static str] {
+    match target {
+        ".agents/skills" => &["shared", "bundled", "goose"],
+        ".claude/skills" => &["claude-code", "claude"],
+        _ => &[],
+    }
+}
+
+fn workspace_id_matches(binding: &ProjectionBinding, workspace: &Path) -> bool {
+    let Some(id) = binding.workspace_id.as_deref() else {
+        return true;
+    };
+    if id == workspace.to_string_lossy() {
+        return true;
+    }
+    fs::canonicalize(workspace)
+        .ok()
+        .is_some_and(|canonical| id == canonical.to_string_lossy())
+}
+
+/// Most specific local binding for a target in this workspace (sparse
+/// workspace override wins over the global host binding).
+fn effective_binding<'a>(
+    bindings: &'a [ProjectionBinding],
+    workspace: &Path,
+    target: &str,
+) -> Option<&'a ProjectionBinding> {
+    let backends = target_backends(target);
+    bindings
+        .iter()
+        .filter(|binding| {
+            binding.host_id == "local"
+                && backends.contains(&binding.backend_id.as_str())
+                && workspace_id_matches(binding, workspace)
+        })
+        .max_by_key(|binding| binding.workspace_id.is_some())
+}
+
 /// Plans a projection update. When `link` is true, directory links
 /// (junction/symlink) are planned for new targets; if creating a link fails at
 /// apply time the target falls back to a copy. Existing non-link directories
@@ -365,9 +449,25 @@ pub fn plan_update_with_options(
     let relative_file = format!("{name}/SKILL.md");
     let mut entries = Vec::new();
     let canonical_rel = format!("{LIBRARY_SKILLS_DIR}/{name}");
+    let bindings = load_bindings(workspace)?;
     for target in TARGET_DIRS {
         let manifest = load_manifest(&manifest_path(workspace, target))?;
-        if link {
+        let binding = effective_binding(&bindings, workspace, target);
+        if binding.is_some_and(|binding| binding.state == "off") {
+            entries.push(PlanEntry {
+                target: target.to_string(),
+                relative_file: name.to_string(),
+                action: PlanAction::LeftAlone,
+                reason: Some("投影绑定已关闭该目标".to_string()),
+            });
+            continue;
+        }
+        let target_link = match binding.map(|binding| binding.delivery.as_str()) {
+            Some("junction") => true,
+            Some("copy") => false,
+            _ => link,
+        };
+        if target_link {
             let target_dir = workspace.join(target).join(name);
             let (action, reason) = match fs::symlink_metadata(&target_dir) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -378,12 +478,13 @@ pub fn plan_update_with_options(
                     if is_link_metadata(&metadata)
                         && manifest.links.get(name).map(String::as_str)
                             == Some(canonical_rel.as_str())
+                        && link_points_to_canonical(workspace, &target_dir, name)
                     {
                         (PlanAction::NoChange, None)
                     } else if is_link_metadata(&metadata) {
                         (
                             PlanAction::LeftAlone,
-                            Some("目标路径是用户创建的链接，未由 Zoder 管理".to_string()),
+                            Some("目标链接指向已变化或不是 Zoder 管理的链接".to_string()),
                         )
                     } else {
                         (
@@ -481,9 +582,108 @@ fn canonical_inside(workspace: &Path, path: &Path) -> bool {
     resolved.starts_with(root)
 }
 
+/// True when the recorded directory link still resolves to the canonical skill
+/// directory for `name` (a retargeted junction/symlink was modified by the user
+/// and must not be treated as Zoder-owned).
+fn link_points_to_canonical(workspace: &Path, target_dir: &Path, name: &str) -> bool {
+    let expected = workspace.join(LIBRARY_SKILLS_DIR).join(name);
+    let (Ok(expected), Ok(actual)) = (fs::canonicalize(expected), fs::canonicalize(target_dir))
+    else {
+        return false;
+    };
+    expected == actual && canonical_inside(workspace, &expected)
+}
+
 #[cfg(windows)]
 fn create_dir_link(source: &Path, destination: &Path) -> std::io::Result<()> {
-    std::os::windows::fs::symlink_dir(source, destination)
+    use std::io::Write;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{GetLastError, HANDLE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+    use windows_sys::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+    let source = fs::canonicalize(source)?;
+    let canonical_text = source.to_string_lossy().into_owned();
+    // `canonicalize` returns the `\\?\` Win32 prefix; NT mount points expect
+    // the `\??\` prefix with the path already normalized.
+    let target_text = if let Some(rest) = canonical_text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = canonical_text.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        canonical_text
+    };
+    let substitute: Vec<u16> = format!(r"\??\{target_text}")
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let print: Vec<u16> = target_text
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let substitute_bytes = substitute.len() * 2;
+    let print_bytes = print.len() * 2;
+    let data_len = 8 + substitute_bytes + print_bytes;
+    if data_len > u16::MAX as usize {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "junction target path is too long",
+        ));
+    }
+
+    fs::create_dir(destination)?;
+    let cleanup = |error: std::io::Error| {
+        let _ = fs::remove_dir(destination);
+        error
+    };
+
+    let mut buffer = Vec::with_capacity(8 + data_len);
+    buffer.extend_from_slice(&IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
+    buffer.extend_from_slice(&(data_len as u16).to_le_bytes());
+    buffer.extend_from_slice(&0u16.to_le_bytes());
+    buffer.extend_from_slice(&0u16.to_le_bytes());
+    buffer.extend_from_slice(&((substitute_bytes - 2) as u16).to_le_bytes());
+    buffer.extend_from_slice(&(substitute_bytes as u16).to_le_bytes());
+    buffer.extend_from_slice(&((print_bytes - 2) as u16).to_le_bytes());
+    for unit in &substitute {
+        buffer.extend_from_slice(&unit.to_le_bytes());
+    }
+    for unit in &print {
+        buffer.extend_from_slice(&unit.to_le_bytes());
+    }
+
+    let handle = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(destination)
+        .map_err(cleanup)?;
+    let mut returned = 0u32;
+    let ok = unsafe {
+        DeviceIoControl(
+            handle.as_raw_handle() as HANDLE,
+            FSCTL_SET_REPARSE_POINT,
+            buffer.as_ptr() as *const core::ffi::c_void,
+            buffer.len() as u32,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        let error = std::io::Error::from_raw_os_error(unsafe { GetLastError() } as i32);
+        return Err(cleanup(error));
+    }
+    // Flush the directory handle before closing so the reparse point is durable.
+    let mut handle = handle;
+    let _ = handle.flush();
+    Ok(())
 }
 
 pub fn apply_plan_with_options(
@@ -493,6 +693,7 @@ pub fn apply_plan_with_options(
     trusted: bool,
     link: bool,
 ) -> Result<ApplyOutcome, String> {
+    let _guard = lock_library_writes();
     let plan = plan_update_with_options(workspace, name, trusted, link)?;
     if plan.digest != expected_digest {
         return Err("Changed since you reviewed it".to_string());
@@ -504,6 +705,7 @@ pub fn apply_plan_with_options(
     let mut fallback_copied = 0;
     let mut skipped = 0;
     let canonical_rel = format!("{LIBRARY_SKILLS_DIR}/{name}");
+    let backup_batch = backup_root(workspace);
     for entry in &plan.entries {
         match entry.action {
             PlanAction::WillLink => {
@@ -516,7 +718,7 @@ pub fn apply_plan_with_options(
                         && canonical_inside(workspace, &canonical_dir)
                         && canonical_inside(workspace, parent)
                         && create_dir_link(&canonical_dir, &target_dir).is_ok()
-                        && canonical_inside(workspace, &target_dir)
+                        && link_points_to_canonical(workspace, &target_dir, name)
                 } else {
                     false
                 };
@@ -555,9 +757,7 @@ pub fn apply_plan_with_options(
                 let manifest_file = manifest_path(workspace, &entry.target);
                 let mut manifest = load_manifest(&manifest_file)?;
                 if target_file.exists() && !is_symlink(&target_file) {
-                    let backup = backup_root(workspace)
-                        .join(&entry.target)
-                        .join(&entry.relative_file);
+                    let backup = backup_batch.join(&entry.target).join(&entry.relative_file);
                     if let Some(parent) = backup.parent() {
                         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
                     }
@@ -590,6 +790,7 @@ pub fn apply_plan_with_options(
 /// matches what Zoder wrote. Foreign or user-modified copies (and directories)
 /// are left alone and counted.
 pub fn remove_skill(workspace: &Path, name: &str) -> Result<RemoveOutcome, String> {
+    let _guard = lock_library_writes();
     if !valid_skill_name(name) {
         return Err("技能名称不合法".to_string());
     }
@@ -606,7 +807,11 @@ pub fn remove_skill(workspace: &Path, name: &str) -> Result<RemoveOutcome, Strin
                 .parent()
                 .map(|parent| canonical_inside(workspace, parent))
                 .unwrap_or(false);
-            if recorded_dir == expected && is_link_path(&target_dir) && inside {
+            if recorded_dir == expected
+                && is_link_path(&target_dir)
+                && inside
+                && link_points_to_canonical(workspace, &target_dir, name)
+            {
                 let _ = fs::remove_dir(&target_dir);
                 if fs::symlink_metadata(&target_dir).is_err() {
                     manifest.links.remove(name);
@@ -704,6 +909,7 @@ pub fn sync_zoder_stub(
     granted_backends: &[String],
     trusted: bool,
 ) -> Result<StubOutcome, String> {
+    let _guard = lock_library_writes();
     if !trusted {
         return Err("工作区未受信任，不能投影技能".to_string());
     }
@@ -780,11 +986,49 @@ fn workspace_trusted(state: &crate::goose::BackendState, workspace: &str) -> boo
     )
 }
 
+/// Backends on the local host whose Zoder MCP grant is currently on.
+pub fn granted_zoder_backends(root: &Path) -> Vec<String> {
+    crate::mcp_registry::load_grants(root)
+        .map(|grants| {
+            grants
+                .grants
+                .iter()
+                .filter(|grant| {
+                    grant.host_id == "local"
+                        && grant.server_id == crate::zoder_mcp::ZODER_SERVER_ID
+                        && grant.state == "on"
+                        && grant.workspace_id.is_none()
+                })
+                .map(|grant| grant.backend_id.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Syncs the `zoder-guide` stub skill for the current Zoder MCP grants.
+/// Best-effort from the UI: untrusted workspaces are refused and unchanged.
+#[tauri::command]
+pub fn zoder_stub_sync(
+    workspace: String,
+    state: tauri::State<'_, crate::goose::BackendState>,
+) -> Result<StubOutcome, String> {
+    crate::features::require(crate::features::ZODER_MCP)?;
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
+    let trusted = workspace_trusted(&state, &workspace);
+    let root = crate::data_root()?;
+    sync_zoder_stub(
+        Path::new(&workspace),
+        &granted_zoder_backends(&root),
+        trusted,
+    )
+}
+
 #[tauri::command]
 pub fn library_list(
     workspace: String,
     state: tauri::State<'_, crate::goose::BackendState>,
 ) -> Result<Vec<String>, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     let _ = state;
     Ok(list_skills(Path::new(&workspace)))
 }
@@ -796,6 +1040,7 @@ pub fn library_plan(
     junction: Option<bool>,
     state: tauri::State<'_, crate::goose::BackendState>,
 ) -> Result<UpdatePlan, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     let trusted = workspace_trusted(&state, &workspace);
     if junction.unwrap_or(false) {
         plan_update_with_options(Path::new(&workspace), &skill, trusted, true)
@@ -812,6 +1057,7 @@ pub fn library_apply(
     junction: Option<bool>,
     state: tauri::State<'_, crate::goose::BackendState>,
 ) -> Result<ApplyOutcome, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     let trusted = workspace_trusted(&state, &workspace);
     if junction.unwrap_or(false) {
         apply_plan_with_options(Path::new(&workspace), &skill, &digest, trusted, true)
@@ -822,11 +1068,13 @@ pub fn library_apply(
 
 #[tauri::command]
 pub fn library_remove(workspace: String, skill: String) -> Result<RemoveOutcome, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     remove_skill(Path::new(&workspace), &skill)
 }
 
 #[tauri::command]
 pub fn library_bindings_list(workspace: String) -> Result<Vec<ProjectionBinding>, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     load_bindings(Path::new(&workspace))
 }
 
@@ -835,6 +1083,7 @@ pub fn library_binding_set(
     workspace: String,
     binding: ProjectionBinding,
 ) -> Result<Vec<ProjectionBinding>, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     set_binding(Path::new(&workspace), binding)
 }
 
@@ -844,6 +1093,7 @@ pub fn library_copy_remote(
     skill: String,
     destination: String,
 ) -> Result<String, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     copy_skill_to_remote(Path::new(&workspace), &skill, Path::new(&destination))
         .map(|path| path.to_string_lossy().into_owned())
 }
@@ -905,18 +1155,21 @@ mod tests {
             fs::read_to_string(root.join(".agents/skills/demo/SKILL.md")).unwrap(),
             "second version"
         );
-        let backups = fs::read_dir(root.join(".zoder/backups/library"))
+        let backup_batches: Vec<PathBuf> = fs::read_dir(root.join(".zoder/backups/library"))
             .unwrap()
             .flatten()
-            .flat_map(|entry| {
-                entry
-                    .path()
-                    .join(".agents/skills/demo/SKILL.md")
-                    .exists()
-                    .then_some(entry)
-            })
-            .count();
-        assert_eq!(backups, 1);
+            .map(|entry| entry.path())
+            .collect();
+        assert_eq!(backup_batches.len(), 1, "one apply uses one backup batch");
+        let batch = &backup_batches[0];
+        assert_eq!(
+            fs::read_to_string(batch.join(".agents/skills/demo/SKILL.md")).unwrap(),
+            "first version"
+        );
+        assert_eq!(
+            fs::read_to_string(batch.join(".claude/skills/demo/SKILL.md")).unwrap(),
+            "first version"
+        );
         fs::remove_dir_all(root).ok();
     }
 
@@ -977,6 +1230,62 @@ mod tests {
         assert_eq!(outcome.retained_modified, 1);
         assert_eq!(fs::read_to_string(&agents_stub).unwrap(), "edited by user");
         assert!(sync_zoder_stub(&root, &["claude".to_string()], false).is_err());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn granted_zoder_backends_only_lists_active_local_host_grants() {
+        let root = temp_workspace("granted-zoder");
+        assert!(granted_zoder_backends(&root).is_empty());
+        let entry = crate::mcp_registry::McpRegistryEntry {
+            server_id: crate::zoder_mcp::ZODER_SERVER_ID.to_string(),
+            host_id: "local".to_string(),
+            name: "Zoder".to_string(),
+            transport: "http".to_string(),
+            command: String::new(),
+            args: Vec::new(),
+            cwd: String::new(),
+            url: "http://127.0.0.1:1/mcp".to_string(),
+            env_names: Vec::new(),
+            header_names: Vec::new(),
+            workspace_overrides: Vec::new(),
+            status: "ok".to_string(),
+            oauth: false,
+            source: "manual".to_string(),
+        };
+        crate::mcp_registry::upsert_entry(&root, entry).unwrap();
+        crate::mcp_registry::grant_set(
+            &root,
+            "local",
+            "claude-code",
+            None,
+            crate::zoder_mcp::ZODER_SERVER_ID,
+            None,
+        )
+        .unwrap();
+        // Workspace-scoped grants are not projected into every workspace.
+        crate::mcp_registry::grant_set(
+            &root,
+            "local",
+            "bundled",
+            Some("ws-1".to_string()),
+            crate::zoder_mcp::ZODER_SERVER_ID,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            granted_zoder_backends(&root),
+            vec!["claude-code".to_string()]
+        );
+        crate::mcp_registry::grant_clear(
+            &root,
+            "local",
+            "claude-code",
+            None,
+            crate::zoder_mcp::ZODER_SERVER_ID,
+        )
+        .unwrap();
+        assert!(granted_zoder_backends(&root).is_empty());
         fs::remove_dir_all(root).ok();
     }
 
@@ -1149,5 +1458,210 @@ mod tests {
         assert!(copy_skill_to_remote(&root, "demo", &destination).is_err());
         fs::remove_dir_all(root).ok();
         fs::remove_dir_all(destination).ok();
+    }
+
+    #[test]
+    fn bindings_gate_targets_override_delivery_and_respect_workspace_scope() {
+        let root = temp_workspace("binding-plan");
+        // Disable the shared target through a binding: it must stay LeftAlone.
+        set_binding(
+            &root,
+            ProjectionBinding {
+                host_id: "local".to_string(),
+                backend_id: "shared".to_string(),
+                workspace_id: None,
+                delivery: "copy".to_string(),
+                state: "off".to_string(),
+            },
+        )
+        .unwrap();
+        let plan = plan_update(&root, "demo", true).unwrap();
+        let agents = plan
+            .entries
+            .iter()
+            .find(|entry| entry.target == ".agents/skills")
+            .unwrap();
+        assert_eq!(agents.action, PlanAction::LeftAlone);
+        assert!(agents.reason.as_deref().unwrap().contains("绑定"));
+        let claude = plan
+            .entries
+            .iter()
+            .find(|entry| entry.target == ".claude/skills")
+            .unwrap();
+        assert_eq!(claude.action, PlanAction::WillUpdate);
+        apply_plan(&root, "demo", &plan.digest, true).unwrap();
+        assert!(!root.join(".agents/skills/demo/SKILL.md").exists());
+        assert!(root.join(".claude/skills/demo/SKILL.md").exists());
+
+        // Binding delivery overrides the global link flag: junction on, copy off.
+        set_binding(
+            &root,
+            ProjectionBinding {
+                host_id: "local".to_string(),
+                backend_id: "shared".to_string(),
+                workspace_id: None,
+                delivery: "junction".to_string(),
+                state: "on".to_string(),
+            },
+        )
+        .unwrap();
+        let link_plan = plan_update(&root, "demo", true).unwrap();
+        let agents = link_plan
+            .entries
+            .iter()
+            .find(|entry| entry.target == ".agents/skills")
+            .unwrap();
+        assert_eq!(agents.action, PlanAction::WillLink);
+        let outcome = apply_plan(&root, "demo", &link_plan.digest, true).unwrap();
+        assert_eq!(outcome.linked, 1);
+
+        // A sparse workspace binding (state off) overrides the global on binding.
+        let workspace_id = fs::canonicalize(&root)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        set_binding(
+            &root,
+            ProjectionBinding {
+                host_id: "local".to_string(),
+                backend_id: "shared".to_string(),
+                workspace_id: Some(workspace_id),
+                delivery: "copy".to_string(),
+                state: "off".to_string(),
+            },
+        )
+        .unwrap();
+        let scoped = plan_update(&root, "demo", true).unwrap();
+        let agents = scoped
+            .entries
+            .iter()
+            .find(|entry| entry.target == ".agents/skills")
+            .unwrap();
+        assert_eq!(agents.action, PlanAction::LeftAlone);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn binding_store_is_locked_versioned_and_recovers_corrupt_files() {
+        let root = temp_workspace("binding-store");
+        let mut handles = Vec::new();
+        for index in 0..8 {
+            let workspace = root.clone();
+            handles.push(std::thread::spawn(move || {
+                set_binding(
+                    &workspace,
+                    ProjectionBinding {
+                        host_id: "local".to_string(),
+                        backend_id: format!("backend-{index}"),
+                        workspace_id: None,
+                        delivery: "copy".to_string(),
+                        state: "on".to_string(),
+                    },
+                )
+                .unwrap();
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        assert_eq!(load_bindings(&root).unwrap().len(), 8);
+
+        fs::write(bindings_path(&root), b"{bad json").unwrap();
+        assert!(load_bindings(&root).is_err());
+        assert!(fs::read_dir(root.join(".zoder/library"))
+            .unwrap()
+            .flatten()
+            .any(|entry| entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(BINDINGS_CORRUPT_PREFIX)));
+
+        fs::write(bindings_path(&root), br#"{"version":99,"bindings":[]}"#).unwrap();
+        assert!(load_bindings(&root).is_err());
+
+        // Invalid bindings never reach the file.
+        assert!(set_binding(
+            &root,
+            ProjectionBinding {
+                host_id: "remote".to_string(),
+                backend_id: "claude-code".to_string(),
+                workspace_id: None,
+                delivery: "junction".to_string(),
+                state: "on".to_string(),
+            },
+        )
+        .is_err());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn junction_projection_uses_real_windows_junction_and_remove_keeps_canonical() {
+        let root = temp_workspace("real-junction");
+        let plan = plan_update_with_options(&root, "demo", true, true).unwrap();
+        let outcome = apply_plan_with_options(&root, "demo", &plan.digest, true, true).unwrap();
+        assert_eq!(
+            outcome.linked, 2,
+            "Windows junction creation should succeed"
+        );
+        assert_eq!(outcome.fallback_copied, 0);
+        use std::os::windows::fs::MetadataExt;
+        for target in TARGET_DIRS {
+            let target_dir = root.join(target).join("demo");
+            let metadata = fs::symlink_metadata(&target_dir).unwrap();
+            assert!(
+                metadata.file_attributes() & 0x400 != 0,
+                "{target}: expected a reparse point"
+            );
+            assert_eq!(
+                fs::read_to_string(target_dir.join("SKILL.md")).unwrap(),
+                "first version"
+            );
+        }
+        let removed = remove_skill(&root, "demo").unwrap();
+        assert_eq!(removed.removed, 2);
+        assert_eq!(
+            fs::read_to_string(canonical_skill_path(&root, "demo")).unwrap(),
+            "first version"
+        );
+        assert!(!root.join(".agents/skills/demo").exists());
+        assert!(!root.join(".claude/skills/demo").exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn retargeted_or_user_junction_is_left_alone_and_never_removed() {
+        let root = temp_workspace("retarget-link");
+        let plan = plan_update_with_options(&root, "demo", true, true).unwrap();
+        apply_plan_with_options(&root, "demo", &plan.digest, true, true).unwrap();
+        let agents_link = root.join(".agents/skills/demo");
+        assert!(is_link_path(&agents_link));
+
+        // Replace the Zoder junction with a user junction pointing elsewhere.
+        fs::remove_dir(&agents_link).unwrap();
+        let outside = root.join("outside-target");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("SKILL.md"), "outside").unwrap();
+        create_dir_link(&outside, &agents_link).unwrap();
+
+        let again = plan_update_with_options(&root, "demo", true, true).unwrap();
+        let agents = again
+            .entries
+            .iter()
+            .find(|entry| entry.target == ".agents/skills")
+            .unwrap();
+        assert_eq!(agents.action, PlanAction::LeftAlone);
+        assert!(agents.reason.as_deref().unwrap().contains("指向已变化"));
+        let removed = remove_skill(&root, "demo").unwrap();
+        // .claude link is still ours and removed; the retargeted link is kept.
+        assert_eq!(removed.removed, 1);
+        assert_eq!(removed.retained_modified, 1);
+        assert!(is_link_path(&agents_link));
+        assert_eq!(
+            fs::read_to_string(outside.join("SKILL.md")).unwrap(),
+            "outside"
+        );
+        fs::remove_dir_all(root).ok();
     }
 }

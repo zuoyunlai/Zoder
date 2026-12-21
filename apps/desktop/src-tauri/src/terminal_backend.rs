@@ -192,21 +192,85 @@ pub fn liveness_for(running: bool, exit_code: Option<i32>) -> crate::backend_run
     }
 }
 
+fn runtime_event(
+    app: &tauri::AppHandle,
+    runtimes: &std::sync::Arc<crate::backend_runtime::RuntimeRegistry>,
+    profile_id: &str,
+) {
+    use tauri::Emitter;
+    let snapshot = runtimes.snapshot(profile_id);
+    let _ = app.emit(
+        "backend://runtime",
+        serde_json::json!({
+            "backendId": profile_id,
+            "generation": snapshot.generation,
+            "incarnation": snapshot.incarnation,
+            "liveness": snapshot.liveness.name(),
+        }),
+    );
+}
+
+fn backend_exit_hook(
+    app: tauri::AppHandle,
+    runtimes: std::sync::Arc<crate::backend_runtime::RuntimeRegistry>,
+    profile_id: String,
+) -> Box<dyn Fn(i32) + Send> {
+    Box::new(move |code| {
+        runtimes.set_kind(&profile_id, "terminal");
+        runtimes.set_liveness(&profile_id, liveness_for(false, Some(code)));
+        runtimes.bump_generation(&profile_id);
+        runtime_event(&app, &runtimes, &profile_id);
+    })
+}
+
 #[tauri::command]
 pub fn terminal_backend_status(
+    backend: tauri::State<'_, crate::goose::BackendState>,
     state: tauri::State<'_, crate::terminal::TerminalState>,
     terminal_id: String,
 ) -> Result<TerminalBackendStatus, String> {
     let info = crate::terminal::terminal_info_by_id(&state, &terminal_id)
         .ok_or_else(|| "终端后端未启动".to_string())?;
+    let liveness = liveness_for(info.running, info.exit_code);
+    if let Some(profile_id) = info.profile_id.as_deref() {
+        backend.runtimes.set_kind(profile_id, "terminal");
+        backend.runtimes.set_liveness(profile_id, liveness);
+    }
     Ok(TerminalBackendStatus {
         terminal_id: info.id,
         profile_id: info.profile_id.unwrap_or_default(),
-        liveness: liveness_for(info.running, info.exit_code),
+        liveness,
         running: info.running,
         exit_code: info.exit_code,
         tier: "terminal-hosted",
     })
+}
+
+#[tauri::command]
+pub fn terminal_backend_list(
+    backend: tauri::State<'_, crate::goose::BackendState>,
+    state: tauri::State<'_, crate::terminal::TerminalState>,
+) -> Result<Vec<TerminalBackendStatus>, String> {
+    let list = crate::terminal::terminal_list(state)?;
+    Ok(list
+        .into_iter()
+        .filter(|info| info.kind == "terminal-backend")
+        .map(|info| {
+            let liveness = liveness_for(info.running, info.exit_code);
+            if let Some(profile_id) = info.profile_id.as_deref() {
+                backend.runtimes.set_kind(profile_id, "terminal");
+                backend.runtimes.set_liveness(profile_id, liveness);
+            }
+            TerminalBackendStatus {
+                terminal_id: info.id,
+                profile_id: info.profile_id.unwrap_or_default(),
+                liveness,
+                running: info.running,
+                exit_code: info.exit_code,
+                tier: "terminal-hosted",
+            }
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -222,21 +286,145 @@ pub fn terminal_backend_start(
     profile: TerminalBackendProfile,
     workspace: String,
 ) -> Result<crate::terminal::TerminalInfo, String> {
+    crate::features::require(crate::features::TERMINAL_BACKEND)?;
     crate::workspace_scope::require_local_scope(&backend)?;
     let expected = profile_hash(&profile);
     if profile.trusted_hash.as_deref() != Some(expected.as_str()) {
         return Err("终端后端配置已变更，请先确认其命令与参数".to_string());
     }
     let argv = argv_for(&profile)?;
-    let id = crate::goose::generate_token();
-    let info =
-        crate::terminal::spawn_backend_terminal(&app, &state, &id, &profile.id, &workspace, &argv)?;
-    backend.runtimes.begin_incarnation(&profile.id);
+    let env: Vec<(String, String)> = profile
+        .env_names
+        .iter()
+        .filter_map(|name| {
+            crate::secrets::get_backend_env(&profile.id, name).map(|value| (name.clone(), value))
+        })
+        .collect();
+    let _ = crate::terminal::stop_backend_terminal_for_profile(&state, &profile.id)?;
+    backend.runtimes.ensure(&profile.id);
     backend.runtimes.set_kind(&profile.id, "terminal");
+    backend.runtimes.begin_incarnation(&profile.id);
+    let id = crate::goose::generate_token();
+    let hook = backend_exit_hook(
+        app.clone(),
+        std::sync::Arc::clone(&backend.runtimes),
+        profile.id.clone(),
+    );
+    let info = crate::terminal::spawn_backend_terminal(
+        &app,
+        &state,
+        &id,
+        &profile.id,
+        &workspace,
+        &argv,
+        &env,
+        Some(hook),
+    )?;
     backend
         .runtimes
         .set_liveness(&profile.id, liveness_for(info.running, info.exit_code));
+    runtime_event(&app, &backend.runtimes, &profile.id);
     Ok(info)
+}
+
+/// Validates a saved profile for terminal-hosted startup: it must carry the
+/// terminal transport, pass profile validation, and have a matching trusted
+/// hash. Returns the direct argv and optional profile cwd.
+pub fn saved_terminal_argv(
+    profile: &crate::backend::BackendProfile,
+) -> Result<(Vec<String>, String), String> {
+    let problems = crate::backend::validate_profile(profile);
+    if !problems.is_empty() {
+        return Err(problems.join("；"));
+    }
+    let expected = crate::backend::profile_fingerprint(profile);
+    if profile.trusted_hash.as_deref() != Some(expected.as_str()) {
+        return Err("终端后端配置尚未确认，请先在设置中确认命令与参数".to_string());
+    }
+    let crate::backend::BackendTransport::Terminal {
+        command, args, cwd, ..
+    } = &profile.transport
+    else {
+        return Err("该后端不是终端托管传输".to_string());
+    };
+    let argv = std::iter::once(command.clone())
+        .chain(args.iter().cloned())
+        .collect::<Vec<_>>();
+    Ok((argv, cwd.clone()))
+}
+
+/// Starts a saved terminal-hosted profile from `backends.json`. The profile
+/// must be confirmed (`trusted_hash` matches its fingerprint), values for its
+/// declared env names come from the credential broker, and argv is passed
+/// directly without a shell.
+#[tauri::command]
+pub fn terminal_backend_start_saved(
+    backend_id: String,
+    workspace: String,
+    backend: tauri::State<'_, crate::goose::BackendState>,
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::terminal::TerminalState>,
+) -> Result<crate::terminal::TerminalInfo, String> {
+    crate::features::require(crate::features::TERMINAL_BACKEND)?;
+    crate::workspace_scope::require_local_scope(&backend)?;
+    let file = crate::backend::load(&crate::data_root()?)?;
+    let profile = file
+        .profiles
+        .iter()
+        .find(|profile| profile.id == backend_id)
+        .ok_or_else(|| format!("不存在的后端配置 id：{backend_id}"))?;
+    let (argv, cwd) = saved_terminal_argv(profile)?;
+    let env = crate::backend::backend_env_values(profile, |name| {
+        crate::secrets::get_backend_env(&profile.id, name)
+    });
+    let effective_workspace = if workspace.trim().is_empty() {
+        cwd
+    } else {
+        workspace
+    };
+    let _ = crate::terminal::stop_backend_terminal_for_profile(&state, &profile.id)?;
+    backend.runtimes.ensure(&profile.id);
+    backend.runtimes.set_kind(&profile.id, "terminal");
+    backend.runtimes.begin_incarnation(&profile.id);
+    let id = crate::goose::generate_token();
+    let hook = backend_exit_hook(
+        app.clone(),
+        std::sync::Arc::clone(&backend.runtimes),
+        profile.id.clone(),
+    );
+    let info = crate::terminal::spawn_backend_terminal(
+        &app,
+        &state,
+        &id,
+        &profile.id,
+        &effective_workspace,
+        &argv,
+        &env,
+        Some(hook),
+    )?;
+    backend
+        .runtimes
+        .set_liveness(&profile.id, liveness_for(info.running, info.exit_code));
+    runtime_event(&app, &backend.runtimes, &profile.id);
+    Ok(info)
+}
+
+#[tauri::command]
+pub fn terminal_backend_stop(
+    profile_id: String,
+    backend: tauri::State<'_, crate::goose::BackendState>,
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::terminal::TerminalState>,
+) -> Result<Option<crate::terminal::TerminalInfo>, String> {
+    let removed = crate::terminal::stop_backend_terminal_for_profile(&state, &profile_id)?;
+    let exit_code = removed.as_ref().and_then(|info| info.exit_code);
+    backend.runtimes.set_kind(&profile_id, "terminal");
+    backend
+        .runtimes
+        .set_liveness(&profile_id, liveness_for(false, exit_code));
+    backend.runtimes.bump_generation(&profile_id);
+    runtime_event(&app, &backend.runtimes, &profile_id);
+    Ok(removed)
 }
 
 #[cfg(test)]
@@ -315,5 +503,35 @@ mod tests {
         assert_eq!(liveness_for(true, Some(0)), Liveness::Live);
         assert_eq!(liveness_for(false, Some(0)), Liveness::Exited);
         assert_eq!(liveness_for(false, None), Liveness::Unverifiable);
+    }
+
+    #[test]
+    fn saved_terminal_argv_requires_confirmed_terminal_profile() {
+        let mut profile = crate::backend::BackendProfile {
+            id: "cli-agent".to_string(),
+            name: "CLI Agent".to_string(),
+            transport: crate::backend::BackendTransport::Terminal {
+                command: "node".to_string(),
+                args: vec!["agent.mjs".to_string()],
+                cwd: "C:\\work".to_string(),
+                env_names: vec![],
+            },
+            trusted_hash: None,
+        };
+        assert!(saved_terminal_argv(&profile).is_err());
+        let hash = crate::backend::profile_fingerprint(&profile);
+        profile.trusted_hash = Some(hash);
+        let (argv, cwd) = saved_terminal_argv(&profile).unwrap();
+        assert_eq!(argv, vec!["node", "agent.mjs"]);
+        assert_eq!(cwd, "C:\\work");
+        profile.transport = crate::backend::BackendTransport::Stdio {
+            command: "node".to_string(),
+            args: vec![],
+            cwd: String::new(),
+            env_names: vec![],
+        };
+        let hash = crate::backend::profile_fingerprint(&profile);
+        profile.trusted_hash = Some(hash);
+        assert!(saved_terminal_argv(&profile).is_err());
     }
 }

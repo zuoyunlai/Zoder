@@ -10,6 +10,10 @@ import type {
 import type { AcpConnection } from "../acp/connection";
 import { transcriptText } from "../acp/transcript";
 import { branchSeed } from "../branchSeeds";
+import {
+  recordCapabilityProbe,
+  resetCapabilityProbes,
+} from "../backendCapabilities";
 import { saveMcpServers, type McpServerConfig } from "../mcp";
 import {
   setModelStatusLineEnabled,
@@ -1272,7 +1276,7 @@ describe("app store sessions", () => {
     const store = makeStore(connection);
     await store.getState().init();
     await store.getState().openSession("s2");
-    // Non-goose handshake: `sessionOps` is deterministically off.
+    // Non-goose backend whose sessionOps probe returned -32601.
     store.setState({
       backendInfo: {
         protocolVersion: 1,
@@ -1280,6 +1284,8 @@ describe("app store sessions", () => {
         agentCapabilities: {},
       },
     });
+    recordCapabilityProbe("sessionOps", false);
+    const resetProbe = () => resetCapabilityProbes();
 
     const first = store.getState().send("first");
     await vi.waitFor(() => expect(connection.prompts).toBe(1));
@@ -1300,8 +1306,9 @@ describe("app store sessions", () => {
       }),
     ]);
     clearTimeout(deadline);
-    // The static `off` answer must short-circuit the 15s idle wait.
+    // The probed `off` answer must short-circuit the 15s idle wait.
     expect(outcome).toBe("当前后端不支持导出会话");
+    resetProbe();
     expect(connection.exported).toHaveLength(0);
 
     connection.releasePendingPrompt();

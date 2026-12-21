@@ -454,21 +454,25 @@ pub fn entry_granted(
 
 #[tauri::command]
 pub fn mcp_registry_list() -> Result<McpRegistryFile, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     load_registry(&crate::data_root()?)
 }
 
 #[tauri::command]
 pub fn mcp_grants_list() -> Result<McpGrantsFile, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     load_grants(&crate::data_root()?)
 }
 
 #[tauri::command]
 pub fn mcp_registry_save(entry: McpRegistryEntry) -> Result<McpRegistryFile, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     upsert_entry(&crate::data_root()?, entry)
 }
 
 #[tauri::command]
 pub fn mcp_registry_delete(host_id: String, server_id: String) -> Result<McpRegistryFile, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     delete_entry(&crate::data_root()?, &host_id, &server_id)
 }
 
@@ -480,6 +484,7 @@ pub fn mcp_grant_set(
     server_id: String,
     credential_delivery: Option<CredentialDelivery>,
 ) -> Result<McpGrantsFile, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     grant_set(
         &crate::data_root()?,
         &host_id,
@@ -497,6 +502,7 @@ pub fn mcp_grant_clear(
     workspace_id: Option<String>,
     server_id: String,
 ) -> Result<McpGrantsFile, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     grant_clear(
         &crate::data_root()?,
         &host_id,
@@ -513,17 +519,20 @@ pub fn mcp_secret_set(
     field: String,
     value: String,
 ) -> Result<(), String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     crate::secrets::set_mcp_secret(&host_id, &server_id, &field, &value)
 }
 
 #[tauri::command]
 pub fn mcp_secret_clear(host_id: String, server_id: String, field: String) -> Result<(), String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     crate::secrets::clear_mcp_secret(&host_id, &server_id, &field)
 }
 
 #[tauri::command]
 pub fn mcp_secret_present(host_id: String, server_id: String, field: String) -> bool {
-    crate::secrets::has_mcp_secret(&host_id, &server_id, &field)
+    crate::features::is_enabled_in_data_root(crate::features::SHARED_LIBRARY)
+        && crate::secrets::has_mcp_secret(&host_id, &server_id, &field)
 }
 
 #[cfg(test)]

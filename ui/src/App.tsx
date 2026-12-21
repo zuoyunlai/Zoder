@@ -70,7 +70,11 @@ import {
   remoteBannerProps,
   remoteBrowseProfileId,
 } from "./remoteStatus";
-import { useFeature } from "./features";
+import {
+  subscribeFeatureFlags,
+  syncFeatureFlagsToBackend,
+  useFeature,
+} from "./features";
 import { usePlatformCapabilities } from "./platform/policy";
 import { closePreview, openPreview } from "./preview";
 import { planUndo, restoreOverwritten, undoSnapshot } from "./snapshots";
@@ -184,6 +188,7 @@ export default function App() {
   const symbolIndexEnabled = useFeature("SymbolIndex");
   const remoteWorkspaceEnabled = useFeature("RemoteWorkspace");
   const multiBackendEnabled = useFeature("MultiBackend");
+  const zoderMcpEnabled = useFeature("ZoderMcp");
   const terminalBackendEnabled = useFeature("TerminalBackend");
   const discoveryWizardOpen = useAppStore(
     (state) => state.discoveryWizardOpen,
@@ -221,7 +226,9 @@ export default function App() {
   const submitFanout = useAppStore((state) => state.submitFanout);
   const crossHandoff = useAppStore((state) => state.handoff);
   const openHandoffPreview = useAppStore((state) => state.openHandoffPreview);
+  const setHandoffTarget = useAppStore((state) => state.setHandoffTarget);
   const confirmHandoff = useAppStore((state) => state.confirmHandoff);
+  const setContinuationTarget = useAppStore((state) => state.setContinuationTarget);
   const cancelHandoff = useAppStore((state) => state.cancelHandoff);
   const continuation = useAppStore((state) => state.continuation);
   const openContinuationPreview = useAppStore((state) => state.openContinuationPreview);
@@ -269,6 +276,23 @@ export default function App() {
       },
     };
   }, [multiBackendEnabled, backendList, t]);
+
+  const handoffTargets = useMemo(() => {
+    const options = [
+      { backendId: BUNDLED_BACKEND_ID, backendName: t("内置 goose") },
+      ...(backendList?.profiles ?? [])
+        .filter(
+          (profile) =>
+            profile.transport.kind !== "terminal" &&
+            Boolean(profile.trustedHash),
+        )
+        .map((profile) => ({
+          backendId: profile.id,
+          backendName: profile.name,
+        })),
+    ];
+    return options;
+  }, [backendList, t]);
 
   const composerFanout = useMemo(() => {
     if (!multiBackendEnabled || !backendList) return undefined;
@@ -487,6 +511,18 @@ export default function App() {
   const [rightMode, setRightMode] = useState<RightMode>(loadRightMode);
   const [previousRightMode, setPreviousRightMode] = useState<RightMode>("home");
   const terminalEnabled = useFeature("Terminal");
+  useEffect(() => {
+    let disposed = false;
+    const sync = () => {
+      if (!disposed) void syncFeatureFlagsToBackend().catch(() => {});
+    };
+    sync();
+    const unsubscribe = subscribeFeatureFlags(sync);
+    return () => {
+      disposed = true;
+      unsubscribe();
+    };
+  }, []);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileLine, setFileLine] = useState<number | null>(null);
   const [fileDirty, setFileDirty] = useState(false);
@@ -1645,27 +1681,30 @@ export default function App() {
             description: t("复制裁剪后的对话到终端托管后端"),
             onSelect: () => {
               if (!currentId) return;
-              const terminalProfile = backendList?.profiles.find(
-                (profile) => profile.transport.kind === "terminal",
+              const terminalProfiles = (backendList?.profiles ?? []).filter(
+                (profile) =>
+                  profile.transport.kind === "terminal" &&
+                  Boolean(profile.trustedHash),
               );
-              const target = terminalProfile
-                ? {
-                    backendId: terminalProfile.id,
-                    name: terminalProfile.name,
-                    kind: "terminal" as const,
-                    nativeResume: false,
-                    importable: true,
-                  }
-                : {
-                    backendId: "",
-                    name: t("终端托管"),
-                    kind: "terminal" as const,
-                    nativeResume: false,
-                    importable: false,
-                  };
+              const targets = terminalProfiles.map((profile) => ({
+                backendId: profile.id,
+                name: profile.name,
+                kind: "terminal" as const,
+                nativeResume: false,
+                importable: true,
+              }));
+              const target =
+                targets[0] ?? {
+                  backendId: "",
+                  name: t("终端托管"),
+                  kind: "terminal" as const,
+                  nativeResume: false,
+                  importable: false,
+                };
               openContinuationPreview({
                 sourceKind: "chat",
                 target,
+                targets: targets.length > 0 ? targets : undefined,
                 sourceId: currentId,
                 sourceLabel: currentSession?.title ?? "",
                 chatItems: currentItems,
@@ -1682,9 +1721,14 @@ export default function App() {
       description: t("预览有损种子并在新线程继续"),
       onSelect: () => {
         if (!currentId) return;
+        const preferred =
+          handoffTargets.find(
+            (target) => target.backendId !== activeBackendId,
+          ) ?? handoffTargets[0];
         openHandoffPreview({
-          backendId: backendList?.activeId ?? BUNDLED_BACKEND_ID,
-          backendName: composerBackend?.label ?? t("内置 goose"),
+          backendId: preferred?.backendId ?? BUNDLED_BACKEND_ID,
+          backendName: preferred?.backendName ?? t("内置 goose"),
+          targets: handoffTargets,
         });
       },
     },
@@ -2103,7 +2147,7 @@ export default function App() {
                 </div>
               )}
             </div>
-            {multiBackendEnabled && currentId && currentThreadId ? (
+            {multiBackendEnabled && zoderMcpEnabled && currentId && currentThreadId ? (
               <DelegationDock rootThreadId={currentThreadId} />
             ) : null}
             {terminalBackendEnabled ? <TerminalBackendPanel /> : null}
@@ -2261,6 +2305,14 @@ export default function App() {
                 seed={crossHandoff.seed}
                 sourceTitle={crossHandoff.sourceTitle}
                 targetBackendName={crossHandoff.targetBackendName}
+                targets={crossHandoff.targetOptions}
+                selectedTargetId={crossHandoff.targetBackendId}
+                onTargetChange={(backendId) => {
+                  const option = crossHandoff.targetOptions.find(
+                    (target) => target.backendId === backendId,
+                  );
+                  if (option) setHandoffTarget(option.backendId, option.backendName);
+                }}
                 onConfirm={() => void confirmHandoff()}
                 onCancel={cancelHandoff}
               />
@@ -2274,6 +2326,8 @@ export default function App() {
                 seed={continuation.seed}
                 sourceLabel={continuation.sourceLabel}
                 target={continuation.target}
+                targets={continuation.targetOptions}
+                onTargetChange={setContinuationTarget}
                 unsupportedReason={continuation.unsupportedReason}
                 onConfirm={() => void confirmContinuation()}
                 onCancel={cancelContinuation}

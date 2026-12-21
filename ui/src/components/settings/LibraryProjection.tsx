@@ -4,12 +4,25 @@ import { logError } from "../../log";
 import { errorText as errorMessage } from "../../errors";
 import {
   applyLibraryPlan,
+  listLibraryBindings,
   listLibrarySkills,
   planLibrarySkill,
   removeLibrarySkill,
+  setLibraryBinding,
   type LibraryPlanAction,
+  type LibraryProjectionBinding,
   type LibraryUpdatePlan,
 } from "../../library";
+
+const BINDING_ROWS = [
+  { backendId: "shared", label: "共享根（.agents/skills）", target: ".agents/skills" },
+  { backendId: "claude-code", label: "Claude Code（.claude/skills）", target: ".claude/skills" },
+] as const;
+
+function targetBackendLabel(target: string, t: (text: string) => string): string {
+  const row = BINDING_ROWS.find((entry) => entry.target === target);
+  return row ? t(row.label) : target;
+}
 
 function actionLabel(action: LibraryPlanAction, t: (text: string) => string): string {
   switch (action) {
@@ -34,6 +47,7 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
   const [path, setPath] = useState(workspace);
   const [junction, setJunction] = useState(false);
   const [skills, setSkills] = useState<string[]>([]);
+  const [bindings, setBindings] = useState<LibraryProjectionBinding[]>([]);
   const [plan, setPlan] = useState<LibraryUpdatePlan | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -47,10 +61,16 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
     const target = path.trim();
     if (!target) {
       setSkills([]);
+      setBindings([]);
       return;
     }
     try {
-      setSkills(await listLibrarySkills(target));
+      const [nextSkills, nextBindings] = await Promise.all([
+        listLibrarySkills(target),
+        listLibraryBindings(target).catch(() => []),
+      ]);
+      setSkills(nextSkills);
+      setBindings(nextBindings);
       setError(null);
     } catch (loadError) {
       logError("library-load", loadError);
@@ -74,6 +94,31 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
     } finally {
       setBusy(null);
     }
+  }
+
+  async function saveBinding(
+    backendId: string,
+    patch: Partial<Pick<LibraryProjectionBinding, "delivery" | "state">>,
+  ) {
+    const target = path.trim();
+    if (!target) return;
+    const existing = bindings.find(
+      (binding) =>
+        binding.hostId === "local" &&
+        binding.backendId === backendId &&
+        !binding.workspaceId,
+    );
+    const next: LibraryProjectionBinding = {
+      hostId: "local",
+      backendId,
+      delivery: patch.delivery ?? existing?.delivery ?? "copy",
+      state: patch.state ?? existing?.state ?? "on",
+    };
+    await run(`binding:${backendId}`, async () => {
+      const saved = await setLibraryBinding(target, next);
+      setBindings(saved);
+      setNotice(t("已保存投影绑定"));
+    });
   }
 
   return (
@@ -113,12 +158,86 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
           </span>
         </span>
       </label>
+      <div className="space-y-2 rounded border border-border p-2">
+        <h4 className="text-xs font-medium">{t("投影绑定")}</h4>
+        <p className="text-[11px] text-muted-foreground">
+          {t("按后端控制是否投影及投递方式；复制为默认，链接使用目录 junction 并在不可用时回退。")}
+        </p>
+        {BINDING_ROWS.map((row) => {
+          const existing = bindings.find(
+            (binding) =>
+              binding.hostId === "local" &&
+              binding.backendId === row.backendId &&
+              !binding.workspaceId,
+          );
+          const enabled = existing ? existing.state === "on" : true;
+          const delivery = existing?.delivery ?? "copy";
+          return (
+            <div key={row.backendId} className="flex flex-wrap items-center gap-2 text-xs">
+              <label className="flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  aria-label={t("启用投影：{backend}", { backend: t(row.label) })}
+                  checked={enabled}
+                  disabled={busy !== null}
+                  onChange={(event) =>
+                    void saveBinding(row.backendId, {
+                      state: event.target.checked ? "on" : "off",
+                    })
+                  }
+                />
+                {t(row.label)}
+              </label>
+              <select
+                aria-label={t("投影方式：{backend}", { backend: t(row.label) })}
+                value={delivery}
+                disabled={busy !== null || !enabled}
+                onChange={(event) =>
+                  void saveBinding(row.backendId, {
+                    delivery: event.target.value as "copy" | "junction",
+                  })
+                }
+                className="rounded border border-input bg-background px-1.5 py-0.5"
+              >
+                <option value="copy">{t("复制")}</option>
+                <option value="junction">{t("链接（junction）")}</option>
+              </select>
+            </div>
+          );
+        })}
+      </div>
       {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
       {notice ? <p role="status" className="text-xs text-muted-foreground">{notice}</p> : null}
       {skills.length === 0 ? (
         <p className="text-xs text-muted-foreground">{t("未找到可投影的规范技能")}</p>
       ) : (
-        <ul className="space-y-2">
+        <>
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={() =>
+              void run("remove:all", async () => {
+                let removed = 0;
+                let kept = 0;
+                for (const skill of skills) {
+                  const outcome = await removeLibrarySkill(path.trim(), skill);
+                  removed += outcome.removed;
+                  kept += outcome.retainedModified;
+                }
+                setPlan(null);
+                setNotice(
+                  t("已撤销全部投影：移除 {removed} 份副本，保留 {kept} 份已修改副本")
+                    .replace("{removed}", String(removed))
+                    .replace("{kept}", String(kept)),
+                );
+                await load();
+              })
+            }
+            className="rounded border border-border px-2 py-1 text-xs"
+          >
+            {t("撤销全部投影")}
+          </button>
+          <ul className="space-y-2">
           {skills.map((skill) => (
             <li key={skill} className="rounded border border-border p-2">
               <div className="flex items-center justify-between gap-2">
@@ -163,6 +282,9 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
                     {plan.entries.map((entry) => (
                       <li key={entry.target} className="flex flex-wrap items-center gap-2">
                         <span className="font-mono">{entry.target}</span>
+                        <span className="text-muted-foreground">
+                          {t("后端")}：{targetBackendLabel(entry.target, t)}
+                        </span>
                         <span>{actionLabel(entry.action, t)}</span>
                         {entry.reason ? (
                           <span className="text-muted-foreground">{entry.reason}</span>
@@ -170,6 +292,9 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
                       </li>
                     ))}
                   </ul>
+                  <p aria-label={t("计划摘要")} className="break-all font-mono text-[11px] text-muted-foreground">
+                    {plan.digest}
+                  </p>
                   {plan.entries.some(
                     (entry) =>
                       entry.action === "will-update" || entry.action === "will-link",
@@ -205,7 +330,8 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
               ) : null}
             </li>
           ))}
-        </ul>
+          </ul>
+        </>
       )}
     </section>
   );

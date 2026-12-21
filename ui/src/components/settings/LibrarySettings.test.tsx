@@ -20,6 +20,8 @@ vi.mock("../../library", () => ({
   })),
   applyLibraryPlan: vi.fn(),
   removeLibrarySkill: vi.fn(),
+  listLibraryBindings: vi.fn(async () => []),
+  setLibraryBinding: vi.fn(async () => []),
 }));
 
 afterEach(cleanup);

@@ -111,16 +111,15 @@ export function availability(
     case "sessionAdvertised":
       return "unknown";
     case "gooseExtension": {
-      // Capability-driven (P1 T013): the goose extension pack is advertised by
-      // the handshake's `_meta.goose` capability marker, never by the agent's
-      // display name. Without a handshake the row stays unknown; any backend
-      // that omits the marker after handshaking is deterministically off until
-      // a probe (if the row were unknown) says otherwise.
+      // Capability-driven (P1 T013 / FR-005): the goose extension pack is
+      // advertised by the handshake's `_meta.goose` marker, never by the
+      // agent's display name. A backend that omits the marker may still
+      // implement the same methods, so it stays unknown until an actual call
+      // proves support or returns JSON-RPC -32601 (recordCapabilityProbe).
       const metaGoose = (
         caps as { _meta?: { goose?: unknown } } | null
       )?._meta?.goose;
       if (metaGoose != null) return "on";
-      if (caps) return "off";
       return "unknown";
     }
     case "unsupported":
@@ -130,22 +129,44 @@ export function availability(
 
 type ProbeResult = "on" | "off";
 
+export interface CapabilityIdentity {
+  backendId: string;
+  generation: number;
+  incarnation: number;
+}
+
+type ProbeEntry = {
+  result: ProbeResult;
+  incarnation: number;
+};
+
 /**
- * Probe results, keyed `${backendId}:${generation}:${id}` (P0 T003). Both the
- * backend id and its per-backend generation identify the runtime the probe
- * belongs to, so switching backends or bumping one backend's generation leaves
- * old entries unmatched and every row starts `unknown` again — no cleanup.
+ * Probe results, keyed `${backendId}:${generation}:${id}` (P0 T003), with the
+ * runtime incarnation stored alongside. Switching backends or bumping one
+ * backend's generation leaves old entries unmatched, and an incarnation change
+ * (restart/reconnect) fences stale probes even when the public generation did
+ * not move. Results start `unknown` again without map cleanup.
  */
-const probes = new Map<string, ProbeResult>();
+const probes = new Map<string, ProbeEntry>();
 const listeners = new Set<() => void>();
 let registryVersion = 0;
 
-function currentIdentity(): { backendId: string; generation: number } {
+/** Snapshot the runtime identity an async request started against. */
+export function capabilityIdentity(): CapabilityIdentity {
   const status = useAppStore.getState().backendStatus;
   return {
     backendId: status?.activeId ?? "",
     generation: status?.generation ?? 0,
+    incarnation: status?.incarnation ?? 0,
   };
+}
+
+function sameIdentity(left: CapabilityIdentity, right: CapabilityIdentity): boolean {
+  return (
+    left.backendId === right.backendId &&
+    left.generation === right.generation &&
+    left.incarnation === right.incarnation
+  );
 }
 
 function probeKey(
@@ -168,14 +189,31 @@ function notify(): void {
  * request settles — the `_goose/unstable/*` wrapper (T016) or the session
  * response handler — never by `safeRequest` itself. Applies only to rows
  * whose static answer is `unknown`.
+ *
+ * `expected` is the identity captured when the request started; a probe that
+ * settles after a backend switch, generation bump or incarnation restart is
+ * ignored (fencing, FR-005).
  */
+export function recordCapabilityProbeFor(
+  id: CapabilityId,
+  supported: boolean,
+  expected: CapabilityIdentity,
+): boolean {
+  const current = capabilityIdentity();
+  if (!sameIdentity(current, expected)) return false;
+  probes.set(probeKey(current.backendId, current.generation, id), {
+    result: supported ? "on" : "off",
+    incarnation: current.incarnation,
+  });
+  notify();
+  return true;
+}
+
 export function recordCapabilityProbe(
   id: CapabilityId,
   supported: boolean,
 ): void {
-  const { backendId, generation } = currentIdentity();
-  probes.set(probeKey(backendId, generation, id), supported ? "on" : "off");
-  notify();
+  recordCapabilityProbeFor(id, supported, capabilityIdentity());
 }
 
 /** Clears every probe; used by tests and future backend switches. */
@@ -199,10 +237,13 @@ function applyProbe(
   id: CapabilityId,
   backendId: string,
   generation: number,
+  incarnation: number,
   fallback: Availability,
 ): Availability {
   if (fallback !== "unknown") return fallback;
-  return probes.get(probeKey(backendId, generation, id)) ?? "unknown";
+  const entry = probes.get(probeKey(backendId, generation, id));
+  if (!entry || entry.incarnation !== incarnation) return "unknown";
+  return entry.result;
 }
 
 /**
@@ -214,10 +255,15 @@ function capabilityAnswer(
   id: CapabilityId,
   agent: Implementation | null,
   caps: AgentCapabilities | null,
-  backendId: string,
-  generation: number,
+  identity: CapabilityIdentity,
 ): Availability {
-  return applyProbe(id, backendId, generation, availability(id, agent, caps));
+  return applyProbe(
+    id,
+    identity.backendId,
+    identity.generation,
+    identity.incarnation,
+    availability(id, agent, caps),
+  );
 }
 
 /**
@@ -233,8 +279,7 @@ export function effectiveAvailability(
   agent: Implementation | null,
   caps: AgentCapabilities | null,
 ): Availability {
-  const { backendId, generation } = currentIdentity();
-  return capabilityAnswer(id, agent, caps, backendId, generation);
+  return capabilityAnswer(id, agent, caps, capabilityIdentity());
 }
 
 /**
@@ -249,15 +294,19 @@ export function useCapability(id: CapabilityId): Availability {
     JSON.stringify([
       state.backendStatus?.activeId ?? "",
       state.backendStatus?.generation ?? 0,
+      state.backendStatus?.incarnation ?? 0,
     ]),
   );
   useSyncExternalStore(subscribe, getRegistryVersion, getRegistryVersion);
-  const [backendId, generation] = JSON.parse(identity) as [string, number];
+  const [backendId, generation, incarnation] = JSON.parse(identity) as [
+    string,
+    number,
+    number,
+  ];
   return capabilityAnswer(
     id,
     info?.agentInfo ?? null,
     info?.agentCapabilities ?? null,
-    backendId,
-    generation,
+    { backendId, generation, incarnation },
   );
 }

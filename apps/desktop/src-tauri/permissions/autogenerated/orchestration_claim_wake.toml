@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-orchestration-claim-wake"
+description = "Enables the orchestration_claim_wake command without any pre-configured scope."
+commands.allow = ["orchestration_claim_wake"]
+
+[[permission]]
+identifier = "deny-orchestration-claim-wake"
+description = "Denies the orchestration_claim_wake command without any pre-configured scope."
+commands.deny = ["orchestration_claim_wake"]

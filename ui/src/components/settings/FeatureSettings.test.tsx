@@ -52,7 +52,7 @@ describe("FeatureSettings", () => {
     }
   });
 
-  it("toggles a kill switch", () => {
+  it("toggles a kill switch", async () => {
     render(<FeatureSettings />);
     const toggle = screen.getByRole("checkbox", { name: "本地控制 API" });
     expect(toggle).toBeChecked();
@@ -61,6 +61,11 @@ describe("FeatureSettings", () => {
 
     expect(isFeatureEnabled("LocalControl")).toBe(false);
     expect(toggle).not.toBeChecked();
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("features_set", {
+        flags: expect.objectContaining({ LocalControl: false }),
+      }),
+    );
     setFeatureEnabled("LocalControl", true);
   });
 
@@ -125,12 +130,31 @@ describe("FeatureSettings", () => {
     ).toBeChecked();
   });
 
-  it("turns external backends on without touching the runtime", () => {
+  it("turns external backends on without touching the runtime", async () => {
     render(<FeatureSettings />);
 
     fireEvent.click(screen.getByRole("checkbox", { name: "外部 ACP 后端" }));
 
     expect(isFeatureEnabled("ExternalBackend")).toBe(true);
-    expect(invokeMock).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("features_set", {
+        flags: expect.objectContaining({ ExternalBackend: true }),
+      }),
+    );
+    const commands = invokeMock.mock.calls.map(([command]) => command);
+    expect(commands).not.toContain("backend_select");
+  });
+
+  it("shows an error when the backend feature sync fails", async () => {
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "features_set") throw new Error("disk full");
+      return { version: 1, activeId: "bundled", profiles: [] };
+    });
+    render(<FeatureSettings />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "本地控制 API" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "无法同步功能开关到后端：disk full",
+    );
+    setFeatureEnabled("LocalControl", true);
   });
 });

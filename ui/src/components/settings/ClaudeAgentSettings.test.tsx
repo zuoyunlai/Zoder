@@ -20,13 +20,19 @@ vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => true,
 }));
 
-vi.mock("../../state/store", () => ({
-  useAppStore: (selector: (state: typeof storeState) => unknown) =>
-    selector(storeState),
-}));
+vi.mock("../../state/store", () => {
+  const useAppStore = (selector: (state: typeof storeState) => unknown) =>
+    selector(storeState);
+  (useAppStore as unknown as { getState: () => typeof storeState }).getState =
+    () => storeState;
+  return { useAppStore };
+});
 
 import { ClaudeAgentSettings } from "./ClaudeAgentSettings";
-import { resetCapabilityProbes } from "../../backendCapabilities";
+import {
+  recordCapabilityProbe,
+  resetCapabilityProbes,
+} from "../../backendCapabilities";
 import {
   configurePlatformCapabilities,
   resetPlatformCapabilities,
@@ -119,6 +125,7 @@ describe("ClaudeAgentSettings", () => {
 
   it("keeps the local agent list on a backend without tool coverage", async () => {
     useBackend(CLAUDE_INFO);
+    recordCapabilityProbe("tools", false);
     render(<ClaudeAgentSettings />);
 
     expect(await screen.findByText("代码审查")).toBeInTheDocument();

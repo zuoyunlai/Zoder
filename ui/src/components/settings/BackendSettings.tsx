@@ -425,6 +425,7 @@ function BackendFormDialog({
   onSubmit: (draft: BackendDraft) => void;
 }): ReactElement | null {
   const t = useT();
+  const terminalBackendEnabled = useFeature("TerminalBackend");
   const dialogRef = useRef<HTMLElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const nextEnvKey = useRef(0);
@@ -434,20 +435,27 @@ function BackendFormDialog({
     },
     isEnabled: () => !hidden,
   });
-  const editingStdio = editing?.transport.kind === "stdio" ? editing.transport : null;
+  const editingProcess =
+    editing?.transport.kind === "stdio" || editing?.transport.kind === "terminal"
+      ? editing.transport
+      : null;
   const editingWs =
     editing?.transport.kind === "webSocket" ? editing.transport : null;
-  const originalEnvNames = editingStdio?.envNames ?? [];
+  const originalEnvNames = editingProcess?.envNames ?? [];
 
-  const [kind, setKind] = useState<"stdio" | "webSocket">(
-    editing?.transport.kind === "webSocket" ? "webSocket" : "stdio",
+  const [kind, setKind] = useState<"stdio" | "webSocket" | "terminal">(
+    editing?.transport.kind === "webSocket"
+      ? "webSocket"
+      : editing?.transport.kind === "terminal"
+        ? "terminal"
+        : "stdio",
   );
   const [name, setName] = useState(editing?.name ?? "");
   const [id, setId] = useState(editing?.id ?? "");
   const [idEdited, setIdEdited] = useState(editing !== undefined);
-  const [command, setCommand] = useState(editingStdio?.command ?? "");
-  const [args, setArgs] = useState((editingStdio?.args ?? []).join("\n"));
-  const [cwd, setCwd] = useState(editingStdio?.cwd ?? "");
+  const [command, setCommand] = useState(editingProcess?.command ?? "");
+  const [args, setArgs] = useState((editingProcess?.args ?? []).join("\n"));
+  const [cwd, setCwd] = useState(editingProcess?.cwd ?? "");
   const [envRows, setEnvRows] = useState<EnvRow[]>(() =>
     originalEnvNames.map((envName) => ({
       key: nextEnvKey.current++,
@@ -651,9 +659,9 @@ function BackendFormDialog({
     };
 
     let transport: BackendTransport;
-    if (kind === "stdio") {
+    if (kind === "stdio" || kind === "terminal") {
       transport = {
-        kind: "stdio",
+        kind,
         command: command.trim(),
         args: args
           .split("\n")
@@ -724,12 +732,15 @@ function BackendFormDialog({
               aria-label={t("传输方式")}
               value={kind}
               onChange={(event) =>
-                setKind(event.target.value as "stdio" | "webSocket")
+                setKind(event.target.value as "stdio" | "webSocket" | "terminal")
               }
               className="mt-1 w-full rounded-md border border-input bg-background p-2 text-sm"
             >
               <option value="stdio">stdio</option>
               <option value="webSocket">WebSocket</option>
+              {terminalBackendEnabled ? (
+                <option value="terminal">{t("终端托管")}</option>
+              ) : null}
             </select>
           </label>
 
@@ -847,8 +858,15 @@ function BackendFormDialog({
             </span>
           </label>
 
-          {kind === "stdio" ? (
+          {kind === "stdio" || kind === "terminal" ? (
             <>
+              {kind === "terminal" ? (
+                <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-muted-foreground">
+                  {t(
+                    "终端托管后端没有结构化 ACP：将在可见终端中运行，不支持审批卡、能力探测与工具卡。",
+                  )}
+                </p>
+              ) : null}
               <label className="block">
                 <span className="text-xs text-muted-foreground">
                   {t("命令（绝对路径）")}
@@ -1070,6 +1088,7 @@ export function BackendSettings(): ReactElement {
     (state) => state.openDiscoveryWizard,
   );
   const status = useAppStore((state) => state.status);
+  const workspace = useAppStore((state) => state.workspace);
   const [list, setList] = useState<BackendListView | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1135,6 +1154,28 @@ export function BackendSettings(): ReactElement {
   }
 
   async function activate(id: string) {
+    const profile = profiles.find((item) => item.id === id);
+    if (profile?.transport.kind === "terminal") {
+      if (!workspace) {
+        setError(t("请先选择工作区再启动终端托管后端"));
+        return;
+      }
+      setBusy(id);
+      setError(null);
+      try {
+        await invoke("terminal_backend_start_saved", {
+          backendId: id,
+          workspace,
+        });
+        setError(null);
+      } catch (startError) {
+        logError("terminal-backend-start", startError);
+        setError(errorMessage(startError));
+      } finally {
+        setBusy(null);
+      }
+      return;
+    }
     if (!confirmStreamingSwitch()) return;
     setBusy(id);
     setError(null);
@@ -1273,7 +1314,10 @@ export function BackendSettings(): ReactElement {
       ) {
         return;
       }
-      if (draft.profile.transport.kind === "stdio") {
+      if (
+        draft.profile.transport.kind === "stdio" ||
+        draft.profile.transport.kind === "terminal"
+      ) {
         // Ruling 3: always the static check (`trustedHash: null`), never a live
         // probe, so saving cannot spawn a command the user has not confirmed.
         const check = await testBackend({

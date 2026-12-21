@@ -82,6 +82,9 @@ fn inject_zoder_server(
     if value.get("method").and_then(Value::as_str) != Some("session/new") {
         return Ok(line.to_string());
     }
+    if !crate::features::is_enabled(&context.root, crate::features::ZODER_MCP) {
+        return Ok(line.to_string());
+    }
     if !crate::zoder_mcp::zoder_grant_present(
         registry,
         grants,
@@ -92,14 +95,20 @@ fn inject_zoder_server(
         return Ok(line.to_string());
     }
     let server = crate::zoder_mcp::global_server()?;
+    let thread_id = value
+        .pointer("/params/_meta/zoder/threadId")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty() && value.len() <= 128)
+        .map(str::to_string);
     let Some(entry) = server.injection_for(
+        &context.root,
         registry,
         grants,
         &context.host_id,
         &context.backend_id,
         context.incarnation.max(1),
         context.workspace_id.as_deref(),
-        None,
+        thread_id,
         bridge_now_secs(),
     ) else {
         return Ok(line.to_string());
@@ -3643,7 +3652,29 @@ mod tests {
             None,
         )
         .unwrap();
-        let injected = apply_bridge_credentials(&request, &context).unwrap();
+        let threaded = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "session/new",
+            "params": {
+                "mcpServers": [],
+                "_meta": { "zoder": { "threadId": "t-meta-1" } }
+            }
+        })
+        .to_string();
+        // Feature flag off: a grant alone must not inject Zoder MCP.
+        let feature_off = apply_bridge_credentials(&threaded, &context).unwrap();
+        let off_parsed: serde_json::Value = serde_json::from_str(&feature_off).unwrap();
+        assert!(off_parsed["params"]["mcpServers"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        crate::features::set_flags(
+            &root,
+            std::collections::BTreeMap::from([(crate::features::ZODER_MCP.to_string(), true)]),
+        )
+        .unwrap();
+        let injected = apply_bridge_credentials(&threaded, &context).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&injected).unwrap();
         let servers = parsed["params"]["mcpServers"].as_array().unwrap();
         let zoder = servers
@@ -3659,6 +3690,13 @@ mod tests {
             .parse()
             .unwrap();
         let token = zoder["headers"][0]["value"].as_str().unwrap();
+        let scope = crate::zoder_mcp::global_server()
+            .unwrap()
+            .token_scope(token)
+            .expect("injected token is issued by the global server");
+        assert_eq!(scope.thread_id.as_deref(), Some("t-meta-1"));
+        assert_eq!(scope.backend_id, "bundled");
+        assert_eq!(scope.incarnation, 7);
 
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let body = r#"{"jsonrpc":"2.0","id":9,"method":"tools/list"}"#;
@@ -4004,5 +4042,102 @@ mod tests {
                 "totalRatio": bt / dt
             })
         );
+    }
+
+    #[test]
+    fn granted_session_new_mcp_entry_roundtrips_through_bridge_to_upstream() {
+        let root = std::env::temp_dir().join(format!(
+            "zoder-bridge-mcp-forward-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let entry = crate::mcp_registry::McpRegistryEntry {
+            server_id: "files".to_string(),
+            host_id: "local".to_string(),
+            name: "Files".to_string(),
+            transport: "stdio".to_string(),
+            command: "npx".to_string(),
+            args: vec!["-y".to_string(), "srv".to_string()],
+            cwd: String::new(),
+            url: String::new(),
+            env_names: Vec::new(),
+            header_names: Vec::new(),
+            workspace_overrides: Vec::new(),
+            status: "ok".to_string(),
+            oauth: false,
+            source: "manual".to_string(),
+        };
+        crate::mcp_registry::upsert_entry(&root, entry).unwrap();
+        crate::mcp_registry::grant_set(&root, "local", "bundled", None, "files", None).unwrap();
+
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let (seen_tx, seen_rx) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut conn, _) = upstream.accept().unwrap();
+            let _ = read_test_head(&mut conn);
+            conn.write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+            )
+            .unwrap();
+            conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut frames = ClientFrames::new(conn);
+            let frame = frames.next_frame().unwrap();
+            let seen = match frame {
+                ClientFrame::Text(payload) => serde_json::from_slice::<serde_json::Value>(&payload)
+                    .unwrap_or(serde_json::Value::Null),
+                _ => serde_json::Value::Null,
+            };
+            let _ = seen_tx.send(seen);
+        });
+        let credentials = BridgeCredentialContext {
+            root: root.clone(),
+            backend_id: "bundled".to_string(),
+            host_id: "local".to_string(),
+            workspace_id: None,
+            incarnation: 5,
+        };
+        let proxy = AcpBridge::start_with_credentials(
+            Arc::new(AtomicU16::new(upstream_port)),
+            "sidecar-secret".to_string(),
+            credentials,
+        )
+        .unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .write_all(handshake(proxy.port, &proxy.ticket).as_bytes())
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "session/new",
+            "params": {
+                "cwd": "C:\\work",
+                "mcpServers": [{
+                    "name": "Files",
+                    "command": "npx",
+                    "args": ["-y", "srv"],
+                    "env": []
+                }]
+            }
+        })
+        .to_string();
+        client
+            .write_all(&client_frame(0x1, true, request.as_bytes()))
+            .unwrap();
+        let seen = seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let servers = seen["params"]["mcpServers"].as_array().unwrap();
+        assert_eq!(servers[0]["name"], "Files");
+        assert_eq!(servers[0]["command"], "npx");
+        assert!(servers.iter().all(|server| server["name"] != "Zoder"));
+        drop(proxy);
+        server.join().unwrap();
+        std::fs::remove_dir_all(root).ok();
     }
 }

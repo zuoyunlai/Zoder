@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent,  screen } from "@testing-library/react";
-import { resetCapabilityProbes } from "../backendCapabilities";
+import {
+  recordCapabilityProbe,
+  resetCapabilityProbes,
+} from "../backendCapabilities";
 import { setLanguage } from "../i18n";
 import { useAppStore } from "../state/store";
 import { CommandPalette, type Command } from "./CommandPalette";
@@ -372,6 +375,7 @@ describe("CommandPalette availability gate", () => {
 describe("CommandPalette capability gate", () => {
   it("hides a command the active backend does not offer", () => {
     setBackend("claude");
+    recordCapabilityProbe("sessionOps", false);
     render(
       <CommandPalette open commands={gatedCommands} onClose={onClose} />,
     );

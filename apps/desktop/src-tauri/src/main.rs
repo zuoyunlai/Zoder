@@ -15,6 +15,7 @@ mod bootstrap;
 mod claude_agents;
 mod drafts;
 mod engine_settings;
+mod features;
 mod fsutil;
 mod goose;
 mod hooks_info;
@@ -72,6 +73,7 @@ mod zoder_mcp;
 
 use goose::{generate_token, prepare_goose_home, ActiveBackend, BackendRunStatus, BackendState};
 use std::sync::Mutex;
+use tauri::Emitter;
 use tauri::Manager;
 
 pub fn data_root() -> Result<std::path::PathBuf, String> {
@@ -181,11 +183,13 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         child: Mutex::new(None),
         exiting: std::sync::atomic::AtomicBool::new(false),
         job: Mutex::new(None),
-        runtimes: crate::backend_runtime::RuntimeRegistry::new(),
+        runtimes: std::sync::Arc::new(crate::backend_runtime::RuntimeRegistry::new()),
         apply_epoch: std::sync::atomic::AtomicU64::new(0),
         active: std::sync::RwLock::new(active),
         status: std::sync::RwLock::new(status),
         external: Mutex::new(None),
+        extra_external: Mutex::new(std::collections::HashMap::new()),
+        extra_ssh: Mutex::new(std::collections::HashMap::new()),
         remote_state: std::sync::RwLock::new(crate::bootstrap::RemoteConnectionState::Idle),
         remote_reason: std::sync::RwLock::new(None),
         remote_ssh_child: Mutex::new(None),
@@ -257,6 +261,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     }
 
     spawn_external_backend_monitor(app);
+    spawn_extra_runtime_monitor(app);
     // Also for external plans: a switch back to the built-in backend (EB T009)
     // can store the first sidecar long after startup, and that one needs the same
     // death monitor as a bundled cold start.
@@ -313,6 +318,66 @@ fn spawn_external_backend_monitor(app: &tauri::App) {
     });
 }
 
+/// Watches pooled stdio/SSH runtimes the same way the active backend is
+/// watched: only actual child exit marks `exited` and tears the bridge down.
+fn spawn_extra_runtime_monitor(app: &tauri::App) {
+    let handle = app.handle().clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let state = handle.state::<BackendState>();
+        let mut exited: Vec<String> = Vec::new();
+        if let Ok(mut guard) = state.extra_external.lock() {
+            let dead: Vec<String> = guard
+                .iter_mut()
+                .filter_map(|(id, supervisor)| {
+                    if supervisor.is_running() {
+                        None
+                    } else {
+                        Some(id.clone())
+                    }
+                })
+                .collect();
+            for id in dead {
+                guard.remove(&id);
+                exited.push(id);
+            }
+        }
+        if let Ok(mut guard) = state.extra_ssh.lock() {
+            let dead: Vec<String> = guard
+                .iter_mut()
+                .filter_map(|(id, child)| {
+                    if child.is_running() {
+                        None
+                    } else {
+                        Some(id.clone())
+                    }
+                })
+                .collect();
+            for id in dead {
+                guard.remove(&id);
+                exited.push(id);
+            }
+        }
+        for id in exited {
+            drop(state.runtimes.take_proxy(&id));
+            state
+                .runtimes
+                .set_liveness(&id, crate::backend_runtime::Liveness::Exited);
+            state.bump_generation(&id);
+            let snapshot = state.runtime_snapshot(&id);
+            let _ = handle.emit(
+                "backend://runtime",
+                serde_json::json!({
+                    "backendId": id,
+                    "generation": snapshot.generation,
+                    "incarnation": snapshot.incarnation,
+                    "liveness": snapshot.liveness.name(),
+                }),
+            );
+        }
+    });
+}
+
 /// Stops advertising a bundled sidecar that died on its own: the port goes back
 /// to 0 so the ticket proxy never forwards the secret to a port that another
 /// process may reuse.
@@ -360,6 +425,7 @@ fn main() {
         .manage(image_cache::ImageCacheState::default())
         .manage(html_preview::HtmlState::default())
         .setup(|app| {
+            crate::orchestration::register_app_handle(app.handle().clone());
             if let Err(message) = initialize_backend(app) {
                 platform::show_error_dialog("Zoder 启动失败", &message);
                 std::process::exit(1);
@@ -374,6 +440,8 @@ fn main() {
             bootstrap::restart_backend,
             bootstrap::app_diagnostics,
             bootstrap::backend_list,
+            bootstrap::backend_runtime_ensure,
+            bootstrap::backend_runtime_stop,
             bootstrap::backend_save,
             bootstrap::backend_delete,
             bootstrap::backend_select,
@@ -383,6 +451,8 @@ fn main() {
             thread_store::thread_set_binding,
             thread_store::thread_delete,
             bootstrap::backend_status,
+            features::features_get,
+            features::features_set,
             bootstrap::backend_test,
             bootstrap::backend_test_cancel,
             bootstrap::backend_probe_presets,
@@ -406,12 +476,20 @@ fn main() {
             mcp_oauth::mcp_oauth_ensure_token,
             mcp_oauth::mcp_oauth_sign_out,
             orchestration::orchestration_list,
+            orchestration::orchestration_policy_get,
+            orchestration::orchestration_policy_set,
+            orchestration::orchestration_settle_turn,
+            orchestration::orchestration_answer_gate,
+            orchestration::orchestration_answer_ask,
+            orchestration::orchestration_claim_wake,
+            orchestration::orchestration_ack_wake,
             audit::audit_stats,
             zoder_mcp::zoder_mcp_status,
             library::library_list,
             library::library_plan,
             library::library_apply,
             library::library_remove,
+            library::zoder_stub_sync,
             library::library_bindings_list,
             library::library_binding_set,
             library::library_copy_remote,
@@ -530,6 +608,9 @@ fn main() {
             workspace::workspace_git_worktree_create,
             terminal_backend::terminal_backend_capabilities,
             terminal_backend::terminal_backend_start,
+            terminal_backend::terminal_backend_start_saved,
+            terminal_backend::terminal_backend_stop,
+            terminal_backend::terminal_backend_list,
             terminal_backend::terminal_backend_status,
             workspace::pick_workspace_folder,
             workspace::workspace_git_checkout,
@@ -583,28 +664,10 @@ fn main() {
                 // `child` yet; its pid file is the only handle to it.
                 let _ = platform::kill_stale_sidecar(&state.pid_file);
                 platform::clear_sidecar_pid(&state.pid_file);
-                // An external stdio backend owns its own process tree (EB T003);
-                // stopping the supervisor kills the tree, not just the child.
-                if let Some(mut supervisor) = state
-                    .external
-                    .lock()
-                    .ok()
-                    .and_then(|mut guard| guard.take())
-                {
-                    supervisor.stop();
-                }
-                // An SSH remote connection owns its own process tree (T004);
-                // stopping the supervisor kills the tree, not just the child.
-                if let Some(mut ssh_child) = state
-                    .remote_ssh_child
-                    .lock()
-                    .ok()
-                    .and_then(|mut guard| guard.take())
-                {
-                    ssh_child.stop();
-                }
-                // Dropping the bridge closes its loopback listener.
+                // Active and pooled runtimes own their process trees; stopping
+                // their supervisors and dropping every bridge leaves nothing behind.
                 drop(state.take_proxy());
+                state.shutdown_all_runtimes();
             } else if let Ok(root) = data_root() {
                 platform::clear_sidecar_pid(&root.join("goose-sidecar.pid"));
             }

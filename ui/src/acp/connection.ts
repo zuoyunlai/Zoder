@@ -109,6 +109,7 @@ export interface AcpConnection {
     cwd: string,
     mcpServers?: McpServer[],
     recipeId?: string,
+    zoderThreadId?: string,
   ): Promise<NewSessionResponse>;
   loadSession(
     sessionId: string,
@@ -414,11 +415,18 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     listAllSessions: () => conn.listSessions({}),
     searchSessions: (query) =>
       conn.listSessions({ _meta: { query } }),
-    newSession: (cwd, mcpServers = [], recipeId) =>
+    newSession: (cwd, mcpServers = [], recipeId, zoderThreadId) =>
       conn.newSession({
         cwd,
         mcpServers,
-        ...(recipeId ? { _meta: { recipeId } } : {}),
+        ...(recipeId || zoderThreadId
+          ? {
+              _meta: {
+                ...(recipeId ? { recipeId } : {}),
+                ...(zoderThreadId ? { zoder: { threadId: zoderThreadId } } : {}),
+              },
+            }
+          : {}),
       }),
     loadSession: (sessionId, cwd, mcpServers = []) =>
       conn.loadSession({ sessionId, cwd, mcpServers }),

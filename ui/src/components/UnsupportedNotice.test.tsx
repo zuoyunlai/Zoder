@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import type { InitializeResponse } from "@agentclientprotocol/sdk";
-import { resetCapabilityProbes } from "../backendCapabilities";
+import {
+  recordCapabilityProbe,
+  resetCapabilityProbes,
+} from "../backendCapabilities";
 import { useAppStore } from "../state/store";
 import { setLanguage } from "../i18n";
 import { UnsupportedNotice } from "./UnsupportedNotice";
@@ -53,6 +56,7 @@ describe("UnsupportedNotice", () => {
 
   it("explains the missing feature when the family is off", () => {
     useBackend(CLAUDE_INFO);
+    recordCapabilityProbe("diagnostics", false);
     render(<UnsupportedNotice capability="diagnostics" />);
 
     expect(screen.getByRole("status")).toHaveTextContent(
@@ -66,6 +70,7 @@ describe("UnsupportedNotice", () => {
   // the Chinese sentences and the assertions below fail.
   it("renders the English copy when the language is English", () => {
     useBackend(CLAUDE_INFO);
+    recordCapabilityProbe("diagnostics", false);
     setLanguage("en");
     try {
       render(<UnsupportedNotice capability="diagnostics" />);

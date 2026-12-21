@@ -66,8 +66,29 @@ test.describe("browser preview", () => {
   });
 });
 
+interface MockTerminalProfile {
+  id: string;
+  name: string;
+  transport: {
+    kind: "terminal";
+    command: string;
+    args: string[];
+    cwd: string;
+    envNames: string[];
+  };
+  trustedHash?: string | null;
+}
+
 interface MockOptions {
   terminalRaw?: string;
+  terminalProfile?: MockTerminalProfile;
+  terminalProfiles?: MockTerminalProfile[];
+  extraProfiles?: Array<{
+    id: string;
+    name: string;
+    transport: Record<string, unknown>;
+    trustedHash?: string | null;
+  }>;
   threads?: unknown[];
   orchestration?: {
     tasks: unknown[];
@@ -100,8 +121,20 @@ async function mockTauri(page: Page, options: MockOptions = {}) {
         threadUpserts: [] as Array<Record<string, unknown>>,
         threadDeletes: [] as string[],
         backendSelects: [] as string[],
+        runtimeEnsures: [] as string[],
+        terminalStarted: false,
+        startedProfileIds: [] as string[],
+        terminalStartCalls: [] as Array<Record<string, unknown>>,
+        terminalStopCalls: [] as Array<Record<string, unknown>>,
       };
       (window as any).__mock = state;
+      const terminalProfiles =
+        initial.terminalProfiles ??
+        (initial.terminalProfile ? [initial.terminalProfile] : []);
+      const terminalIdFor = (backendId: string) =>
+        backendId === terminalProfiles[0]?.id
+          ? "terminal-profile"
+          : `terminal-${backendId}`;
       const backendList = () => ({
         version: 1,
         activeId: state.activeId,
@@ -118,6 +151,8 @@ async function mockTauri(page: Page, options: MockOptions = {}) {
             transport: { kind: "bundled" },
             trustedHash: null,
           },
+          ...(initial.extraProfiles ?? []),
+          ...terminalProfiles,
         ],
       });
       (window as any).__TAURI_INTERNALS__ = {
@@ -167,6 +202,22 @@ async function mockTauri(page: Page, options: MockOptions = {}) {
               state.activeId = args.id;
               state.backendSelects.push(args.id);
               return backendList();
+            case "backend_runtime_ensure": {
+              state.runtimeEnsures.push(args.profileId);
+              return {
+                acpUrl,
+                token: "test-token",
+                cwd: "C:\\",
+                backendId: args.profileId,
+                backendKind: "bundled",
+                workspaceScope: "local",
+                generation: 1,
+                incarnation: 1,
+                liveness: "live",
+              };
+            }
+            case "backend_runtime_stop":
+              return null;
             case "backend_discover":
               return [];
             case "workspace_trust_status":
@@ -203,6 +254,20 @@ async function mockTauri(page: Page, options: MockOptions = {}) {
             case "remote_status":
               return { state: "idle", profileId: null, error: null };
             case "terminal_list":
+              if (terminalProfiles.length > 0) {
+                return terminalProfiles
+                  .filter((profile) => state.startedProfileIds.includes(profile.id))
+                  .map((profile) => ({
+                    id: terminalIdFor(profile.id),
+                    running: true,
+                    kind: "terminal-backend",
+                    shell: profile.transport.command,
+                    profileId: profile.id,
+                    cwd: args?.workspace ?? "C:\\",
+                    cols: 100,
+                    rows: 30,
+                  }));
+              }
               return [
                 {
                   id: "term1",
@@ -216,6 +281,52 @@ async function mockTauri(page: Page, options: MockOptions = {}) {
               ];
             case "terminal_snapshot":
               return state.terminalRaw;
+            case "terminal_backend_start_saved": {
+              state.terminalStarted = true;
+              state.terminalStartCalls.push(args);
+              if (!state.startedProfileIds.includes(args.backendId)) {
+                state.startedProfileIds.push(args.backendId);
+              }
+              const profile = terminalProfiles.find(
+                (candidate) => candidate.id === args.backendId,
+              );
+              return {
+                id: terminalIdFor(args.backendId),
+                running: true,
+                kind: "terminal-backend",
+                shell: profile?.transport.command ?? "node",
+                profileId: args.backendId,
+                cwd: args.workspace ?? "C:\\",
+                cols: 100,
+                rows: 30,
+              };
+            }
+            case "terminal_backend_stop":
+              state.terminalStarted = false;
+              state.startedProfileIds = [];
+              state.terminalStopCalls.push(args);
+              return null;
+            case "terminal_backend_list":
+              if (terminalProfiles.length > 0) {
+                return terminalProfiles
+                  .filter((profile) => state.startedProfileIds.includes(profile.id))
+                  .map((profile) => ({
+                    terminalId: terminalIdFor(profile.id),
+                    profileId: profile.id,
+                    running: true,
+                    liveness: "live",
+                    tier: "terminal-hosted",
+                  }));
+              }
+              return [
+                {
+                  terminalId: "term1",
+                  profileId: "",
+                  running: true,
+                  liveness: "live",
+                  tier: "terminal-hosted",
+                },
+              ];
             case "terminal_input":
               state.terminalInputs.push({ id: args.id, data: args.data });
               return null;
@@ -285,21 +396,27 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
         worktrees: state.worktreeCalls,
         threads: state.threads,
         selects: state.backendSelects,
+        runtimeEnsures: state.runtimeEnsures,
       };
     });
     expect(mock.worktrees).toHaveLength(2);
     expect(mock.worktrees[0].name).not.toBe(mock.worktrees[1].name);
-    expect(mock.threads).toHaveLength(2);
-    const paths = mock.threads.map(
+    const laneThreads = mock.threads.filter((thread: any) =>
+      ["claude-code", "codex"].includes(thread.backendId),
+    );
+    expect(laneThreads).toHaveLength(2);
+    const paths = laneThreads.map(
       (thread: any) => thread.isolation?.path ?? thread.workspace,
     );
     expect(new Set(paths).size).toBe(2);
-    expect(mock.threads.map((thread: any) => thread.backendId).sort()).toEqual([
+    expect(laneThreads.map((thread: any) => thread.backendId).sort()).toEqual([
       "claude-code",
       "codex",
     ]);
-    expect(mock.selects).toContain("claude-code");
-    expect(mock.selects).toContain("codex");
+    expect(mock.selects).toEqual([]);
+    expect(mock.runtimeEnsures).toEqual(
+      expect.arrayContaining(["claude-code", "codex"]),
+    );
   });
 
   test("shared workspace requires explicit choice and warns about concurrent edits", async ({
@@ -325,8 +442,11 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
       };
     });
     expect(mock.worktrees).toHaveLength(0);
-    expect(mock.threads).toHaveLength(1);
-    expect((mock.threads[0] as any).isolation).toEqual({ kind: "shared" });
+    const sharedLane = mock.threads.find(
+      (thread: any) => thread.backendId === "codex",
+    );
+    expect(sharedLane).toBeTruthy();
+    expect((sharedLane as any).isolation).toEqual({ kind: "shared" });
   });
 
   test("delegation lineage renders ask/gate/worker_done states and bubbles child permission", async ({
@@ -530,13 +650,38 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
     await expect(page.getByText("child cancelled")).toBeVisible({ timeout: 5000 });
   });
 
+  test("normal new sessions persist a ZoderThread binding with acpSessionId", async ({
+    page,
+  }) => {
+    await mockTauri(page);
+    await page.goto("http://localhost:4173/");
+    await page.getByRole("button", { name: /^新建会话/ }).click();
+    await expect(page.getByPlaceholder(composerPlaceholder)).toBeVisible();
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const state = (window as any).__mock;
+          return state.threads.some(
+            (thread: any) =>
+              thread.acpSessionId === "fake-new-1" &&
+              thread.backendId === "bundled" &&
+              thread.relation === "main" &&
+              Boolean(thread.threadId),
+          );
+        }),
+      )
+      .toBe(true);
+  });
+
   test("continues a terminal-hosted session in chat as a lossy copy and keeps the source", async ({
     page,
   }) => {
     await mockTauri(page, { terminalRaw: "\u001b[32mPrompt> fix tests\u001b[0m" });
     await page.goto("http://localhost:4173/");
     await page.getByRole("button", { name: /^新建会话/ }).click();
-    await expect(page.getByText("终端托管后端")).toBeVisible({ timeout: 5000 });
+    await expect(
+      page.getByRole("heading", { name: "终端托管后端" }),
+    ).toBeVisible({ timeout: 5000 });
     await page.getByRole("button", { name: "在对话中继续（有损）" }).click();
     const preview = page.getByRole("dialog", { name: "有损续接预览" });
     await expect(preview).toBeVisible();
@@ -551,5 +696,215 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
     await expect(
       page.getByTestId("message-list").getByText(/\[有损续接种子\]/),
     ).toBeVisible();
+  });
+
+
+  test("terminal-to-chat continuation can target a trusted external chat backend", async ({
+    page,
+  }) => {
+    await mockTauri(page, {
+      terminalRaw: "\u001b[32mPrompt> fix tests\u001b[0m",
+      extraProfiles: [
+        {
+          id: "claude",
+          name: "Claude",
+          transport: {
+            kind: "stdio",
+            command: "node",
+            args: ["fake-agent.mjs"],
+            cwd: "C:\\",
+            envNames: [],
+          },
+          trustedHash: "confirmed",
+        },
+      ],
+    });
+    await page.goto("http://localhost:4173/");
+    await page.getByRole("button", { name: /^新建会话/ }).click();
+    await expect(
+      page.getByRole("heading", { name: "终端托管后端" }),
+    ).toBeVisible({ timeout: 5000 });
+    await page.getByRole("button", { name: "在对话中继续（有损）" }).click();
+    const preview = page.getByRole("dialog", { name: "有损续接预览" });
+    const select = preview.getByLabel("目标后端");
+    await expect(select).toHaveValue("chat:bundled");
+    await select.selectOption("chat:claude");
+    await expect(preview.getByText(/目标：Claude（对话）/)).toBeVisible();
+    await preview.getByRole("button", { name: "确认继续（有损）" }).click();
+    await expect(page.getByText(/已在新会话继续（有损续接），原会话已保留/)).toBeVisible({
+      timeout: 10000,
+    });
+    await expect
+      .poll(async () =>
+        page.evaluate(() => (window as any).__mock.backendSelects as string[]),
+      )
+      .toContain("claude");
+  });
+
+  test("continues a chat into a saved terminal-hosted profile by starting it first", async ({
+    page,
+  }) => {
+    await mockTauri(page, {
+      terminalProfile: {
+        id: "cli-agent",
+        name: "CLI Agent",
+        transport: {
+          kind: "terminal",
+          command: "node",
+          args: ["fake-agent.mjs", "--terminal"],
+          cwd: "",
+          envNames: [],
+        },
+        trustedHash: "confirmed",
+      },
+    });
+    await page.goto("http://localhost:4173/");
+    await page.getByRole("button", { name: /^新建会话/ }).click();
+    const composer = page.getByPlaceholder(composerPlaceholder);
+    await composer.fill("请重构解析器");
+    await composer.press("Enter");
+    await expect(page.getByText("你好完成")).toBeVisible({ timeout: 5000 });
+    await page.getByRole("button", { name: "添加", exact: true }).click();
+    await page.getByRole("button", { name: /在终端中继续（有损）/ }).click();
+    const preview = page.getByRole("dialog", { name: "有损续接预览" });
+    await expect(preview).toBeVisible();
+    await page.getByRole("button", { name: "确认继续（有损）" }).click();
+    await expect(
+      page.getByText("已发送到终端（有损续接），原会话已保留"),
+    ).toBeVisible({ timeout: 10000 });
+    const mock = await page.evaluate(() => {
+      const state = (window as any).__mock;
+      return {
+        starts: state.terminalStartCalls,
+        inputs: state.terminalInputs,
+      };
+    });
+    expect(mock.starts).toContainEqual(
+      expect.objectContaining({ backendId: "cli-agent" }),
+    );
+    expect(
+      mock.inputs.some(
+        (entry: { id: string; data: string }) =>
+          entry.id === "terminal-profile" &&
+          entry.data.includes("[有损续接种子]") &&
+          entry.data.includes("请重构解析器"),
+      ),
+    ).toBe(true);
+  });
+
+  test("handoff lets the user pick a trusted target backend and confirms against it", async ({
+    page,
+  }) => {
+    await mockTauri(page, {
+      extraProfiles: [
+        {
+          id: "claude",
+          name: "Claude",
+          transport: {
+            kind: "stdio",
+            command: "node",
+            args: ["fake-agent.mjs"],
+            cwd: "C:\\",
+            envNames: [],
+          },
+          trustedHash: "confirmed",
+        },
+        {
+          id: "codex",
+          name: "Codex",
+          transport: {
+            kind: "stdio",
+            command: "node",
+            args: ["fake-agent.mjs"],
+            cwd: "C:\\",
+            envNames: [],
+          },
+          trustedHash: "confirmed",
+        },
+      ],
+    });
+    await page.goto("http://localhost:4173/");
+    await page.getByRole("button", { name: /^新建会话/ }).click();
+    const composer = page.getByPlaceholder(composerPlaceholder);
+    await composer.fill("请重构解析器");
+    await composer.press("Enter");
+    await expect(page.getByText("你好完成")).toBeVisible({ timeout: 5000 });
+
+    await openHandoffFromMenu(page);
+    const preview = page.getByRole("dialog", { name: "跨后端接力预览" });
+    const select = preview.getByLabel("目标后端");
+    await expect(select).toHaveValue("claude");
+    await expect(select.locator("option")).toHaveText([
+      "内置 goose",
+      "Claude",
+      "Codex",
+    ]);
+    await select.selectOption("codex");
+    await expect(preview.getByText(/目标后端：Codex/)).toBeVisible();
+    await preview.getByRole("button", { name: "确认在新后端线程继续" }).click();
+    await expect(page.getByText(/已在新后端线程继续（有损接力）/)).toBeVisible();
+    await expect
+      .poll(async () =>
+        page.evaluate(() => (window as any).__mock.backendSelects as string[]),
+      )
+      .toContain("codex");
+    await expect(
+      page.getByTestId("message-list").getByText(/\[有损接力种子\]/),
+    ).toBeVisible();
+  });
+
+  test("chat-to-terminal continuation lets the user pick a trusted terminal profile", async ({
+    page,
+  }) => {
+    const terminal = (id: string, name: string) => ({
+      id,
+      name,
+      transport: {
+        kind: "terminal" as const,
+        command: "node",
+        args: ["fake-agent.mjs", "--terminal"],
+        cwd: "",
+        envNames: [],
+      },
+      trustedHash: "confirmed",
+    });
+    await mockTauri(page, {
+      terminalProfiles: [terminal("cli-a", "CLI A"), terminal("cli-b", "CLI B")],
+    });
+    await page.goto("http://localhost:4173/");
+    await page.getByRole("button", { name: /^新建会话/ }).click();
+    const composer = page.getByPlaceholder(composerPlaceholder);
+    await composer.fill("请重构解析器");
+    await composer.press("Enter");
+    await expect(page.getByText("你好完成")).toBeVisible({ timeout: 5000 });
+    await page.getByRole("button", { name: "添加", exact: true }).click();
+    await page.getByRole("button", { name: /在终端中继续（有损）/ }).click();
+    const preview = page.getByRole("dialog", { name: "有损续接预览" });
+    const select = preview.getByLabel("目标后端");
+    await expect(select).toHaveValue("terminal:cli-a");
+    await select.selectOption("terminal:cli-b");
+    await expect(preview.getByText(/目标：CLI B（终端托管）/)).toBeVisible();
+    await preview.getByRole("button", { name: "确认继续（有损）" }).click();
+    await expect(
+      page.getByText("已发送到终端（有损续接），原会话已保留"),
+    ).toBeVisible({ timeout: 10000 });
+    const mock = await page.evaluate(() => {
+      const state = (window as any).__mock;
+      return {
+        starts: state.terminalStartCalls,
+        inputs: state.terminalInputs,
+      };
+    });
+    expect(mock.starts).toContainEqual(
+      expect.objectContaining({ backendId: "cli-b" }),
+    );
+    expect(
+      mock.inputs.some(
+        (entry: { id: string; data: string }) =>
+          entry.id === "terminal-cli-b" &&
+          entry.data.includes("[有损续接种子]") &&
+          entry.data.includes("请重构解析器"),
+      ),
+    ).toBe(true);
   });
 });

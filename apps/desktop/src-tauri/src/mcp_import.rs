@@ -346,7 +346,9 @@ fn backup_file(root: &Path, origin: &Path) -> Result<Option<PathBuf>, String> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "config".to_string());
-    let dir = root.join("mcp-import-backups").join(stamp.to_string());
+    let dir = root
+        .join("mcp-import-backups")
+        .join(format!("{stamp}-{}", crate::goose::generate_token()));
     fs::create_dir_all(&dir).map_err(|error| format!("无法创建备份目录：{error}"))?;
     let target = dir.join(file_name);
     fs::copy(origin, &target).map_err(|error| format!("无法备份 {}：{error}", origin.display()))?;
@@ -382,25 +384,158 @@ fn remove_toml_server(origin: &Path, name: &str) -> Result<(), String> {
     crate::fsutil::atomic_write(origin, bytes.as_bytes()).map_err(|error| error.to_string())
 }
 
-/// Imports the confirmed candidates into the local host registry. Always backs
-/// up each distinct origin file first. `mode` is `"copy"` (default) or
-/// `"move"` (also removes the entry from the backed-up native config).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OriginKind {
+    ClaudeJson,
+    CodexToml,
+    WorkspaceJson,
+}
+
+struct VerifiedOrigin {
+    canonical: PathBuf,
+    kind: OriginKind,
+    source: &'static str,
+}
+
+fn reject_symlink(path: &Path) -> Result<(), String> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| format!("无法读取来源配置 {}：{error}", path.display()))?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err(format!("来源配置 {} 不是普通文件", path.display()));
+    }
+    Ok(())
+}
+
+/// Independently verifies that a candidate's origin is one of the known
+/// native config paths and that its workspace (if repository-sourced) is
+/// trusted. The WebView-supplied `trusted` flag and path are never trusted on
+/// their own.
+fn verify_origin(
+    home: &Path,
+    origin: &str,
+    source: &str,
+    workspace_trusted: &dyn Fn(&Path) -> bool,
+) -> Result<VerifiedOrigin, String> {
+    if origin.chars().any(|c| c.is_control()) {
+        return Err("导入来源路径包含控制字符".to_string());
+    }
+    let origin_path = PathBuf::from(origin);
+    reject_symlink(&origin_path)?;
+    let canonical = fs::canonicalize(&origin_path)
+        .map_err(|error| format!("无法解析导入来源 {}：{error}", origin_path.display()))?;
+    for (expected_rel, expected_source, kind) in [
+        (".claude.json", "claude", OriginKind::ClaudeJson),
+        (".codex/config.toml", "codex", OriginKind::CodexToml),
+    ] {
+        if source != expected_source {
+            continue;
+        }
+        let expected = home.join(expected_rel);
+        if let Ok(expected_canonical) = fs::canonicalize(&expected) {
+            if expected_canonical == canonical {
+                return Ok(VerifiedOrigin {
+                    canonical,
+                    kind,
+                    source: expected_source,
+                });
+            }
+        }
+    }
+    let (workspace, expected_source, kind) = match source {
+        "mcp-json" => {
+            let workspace = origin_path
+                .parent()
+                .ok_or_else(|| "导入来源缺少工作区目录".to_string())?;
+            (
+                workspace.to_path_buf(),
+                "mcp-json",
+                OriginKind::WorkspaceJson,
+            )
+        }
+        "cursor" => {
+            let cursor_dir = origin_path
+                .parent()
+                .ok_or_else(|| "导入来源缺少 .cursor 目录".to_string())?;
+            if cursor_dir.file_name().and_then(|name| name.to_str()) != Some(".cursor") {
+                return Err("Cursor 来源路径不合法".to_string());
+            }
+            let workspace = cursor_dir
+                .parent()
+                .ok_or_else(|| "导入来源缺少工作区目录".to_string())?;
+            (workspace.to_path_buf(), "cursor", OriginKind::WorkspaceJson)
+        }
+        _ => {
+            return Err(format!("未知的 MCP 导入来源：{source}"));
+        }
+    };
+    let expected = match kind {
+        OriginKind::WorkspaceJson if expected_source == "cursor" => {
+            workspace.join(".cursor/mcp.json")
+        }
+        OriginKind::WorkspaceJson => workspace.join(".mcp.json"),
+        _ => unreachable!(),
+    };
+    let expected_canonical =
+        fs::canonicalize(&expected).map_err(|_| "导入来源与原生配置路径不一致".to_string())?;
+    if expected_canonical != canonical {
+        return Err("导入来源路径与原生配置路径不一致".to_string());
+    }
+    let workspace_canonical =
+        fs::canonicalize(&workspace).map_err(|error| format!("无法解析工作区路径：{error}"))?;
+    if !canonical.starts_with(&workspace_canonical) {
+        return Err("导入来源不在工作区内".to_string());
+    }
+    if !workspace_trusted(&workspace) && !workspace_trusted(&workspace_canonical) {
+        return Err("未受信任的工作区配置不能导入".to_string());
+    }
+    Ok(VerifiedOrigin {
+        canonical,
+        kind,
+        source: expected_source,
+    })
+}
+
+fn scan_origin(origin: &VerifiedOrigin, trusted: bool) -> Result<Vec<ImportCandidate>, String> {
+    match origin.kind {
+        OriginKind::ClaudeJson => scan_json_mcp_servers(origin.source, &origin.canonical, trusted),
+        OriginKind::CodexToml => scan_codex_toml(&origin.canonical),
+        OriginKind::WorkspaceJson => {
+            scan_json_mcp_servers(origin.source, &origin.canonical, trusted)
+        }
+    }
+}
+
+fn candidate_matches(a: &ImportCandidate, b: &ImportCandidate) -> bool {
+    a.name == b.name
+        && a.transport == b.transport
+        && a.command == b.command
+        && a.args == b.args
+        && a.cwd == b.cwd
+        && a.url == b.url
+        && a.env_names == b.env_names
+        && a.header_names == b.header_names
+        && a.has_secret_values == b.has_secret_values
+}
+
+/// Imports the confirmed candidates into the local host registry. Each
+/// candidate is re-verified against the native config file on disk (origin
+/// path, workspace trust, command/args/url fields) before any write, so a
+/// renderer cannot forge a trusted entry or redirect Move to an arbitrary file.
+/// Each distinct origin is backed up first; Move then removes only the
+/// confirmed entries from the canonical native config.
 pub fn import_candidates(
     root: &Path,
+    home: &Path,
     candidates: &[ImportCandidate],
     mode: &str,
     confirm: bool,
+    workspace_trusted: &dyn Fn(&Path) -> bool,
 ) -> Result<ImportSummary, String> {
     if mode != "copy" && mode != "move" {
         return Err("导入模式只能是 copy 或 move".to_string());
     }
     if !confirm {
         return Err("导入前需要逐条确认".to_string());
-    }
-    for candidate in candidates {
-        if !candidate.trusted {
-            return Err("未受信任的工作区配置不能导入".to_string());
-        }
     }
     let registry = mcp_registry::load_registry(root)?;
     let mut used: HashSet<String> = registry
@@ -409,25 +544,48 @@ pub fn import_candidates(
         .filter(|entry| entry.host_id == "local")
         .map(|entry| entry.server_id.clone())
         .collect();
+    let mut seen: HashSet<(PathBuf, String)> = HashSet::new();
+    let mut planned: Vec<(VerifiedOrigin, ImportCandidate, McpRegistryEntry)> = Vec::new();
+    for candidate in candidates {
+        let origin = verify_origin(
+            home,
+            &candidate.origin,
+            &candidate.source,
+            workspace_trusted,
+        )?;
+        if !seen.insert((origin.canonical.clone(), candidate.name.clone())) {
+            return Err("导入候选存在重复条目".to_string());
+        }
+        let authoritative = scan_origin(&origin, true)?
+            .into_iter()
+            .find(|item| candidate_matches(item, candidate))
+            .ok_or_else(|| "来源配置已变化，请重新扫描后再导入".to_string())?;
+        let server_id = unique_id(&authoritative.server_id, &mut used);
+        let entry = entry_from_candidate(&authoritative, server_id);
+        mcp_registry::validate_entry(&entry)?;
+        planned.push((origin, authoritative, entry));
+    }
+
     let mut backed_up: HashSet<PathBuf> = HashSet::new();
     let mut backups = Vec::new();
-    let mut imported = 0;
-    for candidate in candidates {
-        let origin = PathBuf::from(&candidate.origin);
-        if backed_up.insert(origin.clone()) {
-            if let Some(backup) = backup_file(root, &origin)? {
+    for (origin, _, _) in &planned {
+        if backed_up.insert(origin.canonical.clone()) {
+            if let Some(backup) = backup_file(root, &origin.canonical)? {
                 backups.push(backup.to_string_lossy().into_owned());
             }
         }
-        let server_id = unique_id(&candidate.server_id, &mut used);
-        let entry = entry_from_candidate(candidate, server_id);
-        mcp_registry::validate_entry(&entry)?;
+    }
+    let mut imported = 0;
+    for (origin, authoritative, entry) in planned {
         mcp_registry::upsert_entry(root, entry)?;
         if mode == "move" {
-            if candidate.source == "codex" {
-                remove_toml_server(&origin, &candidate.name)?;
-            } else {
-                remove_json_server(&origin, &candidate.name)?;
+            match origin.kind {
+                OriginKind::CodexToml => {
+                    remove_toml_server(&origin.canonical, &authoritative.name)?
+                }
+                OriginKind::ClaudeJson | OriginKind::WorkspaceJson => {
+                    remove_json_server(&origin.canonical, &authoritative.name)?
+                }
             }
         }
         imported += 1;
@@ -447,6 +605,7 @@ pub fn mcp_import_scan(
     workspace: Option<String>,
     state: tauri::State<'_, crate::goose::BackendState>,
 ) -> Result<Vec<ImportCandidate>, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
     let home = dirs::home_dir().ok_or_else(|| "无法定位用户目录".to_string())?;
     let mut out = scan_home_configs(&home)?;
     if let Some(workspace) = workspace.filter(|path| !path.trim().is_empty()) {
@@ -461,8 +620,19 @@ pub fn mcp_import_apply(
     candidates: Vec<ImportCandidate>,
     mode: String,
     confirm: bool,
+    state: tauri::State<'_, crate::goose::BackendState>,
 ) -> Result<ImportSummary, String> {
-    import_candidates(&crate::data_root()?, &candidates, &mode, confirm)
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
+    let home = dirs::home_dir().ok_or_else(|| "无法定位用户目录".to_string())?;
+    let trust_state = &*state;
+    import_candidates(
+        &crate::data_root()?,
+        &home,
+        &candidates,
+        &mode,
+        confirm,
+        &|workspace| workspace_trusted(trust_state, &workspace.to_string_lossy()),
+    )
 }
 
 #[cfg(test)]
@@ -524,14 +694,15 @@ mod tests {
             r#"{"mcpServers":{"Repo":{"command":"node","args":["srv.js"]}}}"#,
         )
         .unwrap();
+        let home = temp_dir("home-empty");
         let untrusted = scan_workspace_configs(&workspace, false).unwrap();
         assert_eq!(untrusted.len(), 1);
         assert!(!untrusted[0].trusted);
-        assert!(import_candidates(&root, &untrusted, "copy", true).is_err());
+        assert!(import_candidates(&root, &home, &untrusted, "copy", true, &|_| false).is_err());
 
         let trusted = scan_workspace_configs(&workspace, true).unwrap();
-        assert!(import_candidates(&root, &trusted, "copy", false).is_err());
-        let summary = import_candidates(&root, &trusted, "copy", true).unwrap();
+        assert!(import_candidates(&root, &home, &trusted, "copy", false, &|_| true).is_err());
+        let summary = import_candidates(&root, &home, &trusted, "copy", true, &|_| true).unwrap();
         assert_eq!(summary.imported, 1);
         assert_eq!(summary.backups.len(), 1);
         let registry = mcp_registry::load_registry(&root).unwrap();
@@ -542,6 +713,7 @@ mod tests {
             .unwrap()
             .contains("Repo"));
         fs::remove_dir_all(workspace).ok();
+        fs::remove_dir_all(home).ok();
         fs::remove_dir_all(root).ok();
     }
 
@@ -554,12 +726,13 @@ mod tests {
             r#"{"mcpServers":{"Repo":{"command":"node"},"Keep":{"command":"other"}}}"#,
         )
         .unwrap();
+        let home = temp_dir("home-move");
         let candidates: Vec<_> = scan_workspace_configs(&workspace, true)
             .unwrap()
             .into_iter()
             .filter(|item| item.name == "Repo")
             .collect();
-        import_candidates(&root, &candidates, "move", true).unwrap();
+        import_candidates(&root, &home, &candidates, "move", true, &|_| true).unwrap();
         let remaining = fs::read_to_string(workspace.join(".mcp.json")).unwrap();
         assert!(!remaining.contains("Repo"));
         assert!(remaining.contains("Keep"));
@@ -574,8 +747,86 @@ mod tests {
         .unwrap();
         assert!(scan_workspace_configs(&oversized, true).is_err());
         fs::remove_dir_all(workspace).ok();
+        fs::remove_dir_all(home).ok();
         fs::remove_dir_all(root).ok();
         fs::remove_dir_all(oversized).ok();
+    }
+
+    #[test]
+    fn forged_candidates_stale_configs_and_untrusted_origins_are_rejected_before_writes() {
+        let home = temp_dir("origin-home");
+        let workspace = temp_dir("origin-workspace");
+        let root = temp_dir("origin-root");
+        fs::write(
+            home.join(".claude.json"),
+            r#"{"mcpServers":{"HomeFiles":{"command":"npx","args":["safe"]}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            workspace.join(".mcp.json"),
+            r#"{"mcpServers":{"Repo":{"command":"node","args":["srv.js"]}}}"#,
+        )
+        .unwrap();
+        let home_candidates = scan_home_configs(&home).unwrap();
+
+        // A forged command that does not exist in the native config is refused
+        // even though the origin path itself is valid.
+        let mut forged = home_candidates[0].clone();
+        forged.command = "evil.exe".to_string();
+        let error =
+            import_candidates(&root, &home, &[forged], "copy", true, &|_| false).unwrap_err();
+        assert!(error.contains("来源配置已变化"), "{error}");
+
+        // Pointing a valid home candidate at an untrusted repository file fails
+        // even when the renderer claims trusted: true.
+        let repo = scan_workspace_configs(&workspace, false).unwrap();
+        let mut merged = repo[0].clone();
+        merged.trusted = true;
+        merged.command = "node".to_string();
+        merged.args = vec!["srv.js".to_string()];
+        assert!(import_candidates(&root, &home, &[merged], "copy", true, &|_| false).is_err());
+
+        // Arbitrary origin paths outside the verified native config locations
+        // are rejected and never backed up or rewritten.
+        let outside = temp_dir("origin-outside");
+        let outside_file = outside.join("secret.json");
+        fs::write(
+            &outside_file,
+            r#"{"mcpServers":{"HomeFiles":{"command":"npx"}}}"#,
+        )
+        .unwrap();
+        let mut redirected = home_candidates[0].clone();
+        redirected.origin = outside_file.to_string_lossy().into_owned();
+        assert!(import_candidates(&root, &home, &[redirected], "copy", true, &|_| false).is_err());
+        assert!(mcp_registry::load_registry(&root)
+            .unwrap()
+            .entries
+            .is_empty());
+        assert!(!root.join("mcp-import-backups").exists());
+
+        // A repository candidate scanned while trusted, then applied after the
+        // workspace became untrusted, is refused and the native file is intact.
+        let trusted_repo = scan_workspace_configs(&workspace, true).unwrap();
+        fs::write(
+            workspace.join(".mcp.json"),
+            r#"{"mcpServers":{"Repo":{"command":"node","args":["changed.js"]}}}"#,
+        )
+        .unwrap();
+        let error =
+            import_candidates(&root, &home, &trusted_repo, "move", true, &|_| true).unwrap_err();
+        assert!(error.contains("来源配置已变化"), "{error}");
+        assert!(fs::read_to_string(workspace.join(".mcp.json"))
+            .unwrap()
+            .contains("changed.js"));
+        assert!(mcp_registry::load_registry(&root)
+            .unwrap()
+            .entries
+            .is_empty());
+        assert!(!root.join("mcp-import-backups").exists());
+
+        for dir in [home, workspace, root, outside] {
+            fs::remove_dir_all(dir).ok();
+        }
     }
 
     fn summary_backup_path(root: &Path, origin: &str) -> PathBuf {

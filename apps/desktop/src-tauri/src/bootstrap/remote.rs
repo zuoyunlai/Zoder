@@ -285,6 +285,7 @@ pub fn try_start_ssh_runtime(
     profile: &backend::BackendProfile,
     exiting: &std::sync::atomic::AtomicBool,
     user_cancel: Option<&std::sync::atomic::AtomicBool>,
+    incarnation: u64,
 ) -> Result<(crate::remote_ssh::SshSupervisor, AcpBridge), String> {
     // Manual retry loop: `backend::spawn_with_retry` is typed for
     // `StdioSupervisor`, so we cannot reuse it for `SshSupervisor`.
@@ -327,7 +328,7 @@ pub fn try_start_ssh_runtime(
                     backend_id: profile.id.clone(),
                     host_id: profile.id.clone(),
                     workspace_id: None,
-                    incarnation: 1,
+                    incarnation: incarnation.max(1),
                 };
                 let bridge = AcpBridge::start_child_stdio_with_credentials(
                     ChildStdioPipes {
@@ -588,7 +589,8 @@ pub async fn remote_connect(
     // than instead of it — is what keeps app exit aborting the dial, so neither
     // half of the pair may be dropped here.
     let cancel = register_test_cancel();
-    match try_start_ssh_runtime(profile, &state.exiting, Some(&cancel)) {
+    let ssh_incarnation = state.runtime_snapshot(&profile.id).incarnation.max(1);
+    match try_start_ssh_runtime(profile, &state.exiting, Some(&cancel), ssh_incarnation) {
         Ok((supervisor, bridge)) => {
             // Check if superseded before storing.
             if state.exiting.load(Ordering::SeqCst) {

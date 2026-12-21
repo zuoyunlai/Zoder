@@ -278,6 +278,10 @@ describe("McpRegistrySettings (P2 T027)", () => {
     expect(screen.getByText("工作区未受信任，不能导入")).toBeInTheDocument();
     expect(screen.getByLabelText("RepoServer")).toBeDisabled();
     expect(screen.getByText("包含私密值，仅导入名称，请导入后重新设置值")).toBeInTheDocument();
+    // Per-item confirmation: nothing is selected until the user checks it.
+    expect(screen.getByLabelText("NativeFiles")).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "导入所选" })).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("NativeFiles"));
     fireEvent.click(screen.getByRole("button", { name: "导入所选" }));
     await waitFor(() => expect(calls.some(([kind]) => kind === "import")).toBe(true));
     const payload = calls.find(([kind]) => kind === "import")?.[1] as {
@@ -354,5 +358,27 @@ describe("McpRegistrySettings (P2 T027)", () => {
         args: ["-y", "srv"],
       } as unknown as (typeof registry.entries)[number];
     }
+  });
+
+  it("supports an explicit move import mode with backup warning", async () => {
+    render(<McpRegistrySettings />);
+    await screen.findByText("Files");
+    fireEvent.click(screen.getByRole("button", { name: "扫描本机配置" }));
+    await screen.findByText("NativeFiles");
+    fireEvent.click(screen.getByLabelText("NativeFiles"));
+    fireEvent.change(screen.getByLabelText("导入方式"), {
+      target: { value: "move" },
+    });
+    expect(
+      screen.getByText("移动前会备份原配置文件；只删除你勾选的条目。"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "导入所选" }));
+    await waitFor(() => expect(calls.some(([kind]) => kind === "import")).toBe(true));
+    const payload = calls.find(([kind]) => kind === "import")?.[1] as {
+      mode: string;
+      candidates: Array<{ name: string }>;
+    };
+    expect(payload.mode).toBe("move");
+    expect(payload.candidates.map((item) => item.name)).toEqual(["NativeFiles"]);
   });
 });

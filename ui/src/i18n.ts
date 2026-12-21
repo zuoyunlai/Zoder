@@ -2127,6 +2127,9 @@ const EN: Record<string, string> = {
   "跨后端接力预览": "Cross-backend handoff preview",
   "有损：仅包含用户与助手文本，不含推理、工具输出和附件；源线程 {source} 会保留。":
     "Lossy: only user and assistant text is included — no reasoning, tool output or attachments; source thread {source} is kept.",
+  "目标后端": "Target backend",
+  "请选择接力目标后端": "Select a handoff target backend",
+  "请选择续接目标后端": "Select a continuation target backend",
   "目标后端：{backend}；包含 {included} 条消息，丢弃 {dropped} 条，省略 {attachments} 个附件。":
     "Target backend: {backend}; {included} messages kept, {dropped} dropped, {attachments} attachments omitted.",
   "接力种子预览": "Handoff seed preview",
@@ -2181,6 +2184,52 @@ const EN: Record<string, string> = {
   "能力层级：终端托管（降级）；结构化能力：ACP":
     "Capability tier: terminal-hosted (degraded); structured tier: ACP",
   "子线程 {name} 正在请求权限": "Child thread {name} is requesting permission",
+  "后端委派策略": "Backend delegation policy",
+  "控制哪些后端可以被 Zoder MCP 委派任务；默认全部关闭。":
+    "Control which backends Zoder MCP may delegate tasks to. All are off by default.",
+  "允许被委派": "Allow delegation",
+  "需要先确认后端命令指纹": "Confirm the backend command fingerprint first",
+  "可委派模型（逗号分隔，留空表示不限）":
+    "Delegable models (comma-separated; leave empty for any)",
+  "可委派模型": "Delegable models",
+  "没有可配置的后端": "No backends to configure",
+  "保存委派策略": "Save delegation policy",
+  "已保存委派策略": "Delegation policy saved",
+  "委派策略加载失败：{message}": "Failed to load delegation policy: {message}",
+  "委派策略保存失败：{message}": "Failed to save delegation policy: {message}",
+  "回答子线程问题": "Answer the child thread's question",
+  "提交回答": "Submit answer",
+  "请先选择工作区再启动终端托管后端":
+    "Select a workspace before starting the terminal-hosted backend.",
+  "终端托管后端没有结构化 ACP：将在可见终端中运行，不支持审批卡、能力探测与工具卡。":
+    "Terminal-hosted backends have no structured ACP: they run in a visible terminal without approval cards, capability probes, or tool cards.",
+  "选择终端托管后端": "Select terminal-hosted backend",
+  "启动终端托管后端": "Start terminal-hosted backend",
+  "停止终端托管后端": "Stop terminal-hosted backend",
+  "已退出（退出码 {code}）": "Exited (code {code})",
+  "存续不明": "Liveness unverifiable",
+  "请先配置并确认终端托管后端":
+    "Configure and confirm a terminal-hosted backend first.",
+  "共享根（.agents/skills）": "Shared root (.agents/skills)",
+  "Claude Code（.claude/skills）": "Claude Code (.claude/skills)",
+  "投影绑定": "Projection bindings",
+  "按后端控制是否投影及投递方式；复制为默认，链接使用目录 junction 并在不可用时回退。":
+    "Control per-backend projection and delivery; copy is the default, junction links fall back to copy when unavailable.",
+  "启用投影：{backend}": "Enable projection: {backend}",
+  "投影方式：{backend}": "Delivery: {backend}",
+  "链接（junction）": "Link (junction)",
+  "已保存投影绑定": "Projection binding saved",
+  "撤销全部投影": "Remove all projections",
+  "已撤销全部投影：移除 {removed} 份副本，保留 {kept} 份已修改副本":
+    "Removed all projections: removed {removed} copies, kept {kept} modified copies",
+  "计划摘要": "Plan digest",
+  "导入方式": "Import mode",
+  "复制（保留原配置）": "Copy (keep native config)",
+  "移动（从原配置移除所选条目）": "Move (remove selected entries from native config)",
+  "移动前会备份原配置文件；只删除你勾选的条目。":
+    "The native config is backed up before moving; only checked entries are removed.",
+  "无法同步功能开关到后端：{message}":
+    "Failed to sync feature switches to the backend: {message}",
 };
 
 /**

@@ -656,6 +656,7 @@ pub fn backend_save(
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
 ) -> Result<BackendListView, String> {
+    crate::features::require_backend_transport(&crate::data_root()?, &profile.transport)?;
     let (file, changed) = mutate_backends(|file| backend::upsert_profile(file, profile))?;
     if changed {
         let active_id = file.active_id.clone();
@@ -755,6 +756,8 @@ pub fn backend_delete(
             // that no longer exists -- and every local path command stays refused.
             state.set_active(ActiveBackend::Bundled);
         }
+        // Pooled runtimes for the deleted profile must not outlive its config.
+        stop_extra_runtime(&state, &profile.id);
         // `remote_connect` never calls `set_active`, so a session can be bound to a
         // profile that is not the active backend; that binding is the other half.
         let remote_bound = state
@@ -815,6 +818,7 @@ fn check_credential_env_name(name: &str) -> Result<(), String> {
 pub fn backend_env_set(profile_id: String, name: String, value: String) -> Result<(), String> {
     check_credential_profile_id(&profile_id)?;
     check_credential_env_name(&name)?;
+    crate::features::require(crate::features::EXTERNAL_BACKEND)?;
     secrets::set_backend_env(&profile_id, &name, &value)
 }
 
@@ -822,6 +826,7 @@ pub fn backend_env_set(profile_id: String, name: String, value: String) -> Resul
 pub fn backend_env_clear(profile_id: String, name: String) -> Result<(), String> {
     check_credential_profile_id(&profile_id)?;
     check_credential_env_name(&name)?;
+    crate::features::require(crate::features::EXTERNAL_BACKEND)?;
     secrets::clear_backend_env(&profile_id, &name)
 }
 
@@ -839,12 +844,14 @@ pub fn backend_token_set(profile_id: String, token: String) -> Result<(), String
     if token.is_empty() {
         return Err("WebSocket token 不能为空".to_string());
     }
+    crate::features::require(crate::features::EXTERNAL_BACKEND)?;
     secrets::set_backend_token(&profile_id, &token)
 }
 
 #[tauri::command]
 pub fn backend_token_clear(profile_id: String) -> Result<(), String> {
     check_credential_profile_id(&profile_id)?;
+    crate::features::require(crate::features::EXTERNAL_BACKEND)?;
     secrets::clear_backend_token(&profile_id)
 }
 
@@ -1161,7 +1168,8 @@ fn apply_external_locked(
             // the SSH whitelist inherits PATH/HOME from the process.
             // No user cancel (T017c): this is the startup dial, and the only
             // thing that aborts it is the app going away.
-            match try_start_ssh_runtime(profile, &state.exiting, None) {
+            let ssh_incarnation = state.runtime_snapshot(&profile.id).incarnation.max(1);
+            match try_start_ssh_runtime(profile, &state.exiting, None, ssh_incarnation) {
                 Ok((supervisor, bridge)) => {
                     if superseded(state, expected_apply_epoch) {
                         // A switch took the runtime while we were spawning.
@@ -1354,6 +1362,348 @@ fn switch_runtime(state: &BackendState, target: &SwitchTarget) -> Result<(), Str
     outcome
 }
 
+fn runtime_bootstrap_payload(
+    state: &BackendState,
+    backend_id: &str,
+    kind: &str,
+    cwd: &str,
+    remote_scope: bool,
+) -> Bootstrap {
+    let snapshot = state.runtime_snapshot(backend_id);
+    bootstrap_payload(
+        state.runtimes.proxy_target(backend_id),
+        cwd,
+        backend_id,
+        kind,
+        snapshot.generation,
+        remote_scope,
+        snapshot.incarnation.max(1),
+        snapshot.liveness.name(),
+    )
+}
+
+fn runtime_profile_metadata(profile: &backend::BackendProfile) -> (String, bool) {
+    match &profile.transport {
+        backend::BackendTransport::Stdio { cwd, .. } => (
+            if cwd.trim().is_empty() {
+                String::new()
+            } else {
+                cwd.clone()
+            },
+            false,
+        ),
+        backend::BackendTransport::WebSocket { .. } => (String::new(), false),
+        backend::BackendTransport::Ssh {
+            remote_workspace, ..
+        } => (remote_workspace.clone(), true),
+        backend::BackendTransport::Terminal { cwd, .. } => (cwd.clone(), false),
+        backend::BackendTransport::Bundled => (String::new(), false),
+    }
+}
+
+/// Bootstrap view for one pooled runtime (active or extra). Distinct runtimes
+/// carry distinct loopback ports/tickets and their own incarnation/generation.
+fn runtime_bootstrap_for(state: &BackendState, backend_id: &str) -> Result<Bootstrap, String> {
+    if backend_id == state.active_backend().id() {
+        let active = state.active_backend();
+        return Ok(bootstrap_payload(
+            state.acp_target(),
+            &state.cwd,
+            active.id(),
+            active.kind(),
+            state.active_generation(),
+            crate::workspace_scope::remote_scope_declared(state),
+            state.active_incarnation(),
+            state.active_liveness().name(),
+        ));
+    }
+    if backend_id == backend::BUNDLED_ID {
+        if state.runtimes.proxy_target(backend_id).is_none() {
+            return Err("内置后端当前未运行".to_string());
+        }
+        return Ok(runtime_bootstrap_payload(
+            state, backend_id, "bundled", &state.cwd, false,
+        ));
+    }
+    let file = load_backends()?;
+    let profile = file
+        .profiles
+        .iter()
+        .find(|profile| profile.id == backend_id)
+        .ok_or_else(|| format!("不存在的后端配置 id：{backend_id}"))?;
+    if state.runtimes.proxy_target(backend_id).is_none() {
+        return Err(format!("后端 {backend_id} 当前未运行"));
+    }
+    let (profile_cwd, remote_scope) = runtime_profile_metadata(profile);
+    let cwd = if profile_cwd.trim().is_empty() {
+        state.cwd.clone()
+    } else {
+        profile_cwd
+    };
+    Ok(runtime_bootstrap_payload(
+        state,
+        backend_id,
+        backend::transport_kind(&profile.transport),
+        &cwd,
+        remote_scope,
+    ))
+}
+
+fn stop_extra_runtime(state: &BackendState, backend_id: &str) {
+    if backend_id == state.active_backend().id() || backend_id == backend::BUNDLED_ID {
+        return;
+    }
+    let had_proxy = state.runtimes.take_proxy(backend_id).is_some();
+    let had_supervisor = {
+        let mut stopped = false;
+        if let Some(mut supervisor) = state
+            .extra_external
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(backend_id)
+        {
+            supervisor.stop();
+            stopped = true;
+        }
+        if let Some(mut child) = state
+            .extra_ssh
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(backend_id)
+        {
+            child.stop();
+            stopped = true;
+        }
+        stopped
+    };
+    if had_proxy || had_supervisor {
+        state
+            .runtimes
+            .set_liveness(backend_id, crate::backend_runtime::Liveness::Exited);
+        state.bump_generation(backend_id);
+    }
+}
+
+fn ensure_bundled_pooled_runtime(state: &BackendState) -> Result<(), String> {
+    if state.runtimes.proxy_target(backend::BUNDLED_ID).is_some() {
+        state
+            .runtimes
+            .set_liveness(backend::BUNDLED_ID, crate::backend_runtime::Liveness::Live);
+        return Ok(());
+    }
+    start_bundled_sidecar(state)?;
+    state.runtimes.ensure(backend::BUNDLED_ID);
+    state.runtimes.set_kind(backend::BUNDLED_ID, "bundled");
+    let incarnation = state.runtimes.begin_incarnation(backend::BUNDLED_ID);
+    let credentials = crate::acp_bridge::BridgeCredentialContext {
+        root: crate::data_root()?,
+        backend_id: backend::BUNDLED_ID.to_string(),
+        host_id: "local".to_string(),
+        workspace_id: None,
+        incarnation,
+    };
+    let bridge = AcpBridge::start_with_credentials(
+        std::sync::Arc::clone(&state.port),
+        state.token.clone(),
+        credentials,
+    )
+    .map_err(|error| format!("无法启动 ACP 票据代理：{error}"))?;
+    state.runtimes.set_proxy(backend::BUNDLED_ID, Some(bridge));
+    state
+        .runtimes
+        .set_liveness(backend::BUNDLED_ID, crate::backend_runtime::Liveness::Live);
+    Ok(())
+}
+
+fn start_pooled_profile_runtime(
+    state: &BackendState,
+    profile: &backend::BackendProfile,
+    incarnation: u64,
+) -> Result<(), String> {
+    match &profile.transport {
+        backend::BackendTransport::Stdio { .. } => {
+            let env = backend::backend_env_values(profile, |name| {
+                secrets::get_backend_env(&profile.id, name)
+            });
+            let mut supervisor = backend::spawn_with_retry(
+                || {
+                    let mut supervisor = backend::StdioSupervisor::new();
+                    supervisor.start(profile, &env)?;
+                    Ok(supervisor)
+                },
+                &state.exiting,
+            )
+            .map_err(|error| {
+                if backend::is_cancelled(&error) {
+                    error
+                } else {
+                    format!("外部后端启动失败：{error}")
+                }
+            })?;
+            let (Some(stdin), Some(stdout)) = (supervisor.take_stdin(), supervisor.take_stdout())
+            else {
+                supervisor.stop();
+                return Err("外部后端未提供标准输入输出管道".to_string());
+            };
+            let credentials = crate::acp_bridge::BridgeCredentialContext {
+                root: crate::data_root()?,
+                backend_id: profile.id.clone(),
+                host_id: "local".to_string(),
+                workspace_id: None,
+                incarnation,
+            };
+            let bridge = match AcpBridge::start_child_stdio_with_credentials(
+                ChildStdioPipes {
+                    stdin,
+                    stdout: std::io::BufReader::new(stdout),
+                },
+                credentials,
+            ) {
+                Ok(bridge) => bridge,
+                Err(error) => {
+                    supervisor.stop();
+                    return Err(format!("无法启动 ACP 票据代理：{error}"));
+                }
+            };
+            state
+                .extra_external
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(profile.id.clone(), supervisor);
+            state.runtimes.set_proxy(&profile.id, Some(bridge));
+            Ok(())
+        }
+        backend::BackendTransport::WebSocket { url, token_ref } => {
+            let token =
+                if token_ref.is_some() {
+                    Some(secrets::get_backend_token(&profile.id).ok_or_else(|| {
+                        "WebSocket 后端缺少凭据：请先在设置中保存 token".to_string()
+                    })?)
+                } else {
+                    None
+                };
+            let credentials = crate::acp_bridge::BridgeCredentialContext {
+                root: crate::data_root()?,
+                backend_id: profile.id.clone(),
+                host_id: profile.id.clone(),
+                workspace_id: None,
+                incarnation,
+            };
+            let bridge = AcpBridge::start_remote_ws_with_credentials(url, token, credentials)
+                .map_err(|error| format!("无法连接 WebSocket 后端：{error}"))?;
+            state.runtimes.set_proxy(&profile.id, Some(bridge));
+            Ok(())
+        }
+        backend::BackendTransport::Ssh { .. } => {
+            let (supervisor, bridge) =
+                try_start_ssh_runtime(profile, &state.exiting, None, incarnation)?;
+            state
+                .extra_ssh
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(profile.id.clone(), supervisor);
+            state.runtimes.set_proxy(&profile.id, Some(bridge));
+            Ok(())
+        }
+        backend::BackendTransport::Terminal { .. } => {
+            Err("终端托管后端不提供结构化 ACP 连接".to_string())
+        }
+        backend::BackendTransport::Bundled => Err("内置传输后端请使用 bundled id".to_string()),
+    }
+}
+
+/// Ensures a backend runtime is running without switching the active view.
+/// Active runtimes are reused; extra stdio/WebSocket/SSH runtimes are started
+/// lazily and kept in their own per-backend bridge slots (FR-002 / AC-001).
+pub fn ensure_pooled_runtime(state: &BackendState, profile_id: &str) -> Result<Bootstrap, String> {
+    let _guard = lock_runtime();
+    if state.exiting.load(Ordering::SeqCst) {
+        return Err("应用正在退出".to_string());
+    }
+    if profile_id == state.active_backend().id() {
+        if state.runtimes.proxy_target(profile_id).is_none() {
+            return Err("活动后端尚未就绪".to_string());
+        }
+        return runtime_bootstrap_for(state, profile_id);
+    }
+    if profile_id == backend::BUNDLED_ID {
+        ensure_bundled_pooled_runtime(state)?;
+        return runtime_bootstrap_for(state, profile_id);
+    }
+    let file = load_backends()?;
+    let target = resolve_switch_target(&file, profile_id)?;
+    let profile = match target {
+        SwitchTarget::External(profile) => *profile,
+        SwitchTarget::Bundled => return Err("内置传输后端请使用 bundled id".to_string()),
+    };
+    if state.runtimes.proxy_target(profile_id).is_some()
+        && state.runtime_snapshot(profile_id).liveness == crate::backend_runtime::Liveness::Live
+    {
+        return runtime_bootstrap_for(state, profile_id);
+    }
+    stop_extra_runtime(state, profile_id);
+    state.runtimes.ensure(profile_id);
+    state
+        .runtimes
+        .set_kind(profile_id, backend::transport_kind(&profile.transport));
+    let incarnation = state.runtimes.begin_incarnation(profile_id);
+    start_pooled_profile_runtime(state, &profile, incarnation)?;
+    state
+        .runtimes
+        .set_liveness(profile_id, crate::backend_runtime::Liveness::Live);
+    runtime_bootstrap_for(state, profile_id)
+}
+
+#[tauri::command]
+pub fn backend_runtime_ensure(
+    profile_id: String,
+    app: tauri::AppHandle,
+    state: State<'_, BackendState>,
+) -> Result<Bootstrap, String> {
+    crate::features::require(crate::features::MULTI_BACKEND)?;
+    let _guard = state
+        .try_enter_restart(&profile_id)
+        .ok_or("后端正在切换或重启，请稍候")?;
+    let bootstrap = ensure_pooled_runtime(&state, &profile_id)?;
+    let snapshot = state.runtime_snapshot(&profile_id);
+    let _ = app.emit(
+        "backend://runtime",
+        serde_json::json!({
+            "backendId": profile_id,
+            "generation": snapshot.generation,
+            "incarnation": snapshot.incarnation,
+            "liveness": snapshot.liveness.name(),
+        }),
+    );
+    Ok(bootstrap)
+}
+
+#[tauri::command]
+pub fn backend_runtime_stop(
+    profile_id: String,
+    app: tauri::AppHandle,
+    state: State<'_, BackendState>,
+) -> Result<(), String> {
+    if profile_id == state.active_backend().id() {
+        return Err("不能通过连接池停止活动后端".to_string());
+    }
+    let _guard = state
+        .try_enter_restart(&profile_id)
+        .ok_or("后端正在切换或重启，请稍候")?;
+    stop_extra_runtime(&state, &profile_id);
+    let snapshot = state.runtime_snapshot(&profile_id);
+    let _ = app.emit(
+        "backend://runtime",
+        serde_json::json!({
+            "backendId": profile_id,
+            "generation": snapshot.generation,
+            "incarnation": snapshot.incarnation,
+            "liveness": snapshot.liveness.name(),
+        }),
+    );
+    Ok(())
+}
+
 /// Selects `id` and switches the runtime to it.
 ///
 /// Contract (EB T009): `Ok` means **the selection was recorded**. Whether the new
@@ -1388,6 +1738,9 @@ pub fn backend_select(
 
     // Validate against a fresh read before anything is written or stopped.
     let target = resolve_switch_target(&load_backends()?, &id)?;
+    if let SwitchTarget::External(profile) = &target {
+        crate::features::require_backend_transport(&crate::data_root()?, &profile.transport)?;
+    }
 
     // The `changed` flag is ignored on purpose: a select always bumps.
     let (file, _) = mutate_backends(|file| backend::select_profile(file, &id))?;
@@ -1406,6 +1759,16 @@ pub fn backend_select(
 /// happens. An unknown id changes nothing.
 #[tauri::command]
 pub fn backend_set_default(id: String) -> Result<BackendListView, String> {
+    let root = crate::data_root()?;
+    if id != backend::BUNDLED_ID {
+        let file = load_backends()?;
+        let profile = file
+            .profiles
+            .iter()
+            .find(|profile| profile.id == id)
+            .ok_or_else(|| format!("不存在的后端配置 id：{id}"))?;
+        crate::features::require_backend_transport(&root, &profile.transport)?;
+    }
     let (file, _) = mutate_backends(|file| {
         let exists =
             id == backend::BUNDLED_ID || file.profiles.iter().any(|profile| profile.id == id);
@@ -2069,7 +2432,7 @@ mod tests {
         // The startup path's shape: `exiting` alone, no user slot. (`.err()` rather
         // than `expect_err`, which would need `Debug` on the bridge.)
         state.exiting.store(true, Ordering::SeqCst);
-        let error = try_start_ssh_runtime(&candidate, &state.exiting, None)
+        let error = try_start_ssh_runtime(&candidate, &state.exiting, None, 1)
             .err()
             .expect("a dial must not start while the app is exiting");
         assert!(
@@ -2081,7 +2444,7 @@ mod tests {
         state.exiting.store(false, Ordering::SeqCst);
         let cancel = register_test_cancel();
         backend_test_cancel();
-        let error = try_start_ssh_runtime(&candidate, &state.exiting, Some(&cancel))
+        let error = try_start_ssh_runtime(&candidate, &state.exiting, Some(&cancel), 1)
             .err()
             .expect("a dial must not start once the user cancelled it");
         assert!(
@@ -2195,7 +2558,9 @@ mod tests {
              取消 control has nothing to raise"
         );
         assert!(
-            connect.contains("try_start_ssh_runtime(profile, &state.exiting, Some(&cancel))"),
+            connect.contains(
+                "try_start_ssh_runtime(profile, &state.exiting, Some(&cancel), ssh_incarnation)"
+            ),
             "remote_connect no longer passes both cancel sources, so either the user \
              cancel or the app-exit abort is gone"
         );
@@ -2236,7 +2601,8 @@ mod tests {
         // The startup path keeps exactly the source it had before T017c.
         let startup = body_of(&source, "fn apply_external_locked(");
         assert!(
-            startup.contains("try_start_ssh_runtime(profile, &state.exiting, None)"),
+            startup
+                .contains("try_start_ssh_runtime(profile, &state.exiting, None, ssh_incarnation)"),
             "the startup dial gained a user cancel, or lost `state.exiting`"
         );
     }
@@ -2330,17 +2696,27 @@ mod tests {
             );
         }
 
-        // The exit path pairs its drop with two supervisor stops in the same block,
-        // just in the other order, so it is scanned as a neighbourhood instead.
+        // The exit path now delegates active + pooled teardown to
+        // `BackendState::shutdown_all_runtimes`; pin both the call site and the
+        // helper body so a pooled process tree cannot be forgotten on exit.
         let exiting = production_source(include_str!("main.rs"));
         let at = exiting
             .find("drop(state.take_proxy())")
             .expect("the exit path no longer drops the bridge");
         let around = &exiting[at.saturating_sub(700)..(at + 700).min(exiting.len())];
-        assert_eq!(
-            around.matches(".stop()").count(),
-            2,
-            "the exit drop is no longer flanked by the two supervisor stops"
+        assert!(
+            around.contains("shutdown_all_runtimes()"),
+            "the exit path no longer stops pooled/remote runtimes"
+        );
+        let goose = include_str!("goose.rs");
+        let shutdown = body_of(goose, "fn shutdown_all_runtimes(");
+        assert!(
+            shutdown.matches(".stop()").count() >= 4,
+            "shutdown_all_runtimes no longer stops active, pooled stdio/SSH and remote SSH children"
+        );
+        assert!(
+            shutdown.contains("drop_all_proxies()"),
+            "shutdown_all_runtimes no longer drops every pooled bridge"
         );
     }
 
@@ -3037,11 +3413,13 @@ mod tests {
             child: std::sync::Mutex::new(None),
             exiting: std::sync::atomic::AtomicBool::new(false),
             job: std::sync::Mutex::new(None),
-            runtimes: crate::backend_runtime::RuntimeRegistry::new(),
+            runtimes: std::sync::Arc::new(crate::backend_runtime::RuntimeRegistry::new()),
             apply_epoch: std::sync::atomic::AtomicU64::new(0),
             active: std::sync::RwLock::new(ActiveBackend::Bundled),
             status: std::sync::RwLock::new(BackendRunStatus::Starting),
             external: std::sync::Mutex::new(None),
+            extra_external: std::sync::Mutex::new(std::collections::HashMap::new()),
+            extra_ssh: std::sync::Mutex::new(std::collections::HashMap::new()),
             remote_state: std::sync::RwLock::new(RemoteConnectionState::Idle),
             remote_reason: std::sync::RwLock::new(None),
             remote_ssh_child: std::sync::Mutex::new(None),
@@ -3165,6 +3543,90 @@ mod tests {
         state.mark_active_liveness(crate::backend_runtime::Liveness::Exited);
         assert_eq!(status_view(&state).liveness, "exited");
 
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn pooled_runtime_bootstraps_have_distinct_ports_tickets_and_incarnations() {
+        let root = temp_root("pool-bootstrap");
+        let state = test_state(&root);
+        state.set_active(ActiveBackend::Bundled);
+        state
+            .runtimes
+            .set_liveness("bundled", crate::backend_runtime::Liveness::Live);
+        let bridge_for = |id: &str, incarnation: u64| {
+            AcpBridge::start_with_credentials(
+                std::sync::Arc::new(std::sync::atomic::AtomicU16::new(8080)),
+                "sidecar-secret".to_string(),
+                crate::acp_bridge::BridgeCredentialContext {
+                    root: root.clone(),
+                    backend_id: id.to_string(),
+                    host_id: "local".to_string(),
+                    workspace_id: None,
+                    incarnation,
+                },
+            )
+            .unwrap()
+        };
+        let bundled_bridge = bridge_for("bundled", 1);
+        state.runtimes.ensure("bundled");
+        state.runtimes.set_kind("bundled", "bundled");
+        state.runtimes.set_proxy("bundled", Some(bundled_bridge));
+        state
+            .runtimes
+            .set_liveness("bundled", crate::backend_runtime::Liveness::Live);
+
+        state.runtimes.ensure("alpha");
+        state.runtimes.set_kind("alpha", "stdio");
+        state.runtimes.begin_incarnation("alpha");
+        state
+            .runtimes
+            .set_proxy("alpha", Some(bridge_for("alpha", 1)));
+        state
+            .runtimes
+            .set_liveness("alpha", crate::backend_runtime::Liveness::Live);
+
+        state.runtimes.ensure("beta");
+        state.runtimes.set_kind("beta", "websocket");
+        state.runtimes.begin_incarnation("beta");
+        state.runtimes.begin_incarnation("beta");
+        state
+            .runtimes
+            .set_proxy("beta", Some(bridge_for("beta", 2)));
+        state
+            .runtimes
+            .set_liveness("beta", crate::backend_runtime::Liveness::Live);
+
+        let bundled = runtime_bootstrap_payload(&state, "bundled", "bundled", "C:\\work", false);
+        let alpha = runtime_bootstrap_payload(&state, "alpha", "stdio", "C:\\alpha", false);
+        let beta = runtime_bootstrap_payload(&state, "beta", "websocket", "C:\\beta", false);
+        assert_ne!(bundled.acp_url, alpha.acp_url);
+        assert_ne!(alpha.acp_url, beta.acp_url);
+        assert_ne!(bundled.token, alpha.token);
+        assert_ne!(alpha.token, beta.token);
+        assert_eq!(alpha.backend_id, "alpha");
+        assert_eq!(alpha.incarnation, 1);
+        assert_eq!(beta.incarnation, 2);
+        assert_eq!(alpha.liveness, "live");
+
+        // Active reuse must not restart or bump its incarnation.
+        let before = state.active_incarnation();
+        let reused = ensure_pooled_runtime(&state, "bundled").unwrap();
+        assert_eq!(reused.backend_id, "bundled");
+        assert_eq!(reused.acp_url, bundled.acp_url);
+        assert_eq!(state.active_incarnation(), before);
+
+        // Stopping a pooled runtime drops its bridge and records exit proof.
+        let generation_before = state.runtime_snapshot("alpha").generation;
+        stop_extra_runtime(&state, "alpha");
+        assert!(state.runtimes.proxy_target("alpha").is_none());
+        assert_eq!(
+            state.runtime_snapshot("alpha").liveness,
+            crate::backend_runtime::Liveness::Exited
+        );
+        assert!(state.runtime_snapshot("alpha").generation > generation_before);
+        // The bundled runtime is untouched by stopping alpha.
+        assert!(state.runtimes.proxy_target("bundled").is_some());
         std::fs::remove_dir_all(root).ok();
     }
 

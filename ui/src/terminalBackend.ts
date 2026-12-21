@@ -1,3 +1,5 @@
+import { invoke } from "@tauri-apps/api/core";
+
 export type TerminalBackendTier = "terminal-hosted";
 
 export interface TerminalBackendCapabilities {
@@ -63,4 +65,50 @@ export function cleanTerminalOutput(raw: string): string {
     out += ch;
   }
   return out;
+}
+
+export type TerminalBackendLiveness = "live" | "unverifiable" | "exited";
+
+export interface TerminalBackendStatus {
+  terminalId: string;
+  profileId: string;
+  running: boolean;
+  exitCode?: number | null;
+  liveness: TerminalBackendLiveness;
+  tier: TerminalBackendTier;
+}
+
+export interface TerminalBackendInfo {
+  id: string;
+  running: boolean;
+  exitCode?: number | null;
+  cwd: string;
+  shell: string;
+  cols: number;
+  rows: number;
+  kind: string;
+  profileId?: string | null;
+}
+
+/** Starts a confirmed terminal-hosted profile from backends.json. */
+export function terminalBackendStartSaved(
+  backendId: string,
+  workspace: string,
+): Promise<TerminalBackendInfo> {
+  return invoke<TerminalBackendInfo>("terminal_backend_start_saved", {
+    backendId,
+    workspace,
+  });
+}
+
+export function terminalBackendList(): Promise<TerminalBackendStatus[]> {
+  return invoke<TerminalBackendStatus[]>("terminal_backend_list");
+}
+
+export function terminalBackendStop(
+  profileId: string,
+): Promise<TerminalBackendInfo | null> {
+  return invoke<TerminalBackendInfo | null>("terminal_backend_stop", {
+    profileId,
+  });
 }

@@ -2658,7 +2658,30 @@ mod tests {
         assert_eq!(values, vec![("GOOD".to_string(), "value".to_string())]);
     }
 
-    /// Only a stdio profile has environment values at all, and an empty
+    /// Terminal-hosted profiles also resolve declared env names for the PTY.
+    #[test]
+    fn backend_env_values_include_terminal_hosted_profiles() {
+        let profile = BackendProfile {
+            id: "cli-agent".to_string(),
+            name: "CLI Agent".to_string(),
+            transport: BackendTransport::Terminal {
+                command: "node".to_string(),
+                args: vec!["agent.mjs".to_string()],
+                cwd: String::new(),
+                env_names: vec!["AGENT_TOKEN".to_string(), "MISSING".to_string()],
+            },
+            trusted_hash: None,
+        };
+        let values = backend_env_values(&profile, |name| {
+            (name == "AGENT_TOKEN").then(|| "secret-value".to_string())
+        });
+        assert_eq!(
+            values,
+            vec![("AGENT_TOKEN".to_string(), "secret-value".to_string())]
+        );
+    }
+
+    /// Only stdio/terminal profiles have environment values, and an empty
     /// declaration list never reaches the broker.
     #[test]
     fn backend_env_values_are_empty_off_stdio_and_without_declarations() {
