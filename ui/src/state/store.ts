@@ -258,6 +258,10 @@ export interface AppState {
     description?: string;
     /** Session that owns this request (child sessions bubble to the parent). */
     sessionId?: string;
+    /** Backend owning the pending request (FR-004 routing). */
+    backendId?: string;
+    /** Zoder thread owning the pending request. */
+    threadId?: string;
     /** Child thread name when a delegated child requests approval. */
     childThreadName?: string;
   } | null;
@@ -425,7 +429,11 @@ export interface AppState {
   regenerate(): Promise<void>;
   cancel(): Promise<void>;
   answerPermission(optionId: string): void;
-  answerPermissionForSession(sessionId: string, optionId: string): boolean;
+  answerPermissionForSession(
+    sessionId: string,
+    optionId: string,
+    backendId?: string,
+  ): boolean;
   patchActiveSession(
     sessionId: string,
     patch: ActiveSessionPatch,
@@ -438,6 +446,8 @@ export interface AppState {
   rejectPermission(): void;
   elicitation: {
     sessionId: string;
+    backendId?: string;
+    threadId?: string;
     request: CreateElicitationRequest;
   } | null;
   answerElicitation(content: Record<string, unknown>): Promise<void>;
@@ -1020,8 +1030,13 @@ function createState(
   function syncPermissionState() {
     const sessionId = get().currentId;
     const sideSession = get().sideChat?.sessionId;
+    const activeBackend = backendScope();
     let first = sessionId
-      ? pendingPermissions.find((pending) => pending.sessionId === sessionId)
+      ? pendingPermissions.find(
+          (pending) =>
+            pending.sessionId === sessionId &&
+            pending.backendId === activeBackend,
+        )
       : undefined;
     let bubbled = false;
     if (!first) {
@@ -1046,6 +1061,8 @@ function createState(
               first.request.toolCall?.content,
             ),
             sessionId: first.sessionId,
+            backendId: first.backendId,
+            threadId: first.threadId,
             childThreadName: bubbled
               ? get().delegatedSessions[first.sessionId] ?? sessionLabel(first.sessionId)
               : undefined,
@@ -1059,7 +1076,9 @@ function createState(
     const side = get().sideChat;
     if (!side) return;
     const first = pendingPermissions.find(
-      (pending) => pending.sessionId === side.sessionId,
+      (pending) =>
+        pending.sessionId === side.sessionId &&
+        pending.backendId === backendScope(),
     );
     set((state) =>
       state.sideChat && state.sideChat.sessionId === side.sessionId
@@ -1100,20 +1119,32 @@ function createState(
 
   function syncElicitation() {
     const sessionId = get().currentId;
+    const activeBackend = backendScope();
     const active = sessionId
-      ? pendingElicitations.find((item) => item.sessionId === sessionId)
+      ? pendingElicitations.find(
+          (item) =>
+            item.sessionId === sessionId && item.backendId === activeBackend,
+        )
       : undefined;
     set({
       elicitation: active
-        ? { sessionId: active.sessionId, request: active.request }
+        ? {
+            sessionId: active.sessionId,
+            backendId: active.backendId,
+            threadId: active.threadId,
+            request: active.request,
+          }
         : null,
     });
   }
 
-  function cancelPendingElicitations(sessionId?: string) {
+  function cancelPendingElicitations(sessionId?: string, backendId?: string) {
     const kept: typeof pendingElicitations = [];
     for (const pending of pendingElicitations.splice(0)) {
-      if (sessionId && pending.sessionId !== sessionId) {
+      if (
+        (sessionId && pending.sessionId !== sessionId) ||
+        (backendId && pending.backendId !== backendId)
+      ) {
         kept.push(pending);
         continue;
       }
@@ -1198,18 +1229,23 @@ function createState(
   function resolvePermissionsForSession(
     sessionId: string,
     response: RequestPermissionResponse,
+    backendId?: string,
   ) {
-    const hasPending = pendingPermissions.some(
-      (pending) => pending.sessionId === sessionId,
-    );
+    const matches = (pending: { sessionId: string; backendId: string }) =>
+      pending.sessionId === sessionId &&
+      (backendId === undefined || pending.backendId === backendId);
+    const hasPending = pendingPermissions.some(matches);
     const hasAttention = attentionItems.some(
-      (item) => item.sessionId === sessionId && item.kind === "permission",
+      (item) =>
+        item.sessionId === sessionId &&
+        item.kind === "permission" &&
+        (backendId === undefined || item.backendId === backendId),
     );
     if (!hasPending && !hasAttention) return;
 
     const remaining: typeof pendingPermissions = [];
     for (const pending of pendingPermissions) {
-      if (pending.sessionId === sessionId) {
+      if (matches(pending)) {
         pending.resolve(response);
       } else {
         remaining.push(pending);
@@ -1220,6 +1256,7 @@ function createState(
       attentionItems,
       sessionId,
       "permission",
+      backendId,
     );
     publishAttention();
     syncPermissionState();
@@ -2005,13 +2042,16 @@ function createState(
         sessionId &&
         get().sessions.some((session) => session.sessionId === sessionId)
       ) {
-        resolvePermissionsForSession(sessionId, {
-          outcome: { outcome: "cancelled" },
-        });
+        resolvePermissionsForSession(
+          sessionId,
+          { outcome: { outcome: "cancelled" } },
+          backendScope(),
+        );
         attentionItems = removeAttentionForSession(
           attentionItems,
           sessionId,
           "done",
+          backendScope(),
         );
         addAttention({
           id: uniqueId("attention"),
@@ -2199,9 +2239,11 @@ function createState(
       if (side) {
         // Bump first: in-flight side chat work must not write after an await.
         sideChatEpoch += 1;
-        resolvePermissionsForSession(side.sessionId, {
-          outcome: { outcome: "cancelled" },
-        });
+        resolvePermissionsForSession(
+          side.sessionId,
+          { outcome: { outcome: "cancelled" } },
+          backendScope(),
+        );
         rememberSideSession(null);
         set({ sideChat: null });
         if (old && side.sessionId) {
@@ -2655,9 +2697,11 @@ function createState(
       const id = side.sessionId;
       hiddenSessionIds.delete(id);
       rememberSideSession(null);
-      resolvePermissionsForSession(id, {
-        outcome: { outcome: "cancelled" },
-      });
+      resolvePermissionsForSession(
+        id,
+        { outcome: { outcome: "cancelled" } },
+        backendScope(),
+      );
       try {
         const conn = await ensureConnection();
         try {
@@ -2792,16 +2836,18 @@ function createState(
     answerSidePermission(optionId) {
       const side = get().sideChat;
       if (!side || !side.sessionId) return;
-      get().answerPermissionForSession(side.sessionId, optionId);
+      get().answerPermissionForSession(side.sessionId, optionId, backendScope());
       syncSidePermissionState();
     },
 
     rejectSidePermission() {
       const side = get().sideChat;
       if (!side || !side.sessionId) return;
-      resolvePermissionsForSession(side.sessionId, {
-        outcome: { outcome: "cancelled" },
-      });
+      resolvePermissionsForSession(
+        side.sessionId,
+        { outcome: { outcome: "cancelled" } },
+        backendScope(),
+      );
       syncSidePermissionState();
     },
 
@@ -3649,10 +3695,17 @@ function createState(
         }
         await quiesceSession(id);
         await conn.deleteSession(id);
-        resolvePermissionsForSession(id, {
-          outcome: { outcome: "cancelled" },
-        });
-        attentionItems = removeAttentionForSession(attentionItems, id);
+        resolvePermissionsForSession(
+          id,
+          { outcome: { outcome: "cancelled" } },
+          backendScope(),
+        );
+        attentionItems = removeAttentionForSession(
+          attentionItems,
+          id,
+          undefined,
+          backendScope(),
+        );
         publishAttention();
         forgetLastSession(id, backendScope());
         forgetBranchSeed(id);
@@ -3692,10 +3745,17 @@ function createState(
         await gooseAction("sessionOps", "归档会话", () =>
           conn.archiveSession!(id),
         );
-        resolvePermissionsForSession(id, {
-          outcome: { outcome: "cancelled" },
-        });
-        attentionItems = removeAttentionForSession(attentionItems, id);
+        resolvePermissionsForSession(
+          id,
+          { outcome: { outcome: "cancelled" } },
+          backendScope(),
+        );
+        attentionItems = removeAttentionForSession(
+          attentionItems,
+          id,
+          undefined,
+          backendScope(),
+        );
         publishAttention();
         forgetLastSession(id, backendScope());
         const archivingCurrent = get().currentId === id;
@@ -4053,9 +4113,11 @@ function createState(
       if (side) {
         // Bump first: in-flight side chat work must not write after an await.
         sideChatEpoch += 1;
-        resolvePermissionsForSession(side.sessionId, {
-          outcome: { outcome: "cancelled" },
-        });
+        resolvePermissionsForSession(
+          side.sessionId,
+          { outcome: { outcome: "cancelled" } },
+          backendScope(),
+        );
         rememberSideSession(null);
         set({ sideChat: null });
         if (old && side.sessionId) {
@@ -4260,9 +4322,11 @@ function createState(
         await gooseAction("sessionOps", "重试上一条", async () => {
           await conn.truncateLastUser?.(sessionId);
         });
-        resolvePermissionsForSession(sessionId, {
-          outcome: { outcome: "cancelled" },
-        });
+        resolvePermissionsForSession(
+          sessionId,
+          { outcome: { outcome: "cancelled" } },
+          backendScope(),
+        );
         patchActiveSession(sessionId, {
           items: items.slice(0, lastUser + 1),
           status: "streaming",
@@ -4305,10 +4369,12 @@ function createState(
         syncRunning();
       }
       if (sessionId) {
-        resolvePermissionsForSession(sessionId, {
-          outcome: { outcome: "cancelled" },
-        });
-        cancelPendingElicitations(sessionId);
+        resolvePermissionsForSession(
+          sessionId,
+          { outcome: { outcome: "cancelled" } },
+          backendScope(),
+        );
+        cancelPendingElicitations(sessionId, backendScope());
       }
       set({ status: "ready" });
       if (sessionId) notifyIdle(sessionId);
@@ -4320,17 +4386,25 @@ function createState(
 
     answerPermission(optionId: string) {
       if (get().readOnly) return;
-      const target = get().permission?.sessionId ?? get().currentId;
+      const current = get().permission;
+      const target = current?.sessionId ?? get().currentId;
       if (!target) return;
-      get().answerPermissionForSession(target, optionId);
+      get().answerPermissionForSession(target, optionId, current?.backendId);
       syncPermissionState();
     },
 
-    answerPermissionForSession(sessionId, optionId) {
+    answerPermissionForSession(sessionId, optionId, backendId) {
       const index = pendingPermissions.findIndex(
-        (pending) => pending.sessionId === sessionId,
+        (pending) =>
+          pending.sessionId === sessionId &&
+          (backendId
+            ? pending.backendId === backendId
+            : pending.backendId === backendScope()),
       );
-      if (index < 0) return false;
+      if (index < 0) {
+        if (!backendId) return false;
+        return false;
+      }
       const [first] = pendingPermissions.splice(index, 1);
       attentionItems = removeAttentionItem(attentionItems, first.attentionId);
       publishAttention();
@@ -4434,17 +4508,24 @@ function createState(
 
     rejectPermission() {
       if (get().readOnly) return;
-      const target = get().permission?.sessionId ?? get().currentId;
+      const current = get().permission;
+      const target = current?.sessionId ?? get().currentId;
       if (!target) return;
       const pending = pendingPermissions.find(
-        (item) => item.sessionId === target,
+        (item) =>
+          item.sessionId === target &&
+          item.backendId === (current?.backendId ?? backendScope()),
       );
       if (!pending) return;
       const rejectOption = pending.request.options.find(
         (option) =>
           option.kind === "reject_once" || option.kind === "reject_always",
       );
-      get().answerPermissionForSession(target, rejectOption?.optionId ?? "");
+      get().answerPermissionForSession(
+        target,
+        rejectOption?.optionId ?? "",
+        pending.backendId,
+      );
       syncPermissionState();
     },
 

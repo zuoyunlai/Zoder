@@ -143,10 +143,13 @@ export function removeAttentionForSession(
   items: AttentionItem[],
   sessionId: string,
   kind?: AttentionKind,
+  backendId?: string,
 ): AttentionItem[] {
   return items.filter(
     (item) =>
-      item.sessionId !== sessionId || (kind !== undefined && item.kind !== kind),
+      item.sessionId !== sessionId ||
+      (kind !== undefined && item.kind !== kind) ||
+      (backendId !== undefined && item.backendId !== backendId),
   );
 }
 

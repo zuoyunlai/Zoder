@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PromptResponse, SessionNotification } from "@agentclientprotocol/sdk";
+import type {
+  CreateElicitationRequest,
+  CreateElicitationResponse,
+  PromptResponse,
+  SessionNotification,
+} from "@agentclientprotocol/sdk";
 import type { AcpConnection } from "../acp/connection";
 import type { Bootstrap } from "../bootstrap";
 import { setFeatureEnabled } from "../features";
@@ -23,9 +28,17 @@ class PoolConnection implements AcpConnection {
   private permissionHandler:
     | ((request: unknown) => Promise<unknown>)
     | undefined;
+  private elicitationHandler:
+    | ((
+        request: CreateElicitationRequest,
+      ) => Promise<CreateElicitationResponse>)
+    | undefined;
   private closeHandlers: Array<() => void> = [];
 
-  constructor(readonly backendId: string) {}
+  constructor(
+    readonly backendId: string,
+    readonly fixedSessionId?: string,
+  ) {}
 
   emit(sessionId: string, text: string) {
     this.updateHandler({
@@ -45,6 +58,15 @@ class PoolConnection implements AcpConnection {
     });
   }
 
+  requestElicitation(sessionId: string) {
+    return this.elicitationHandler?.({
+      sessionId,
+      mode: "form",
+      message: "Need details",
+      requestedSchema: { type: "object", properties: {} },
+    } as CreateElicitationRequest);
+  }
+
   disconnect() {
     this.closed = true;
     for (const handler of [...this.closeHandlers]) handler();
@@ -58,7 +80,10 @@ class PoolConnection implements AcpConnection {
   }
   async newSession() {
     this.sessions += 1;
-    return { sessionId: `${this.backendId}-session-${this.sessions}` } as never;
+    return {
+      sessionId:
+        this.fixedSessionId ?? `${this.backendId}-session-${this.sessions}`,
+    } as never;
   }
   async loadSession() {
     return {} as never;
@@ -87,6 +112,13 @@ class PoolConnection implements AcpConnection {
   }
   onPermissionRequest(handler: (request: unknown) => Promise<unknown>) {
     this.permissionHandler = handler;
+  }
+  onElicitationRequest(
+    handler: (
+      request: CreateElicitationRequest,
+    ) => Promise<CreateElicitationResponse>,
+  ) {
+    this.elicitationHandler = handler;
   }
   onClosed(handler: () => void) {
     this.closeHandlers.push(handler);
@@ -269,5 +301,74 @@ describe("multi-backend active switch", () => {
 
     beta.emit("beta-session-1", "from beta");
     expect(texts()).toContain("from beta");
+  });
+
+  it("routes colliding approvals and elicitations by owning backend", async () => {
+    const alpha = new PoolConnection("alpha", "shared-session");
+    const beta = new PoolConnection("beta", "shared-session");
+    const store = createAppStore(
+      async () => (activeId === "alpha" ? alpha : beta),
+      async () => bootFor(activeId),
+    );
+    await store.getState().init();
+    store.setState({
+      currentId: "shared-session",
+      currentThreadId: "source-thread",
+      sessions: [
+        {
+          sessionId: "shared-session",
+          cwd: "C:\\work",
+          title: "Source thread",
+        } as never,
+      ],
+      items: [{ kind: "user", id: "u1", text: "carry this over" }],
+    });
+    store.getState().openHandoffPreview({
+      backendId: "beta",
+      backendName: "Beta",
+    });
+    await store.getState().confirmHandoff();
+    expect(activeId).toBe("beta");
+    expect(store.getState().currentId).toBe("shared-session");
+
+    const alphaPermission = alpha.requestPermission("shared-session");
+    expect(store.getState().permission).toBeNull();
+    const betaPermission = beta.requestPermission("shared-session");
+    expect(store.getState().permission?.backendId).toBe("beta");
+    expect(store.getState().permission?.sessionId).toBe("shared-session");
+
+    store.getState().answerPermission("allow");
+    await expect(betaPermission).resolves.toEqual({
+      outcome: { outcome: "selected", optionId: "allow" },
+    });
+    let alphaPermissionResolved = false;
+    void alphaPermission?.then(() => {
+      alphaPermissionResolved = true;
+    });
+    await Promise.resolve();
+    expect(alphaPermissionResolved).toBe(false);
+    expect(
+      store.getState().answerPermissionForSession(
+        "shared-session",
+        "allow",
+        "alpha",
+      ),
+    ).toBe(true);
+    await expect(alphaPermission).resolves.toEqual({
+      outcome: { outcome: "selected", optionId: "allow" },
+    });
+
+    const alphaElicitation = alpha.requestElicitation("shared-session");
+    expect(store.getState().elicitation).toBeNull();
+    const betaElicitation = beta.requestElicitation("shared-session");
+    expect(store.getState().elicitation?.backendId).toBe("beta");
+    expect(store.getState().elicitation?.sessionId).toBe("shared-session");
+    await store.getState().answerElicitation({ name: "ok" });
+    await expect(betaElicitation).resolves.toEqual({
+      action: "accept",
+      content: { name: "ok" },
+    });
+    alpha.disconnect();
+    await expect(alphaElicitation).resolves.toEqual({ action: "cancel" });
   });
 });

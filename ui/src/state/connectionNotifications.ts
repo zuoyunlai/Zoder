@@ -63,6 +63,7 @@ export interface ConnectionNotificationDeps {
   resolvePermissionsForSession: (
     sessionId: string,
     response: RequestPermissionResponse,
+    backendId?: string,
   ) => void;
   patchActiveSession: (
     sessionId: string | null,
@@ -177,9 +178,11 @@ export function registerConnectionNotifications(
                 ? { sideChat: { ...state.sideChat, status: "ready" } }
                 : {},
             );
-            resolvePermissionsForSession(notification.sessionId, {
-              outcome: { outcome: "cancelled" },
-            });
+            resolvePermissionsForSession(
+              notification.sessionId,
+              { outcome: { outcome: "cancelled" } },
+              connectionBackendId,
+            );
           }
         }
         return;
@@ -271,9 +274,11 @@ export function registerConnectionNotifications(
           runningSessions.delete(sessionId);
           syncRunning();
           notifyIdle(sessionId);
-          resolvePermissionsForSession(sessionId, {
-            outcome: { outcome: "cancelled" },
-          });
+          resolvePermissionsForSession(
+            sessionId,
+            { outcome: { outcome: "cancelled" } },
+            connectionBackendId,
+          );
           if (hadActiveRun && !failed && sessionId !== get().currentId) {
             addAttention({
               id: uniqueId("attention"),
