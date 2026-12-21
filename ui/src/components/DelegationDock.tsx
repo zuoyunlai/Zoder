@@ -44,7 +44,7 @@ export function DelegationDock({ rootThreadId }: { rootThreadId: string }) {
       const childMap: Record<string, string> = {};
       for (const thread of file.threads) {
         if (thread.parentThreadId && thread.acpSessionId) {
-          childMap[thread.acpSessionId] = thread.title;
+          childMap[`${thread.backendId}:${thread.acpSessionId}`] = thread.title;
         }
       }
       const mappedAsks: DelegationAsk[] = orchestration.messages

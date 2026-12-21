@@ -691,6 +691,64 @@ describe("multi-backend active switch", () => {
     ]);
   });
 
+  it("labels bubbled delegated approvals from the owning backend when session ids collide", async () => {
+    const alpha = new PoolConnection("alpha", "shared-session");
+    const beta = new PoolConnection("beta", "shared-session");
+    const store = createAppStore(
+      async () => (activeId === "alpha" ? alpha : beta),
+      async () => bootFor(activeId),
+    );
+    await store.getState().init();
+    store.setState({
+      currentId: "shared-session",
+      currentThreadId: "source-thread",
+      sessions: [
+        {
+          sessionId: "shared-session",
+          cwd: "C:\\work",
+          title: "Source thread",
+        } as never,
+      ],
+      items: [{ kind: "user", id: "u1", text: "hello" }],
+    });
+    store.getState().openHandoffPreview({
+      backendId: "beta",
+      backendName: "Beta",
+    });
+    await store.getState().confirmHandoff();
+    expect(activeId).toBe("beta");
+    store.setState({
+      currentId: "parent-session",
+      currentThreadId: "parent-thread",
+    });
+    store.getState().setDelegatedSessions({
+      "alpha:shared-session": "Alpha worker",
+      "beta:shared-session": "Beta worker",
+    });
+
+    const alphaPending = alpha.requestPermission("shared-session");
+    expect(store.getState().permission).toMatchObject({
+      backendId: "alpha",
+      sessionId: "shared-session",
+      childThreadName: "Alpha worker",
+    });
+    store.getState().answerPermission("allow");
+    await expect(alphaPending).resolves.toEqual({
+      outcome: { outcome: "selected", optionId: "allow" },
+    });
+
+    const betaPending = beta.requestPermission("shared-session");
+    expect(store.getState().permission).toMatchObject({
+      backendId: "beta",
+      sessionId: "shared-session",
+      childThreadName: "Beta worker",
+    });
+    store.getState().answerPermission("allow");
+    await expect(betaPending).resolves.toEqual({
+      outcome: { outcome: "selected", optionId: "allow" },
+    });
+  });
+
   it("routes colliding approvals and elicitations by owning backend", async () => {
     const alpha = new PoolConnection("alpha", "shared-session");
     const beta = new PoolConnection("beta", "shared-session");

@@ -104,7 +104,7 @@ describe("DelegationDock (P3 T043)", () => {
     expect(screen.getByText("来自子线程：Child worker")).toBeInTheDocument();
     expect(screen.getByText("Ship it?")).toBeInTheDocument();
     await waitFor(() =>
-      expect(useAppStore.getState().delegatedSessions["child-session"]).toBe("Child worker"),
+      expect(useAppStore.getState().delegatedSessions["codex:child-session"]).toBe("Child worker"),
     );
     expect(store).toBeTruthy();
   });

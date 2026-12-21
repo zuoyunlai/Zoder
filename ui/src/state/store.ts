@@ -1081,14 +1081,21 @@ function createState(
         )
       : undefined;
     let bubbled = false;
+    const delegatedName = (sessionId: string, backendId: string) => {
+      const delegated = get().delegatedSessions;
+      return (
+        delegated[`${backendId}:${sessionId}`] ??
+        delegated[sessionId] ??
+        undefined
+      );
+    };
     if (!first) {
       // Delegated child sessions are not the active session: bubble their
       // approval request to the parent UI with the child thread name.
-      const delegated = get().delegatedSessions;
       first = pendingPermissions.find(
         (pending) =>
           pending.sessionId !== sideSession &&
-          Object.prototype.hasOwnProperty.call(delegated, pending.sessionId),
+          delegatedName(pending.sessionId, pending.backendId) !== undefined,
       );
       bubbled = Boolean(first);
     }
@@ -1106,7 +1113,8 @@ function createState(
             backendId: first.backendId,
             threadId: first.threadId,
             childThreadName: bubbled
-              ? get().delegatedSessions[first.sessionId] ?? sessionLabel(first.sessionId)
+              ? delegatedName(first.sessionId, first.backendId) ??
+                sessionLabel(first.sessionId)
               : undefined,
           }
         : null,
