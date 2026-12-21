@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AcpConnection } from "../acp/connection";
+import type { SessionNotification } from "@agentclientprotocol/sdk";
 import type { Bootstrap } from "../bootstrap";
 import { saveLastSession, saveWorkspace } from "../workspace";
 import { createAppStore } from "./store";
@@ -106,6 +107,10 @@ class BackendConnection implements AcpConnection {
   moved: Array<{ sessionId: string; workingDir: string }> = [];
   moveGate: Promise<void> | null = null;
   onMoveStarted: (() => void) | null = null;
+  private updateHandler = (_notification: SessionNotification) => {};
+  newSessionGate: Promise<void> | null = null;
+  onNewSessionStarted: (() => void) | null = null;
+  newSessionError: Error | null = null;
   private closedHandler: (() => void) | null = null;
 
   constructor(
@@ -124,6 +129,9 @@ class BackendConnection implements AcpConnection {
   }
   async newSession() {
     this.newSessionCalls += 1;
+    this.onNewSessionStarted?.();
+    if (this.newSessionGate) await this.newSessionGate;
+    if (this.newSessionError) throw this.newSessionError;
     return { sessionId: `${this.backendId}-new` } as never;
   }
   async forkSession(sessionId: string) {
@@ -151,7 +159,18 @@ class BackendConnection implements AcpConnection {
   async setConfigOption() {
     return { configOptions: [] };
   }
-  onSessionUpdate() {}
+  emitUpdate(sessionId: string, text: string) {
+    this.updateHandler({
+      sessionId,
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text },
+      },
+    } as SessionNotification);
+  }
+  onSessionUpdate(handler: (notification: SessionNotification) => void) {
+    this.updateHandler = handler;
+  }
   onPermissionRequest() {}
   onClosed(handler: () => void) {
     this.closedHandler = handler;
@@ -321,6 +340,82 @@ describe("backend switch namespaces", () => {
     await moving;
 
     expect(ids(harness.store)).toEqual(["b1"]);
+    expect(harness.store.getState().error).toBeNull();
+  });
+
+  it("ignores updates from a replaced connection of the same backend", async () => {
+    const harness = switchHarness();
+    await harness.store.getState().init();
+    await harness.store.getState().openSession("a1");
+    const oldConnection = harness.createdFor("alpha")[0] as BackendConnection;
+    const itemsBefore = harness.store.getState().items.map((item) => item.id);
+
+    await harness.store.getState().resetBackend();
+    const newConnection = harness.createdFor("alpha")[1] as BackendConnection;
+    expect(newConnection).not.toBe(oldConnection);
+    oldConnection.emitUpdate("a1", "stale-from-old-connection");
+
+    const texts = harness.store
+      .getState()
+      .items.map((item) => ("text" in item ? item.text : ""));
+    expect(texts.join("\n")).not.toContain("stale-from-old-connection");
+    expect(harness.store.getState().items.map((item) => item.id)).toEqual(
+      itemsBefore,
+    );
+  });
+
+  it("ignores a late newSession success after switching backends", async () => {
+    const harness = switchHarness();
+    await harness.store.getState().init();
+    const alpha = harness.createdFor("alpha")[0] as BackendConnection;
+    let release!: () => void;
+    alpha.newSessionGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let started!: () => void;
+    const startedPromise = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    alpha.onNewSessionStarted = started;
+
+    const creating = harness.store.getState().newSession();
+    await startedPromise;
+    harness.useBackend("beta");
+    await harness.store.getState().resetBackend();
+    expect(harness.store.getState().currentId).toBeNull();
+    release();
+    await creating;
+
+    expect(harness.store.getState().currentId).not.toBe("alpha-new");
+    expect(harness.store.getState().status).toBe("ready");
+    expect(harness.store.getState().error).toBeNull();
+    await Promise.resolve();
+    expect(alpha.deleted).toContain("alpha-new");
+  });
+
+  it("ignores a late newSession failure after switching backends", async () => {
+    const harness = switchHarness();
+    await harness.store.getState().init();
+    const alpha = harness.createdFor("alpha")[0] as BackendConnection;
+    let release!: () => void;
+    alpha.newSessionGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    alpha.newSessionError = new Error("late alpha failure");
+    let started!: () => void;
+    const startedPromise = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    alpha.onNewSessionStarted = started;
+
+    const creating = harness.store.getState().newSession();
+    await startedPromise;
+    harness.useBackend("beta");
+    await harness.store.getState().resetBackend();
+    release();
+    await creating;
+
+    expect(harness.store.getState().status).toBe("ready");
     expect(harness.store.getState().error).toBeNull();
   });
 

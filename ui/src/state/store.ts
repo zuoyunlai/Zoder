@@ -1668,10 +1668,16 @@ function createState(
       backendId: scope,
       runtimeKey: (sessionId) => scopedKey(sessionId, scope),
       isActiveBackend: () => backendScope() === scope,
+      isCurrentConnection: () => connections.get(scope) === conn,
     });
     conn.onPermissionRequest((request) => {
       const candidate = request as RequestPermissionRequest;
       const target = candidate?.sessionId;
+      if (connections.get(scope) !== conn) {
+        return Promise.resolve({
+          outcome: { outcome: "cancelled" },
+        } as RequestPermissionResponse);
+      }
       if (
         typeof target !== "string" ||
         !Array.isArray(candidate?.options) ||
@@ -1721,6 +1727,9 @@ function createState(
       });
     });
     conn.onElicitationRequest?.((request) => {
+      if (connections.get(scope) !== conn) {
+        return Promise.resolve({ action: "cancel" } as CreateElicitationResponse);
+      }
       return new Promise<CreateElicitationResponse>((resolve) => {
         const sessionId = (request as { sessionId?: string }).sessionId ?? "";
         const attentionId = sessionId ? uniqueId("attention") : "";
@@ -2997,6 +3006,8 @@ function createState(
       }
       if (get().sideChat) void get().closeSideChat();
       cancelReconnect();
+      let sessionEpoch = connectEpoch;
+      let requestWorkspace: string | null = null;
       try {
         if (isTauri() && isFeatureEnabled("MultiBackend")) {
           const core = await import("@tauri-apps/api/core");
@@ -3013,18 +3024,38 @@ function createState(
             await core.invoke("backend_select", { id: target });
             await get().resetBackend();
             if (get().status === "error" || get().error) return;
+            sessionEpoch = connectEpoch;
           }
         }
         const conn = await ensureConnection();
+        if (sessionEpoch !== connectEpoch) return;
+        requestWorkspace = get().workspace;
         const pendingThreadId = nextNewSessionThreadId ?? newThreadId();
         nextNewSessionThreadId = null;
         const capabilityTarget = capabilityIdentity();
+        const mcpServers = await resolveMcpServers(
+          backendScope(),
+          requestWorkspace,
+        );
+        if (
+          sessionEpoch !== connectEpoch ||
+          get().workspace !== requestWorkspace
+        ) {
+          return;
+        }
         const created = await conn.newSession(
-          get().workspace,
-          await resolveMcpServers(),
+          requestWorkspace,
+          mcpServers,
           recipeId,
           pendingThreadId,
         );
+        if (
+          sessionEpoch !== connectEpoch ||
+          get().workspace !== requestWorkspace
+        ) {
+          void conn.deleteSession?.(created.sessionId).catch(() => {});
+          return;
+        }
         if (created.modes) {
           recordCapabilityProbeFor("modes", true, capabilityTarget);
         }
@@ -3044,7 +3075,7 @@ function createState(
           : "新会话";
         const threadId = await ensureThreadBinding(
           created.sessionId,
-          { title: handoffTitle, cwd: get().workspace },
+          { title: handoffTitle, cwd: requestWorkspace },
           pendingThreadId,
           handoff
             ? {
@@ -3058,13 +3089,27 @@ function createState(
               }
             : undefined,
         );
-        if (isTauri() && get().workspace) {
+        if (
+          sessionEpoch !== connectEpoch ||
+          get().workspace !== requestWorkspace
+        ) {
+          void conn.deleteSession?.(created.sessionId).catch(() => {});
+          return;
+        }
+        if (isTauri() && requestWorkspace) {
           try {
             const core = await import("@tauri-apps/api/core");
-            await core.invoke("zoder_stub_sync", { workspace: get().workspace });
+            await core.invoke("zoder_stub_sync", { workspace: requestWorkspace });
           } catch {
             // Untrusted/read-only workspaces simply skip stub projection.
           }
+        }
+        if (
+          sessionEpoch !== connectEpoch ||
+          get().workspace !== requestWorkspace
+        ) {
+          void conn.deleteSession?.(created.sessionId).catch(() => {});
+          return;
         }
         set({
           currentId: created.sessionId,
@@ -3094,6 +3139,13 @@ function createState(
         ) {
           try {
             await conn.setMode(created.sessionId, preferredMode);
+            if (
+              sessionEpoch !== connectEpoch ||
+              get().workspace !== requestWorkspace ||
+              get().currentId !== created.sessionId
+            ) {
+              return;
+            }
             set({
               modes: { ...created.modes, currentModeId: preferredMode },
             });
@@ -3102,6 +3154,13 @@ function createState(
           }
         }
 
+        if (
+          sessionEpoch !== connectEpoch ||
+          get().workspace !== requestWorkspace ||
+          get().currentId !== created.sessionId
+        ) {
+          return;
+        }
         const savedProvider = loadLastProvider();
         const configOptions = created.configOptions as
           | Array<{ id: string; currentValue?: string }>
@@ -3111,6 +3170,13 @@ function createState(
         )?.currentValue;
         if (savedProvider && savedProvider !== currentProvider) {
           await get().setProvider(savedProvider);
+          if (
+            sessionEpoch !== connectEpoch ||
+            get().workspace !== requestWorkspace ||
+            get().currentId !== created.sessionId
+          ) {
+            return;
+          }
         }
 
         const providerId = configValue(get().configOptions, "provider");
@@ -3121,8 +3187,19 @@ function createState(
           configValue(get().configOptions, "model") !== savedModel
         ) {
           await get().setModel(savedModel);
+          if (
+            sessionEpoch !== connectEpoch ||
+            get().workspace !== requestWorkspace ||
+            get().currentId !== created.sessionId
+          ) {
+            return;
+          }
         }
       } catch (error) {
+        if (sessionEpoch !== connectEpoch) return;
+        if (requestWorkspace !== null && get().workspace !== requestWorkspace) {
+          return;
+        }
         set({ status: "error", error: errorMessage(error) });
       }
     },
@@ -4924,13 +5001,21 @@ function createState(
 
     async setProvider(providerId: string) {
       const sessionId = get().currentId;
-      if (!sessionId || !activeConnection()) return;
+      const conn = activeConnection();
+      if (!sessionId || !conn) return;
+      const sessionEpoch = connectEpoch;
+      const backendId = backendScope();
+      const stillCurrent = () =>
+        sessionEpoch === connectEpoch &&
+        backendId === backendScope() &&
+        get().currentId === sessionId;
       try {
-        const response = await activeConnection()!.setConfigOption(
+        const response = await conn.setConfigOption(
           sessionId,
           "provider",
           providerId,
         );
+        if (!stillCurrent()) return;
         const options = configOptionsFrom(response);
         const nextOptions =
           options ??
@@ -4949,11 +5034,12 @@ function createState(
           configValue(nextOptions, "model") !== savedModel
         ) {
           try {
-            const modelResponse = await activeConnection()!.setConfigOption(
+            const modelResponse = await conn.setConfigOption(
               sessionId,
               "model",
               savedModel,
             );
+            if (!stillCurrent()) return;
             set({
               configOptions:
                 configOptionsFrom(modelResponse) ??
@@ -4964,19 +5050,28 @@ function createState(
           }
         }
       } catch (error) {
+        if (!stillCurrent()) return;
         set({ error: errorMessage(error) });
       }
     },
 
     async setModel(modelId: string) {
       const sessionId = get().currentId;
-      if (!sessionId || !activeConnection()) return;
+      const conn = activeConnection();
+      if (!sessionId || !conn) return;
+      const sessionEpoch = connectEpoch;
+      const backendId = backendScope();
+      const stillCurrent = () =>
+        sessionEpoch === connectEpoch &&
+        backendId === backendScope() &&
+        get().currentId === sessionId;
       try {
-        const response = await activeConnection()!.setConfigOption(
+        const response = await conn.setConfigOption(
           sessionId,
           "model",
           modelId,
         );
+        if (!stillCurrent()) return;
         const options = configOptionsFrom(response);
         set({
           configOptions:
@@ -4987,19 +5082,28 @@ function createState(
         const providerId = configValue(get().configOptions, "provider");
         if (providerId) saveLastModel(providerId, modelId);
       } catch (error) {
+        if (!stillCurrent()) return;
         set({ error: errorMessage(error) });
       }
     },
 
     async setThinkingEffort(value: string) {
       const sessionId = get().currentId;
-      if (!sessionId || !activeConnection()) return;
+      const conn = activeConnection();
+      if (!sessionId || !conn) return;
+      const sessionEpoch = connectEpoch;
+      const backendId = backendScope();
+      const stillCurrent = () =>
+        sessionEpoch === connectEpoch &&
+        backendId === backendScope() &&
+        get().currentId === sessionId;
       try {
-        const response = await activeConnection()!.setConfigOption(
+        const response = await conn.setConfigOption(
           sessionId,
           "thinking_effort",
           value,
         );
+        if (!stillCurrent()) return;
         const options = configOptionsFrom(response);
         set({
           configOptions:
@@ -5007,6 +5111,7 @@ function createState(
             withConfigValue(get().configOptions, "thinking_effort", value),
         });
       } catch (error) {
+        if (!stillCurrent()) return;
         set({ error: errorMessage(error) });
       }
     },

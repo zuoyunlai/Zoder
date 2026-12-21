@@ -80,6 +80,8 @@ export interface ConnectionNotificationDeps {
   runtimeKey?: (sessionId: string) => string;
   /** True while this connection's backend is the one shown in the UI. */
   isActiveBackend?: () => boolean;
+  /** False once this connection was discarded or replaced in the pool. */
+  isCurrentConnection?: () => boolean;
 }
 
 export function registerConnectionNotifications(
@@ -111,6 +113,7 @@ export function registerConnectionNotifications(
     backendId: connectionBackendId = "bundled",
     runtimeKey,
     isActiveBackend = () => true,
+    isCurrentConnection = () => true,
   } = deps;
   const resolveThreadId = (sessionId: string) =>
     threadIdFor(sessionId, connectionBackendId);
@@ -118,6 +121,7 @@ export function registerConnectionNotifications(
     runtimeKey ? runtimeKey(sessionId) : `${connectionBackendId}:${sessionId}`;
 
   conn.onSessionUpdate((notification: SessionNotification) => {
+    if (!isCurrentConnection()) return;
     if (
       !notification ||
       typeof notification.sessionId !== "string" ||
@@ -379,6 +383,7 @@ export function registerConnectionNotifications(
     }));
   });
   conn.onCustomNotification?.((params) => {
+    if (!isCurrentConnection()) return;
     const custom = params as {
       sessionId?: string;
       update?: {
