@@ -269,6 +269,36 @@ describe("SettingsDialog", () => {
     );
   });
 
+  it("shows preview update errors without reporting the stable feed", async () => {
+    const fetcher = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ tag_name: "v0.3.1" }),
+    }));
+    vi.stubGlobal("fetch", fetcher);
+    invoke.mockImplementation((command: string) => {
+      if (command === "list_model_providers") return Promise.resolve([]);
+      if (command === "check_update") {
+        return Promise.reject(new Error("preview manifest missing"));
+      }
+      return Promise.resolve(undefined);
+    });
+    render(<SettingsDialog open onClose={() => {}} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "关于" }));
+    fireEvent.change(screen.getByLabelText("更新通道"), {
+      target: { value: "preview" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "preview manifest missing",
+    );
+    expect(screen.queryByText(/已是最新版本/)).not.toBeInTheDocument();
+    expect(fetcher).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   it("adds and removes an MCP server", async () => {
     render(<SettingsDialog open onClose={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "MCP 服务器" }));

@@ -69,8 +69,11 @@ export async function fetchLatestRelease(
         publishedAt: "",
         installable: Boolean(update),
       };
-    } catch {
-      // Fall back to the public release feed when the updater is unavailable.
+    } catch (error) {
+      if (channel !== "stable") {
+        throw error instanceof Error ? error : new Error(String(error));
+      }
+      // The stable channel may fall back to the public release feed.
     }
   }
   const controller = new AbortController();

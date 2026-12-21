@@ -66,6 +66,18 @@ describe("native updater check", () => {
     vi.unstubAllGlobals();
   });
 
+  it("does not fall back to the stable feed when the preview updater fails", async () => {
+    mocks.invoke.mockRejectedValueOnce(new Error("preview manifest missing"));
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+
+    await expect(fetchLatestRelease(undefined, "preview")).rejects.toThrow(
+      "preview manifest missing",
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   it("surfaces an error when both update sources fail", async () => {
     mocks.invoke.mockRejectedValueOnce(new Error("no update endpoint"));
     vi.stubGlobal(
