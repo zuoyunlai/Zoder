@@ -144,20 +144,28 @@ function bootFor(id: string): Bootstrap {
 
 describe("multi-backend active switch", () => {
   let activeId: string;
+  let defaultId: string;
   let threads: Array<Record<string, unknown>>;
 
   beforeEach(() => {
     window.localStorage.clear();
     setFeatureEnabled("MultiBackend", true);
     activeId = "alpha";
+    defaultId = "alpha";
     threads = [];
     invokeMock.mockReset();
     invokeMock.mockImplementation(async (...callArgs: unknown[]) => {
       const command = String(callArgs[0]);
       const args = callArgs[1] as Record<string, unknown> | undefined;
       switch (command) {
+        case "backend_list":
+          return { version: 1, activeId: defaultId, profiles: [] };
+        case "backend_set_default":
+          defaultId = String(args?.id ?? defaultId);
+          return { version: 1, activeId: defaultId, profiles: [] };
         case "backend_select":
           activeId = String(args?.id ?? activeId);
+          defaultId = activeId;
           return { version: 1, activeId, profiles: [] };
         case "thread_list":
           return { version: 1, threads };
@@ -238,6 +246,28 @@ describe("multi-backend active switch", () => {
       sourceThreadId: "source-thread",
       sourceTitle: "Source thread",
     });
+  });
+
+  it("creates a new session on the selected default backend without closing pooled connections", async () => {
+    const alpha = new PoolConnection("alpha");
+    const beta = new PoolConnection("beta");
+    const store = createAppStore(
+      async () => (activeId === "alpha" ? alpha : beta),
+      async () => bootFor(activeId),
+    );
+    await store.getState().init();
+    expect(store.getState().currentId).toBeNull();
+    defaultId = "beta";
+
+    await store.getState().newSession();
+
+    expect(activeId).toBe("beta");
+    expect(alpha.closed).toBe(false);
+    expect(beta.sessions).toBe(1);
+    expect(store.getState().currentId).toBe("beta-session-1");
+    const upsert = invokeMock.mock.calls.find(([command]) => command === "thread_upsert");
+    const thread = (upsert?.[1] as { thread: Record<string, unknown> } | undefined)?.thread;
+    expect(thread?.backendId).toBe("beta");
   });
 
   it("isolates an inactive backend close and session updates from the active view", async () => {

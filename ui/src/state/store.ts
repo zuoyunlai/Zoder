@@ -313,7 +313,11 @@ export interface AppState {
    * this never optimistically claims the dial stopped (AC-002).
    */
   cancelRemoteConnect(): Promise<void>;
-  newSession(recipeId?: string, handoff?: ThreadHandoff): Promise<void>;
+  newSession(
+    recipeId?: string,
+    handoff?: ThreadHandoff,
+    targetBackendId?: string,
+  ): Promise<void>;
   openHandoffPreview(target: {
     backendId: string;
     backendName: string;
@@ -1927,10 +1931,11 @@ function createState(
     let sessionId: string | null = get().currentId;
     let checkpoint: Promise<string | null> | null = null;
     try {
-      const conn = await ensureConnection();
+      let conn = await ensureConnection();
       if (!sessionId) {
         await get().newSession();
         sessionId = get().currentId;
+        conn = await ensureConnection();
       }
       if (!sessionId) throw new Error("没有可用的会话");
       if (get().currentId !== sessionId) {
@@ -2853,7 +2858,7 @@ function createState(
       syncSidePermissionState();
     },
 
-    async newSession(recipeId, handoff) {
+    async newSession(recipeId, handoff, targetBackendId) {
       if (get().readOnly) {
         set({ error: "只读连接无法创建会话" });
         return;
@@ -2861,6 +2866,23 @@ function createState(
       if (get().sideChat) void get().closeSideChat();
       cancelReconnect();
       try {
+        if (isTauri() && isFeatureEnabled("MultiBackend")) {
+          const core = await import("@tauri-apps/api/core");
+          let target = targetBackendId;
+          if (!target) {
+            try {
+              const list = await core.invoke<{ activeId?: string }>("backend_list");
+              target = list?.activeId;
+            } catch {
+              target = undefined;
+            }
+          }
+          if (target && target !== backendScope()) {
+            await core.invoke("backend_select", { id: target });
+            await get().resetBackend();
+            if (get().status === "error" || get().error) return;
+          }
+        }
         const conn = await ensureConnection();
         const pendingThreadId = nextNewSessionThreadId ?? newThreadId();
         nextNewSessionThreadId = null;
@@ -3149,7 +3171,7 @@ function createState(
           await get().init();
           if (get().status === "error" || get().error) return;
         }
-        await get().newSession();
+        await get().newSession(undefined, undefined, preview.target.backendId);
         if (get().error || !get().currentId) return;
         await get().send(preview.seed.text, []);
         set({ notice: "已在新会话继续（有损续接），原会话已保留" });
@@ -3178,11 +3200,15 @@ function createState(
           await get().init();
           if (get().status === "error" || get().error) return;
         }
-        await get().newSession(undefined, {
-          lossy: true,
-          sourceThreadId: preview.sourceThreadId,
-          sourceTitle: preview.sourceTitle,
-        });
+        await get().newSession(
+          undefined,
+          {
+            lossy: true,
+            sourceThreadId: preview.sourceThreadId,
+            sourceTitle: preview.sourceTitle,
+          },
+          preview.targetBackendId,
+        );
         if (get().error || !get().currentId) return;
         await get().send(preview.seed.text, []);
         set({ notice: "已在新后端线程继续（有损接力），源线程已保留" });
