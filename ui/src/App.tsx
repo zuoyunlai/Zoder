@@ -36,6 +36,7 @@ import { WorkspaceTrustDialog } from "./components/WorkspaceTrustDialog";
 import { AttentionCenter } from "./components/AttentionCenter";
 import { DelegationDock } from "./components/DelegationDock";
 import { DelegationDispatcher } from "./components/DelegationDispatcher";
+import { scopedSessionKey } from "./sessionKeys";
 import { HandoffPreview } from "./components/HandoffPreview";
 import { TerminalBackendPanel } from "./components/TerminalBackendPanel";
 import { BackendProtectionNotice } from "./components/BackendProtectionNotice";
@@ -549,6 +550,9 @@ export default function App() {
   const [workspaceRenameTarget, setWorkspaceRenameTarget] =
     useState<Project | null>(null);
   const activeBackendId = backendStatus?.activeId ?? BUNDLED_BACKEND_ID;
+  const draftKey = currentId
+    ? scopedSessionKey(currentId, activeBackendId)
+    : null;
   const archiveBackendId =
     workspaceScope === "remote" && remoteProfileId
       ? remoteProfileId
@@ -566,7 +570,11 @@ export default function App() {
   const composerRef = useRef<ComposerHandle>(null);
   const { drafts, setDrafts, attachmentsBySession, updateSessionAttachments } =
     useDrafts();
-  const { dictation, toggleDictation } = useDictation(currentId, setDrafts);
+  const { dictation, toggleDictation } = useDictation(
+    currentId,
+    setDrafts,
+    activeBackendId,
+  );
 
   useEffect(() => {
     if (!isDesktop) {
@@ -1038,10 +1046,11 @@ export default function App() {
     const name = session.title ?? session.sessionId;
     if (!window.confirm(t("删除会话“{name}”？此操作不可恢复。", { name }))) return;
     await deleteSession(session.sessionId);
+    const deletedKey = scopedSessionKey(session.sessionId, activeBackendId);
     setDrafts((previous) => {
-      if (!(session.sessionId in previous)) return previous;
+      if (!(deletedKey in previous)) return previous;
       const next = { ...previous };
-      delete next[session.sessionId];
+      delete next[deletedKey];
       return next;
     });
   }
@@ -1369,6 +1378,7 @@ export default function App() {
         streamingId={status === "streaming" ? currentId : null}
         runningIds={running}
         attentionBySession={attentionBySession}
+        backendId={activeBackendId}
         canCreateProject={platform.workspaceFiles}
       />
       {isTauri() ? (
@@ -1604,38 +1614,38 @@ export default function App() {
       : undefined;
 
   function insertCommand(name: string) {
-    if (!currentId) return;
+    if (!draftKey) return;
     setDrafts((previous) => ({
       ...previous,
-      [currentId]: `/${name} `,
+      [draftKey]: `/${name} `,
     }));
   }
 
   function appendCommand(name: string) {
-    if (!currentId) return;
+    if (!draftKey) return;
     setDrafts((previous) => {
-      const existing = previous[currentId] ?? "";
+      const existing = previous[draftKey] ?? "";
       return {
         ...previous,
-        [currentId]: existing ? `${existing}\n/${name} ` : `/${name} `,
+        [draftKey]: existing ? `${existing}\n/${name} ` : `/${name} `,
       };
     });
   }
 
   const quoteMessage = useCallback(
     (text: string) => {
-      if (!currentId) return;
+      if (!draftKey) return;
       setDrafts((previous) => {
-        const existing = previous[currentId] ?? "";
+        const existing = previous[draftKey] ?? "";
         const quoted = text
           .split("\n")
           .map((line) => `> ${line}`)
           .join("\n");
         const next = existing ? `${existing}\n${quoted}\n` : `${quoted}\n`;
-        return { ...previous, [currentId]: next };
+        return { ...previous, [draftKey]: next };
       });
     },
-    [currentId],
+    [draftKey],
   );
   const regenerateLast = useCallback(() => {
     void regenerate();
@@ -1901,16 +1911,16 @@ export default function App() {
       return;
     }
     const prompt = resolution.prompt;
-    if (!prompt || !currentId || readOnly) return;
+    if (!prompt || !draftKey || readOnly) return;
     if (resolution.send) {
       void send(prompt, []);
       return;
     }
     setDrafts((previous) => {
-      const existing = previous[currentId] ?? "";
+      const existing = previous[draftKey] ?? "";
       return {
         ...previous,
-        [currentId]: existing ? `${existing}\n${prompt}` : prompt,
+        [draftKey]: existing ? `${existing}\n${prompt}` : prompt,
       };
     });
   }
@@ -1986,6 +1996,7 @@ export default function App() {
                 <SessionBranchChip
                   session={currentSession}
                   sessions={sessions}
+                  backendId={activeBackendId}
                   onOpen={(id) => void openSession(id)}
                 />
               ) : null}
@@ -2062,14 +2073,14 @@ export default function App() {
               ) : null}
               {currentId ? (
                 <ChatPane
-                  key={currentId ?? "no-session"}
+                  key={`${activeBackendId}:${currentId}`}
                   notice={notice}
                   streaming={status === "streaming"}
                   readOnly={readOnly}
                   queued={queued}
-                  draft={drafts[currentId] ?? ""}
+                  draft={draftKey ? drafts[draftKey] ?? "" : ""}
                   attachments={
-                    currentId ? attachmentsBySession[currentId] ?? [] : []
+                    draftKey ? attachmentsBySession[draftKey] ?? [] : []
                   }
                   onAttachmentsChange={updateSessionAttachments}
                   chips={contextChipsEnabled ? composerChips : undefined}
@@ -2098,12 +2109,13 @@ export default function App() {
                   onToggleDictation={
                     dictationOff ? undefined : () => void toggleDictation()
                   }
-                  onDraftChange={(text) =>
+                  onDraftChange={(text) => {
+                    if (!draftKey) return;
                     setDrafts((previous) => ({
                       ...previous,
-                      [currentId]: text,
-                    }))
-                  }
+                      [draftKey]: text,
+                    }));
+                  }}
                   onSend={(text, attachments) => {
                     if (fanoutBackends.length > 0) {
                       const options = composerFanout?.backends ?? [];

@@ -8,6 +8,8 @@ import {
 } from "../drafts";
 import { useT } from "../i18n";
 import { useAppStore } from "../state/store";
+import { BUNDLED_BACKEND_ID } from "../workspace";
+import { scopedSessionKey } from "../sessionKeys";
 
 export function useDrafts() {
   const t = useT();
@@ -25,11 +27,16 @@ export function useDrafts() {
 
   const updateSessionAttachments = useCallback(
     (items: PromptAttachment[]) => {
-      const sessionId = useAppStore.getState().currentId;
+      const state = useAppStore.getState();
+      const sessionId = state.currentId;
       if (!sessionId) return;
+      const key = scopedSessionKey(
+        sessionId,
+        state.backendStatus?.activeId ?? BUNDLED_BACKEND_ID,
+      );
       setAttachmentsBySession((previous) => ({
         ...previous,
-        [sessionId]: items,
+        [key]: items,
       }));
     },
     [],

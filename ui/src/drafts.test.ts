@@ -123,6 +123,109 @@ describe("drafts", () => {
     );
   });
 
+  it("keeps colliding session drafts separate across backends", async () => {
+    invoke.mockImplementation((command: string, args?: Record<string, unknown>) => {
+      if (command === "draft_list") {
+        return Promise.resolve([
+          {
+            sessionId: "shared",
+            backendId: "alpha",
+            text: "alpha remote",
+            seq: 1,
+            updatedAt: 1,
+          },
+          {
+            sessionId: "shared",
+            backendId: "beta",
+            text: "beta remote",
+            seq: 1,
+            updatedAt: 1,
+          },
+          {
+            sessionId: "shared",
+            text: "legacy remote",
+            seq: 1,
+            updatedAt: 1,
+          },
+        ]);
+      }
+      if (command === "draft_set") {
+        return Promise.resolve({
+          accepted: true,
+          entry: {
+            sessionId: args?.sessionId,
+            backendId: args?.backendId ?? undefined,
+            text: args?.text,
+            seq: args?.seq,
+            updatedAt: 1,
+          },
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+    saveDrafts({ "alpha:shared": "local alpha", "local-only": "keep" });
+
+    const merged = await hydrateDrafts();
+
+    expect(merged.drafts).toEqual({
+      "alpha:shared": "alpha remote",
+      "beta:shared": "beta remote",
+      shared: "legacy remote",
+      "local-only": "keep",
+    });
+    expect(invoke).toHaveBeenCalledWith(
+      "draft_set",
+      expect.objectContaining({ sessionId: "local-only" }),
+    );
+  });
+
+  it("flushes and deletes scoped drafts with their owning backend", async () => {
+    invoke.mockImplementation((command: string, args?: Record<string, unknown>) =>
+      command === "draft_set"
+        ? Promise.resolve({
+            accepted: true,
+            entry: {
+              sessionId: args?.sessionId,
+              backendId: args?.backendId ?? undefined,
+              text: args?.text,
+              seq: args?.seq,
+              updatedAt: 1,
+            },
+          })
+        : Promise.resolve(undefined),
+    );
+
+    await flushRemoteDrafts({
+      drafts: { "alpha:shared": "alpha", "beta:shared": "beta" },
+      attachments: {},
+    });
+    expect(invoke).toHaveBeenCalledWith(
+      "draft_set",
+      expect.objectContaining({
+        sessionId: "shared",
+        backendId: "alpha",
+        text: "alpha",
+      }),
+    );
+    expect(invoke).toHaveBeenCalledWith(
+      "draft_set",
+      expect.objectContaining({
+        sessionId: "shared",
+        backendId: "beta",
+        text: "beta",
+      }),
+    );
+
+    await flushRemoteDrafts({
+      drafts: { "alpha:shared": "", "beta:shared": "beta" },
+      attachments: {},
+    });
+    expect(invoke).toHaveBeenCalledWith("draft_delete", {
+      sessionId: "shared",
+      backendId: "alpha",
+    });
+  });
+
   it("flushes only changed drafts", async () => {
     invoke.mockImplementation(
       (command: string, args?: Record<string, unknown>) =>

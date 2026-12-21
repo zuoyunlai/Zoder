@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { createProject, type Project } from "../projects";
 import { useCapability } from "../backendCapabilities";
+import { scopedSessionKey } from "../sessionKeys";
 import { createVersionedStorage } from "../settings/schema";
 import { useT } from "../i18n";
 import { normalizeWorkspacePath, workspaceName } from "../workspace";
@@ -65,6 +66,7 @@ export interface SessionListProps {
   streamingId?: string | null;
   runningIds?: string[];
   attentionBySession?: Record<string, AttentionKind[]>;
+  backendId?: string;
   canCreateProject?: boolean;
 }
 
@@ -185,6 +187,7 @@ export function SessionList({
   streamingId = null,
   runningIds = [],
   attentionBySession = {},
+  backendId,
   canCreateProject = true,
 }: SessionListProps) {
   const t = useT();
@@ -233,13 +236,16 @@ export function SessionList({
     };
   }
 
+  const pinKey = (id: string) => scopedSessionKey(id, backendId);
+
   function togglePin(id: string) {
+    const key = pinKey(id);
     setPinned((previous) => {
       const next = new Set(previous);
-      if (next.has(id)) {
-        next.delete(id);
+      if (next.has(key)) {
+        next.delete(key);
       } else {
-        next.add(id);
+        next.add(key);
       }
       savePinned(next);
       return next;
@@ -367,7 +373,7 @@ export function SessionList({
   const menuGroup = menuFor?.group ?? null;
   const menuSession = sessionMenu?.session ?? null;
   const menuSessionPinned = menuSession
-    ? pinned.has(menuSession.sessionId)
+    ? pinned.has(pinKey(menuSession.sessionId))
     : false;
 
   function toggle(key: string) {
@@ -520,13 +526,13 @@ export function SessionList({
                     {[...group.sessions]
                       .sort(
                         (a, b) =>
-                          Number(pinned.has(b.sessionId)) -
-                          Number(pinned.has(a.sessionId)),
+                          Number(pinned.has(pinKey(b.sessionId))) -
+                          Number(pinned.has(pinKey(a.sessionId))),
                       )
                       .map((session) => {
                       const title = session.title ?? session.sessionId;
                       const time = relativeTime(session.updatedAt, t);
-                      const isPinned = pinned.has(session.sessionId);
+                      const isPinned = pinned.has(pinKey(session.sessionId));
                       const kinds = attentionBySession[session.sessionId] ?? [];
                       const status = sessionStatus(session.sessionId);
                       return (

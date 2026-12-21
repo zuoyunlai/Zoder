@@ -282,6 +282,21 @@ describe("SessionList", () => {
     window.localStorage.clear();
   });
 
+  it("keeps pinned sessions separate per backend", () => {
+    window.localStorage.clear();
+    const alpha = renderList({ backendId: "alpha" });
+    fireEvent.click(screen.getByRole("button", { name: "置顶 Alpha" }));
+    alpha.unmount();
+
+    const beta = renderList({ backendId: "beta" });
+    expect(screen.getByRole("button", { name: "置顶 Alpha" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "取消置顶 Alpha" }),
+    ).not.toBeInTheDocument();
+    beta.unmount();
+    window.localStorage.clear();
+  });
+
   it("shows a summary card on hover", () => {
     renderList();
     const row = screen.getByText("Alpha").closest("div.group");

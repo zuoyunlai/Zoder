@@ -12,12 +12,14 @@ const BRANCH_MENU_HEIGHT = 280;
 export interface SessionBranchChipProps {
   session: SessionInfo;
   sessions: SessionInfo[];
+  backendId?: string;
   onOpen: (id: string) => void;
 }
 
 export function SessionBranchChip({
   session,
   sessions,
+  backendId,
   onOpen,
 }: SessionBranchChipProps) {
   const t = useT();
@@ -86,7 +88,7 @@ export function SessionBranchChip({
           >
             <div className="max-h-64 overflow-y-auto py-1">
               {branches.map((branch) => {
-                const seed = branchSeed(branch.sessionId);
+                const seed = branchSeed(branch.sessionId, backendId);
                 return (
                   <button
                     key={branch.sessionId}

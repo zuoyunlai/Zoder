@@ -621,6 +621,8 @@ fn handle_pair_request(
 #[serde(rename_all = "camelCase")]
 struct DraftSetRequest {
     session_id: String,
+    #[serde(default)]
+    backend_id: Option<String>,
     text: String,
     seq: u64,
     #[serde(default)]
@@ -631,6 +633,8 @@ struct DraftSetRequest {
 #[serde(rename_all = "camelCase")]
 struct DraftDeleteRequest {
     session_id: String,
+    #[serde(default)]
+    backend_id: Option<String>,
 }
 
 /// Draft routes for the served pairing page. Unlike `/pair`, their bodies can
@@ -678,10 +682,11 @@ fn handle_draft_request(
             let Ok(request) = serde_json::from_slice::<DraftSetRequest>(&body) else {
                 return write_json_error(client, 400, "invalid draft body");
             };
-            match crate::drafts::set(
+            match crate::drafts::set_scoped(
                 state,
                 data_root,
                 &request.session_id,
+                request.backend_id.as_deref(),
                 &request.text,
                 request.seq,
                 request.attachments,
@@ -706,7 +711,12 @@ fn handle_draft_request(
             let Ok(request) = serde_json::from_slice::<DraftDeleteRequest>(&body) else {
                 return write_json_error(client, 400, "invalid draft body");
             };
-            match crate::drafts::delete(state, data_root, &request.session_id) {
+            match crate::drafts::delete_scoped(
+                state,
+                data_root,
+                &request.session_id,
+                request.backend_id.as_deref(),
+            ) {
                 Ok(()) => write_json_response(client, 200, br#"{"ok":true}"#),
                 Err(error) => write_json_error(client, 400, &error),
             }

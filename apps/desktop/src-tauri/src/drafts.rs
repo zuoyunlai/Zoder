@@ -8,6 +8,7 @@ use tauri::State;
 const MAX_DRAFT_CHARS: usize = 200_000;
 const MAX_TOTAL_CHARS: usize = 2_000_000;
 const MAX_SESSION_ID: usize = 200;
+const MAX_BACKEND_ID: usize = 200;
 const MAX_ATTACHMENTS: usize = 20;
 const MAX_ATTACHMENT_TEXT_BYTES: usize = 512 * 1024;
 const MAX_ATTACHMENT_DATA_URL_BYTES: usize = 7_000_000;
@@ -35,6 +36,8 @@ pub struct DraftAttachment {
 #[serde(rename_all = "camelCase")]
 pub struct DraftEntry {
     pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_id: Option<String>,
     pub text: String,
     pub seq: u64,
     pub updated_at: u64,
@@ -96,9 +99,40 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn entry(session_id: &str, draft: &StoredDraft) -> DraftEntry {
+fn parse_storage_key(key: &str) -> (String, Option<String>) {
+    match key.split_once('\u{1f}') {
+        Some((backend, session)) if !backend.is_empty() && !session.is_empty() => {
+            (session.to_string(), Some(backend.to_string()))
+        }
+        _ => (key.to_string(), None),
+    }
+}
+
+fn storage_key(
+    session_id: &str,
+    backend_id: Option<&str>,
+) -> Result<(String, Option<String>), String> {
+    valid_session_id(session_id)?;
+    let Some(backend) = backend_id
+        .map(str::trim)
+        .filter(|backend| !backend.is_empty() && *backend != "bundled")
+    else {
+        return Ok((session_id.to_string(), None));
+    };
+    if backend.chars().count() > MAX_BACKEND_ID {
+        return Err("后端 ID 无效".to_string());
+    }
+    Ok((
+        format!("{backend}\u{1f}{session_id}"),
+        Some(backend.to_string()),
+    ))
+}
+
+fn entry(key: &str, draft: &StoredDraft) -> DraftEntry {
+    let (session_id, backend_id) = parse_storage_key(key);
     DraftEntry {
-        session_id: session_id.to_string(),
+        session_id,
+        backend_id,
         text: draft.text.clone(),
         seq: draft.seq,
         updated_at: draft.updated_at,
@@ -195,17 +229,25 @@ fn write_file(path: &Path, file: &DraftFile) -> Result<(), String> {
     crate::fsutil::atomic_write(path, &bytes).map_err(|error| error.to_string())
 }
 
+#[cfg(test)]
 pub(crate) fn get(
     state: &DraftsState,
     root: &Path,
     session_id: &str,
 ) -> Result<Option<DraftEntry>, String> {
+    get_scoped(state, root, session_id, None)
+}
+
+pub(crate) fn get_scoped(
+    state: &DraftsState,
+    root: &Path,
+    session_id: &str,
+    backend_id: Option<&str>,
+) -> Result<Option<DraftEntry>, String> {
     let _guard = state.lock.lock().map_err(|error| error.to_string())?;
     let file = load_file(&drafts_path(root))?;
-    Ok(file
-        .drafts
-        .get(session_id)
-        .map(|draft| entry(session_id, draft)))
+    let (key, _) = storage_key(session_id, backend_id)?;
+    Ok(file.drafts.get(&key).map(|draft| entry(&key, draft)))
 }
 
 pub(crate) fn list(state: &DraftsState, root: &Path) -> Result<Vec<DraftEntry>, String> {
@@ -214,10 +256,11 @@ pub(crate) fn list(state: &DraftsState, root: &Path) -> Result<Vec<DraftEntry>, 
     Ok(file
         .drafts
         .iter()
-        .map(|(session_id, draft)| entry(session_id, draft))
+        .map(|(key, draft)| entry(key, draft))
         .collect())
 }
 
+#[cfg(test)]
 pub(crate) fn set(
     state: &DraftsState,
     root: &Path,
@@ -226,26 +269,39 @@ pub(crate) fn set(
     seq: u64,
     attachments: Vec<DraftAttachment>,
 ) -> Result<DraftSaveResult, String> {
+    set_scoped(state, root, session_id, None, text, seq, attachments)
+}
+
+pub(crate) fn set_scoped(
+    state: &DraftsState,
+    root: &Path,
+    session_id: &str,
+    backend_id: Option<&str>,
+    text: &str,
+    seq: u64,
+    attachments: Vec<DraftAttachment>,
+) -> Result<DraftSaveResult, String> {
     let _guard = state.lock.lock().map_err(|error| error.to_string())?;
-    valid_session_id(session_id)?;
+    let (key, normalized_backend) = storage_key(session_id, backend_id)?;
     validate_attachments(&attachments)?;
     let path = drafts_path(root);
     let mut file = load_file(&path)?;
-    if let Some(existing) = file.drafts.get(session_id) {
+    if let Some(existing) = file.drafts.get(&key) {
         if existing.seq >= seq {
             return Ok(DraftSaveResult {
                 accepted: false,
-                entry: entry(session_id, existing),
+                entry: entry(&key, existing),
             });
         }
     }
     if text.trim().is_empty() && attachments.is_empty() {
-        file.drafts.remove(session_id);
+        file.drafts.remove(&key);
         write_file(&path, &file)?;
         return Ok(DraftSaveResult {
             accepted: true,
             entry: DraftEntry {
                 session_id: session_id.to_string(),
+                backend_id: normalized_backend,
                 text: String::new(),
                 seq,
                 updated_at: now_ms(),
@@ -260,7 +316,7 @@ pub(crate) fn set(
     let total: usize = file
         .drafts
         .iter()
-        .filter(|(id, _)| id.as_str() != session_id)
+        .filter(|(id, _)| id.as_str() != key)
         .map(|(_, draft)| draft.text.chars().count())
         .sum();
     if total + draft_chars > MAX_TOTAL_CHARS {
@@ -272,20 +328,25 @@ pub(crate) fn set(
         updated_at: now_ms(),
         attachments,
     };
-    file.drafts.insert(session_id.to_string(), stored.clone());
+    file.drafts.insert(key.clone(), stored.clone());
     write_file(&path, &file)?;
     Ok(DraftSaveResult {
         accepted: true,
-        entry: entry(session_id, &stored),
+        entry: entry(&key, &stored),
     })
 }
 
-pub(crate) fn delete(state: &DraftsState, root: &Path, session_id: &str) -> Result<(), String> {
+pub(crate) fn delete_scoped(
+    state: &DraftsState,
+    root: &Path,
+    session_id: &str,
+    backend_id: Option<&str>,
+) -> Result<(), String> {
     let _guard = state.lock.lock().map_err(|error| error.to_string())?;
-    valid_session_id(session_id)?;
+    let (key, _) = storage_key(session_id, backend_id)?;
     let path = drafts_path(root);
     let mut file = load_file(&path)?;
-    if file.drafts.remove(session_id).is_some() {
+    if file.drafts.remove(&key).is_some() {
         write_file(&path, &file)?;
     }
     Ok(())
@@ -295,8 +356,14 @@ pub(crate) fn delete(state: &DraftsState, root: &Path, session_id: &str) -> Resu
 pub fn draft_get(
     state: State<'_, DraftsState>,
     session_id: String,
+    backend_id: Option<String>,
 ) -> Result<Option<DraftEntry>, String> {
-    get(&state, &crate::data_root()?, &session_id)
+    get_scoped(
+        &state,
+        &crate::data_root()?,
+        &session_id,
+        backend_id.as_deref(),
+    )
 }
 
 #[tauri::command]
@@ -311,11 +378,13 @@ pub fn draft_set(
     text: String,
     seq: u64,
     attachments: Option<Vec<DraftAttachment>>,
+    backend_id: Option<String>,
 ) -> Result<DraftSaveResult, String> {
-    set(
+    set_scoped(
         &state,
         &crate::data_root()?,
         &session_id,
+        backend_id.as_deref(),
         &text,
         seq,
         attachments.unwrap_or_default(),
@@ -323,8 +392,17 @@ pub fn draft_set(
 }
 
 #[tauri::command]
-pub fn draft_delete(state: State<'_, DraftsState>, session_id: String) -> Result<(), String> {
-    delete(&state, &crate::data_root()?, &session_id)
+pub fn draft_delete(
+    state: State<'_, DraftsState>,
+    session_id: String,
+    backend_id: Option<String>,
+) -> Result<(), String> {
+    delete_scoped(
+        &state,
+        &crate::data_root()?,
+        &session_id,
+        backend_id.as_deref(),
+    )
 }
 
 #[cfg(test)]
@@ -344,6 +422,73 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn keeps_colliding_session_ids_separate_across_backends() {
+        let root = temp_root();
+        let state = DraftsState::default();
+
+        set_scoped(
+            &state,
+            &root,
+            "shared",
+            Some("alpha"),
+            "alpha text",
+            1,
+            Vec::new(),
+        )
+        .unwrap();
+        set_scoped(
+            &state,
+            &root,
+            "shared",
+            Some("beta"),
+            "beta text",
+            1,
+            Vec::new(),
+        )
+        .unwrap();
+        set(&state, &root, "shared", "legacy text", 1, Vec::new()).unwrap();
+
+        assert_eq!(
+            get_scoped(&state, &root, "shared", Some("alpha"))
+                .unwrap()
+                .unwrap()
+                .text,
+            "alpha text"
+        );
+        assert_eq!(
+            get_scoped(&state, &root, "shared", Some("beta"))
+                .unwrap()
+                .unwrap()
+                .text,
+            "beta text"
+        );
+        assert_eq!(
+            get(&state, &root, "shared").unwrap().unwrap().text,
+            "legacy text"
+        );
+        let all = list(&state, &root).unwrap();
+        assert_eq!(all.len(), 3);
+        assert!(all
+            .iter()
+            .any(|entry| entry.backend_id.as_deref() == Some("alpha")
+                && entry.session_id == "shared"));
+
+        delete_scoped(&state, &root, "shared", Some("alpha")).unwrap();
+        assert!(get_scoped(&state, &root, "shared", Some("alpha"))
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            get_scoped(&state, &root, "shared", Some("beta"))
+                .unwrap()
+                .unwrap()
+                .text,
+            "beta text"
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

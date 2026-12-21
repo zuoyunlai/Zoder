@@ -8,6 +8,7 @@ import {
 import { startDictation, type DictationRecorder } from "../dictation";
 import { errorMessage } from "../errors";
 import { useAppStore } from "../state/store";
+import { scopedSessionKey } from "../sessionKeys";
 
 export interface DictationState {
   recording: boolean;
@@ -18,6 +19,7 @@ export interface DictationState {
 export function useDictation(
   currentId: string | null,
   setDrafts: Dispatch<SetStateAction<Record<string, string>>>,
+  backendId?: string,
 ) {
   const [dictation, setDictation] = useState<DictationState>({
     recording: false,
@@ -53,9 +55,10 @@ export function useDictation(
           sessionId &&
           useAppStore.getState().currentId === sessionId
         ) {
+          const key = scopedSessionKey(sessionId, backendId);
           setDrafts((previous) => ({
             ...previous,
-            [sessionId]: `${previous[sessionId] ?? ""}${text}`,
+            [key]: `${previous[key] ?? ""}${text}`,
           }));
         }
         setDictation({ recording: false, busy: false, message: null });

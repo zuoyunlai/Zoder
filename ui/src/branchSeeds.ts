@@ -1,4 +1,5 @@
 import { createVersionedStorage } from "./settings/schema";
+import { scopedSessionKey } from "./sessionKeys";
 
 function parseSeeds(value: unknown): Record<string, number> | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -20,22 +21,30 @@ const storage = createVersionedStorage<Record<string, number>>({
   parse: parseSeeds,
 });
 
-export function branchSeed(sessionId: string): number | null {
-  const value = storage.load()[sessionId];
+export function branchSeed(
+  sessionId: string,
+  backendId?: string,
+): number | null {
+  const value = storage.load()[scopedSessionKey(sessionId, backendId)];
   return typeof value === "number" ? value : null;
 }
 
-export function recordBranchSeed(sessionId: string, count: number): void {
+export function recordBranchSeed(
+  sessionId: string,
+  count: number,
+  backendId?: string,
+): void {
   const normalized = Math.floor(count);
   if (!sessionId || !Number.isFinite(normalized) || normalized < 0) return;
   const seeds = storage.load();
-  seeds[sessionId] = normalized;
+  seeds[scopedSessionKey(sessionId, backendId)] = normalized;
   storage.save(seeds);
 }
 
-export function forgetBranchSeed(sessionId: string): void {
+export function forgetBranchSeed(sessionId: string, backendId?: string): void {
+  const key = scopedSessionKey(sessionId, backendId);
   const seeds = storage.load();
-  if (!(sessionId in seeds)) return;
-  delete seeds[sessionId];
+  if (!(key in seeds)) return;
+  delete seeds[key];
   storage.save(seeds);
 }

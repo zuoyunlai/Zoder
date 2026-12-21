@@ -20,6 +20,19 @@ describe("branchSeeds", () => {
     expect(branchSeed("s9")).toBeNull();
   });
 
+  it("keeps seeds separate for colliding session ids on different backends", () => {
+    recordBranchSeed("shared", 2, "alpha");
+    recordBranchSeed("shared", 5, "beta");
+    recordBranchSeed("shared", 1);
+    expect(branchSeed("shared", "alpha")).toBe(2);
+    expect(branchSeed("shared", "beta")).toBe(5);
+    expect(branchSeed("shared")).toBe(1);
+    forgetBranchSeed("shared", "alpha");
+    expect(branchSeed("shared", "alpha")).toBeNull();
+    expect(branchSeed("shared", "beta")).toBe(5);
+    expect(branchSeed("shared")).toBe(1);
+  });
+
   it("ignores invalid counts and corrupt storage", () => {
     recordBranchSeed("s9", -1);
     recordBranchSeed("", 2);

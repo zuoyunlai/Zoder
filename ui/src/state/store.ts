@@ -3926,7 +3926,7 @@ function createState(
           get().items.findIndex((entry) => entry.id === itemId) + 1;
         const forked = await conn.forkSession(currentId, cwd, item.messageId);
         if (seedCount > 0) {
-          recordBranchSeed(forked.sessionId, seedCount);
+          recordBranchSeed(forked.sessionId, seedCount, backendScope());
         }
         await loadSessions(conn, sessionEpoch);
         const source = get().sessions.find(
@@ -3991,7 +3991,7 @@ function createState(
         );
         publishAttention();
         forgetLastSession(id, backendScope());
-        forgetBranchSeed(id);
+        forgetBranchSeed(id, backendScope());
         const removingCurrent = get().currentId === id;
         await loadSessions(conn, sessionEpoch);
         if (removingCurrent) {

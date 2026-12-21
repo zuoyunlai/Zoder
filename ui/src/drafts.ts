@@ -4,6 +4,7 @@ import type { PromptAttachment } from "./attachments";
 import { storedBootstrap } from "./bootstrap";
 import { logWarn } from "./log";
 import { createVersionedStorage } from "./settings/schema";
+import { scopedSessionKey, splitScopedSessionKey } from "./sessionKeys";
 
 const STORAGE_KEY = "zoder.drafts";
 const MAX_DRAFTS = 200;
@@ -54,6 +55,7 @@ export function saveDrafts(drafts: Record<string, string>): {
 
 export interface RemoteDraft {
   sessionId: string;
+  backendId?: string;
   text: string;
   seq: number;
   updatedAt: number;
@@ -77,6 +79,7 @@ export interface AdoptedDraft {
 
 interface DraftSetInput {
   sessionId: string;
+  backendId?: string;
   text: string;
   seq: number;
   attachments: PromptAttachment[];
@@ -85,7 +88,7 @@ interface DraftSetInput {
 interface RemoteTransport {
   list(): Promise<RemoteDraft[]>;
   set(input: DraftSetInput): Promise<DraftSaveResult>;
-  delete(sessionId: string): Promise<void>;
+  delete(sessionId: string, backendId?: string): Promise<void>;
 }
 
 const tauriTransport: RemoteTransport = {
@@ -93,11 +96,13 @@ const tauriTransport: RemoteTransport = {
   set: (input) =>
     invoke<DraftSaveResult>("draft_set", {
       sessionId: input.sessionId,
+      backendId: input.backendId ?? null,
       text: input.text,
       seq: input.seq,
       attachments: input.attachments,
     }),
-  delete: (sessionId) => invoke("draft_delete", { sessionId }),
+  delete: (sessionId, backendId) =>
+    invoke("draft_delete", { sessionId, backendId: backendId ?? null }),
 };
 
 function draftBaseUrl(acpUrl: string): string | null {
@@ -153,11 +158,11 @@ function browserTransport(): RemoteTransport | null {
       });
       return (await response.json()) as DraftSaveResult;
     },
-    delete: async (sessionId) => {
+    delete: async (sessionId, backendId) => {
       await request("/draft/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId }),
+        body: JSON.stringify({ sessionId, backendId: backendId ?? null }),
       });
     },
   };
@@ -184,15 +189,17 @@ function attachmentSignature(items: PromptAttachment[] | undefined): string {
 
 async function pushDraft(
   transport: RemoteTransport,
-  sessionId: string,
+  storageKey: string,
   text: string,
   attachments: PromptAttachment[],
   onError?: (message: string) => void,
 ): Promise<DraftSaveResult | null> {
   try {
-    const baseline = syncedAttachmentItems.get(sessionId) ?? [];
+    const { sessionId, backendId } = splitScopedSessionKey(storageKey);
+    const baseline = syncedAttachmentItems.get(storageKey) ?? [];
     let result = await transport.set({
       sessionId,
+      ...(backendId ? { backendId } : {}),
       text,
       seq: nextSeq(),
       attachments,
@@ -215,6 +222,7 @@ async function pushDraft(
         const merged = [...serverAttachments, ...additions];
         const retry = await transport.set({
           sessionId,
+          ...(backendId ? { backendId } : {}),
           text: result.entry.text,
           seq: nextSeq(),
           attachments: merged,
@@ -237,12 +245,12 @@ async function pushDraft(
           text: result.entry.text,
           attachments: result.entry.attachments ?? [],
         };
-    synced.set(sessionId, entry.text);
+    synced.set(storageKey, entry.text);
     syncedAttachments.set(
-      sessionId,
+      storageKey,
       attachmentSignature(entry.attachments),
     );
-    syncedAttachmentItems.set(sessionId, entry.attachments);
+    syncedAttachmentItems.set(storageKey, entry.attachments);
     return result;
   } catch (error) {
     logWarn("drafts", error);
@@ -253,13 +261,14 @@ async function pushDraft(
 
 async function deleteDraft(
   transport: RemoteTransport,
-  sessionId: string,
+  storageKey: string,
 ): Promise<void> {
   try {
-    await transport.delete(sessionId);
-    synced.delete(sessionId);
-    syncedAttachments.delete(sessionId);
-    syncedAttachmentItems.delete(sessionId);
+    const { sessionId, backendId } = splitScopedSessionKey(storageKey);
+    await transport.delete(sessionId, backendId);
+    synced.delete(storageKey);
+    syncedAttachments.delete(storageKey);
+    syncedAttachmentItems.delete(storageKey);
   } catch (error) {
     logWarn("drafts", error);
   }
@@ -275,22 +284,23 @@ export async function hydrateDrafts(): Promise<DraftSnapshot> {
     const attachments: Record<string, PromptAttachment[]> = {};
     const remoteIds = new Set<string>();
     for (const draft of remote) {
-      remoteIds.add(draft.sessionId);
-      drafts[draft.sessionId] = draft.text;
-      attachments[draft.sessionId] = draft.attachments ?? [];
-      synced.set(draft.sessionId, draft.text);
+      const key = scopedSessionKey(draft.sessionId, draft.backendId);
+      remoteIds.add(key);
+      drafts[key] = draft.text;
+      attachments[key] = draft.attachments ?? [];
+      synced.set(key, draft.text);
       syncedAttachments.set(
-        draft.sessionId,
+        key,
         attachmentSignature(draft.attachments),
       );
       syncedAttachmentItems.set(
-        draft.sessionId,
+        key,
         draft.attachments ?? [],
       );
     }
-    for (const [sessionId, text] of Object.entries(local)) {
-      if (!remoteIds.has(sessionId) && text.trim()) {
-        void pushDraft(transport, sessionId, text, []);
+    for (const [key, text] of Object.entries(local)) {
+      if (!remoteIds.has(key) && text.trim()) {
+        void pushDraft(transport, key, text, []);
       }
     }
     saveDrafts(drafts);
@@ -312,28 +322,28 @@ export async function flushRemoteDrafts(
     ...Object.keys(snapshot.drafts),
     ...Object.keys(snapshot.attachments),
   ]);
-  for (const sessionId of sessionIds) {
-    const text = snapshot.drafts[sessionId] ?? "";
-    const attachments = snapshot.attachments[sessionId] ?? [];
-    const textChanged = synced.get(sessionId) !== text;
+  for (const storageKey of sessionIds) {
+    const text = snapshot.drafts[storageKey] ?? "";
+    const attachments = snapshot.attachments[storageKey] ?? [];
+    const textChanged = synced.get(storageKey) !== text;
     const attachmentsChanged =
-      syncedAttachments.get(sessionId) !== attachmentSignature(attachments);
+      syncedAttachments.get(storageKey) !== attachmentSignature(attachments);
     if (!textChanged && !attachmentsChanged) continue;
     if (!text.trim() && attachments.length === 0) {
-      if (synced.has(sessionId) || syncedAttachments.has(sessionId)) {
-        await deleteDraft(transport, sessionId);
+      if (synced.has(storageKey) || syncedAttachments.has(storageKey)) {
+        await deleteDraft(transport, storageKey);
       }
       continue;
     }
     const result = await pushDraft(
       transport,
-      sessionId,
+      storageKey,
       text,
       attachments,
       onError,
     );
     if (result && !result.accepted) {
-      adopted[sessionId] = {
+      adopted[storageKey] = {
         text: result.entry.text,
         attachments: result.entry.attachments ?? [],
       };
