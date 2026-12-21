@@ -401,6 +401,48 @@ describe("multi-backend active switch", () => {
     expect(store.getState().currentId).toBe("alpha-session-1");
   });
 
+  it("does not reuse another backend's snapshot or usage for a colliding session id", async () => {
+    const alpha = new PoolConnection("alpha", "shared-session");
+    const beta = new PoolConnection("beta", "shared-session");
+    alpha.sessionList = [
+      { sessionId: "shared-session", cwd: "C:\\work", title: "Alpha shared" },
+      { sessionId: "other-session", cwd: "C:\\work", title: "Alpha other" },
+    ];
+    const store = createAppStore(
+      async () => (activeId === "alpha" ? alpha : beta),
+      async () => bootFor(activeId),
+    );
+    await store.getState().init();
+    await store.getState().openSession("shared-session");
+    alpha.emit("shared-session", "alpha secret");
+    alpha.emitCustom({
+      sessionId: "shared-session",
+      update: {
+        sessionUpdate: "message_usage",
+        usage: { inputTokens: 7, totalTokens: 10 },
+      },
+    });
+    expect(
+      store.getState().usageBySession["shared-session"]?.session.total,
+    ).toBe(10);
+    // Leaving the session stores its snapshot under the alpha thread id.
+    await store.getState().openSession("other-session");
+
+    await store.getState().newSession(undefined, undefined, "beta");
+    expect(activeId).toBe("beta");
+    expect(store.getState().currentId).toBe("shared-session");
+    expect(
+      store.getState().usageBySession["shared-session"],
+    ).toBeUndefined();
+
+    await store.getState().openSession("shared-session");
+    const texts = store
+      .getState()
+      .items.map((item) => ("text" in item ? item.text : ""))
+      .join("\n");
+    expect(texts).not.toContain("alpha secret");
+  });
+
   it("keeps inactive backend message usage out of the active session view", async () => {
     const alpha = new PoolConnection("alpha", "shared-session");
     const beta = new PoolConnection("beta", "shared-session");

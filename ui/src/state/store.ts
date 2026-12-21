@@ -3111,6 +3111,8 @@ function createState(
           void conn.deleteSession?.(created.sessionId).catch(() => {});
           return;
         }
+        const usageBySession = { ...get().usageBySession };
+        delete usageBySession[created.sessionId];
         set({
           currentId: created.sessionId,
           currentThreadId: threadId,
@@ -3120,6 +3122,7 @@ function createState(
           modes: created.modes ?? null,
           configOptions: created.configOptions ?? null,
           usage: null,
+          usageBySession,
 
           contextReport: null,
           error: null,
