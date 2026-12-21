@@ -89,6 +89,19 @@ export function loadWorkflows(): WorkflowDefinition[] {
 }
 
 export function saveWorkflow(workflow: WorkflowDefinition): void {
+  const existing = loadWorkflows().find((item) => item.id === workflow.id);
+  const hasActiveRun = loadRuns().some(
+    (run) =>
+      run.workflowId === workflow.id &&
+      (run.status === "running" || run.status === "paused"),
+  );
+  if (
+    existing &&
+    hasActiveRun &&
+    JSON.stringify(existing) !== JSON.stringify(workflow)
+  ) {
+    throw new Error("该工作流存在未结束的运行，请先完成或取消后再替换");
+  }
   const workflows = loadWorkflows().filter((item) => item.id !== workflow.id);
   workflows.push(workflow);
   write(WORKFLOWS_KEY, workflows);

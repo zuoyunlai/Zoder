@@ -221,6 +221,51 @@ describe("WorkflowSettings", () => {
     expect(storeState.send).toHaveBeenCalledTimes(1);
   });
 
+  it("refuses to replace a workflow definition while a run is active", async () => {
+    open();
+    await screen.findByLabelText("选择工作流");
+    await waitForStart();
+    fireEvent.change(screen.getByLabelText("工作流输入 path"), {
+      target: { value: "src" },
+    });
+    await waitForStart();
+    fireEvent.click(screen.getByRole("button", { name: "开始运行" }));
+    expect(await screen.findByText("审查 src")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("工作流内容"), {
+      target: {
+        value: yaml.replace("text: 审查 {{ inputs.path }}", "text: 替换后的步骤"),
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存工作流" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "该工作流存在未结束的运行，请先完成或取消后再替换",
+    );
+    expect(screen.getByText("审查 src")).toBeInTheDocument();
+  });
+
+  it("allows replacing a workflow after its run is cancelled", async () => {
+    open();
+    await screen.findByLabelText("选择工作流");
+    await waitForStart();
+    fireEvent.change(screen.getByLabelText("工作流输入 path"), {
+      target: { value: "src" },
+    });
+    await waitForStart();
+    fireEvent.click(screen.getByRole("button", { name: "开始运行" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+
+    fireEvent.change(screen.getByLabelText("工作流内容"), {
+      target: {
+        value: yaml.replace("text: 审查 {{ inputs.path }}", "text: 替换后的步骤"),
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存工作流" }));
+
+    expect(await screen.findByText("工作流已保存")).toBeInTheDocument();
+  });
+
   it("reports parse errors", async () => {
     render(<WorkflowSettings />);
     fireEvent.change(screen.getByLabelText("工作流内容"), {

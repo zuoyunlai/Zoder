@@ -1128,6 +1128,8 @@ const EN: Record<string, string> = {
   "工作流内容": "Workflow source",
   "保存工作流": "Save workflow",
   "工作流已保存": "Workflow saved",
+  "该工作流存在未结束的运行，请先完成或取消后再替换":
+    "This workflow has an unfinished run; finish or cancel it before replacing the definition",
   "还没有工作流。": "No workflows yet.",
   "选择工作流": "Choose workflow",
   "删除工作流 {name}": "Delete workflow {name}",
